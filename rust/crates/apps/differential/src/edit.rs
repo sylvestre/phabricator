@@ -55,6 +55,7 @@
 //! fields only act on their own transactions.
 
 mod ai_change;
+mod bugzilla;
 mod commits;
 mod custom_fields;
 mod dependencies;

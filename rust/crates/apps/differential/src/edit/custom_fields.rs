@@ -13,9 +13,10 @@
 //!
 //! The bug ID is validated as `DifferentialBugzillaBugIDValidator` does,
 //! even without effect: an empty one passes unless `bugzilla.require_bugs`,
-//! a number passes for administrators; for everyone else PHP asks BMO,
-//! which is left to it, as are the values PHP refuses (with an error) and
-//! JSON values PHP may decode or encode back differently.
+//! a number passes for administrators; for everyone else it passes once
+//! BMO confirms it ([`super::bugzilla`]). What BMO doesn't confirm is left
+//! to PHP, as are the values PHP refuses (with an error) and JSON values
+//! PHP may decode or encode back differently.
 
 use phab_conduit::{ApiRequest, MethodError};
 use phab_core::php;
@@ -171,7 +172,8 @@ async fn old_value(
 }
 
 /// `DifferentialBugzillaBugIDValidator::validate()` for `actor`, when PHP
-/// accepts the value without asking BMO.
+/// accepts the value: without asking BMO, or once BMO confirms the bug
+/// ([`super::bugzilla`]).
 async fn validate_bug_id(
     request: &ApiRequest<'_>,
     value: &str,
@@ -199,9 +201,7 @@ async fn validate_bug_id(
         .await?
         .is_none()
     {
-        return Err(MethodError::Unsupported(
-            "Bugzilla bug IDs PHP checks with BMO",
-        ));
+        return super::bugzilla::check_bug(request, bug_id, actor).await;
     }
     Ok(())
 }
