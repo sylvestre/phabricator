@@ -588,6 +588,255 @@ async fn publishes_drafts_like_moz_phab() {
     );
 }
 
+/// The status, the properties and the `revision-status` mail stamp of the
+/// revision `id`, and the types of its transactions with their values.
+async fn revision_state(test_db: &TestDatabase, id: i64) -> (String, Vec<String>, Value) {
+    let sql = format!(
+        "SELECT CONCAT_WS(' ', phid, status, properties) AS value FROM \
+         `{{ns}}_differential`.differential_revision WHERE id = {id}"
+    );
+    let row = values(test_db, &sql).await.remove(0);
+    let (phid, state) = row.split_once(' ').unwrap_or_default();
+    let tasks = values(
+        test_db,
+        "SELECT CAST(data AS CHAR) AS value FROM `{ns}_worker`.worker_taskdata ORDER BY id \
+         DESC",
+    )
+    .await;
+    let data: Value = tasks
+        .iter()
+        .map(|task| serde_json::from_str::<Value>(task).expect("JSON task data"))
+        .find(|data| data["objectPHID"] == phid)
+        .expect("the revision's publish task");
+    let stamps = data["state"]["mailStamps"].as_array().expect("stamps");
+    let stamp = stamps
+        .iter()
+        .find(|stamp| stamp["key"] == "revision-status")
+        .map(|stamp| stamp["value"].clone());
+    assert_eq!(
+        stamp.as_ref().and_then(Value::as_str),
+        state.split(' ').next()
+    );
+    (
+        state.to_owned(),
+        transactions_of(test_db, phid).await,
+        data["state"].clone(),
+    )
+}
+
+/// moz-phab's `--wip` creations: "Plan Changes" last, after the diff and
+/// the parents, without reviewers. The draft's changes are planned; it
+/// still doesn't broadcast.
+#[tokio::test]
+async fn creates_wip_revisions_like_moz_phab() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let plan = json!({"type": "plan-changes", "value": true});
+    let params = json!({"transactions": [
+        {"type": "title", "value": "Bug 1002 - WIP"},
+        {"type": "summary", "value": ""},
+        {"type": "testPlan", "value": "Ran the contract."},
+        {"type": "update", "value": "PHID-DIFF-new"},
+        {"type": "parents.add", "value": ["PHID-DREV-2"]},
+        plan,
+    ]});
+    let result = answer(edit(&context, ALICE, params).await);
+    assert_eq!(result["object"]["id"], json!(3));
+    let (state, transactions, task) = revision_state(&test_db, 3).await;
+    assert_eq!(
+        state,
+        "changes-planned {\"draft.broadcast\":false,\"lines.added\":3,\"lines.removed\":1}"
+    );
+    let types: Vec<&str> = transactions
+        .iter()
+        .map(|row| row.split(' ').next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        types,
+        [
+            "core:create",
+            "differential.revision.title",
+            "differential.revision.testplan",
+            "differential:update",
+            "core:edge",
+            "differential.revision.plan",
+        ]
+    );
+    assert_eq!(
+        transactions[5],
+        "differential.revision.plan false true {\"core.create\":true"
+    );
+    assert_eq!(task["mailToPHIDs"], json!([]));
+    assert_eq!(
+        result["transactions"].as_array().map(Vec::len),
+        Some(types.len())
+    );
+
+    // Without parents.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET revisionID = NULL WHERE id = 101",
+        )
+        .await;
+    let params = creation(std::slice::from_ref(&plan));
+    answer(edit(&context, ALICE, params).await);
+    let (state, transactions, _) = revision_state(&test_db, 4).await;
+    assert!(state.starts_with("changes-planned "), "{state}");
+    assert!(
+        transactions
+            .last()
+            .is_some_and(|row| row.starts_with("differential.revision.plan false true")),
+        "{transactions:?}"
+    );
+
+    // "Plan Changes" before the parents, or with reviewers, is left to PHP.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET revisionID = NULL WHERE id = 101",
+        )
+        .await;
+    for params in [
+        creation(&[
+            plan.clone(),
+            json!({"type": "parents.add", "value": ["PHID-DREV-2"]}),
+        ]),
+        creation(&[
+            json!({"type": "reviewers.add", "value": ["PHID-USER-bob"]}),
+            plan.clone(),
+        ]),
+    ] {
+        assert!(
+            matches!(
+                edit(&context, ALICE, params.clone()).await,
+                Response::Fallback(_)
+            ),
+            "{params}"
+        );
+    }
+}
+
+/// moz-phab's `--wip` update of a revision whose changes aren't planned:
+/// the new diff first (D1 needed revision: it asks for review again and
+/// voids Bob's rejection), then "Plan Changes".
+#[tokio::test]
+async fn updates_wip_revisions_like_moz_phab() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let params = json!({
+        "objectIdentifier": 1,
+        "transactions": [
+            {"type": "title", "value": "Open"},
+            {"type": "summary", "value": ""},
+            {"type": "testPlan", "value": "Ran it."},
+            {"type": "update", "value": "PHID-DIFF-new"},
+            {"type": "plan-changes", "value": true},
+        ],
+    });
+    let result = answer(edit(&context, ALICE, params.clone()).await);
+    assert_eq!(result["transactions"].as_array().map(Vec::len), Some(4));
+    let (state, transactions, _) = revision_state(&test_db, 1).await;
+    assert_eq!(
+        state,
+        "changes-planned {\"lines.added\":3,\"lines.removed\":1}"
+    );
+    assert_eq!(
+        transactions,
+        [
+            "differential.revision.testplan \"\" \"Ran it.\" {",
+            "differential:update \"PHID-DIFF-1\" \"PHID-DIFF-new\" {",
+            "differential.revision.void false {\"5\":\"PHID-USER-bob\"} {\"void.force\":[]",
+            "differential.revision.plan false true {",
+        ]
+    );
+
+    // Changes planned already: moz-phab plans them in a second call.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET revisionID = NULL WHERE id = 101",
+        )
+        .await;
+    assert!(matches!(
+        edit(&context, ALICE, params).await,
+        Response::Fallback(_)
+    ));
+}
+
+/// The same of a draft, through the API (PHI346), and the next submit
+/// without `--wip`, which requests review of the revision whose changes
+/// were planned before it ever broadcast: it broadcasts for the first
+/// time, without a promotion.
+#[tokio::test]
+async fn plans_changes_to_drafts_like_moz_phab() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET status = 'draft', \
+             properties = '{\"draft.broadcast\":false}' WHERE id = 1; \
+             DELETE FROM `{ns}_differential`.differential_reviewer WHERE id = 6; \
+             UPDATE `{ns}_differential`.differential_reviewer SET reviewerStatus = 'added' \
+             WHERE id = 5",
+        )
+        .await;
+    let params = json!({
+        "objectIdentifier": 1,
+        "transactions": [
+            {"type": "update", "value": "PHID-DIFF-new"},
+            {"type": "plan-changes", "value": true},
+        ],
+    });
+    answer(edit(&context, ALICE, params).await);
+    let (state, transactions, task) = revision_state(&test_db, 1).await;
+    assert_eq!(
+        state,
+        "changes-planned {\"draft.broadcast\":false,\"lines.added\":3,\"lines.removed\":1}"
+    );
+    assert_eq!(
+        transactions,
+        [
+            "differential:update \"PHID-DIFF-1\" \"PHID-DIFF-new\" {",
+            "differential.revision.plan false true {",
+        ]
+    );
+    assert_eq!(task["mailToPHIDs"], json!([]));
+
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET revisionID = NULL WHERE id = 101; \
+             UPDATE `{ns}_differential`.differential_revision SET activeDiffPHID = 'PHID-DIFF-1' \
+             WHERE id = 1",
+        )
+        .await;
+    let params = json!({
+        "objectIdentifier": 1,
+        "transactions": [
+            {"type": "update", "value": "PHID-DIFF-new"},
+            {"type": "request-review", "value": true},
+        ],
+    });
+    answer(edit(&context, ALICE, params).await);
+    let (state, transactions, task) = revision_state(&test_db, 1).await;
+    assert_eq!(
+        state,
+        "needs-review {\"draft.broadcast\":true,\"lines.added\":3,\"lines.removed\":1}"
+    );
+    assert_eq!(
+        transactions[2..],
+        [
+            "differential:update \"PHID-DIFF-1\" \"PHID-DIFF-new\" {",
+            "differential.revision.request false true {",
+        ]
+    );
+    assert_eq!(task["custom"]["firstBroadcast"], json!(true));
+    assert_eq!(
+        task["mailToPHIDs"],
+        json!(["PHID-USER-alice", "PHID-USER-bob"])
+    );
+}
+
 #[tokio::test]
 async fn leaves_the_rest_to_php() {
     let Some((test_db, context)) = setup().await else {
