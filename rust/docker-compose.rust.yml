@@ -30,6 +30,20 @@ services:
       - phabricator
     restart: on-failure
 
+  # A fake BMO at http://bmo.test (bugzilla.url), which answers the bug
+  # checks of revisions' Bugzilla bug IDs: rust/docker/fake-bmo/server.py
+  # says how.
+  fake-bmo:
+    image: python:3.12-alpine
+    command: ["python", "-u", "/srv/fake-bmo/server.py"]
+    volumes:
+      - ./rust/docker/fake-bmo:/srv/fake-bmo:ro
+    networks:
+      default:
+        aliases:
+          - bmo.test
+    restart: on-failure
+
   phabricator:
     volumes:
       - phabricator-repo:/var/repo
