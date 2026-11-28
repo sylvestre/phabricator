@@ -4,8 +4,14 @@
 //!
 //! Ported: every parameter. Left to PHP: values which are not strings,
 //! JSON PHP and serde may read differently (scalars, deep nesting, lone
-//! surrogates, floats), diffs hidden by a policy exception, and revisions
-//! the viewer can see but not edit (a policy exception too).
+//! surrogates, floats but those written as integers with a zero fraction),
+//! diffs hidden by a policy exception, and revisions the viewer can see
+//! but not edit (a policy exception too).
+//!
+//! moz-phab sends the commit times of `local:commits` as Python floats
+//! (`"time": 1795176000.0`): PHP decodes them to floats, which
+//! `json_encode()` writes back without their fraction (`1795176000`, no
+//! `JSON_PRESERVE_ZERO_FRACTION`), as the integer they equal.
 
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_db::rows;
@@ -25,9 +31,89 @@ fn conduit_error(code: &str) -> MethodError {
     }
 }
 
+/// The longest integral part of a float [`integral_floats()`] reads: both
+/// parsers read it exactly, and PHP writes it without an exponent.
+const FLOAT_DIGITS: usize = 15;
+
+/// Whether every number of the JSON text `data` which serde and PHP read
+/// as a float is an integer with a zero fraction (`1795176000.0`), which
+/// both read exactly. Exponents, other fractions, `-0.0` and integers too
+/// long for an `int` (which both read as floats too) are not.
+fn integral_floats(data: &str) -> bool {
+    let bytes = data.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => {
+                at += 1;
+                while at < bytes.len() && bytes[at] != b'"' {
+                    at += if bytes[at] == b'\\' { 2 } else { 1 };
+                }
+                at += 1;
+            }
+            b'-' | b'0'..=b'9' => {
+                let start = at;
+                while at < bytes.len()
+                    && matches!(bytes[at], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
+                {
+                    at += 1;
+                }
+                if !integral_number(&data[start..at]) {
+                    return false;
+                }
+            }
+            _ => at += 1,
+        }
+    }
+    true
+}
+
+/// A number token of [`integral_floats()`]: an integer, which serde reads
+/// as one when it fits (larger ones are refused once read), or an integer
+/// of at most [`FLOAT_DIGITS`] digits with a fraction of zeros.
+fn integral_number(token: &str) -> bool {
+    let Some((integer, fraction)) = token.split_once('.') else {
+        return !token.contains(['e', 'E']);
+    };
+    let digits = integer.strip_prefix('-').unwrap_or(integer);
+    !fraction.is_empty()
+        && fraction.bytes().all(|byte| byte == b'0')
+        && !digits.is_empty()
+        && digits.len() <= FLOAT_DIGITS
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (digits == "0" || !digits.starts_with('0'))
+        // `-0.0` is written `-0`.
+        && integer != "-0"
+}
+
+/// The value with its floats, known to be integral, as the integers PHP
+/// writes them as.
+fn floats_as_integers(value: Value) -> Value {
+    match value {
+        Value::Number(number) => match number.as_f64() {
+            #[allow(clippy::cast_possible_truncation)]
+            Some(float) if !number.is_i64() && !number.is_u64() => Value::from(float as i64),
+            _ => Value::Number(number),
+        },
+        Value::Array(items) => Value::Array(items.into_iter().map(floats_as_integers).collect()),
+        Value::Object(entries) => Value::Object(
+            entries
+                .into_iter()
+                .map(|(key, value)| (key, floats_as_integers(value)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 /// `phutil_json_decode()` of the data: an array, or `ERR_INVALID_DATA`.
+/// Integral floats become the integers PHP writes them as; other floats
+/// stay, for the encoder to leave to PHP.
 fn decode(data: &str) -> Result<Value, MethodError> {
     match serde_json::from_str::<Value>(data) {
+        Ok(value @ (Value::Array(_) | Value::Object(_))) if integral_floats(data) => {
+            Ok(floats_as_integers(value))
+        }
         Ok(value @ (Value::Array(_) | Value::Object(_))) => Ok(value),
         // PHP hands scalars to PhutilJSONParser, which is not ported.
         Ok(_) => Err(MethodError::Unsupported("properties which are not arrays")),
@@ -191,5 +277,36 @@ mod tests {
             Err(MethodError::Conduit { code, .. }) if code == ERR_INVALID_DATA
         ));
         assert!(matches!(decode("5"), Err(MethodError::Unsupported(_))));
+    }
+
+    /// What PHP 8.4 writes back (`serialize_precision` -1): integral floats
+    /// as integers; the others are left to PHP.
+    #[test]
+    fn writes_integral_floats_as_php() {
+        let encoded = |data: &str| diff_editor::encode(&decode(data).unwrap());
+        assert_eq!(
+            encoded(r#"{"abc": {"time": 1795176000.0, "n": [0.0, -12.00, 1]}}"#).unwrap(),
+            r#"{"abc":{"time":1795176000,"n":[0,-12,1]}}"#
+        );
+        assert_eq!(
+            encoded(r#"{"a": "1.5", "b\"1.5": 999999999999999.0}"#).unwrap(),
+            r#"{"a":"1.5","b\"1.5":999999999999999}"#
+        );
+        // PHP writes 1795176000.5, 1.0e+25, -0, 1.0e-5, 1000000000000000
+        // (exact, but not shown to be), 1.2345678901234567e+19 and 1000.
+        for data in [
+            "[1795176000.5]",
+            "[1e25]",
+            "[-0.0]",
+            "[0.00001]",
+            "[1000000000000000.0]",
+            "[12345678901234567890]",
+            "[1.0e3]",
+        ] {
+            assert!(
+                matches!(encoded(data), Err(MethodError::Unsupported(_))),
+                "{data}"
+            );
+        }
     }
 }

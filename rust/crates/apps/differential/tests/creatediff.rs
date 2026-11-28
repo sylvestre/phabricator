@@ -662,6 +662,34 @@ async fn sets_diff_properties_like_php() {
         properties().await,
         ["100 arc:lint {\"a\\/b\":\"\\u00e9\"} 5 1700000000"]
     );
+    // moz-phab's commits, whose time is a Python float: PHP writes it back
+    // as an integer.
+    answer(
+        &context,
+        "differential.setdiffproperty",
+        set(
+            json!(100),
+            "local:commits",
+            r#"{"6b80": {"author": "Alice", "time": 1795176000.0, "message": "Bug 1002 - x\n\nhttp://phabricator.test/D55", "parents": ["7b22790"]}}"#,
+        ),
+    )
+    .await;
+    assert_eq!(
+        properties().await[1],
+        "100 local:commits {\"6b80\":{\"author\":\"Alice\",\"time\":1795176000,\"message\":\
+         \"Bug 1002 - x\\n\\nhttp:\\/\\/phabricator.test\\/D55\",\"parents\":[\"7b22790\"]}} \
+         1700000000 1700000000"
+    );
+    fallback(
+        &context,
+        "differential.setdiffproperty",
+        set(
+            json!(100),
+            "local:commits",
+            r#"{"6b80": {"time": 1795176000.5}}"#,
+        ),
+    )
+    .await;
 
     let shared = &context;
     let code = move |params: Value| async move {
@@ -690,5 +718,5 @@ async fn sets_diff_properties_like_php() {
         set(json!(100), "x", "5"),
     )
     .await;
-    assert_eq!(properties().await.len(), 1);
+    assert_eq!(properties().await.len(), 2);
 }
