@@ -1097,3 +1097,25 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
 - Still to PHP for moz-phab: WIP submits (`plan-changes` with an update or creation),
   creations by non-admins with a bug ID (checked against BMO), mentions or "Depends on"
   in new revisions' texts.
+
+## 2026-11-28 (night): BMO bug checks and --wip
+
+- `differential.revision.edit` checks non-administrators' bug IDs with BMO
+  (`/rest/phabbugz/check_bug/{bug}/{bmo id}`) as `DifferentialBugzillaBugIDValidator`
+  does, proceeding only on `result` 1; everything else goes to PHP before writing.
+- moz-phab `--wip`: `plan-changes` on creation (after `update` and `parents.add`) and
+  with a new diff; "Request Review" of a revision planned before it ever broadcast.
+- Dev stack: a fake BMO (`rust/docker/fake-bmo/`, service `fake-bmo`, alias
+  `bmo.test`), BMO accounts for alice and bob (`seed-dev-bmo.sql`), more moz-phab
+  revisions (`seed-dev-mozphab.sql`), and an API token for carol (no BMO account).
+- Verified against PHP: `mozphab.json` (admin) 16 same / 3 to PHP; `mozphab-users.json`
+  (alice) 7 / 4; `mozphab-no-bmo.json` (carol) 1 / 1; `stack.json`, `actions.json`,
+  `merge-checks.json` 21 / 10; moz-phab contract 9 / 9 the same (two are expected
+  refusals: stacks can't pass `--test-plan`), Rust answering every call but those.
+- PHP itself is time-dependent when a new revision is stacked on a parent: the merge
+  conflict checks of the stack are ordered by `dateModified DESC, id DESC`, so a sub-edit
+  of the parent landing in a later second puts the parent first. Rust matches PHP when
+  the edit fits in one second; a rare DIFFERENT on those two scenarios is that tie.
+- Question for production: the dev stack requires test plans (the PHP default), so every
+  moz-phab stack submit is refused there; production presumably sets
+  `differential.require-test-plan-field` to false.
