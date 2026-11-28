@@ -1528,6 +1528,13 @@ impl Actions {
         }
         self.author_phids().cloned().collect()
     }
+
+    /// The stack's link, one of the actions, then those the remarkup
+    /// adds (`plan_links()` plans the stack's first).
+    fn split_links<'a, T>(&self, links: &'a [T]) -> (&'a [T], &'a [T]) {
+        let stack = usize::from(self.order.contains(&Action::Stack)).min(links.len());
+        links.split_at(stack)
+    }
 }
 
 /// A merge conflict check an edit queues.
@@ -2420,10 +2427,10 @@ async fn plan_text(
     Ok(old)
 }
 
-/// The texts of a new revision, whose remarkup must have no effect:
-/// mentions, references and files of new revisions are left to PHP, and so
+/// The texts of a new revision: files they embed are left to PHP, and so
 /// is a missing test plan, which PHP requires by default
-/// (`differential.require-test-plan-field`).
+/// (`differential.require-test-plan-field`). Their mentions, references,
+/// dependencies and reverts are planned as an existing revision's.
 fn check_new_texts(request: &ApiRequest<'_>, wanted: &Wanted) -> Result<(), MethodError> {
     let config = &request.context.config;
     let required = config
@@ -2436,11 +2443,11 @@ fn check_new_texts(request: &ApiRequest<'_>, wanted: &Wanted) -> Result<(), Meth
     if required && !has_plan {
         return Err(MethodError::Unsupported("creations PHP refuses"));
     }
+    let engine = phab_remarkup::phabricator::engine(crate::markup::engine_config(config));
     for (_, text) in &wanted.texts {
-        if !is_inert(request, text) {
-            return Err(MethodError::Unsupported(
-                "remarkup with effects in new revisions",
-            ));
+        let prepared = engine.prepare(text.as_bytes(), phab_remarkup::Mode::Html);
+        if !prepared.file_attach_intent_ids().is_empty() {
+            return Err(MethodError::Unsupported("files in new revisions"));
         }
     }
     Ok(())
@@ -2799,16 +2806,21 @@ async fn plan_links(
         None => None,
     };
     // expandCustomRemarkupBlockTransactions(): the dependencies, then the
-    // reverts, neither of which the texts then mention.
-    // Several texts are those of a new revision, which have no effect.
-    let (dependency, mut unmentionable) = match wanted.texts.first() {
-        Some((_, text)) => dependencies::plan(request, revision, text).await?,
-        None => (None, Vec::new()),
-    };
-    let (revert, reverted) = match wanted.texts.first() {
-        Some((_, text)) => reverts::plan(request, revision, text).await?,
-        None => (None, Vec::new()),
-    };
+    // reverts, neither of which the texts then mention, in the fields'
+    // texts joined (several only in a new revision, whose dropped texts are
+    // empty).
+    let corpus = wanted
+        .texts
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    // combineTransactions() would merge the dependencies into the parents.
+    if stack.is_some() && !dependencies::depends_on(&corpus).is_empty() {
+        return Err(MethodError::Unsupported("parents and dependencies"));
+    }
+    let (dependency, mut unmentionable) = dependencies::plan(request, revision, &corpus).await?;
+    let (revert, reverted) = reverts::plan(request, revision, &corpus).await?;
     unmentionable.extend(reverted);
     let mention =
         plan_object_mention(request, revision, &new_texts(wanted), &unmentionable).await?;
@@ -2923,10 +2935,11 @@ async fn plan_merge_checks(
 
 /// Every transaction of the edit, in the order PHP applies them: the
 /// `core:create` of a new revision, the subscription (`array_unshift()`),
-/// the actions, the links and files, the comment then the inline comments
-/// (`sortTransactions()`), then the status (`applyFinalEffects()`). A
-/// subscription of mentions alone comes after the actions instead. An
-/// edit of nothing with an effect is left to PHP.
+/// the actions (the stack's edge, then an author action after it), the
+/// links and files (`expandSupportTransactions()`), the comment then the
+/// inline comments (`sortTransactions()`), then the status
+/// (`applyFinalEffects()`). A subscription of mentions alone comes after
+/// the actions instead. An edit of nothing with an effect is left to PHP.
 fn applied_order(
     (create, subscription, actions): (Option<&String>, Option<&Subscription>, &Actions),
     (links, file_edit): (&[Link], Option<&files::Planned>),
@@ -2937,14 +2950,16 @@ fn applied_order(
         Some(subscription) => (None, Some(subscription.phid.clone())),
         None => (None, None),
     };
+    let (stack, remarkup) = actions.split_links(links);
     let applied: Vec<String> = create
         .cloned()
         .into_iter()
         .chain(first)
         .chain(actions.phids())
-        .chain(late)
-        .chain(links.iter().map(|link| link.phid.clone()))
+        .chain(stack.iter().map(|link| link.phid.clone()))
         .chain(actions.late_author_phids())
+        .chain(late)
+        .chain(remarkup.iter().map(|link| link.phid.clone()))
         .chain(file_edit.map(|edit| edit.phid.clone()))
         .chain(comment.cloned())
         .chain(inlines)
@@ -3459,23 +3474,28 @@ async fn write(request: &ApiRequest<'_>, plan: &mut Plan) -> Result<(), MethodEr
         let row = (phid.as_str(), "core:create", "null", "null", &*metadata);
         insert_transaction(request, plan, connection, row).await?;
     }
-    // In the order PHP saves them: an implicit CC first, the actions, then
-    // a subscription of mentions alone.
+    // In the order PHP saves them (`applied_order()`): an implicit CC
+    // first, the actions with the stack's edge, then a subscription of
+    // mentions alone and the remarkup's edges. The edge transactions are
+    // saved with the others, before the comment; the edges and the inverse
+    // edits come with the external effects.
     let subscription = plan.subscription.as_ref();
     if let Some(subscription) = subscription.filter(|subscription| subscription.first) {
         write_subscription(request, plan, subscription, &metadata, connection).await?;
     }
     write_actions(request, plan, &metadata, connection).await?;
-    if let Some(subscription) = subscription.filter(|subscription| !subscription.first) {
-        write_subscription(request, plan, subscription, &metadata, connection).await?;
-    }
-    // The edge transaction is saved with the others, before the comment;
-    // the edges and the inverse edit come with the external effects.
-    for (link, _) in &plan.links {
+    let (stack, remarkup) = plan.actions.split_links(&plan.links);
+    for (link, _) in stack {
         write_link_transaction(request, plan, link, connection).await?;
     }
     if plan.actions.late_author() {
         write_author(request, plan, &metadata, connection).await?;
+    }
+    if let Some(subscription) = subscription.filter(|subscription| !subscription.first) {
+        write_subscription(request, plan, subscription, &metadata, connection).await?;
+    }
+    for (link, _) in remarkup {
+        write_link_transaction(request, plan, link, connection).await?;
     }
     if let Some(edit) = &plan.file_edit {
         files::write(request, plan, edit, connection).await?;

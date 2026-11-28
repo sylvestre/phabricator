@@ -481,6 +481,103 @@ async fn creates_revisions_with_parents() {
     }
 }
 
+/// A new revision's summary and test plan with a mention, a dependency
+/// and a reference: the subscription of the mentioned user, then the
+/// "depends on" edge, then the mention edge, after the fields
+/// (`expandSupportTransactions()`), and the inverse edits.
+#[tokio::test]
+async fn creates_revisions_with_remarkup_effects() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let params = json!({"transactions": [
+        {"type": "title", "value": "Bug 1002 - Mentions"},
+        {"type": "summary", "value": "Ask @bob.\n\nDepends on D2"},
+        {"type": "testPlan", "value": "See D1 and D2."},
+        {"type": "reviewers.set", "value": ["PHID-USER-bob"]},
+        {"type": "update", "value": "PHID-DIFF-new"},
+    ]});
+    let result = answer(edit(&context, ALICE, params).await);
+    let phid = result["object"]["phid"].as_str().unwrap_or_default();
+    assert_eq!(result["transactions"].as_array().map(Vec::len), Some(9));
+    let rows = transactions_of(&test_db, phid).await;
+    assert_eq!(
+        rows,
+        [
+            "core:create null null {\"core.create\":true".to_owned(),
+            "differential.revision.title \"\" \"Bug 1002 - Mentions\" {\"core.create\":true"
+                .to_owned(),
+            "differential.revision.summary \"\" \"Ask @bob.\\n\\nDepends on D2\" \
+             {\"core.create\":true"
+                .to_owned(),
+            "differential.revision.testplan \"\" \"See D1 and D2.\" {\"core.create\":true"
+                .to_owned(),
+            "differential.revision.reviewers [] {\"PHID-USER-bob\":\"added\"} \
+             {\"core.create\":true"
+                .to_owned(),
+            // Bob reviews it once the reviewers apply, after the mentions.
+            "differential:update null \"PHID-DIFF-new\" {\"core.create\":true".to_owned(),
+            "core:subscribers [] [\"PHID-USER-bob\"] {\"core.create\":true".to_owned(),
+            "core:edge [] [\"PHID-DREV-2\"] {\"edge:type\":5,\"core.create\":true".to_owned(),
+            "core:edge [] [\"PHID-DREV-1\"] {\"edge:type\":52,\"core.create\":true".to_owned(),
+        ]
+    );
+    assert_eq!(
+        transactions_of(&test_db, "PHID-DREV-2").await,
+        [format!("core:edge [] [\"{phid}\"] {{\"edge:type\":6")]
+    );
+    assert_eq!(
+        transactions_of(&test_db, "PHID-DREV-1").await,
+        [format!("core:edge [] [\"{phid}\"] {{\"edge:type\":51")]
+    );
+    let sql = format!(
+        "SELECT CONCAT_WS(' ', src = '{phid}', type, dst = '{phid}') AS value FROM \
+         `{{ns}}_differential`.edge WHERE src = '{phid}' OR dst = '{phid}' ORDER BY type, src"
+    );
+    assert_eq!(
+        values(&test_db, &sql).await,
+        ["1 5 0", "0 6 1", "1 21 0", "0 51 1", "1 52 0"]
+    );
+}
+
+/// moz-phab's stacks with a mention: the parents' edge, "Plan Changes",
+/// then the subscription and the mention's edge.
+#[tokio::test]
+async fn creates_stacked_revisions_with_mentions() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let params = json!({"transactions": [
+        {"type": "update", "value": "PHID-DIFF-new"},
+        {"type": "title", "value": "Add the docs"},
+        {"type": "summary", "value": "Ask @bob about D1."},
+        {"type": "testPlan", "value": "Read it."},
+        {"type": "parents.set", "value": ["PHID-DREV-2"]},
+        {"type": "plan-changes", "value": true},
+    ]});
+    let result = answer(edit(&context, ALICE, params).await);
+    let phid = result["object"]["phid"].as_str().unwrap_or_default();
+    let rows = transactions_of(&test_db, phid).await;
+    let types: Vec<&str> = rows
+        .iter()
+        .map(|row| row.split(" {").next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        types,
+        [
+            "core:create null null",
+            "differential:update null \"PHID-DIFF-new\"",
+            "differential.revision.title \"\" \"Add the docs\"",
+            "differential.revision.summary \"\" \"Ask @bob about D1.\"",
+            "differential.revision.testplan \"\" \"Read it.\"",
+            "core:edge [] [\"PHID-DREV-2\"]",
+            "differential.revision.plan false true",
+            "core:subscribers [] [\"PHID-USER-bob\"]",
+            "core:edge [] [\"PHID-DREV-1\"]",
+        ]
+    );
+}
+
 /// moz-phab's `update_revision()` of a revision which isn't under review:
 /// unchanged fields, the new diff, then "Request Review". Each voids the
 /// reviews as they were before the edit.
@@ -859,10 +956,14 @@ async fn leaves_the_rest_to_php() {
         json!({"transactions": [{"type": "title", "value": "T"},
             {"type": "testPlan", "value": "P"}]}),
         json!({"transactions": [update("PHID-DIFF-new"), {"type": "testPlan", "value": "P"}]}),
-        // Mentions and references in new revisions, and comments.
+        // Files in new revisions, and comments.
         creation(&[json!({"type": "comment", "value": "Hi"})]),
         json!({"transactions": [update("PHID-DIFF-new"), {"type": "title", "value": "T"},
-            {"type": "testPlan", "value": "Ask @bob, see D2."}]}),
+            {"type": "testPlan", "value": "See {F1}."}]}),
+        // Parents and dependencies, which PHP merges.
+        json!({"transactions": [update("PHID-DIFF-new"), {"type": "title", "value": "T"},
+            {"type": "testPlan", "value": "Depends on D1"},
+            {"type": "parents.add", "value": ["PHID-DREV-2"]}]}),
     ];
     for params in refused {
         assert!(
