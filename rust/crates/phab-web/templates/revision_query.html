@@ -1,0 +1,44 @@
+{% extends "layout.html" %}
+{%- macro rows(items) %}
+  <table class="queue">
+    {%- for item in items.iter() %}
+    <tr>
+      <td class="queue-monogram"><a href="/{{ item.monogram }}">{{ item.monogram }}</a></td>
+      <td><a href="/{{ item.monogram }}">{{ item.title }}</a>{% if item.merge_conflict %} <span class="tag merge-conflict"><span class="fa fa-code-fork remarkup-icon-red" aria-hidden="true"></span> Merge Conflict</span>{% endif %}</td>
+      <td class="muted">{{ item.author }}</td>
+      <td>{{ item.status }}</td>
+      <td class="muted"><time>{{ item.updated }}</time></td>
+    </tr>
+    {%- endfor %}
+  </table>
+{%- endmacro %}
+{% block content %}
+<header class="queue-header">
+  <h1>{{ title }}</h1>
+  <nav class="bucket-switch" aria-label="Queries">
+    {%- for (query, name, _) in queries %}
+    {%- if key == *query %} <strong>{{ name }}</strong>{% else %} <a href="/differential/query/{{ query }}/">{{ name }}</a>{% endif %}
+    {%- endfor %}
+  </nav>
+</header>
+{%- for group in groups %}
+<section class="queue-group">
+  <h2>{{ group.name }}{% if !group.items.is_empty() %} ({{ group.items.len() }}){% endif %}</h2>
+  {%- if group.items.is_empty() %}
+  {%- if let Some(no_data) = group.no_data %}<p class="muted">{{ no_data }}</p>{% endif %}
+  {%- else %}
+  {%- call rows(group.items) %}
+  {%- endif %}
+</section>
+{%- endfor %}
+{%- if let Some((items, next)) = list %}
+{%- if items.is_empty() %}
+<p class="muted">No data.</p>
+{%- else %}
+{%- call rows(items) %}
+{%- endif %}
+{%- if let Some(next) = next %}
+<nav class="pager"><a href="?after={{ next }}">Next Page</a></nav>
+{%- endif %}
+{%- endif %}
+{% endblock %}

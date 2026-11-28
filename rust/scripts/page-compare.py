@@ -39,7 +39,9 @@ PAGES = [
     "/transactions/edit/PHID-XACT-DREV-to3veya3jhdfy4p/",
     "/transactions/remove/PHID-XACT-DREV-to3veya3jhdfy4p/",
     "/differential/revision/inlines/1/", "/differential/revision/paths/1/",
-    "/differential/revision/paths/2/",
+    "/differential/revision/paths/2/", "/differential/query/active/",
+    "/differential/query/action-not-accepted/", "/differential/query/authored/",
+    "/differential/query/all/",
 ]
 
 # Words of the page chrome (menus, footers) that differ by design.

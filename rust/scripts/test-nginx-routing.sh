@@ -105,6 +105,8 @@ check "subscribing to revisions goes to Rust" "rust" -X POST -d 'x=1' -b "$optin
 check "unsubscribing goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/subscriptions/delete/PHID-DREV-abc/"
 check "subscribing to other objects goes to PHP" "php /subscriptions/add/PHID-TASK-abc/ x=1" -X POST -d 'x=1' -b "$optin" "$site/subscriptions/add/PHID-TASK-abc/"
 check "the queue goes to Rust with the opt-in" "rust /differential/" -b "$optin" "$site/differential/"
+check "revision queries go to Rust with the opt-in" "rust /differential/query/all/" -b "$optin" "$site/differential/query/all/"
+check "revision query actions go to PHP" "php /differential/query/all/export/ " -b "$optin" "$site/differential/query/all/export/"
 check "raw diffs go to Rust with the opt-in" "rust /D1?download=true" -b "$optin" "$site/D1?download=true"
 check "changes since the last action go to Rust" "rust /D1/new/" -b "$optin" "$site/D1/new/"
 check "diffs go to Rust with the opt-in" "rust /differential/diff/1/" -b "$optin" "$site/differential/diff/1/"

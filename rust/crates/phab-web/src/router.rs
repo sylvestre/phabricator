@@ -221,6 +221,10 @@ fn file_routes<S: WebState>() -> Router<Arc<S>> {
 fn differential<S: WebState>() -> Router<Arc<S>> {
     Router::new()
         .route("/differential/", routing::get(queue::show::<S>))
+        .route(
+            "/differential/query/{key}/",
+            routing::get(queue::query::<S>),
+        )
         .route("/{monogram}", routing::get(revision::by_monogram::<S>))
         .route("/{monogram}/action", routing::post(actions::submit::<S>))
         .route("/{monogram}/new/", routing::get(revision::show_new::<S>))

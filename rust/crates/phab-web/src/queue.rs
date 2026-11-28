@@ -1,12 +1,13 @@
 //! The review queue, on `/` and `/differential/`: the open revisions the
 //! viewer is responsible for, grouped by required action
-//! (`DifferentialRevisionSearchEngine`'s "active" query with a bucket, W5).
+//! (`DifferentialRevisionSearchEngine`'s "active" query with a bucket, W5),
+//! and the engine's builtin queries on `/differential/query/<key>/`.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use askama::Template;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::http::Uri;
 use phab_app_differential::buckets::{self, Bucket};
 use phab_app_differential::merge_conflict;
@@ -161,6 +162,118 @@ pub(crate) async fn active_groups<S: WebState>(
         });
     }
     Ok(groups)
+}
+
+/// The builtin queries of `DifferentialRevisionSearchEngine` for a
+/// logged-in viewer (`getBuiltinQueryNames()`): key, name and the bucket
+/// of those grouped by required action.
+const BUILTIN_QUERIES: [(&str, &str, Option<Bucket>); 5] = [
+    ("active", "Active Revisions", Some(Bucket::RequiredAction)),
+    (
+        "action-with-needs-changes",
+        "Active With Needs Changes",
+        Some(Bucket::WithNeedsChanges),
+    ),
+    (
+        "action-not-accepted",
+        "Active Not Yet Accepted",
+        Some(Bucket::NotAccepted),
+    ),
+    ("authored", "Authored", None),
+    ("all", "All Revisions", None),
+];
+
+/// `PhabricatorApplicationSearchEngine` shows this many results a page.
+const PAGE_SIZE: usize = 100;
+
+#[derive(Template)]
+#[template(path = "revision_query.html")]
+pub(crate) struct QueryPage {
+    shell: Shell,
+    key: &'static str,
+    title: &'static str,
+    queries: [(&'static str, &'static str, Option<Bucket>); 5],
+    groups: Vec<GroupView>,
+    /// The revisions of a list without buckets, with the cursor to the
+    /// next page.
+    list: Option<(Vec<Item>, Option<i64>)>,
+}
+
+/// The `after` cursor of a list's query string; other parameters, and
+/// any on a bucketed query, are PHP's.
+fn cursor(query: Option<&str>, paged: bool) -> Result<Option<i64>, PageError> {
+    let mut after = None;
+    for (key, value) in form_urlencoded::parse(query.unwrap_or("").as_bytes()) {
+        match key.as_ref() {
+            "after" if paged && !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => {
+                after = Some(
+                    value
+                        .parse()
+                        .map_err(|_| PageError::Fallback("an unusual cursor"))?,
+                );
+            }
+            _ => return Err(PageError::Fallback("a search query")),
+        }
+    }
+    Ok(after)
+}
+
+/// `GET /differential/query/<key>/`: the builtin queries. Saved queries,
+/// and viewers who saved or reordered theirs (whose names may differ), go
+/// to PHP.
+pub(crate) async fn query<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(key): Path<String>,
+    RawQuery(query): RawQuery,
+    uri: Uri,
+) -> Result<Page<QueryPage>, PageError> {
+    viewer
+        .require_application(&*state, application::DIFFERENTIAL)
+        .await?;
+    let &(key, title, bucket) = BUILTIN_QUERIES
+        .iter()
+        .find(|(builtin, ..)| *builtin == key)
+        .ok_or(PageError::Fallback("a saved revision query"))?;
+    let after = cursor(query.as_deref(), bucket.is_none())?;
+    if phab_app_harbormaster::web::has_named_queries(
+        state.database(),
+        &viewer.user.phid,
+        "DifferentialRevisionSearchEngine",
+    )
+    .await?
+    {
+        return Err(PageError::Fallback("saved search queries"));
+    }
+    let (groups, list) = if let Some(bucket) = bucket {
+        (active_groups(state.as_ref(), &viewer, bucket).await?, None)
+    } else {
+        let scope = crate::harbormaster::Scope::new(state.as_ref(), &viewer);
+        let request = scope.request();
+        let author = (key == "authored").then_some(&viewer.user.phid);
+        let (revisions, next) =
+            phab_app_differential::search::list_page(&request, author, PAGE_SIZE, after)
+                .await
+                .map_err(crate::harbormaster::method_error)?;
+        // `renderResultList()`: `loadConflictedRevisionPHIDs()` of the page.
+        let conflicts = merge_conflict::conflicted_revision_phids(&request, &revisions)
+            .await
+            .map_err(crate::harbormaster::method_error)?;
+        let mut items = items(state.as_ref(), &revisions).await?;
+        for (item, revision) in items.iter_mut().zip(&revisions) {
+            item.merge_conflict = conflicts.contains(&revision.phid);
+        }
+        (Vec::new(), Some((items, next)))
+    };
+    let current = uri.path_and_query().map_or("/", |path| path.as_str());
+    Ok(Page(QueryPage {
+        shell: Shell::for_user(state.config(), &viewer, title, current),
+        key,
+        title,
+        queries: BUILTIN_QUERIES,
+        groups,
+        list,
+    }))
 }
 
 /// `GET /` and `GET /differential/`.

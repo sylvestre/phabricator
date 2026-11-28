@@ -1169,6 +1169,85 @@ async fn the_queue_groups_revisions_by_required_action() {
     test_db.drop_databases().await;
 }
 
+/// The builtin queries of the revision list; saved queries, filters and
+/// other viewers go to PHP.
+#[tokio::test]
+async fn builtin_revision_queries_list_what_the_viewer_sees() {
+    let Some(test_db) = setup(true).await else {
+        return;
+    };
+    insert_queue_fixtures(&test_db).await;
+    let alice = Some("phsid=alice-token");
+    let page = |path: &'static str| {
+        let test_db = &test_db;
+        async move {
+            let response = get(test_db, Config::default(), path, alice).await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            text(response).await
+        }
+    };
+    // Most recently updated first.
+    let all = page("/differential/query/all/").await;
+    assert!(all.contains("<h1>All Revisions</h1>"), "{all}");
+    let positions: Vec<usize> = ["For my team", "Mine to land", "Review me"]
+        .iter()
+        .map(|title| {
+            all.find(title)
+                .unwrap_or_else(|| panic!("no {title}: {all}"))
+        })
+        .collect();
+    assert!(positions.is_sorted(), "{all}");
+    assert!(!all.contains("Hidden"), "{all}");
+    assert!(!all.contains("Next Page"), "{all}");
+
+    let authored = page("/differential/query/authored/").await;
+    assert!(authored.contains("Mine to land"), "{authored}");
+    assert!(!authored.contains("Review me"), "{authored}");
+
+    let active = page("/differential/query/active/").await;
+    assert!(active.contains("<h1>Active Revisions</h1>"), "{active}");
+    assert!(active.contains("<h2>Must Review"), "{active}");
+    let not_accepted = page("/differential/query/action-not-accepted/").await;
+    assert!(
+        not_accepted.contains("<h1>Active Not Yet Accepted</h1>"),
+        "{not_accepted}"
+    );
+
+    for path in [
+        "/differential/query/AbCdEf123456/",
+        "/differential/query/all/?order=newest",
+        "/differential/query/active/?after=1",
+    ] {
+        let response = get(&test_db, Config::default(), path, alice).await;
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    }
+    let anonymous = get(
+        &test_db,
+        Config::default(),
+        "/differential/query/all/",
+        None,
+    )
+    .await;
+    assert_eq!(anonymous.status(), StatusCode::MISDIRECTED_REQUEST);
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_namedquery (userPHID, engineClassName, queryName, \
+               queryKey, sequence, isBuiltin, isDisabled, dateCreated, dateModified) VALUES \
+             ('PHID-USER-alice', 'DifferentialRevisionSearchEngine', 'Mine', 'all', 1, 1, 0, \
+               1, 1)",
+        )
+        .await;
+    let renamed = get(
+        &test_db,
+        Config::default(),
+        "/differential/query/all/",
+        alice,
+    )
+    .await;
+    assert_eq!(renamed.status(), StatusCode::MISDIRECTED_REQUEST);
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn the_queue_marks_merge_conflicts() {
     let Some(test_db) = setup(true).await else {

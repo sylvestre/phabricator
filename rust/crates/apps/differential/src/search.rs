@@ -1269,6 +1269,45 @@ impl<'a> PageData<'a> {
     }
 }
 
+/// A page of the revision list of `DifferentialRevisionSearchEngine`'s
+/// "Authored" (by `author`) and "All Revisions" queries, `size` at a time
+/// after the revision `after` (the pager's cursor), most recently updated
+/// first: the revisions and the ID of the last one when there are more
+/// (`AphrontCursorPagerView`). A cursor which isn't a revision the viewer
+/// sees and an overheated query (whose partial results PHP shows) are left
+/// to PHP.
+pub async fn list_page(
+    request: &ApiRequest<'_>,
+    author: Option<&Phid>,
+    size: usize,
+    after: Option<i64>,
+) -> Result<(Vec<Revision>, Option<i64>), MethodError> {
+    let query = Revisions {
+        request,
+        constraints: Constraints {
+            authors: author.map(|author| vec![author.as_str().to_owned()]),
+            ..Constraints::default()
+        },
+        order: Order::Updated,
+        memory: std::sync::Mutex::default(),
+    };
+    let cursor = after.map(|id| pager::Cursor {
+        text: id.to_string(),
+        truthy: id != 0,
+    });
+    let mut found = pager::execute(&query, cursor.as_ref(), Direction::Forward, size + 1)
+        .await
+        .map_err(|error| match error {
+            MethodError::Conduit { .. } => {
+                MethodError::Unsupported("invalid or overheated queries")
+            }
+            other => other,
+        })?;
+    let next = (found.len() > size).then(|| found[size - 1].id);
+    found.truncate(size);
+    Ok((found, next))
+}
+
 /// `differential.revision.search`.
 pub struct RevisionSearch;
 
