@@ -28,7 +28,11 @@
 //! stored custom fields ([`custom_fields`]): Mozilla's Bugzilla bug ID and
 //! uplift request, and the auditors. Mozilla's AI change request and
 //! approval (`ai-change.request`, `ai-change.approve`, [`ai_change`]),
-//! without a diff update.
+//! without a diff update. "Request Review" with new texts, custom fields
+//! and a new diff (moz-phab's update of a revision which isn't under
+//! review): both void reviews, each from the reviewers before the edit.
+//! The author's request publishes a draft (`promotion.source`), which
+//! broadcasts for the first time.
 //! Transactions without effect are
 //! dropped, as the Conduit editor continues on no effect, so arc's
 //! `differential.updaterevision` (the diff and every field of the message)
@@ -39,8 +43,9 @@
 //! ([`publish_buildable()`]).
 //!
 //! Without `objectIdentifier`, a new revision (`core:create`): a diff, a
-//! title, a summary and a test plan, reviewers, subscribers and tags,
-//! whose texts have no remarkup effect (mentions, references, files and
+//! title, a summary and a test plan, reviewers, subscribers, tags, the
+//! stored custom fields and, last, its parents (moz-phab's stacks), whose
+//! texts have no remarkup effect (mentions, references, files and
 //! dependencies of new revisions are left to PHP). New revisions are
 //! drafts which don't broadcast, and this fork doesn't promote drafts in
 //! the editor (moz-phab requests review): Herald's mail actions are
@@ -483,8 +488,9 @@ fn wanted_inline(wanted: &mut Wanted, kind: &str, value: &Value) -> Result<(), M
 }
 
 /// The transactions of a new revision: a diff and a title, which PHP
-/// requires, and lists or texts. Comments, actions and stack edits of new
-/// revisions are left to PHP.
+/// requires, lists or texts, and its parents (moz-phab's stacks), last, as
+/// the edge transaction is written after the others. Comments, actions and
+/// other stack edits of new revisions are left to PHP.
 fn check_creation(wanted: &Wanted) -> Result<(), MethodError> {
     if wanted.update.is_none() || wanted.title.is_none() {
         // "You must specify an initial diff", "Revisions must have a title".
@@ -502,12 +508,17 @@ fn check_creation(wanted: &Wanted) -> Result<(), MethodError> {
                 | Action::Custom(_)
         )
     };
+    let parents = matches!(wanted.stack, Some((edges::REVISION_DEPENDS_ON_REVISION, _)));
+    let order = match wanted.order.split_last() {
+        Some((Action::Stack, before)) if parents => before,
+        _ => &wanted.order[..],
+    };
     // Inline comments "can not be added while creating a revision", nor
     // marked as done.
     if wanted.comment.is_some()
         || !wanted.inlines.is_empty()
         || !wanted.inline_done.is_empty()
-        || !wanted.order.iter().all(ported)
+        || !order.iter().all(ported)
     {
         return Err(MethodError::Unsupported("creations not ported"));
     }
@@ -515,14 +526,26 @@ fn check_creation(wanted: &Wanted) -> Result<(), MethodError> {
 }
 
 /// Several actions, but those whose combination isn't ported: stack edits
-/// (written with the links), "Request Review" (whose void comes later),
-/// reviews or author actions with a reviewer edit (both change reviewers),
-/// and closing with another action on the review.
+/// (written with the links) but the parents of a new revision, which
+/// [`check_creation()`] puts last, "Request Review" with more than texts,
+/// custom fields and a new diff (moz-phab's update of a revision which
+/// isn't under review), reviews or author actions with a reviewer edit
+/// (both change reviewers), and closing with another action on the review.
 fn check_combination(wanted: &Wanted, is_new: bool) -> Result<(), MethodError> {
     if wanted.order.len() < 2 {
         return Ok(());
     }
     let has = |action| wanted.order.contains(&action);
+    let requests_review = wanted.author_action == Some(AuthorAction::RequestReview);
+    let with_request = |action: &Action| {
+        matches!(
+            action,
+            Action::Author | Action::Title | Action::Text(_) | Action::Update | Action::Custom(_)
+        )
+    };
+    if requests_review && !wanted.order.iter().all(with_request) {
+        return Err(MethodError::Unsupported("several actions"));
+    }
     // `DifferentialAIChangeEditorExtension` refuses a request with a diff
     // update, which would lapse an approval too; closing and a buildable's
     // status set properties too.
@@ -538,9 +561,10 @@ fn check_combination(wanted: &Wanted, is_new: bool) -> Result<(), MethodError> {
     // A new diff voids reviews, which actions on reviewers would see; a
     // reviewer edit without effect is dropped, which is checked once
     // planned.
-    let changes_reviewers = has(Action::Review) || has(Action::Author);
-    if has(Action::Stack)
-        || wanted.author_action == Some(AuthorAction::RequestReview)
+    // A new diff and "Request Review" each void reviews, as the reviewers
+    // were before the edit (`adjustTransactionValues()`).
+    let changes_reviewers = has(Action::Review) || (has(Action::Author) && !requests_review);
+    if (has(Action::Stack) && !is_new)
         || (has(Action::Reviewers) && (has(Action::Review) || has(Action::Author)))
         || (has(Action::Update) && changes_reviewers && !is_new)
     {
@@ -653,6 +677,7 @@ fn new_revision(request: &ApiRequest<'_>, actor: &str) -> (Revision, Facts) {
         subscribers: Vec::new(),
         muted: Vec::new(),
         old_recipients: (Vec::new(), Vec::new()),
+        first_broadcast: false,
         properties: Some(Map::new()),
     };
     (revision, facts)
@@ -721,6 +746,9 @@ struct Facts {
     muted: Vec<String>,
     /// `buildOldRecipientLists()`: the mail recipients before the edit.
     old_recipients: (Vec<Value>, Vec<Value>),
+    /// Whether the edit broadcasts the revision for the first time: the
+    /// author's "Request Review" of a draft (`isFirstBroadcast()`).
+    first_broadcast: bool,
     /// The `properties`, as PHP decodes them; `None` when they are not a
     /// dictionary, which edits setting a property leave to PHP.
     properties: Option<Map<String, Value>>,
@@ -774,6 +802,7 @@ impl Facts {
                 .await?,
             muted: destinations(database, &revision.phid, edges::MUTED_BY).await?,
             old_recipients: (Vec::new(), Vec::new()),
+            first_broadcast: false,
             properties,
         };
         facts.old_recipients = mail_recipients(revision, &facts);
@@ -1328,6 +1357,11 @@ fn new_review_status(revision: &Revision, sticky_accept: bool) -> Option<String>
     Some(status.to_owned())
 }
 
+/// An author action, its transaction, and whether it is "Request Review"
+/// of a draft, whose transaction says the author published it
+/// (`promotion.source`).
+type PlannedAuthor = (AuthorAction, String, bool);
+
 /// The reviewers a void affects: their row IDs and PHIDs.
 type Voided = Vec<(i64, String)>;
 
@@ -1351,7 +1385,7 @@ struct Actions {
     /// The review, its transaction and its reviewers.
     review: Option<(Review, String, Vec<ReviewerUpdate>)>,
     /// The author's action and its transaction.
-    author_action: Option<(AuthorAction, String)>,
+    author_action: Option<PlannedAuthor>,
     /// The `differential.revision.title` transaction, with the old title.
     title: Option<(String, String)>,
     /// The summary and test plan transactions: the field, its PHID, the
@@ -1402,7 +1436,7 @@ impl Actions {
             match action {
                 Action::Review => phids.extend(self.review.iter().map(|(_, phid, _)| phid)),
                 Action::Author => {
-                    phids.extend(self.author_action.iter().map(|(_, phid)| phid));
+                    phids.extend(self.author_action.iter().map(|(_, phid, _)| phid));
                     phids.extend(self.void.iter().map(|(phid, _, _)| phid));
                 }
                 Action::Title => phids.extend(self.title.iter().map(|(phid, _)| phid)),
@@ -1883,7 +1917,7 @@ fn worker_state(
         "excludeMailRecipientPHIDs": [],
         "custom": {
             "changedPriorToCommitURI": null,
-            "firstBroadcast": false,
+            "firstBroadcast": facts.first_broadcast,
             "isDraftDemotion": null,
         },
         "custom.encoding": [],
@@ -2120,12 +2154,13 @@ fn plan_author_action(
                     .is_some_and(php::is_truthy);
             allowed && !revision.is_closed()
         }
-        // Members of #secure-revision may request review of drafts.
+        // Members of #secure-revision may request review of drafts. The
+        // author's request publishes a draft.
         AuthorAction::RequestReview => {
             is_author
-                && facts.should_broadcast
+                && (facts.should_broadcast || status == "draft")
                 && !revision.is_closed()
-                && !matches!(status, "draft" | "needs-review")
+                && status != "needs-review"
         }
         AuthorAction::Reclaim => is_author && facts.should_broadcast && status == "abandoned",
     };
@@ -2562,11 +2597,17 @@ async fn plan_author(
     request: &ApiRequest<'_>,
     action: AuthorAction,
     revision: &mut Revision,
-    facts: &Facts,
+    facts: &mut Facts,
     actor: &str,
-) -> Result<(Option<(AuthorAction, String)>, Option<PlannedVoid>), MethodError> {
+) -> Result<(Option<PlannedAuthor>, Option<PlannedVoid>), MethodError> {
     let old_status = revision.status.clone();
     plan_author_action(request, action, revision, facts, actor)?;
+    if action == AuthorAction::RequestReview {
+        // setShouldBroadcast(true): a draft's first broadcast
+        // (`didApplyTransactions()`), which Herald sees too.
+        facts.first_broadcast = !facts.should_broadcast;
+        facts.should_broadcast = true;
+    }
     let void = if action == AuthorAction::RequestReview {
         // "Changes Planned" then "Request Review" keeps sticky accepts.
         let force = if old_status == "changes-planned" {
@@ -2580,7 +2621,9 @@ async fn plan_author(
     } else {
         None
     };
-    Ok((Some((action, transaction_phid())), void))
+    // getRevisionActionMetadata().
+    let promotes = action == AuthorAction::RequestReview && old_status == "draft";
+    Ok((Some((action, transaction_phid(), promotes)), void))
 }
 
 /// The planned title and text field edits.
@@ -2800,7 +2843,7 @@ async fn plan_merge_checks(
         return Ok(checks);
     }
     // Whether the revision lands at all changed.
-    let abandons = matches!(actions.author_action, Some((AuthorAction::Abandon, _)))
+    let abandons = matches!(actions.author_action, Some((AuthorAction::Abandon, ..)))
         || actions.close.is_some();
     if (abandons || rewiring.count() > 0) && merge_checks::enabled(request, revision).await? {
         checks.push(MergeCheck::Stack(phid));
@@ -2909,7 +2952,7 @@ fn new_comment(text: String) -> (String, String, String) {
 /// The planned review and author action.
 type ReviewActions = (
     Option<(Review, String, Vec<ReviewerUpdate>)>,
-    (Option<(AuthorAction, String)>, Option<PlannedVoid>),
+    (Option<PlannedAuthor>, Option<PlannedVoid>),
 );
 
 /// The review and the author's action, with their transactions.
@@ -2968,6 +3011,11 @@ async fn plan_states(
         _ => None,
     };
     let mut properties = Vec::new();
+    // "Request Review" broadcasts the revision (`setShouldBroadcast()`),
+    // which comes with no other action setting a property.
+    if wanted.author_action == Some(AuthorAction::RequestReview) {
+        properties.push(("draft.broadcast".to_owned(), json!(true)));
+    }
     let close = if wanted.close {
         properties.extend(plan_close(request, revision, facts, (actor, false)).await?);
         Some(transaction_phid())
@@ -3411,10 +3459,10 @@ async fn write_actions(
             inline_state::write(request, plan, state, connection).await?;
         }
         write_action(request, plan, *action, metadata, connection).await?;
-    }
-    // "Request Review", the only action, is followed by its void.
-    if let Some((phid, reviewers, force)) = &plan.actions.void {
-        write_void(request, plan, (phid, reviewers, force), connection).await?;
+        // "Request Review" is followed by its void (`expandTransaction()`).
+        if let (Action::Author, Some((phid, reviewers, force))) = (action, &plan.actions.void) {
+            write_void(request, plan, (phid, reviewers, force), connection).await?;
+        }
     }
     if let Some((_, state)) = state.filter(|(at, _)| *at >= plan.actions.order.len()) {
         inline_state::write(request, plan, state, connection).await?;
@@ -3496,15 +3544,8 @@ async fn write_action(
             }
         }
         Action::Author => {
-            if let Some((action, phid)) = &actions.author_action {
-                let row = (
-                    phid.as_str(),
-                    action.transaction_type(),
-                    "false",
-                    "true",
-                    metadata,
-                );
-                insert_transaction(request, plan, connection, row).await?;
+            if let Some(author) = &actions.author_action {
+                write_author_action(request, plan, author, metadata, connection).await?;
             }
         }
         Action::Custom(_) | Action::Buildable | Action::Close | Action::AiChange => {
@@ -3571,6 +3612,25 @@ async fn write_action(
         Action::Stack => {}
     }
     Ok(())
+}
+
+/// The transaction of an author action.
+async fn write_author_action(
+    request: &ApiRequest<'_>,
+    plan: &Plan,
+    (action, phid, promotes): &PlannedAuthor,
+    metadata: &str,
+    connection: &mut phab_db::sqlx::MySqlConnection,
+) -> Result<(), MethodError> {
+    let promotion = promotes.then(|| group_metadata(plan, json!({"promotion.source": "author"})));
+    let row = (
+        phid.as_str(),
+        action.transaction_type(),
+        "false",
+        "true",
+        promotion.as_deref().unwrap_or(metadata),
+    );
+    insert_transaction(request, plan, connection, row).await
 }
 
 /// The transaction of an action with its own metadata: closing, a

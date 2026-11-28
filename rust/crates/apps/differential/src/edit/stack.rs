@@ -1,6 +1,6 @@
 //! `parents.add`, `.remove` and `.set`, and the same for `children`: the
 //! "depends on" edges from the revision (5) or to it (6), with the inverse
-//! edit of each revision they link.
+//! edit of each revision they link. A new revision gets parents only.
 
 use phab_conduit::{ApiRequest, MethodError};
 use phab_db::edges;
@@ -32,16 +32,8 @@ pub(super) async fn plan(
             "revisions depending on themselves",
         ));
     }
-    let can_edit = crate::storage::can_edit(
-        database,
-        &context.config,
-        &request.viewer,
-        revision,
-        request.now,
-    )
-    .await
-    .map_err(MethodError::internal)?;
-    if !can_edit {
+    // A new revision's parents need nothing.
+    if !super::can_edit(request, revision).await? {
         return Err(MethodError::Unsupported("edits the actor may not make"));
     }
     let mut phids = added.clone();

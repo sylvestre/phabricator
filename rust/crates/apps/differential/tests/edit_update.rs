@@ -352,6 +352,242 @@ async fn updates_the_diff_like_php() {
     );
 }
 
+/// The type, old and new values of the transactions of `phid`, without the
+/// metadata's group.
+async fn transactions_of(test_db: &TestDatabase, phid: &str) -> Vec<String> {
+    let sql = format!(
+        "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, metadata) AS value FROM \
+         `{{ns}}_differential`.differential_transaction WHERE objectPHID = '{phid}' ORDER BY id"
+    );
+    values(test_db, &sql)
+        .await
+        .iter()
+        .map(|row| {
+            let end = row
+                .find(",\"core.groupID\"")
+                .or_else(|| row.find("\"core.groupID\""))
+                .unwrap_or(row.len());
+            row[..end].to_owned()
+        })
+        .collect()
+}
+
+/// moz-phab's `create_revision()`, by an administrator (whose bug ID PHP
+/// doesn't check with BMO): an empty summary (no effect), a blocking
+/// reviewer, the bug ID, then the diff.
+#[tokio::test]
+async fn creates_revisions_like_moz_phab() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    let params = json!({"transactions": [
+        {"type": "title", "value": "Bug 1002 - Fabrique contract change r=bob!"},
+        {"type": "summary", "value": ""},
+        {"type": "testPlan", "value": "Ran the contract."},
+        {"type": "reviewers.set", "value": ["blocking(PHID-USER-bob)"]},
+        {"type": "bugzilla.bug-id", "value": "1002"},
+        {"type": "update", "value": "PHID-DIFF-new"},
+    ]});
+    let result = answer(edit(&context, ALICE, params).await);
+    let phid = result["object"]["phid"].as_str().unwrap_or_default();
+    assert_eq!(result["transactions"].as_array().map(Vec::len), Some(6));
+    let rows = transactions_of(&test_db, phid).await;
+    let types: Vec<&str> = rows
+        .iter()
+        .map(|row| row.split(' ').next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        types,
+        [
+            "core:create",
+            "differential.revision.title",
+            "differential.revision.testplan",
+            "differential.revision.reviewers",
+            "core:customfield",
+            "differential:update",
+        ]
+    );
+    assert_eq!(
+        rows[4],
+        "core:customfield null \"1002\" {\"customfield:key\":\"differential:bugzilla-bug-id\",\
+         \"core.create\":true"
+    );
+    assert_eq!(
+        values(
+            &test_db,
+            "SELECT CONCAT(reviewerPHID, ' ', reviewerStatus) AS value FROM \
+             `{ns}_differential`.differential_reviewer WHERE revisionPHID NOT IN \
+             ('PHID-DREV-1', 'PHID-DREV-2')"
+        )
+        .await,
+        ["PHID-USER-bob blocking"]
+    );
+    assert_eq!(
+        values(
+            &test_db,
+            "SELECT CONCAT_WS(' ', status, summary = '') AS value FROM \
+             `{ns}_differential`.differential_revision WHERE id = 3"
+        )
+        .await,
+        ["draft 1"]
+    );
+}
+
+/// moz-phab's stacks: a new revision with its parent, last.
+#[tokio::test]
+async fn creates_revisions_with_parents() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let params = creation(&[json!({"type": "parents.add", "value": ["PHID-DREV-2"]})]);
+    let result = answer(edit(&context, ALICE, params).await);
+    let phid = result["object"]["phid"].as_str().unwrap_or_default();
+    assert_eq!(result["transactions"].as_array().map(Vec::len), Some(6));
+    let rows = transactions_of(&test_db, phid).await;
+    assert_eq!(
+        rows.last().map(String::as_str),
+        Some("core:edge [] [\"PHID-DREV-2\"] {\"edge:type\":5,\"core.create\":true")
+    );
+    assert_eq!(
+        transactions_of(&test_db, "PHID-DREV-2").await,
+        [format!("core:edge [] [\"{phid}\"] {{\"edge:type\":6")]
+    );
+    let sql = format!(
+        "SELECT CONCAT_WS(' ', src = '{phid}', type, dst = '{phid}') AS value FROM \
+         `{{ns}}_differential`.edge WHERE src = '{phid}' OR dst = '{phid}' ORDER BY type"
+    );
+    assert_eq!(values(&test_db, &sql).await, ["1 5 0", "0 6 1"]);
+
+    // Children, and parents before other transactions, are left to PHP.
+    for params in [
+        creation(&[json!({"type": "children.add", "value": ["PHID-DREV-2"]})]),
+        json!({"transactions": [
+            {"type": "parents.add", "value": ["PHID-DREV-2"]},
+            {"type": "update", "value": "PHID-DIFF-new"},
+            {"type": "title", "value": "T"},
+            {"type": "testPlan", "value": "P"},
+        ]}),
+    ] {
+        assert!(
+            matches!(
+                edit(&context, ALICE, params.clone()).await,
+                Response::Fallback(_)
+            ),
+            "{params}"
+        );
+    }
+}
+
+/// moz-phab's `update_revision()` of a revision which isn't under review:
+/// unchanged fields, the new diff, then "Request Review". Each voids the
+/// reviews as they were before the edit.
+#[tokio::test]
+async fn updates_and_requests_review_like_moz_phab() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let params = json!({
+        "objectIdentifier": 1,
+        "transactions": [
+            {"type": "title", "value": "Open"},
+            {"type": "summary", "value": ""},
+            {"type": "update", "value": "PHID-DIFF-new"},
+            {"type": "request-review", "value": true},
+        ],
+    });
+    let result = answer(edit(&context, ALICE, params).await);
+    assert_eq!(result["transactions"].as_array().map(Vec::len), Some(4));
+    assert_eq!(
+        transactions_of(&test_db, "PHID-DREV-1").await,
+        [
+            "differential:update \"PHID-DIFF-1\" \"PHID-DIFF-new\" {",
+            "differential.revision.void false {\"5\":\"PHID-USER-bob\"} {\"void.force\":[]",
+            "differential.revision.request false true {",
+            "differential.revision.void false {\"5\":\"PHID-USER-bob\",\"6\":\"PHID-USER-carol\"} \
+             {\"void.force\":[\"accepted\"]",
+        ]
+    );
+    assert_eq!(
+        values(
+            &test_db,
+            "SELECT CONCAT_WS(' ', status, properties) AS value FROM \
+             `{ns}_differential`.differential_revision WHERE id = 1"
+        )
+        .await,
+        ["needs-review {\"lines.added\":3,\"lines.removed\":1,\"draft.broadcast\":true}"]
+    );
+    assert_eq!(
+        values(
+            &test_db,
+            "SELECT CONCAT(reviewerPHID, ' ', COALESCE(voidedPHID, '-')) AS value FROM \
+             `{ns}_differential`.differential_reviewer ORDER BY id"
+        )
+        .await,
+        [
+            "PHID-USER-bob PHID-USER-alice",
+            "PHID-USER-carol PHID-USER-alice"
+        ]
+    );
+}
+
+/// The same of a draft, which the author's request publishes for the
+/// first time.
+#[tokio::test]
+async fn publishes_drafts_like_moz_phab() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET status = 'draft', \
+             properties = '{\"draft.broadcast\":false}' WHERE id = 1; \
+             DELETE FROM `{ns}_differential`.differential_reviewer WHERE id = 6; \
+             UPDATE `{ns}_differential`.differential_reviewer SET reviewerStatus = 'added' \
+             WHERE id = 5",
+        )
+        .await;
+    let params = json!({
+        "objectIdentifier": 1,
+        "transactions": [
+            {"type": "update", "value": "PHID-DIFF-new"},
+            {"type": "request-review", "value": true},
+        ],
+    });
+    let result = answer(edit(&context, ALICE, params).await);
+    assert_eq!(result["transactions"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        transactions_of(&test_db, "PHID-DREV-1").await,
+        [
+            "differential:update \"PHID-DIFF-1\" \"PHID-DIFF-new\" {",
+            "differential.revision.request false true {\"promotion.source\":\"author\"",
+        ]
+    );
+    assert_eq!(
+        values(
+            &test_db,
+            "SELECT CONCAT_WS(' ', status, properties) AS value FROM \
+             `{ns}_differential`.differential_revision WHERE id = 1"
+        )
+        .await,
+        ["needs-review {\"draft.broadcast\":true,\"lines.added\":3,\"lines.removed\":1}"]
+    );
+    let task = values(
+        &test_db,
+        "SELECT CAST(data AS CHAR) AS value FROM `{ns}_worker`.worker_taskdata ORDER BY id \
+         DESC LIMIT 1",
+    )
+    .await;
+    let data: Value = serde_json::from_str(&task[0]).expect("JSON task data");
+    assert_eq!(data["state"]["custom"]["firstBroadcast"], json!(true));
+    assert_eq!(
+        data["state"]["mailToPHIDs"],
+        json!(["PHID-USER-alice", "PHID-USER-bob"])
+    );
+}
+
 #[tokio::test]
 async fn leaves_the_rest_to_php() {
     let Some((test_db, context)) = setup().await else {
