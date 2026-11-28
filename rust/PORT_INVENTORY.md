@@ -18,7 +18,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
-| Conduit methods | 39 | 76 | – | 2 | 3 | 120 |
+| Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
 | Web routes | 55 | – | 84 | 10 | 229 | 378 |
 
 All 3 methods not ported write.
@@ -80,7 +80,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `differential.parsecommitmessage` | stable | shadowed |  |
 | `differential.query` | frozen | shadowed |  |
 | `differential.querydiffs` | frozen | shadowed |  |
-| `differential.revision.edit` | stable | ported, not routed | write; ported for the actions `parity/writes/` covers (with Mozilla's `inline.done`, `parity/writes/inline-done.json`, and `ai-change.request` and `ai-change.approve`, `parity/writes/ai-change.json` after `scripts/seed-dev-ai-change.sql`; the calls of `moz-phab submit`: creations with an empty summary, blocking reviewers, the bug ID and parents, and updates with "Request Review", which publishes drafts, `parity/writes/mozphab.json` with the admin's token after `scripts/seed-dev-mozphab.sql`), waits for the user's go-ahead (moz-phab, Lando). |
+| `differential.revision.edit` | stable | Rust | write; ported for the actions `parity/writes/` covers (with Mozilla's `inline.done`, `parity/writes/inline-done.json`, and `ai-change.request` and `ai-change.approve`, `parity/writes/ai-change.json` after `scripts/seed-dev-ai-change.sql`; the calls of `moz-phab submit`: creations with an empty summary, blocking reviewers, the bug ID and parents, and updates with "Request Review", which publishes drafts, `parity/writes/mozphab.json` with the admin's token after `scripts/seed-dev-mozphab.sql`); matched PHP on real moz-phab submits (`parity/clients/moz-phab.json`, `scripts/client-parity.py`), no Lando contract run yet. |
 | `differential.revision.search` | stable | shadowed | with Mozilla's `fields.aiChange` (`DifferentialAIChangeSearchEngineExtension`, Bug 2091563; `parity/ai-change.json`, after `scripts/seed-dev-ai-change.sql`) |
 | `differential.setdiffproperty` | stable | Rust | with moz-phab's integral float times in `local:commits`, written as PHP writes them (`parity/writes/mozphab.json`); other floats left to PHP |
 | `differential.updaterevision` | frozen | Rust | write (frozen; `differential.revision.edit` replaces it): the update and field transactions through the Rust editor (`legacy_edit.rs`); left to PHP: revisions the caller doesn't own, what the editor leaves to PHP. Scenarios in `parity/writes/legacy.json`. |
@@ -791,6 +791,6 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 
 ## Routing what is ported
 
-Every method ported is routed, except `differential.revision.edit`, which waits for the moz-phab and Lando contract runs, and `auth.logout`, which waits for the login review. The Harbormaster methods CI and Lando call are verified by write parity only: the dev stack has no CI client.
+Every method ported is routed, except `auth.logout`, which waits for the login review. `differential.revision.edit` matched PHP on real moz-phab submits; Lando hasn't been run against it. The Harbormaster methods CI and Lando call are verified by write parity only: the dev stack has no CI client.
 
 Rebuild this file's tables when routes or methods change: the counts come from the code, not from usage. Usage counts (nginx logs, `conduit_methodcalllog`, RUST_PORT_PLAN.md §2) should order what is ported next.

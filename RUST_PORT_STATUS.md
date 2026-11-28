@@ -1082,3 +1082,18 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
   of moz-phab to PHP ("creations PHP refuses", "several actions") and
   `differential.setdiffproperty` `local:commits` too ("values with floats"); porting
   these call shapes is under way.
+
+## 2026-11-28 (evening): moz-phab through Rust
+
+- Ported moz-phab's call shapes: `setdiffproperty` `local:commits` with integral float
+  times (PHP 8.4 writes `1795176000.0` as `1795176000`), creations with `parents.add`
+  last (stacks), updates with `request-review` (both voids, `draft.broadcast`, and the
+  author's promotion of a draft: `promotion.source`, first broadcast).
+- `parity/writes/mozphab.json` (admin, after `scripts/seed-dev-mozphab.sql`): 9 same /
+  2 to PHP (no test plan; a fractional time). `actions.json`: 8 / 3. moz-phab contract
+  (`client-parity.py`): 4 / 4 the same, Rust answering every call but the refused one.
+- `differential.revision.edit` is now routed (Conduit 40 Rust / 76 shadowed / 1 ported
+  not routed). No Lando contract run yet.
+- Still to PHP for moz-phab: WIP submits (`plan-changes` with an update or creation),
+  creations by non-admins with a bug ID (checked against BMO), mentions or "Depends on"
+  in new revisions' texts.
