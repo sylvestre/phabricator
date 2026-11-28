@@ -1,0 +1,4 @@
+[
+  {"name": "carol, without a BMO account, moves D9111 to bug 1002 (PHP refuses)", "method": "differential.revision.edit", "params": {"objectIdentifier": 9111, "transactions": [{"type": "bugzilla.bug-id", "value": "1002"}]}},
+  {"name": "carol, without a BMO account, clears D9111's bug (no BMO request)", "method": "differential.revision.edit", "params": {"objectIdentifier": 9111, "transactions": [{"type": "bugzilla.bug-id", "value": ""}]}}
+]
