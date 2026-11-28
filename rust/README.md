@@ -121,6 +121,12 @@ projects and revisions in every review state, printing a `phsid` cookie per
 user. With the cookie set, open `http://phabricator.test/rust-ui/on`
 through the proxy on `localhost:1090`.
 
+The `fake-bmo` service answers at `http://bmo.test`, the stack's
+`bugzilla.url`, the bug checks of revisions' Bugzilla bug IDs with fixed
+answers (`docker/fake-bmo/server.py` lists them), and
+`scripts/seed-dev-bmo.sql` gives alice and bob BMO accounts, so their bug
+IDs pass as they would against BMO.
+
 To use the stack from other machines, `rust/docker-compose.tailscale.yml`
 puts it on a tailnet (its header says how to log the node in), and
 `./bin/auth recover <user> --force-full-session`, run in the PHP container,
