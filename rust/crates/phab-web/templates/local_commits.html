@@ -1,5 +1,8 @@
 <section class="local-commits">
   <h2>Commits</h2>
+  {%- if let Some(tool) = submitted_with %}
+  <p class="muted submitted-with">Submitted with {{ tool }}.</p>
+  {%- endif %}
   {%- if let Some(table) = local_commits %}
   <table class="hm-table">
     <thead><tr><th>Commit</th>{% if table.has_tree %}<th>Tree</th>{% endif %}{% if table.has_local %}<th>Local</th>{% endif %}<th>Parents</th><th>Author</th><th>Summary</th><th>Date</th></tr></thead>

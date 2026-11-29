@@ -46,6 +46,12 @@ Pages ported so far:
 Stories, transactions and parts of a page that aren't ported are left out
 with a link to the old interface.
 
+A few things on the Rust pages are Fabrique-only: PHP doesn't show them,
+and they only read what PHP writes. The revision page says which tool and
+working copy submitted the diff shown ("Submitted with moz-phab, from a
+Jujutsu working copy", from the diff's `creationMethod`); see
+[`RUST_PORT_JJ.md`](../RUST_PORT_JJ.md).
+
 Pages share the session cookie with PHP, and their CSRF tokens are the ones
 PHP makes and accepts (`phab_auth::csrf`), so forms and Conduit calls posted
 to PHP from a Rust page work. Changes to objects still go through PHP: the

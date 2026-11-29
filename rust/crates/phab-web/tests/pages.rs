@@ -952,7 +952,8 @@ async fn revisions_show_their_local_commits() {
                commitIdentifier, epoch, auditStatus, summary, importStatus) VALUES \
              (1, 'PHID-CMIT-base', '82d4bd3ec42e45276c1f1519a1ba0aae9ce2c121', 1, 'none', 'init', 15); \
              UPDATE `{ns}_differential`.differential_diff \
-               SET sourceControlBaseRevision = '82d4bd3ec42e' WHERE id = 7; \
+               SET sourceControlBaseRevision = '82d4bd3ec42e', creationMethod = 'moz-phab-jj' \
+               WHERE id = 7; \
              INSERT INTO `{ns}_differential`.differential_diffproperty (diffID, name, data, \
                dateCreated, dateModified) VALUES (7, 'local:commits', \
                '{\"76851d34c1bf52c94cf2c7c9793920519b18a747\": {\"author\": \"Alice\", \
@@ -977,6 +978,11 @@ async fn revisions_show_their_local_commits() {
     let page = text(response).await;
     assert!(
         page.contains("<th>Commit</th><th>Tree</th><th>Parents</th>"),
+        "{page}"
+    );
+    // Fabrique-only: what created the diff.
+    assert!(
+        page.contains("Submitted with moz-phab, from a Jujutsu working copy."),
         "{page}"
     );
     assert!(page.contains("<code>76851d34c1bf</code>"), "{page}");

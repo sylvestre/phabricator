@@ -351,11 +351,92 @@ pub(crate) async fn load<S: WebState>(
     rows(&local, &commits).map(Some)
 }
 
+/// Fabrique-only, not in PHP's interface: what created the diff, from
+/// its `creationMethod`, so that reviewers see which tool and working
+/// copy (Git, Mercurial, Jujutsu) a revision comes from. moz-phab writes
+/// `moz-phab-<vcs>`, then `-cinnabar`, `-uplift` and `-lando` when they
+/// apply (`build_creation_method()`); other values are shown as they are.
+fn describe_creation_method(method: &str) -> Option<String> {
+    if method.is_empty() {
+        return None;
+    }
+    let Some(rest) = method.strip_prefix("moz-phab-") else {
+        return Some(method.to_owned());
+    };
+    let mut parts = rest.split('-');
+    let working_copy = match parts.next() {
+        Some("git") => "Git",
+        Some("hg") => "Mercurial",
+        Some("jj") => "Jujutsu",
+        _ => return Some(method.to_owned()),
+    };
+    let mut notes = Vec::new();
+    for part in parts {
+        notes.push(match part {
+            "cinnabar" => "through git-cinnabar",
+            "uplift" => "an uplift",
+            "lando" => "by Lando",
+            _ => return Some(method.to_owned()),
+        });
+    }
+    let mut text = format!("moz-phab, from a {working_copy} working copy");
+    if !notes.is_empty() {
+        text.push_str(&format!(" ({})", notes.join(", ")));
+    }
+    Some(text)
+}
+
+/// Fabrique-only: "Submitted with" of the diff with this ID
+/// ([`describe_creation_method()`]).
+pub(crate) async fn submitted_with<S: WebState>(
+    state: &S,
+    diff_id: i64,
+) -> Result<Option<String>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT creationMethod FROM {} WHERE id = ?",
+        database.table("differential", "differential_diff")
+    );
+    let internal = |error: phab_db::DbError| PageError::Internal(Box::new(error));
+    let row = phab_db::sqlx::query(&sql)
+        .bind(diff_id)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(|error| internal(error.into()))?;
+    Ok(match row {
+        Some(row) => rows::opt_text(&row, "creationMethod")
+            .map_err(internal)?
+            .and_then(|method| describe_creation_method(&method)),
+        None => None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn describes_what_created_the_diff() {
+        let describe = describe_creation_method;
+        assert_eq!(
+            describe("moz-phab-jj").as_deref(),
+            Some("moz-phab, from a Jujutsu working copy")
+        );
+        assert_eq!(
+            describe("moz-phab-jj-cinnabar-lando").as_deref(),
+            Some("moz-phab, from a Jujutsu working copy (through git-cinnabar, by Lando)")
+        );
+        assert_eq!(
+            describe("moz-phab-git-uplift").as_deref(),
+            Some("moz-phab, from a Git working copy (an uplift)")
+        );
+        assert_eq!(describe("arc").as_deref(), Some("arc"));
+        assert_eq!(describe("moz-phab-svn").as_deref(), Some("moz-phab-svn"));
+        assert_eq!(describe("moz-phab-jj-x").as_deref(), Some("moz-phab-jj-x"));
+        assert_eq!(describe(""), None);
+    }
 
     fn render(value: Value) -> Result<LocalCommits, PageError> {
         rows(&entries(&value)?, &HashMap::new())
