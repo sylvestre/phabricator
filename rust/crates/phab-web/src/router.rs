@@ -200,6 +200,63 @@ fn profile_menus<S: WebState>() -> Router<Arc<S>> {
         )
 }
 
+/// The writes of the profile menus: hiding, pinning and reordering items.
+fn profile_menu_writes<S: WebState>() -> Router<Arc<S>> {
+    Router::new()
+        .route(
+            "/portal/view/{id}/hide/{item}/",
+            routing::get(profile_menu::hide_portal::<S>).post(profile_menu::hide_portal::<S>),
+        )
+        .route(
+            "/portal/view/{id}/default/{item}/",
+            routing::get(profile_menu::default_portal::<S>).post(profile_menu::default_portal::<S>),
+        )
+        .route(
+            "/portal/view/{id}/reorder/{mode}/",
+            routing::get(profile_menu::reorder_portal::<S>).post(profile_menu::reorder_portal::<S>),
+        )
+        .route(
+            "/project/{id}/item/hide/{item}/",
+            routing::get(profile_menu::hide_project::<S>).post(profile_menu::hide_project::<S>),
+        )
+        .route(
+            "/project/{id}/item/default/{item}/",
+            routing::get(profile_menu::default_project::<S>)
+                .post(profile_menu::default_project::<S>),
+        )
+        .route(
+            "/project/{id}/item/reorder/{mode}/",
+            routing::get(profile_menu::reorder_project::<S>)
+                .post(profile_menu::reorder_project::<S>),
+        )
+        .route(
+            "/home/menu/hide/{item}/",
+            routing::get(profile_menu::hide_home::<S>).post(profile_menu::hide_home::<S>),
+        )
+        .route(
+            "/home/menu/default/{item}/",
+            routing::get(profile_menu::default_home::<S>).post(profile_menu::default_home::<S>),
+        )
+        .route(
+            "/home/menu/reorder/{mode}/",
+            routing::get(profile_menu::reorder_home::<S>).post(profile_menu::reorder_home::<S>),
+        )
+        .route(
+            "/favorites/menu/hide/{item}/",
+            routing::get(profile_menu::hide_favorites::<S>).post(profile_menu::hide_favorites::<S>),
+        )
+        .route(
+            "/favorites/menu/default/{item}/",
+            routing::get(profile_menu::default_favorites::<S>)
+                .post(profile_menu::default_favorites::<S>),
+        )
+        .route(
+            "/favorites/menu/reorder/{mode}/",
+            routing::get(profile_menu::reorder_favorites::<S>)
+                .post(profile_menu::reorder_favorites::<S>),
+        )
+}
+
 /// Harbormaster: lists, builds, plans, steps and logs.
 fn harbormaster_routes<S: WebState>() -> Router<Arc<S>> {
     Router::new()
@@ -509,6 +566,7 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .merge(herald_routes::<S>())
         .merge(dashboards::<S>())
         .merge(profile_menus::<S>())
+        .merge(profile_menu_writes::<S>())
         .route(
             "/source/{short}/",
             routing::get(diffusion::source_root::<S>),

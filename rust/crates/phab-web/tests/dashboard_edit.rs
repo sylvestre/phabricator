@@ -527,3 +527,171 @@ async fn console_portals_and_menus_read_like_php() {
 
     test_db.drop_databases().await;
 }
+
+/// The items of portal 1: ID, builtin key, order, visibility.
+async fn portal_items(test_db: &TestDatabase) -> Vec<String> {
+    lines(
+        test_db,
+        "SELECT CONCAT_WS(' ', id, IFNULL(builtinKey, '-'), IFNULL(menuItemOrder, '-'), \
+           visibility) AS line \
+         FROM `{ns}_search`.search_profilepanelconfiguration \
+         WHERE profilePHID = 'PHID-PRTL-1' ORDER BY id",
+    )
+    .await
+}
+
+/// The menu item transactions: item, type, values, author, content
+/// source.
+async fn item_transactions(test_db: &TestDatabase) -> Vec<String> {
+    lines(
+        test_db,
+        "SELECT CONCAT_WS(' ', item.id, xaction.transactionType, xaction.oldValue, \
+           xaction.newValue, xaction.authorPHID, xaction.contentSource) AS line \
+         FROM `{ns}_search`.search_profilepanelconfigurationtransaction xaction \
+         JOIN `{ns}_search`.search_profilepanelconfiguration item \
+           ON item.phid = xaction.objectPHID ORDER BY xaction.id",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn menu_items_are_hidden_pinned_and_reordered_from_the_web() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let done = "http://phabricator.test/portal/view/1/configure/global/";
+
+    // The dialogs.
+    let (status, body) = page(&test_db, "/portal/view/1/hide/3/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Delete this menu item?"), "{body}");
+    let (_, body) = page(&test_db, "/portal/view/1/hide/manage/").await;
+    assert!(body.contains("Mandatory Item"), "{body}");
+    let (_, body) = page(&test_db, "/portal/view/1/default/3/").await;
+    assert!(body.contains("Not Defaultable"), "{body}");
+    let (_, body) = page(&test_db, "/portal/view/1/default/1/").await;
+    assert!(body.contains("Set this item as the default"), "{body}");
+    assert_eq!(
+        get(&test_db, "/portal/view/1/hide/99/").await.status(),
+        StatusCode::NOT_FOUND
+    );
+    // Bob can't edit portal 2: PHP raises its policy exception. The home
+    // menu doesn't pin.
+    assert_eq!(
+        get(&test_db, "/portal/view/2/hide/tail/").await.status(),
+        StatusCode::MISDIRECTED_REQUEST
+    );
+    let response = get(&test_db, "/home/menu/default/home.dashboard/").await;
+    assert_eq!(
+        response.status(),
+        StatusCode::NOT_FOUND,
+        "{:?}",
+        response.headers()
+    );
+
+    // Disabling a builtin item stores it, enabling it changes the row.
+    assert_eq!(
+        location(&post(&test_db, "/portal/view/1/hide/tail/", &[]).await),
+        done
+    );
+    assert_eq!(
+        location(&post(&test_db, "/portal/view/1/hide/tail/", &[]).await),
+        done
+    );
+    assert_eq!(
+        portal_items(&test_db).await,
+        [
+            "1 - 1 visible",
+            "2 - 2 visible",
+            "3 - 3 visible",
+            "4 tail 1 visible"
+        ]
+    );
+
+    // Pinning: the old default becomes visible first.
+    assert_eq!(
+        location(&post(&test_db, "/portal/view/1/default/1/", &[]).await),
+        done
+    );
+    let (_, body) = page(&test_db, "/portal/view/1/default/1/").await;
+    assert!(body.contains("Already Default"), "{body}");
+    assert_eq!(
+        location(&post(&test_db, "/portal/view/1/default/2/", &[]).await),
+        done
+    );
+
+    // Reordering: every item gets an order; stored orders always change
+    // (PHP compares the string it read with the integer).
+    let order = [("order", "3, 1")];
+    assert_eq!(
+        location(&post(&test_db, "/portal/view/1/reorder/global/", &order).await),
+        done
+    );
+    assert_eq!(
+        portal_items(&test_db).await,
+        [
+            "1 - 2 visible",
+            "2 - 3 default",
+            "3 - 1 visible",
+            "4 tail 4 visible",
+            "5 item.configure 5 visible",
+            "6 manage 6 visible"
+        ]
+    );
+    let source = phab_db::editor::WEB_SOURCE;
+    let xaction = |item: i64, kind: &str, old: &str, new: &str| {
+        format!("{item} profilepanel.{kind} {old} {new} PHID-USER-bob {source}")
+    };
+    assert_eq!(
+        item_transactions(&test_db).await,
+        [
+            xaction(4, "visibility", "\"visible\"", "\"disabled\""),
+            xaction(4, "visibility", "\"disabled\"", "\"visible\""),
+            xaction(1, "visibility", "\"visible\"", "\"default\""),
+            xaction(1, "visibility", "\"default\"", "\"visible\""),
+            xaction(2, "visibility", "\"visible\"", "\"default\""),
+            xaction(3, "order", "\"3\"", "1"),
+            xaction(1, "order", "\"1\"", "2"),
+            xaction(2, "order", "\"2\"", "3"),
+            xaction(4, "order", "\"1\"", "4"),
+            // The builtin items PHP numbered 2 and 3.
+            xaction(5, "order", "2", "5"),
+            xaction(6, "order", "3", "6"),
+        ]
+    );
+    // One publish task per edit, those of new items and without effect
+    // included.
+    let tasks = lines(
+        &test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_worker`.worker_activetask",
+    )
+    .await;
+    assert_eq!(tasks, ["11"]);
+    let new_objects = lines(
+        &test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_worker`.worker_taskdata \
+         WHERE data LIKE '%\"isNewObject\":true%'",
+    )
+    .await;
+    assert_eq!(new_objects, ["3"]);
+
+    // Deleting a stored item.
+    assert_eq!(
+        location(&post(&test_db, "/portal/view/1/hide/3/", &[]).await),
+        done
+    );
+    assert_eq!(portal_items(&test_db).await.len(), 5);
+
+    // Workflow requests and gets are PHP's.
+    let ajax = [("__ajax__", "true"), ("order", "1")];
+    assert_eq!(
+        fallback_reason(&post(&test_db, "/portal/view/1/reorder/global/", &ajax).await),
+        "a workflow request"
+    );
+    assert_eq!(
+        fallback_reason(&get(&test_db, "/portal/view/1/reorder/global/").await),
+        "reorder requests which aren't posts"
+    );
+
+    test_db.drop_databases().await;
+}

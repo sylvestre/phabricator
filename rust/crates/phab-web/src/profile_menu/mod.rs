@@ -21,6 +21,7 @@
 
 mod configure;
 mod view;
+mod writes;
 
 use std::collections::{HashMap, HashSet};
 
@@ -39,6 +40,10 @@ pub(crate) use configure::{
 };
 pub(crate) use view::{
     favorites_item, home_item, portal as portal_page, portal_item, project_item,
+};
+pub(crate) use writes::{
+    default_favorites, default_home, default_portal, default_project, hide_favorites, hide_home,
+    hide_portal, hide_project, reorder_favorites, reorder_home, reorder_portal, reorder_project,
 };
 
 use crate::error::PageError;
@@ -277,6 +282,15 @@ impl Engine {
         modes
     }
 
+    /// `getConfigureURI()`.
+    pub(crate) fn configure_uri(&self, mode: Option<Mode>) -> String {
+        match mode {
+            Some(Mode::Custom) => self.item_uri("configure/custom/"),
+            Some(Mode::Global) => self.item_uri("configure/global/"),
+            _ => self.item_uri("configure/"),
+        }
+    }
+
     /// `loadItems($mode)`.
     pub(crate) async fn load_items<S: WebState>(
         &self,
@@ -300,6 +314,19 @@ impl Engine {
             Some(custom) => *custom == viewer.user.phid,
             None => self.can_edit,
         }
+    }
+
+    /// The edit mode of the item an edit route selected (`buildResponse()`):
+    /// the item's own, except for "Edit Menu", whose mode is the route's.
+    pub(crate) fn item_mode(item: &MenuItem, route: Option<Mode>) -> Option<Mode> {
+        if item.builtin_key.as_deref() == Some(menu::ITEM_MANAGE) {
+            return route;
+        }
+        Some(if item.custom_phid.is_some() {
+            Mode::Custom
+        } else {
+            Mode::Global
+        })
     }
 
     /// The profile object's name, for the page header.
@@ -826,6 +853,24 @@ fn resolve_item(
             }
         }
         _ => return Err(PageError::Fallback("a menu item not ported")),
+    })
+}
+
+/// The index of the item an edit route names (`selectEditItem()`): the
+/// first matching item which shows in the menu, or else any matching
+/// item.
+pub(crate) fn select_edit_item(
+    items: &[MenuItem],
+    resolved: &[Resolved],
+    identifier: &str,
+) -> Option<usize> {
+    let shown = items.iter().zip(resolved).position(|(item, resolved)| {
+        !item.is_disabled() && resolved.view.is_some() && item.matches_identifier(identifier)
+    });
+    shown.or_else(|| {
+        items
+            .iter()
+            .position(|item| item.matches_identifier(identifier))
     })
 }
 
