@@ -1,0 +1,10 @@
+[
+  {"name": "web: admin archives project 1", "path": "/project/archive/1/", "sql": ["UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', status = '0', isMembershipLocked = 0 WHERE id = 1"], "fields": {}},
+  {"name": "web: admin activates the archived project 1", "path": "/project/archive/1/", "sql": ["UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', status = '100', isMembershipLocked = 0 WHERE id = 1"], "fields": {}},
+  {"name": "web: admin archives project 1 from a workflow (left to PHP)", "path": "/project/archive/1/", "sql": ["UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', status = '0', isMembershipLocked = 0 WHERE id = 1"], "fields": {"__ajax__": "true", "__wflow__": "true"}},
+  {"name": "web: admin archives project 2, which admin can't edit (left to PHP)", "path": "/project/archive/2/", "sql": ["UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'no-one', joinPolicy = 'users', status = '0' WHERE id = 2"], "fields": {}},
+  {"name": "web: admin locks the membership of project 1", "path": "/project/lock/1/", "sql": ["UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', status = '0', isMembershipLocked = 0 WHERE id = 1"], "fields": {}},
+  {"name": "web: admin unlocks the membership of project 1", "path": "/project/lock/1/", "sql": ["UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', status = '0', isMembershipLocked = 1 WHERE id = 1"], "fields": {}},
+  {"name": "web: admin locks the archived project 1 (left to PHP)", "path": "/project/lock/1/", "sql": ["UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', status = '100', isMembershipLocked = 0 WHERE id = 1"], "fields": {}},
+  {"name": "web: admin locks an unknown project", "path": "/project/lock/99999/", "fields": {}}
+]

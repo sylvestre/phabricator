@@ -784,6 +784,79 @@ async fn members_silence_project_mail() {
 }
 
 #[tokio::test]
+async fn projects_are_archived_and_locked_from_the_web() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let (status, body) = get(&test_db, "/project/archive/1/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Really archive project?"), "{body}");
+    assert!(body.contains("Archive Project</button>"), "{body}");
+    let response = post(&test_db, "/project/archive/1/", &[]).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/project/manage/1/"
+    );
+    let (_, body) = get(&test_db, "/project/archive/1/").await;
+    assert!(body.contains("Really activate project?"), "{body}");
+    // Archived projects take their activation only.
+    let response = post(&test_db, "/project/archive/1/", &[]).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        transactions(&test_db, "PHID-PROJ-build").await,
+        vec![
+            format!(r#"project:status "0" 100 {{"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#),
+            format!(r#"project:status "100" 0 {{"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#),
+        ]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT status AS line FROM `{ns}_project`.project WHERE id = 1"
+        )
+        .await,
+        ["0"]
+    );
+    // Bob can't edit project 2; milestones are PHP's.
+    let response = post(&test_db, "/project/archive/2/", &[]).await;
+    assert_eq!(fallback_reason(&response), "projects the viewer can't edit");
+    let response = post(&test_db, "/project/archive/3/", &[]).await;
+    assert_eq!(fallback_reason(&response), "subprojects and milestones");
+
+    // Locking needs `project.can.lock`, which administrators have.
+    let (status, _) = get(&test_db, "/project/lock/1/").await;
+    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE id = 2")
+        .await;
+    let (_, body) = get(&test_db, "/project/lock/1/").await;
+    assert!(body.contains("Lock Project</button>"), "{body}");
+    let response = post(&test_db, "/project/lock/1/", &[]).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/project/members/1/"
+    );
+    let (_, body) = get(&test_db, "/project/lock/1/").await;
+    assert!(body.contains("Unlock Project</button>"), "{body}");
+    let response = post(&test_db, "/project/lock/1/", &[]).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let locks: Vec<String> = transactions(&test_db, "PHID-PROJ-build")
+        .await
+        .into_iter()
+        .skip(2)
+        .collect();
+    assert_eq!(
+        locks,
+        vec![
+            format!(r#"project:locked 0 1 {{"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#),
+            format!(r#"project:locked 1 0 {{"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#),
+        ]
+    );
+    let (_, body) = get(&test_db, "/project/lock/3/").await;
+    assert!(body.contains("Membership Immutable"), "{body}");
+}
+
+#[tokio::test]
 async fn the_manage_page_shows_the_project_history() {
     let Some(test_db) = setup().await else {
         return;

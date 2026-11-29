@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 56 | – | 97 | 21 | 204 | 378 |
+| Web routes | 56 | – | 97 | 23 | 202 | 378 |
 
 All 3 methods not ported write.
 
@@ -654,8 +654,8 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 |---|---|---|---|
 | `/project/[query/{queryKey}/]` | `PhabricatorProjectListController` | partial | the builtin queries (`joined`, the default, `watching`, `active`, `all`), saved queries and the "Advanced Search" form (`query/advanced/`, `crates/phab-web/src/search_form.rs`); search parameters and form posts (which save a query), queries the viewer named, saved queries with functions (`viewer()`), a fulltext query, subtypes, ancestors, IDs or spaces, and installs with custom fields or spaces 421 |
 | `/project/filter/{filter}/` | `PhabricatorProjectListController` | Rust | the default query, as `/project/` |
-| `/project/archive/{id}/` | `PhabricatorProjectArchiveController` | not ported | write (form or action) |
-| `/project/lock/{id}/` | `PhabricatorProjectLockController` | not ported | write (form or action) |
+| `/project/archive/{id}/` | `PhabricatorProjectArchiveController` | ported, not routed | write: the dialog and its post (`project:status`), written by the Rust project editor with a web content source (`crates/phab-web/src/project_members.rs`); projects the viewer can't edit, subprojects, milestones, parents and workflow requests 421 |
+| `/project/lock/{id}/` | `PhabricatorProjectLockController` | ported, not routed | write: the dialog and its post (`project:locked`), written by the Rust project editor; viewers without `project.can.lock` or who can't edit the project (policy exceptions), subprojects, archived projects and workflow requests 421 |
 | `/project/members/{id}/` | `PhabricatorProjectMembersViewController` | Rust | new: read-only; the actions link to their workflows |
 | `/project/members/{id}/add/` | `PhabricatorProjectMembersAddController` | partial | dialog and post (`memberPHIDs[]`), written by the Rust editor (`crates/phab-web/src/project_members.rs`); projects the viewer can't edit, subprojects, archived projects, workflow requests and edits without effect 421 |
 | `/project/{members\|watchers}/{id}/remove/` | `PhabricatorProjectMembersRemoveController` | partial | dialog and post, written by the Rust editor; as adding members, and removing objects which are not users |

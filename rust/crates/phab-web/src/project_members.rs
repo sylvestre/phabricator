@@ -4,6 +4,9 @@
 //! watcher (`/project/{members|watchers}/<id>/remove/`,
 //! `PhabricatorProjectMembersRemoveController`) and silencing the mail to
 //! members (`/project/silence/<id>/`, `PhabricatorProjectSilenceController`),
+//! locking the membership (`/project/lock/<id>/`,
+//! `PhabricatorProjectLockController`) and archiving or activating the
+//! project (`/project/archive/<id>/`, `PhabricatorProjectArchiveController`),
 //! through the Rust project editor with a web content source; and the
 //! dialog before the first subproject (`/project/warning/<id>/`,
 //! `PhabricatorProjectSubprojectWarningController`), which only redirects
@@ -17,9 +20,11 @@
 //!
 //! Left to PHP (`421`, before writing): projects the viewer can't edit
 //! (PHP raises a policy exception), workflow (Ajax) requests, invalid
-//! CSRF tokens, silencing subprojects, milestones and parents, and every
+//! CSRF tokens, silencing subprojects, milestones and parents, locking
+//! without `project.can.lock` (a policy exception), and every
 //! edit the editor leaves to PHP, which includes subprojects, archived
-//! projects, PHIDs which are not users and edits without effect.
+//! projects (but their activation), PHIDs which are not users and edits
+//! without effect.
 
 use std::sync::Arc;
 
@@ -370,6 +375,120 @@ pub(crate) async fn silence<S: WebState>(
     .into_response())
 }
 
+/// `GET|POST /project/archive/{id}/`: archives the project, or activates
+/// it again.
+pub(crate) async fn archive<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<i64>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let project = editable(state, &viewer, id).await?;
+    let done = format!("/project/manage/{id}/");
+    let is_archived = project.is_archived();
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if request.is_post() {
+        web_edit::check_form_post(state, &viewer, &request)?;
+        // `PhabricatorProjectStatus::STATUS_ACTIVE` and `STATUS_ARCHIVED`.
+        let status = if is_archived { 0 } else { 100 };
+        apply(state, &viewer, project, vec![Change::Status(status)]).await?;
+        return Ok(request.redirect(state.config(), &done));
+    }
+    let content = if is_archived {
+        (
+            "Really activate project?",
+            "This project will become active again.",
+            "Activate Project",
+        )
+    } else {
+        (
+            "Really archive project?",
+            "This project will be moved to the archive.",
+            "Archive Project",
+        )
+    };
+    let (title, paragraph, submit) = content;
+    Ok(dialog_page(
+        state,
+        &viewer,
+        &uri,
+        (title, vec![paragraph.to_owned()], Some(submit)),
+        Vec::new(),
+        done,
+    )
+    .into_response())
+}
+
+/// `GET|POST /project/lock/{id}/`: locks the membership, or unlocks it.
+pub(crate) async fn lock<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<i64>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer
+        .require_application(state, phab_policy::application::PROJECT)
+        .await?;
+    // `requireApplicationCapability()`: PHP raises a policy exception.
+    let can_lock = crate::favorites::has_application_capability(
+        state,
+        &viewer.user.viewer(),
+        phab_policy::application::PROJECT,
+        ("project.can.lock", phab_policy::POLICY_ADMIN),
+    )
+    .await?;
+    if !can_lock {
+        return Err(PageError::PolicyDenied);
+    }
+    let project = editable(state, &viewer, id).await?;
+    let done = format!("/project/members/{id}/");
+    if !supports_edit_members(state, &project).await? {
+        let content = (
+            "Membership Immutable",
+            vec!["This project does not support editing membership.".to_owned()],
+            None,
+        );
+        return Ok(dialog_page(state, &viewer, &uri, content, Vec::new(), done).into_response());
+    }
+    let (is_locked, _) = web::membership_flags(state.database(), &project).await?;
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if request.is_post() {
+        web_edit::check_form_post(state, &viewer, &request)?;
+        let locked = i64::from(!is_locked);
+        apply(state, &viewer, project, vec![Change::Locked(locked)]).await?;
+        return Ok(request.redirect(state.config(), &done));
+    }
+    let content = if is_locked {
+        (
+            "Unlock Project",
+            "If you unlock this project, members will be free to leave.",
+        )
+    } else {
+        (
+            "Lock Project",
+            "If you lock this project, members will be prevented from leaving it.",
+        )
+    };
+    let (title, paragraph) = content;
+    Ok(dialog_page(
+        state,
+        &viewer,
+        &uri,
+        (title, vec![paragraph.to_owned()], Some(title)),
+        Vec::new(),
+        done,
+    )
+    .into_response())
+}
+
 /// `GET|POST /project/warning/{id}/`: the post goes on to PHP's form of a
 /// new subproject.
 pub(crate) async fn warning<S: WebState>(
@@ -432,6 +551,14 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         .route(
             "/project/silence/{id}/",
             routing::get(silence::<S>).post(silence::<S>),
+        )
+        .route(
+            "/project/archive/{id}/",
+            routing::get(archive::<S>).post(archive::<S>),
+        )
+        .route(
+            "/project/lock/{id}/",
+            routing::get(lock::<S>).post(lock::<S>),
         )
         .route(
             "/project/warning/{id}/",

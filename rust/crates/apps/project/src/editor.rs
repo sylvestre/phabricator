@@ -12,7 +12,9 @@
 //!
 //! Ported transactions: the name, icon, color, additional hashtags,
 //! members, watchers and silenced members of root projects, which are neither milestones,
-//! nor parents, nor archived. Edits come from Conduit or from the web
+//! nor parents, nor archived, and the status (`project:status`, which
+//! archived projects take too) and the membership lock (`project:locked`)
+//! the web actions set. Edits come from Conduit or from the web
 //! forms and actions ([`Source`]), which only differ by their content
 //! source. Left to PHP: everything else, with custom fields (the
 //! description), spaces, Herald rules about projects, transactions
@@ -111,6 +113,12 @@ pub enum Change {
     /// The silenced member edge transaction
     /// (`PhabricatorProjectSilenceController`).
     Silenced(Operation, Vec<String>),
+    /// `project:status`: `PhabricatorProjectStatus::STATUS_ACTIVE` (0) or
+    /// `STATUS_ARCHIVED` (100) (`PhabricatorProjectArchiveController`).
+    Status(i64),
+    /// `project:locked`: 1 locks the membership, 0 unlocks it
+    /// (`PhabricatorProjectLockController`).
+    Locked(i64),
 }
 
 impl Change {
@@ -179,6 +187,9 @@ struct State {
     view_policy: String,
     edit_policy: String,
     join_policy: String,
+    /// `status`, as Lisk reads it.
+    status: String,
+    is_membership_locked: bool,
 }
 
 /// The planned edit.
@@ -341,6 +352,32 @@ pub(crate) async fn check_create_capability(request: &ApiRequest<'_>) -> Result<
         Ok(())
     } else {
         Err(unsupported("projects the actor may not create"))
+    }
+}
+
+/// `PhabricatorProjectLockTransaction::validateTransactions()`:
+/// `requireApplicationCapability()` of `project.can.lock`, which only
+/// administrators have by default; PHP raises a policy exception
+/// otherwise.
+async fn check_lock_capability(request: &ApiRequest<'_>) -> Result<(), MethodError> {
+    let context = request.context;
+    let allowed = policy::has_custom_application_capability(
+        &context.database,
+        &context.config,
+        &request.viewer,
+        (
+            APPLICATION_CLASS,
+            Capability("project.can.lock"),
+            phab_policy::POLICY_ADMIN,
+        ),
+        request.now,
+    )
+    .await
+    .map_err(MethodError::internal)?;
+    if allowed {
+        Ok(())
+    } else {
+        Err(unsupported("locking projects without the capability"))
     }
 }
 
@@ -558,6 +595,15 @@ fn plan_transaction(
             ("project:name", string_or_null(old), json!(name), None)
         }
         Change::Icon(icon) => ("project:icon", json!(state.icon), json!(icon), None),
+        // `generateOldValue()`: the column as Lisk reads it, and the
+        // lock as an integer.
+        Change::Status(status) => ("project:status", json!(state.status), json!(status), None),
+        Change::Locked(locked) => (
+            "project:locked",
+            json!(i64::from(state.is_membership_locked)),
+            json!(locked),
+            None,
+        ),
         Change::Color(color) => ("project:color", json!(state.color), json!(color), None),
         Change::Slugs(given) => {
             // `generateOldValue()`: the hashtags but the primary one.
@@ -698,6 +744,8 @@ fn new_state(request: &ApiRequest<'_>) -> Result<State, MethodError> {
         view_policy: policy("project.default.view"),
         edit_policy: policy("project.default.edit"),
         join_policy: policy("project.default.join"),
+        status: crate::storage::STATUS_ACTIVE.to_owned(),
+        is_membership_locked: false,
     })
 }
 
@@ -772,11 +820,13 @@ async fn validate(
 async fn existing_state(
     database: &Database,
     project: &Project,
+    changes: &[Change],
 ) -> Result<(State, Vec<String>, Lists, Extra), MethodError> {
     if project.parent_phid.is_some() || project.is_milestone() {
         return Err(unsupported("subprojects and milestones"));
     }
-    if project.is_archived() {
+    let only_status = matches!(changes, [Change::Status(_)]);
+    if project.is_archived() && !only_status {
         return Err(unsupported("archived projects"));
     }
     let extra = load_extra(database, project).await?;
@@ -813,6 +863,8 @@ async fn existing_state(
         view_policy: project.view_policy.clone(),
         edit_policy: project.edit_policy.clone(),
         join_policy: project.join_policy.clone(),
+        status: project.status.clone(),
+        is_membership_locked: extra.is_membership_locked,
     };
     Ok((state, slugs, lists, extra))
 }
@@ -845,13 +897,19 @@ async fn plan(
     let (mut state, slugs, lists, extra) = match &target.project {
         None => (new_state(request)?, Vec::new(), Lists::default(), None),
         Some(project) => {
-            let (state, slugs, lists, extra) = existing_state(database, project).await?;
+            let (state, slugs, lists, extra) = existing_state(database, project, &changes).await?;
             (state, slugs, lists, Some(extra))
         }
     };
     let object = target.project.as_ref().map(|project| project.phid.as_str());
 
     validate(database, (is_new, object), &state, &changes).await?;
+    if changes
+        .iter()
+        .any(|change| matches!(change, Change::Locked(_)))
+    {
+        check_lock_capability(request).await?;
+    }
 
     let mut transactions = Vec::new();
     let mut capabilities = Vec::new();
@@ -889,6 +947,8 @@ async fn plan(
             }
             Change::Icon(icon) => state.icon.clone_from(icon),
             Change::Color(color) => state.color.clone_from(color),
+            Change::Status(status) => state.status = status.to_string(),
+            Change::Locked(locked) => state.is_membership_locked = *locked != 0,
             _ => {}
         }
     }
@@ -1099,13 +1159,15 @@ async fn write_project(
     let table = database.table("project", "project");
     if let Some(id) = state.id {
         phab_db::sqlx::query(&format!(
-            "UPDATE {table} SET name = ?, primarySlug = ?, icon = ?, color = ?, dateModified = ? \
-             WHERE id = ?"
+            "UPDATE {table} SET name = ?, primarySlug = ?, icon = ?, color = ?, status = ?, \
+             isMembershipLocked = ?, dateModified = ? WHERE id = ?"
         ))
         .bind(&state.name)
         .bind(state.primary_slug.as_deref())
         .bind(&state.icon)
         .bind(&state.color)
+        .bind(&state.status)
+        .bind(state.is_membership_locked)
         .bind(now)
         .bind(id)
         .execute(&mut *connection)

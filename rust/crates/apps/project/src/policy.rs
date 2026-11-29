@@ -266,11 +266,41 @@ pub async fn has_application_capability(
     now: i64,
 ) -> Result<bool, VisibilityError> {
     let applications = phab_policy::ApplicationPolicies::from_config(config);
+    let policy = applications.policy(class, capability, false).to_owned();
+    has_application_policy(database, config, viewer, (class, capability, &policy), now).await
+}
+
+/// Whether `viewer` has a custom capability of the application `class`
+/// (`getCustomCapabilities()`), whose default policy is `default`, like
+/// `project.can.lock`.
+pub async fn has_custom_application_capability(
+    database: &Database,
+    config: &Config,
+    viewer: &Viewer,
+    (class, capability, default): (&str, Capability, &str),
+    now: i64,
+) -> Result<bool, VisibilityError> {
+    let applications = phab_policy::ApplicationPolicies::from_config(config);
+    let policy = applications
+        .custom_policy(class, capability, default)
+        .to_owned();
+    has_application_policy(database, config, viewer, (class, capability, &policy), now).await
+}
+
+/// Whether `viewer` passes `policy`, the policy of `capability` of the
+/// application `class`.
+async fn has_application_policy(
+    database: &Database,
+    config: &Config,
+    viewer: &Viewer,
+    (class, capability, policy): (&str, Capability, &str),
+    now: i64,
+) -> Result<bool, VisibilityError> {
     let mut subject = PolicySubject::new(
         Some(Phid::new(format!("PHID-APPS-{class}"))),
         ObjectKind::Other,
     )
-    .with_policy(capability, applications.policy(class, capability, false));
+    .with_policy(capability, policy.to_owned());
     subject.capabilities.push(capability);
     let facts = loader::load_facts(
         database,
