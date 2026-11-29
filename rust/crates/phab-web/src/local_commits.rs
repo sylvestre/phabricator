@@ -207,10 +207,13 @@ fn nonempty<'a>(first: &'a Value, second: &'a Value) -> &'a Value {
 /// truncated, which PHP only deprecates) and strings of digits.
 fn epoch(value: &Value) -> Result<i64, PageError> {
     match value {
-        Value::Number(number) => number
-            .as_i64()
-            .or_else(|| number.as_f64().map(|float| float as i64))
-            .ok_or(UNSUPPORTED),
+        Value::Number(number) => match (number.as_i64(), number.as_f64()) {
+            (Some(epoch), _) => Ok(epoch),
+            // In range, so the cast only drops the fraction.
+            #[allow(clippy::cast_possible_truncation)]
+            (None, Some(float)) if float.abs() < 1e15 => Ok(float as i64),
+            _ => Err(UNSUPPORTED),
+        },
         Value::String(text) if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) => {
             text.parse().map_err(|_| UNSUPPORTED)
         }
@@ -256,13 +259,15 @@ fn rows(local: &[&Value], commits: &HashMap<String, Commit>) -> Result<LocalComm
         } else {
             None
         };
-        let tree = match table.has_tree {
-            true => Some(link(index(commit, "tree")?, commits)?),
-            false => None,
+        let tree = if table.has_tree {
+            Some(link(index(commit, "tree")?, commits)?)
+        } else {
+            None
         };
-        let local_link = match table.has_local {
-            true => Some(link(index(commit, "local")?, commits)?),
-            false => None,
+        let local_link = if table.has_local {
+            Some(link(index(commit, "local")?, commits)?)
+        } else {
+            None
         };
         let parents = match commit {
             Value::Object(map) if map.contains_key("parents") => match &map["parents"] {
@@ -379,11 +384,11 @@ fn describe_creation_method(method: &str) -> Option<String> {
             _ => return Some(method.to_owned()),
         });
     }
-    let mut text = format!("moz-phab, from a {working_copy} working copy");
-    if !notes.is_empty() {
-        text.push_str(&format!(" ({})", notes.join(", ")));
+    let text = format!("moz-phab, from a {working_copy} working copy");
+    if notes.is_empty() {
+        return Some(text);
     }
-    Some(text)
+    Some(format!("{text} ({})", notes.join(", ")))
 }
 
 /// Fabrique-only: "Submitted with" of the diff with this ID
@@ -438,8 +443,8 @@ mod tests {
         assert_eq!(describe(""), None);
     }
 
-    fn render(value: Value) -> Result<LocalCommits, PageError> {
-        rows(&entries(&value)?, &HashMap::new())
+    fn render(value: &Value) -> Result<LocalCommits, PageError> {
+        rows(&entries(value)?, &HashMap::new())
     }
 
     /// What moz-phab sets from a colocated Jujutsu working copy
@@ -447,9 +452,9 @@ mod tests {
     /// it, its 12-character parent, a float time.
     #[test]
     fn renders_what_moz_phab_sends_from_jujutsu() {
-        let table = render(json!({"76851d34c1bf52c94cf2c7c9793920519b18a747": {
+        let table = render(&json!({"76851d34c1bf52c94cf2c7c9793920519b18a747": {
             "author": "Alice", "authorEmail": "alice@example.com",
-            "time": 1795176000.0,
+            "time": 1_795_176_000.0,
             "summary": "Bug 1002 - Fabrique contract change r?bob",
             "message": "Bug 1002 - Fabrique contract change r?bob\n\nSummary:\n\nDifferential Revision: http://phabricator.test/D51",
             "commit": "76851d34c1bf52c94cf2c7c9793920519b18a747",
@@ -476,7 +481,7 @@ mod tests {
     #[test]
     fn follows_php_for_missing_and_mercurial_values() {
         // `hg`: the revision number in `rev`, the parents as arrays.
-        let table = render(json!([{"rev": "abc", "parents": [{"rev": "def"}],
+        let table = render(&json!([{"rev": "abc", "parents": [{"rev": "def"}],
                                    "user": "Bob", "author": "ignored",
                                    "summary": "Same", "message": " Same\n"}]))
         .unwrap();
@@ -488,7 +493,7 @@ mod tests {
         assert_eq!(row.date, None);
         // A summary longer than 80 glyphs is truncated.
         let long = "x".repeat(100);
-        let table = render(json!({"a": {"summary": long}})).unwrap();
+        let table = render(&json!({"a": {"summary": long}})).unwrap();
         assert_eq!(table.rows[0].summary.chars().count(), 80);
         assert!(table.rows[0].commit.is_none());
     }
@@ -496,13 +501,13 @@ mod tests {
     #[test]
     fn leaves_what_php_chokes_on_to_php() {
         // A tree in one commit and not in another: an undefined index.
-        assert!(render(json!({"a": {"tree": "t"}, "b": {}})).is_err());
-        assert!(render(json!({"a": "not an array"})).is_err());
-        assert!(render(json!({"a": {"parents": "p"}})).is_err());
-        assert!(render(json!({"a": {"commit": ["x"]}})).is_err());
-        assert!(render(json!({"a": {"time": "yesterday"}})).is_err());
-        assert!(render(json!({"a": {"summary": 1.5}})).is_err());
-        assert!(render(json!({"a": {"summary": "10", "message": "1e1"}})).is_err());
+        assert!(render(&json!({"a": {"tree": "t"}, "b": {}})).is_err());
+        assert!(render(&json!({"a": "not an array"})).is_err());
+        assert!(render(&json!({"a": {"parents": "p"}})).is_err());
+        assert!(render(&json!({"a": {"commit": ["x"]}})).is_err());
+        assert!(render(&json!({"a": {"time": "yesterday"}})).is_err());
+        assert!(render(&json!({"a": {"summary": 1.5}})).is_err());
+        assert!(render(&json!({"a": {"summary": "10", "message": "1e1"}})).is_err());
         assert!(entries(&json!("x")).is_err());
     }
 }
