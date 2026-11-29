@@ -239,6 +239,35 @@ impl WorkingCopy {
     }
 }
 
+/// `PhabricatorRepository::getRemoteCommandFuture()` for Git: `git <argv>`
+/// in `cwd`, with the environment `DiffusionCommandEngine` builds, killed
+/// after `timeout` (`None` when it was). PHP's daemons run with `E` in
+/// `variables_order`, so the process environment passes through
+/// (`getPassthroughEnvironmentalVariables()`), `HOME` and
+/// `PHABRICATOR_ENV` included, then `LANG` and `GIT_SSH_VARIANT`.
+/// `GIT_SSH` (PHP's `bin/ssh-connect`, the only reader of
+/// `PHABRICATOR_ENV` and `PHABRICATOR_CREDENTIAL`) is left out: remotes
+/// which use SSH are left to PHP. No HTTP proxy is set, as no
+/// `PhutilHTTPEngineExtension` gives one.
+pub async fn exec_remote(
+    argv: Vec<String>,
+    cwd: &Path,
+    timeout: Duration,
+) -> Result<Option<Output>, MethodError> {
+    let mut command = Command::new("git");
+    command
+        .args(&argv)
+        .current_dir(cwd)
+        .env("LANG", "en_US.UTF-8")
+        .env("GIT_SSH_VARIANT", "ssh");
+    if std::env::var_os("HOME").is_none() {
+        command.env("HOME", empty_home());
+    }
+    tokio::task::spawn_blocking(move || run(command, None, timeout))
+        .await
+        .map_err(MethodError::internal)?
+}
+
 /// The output of a command, line by line ([`WorkingCopy::stream()`]).
 pub struct LineStream {
     child: tokio::process::Child,

@@ -1789,6 +1789,34 @@ pub const CONTRACT: &[TableContract] = &[
         table: "repository_commit",
         columns: &["phid", "repositoryID", "commitIdentifier", "epoch"],
     },
+    // The pull engine: HTTP passwords of remotes, and the pull daemon.
+    TableContract {
+        database: "passphrase",
+        table: "passphrase_credential",
+        columns: &["phid", "credentialType", "username", "secretID"],
+    },
+    TableContract {
+        database: "passphrase",
+        table: "passphrase_secret",
+        columns: &["id", "secretData"],
+    },
+    TableContract {
+        database: "repository",
+        table: "repository_statusmessage",
+        columns: &[
+            "id",
+            "repositoryID",
+            "statusType",
+            "statusCode",
+            "epoch",
+            "messageCount",
+        ],
+    },
+    TableContract {
+        database: "repository",
+        table: "repository",
+        columns: &["id", "details", "almanacServicePHID", "dateCreated"],
+    },
 ];
 
 /// The columns `phab_db::editor::insert_transaction()` writes.

@@ -51,26 +51,81 @@ pub struct ImportRepository {
     pub credential_phid: Option<String>,
     /// `repositorySlug`.
     pub slug: Option<String>,
+    /// `dateCreated`.
+    pub date_created: i64,
 }
 
+/// The columns [`ImportRepository`] reads.
+const COLUMNS: &str = "id, phid, name, callsign, versionControlSystem, details, localPath, \
+                       almanacServicePHID, credentialPHID, repositorySlug, dateCreated";
+
 /// A branch filter (`branch-filter`, `close-commits-filter`): the names it
-/// lets through, or `None` for no filter.
-fn filter_names(
+/// lets through, and its regular expressions (`regexp(...)` entries).
+#[derive(Debug)]
+struct BranchFilter {
+    names: Vec<String>,
+    expressions: Vec<pcre2::bytes::Regex>,
+}
+
+/// `PhabricatorRepository::extractBranchRegexp()`: the expression of
+/// `regexp(<expression>)`.
+fn branch_regexp(pattern: &str) -> Option<&str> {
+    pattern
+        .strip_prefix("regexp(")?
+        .strip_suffix(')')
+        .filter(|expression| !expression.contains('\n'))
+}
+
+/// An expression of a filter as `preg_match()` reads it, with its
+/// delimiters and modifiers. Modifiers which change what matches beyond
+/// PCRE's own options (`A`, `D`, `u`'s check of the subject...) and
+/// expressions which don't compile (PHP's warning becomes an exception)
+/// are left to PHP.
+fn compile_branch_regexp(expression: &str) -> Result<pcre2::bytes::Regex, ImportError> {
+    let unsupported = || ImportError::unsupported("a branch filter expression Rust can't read");
+    let open = expression.chars().next().ok_or_else(unsupported)?;
+    let close = match open {
+        '(' => ')',
+        '[' => ']',
+        '{' => '}',
+        '<' => '>',
+        other => other,
+    };
+    let end = expression
+        .rfind(close)
+        .filter(|end| *end > 0)
+        .ok_or_else(unsupported)?;
+    let modifiers = &expression[end + close.len_utf8()..];
+    if !modifiers
+        .chars()
+        .all(|flag| matches!(flag, 'i' | 'm' | 's' | 'x' | 'U' | 'S'))
+    {
+        return Err(unsupported());
+    }
+    phab_remarkup::preg::compile_php(expression.as_bytes()).ok_or_else(unsupported)
+}
+
+/// The filter of `key`, or `None` for no filter (`if (!$filter)`).
+fn branch_filter(
     details: &Map<String, Value>,
     key: &str,
-) -> Result<Option<Vec<String>>, ImportError> {
+) -> Result<Option<BranchFilter>, ImportError> {
     match details.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Object(filter)) if filter.is_empty() => Ok(None),
         Some(Value::Array(filter)) if filter.is_empty() => Ok(None),
         Some(Value::Object(filter)) => {
-            let names: Vec<String> = filter.keys().cloned().collect();
-            if names.iter().any(|name| name.starts_with("regexp(")) {
-                return Err(ImportError::unsupported(
-                    "branch filters with regular expressions",
-                ));
+            let mut names = Vec::new();
+            let mut expressions = Vec::new();
+            for (pattern, value) in filter {
+                match branch_regexp(pattern) {
+                    Some(expression) => expressions.push(compile_branch_regexp(expression)?),
+                    // `isset($filter[$branch])`: not for a null value.
+                    None if !value.is_null() => names.push(pattern.clone()),
+                    None => {}
+                }
             }
-            Ok(Some(names))
+            Ok(Some(BranchFilter { names, expressions }))
         }
         Some(value) if !php::is_truthy(value) => Ok(None),
         Some(_) => Err(ImportError::unsupported(
@@ -79,36 +134,62 @@ fn filter_names(
     }
 }
 
+impl BranchFilter {
+    /// `isBranchInFilter()` with a filter: the branch is named, or one of
+    /// the expressions matches it (a match error is no match, as
+    /// `preg_match()`'s `false`).
+    fn contains(&self, branch: &str) -> bool {
+        self.names.iter().any(|name| name == branch)
+            || self
+                .expressions
+                .iter()
+                .any(|expression| expression.is_match(branch.as_bytes()).unwrap_or(false))
+    }
+}
+
 impl ImportRepository {
     /// The repository with ID `id`.
     pub async fn load(database: &Database, id: i64) -> Result<Option<Self>, DbError> {
         let row = sqlx::query(&format!(
-            "SELECT id, phid, name, callsign, versionControlSystem, details, localPath, \
-             almanacServicePHID, credentialPHID, repositorySlug FROM {} WHERE id = ?",
+            "SELECT {COLUMNS} FROM {} WHERE id = ?",
             database.table("repository", "repository")
         ))
         .bind(id)
         .fetch_optional(database.pool())
         .await?;
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let details = match rows::json(&row, "details") {
+        row.as_ref().map(Self::from_row).transpose()
+    }
+
+    /// Every repository, by ID (`PhabricatorRepositoryQuery` as the
+    /// omnipotent user).
+    pub async fn load_all(database: &Database) -> Result<Vec<Self>, DbError> {
+        let found = sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM {} ORDER BY id",
+            database.table("repository", "repository")
+        ))
+        .fetch_all(database.pool())
+        .await?;
+        found.iter().map(Self::from_row).collect()
+    }
+
+    fn from_row(row: &sqlx::mysql::MySqlRow) -> Result<Self, DbError> {
+        let details = match rows::json(row, "details") {
             Ok(Value::Object(details)) => details,
             _ => Map::new(),
         };
-        Ok(Some(Self {
-            id: rows::int(&row, "id")?,
-            phid: rows::text(&row, "phid")?,
-            name: rows::text(&row, "name")?,
-            callsign: rows::opt_text(&row, "callsign")?,
-            vcs: rows::text(&row, "versionControlSystem")?,
+        Ok(Self {
+            id: rows::int(row, "id")?,
+            phid: rows::text(row, "phid")?,
+            name: rows::text(row, "name")?,
+            callsign: rows::opt_text(row, "callsign")?,
+            vcs: rows::text(row, "versionControlSystem")?,
             details,
-            local_path: rows::opt_text(&row, "localPath")?,
-            almanac_service_phid: rows::opt_text(&row, "almanacServicePHID")?,
-            credential_phid: rows::opt_text(&row, "credentialPHID")?,
-            slug: rows::opt_text(&row, "repositorySlug")?,
-        }))
+            local_path: rows::opt_text(row, "localPath")?,
+            almanac_service_phid: rows::opt_text(row, "almanacServicePHID")?,
+            credential_phid: rows::opt_text(row, "credentialPHID")?,
+            slug: rows::opt_text(row, "repositorySlug")?,
+            date_created: rows::int(row, "dateCreated")?,
+        })
     }
 
     /// The repository named by `identifier` (an ID, a monogram, a PHID, a
@@ -144,6 +225,13 @@ impl ImportRepository {
     /// cluster (whose working copies PHP synchronizes first), with a
     /// working copy on this host.
     pub fn check_supported(&self) -> Result<(), ImportError> {
+        self.check_kind()?;
+        self.working_copy().map(|_| ())
+    }
+
+    /// [`Self::check_supported()`] before the pull creates the working
+    /// copy: Git, not served by a cluster.
+    pub fn check_kind(&self) -> Result<(), ImportError> {
         if self.vcs != "git" {
             return Err(ImportError::unsupported(format!(
                 "a repository of type \"{}\"",
@@ -157,7 +245,7 @@ impl ImportRepository {
         {
             return Err(ImportError::unsupported("a repository served by a cluster"));
         }
-        self.working_copy().map(|_| ())
+        Ok(())
     }
 
     /// `getDetail()`.
@@ -201,6 +289,17 @@ impl ImportRepository {
         self.detail("importing").is_some_and(php::is_truthy)
     }
 
+    /// `isTracked()`: the `tracking-enabled` detail is `active`,
+    /// `inactive`, or a truthy value for active.
+    pub fn is_tracked(&self) -> bool {
+        match self.detail("tracking-enabled") {
+            Some(Value::String(status)) if status == "active" => true,
+            Some(Value::String(status)) if status == "inactive" => false,
+            Some(status) => php::is_truthy(status),
+            None => false,
+        }
+    }
+
     /// `isReadOnly()`.
     pub fn is_read_only(&self) -> bool {
         self.detail("read-only").is_some_and(php::is_truthy)
@@ -214,17 +313,16 @@ impl ImportRepository {
         }
     }
 
-    /// Checks the filters can be followed: neither may have a regular
-    /// expression.
+    /// Checks the filters can be followed: their regular expressions must
+    /// compile as PHP's.
     pub fn check_filters(&self) -> Result<(), ImportError> {
-        filter_names(&self.details, "branch-filter")?;
-        filter_names(&self.details, "close-commits-filter")?;
+        branch_filter(&self.details, "branch-filter")?;
+        branch_filter(&self.details, "close-commits-filter")?;
         Ok(())
     }
 
     fn is_branch_in_filter(&self, branch: &str, key: &str) -> Result<bool, ImportError> {
-        Ok(filter_names(&self.details, key)?
-            .is_none_or(|names| names.iter().any(|name| name == branch)))
+        Ok(branch_filter(&self.details, key)?.is_none_or(|filter| filter.contains(branch)))
     }
 
     /// `shouldTrackBranch()`.
@@ -359,6 +457,7 @@ mod tests {
             almanac_service_phid: None,
             credential_phid: None,
             slug: None,
+            date_created: 1,
         }
     }
 
@@ -378,8 +477,25 @@ mod tests {
         assert!(!filtered.is_permanent_ref(BRANCH, "dev").unwrap());
         let empty = repository(json!({"branch-filter": []}));
         assert!(empty.should_track_branch("x").unwrap());
-        let regexp = repository(json!({"branch-filter": {"regexp(/x/)": true}}));
-        assert!(regexp.check_filters().is_err());
+        let regexp = repository(json!({
+            "branch-filter": {"regexp(/^release-\\d+$/i)": true, "main": true, "gone": null},
+            "close-commits-filter": {"regexp((^m))": true},
+        }));
+        regexp.check_filters().unwrap();
+        assert!(regexp.should_track_branch("RELEASE-12").unwrap());
+        assert!(regexp.should_track_branch("main").unwrap());
+        assert!(!regexp.should_track_branch("release-x").unwrap());
+        assert!(!regexp.should_track_branch("gone").unwrap());
+        assert!(regexp.is_permanent_ref(BRANCH, "main").unwrap());
+        assert!(!regexp.is_permanent_ref(BRANCH, "release-1").unwrap());
+        // A branch literally named like an expression is only matched by
+        // it.
+        let literal = repository(json!({"branch-filter": {"regexp(/^x$/)": true}}));
+        assert!(!literal.should_track_branch("regexp(/^x$/)").unwrap());
+        for unusual in ["regexp(/x/u)", "regexp(/x/D)", "regexp(/(/)", "regexp(x)"] {
+            let filter = repository(json!({"branch-filter": {unusual: true}}));
+            assert!(filter.check_filters().is_err(), "{unusual}");
+        }
     }
 
     #[test]

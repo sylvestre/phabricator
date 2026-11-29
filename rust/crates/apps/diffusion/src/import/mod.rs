@@ -10,9 +10,9 @@
 //! the work to PHP ([`ImportError::Unsupported`]) before it writes
 //! anything when it needs code which is not ported: Mercurial and
 //! Subversion, repositories served by a cluster, hosted repositories (whose
-//! hooks PHP installs), mirrors, branch filters with regular expressions,
-//! event listeners, lock logs, and what publishing a commit needs which is
-//! not ported ([`publish`]).
+//! hooks PHP installs), mirrors, remotes [`remote`] can't reach, event
+//! listeners, lock logs, and what publishing a commit needs which is not
+//! ported ([`publish`]).
 
 pub mod change;
 pub mod commit;
@@ -24,6 +24,7 @@ pub mod message;
 pub mod publish;
 pub mod pull;
 pub mod ref_engine;
+pub mod remote;
 pub mod repository;
 pub mod text;
 pub mod update;

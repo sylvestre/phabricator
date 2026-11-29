@@ -40,8 +40,17 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Command, String>
     let mut workflow = None;
     let mut repository = None;
     let (mut repair, mut no_discovery, mut verbose) = (false, false, false);
+    let mut flags = true;
     for argument in arguments {
         match argument.as_str() {
+            // What the pull daemon passes before the repository.
+            "--" if flags => flags = false,
+            _ if !flags => {
+                if repository.is_some() || workflow.is_none() {
+                    return Err("specify exactly one repository".to_owned());
+                }
+                repository = Some(argument);
+            }
             "--repair" => repair = true,
             "--no-discovery" => no_discovery = true,
             "--verbose" => verbose = true,
@@ -142,5 +151,10 @@ mod tests {
         assert!(parse(arguments("update")).is_err());
         assert!(parse(arguments("pull R3")).is_err());
         assert!(parse(arguments("refs R3 R4")).is_err());
+        assert_eq!(
+            parse(arguments("update --no-discovery -- --R3")).map(|command| command.repository),
+            Ok("--R3".to_owned())
+        );
+        assert!(parse(arguments("update -- R3 R4")).is_err());
     }
 }

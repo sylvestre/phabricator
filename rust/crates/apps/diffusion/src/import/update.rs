@@ -79,7 +79,10 @@ pub async fn check_update(
     config: &Config,
     repository: &ImportRepository,
 ) -> Result<(), ImportError> {
-    DiscoveryEngine::check(config, repository)?;
+    // DiscoveryEngine::check(), but the working copy, which the pull
+    // creates when it is missing.
+    check_config(config)?;
+    repository.check_filters()?;
     pull::check(config, repository)?;
     if has_mirrors(database, repository).await? {
         return Err(ImportError::unsupported("a repository with mirrors"));

@@ -675,7 +675,8 @@ async fn marks_the_commits_of_deleted_branches_unreachable() {
 
 /// What the pipeline leaves to PHP, before writing anything: a hosted
 /// repository's update (PHP installs its hooks), a repository with a
-/// branch filter which is a regular expression, Mercurial, and the
+/// branch filter whose regular expression has the `u` modifier, Mercurial,
+/// and the
 /// publishing of a commit the publisher doesn't hold without a MIME command.
 #[tokio::test]
 async fn leaves_what_is_not_ported_to_php() {
@@ -728,7 +729,7 @@ async fn leaves_what_is_not_ported_to_php() {
         .test_db
         .execute(
             "UPDATE `{ns}_repository`.repository SET details = \
-             '{\"branch-filter\":{\"regexp(/^m/)\":true}}' WHERE id = 3",
+             '{\"branch-filter\":{\"regexp(/^m/u)\":true}}' WHERE id = 3",
         )
         .await;
     let mut repository = fixture.repository().await;
