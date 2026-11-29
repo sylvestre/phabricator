@@ -559,7 +559,12 @@ pub(crate) async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), M
             metadata: &metadata,
             content_source: plan.source.content_source(),
         };
-        db_editor::insert_transaction(connection, &table, row, now).await?;
+        // The omnipotent actor's transactions are editable by no one.
+        let edit_policy = match plan.source {
+            Source::WebOmnipotent => "no-one",
+            _ => plan.actor.as_str(),
+        };
+        db_editor::insert_transaction_as(connection, &table, row, edit_policy, now).await?;
     }
 
     let data = worker_data(plan);

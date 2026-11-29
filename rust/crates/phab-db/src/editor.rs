@@ -45,6 +45,19 @@ pub async fn insert_transaction(
     row: TransactionRow<'_>,
     now: i64,
 ) -> Result<(), DbError> {
+    let author = row.author;
+    insert_transaction_as(connection, table, row, author, now).await
+}
+
+/// Inserts `row` in `table` with `edit_policy`: `populateTransaction()`
+/// gives the transactions of an omnipotent actor the "no one" policy.
+pub async fn insert_transaction_as(
+    connection: &mut MySqlConnection,
+    table: &str,
+    row: TransactionRow<'_>,
+    edit_policy: &str,
+    now: i64,
+) -> Result<(), DbError> {
     sqlx::query(&format!(
         "INSERT INTO {table} (phid, authorPHID, objectPHID, viewPolicy, editPolicy, \
          commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, \
@@ -54,7 +67,7 @@ pub async fn insert_transaction(
     .bind(row.phid)
     .bind(row.author)
     .bind(row.object)
-    .bind(row.author)
+    .bind(edit_policy)
     .bind(row.kind)
     .bind(row.old)
     .bind(row.new)

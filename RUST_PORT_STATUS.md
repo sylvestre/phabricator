@@ -1147,3 +1147,20 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
   form view (every field of the engine); saved queries, filters and dialog variants.
 - Verified: page comparison shows the same data, with the known gap (no search or filter
   forms; the lint page also lacks the empty table's headers); nginx routing 196 ok.
+
+## 2026-11-29 (night): People and Files
+
+- Rust pages (routed for opt-in users): `/people/commits/{id}/`, `/people/logs/` (admins)
+  and `/people/logs/{id}/`, `/file/transforms/{id}/`. Page comparison: same data, known
+  gaps (ISO dates, no search form, profile menu).
+- Ported, NOT routed (security review): the People admin dialogs
+  (`crates/phab-web/src/people_admin.rs`): disable, disapprove and empower write through
+  the user editor; approve, rename and edit-profile posts go to PHP. Checks to review:
+  admin-only pages (`require_admin`), "Can Disable Users" (`require_disable_capability`,
+  repeated in `crates/apps/people/src/editor.rs`), self-disable and self-demotion
+  refusals, CSRF/workflow through `web_edit::check_form_post`, and `require_no_mfa`
+  (421 when the session is in high security or the viewer has an MFA factor). Web-write
+  parity (`parity/web-writes/people-admin.json`, admin session): 13 same / 6 to PHP.
+- Fix: transactions of the omnipotent actor (disapprove) get the "no one" edit policy,
+  as `populateTransaction()` gives them (`phab_db::editor::insert_transaction_as`).
+- Inventory: web 56 Rust / 95 partial / 16 ported not routed / 211 not ported.
