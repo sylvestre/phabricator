@@ -21,9 +21,11 @@ mod commit;
 mod commit_list;
 mod commits;
 mod compare;
+mod global;
 mod graph;
 mod history;
 mod home;
+mod identity;
 mod list;
 pub(crate) mod manage;
 mod refs;
@@ -44,6 +46,8 @@ use serde_json::{Map, Value, json};
 
 pub(crate) use commit::{parse_monogram as parse_commit_monogram, show as commit};
 pub(crate) use commit_list::{list as commit_list, query as commit_query};
+pub(crate) use global::{external, lint};
+pub(crate) use identity::{list as identity_list, query as identity_query, view as identity_view};
 pub(crate) use list::{list, list_query};
 
 use crate::error::PageError;
@@ -516,7 +520,7 @@ fn truncate(text: &str, glyphs: usize) -> String {
 }
 
 /// A `302` to `location`.
-fn redirect(location: &str) -> Response {
+pub(crate) fn redirect(location: &str) -> Response {
     let mut response = StatusCode::FOUND.into_response();
     if let Ok(location) = HeaderValue::from_str(location) {
         response.headers_mut().insert(header::LOCATION, location);

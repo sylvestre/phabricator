@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 55 | – | 86 | 10 | 227 | 378 |
+| Web routes | 55 | – | 90 | 10 | 223 | 378 |
 
 All 3 methods not ported write.
 
@@ -460,15 +460,15 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/diffusion/pushlog/view/{id}/` | `DiffusionPushEventViewController` | not ported | push event (hosting only) |
 | `/diffusion/synclog/[query/{queryKey}/[{queryAction}/]]` | `DiffusionSyncLogListController` | not ported | cluster sync logs (no cluster) |
 | `/diffusion/pulllog/[query/{queryKey}/[{queryAction}/]]` | `DiffusionPullLogListController` | not ported | pull logs (hosting only) |
-| `/diffusion/identity/[query/{queryKey}/[{queryAction}/]]` | `DiffusionIdentityListController` | not ported | identity search engine page; read-only |
+| `/diffusion/identity/[query/{queryKey}/[{queryAction}/]]` | `DiffusionIdentityListController` | partial | the builtin query (All Identities, `identity.rs`) with its `?after=` pager; saved queries, viewers with saved queries, filters, names in other encodings and query actions 421 |
 | `/diffusion/identity/edit/[{id}/][{editAction}/]` | `DiffusionIdentityEditController` | not ported | write (form or action) |
-| `/diffusion/identity/view/{id}/` | `DiffusionIdentityViewController` | not ported | identity page; read-only |
+| `/diffusion/identity/view/{id}/` | `DiffusionIdentityViewController` | partial | the identity, its email address and users (`identity.rs`); identities with transactions (the timeline) or referenced files and names in other encodings 421 |
 | `/diffusion/inline/edit/{phid}/` | `DiffusionInlineCommentController` | not ported | write: commit inline comments |
 | `/diffusion/services/path/complete/` | `DiffusionPathCompleteController` | not ported | path typeahead of PHP forms |
 | `/diffusion/services/path/validate/` | `DiffusionPathValidateController` | not ported | path validation of PHP forms |
 | `/diffusion/symbol/{name}/` | `DiffusionSymbolController` | not ported | symbol search (no symbol index at Mozilla) |
-| `/diffusion/external/` | `DiffusionExternalController` | not ported | external commit redirect; read-only |
-| `/diffusion/lint/` | `DiffusionLintController` | not ported | lint messages; read-only (`repository_lintmessage`) |
+| `/diffusion/external/` | `DiffusionExternalController` | partial | `?id=` (`global.rs`): the redirect to the browse page of the one commit with that hash, the commits sharing it, or PHP's "Unknown External" notice; `?uri=` (matching repository URIs), other parameters and commits of repositories the viewer can't see (PHP fails) 421 |
+| `/diffusion/lint/` | `DiffusionLintController` | partial | the viewer's lint codes by branch (`global.rs`), with the owner filter's default; other owners, the details of a code (`?lint=`) and unknown severities 421 |
 | `/diffusion/commit/[query/{queryKey}/[{queryAction}/]]` | `DiffusionCommitListController` | partial | the builtin queries (`commit_list.rs`): Active Audits grouped by required action (`DiffusionCommitRequiredActionResultBucket`), Authored, Audited and All Commits, of every repository the viewer sees, with their auditors, builds, audit status, authors and revisions, and the `?after=` pager. Saved queries, viewers with saved or reordered queries, filters, invalid or overheated cursors, auditors without a ported handle (packages) and query actions 421 |
 | `/diffusion/commit/edit/[{id}/][{editAction}/]` | `DiffusionCommitEditController` | not ported | write (form or action) |
 | `/diffusion/picture/{id}/` | `DiffusionRepositoryProfilePictureController` | not ported | write: repository picture |

@@ -1699,6 +1699,45 @@ pub const CONTRACT: &[TableContract] = &[
         table: "herald_webhooktransaction",
         columns: &["id", "phid", "objectPHID"],
     },
+    // The identity pages of Diffusion.
+    TableContract {
+        database: "repository",
+        table: "repository_identity",
+        columns: &[
+            "id",
+            "phid",
+            "identityNameRaw",
+            "identityNameEncoding",
+            "automaticGuessedUserPHID",
+            "manuallySetUserPHID",
+            "currentEffectiveUserPHID",
+            "emailAddress",
+        ],
+    },
+    TableContract {
+        database: "repository",
+        table: "repository_identitytransaction",
+        columns: &["objectPHID"],
+    },
+    TableContract {
+        database: "file",
+        table: "file_attachment",
+        columns: &["objectPHID"],
+    },
+    // The lint page of Diffusion.
+    TableContract {
+        database: "repository",
+        table: "repository_lintmessage",
+        columns: &[
+            "branchID",
+            "path",
+            "authorPHID",
+            "code",
+            "severity",
+            "name",
+            "description",
+        ],
+    },
 ];
 
 /// The columns `phab_db::editor::insert_transaction()` writes.

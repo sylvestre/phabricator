@@ -416,6 +416,26 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
             routing::get(diffusion::commit_query::<S>),
         )
         .route(
+            "/diffusion/lint/",
+            crate::system::read_only(diffusion::lint::<S>),
+        )
+        .route(
+            "/diffusion/external/",
+            crate::system::read_only(diffusion::external::<S>),
+        )
+        .route(
+            "/diffusion/identity/",
+            crate::system::read_only(diffusion::identity_list::<S>),
+        )
+        .route(
+            "/diffusion/identity/query/{key}/",
+            crate::system::read_only(diffusion::identity_query::<S>),
+        )
+        .route(
+            "/diffusion/identity/view/{id}/",
+            crate::system::read_only(diffusion::identity_view::<S>),
+        )
+        .route(
             "/diffusion/query/{key}/",
             routing::get(diffusion::list_query::<S>),
         )

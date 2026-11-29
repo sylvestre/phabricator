@@ -44,6 +44,9 @@ PAGES = [
     "/differential/query/action-not-accepted/", "/differential/query/authored/",
     "/differential/query/all/", "/diffusion/commit/", "/diffusion/commit/query/authored/",
     "/diffusion/commit/query/audited/", "/diffusion/commit/query/all/",
+    "/diffusion/identity/", "/diffusion/identity/query/all/", "/diffusion/identity/view/1/",
+    "/diffusion/identity/view/4/", "/diffusion/lint/",
+    "/diffusion/external/?id=9f1c2e3d4b5a",
 ]
 
 # Words of the page chrome (menus, footers) that differ by design.

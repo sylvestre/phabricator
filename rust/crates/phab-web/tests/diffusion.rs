@@ -886,6 +886,119 @@ async fn commit_list(fixture: &Fixture) {
     fallback(fixture, "/diffusion/commit/?authors=alice").await;
 }
 
+async fn identities(fixture: &Fixture) {
+    fixture
+        .test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_identity (id, phid, dateCreated, \
+               dateModified, automaticGuessedUserPHID, manuallySetUserPHID, \
+               currentEffectiveUserPHID, identityNameHash, identityNameRaw, \
+               identityNameEncoding, authorPHID, emailAddress) VALUES \
+             (1, 'PHID-RIDT-alice', 1, 1, 'PHID-USER-alice', NULL, 'PHID-USER-alice', \
+               'aaaaaaaaaaaa', 'alice <alice@example.com>', 'utf8', 'x', 'alice@example.com'), \
+             (2, 'PHID-RIDT-else', 1, 1, NULL, 'unassigned()', NULL, 'bbbbbbbbbbbb', \
+               'Someone <someone@example.com>', 'utf8', 'x', 'someone@example.com'), \
+             (3, 'PHID-RIDT-latin', 1, 1, NULL, NULL, NULL, 'cccccccccccc', 'Ren\\xe9', \
+               'latin1', 'x', NULL)",
+        )
+        .await;
+    let page = page(fixture, "/diffusion/identity/view/1/", ALICE).await;
+    check!(
+        page.contains("alice &lt;alice@example.com&gt;</h1>")
+            || page.contains("alice &#60;alice@example.com&#62;</h1>"),
+        page
+    );
+    check!(
+        page.contains("<dt>Email Address</dt><dd>alice@example.com</dd>"),
+        page
+    );
+    check!(
+        page.contains("<dt>Effective User</dt><dd><a href=\"/p/alice/\">alice</a></dd>"),
+        page
+    );
+    check!(
+        page.contains("<dt>Assigned To</dt><dd><em>None</em></dd>"),
+        page
+    );
+    check!(page.contains("Assigned</span>"), page);
+    check!(page.contains("/diffusion/identity/edit/1/"), page);
+    let page = self::page(fixture, "/diffusion/identity/view/2/", ALICE).await;
+    check!(page.contains("<em>Explicitly Unassigned</em>"), page);
+    check!(page.contains("Unassigned</span>"), page);
+    check_eq!(
+        fallback(fixture, "/diffusion/identity/view/3/").await,
+        "an identity in another encoding"
+    );
+    check_eq!(
+        get(fixture, "/diffusion/identity/view/9/", ALICE)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    fixture
+        .test_db
+        .execute("DELETE FROM `{ns}_repository`.repository_identity WHERE id = 3")
+        .await;
+    let page = self::page(fixture, "/diffusion/identity/", ALICE).await;
+    let second = page.find("Someone").expect("identity 2");
+    let first = page.find("Matches User: alice").expect("identity 1");
+    check!(second < first, page);
+    check!(page.contains("Explicitly Unassigned"), page);
+    check!(page.contains("href=\"/diffusion/identity/view/1/\""), page);
+    self::page(fixture, "/diffusion/identity/query/all/", ALICE).await;
+    fallback(fixture, "/diffusion/identity/query/abcdef/").await;
+    fallback(fixture, "/diffusion/identity/?match=alice").await;
+}
+
+async fn lint_and_external(fixture: &Fixture) {
+    let page = page(fixture, "/diffusion/lint/", ALICE).await;
+    check!(page.contains("No data available."), page);
+    fixture
+        .test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_branch (id, repositoryID, name, \
+               lintCommit, dateCreated, dateModified) VALUES (1, 1, 'master', NULL, 1, 1), \
+               (2, 3, 'master', NULL, 1, 1); \
+             INSERT INTO `{ns}_repository`.repository_lintmessage (branchID, path, line, \
+               authorPHID, code, severity, name, description) VALUES \
+             (1, '/a', 1, 'PHID-USER-alice', 'E1', 'error', 'Bad', 'Very <bad>'), \
+             (1, '/b', 1, 'PHID-USER-alice', 'E1', 'warning', 'Bad', 'x'), \
+             (2, '/a', 1, 'PHID-USER-alice', 'S1', 'error', 'Secret', 'x'), \
+             (1, '/c', 1, 'PHID-USER-root', 'R1', 'error', 'Root', 'x')",
+        )
+        .await;
+    let page = self::page(fixture, "/diffusion/lint/", ALICE).await;
+    check!(
+        page.contains("<td><a href=\"/diffusion/GIT/lint/?lint=E1\">2</a></td>"),
+        page
+    );
+    check!(
+        page.contains("<td><a href=\"/diffusion/GIT/browse/?lint=E1\">2</a></td>"),
+        page
+    );
+    check!(page.contains("<td>Warning</td>"), page);
+    // MAX() of the descriptions, as PHP shows them.
+    check!(page.contains("<td>x</td>") && !page.contains("Very"), page);
+    check!(!page.contains("Secret") && !page.contains("Root"), page);
+    fallback(fixture, "/diffusion/lint/?lint=E1").await;
+
+    check_eq!(
+        redirect(fixture, &format!("/diffusion/external/?id={C2}")).await,
+        format!("/diffusion/GIT/browse/master/;{C2}")
+    );
+    let page = self::page(fixture, "/diffusion/external/?id=nope", ALICE).await;
+    check!(
+        page.contains("This external (&#34;nope&#34;) does not appear"),
+        page
+    );
+    check_eq!(
+        fallback(fixture, "/diffusion/external/?id=aaaabbbbccccdddd").await,
+        "a commit of a repository the viewer can't see"
+    );
+    fallback(fixture, "/diffusion/external/?uri=x&id=y").await;
+}
+
 #[tokio::test]
 async fn diffusion_pages() {
     let Some(fixture) = setup().await else {
@@ -899,6 +1012,8 @@ async fn diffusion_pages() {
     change_and_compare(&fixture).await;
     list_and_manage(&fixture).await;
     commit_list(&fixture).await;
+    identities(&fixture).await;
+    lint_and_external(&fixture).await;
     let Fixture {
         test_db,
         _directory: directory,

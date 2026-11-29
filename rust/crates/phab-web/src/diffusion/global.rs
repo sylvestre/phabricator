@@ -1,0 +1,291 @@
+//! The Diffusion pages about every repository: `/diffusion/lint/`
+//! (`DiffusionLintController` without a repository), the viewer's lint
+//! messages by branch and code, and `/diffusion/external/`
+//! (`DiffusionExternalController`), which finds a commit by its hash.
+//! Other owners, the details of a code (`?lint=`), and externals found by
+//! their repository URI (`?uri=`) are PHP's.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::extract::{RawQuery, State};
+use axum::http::Uri;
+use axum::response::{IntoResponse, Response};
+use phab_app_differential::repository::{self, Repository};
+use phab_db::rows;
+
+use super::APPLICATION;
+use super::uri::{self, Target};
+use crate::diff_html::escape;
+use crate::error::PageError;
+use crate::harbormaster::{self, Scope, internal};
+use crate::state::WebState;
+use crate::system::{Body, PageBuilder, Section, Table};
+use crate::viewer::WebUser;
+
+/// The repositories with these IDs the viewer can see, by ID.
+async fn visible_repositories<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    ids: &[i64],
+) -> Result<HashMap<i64, Repository>, PageError> {
+    let database = state.database();
+    let loaded = repository::load_by_ids(database, ids).await?;
+    Ok(repository::visible(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        loaded,
+        state.now(),
+    )
+    .await
+    .map_err(internal)?
+    .into_iter()
+    .map(|repository| (repository.id, repository))
+    .collect())
+}
+
+/// `ArcanistLintSeverity::getStringForSeverity()`.
+fn severity_name(severity: &str) -> Option<&'static str> {
+    Some(match severity {
+        "advice" => "Advice",
+        "autofix" => "Auto-Fix",
+        "warning" => "Warning",
+        "error" => "Error",
+        "disabled" => "Disabled",
+        _ => return None,
+    })
+}
+
+/// A `generateURI()` with the `lint` parameter.
+fn lint_uri(repository: &Repository, action: &str, code: Option<&str>) -> String {
+    let base = uri::generate(repository, action, Target::default());
+    match code {
+        Some(code) => format!(
+            "{base}?{}",
+            form_urlencoded::Serializer::new(String::new())
+                .append_pair("lint", code)
+                .finish()
+        ),
+        None => base,
+    }
+}
+
+/// The repository of each branch of the lint codes, by branch ID.
+async fn branch_repositories<S: WebState>(
+    state: &S,
+    codes: &[phab_db::sqlx::mysql::MySqlRow],
+) -> Result<HashMap<i64, i64>, PageError> {
+    let database = state.database();
+    let mut branch_ids: Vec<i64> = codes
+        .iter()
+        .map(|row| rows::int(row, "branchID"))
+        .collect::<Result<_, _>>()?;
+    branch_ids.sort_unstable();
+    branch_ids.dedup();
+    let mut branches: HashMap<i64, i64> = HashMap::new();
+    if !branch_ids.is_empty() {
+        let sql = format!(
+            "SELECT id, repositoryID FROM {} WHERE id IN ({})",
+            database.table("repository", "repository_branch"),
+            phab_db::placeholders(branch_ids.len())
+        );
+        for row in phab_db::bind_all(phab_db::sqlx::query(&sql), branch_ids.iter().copied())
+            .fetch_all(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?
+        {
+            branches.insert(rows::int(&row, "id")?, rows::int(&row, "repositoryID")?);
+        }
+    }
+    Ok(branches)
+}
+
+/// `GET /diffusion/lint/`: the codes of the viewer's lint messages, most
+/// frequent first (`loadLintCodes()`).
+pub(crate) async fn lint<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    uri: Uri,
+) -> Result<axum::response::Response, PageError> {
+    viewer.require_application(&*state, APPLICATION).await?;
+    if uri.query().is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("lint of another owner or code"));
+    }
+    let state = state.as_ref();
+    let database = state.database();
+    let sql = format!(
+        "SELECT branchID, code, MAX(severity) AS maxSeverity, MAX(name) AS maxName, \
+         MAX(description) AS maxDescription, COUNT(DISTINCT path) AS files, COUNT(*) AS n \
+         FROM {} WHERE 1 = 1 AND authorPHID IN (?) GROUP BY branchID, code ORDER BY n DESC",
+        database.table("repository", "repository_lintmessage")
+    );
+    let codes = phab_db::sqlx::query(&sql)
+        .bind(viewer.user.phid.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let branches = branch_repositories(state, &codes).await?;
+    let mut repository_ids: Vec<i64> = branches.values().copied().collect();
+    repository_ids.sort_unstable();
+    repository_ids.dedup();
+    let repositories = visible_repositories(state, &viewer, &repository_ids).await?;
+    let mut table_rows = Vec::new();
+    for row in &codes {
+        let Some(repository) = branches
+            .get(&rows::int(row, "branchID")?)
+            .and_then(|id| repositories.get(id))
+        else {
+            continue;
+        };
+        let code = rows::text(row, "code")?;
+        let severity = severity_name(&rows::text(row, "maxSeverity")?)
+            .ok_or(PageError::Fallback("an unknown lint severity"))?;
+        table_rows.push(vec![
+            format!(
+                "<a href=\"{}\">{}</a>",
+                escape(&lint_uri(repository, "lint", Some(&code))),
+                rows::int(row, "n")?
+            ),
+            format!(
+                "<a href=\"{}\">{}</a>",
+                escape(&lint_uri(repository, "browse", Some(&code))),
+                rows::int(row, "files")?
+            ),
+            format!(
+                "<a href=\"{}\">{}</a>",
+                escape(&lint_uri(repository, "lint", None)),
+                escape(&repository.display_name())
+            ),
+            severity.to_owned(),
+            escape(&code),
+            escape(&rows::text(row, "maxName")?),
+            escape(&rows::text(row, "maxDescription")?),
+        ]);
+    }
+    let scope = Scope::new(state, &viewer);
+    let owner =
+        harbormaster::load_handles(state, &scope, std::slice::from_ref(&viewer.user.phid)).await?;
+    let owner_html = harbormaster::handle(&owner, &viewer.user.phid).short_link_html();
+    Ok(PageBuilder::new("All Lint")
+        .title("Lint")
+        .icon("fa-code")
+        .section(Section::untitled(Body::Html(format!(
+            "<p>Owner: {owner_html}</p>"
+        ))))
+        .section(Section::new(
+            "Lint",
+            Body::Table(Table {
+                headers: vec![
+                    "Problems",
+                    "Files",
+                    "Repository",
+                    "Severity",
+                    "Code",
+                    "Name",
+                    "Example",
+                ],
+                rows: table_rows,
+                empty: "No data available.".to_owned(),
+            }),
+        ))
+        .build(state, &viewer, &uri)
+        .into_response())
+}
+
+/// `GET /diffusion/external/`: the commit with the hash `id`, as a
+/// redirect to its browse page, or the commits sharing it.
+pub(crate) async fn external<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    RawQuery(query): RawQuery,
+    uri: Uri,
+) -> Result<Response, PageError> {
+    viewer.require_application(&*state, APPLICATION).await?;
+    let state = state.as_ref();
+    let mut id = String::new();
+    for (key, value) in form_urlencoded::parse(query.as_deref().unwrap_or("").as_bytes()) {
+        match key.as_ref() {
+            "id" => id = value.into_owned(),
+            "uri" if value.is_empty() => {}
+            "uri" => return Err(PageError::Fallback("an external with a repository URI")),
+            _ => return Err(PageError::Fallback("a query string")),
+        }
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT repositoryID, commitIdentifier, summary FROM {} WHERE commitIdentifier = ? \
+         ORDER BY id",
+        database.table("repository", "repository_commit")
+    );
+    let commits = phab_db::sqlx::query(&sql)
+        .bind(&id)
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let mut ids: Vec<i64> = commits
+        .iter()
+        .map(|row| rows::int(row, "repositoryID"))
+        .collect::<Result<_, _>>()?;
+    ids.sort_unstable();
+    ids.dedup();
+    let repositories = visible_repositories(state, &viewer, &ids).await?;
+    let mut found = Vec::new();
+    for row in &commits {
+        // PHP fails on commits of repositories the viewer can't see.
+        let repository =
+            repositories
+                .get(&rows::int(row, "repositoryID")?)
+                .ok_or(PageError::Fallback(
+                    "a commit of a repository the viewer can't see",
+                ))?;
+        let identifier = rows::text(row, "commitIdentifier")?;
+        let branch = repository.default_branch().unwrap_or_default();
+        let browse = uri::generate(
+            repository,
+            "browse",
+            Target {
+                branch: &branch,
+                commit: &identifier,
+                ..Target::default()
+            },
+        );
+        found.push((
+            browse,
+            repository.commit_uri(&identifier),
+            rows::text(row, "summary")?,
+        ));
+    }
+    let page = PageBuilder::new("Unresolvable External");
+    let page = match found.as_slice() {
+        [] => page.section(Section::new(
+            "Unknown External",
+            Body::Notice(format!(
+                "This external (\"{id}\") does not appear in any tracked repository. It may \
+                 exist in an untracked repository that Diffusion does not know about."
+            )),
+        )),
+        [(browse, ..)] => return Ok(super::redirect(browse)),
+        _ => page
+            .section(Section::untitled(Body::Notice(
+                "This external reference matches multiple known commits.".to_owned(),
+            )))
+            .section(Section::new(
+                "Multiple Matching Commits",
+                Body::Table(Table {
+                    headers: vec!["Commit", "Description"],
+                    rows: found
+                        .iter()
+                        .map(|(browse, name, summary)| {
+                            vec![
+                                format!("<a href=\"{}\">{}</a>", escape(browse), escape(name)),
+                                escape(summary),
+                            ]
+                        })
+                        .collect(),
+                    empty: String::new(),
+                }),
+            )),
+    };
+    Ok(page.build(state, &viewer, &uri).into_response())
+}
