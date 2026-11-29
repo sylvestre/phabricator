@@ -1,0 +1,43 @@
+{% extends "layout.html" %}
+{% block content %}
+<section class="dialog" aria-labelledby="dialog-title">
+  <h1 id="dialog-title">{{ relationship.title }}</h1>
+  {%- if let Some(error) = error %}
+  <p class="notice">{{ error }}</p>
+  {%- endif %}
+  <form class="settings-form" method="post" action="{{ action }}">
+    {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+    {%- if confirm %}
+    <input type="hidden" name="__form__" value="1">
+    <input type="hidden" name="phids" value="{{ phids }}">
+    {%- if !initial.is_empty() %}
+    <input type="hidden" name="initialPHIDs" value="{{ initial }}">
+    {%- endif %}
+    <fieldset>
+      <legend>{{ relationship.header }}</legend>
+      {%- if related.is_empty() %}
+      <p class="muted">None.</p>
+      {%- endif %}
+      <ul>
+        {%- for item in related %}
+        <li>{% if let Some(uri) = item.uri %}<a href="{{ uri }}">{{ item.name }}</a>{% else %}{{ item.name }}{% endif %}</li>
+        {%- endfor %}
+      </ul>
+    </fieldset>
+    <button type="submit">{{ relationship.button }}</button>
+    {%- else %}
+    <input type="hidden" name="rust.initial" value="{{ initial }}">
+    <fieldset>
+      <legend>{{ relationship.header }}</legend>
+      {%- for item in related %}
+      <label><input type="checkbox" name="rust.keep[]" value="{{ item.phid }}" checked> {{ item.name }}</label>
+      {%- endfor %}
+      <label>Add revisions <input type="text" name="rust.add" value="{{ adding }}" placeholder="D123, D124" autocomplete="off"></label>
+    </fieldset>
+    <p class="muted">The next step shows the revisions to save.</p>
+    <button type="submit">Continue</button>
+    {%- endif %}
+    <a href="{{ cancel }}">Cancel</a>
+  </form>
+</section>
+{% endblock %}

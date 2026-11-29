@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 56 | – | 104 | 16 | 202 | 378 |
+| Web routes | 56 | – | 104 | 18 | 200 | 378 |
 
 All 3 methods not ported write.
 
@@ -693,8 +693,8 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/search/delete/key/{queryKey}/{engine}/` | `PhabricatorSearchDeleteController` | not ported | write (form or action) |
 | `/search/delete/id/{id}/` | `PhabricatorSearchDeleteController` | not ported | write (form or action) |
 | `/search/order/{engine}/` | `PhabricatorSearchOrderController` | not ported | write (form or action) |
-| `/search/rel/{relationshipKey}/{sourcePHID}/` | `PhabricatorSearchRelationshipController` | not ported | write: edit relationships (stack, parents) |
-| `/search/source/{relationshipKey}/{sourcePHID}/` | `PhabricatorSearchRelationshipSourceController` | not ported | typeahead source of the relationship dialog |
+| `/search/rel/{relationshipKey}/{sourcePHID}/` | `PhabricatorSearchRelationshipController` | ported, not routed | the parents and children of revisions (`crates/phab-web/src/relationships.rs`), through the Rust editor (`parents.set`, `children.set`) with a web content source; `parity/web-writes/relationships.json` (alice). Related commits, other objects, workflow requests, hidden or unknown revisions, cycles and edits without effect 421 |
+| `/search/source/{relationshipKey}/{sourcePHID}/` | `PhabricatorSearchRelationshipSourceController` | ported, not routed | the object selector's results for revisions without a query, byte for byte (the filters on the Ferret document, newest first); queries (Ferret fulltext and object names), commits and objects which don't load 421 |
 
 ### Settings (`PhabricatorSettingsApplication`)
 

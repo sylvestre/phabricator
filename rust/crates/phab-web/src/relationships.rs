@@ -1,0 +1,618 @@
+//! The relationships of revisions: the "Edit Parent Revisions" and "Edit
+//! Child Revisions" dialog (`/search/rel/<key>/<phid>/`,
+//! `PhabricatorSearchRelationshipController` with
+//! `DifferentialRevisionHasParentRelationship` and
+//! `DifferentialRevisionHasChildRelationship`), whose post Rust's
+//! Differential editor writes with a web content source, and the results
+//! PHP's object selector loads in that dialog
+//! (`/search/source/<key>/<phid>/`,
+//! `PhabricatorSearchRelationshipSourceController`), byte for byte as
+//! PHP's `AphrontAjaxResponse` sends them.
+//!
+//! The dialog posts PHP's fields: `phids`, the selected PHIDs joined with
+//! `;`, and `initialPHIDs`, the related revisions when the dialog was
+//! shown. PHP applies the difference as additions and removals of the
+//! edge; Rust sends the editor the list they make of the current one
+//! (`parents.set`), which writes the same edges and transactions. Without
+//! PHP's JavaScript selector, the Rust dialog lists the related revisions
+//! as checkboxes and takes monograms in its own `rust.add` input; it posts
+//! without `__form__`, which PHP answers with the dialog again, and shows a
+//! confirmation whose post is PHP's form post.
+//!
+//! Left to PHP (`421`, before writing): objects other than revisions,
+//! related commits (`revision.has-commit`, which the Rust editor doesn't
+//! write), workflow (Ajax) requests, invalid CSRF tokens, PHIDs which are
+//! not revisions the viewer can see (PHP's "Invalid Relationship" dialog
+//! or policy exception), the revision itself, edits without effect, and
+//! every edit the editor leaves to PHP, which includes dependency cycles
+//! (PHP's "Circular Dependency" dialog). The selector's results with a
+//! query, which PHP finds with the Ferret fulltext engine and by object
+//! name, are left to PHP too: without one, they are the revisions the
+//! filter selects among those with a Ferret document, newest first.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use askama::Template;
+use axum::body::Bytes;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, Method, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::{Router, routing};
+use phab_app_differential::edit::Source;
+use phab_app_differential::storage::{self, Revision};
+use phab_core::{Phid, PhidType};
+use phab_db::edges;
+use phab_policy::application;
+use serde_json::{Value, json};
+
+use crate::error::PageError;
+use crate::harbormaster::{self, Scope};
+use crate::login::request::LoginRequest;
+use crate::response::Page;
+use crate::shell::Shell;
+use crate::state::WebState;
+use crate::viewer::WebUser;
+use crate::{datasource, revision_edit, system, transactions, web_edit};
+
+/// `PhabricatorSearchDocumentQuery`'s limit in the selector's source.
+const SOURCE_LIMIT: usize = 100;
+
+/// A relationship of revisions to revisions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Relationship {
+    /// `getEdgeConstant()`.
+    edge_type: i64,
+    /// The Conduit list of the edge in the revision editor.
+    list: &'static str,
+    /// `getDialogTitleText()`.
+    title: &'static str,
+    /// `getDialogHeaderText()`.
+    header: &'static str,
+    /// `getDialogButtonText()`.
+    button: &'static str,
+}
+
+/// `DifferentialRevisionHasParentRelationship`.
+const PARENTS: Relationship = Relationship {
+    edge_type: edges::REVISION_DEPENDS_ON_REVISION,
+    list: "parents",
+    title: "Edit Parent Revisions",
+    header: "Current Parent Revisions",
+    button: "Save Parent Revisions",
+};
+
+/// `DifferentialRevisionHasChildRelationship`.
+const CHILDREN: Relationship = Relationship {
+    edge_type: edges::REVISION_DEPENDED_ON_BY_REVISION,
+    list: "children",
+    title: "Edit Child Revisions",
+    header: "Current Child Revisions",
+    button: "Save Child Revisions",
+};
+
+/// The relationship `key` of a revision (`getRelationship()`): PHP has no
+/// other one, so it answers 404.
+fn relationship(key: &str) -> Result<Relationship, PageError> {
+    match key {
+        "revision.has-parent" => Ok(PARENTS),
+        "revision.has-child" => Ok(CHILDREN),
+        "revision.has-commit" => Err(PageError::Fallback("commit relationships")),
+        _ => Err(PageError::NotFound),
+    }
+}
+
+fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError {
+    PageError::Internal(Box::new(error))
+}
+
+/// Loads the revision `phid` the viewer can see and edit, and the
+/// relationship `key` (`loadRelationshipObject()` and
+/// `loadRelationship()`).
+async fn load<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (key, phid): (&str, &str),
+) -> Result<(Revision, Relationship), PageError> {
+    viewer
+        .require_application(state, system::search::APPLICATION)
+        .await?;
+    let phid = Phid::new(phid);
+    if phid.phid_type() != PhidType::REVISION {
+        return Err(PageError::Fallback("relationships of other objects"));
+    }
+    let database = state.database();
+    let as_viewer = viewer.user.viewer();
+    let found = storage::load_revisions(database, std::slice::from_ref(&phid)).await?;
+    let revision =
+        storage::visible_revisions(database, state.config(), &as_viewer, found, state.now())
+            .await
+            .map_err(internal)?
+            .pop()
+            .ok_or(PageError::NotFound)?;
+    let can_edit = storage::can_edit(database, state.config(), &as_viewer, &revision, state.now())
+        .await
+        .map_err(internal)?;
+    if !can_edit {
+        return Err(PageError::NotFound);
+    }
+    // `isEnabledForObject()` of the relationship and of its source.
+    if !harbormaster::can_use(state, viewer, application::DIFFERENTIAL).await? {
+        return Err(PageError::NotFound);
+    }
+    Ok((revision, relationship(key)?))
+}
+
+/// A related revision of the dialog.
+struct Related {
+    phid: String,
+    name: String,
+    uri: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "search_relationship.html")]
+pub(crate) struct RelationshipPage {
+    shell: Shell,
+    relationship: Relationship,
+    action: String,
+    cancel: String,
+    error: Option<String>,
+    /// The confirmation, whose post is PHP's.
+    confirm: bool,
+    related: Vec<Related>,
+    /// `initialPHIDs`, as PHP's dialog joins them.
+    initial: String,
+    /// `phids`, as PHP's selector joins them.
+    phids: String,
+    adding: String,
+}
+
+/// The dialog, or its confirmation, with `selected` and the initial
+/// PHIDs.
+async fn page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (revision, relationship, uri): (&Revision, Relationship, &Uri),
+    (selected, initial): (&[String], &[String]),
+    (confirm, error, adding): (bool, Option<String>, String),
+) -> Result<Response, PageError> {
+    let phids: Vec<Phid> = selected
+        .iter()
+        .map(|phid| Phid::new(phid.as_str()))
+        .collect();
+    let handles = harbormaster::load_handles(state, &Scope::new(state, viewer), &phids).await?;
+    let related = phids
+        .iter()
+        .map(|phid| {
+            let handle = harbormaster::handle(&handles, phid);
+            Related {
+                phid: phid.to_string(),
+                name: handle.full_name.clone(),
+                uri: handle.uri.clone(),
+            }
+        })
+        .collect();
+    let current = uri.path_and_query().map_or("/", |path| path.as_str());
+    Ok(Page(RelationshipPage {
+        shell: Shell::for_user(state.config(), viewer, relationship.title, current),
+        relationship,
+        action: uri.path().to_owned(),
+        cancel: format!("/D{}", revision.id),
+        error,
+        confirm,
+        related,
+        initial: initial.join(", "),
+        phids: selected.join(";"),
+        adding,
+    })
+    .into_response())
+}
+
+/// `D123` or `d123`, as `DifferentialRevisionPHIDType` names revisions.
+fn revision_id(name: &str) -> Option<i64> {
+    let digits = name.strip_prefix(['D', 'd'])?;
+    crate::revision::parse_monogram(&format!("D{digits}"))
+}
+
+/// The revisions named in Rust's `rust.add` input, which the viewer can
+/// see; why one can't be added otherwise.
+async fn named_revisions<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Revision,
+    typed: &str,
+) -> Result<Result<Vec<String>, String>, PageError> {
+    let mut found = Vec::new();
+    for name in revision_edit::str_list(typed) {
+        let Some(id) = revision_id(&name) else {
+            return Ok(Err(format!("{name} is not a revision, like D123.")));
+        };
+        let loaded = storage::load_revisions_by_id(state.database(), &[id]).await?;
+        let visible = storage::visible_revisions(
+            state.database(),
+            state.config(),
+            &viewer.user.viewer(),
+            loaded,
+            state.now(),
+        )
+        .await
+        .map_err(internal)?;
+        let Some(named) = visible.into_iter().next() else {
+            return Ok(Err(format!("No revision is named {name}.")));
+        };
+        if named.phid == revision.phid {
+            return Ok(Err("A revision can not be related to itself.".to_owned()));
+        }
+        found.push(named.phid.into_string());
+    }
+    Ok(Ok(found))
+}
+
+/// `explode(';', ...)` then `array_filter()`: PHP drops empty items and
+/// `"0"`.
+fn posted_phids(text: &str) -> Vec<String> {
+    text.split(';')
+        .filter(|phid| !phid.is_empty() && *phid != "0")
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `array_diff()`, without the duplicates `array_fuse()` drops later.
+fn minus(from: &[String], other: &[String]) -> Vec<String> {
+    let mut result: Vec<String> = Vec::new();
+    for phid in from {
+        if !other.contains(phid) && !result.contains(phid) {
+            result.push(phid.clone());
+        }
+    }
+    result
+}
+
+/// The list the edge has once `added` and `removed` are applied to
+/// `current`, as `getEdgeTransactionNewValue()` builds it.
+fn new_list(current: &[String], added: &[String], removed: &[String]) -> Vec<String> {
+    let mut result = minus(current, removed);
+    for phid in added {
+        if !result.contains(phid) {
+            result.push(phid.clone());
+        }
+    }
+    result
+}
+
+/// The editor's transaction for PHP's form post, or why PHP must answer.
+async fn transaction<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (revision, relationship): (&Revision, Relationship),
+    request: &LoginRequest,
+) -> Result<Value, PageError> {
+    let selected = posted_phids(request.str("phids").unwrap_or_default());
+    let initial = revision_edit::str_list(request.str("initialPHIDs").unwrap_or_default());
+    let added = minus(&selected, &initial);
+    let removed = minus(&initial, &selected);
+    let all: Vec<String> = added.iter().chain(&removed).cloned().collect();
+    if all.is_empty() {
+        return Err(PageError::Fallback("edits without effect"));
+    }
+    if !all
+        .iter()
+        .all(|phid| Phid::new(phid.as_str()).phid_type() == PhidType::REVISION)
+    {
+        // "Invalid Relationship", or objects PHP loads with their policy.
+        return Err(PageError::Fallback("relationships with other objects"));
+    }
+    if added.iter().any(|phid| phid == revision.phid.as_str()) {
+        return Err(PageError::Fallback("revisions related to themselves"));
+    }
+    // `setRaisePolicyExceptions(true)`: PHP explains a hidden one.
+    let phids: Vec<Phid> = all.iter().map(|phid| Phid::new(phid.as_str())).collect();
+    let database = state.database();
+    let loaded = storage::load_revisions(database, &phids).await?;
+    let visible = storage::visible_revisions(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        loaded,
+        state.now(),
+    )
+    .await
+    .map_err(internal)?;
+    if !all
+        .iter()
+        .all(|phid| visible.iter().any(|found| found.phid.as_str() == phid))
+    {
+        return Err(PageError::Fallback(
+            "revisions the viewer can't see or which don't exist",
+        ));
+    }
+    let current: Vec<String> = edges::load_destination_phids(
+        database,
+        std::slice::from_ref(&revision.phid),
+        &[relationship.edge_type],
+        None,
+    )
+    .await?
+    .iter()
+    .map(ToString::to_string)
+    .collect();
+    let list = new_list(&current, &added, &removed);
+    if list == current {
+        // PHP still saves the revision.
+        return Err(PageError::Fallback("edits without effect"));
+    }
+    Ok(json!({"type": format!("{}.set", relationship.list), "value": list}))
+}
+
+/// `GET|POST /search/rel/{relationshipKey}/{sourcePHID}/`.
+pub(crate) async fn dialog<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path((key, phid)): Path<(String, String)>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    if transactions::is_ajax(uri.query()) {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    let (revision, relationship) = load(state, &viewer, (&key, &phid)).await?;
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let context = (&revision, relationship, &uri);
+    if request.is_post() && request.exists("__form__") {
+        web_edit::check_form_post(state, &viewer, &request)?;
+        let transaction = transaction(state, &viewer, (&revision, relationship), &request).await?;
+        // The controller's editor continues on no effect, as the edit
+        // form's does.
+        let edit = (revision.id, vec![transaction]);
+        web_edit::apply(state, &viewer, edit, Source::EditForm, false).await?;
+        return Ok(request.redirect(state.config(), &format!("/D{}", revision.id)));
+    }
+    if request.exists("__ajax__") || request.exists("__wflow__") {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    if !request.is_post() {
+        // `canUndoRelationship()`: the current revisions are selected.
+        let current: Vec<String> = edges::load_destination_phids(
+            state.database(),
+            std::slice::from_ref(&revision.phid),
+            &[relationship.edge_type],
+            None,
+        )
+        .await?
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+        let shown = (false, None, String::new());
+        return page(state, &viewer, context, (&current, &current), shown).await;
+    }
+    // Rust's own post, which PHP answers with the dialog: the confirmation
+    // of what was kept and added.
+    let initial = revision_edit::str_list(request.str("rust.initial").unwrap_or_default());
+    let kept: Vec<String> = request
+        .array("rust.keep")
+        .into_iter()
+        .map(|(_, phid)| phid)
+        .collect();
+    let mut selected: Vec<String> = initial
+        .iter()
+        .filter(|phid| kept.contains(phid))
+        .cloned()
+        .collect();
+    let typed = request.str("rust.add").unwrap_or_default().to_owned();
+    match named_revisions(state, &viewer, &revision, &typed).await? {
+        Ok(named) => {
+            for phid in named {
+                if !selected.contains(&phid) {
+                    selected.push(phid);
+                }
+            }
+            let shown = (true, None, String::new());
+            page(state, &viewer, context, (&selected, &initial), shown).await
+        }
+        Err(error) => {
+            let shown = (false, Some(error), typed);
+            page(state, &viewer, context, (&selected, &initial), shown).await
+        }
+    }
+}
+
+/// The filter of the selector (`getFilters()`): the Ferret document's
+/// author and owner, and whether it must be open.
+fn filter_constraints<'a>(
+    filter: Option<&str>,
+    viewer: &'a str,
+) -> (Option<&'a str>, Option<&'a str>, bool) {
+    match filter {
+        Some("assigned") => (None, Some(viewer), true),
+        Some("created") => (Some(viewer), None, true),
+        Some("open") => (None, None, true),
+        _ => (None, None, false),
+    }
+}
+
+/// The revisions of a page of the Ferret engine's query without a
+/// fulltext query (`PhabricatorFerretFulltextStorageEngine` with the
+/// omnipotent viewer): those with a document the filter selects, by ID,
+/// newest first, as the relevance order without a query keeps only the
+/// ID.
+async fn ferret_page<S: WebState>(
+    state: &S,
+    (author, owner, open): (Option<&str>, Option<&str>, bool),
+    (offset, limit): (usize, usize),
+) -> Result<Vec<Phid>, PageError> {
+    let database = state.database();
+    let mut sql = format!(
+        "SELECT r.phid FROM {} r JOIN {} ft_doc ON ft_doc.objectPHID = r.phid WHERE 1 = 1",
+        database.table("differential", "differential_revision"),
+        database.table("differential", "differential_revision_fdocument"),
+    );
+    let mut binds = Vec::new();
+    if let Some(author) = author {
+        sql.push_str(" AND ft_doc.authorPHID = ?");
+        binds.push(author);
+    }
+    if let Some(owner) = owner {
+        sql.push_str(" AND ft_doc.ownerPHID = ?");
+        binds.push(owner);
+    }
+    if open {
+        sql.push_str(" AND ft_doc.isClosed = 0");
+    }
+    sql.push_str(" ORDER BY r.id DESC LIMIT ? OFFSET ?");
+    let rows = phab_db::bind_all(phab_db::sqlx::query(&sql), binds)
+        .bind(u64::try_from(limit).unwrap_or(u64::MAX))
+        .bind(u64::try_from(offset).unwrap_or(u64::MAX))
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    rows.iter()
+        .map(|row| Ok(Phid::new(phab_db::rows::text(row, "phid")?.as_str())))
+        .collect()
+}
+
+/// `GET|POST /search/source/{relationshipKey}/{sourcePHID}/`.
+pub(crate) async fn source<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path((key, phid)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let parameters: HashMap<String, String> = datasource::parameters(query.as_deref(), &body);
+    match load(state, &viewer, (&key, &phid)).await {
+        Ok(_) => {}
+        // PHP's 404 and policy pages, which Rust doesn't answer as JSON.
+        Err(PageError::NotFound | PageError::PolicyDenied | PageError::Roadblock(_)) => {
+            return Err(PageError::Fallback("relationships which don't load"));
+        }
+        Err(other) => return Err(other),
+    }
+    if parameters
+        .get("query")
+        .is_some_and(|query| !query.is_empty())
+    {
+        return Err(PageError::Fallback("fulltext queries"));
+    }
+    let viewer_phid = viewer.user.phid.to_string();
+    let constraints =
+        filter_constraints(parameters.get("filter").map(String::as_str), &viewer_phid);
+    let exclude = parameters.get("exclude");
+    // `PhabricatorSearchDocumentQuery`: pages of the engine's PHIDs, the
+    // revisions the viewer can see, but the excluded one, in order.
+    let mut results: Vec<Revision> = Vec::new();
+    let mut offset = 0;
+    loop {
+        let phids = ferret_page(state, constraints, (offset, SOURCE_LIMIT)).await?;
+        offset += phids.len();
+        let loaded = storage::load_revisions(state.database(), &phids).await?;
+        let visible = storage::visible_revisions(
+            state.database(),
+            state.config(),
+            &viewer.user.viewer(),
+            loaded,
+            state.now(),
+        )
+        .await
+        .map_err(internal)?;
+        for phid in &phids {
+            if results.len() == SOURCE_LIMIT || exclude.is_some_and(|known| known == phid.as_str())
+            {
+                continue;
+            }
+            if let Some(found) = visible.iter().find(|found| found.phid == *phid) {
+                results.push(found.clone());
+            }
+        }
+        if phids.len() < SOURCE_LIMIT || results.len() == SOURCE_LIMIT {
+            break;
+        }
+    }
+    // `PhabricatorHandleObjectSelectorDataView`.
+    let payload: Vec<Value> = results
+        .iter()
+        .map(|found| {
+            json!({
+                "phid": found.phid.as_str(),
+                "name": format!("D{}: {}", found.id, found.title),
+                "uri": format!("/D{}", found.id),
+            })
+        })
+        .collect();
+    let body = format!(
+        "for (;;);{}",
+        phab_conduit::json::encode(&json!({"error": null, "payload": payload}))
+    );
+    Ok(datasource::ajax_response(state, &headers, body))
+}
+
+/// PHP's routes of the relationship dialog and of its source.
+pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
+    Router::new()
+        .route(
+            "/search/rel/{key}/{phid}/",
+            routing::get(dialog::<S>).post(dialog::<S>),
+        )
+        .route(
+            "/search/source/{key}/{phid}/",
+            routing::get(source::<S>).post(source::<S>),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list(phids: &[&str]) -> Vec<String> {
+        phids.iter().map(|phid| (*phid).to_owned()).collect()
+    }
+
+    #[test]
+    fn posted_phids_are_filtered_like_php() {
+        assert_eq!(posted_phids(""), Vec::<String>::new());
+        assert_eq!(posted_phids("a;;0;b"), list(&["a", "b"]));
+    }
+
+    #[test]
+    fn lists_change_like_php_edges() {
+        let current = list(&["a", "b", "c"]);
+        assert_eq!(
+            new_list(&current, &list(&["d", "a"]), &list(&["b"])),
+            list(&["a", "c", "d"])
+        );
+        assert_eq!(minus(&list(&["a", "a", "b"]), &list(&["b"])), list(&["a"]));
+    }
+
+    #[test]
+    fn relationships_are_those_of_revisions() {
+        assert_eq!(relationship("revision.has-parent").unwrap(), PARENTS);
+        assert_eq!(relationship("revision.has-child").unwrap(), CHILDREN);
+        assert!(matches!(
+            relationship("revision.has-commit"),
+            Err(PageError::Fallback(_))
+        ));
+        assert!(matches!(
+            relationship("task.has-parent"),
+            Err(PageError::NotFound)
+        ));
+    }
+
+    #[test]
+    fn filters_constrain_the_document() {
+        assert_eq!(
+            filter_constraints(Some("created"), "PHID-USER-a"),
+            (Some("PHID-USER-a"), None, true)
+        );
+        assert_eq!(
+            filter_constraints(Some("assigned"), "PHID-USER-a"),
+            (None, Some("PHID-USER-a"), true)
+        );
+        assert_eq!(filter_constraints(None, "x"), (None, None, false));
+        assert_eq!(filter_constraints(Some("all"), "x"), (None, None, false));
+    }
+}

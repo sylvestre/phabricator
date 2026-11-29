@@ -1,0 +1,474 @@
+//! The relationship dialog of revisions and its source against a test
+//! database: the dialog, the rows the Rust editor writes for its posts,
+//! and what it leaves to PHP.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use axum::response::Response;
+use phab_auth::Outcome;
+use phab_auth::csrf::{self, CsrfSecret};
+use phab_core::{Config, Phid, hash};
+use phab_db::Database;
+use phab_db::testing::TestDatabase;
+use phab_web::{FALLBACK_HEADER, WebState};
+use serde_json::{Map, json};
+use tower::ServiceExt;
+
+const NOW: i64 = 1_700_000_000;
+/// A user's `accountSecret`, which fills its `binary(64)` column.
+const ACCOUNT_SECRET: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const DIGEST_KEY_HEX: &str = "00112233445566778899aabbccddeeff";
+const BOB: &str = "phsid=bob-token; phab_ui=rust";
+const WEB_SOURCE: &str = r#"{"source":"web","params":[]}"#;
+const PATH: &str = "/search/rel/revision.has-parent/PHID-DREV-1/";
+
+const DATABASES: &[&str] = &[
+    "differential",
+    "audit",
+    "repository",
+    "project",
+    "user",
+    "policy",
+    "spaces",
+    "conduit",
+    "auth",
+    "herald",
+    "worker",
+    "harbormaster",
+    "draft",
+    "search",
+    "file",
+];
+
+struct State {
+    database: Database,
+    config: Config,
+    remarkup: phab_remarkup::Engine,
+}
+
+impl WebState for State {
+    fn database(&self) -> &Database {
+        &self.database
+    }
+
+    fn config(&self) -> &Config {
+        &self.config
+    }
+
+    fn now(&self) -> i64 {
+        NOW
+    }
+
+    fn remarkup(&self) -> &phab_remarkup::Engine {
+        &self.remarkup
+    }
+
+    fn php(&self) -> Option<&phab_web::php::PhpConduit> {
+        None
+    }
+
+    fn hostname(&self) -> Option<&str> {
+        Some("web1")
+    }
+}
+
+fn session_key(token: &str) -> String {
+    hash::hmac_sha256(token.as_bytes(), &hex::decode(DIGEST_KEY_HEX).unwrap()).unwrap()
+}
+
+fn config() -> Config {
+    let mut config = Config::default();
+    let mut values = Map::new();
+    values.insert(
+        "phabricator.base-uri".to_owned(),
+        json!("http://phabricator.test/"),
+    );
+    config.push_layer("test", values);
+    config
+}
+
+/// Alice's revisions D1 and D2 and Bob's D3, which Bob edits, and D4, which only
+/// Alice sees.
+async fn setup() -> Option<TestDatabase> {
+    let test_db = TestDatabase::create(DATABASES).await?;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user (phid, userName, realName, dateCreated, dateModified, \
+               conduitCertificate, isSystemAgent, isDisabled, isAdmin, isEmailVerified, \
+               isApproved, accountSecret, isEnrolledInMultiFactor, isMailingList) VALUES \
+             ('PHID-USER-alice', 'alice', 'Alice', 1, 1, 'c', 0, 0, 0, 1, 1, '{secret}', 0, 0), \
+             ('PHID-USER-bob', 'bob', 'Bob', 1, 1, 'c', 0, 0, 0, 1, 1, '{secret}', 0, 0), \
+             ('PHID-USER-dave', 'dave', 'Dave', 1, 1, 'c', 0, 0, 0, 1, 1, '{secret}', 0, 0); \
+             INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, dateModified) \
+             VALUES ('session.digest', '{DIGEST_KEY_HEX}', 1, 1), ('csrf', '6b3379', 1, 1); \
+             INSERT INTO `{{ns}}_user`.phabricator_session \
+               (userPHID, type, sessionKey, sessionStart, sessionExpires, phid, isPartial, \
+                highSecurityUntil) VALUES \
+             ('PHID-USER-bob', 'web', '{bob}', 1699000000, {expires}, 'PHID-SSSN-1', 0, NULL); \
+             INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (1, 'Open', 'PHID-DREV-1', 'needs-review', 'Old summary.', 'Ran it.', \
+               'PHID-USER-alice', 1, 1, '{{}}', 'k', 'users', 'users', NULL, '{{}}', \
+               'PHID-DIFF-1'), \
+             (2, 'Second', 'PHID-DREV-2', 'needs-review', '', '', 'PHID-USER-alice', 1, 1, \
+               '{{}}', 'k', 'users', 'users', NULL, '{{}}', 'PHID-DIFF-2'), \
+             (3, 'Third', 'PHID-DREV-3', 'published', '', '', 'PHID-USER-bob', 1, 1, '{{}}', \
+               'k', 'users', 'users', NULL, '{{}}', 'PHID-DIFF-3'), \
+             (4, 'Hidden', 'PHID-DREV-4', 'needs-review', '', '', 'PHID-USER-alice', 1, 1, \
+               '{{}}', 'k', 'PHID-USER-alice', 'PHID-USER-alice', NULL, '{{}}', 'PHID-DIFF-4'); \
+             INSERT INTO `{{ns}}_differential`.differential_revision_fdocument (objectPHID, \
+               isClosed, authorPHID, ownerPHID, epochCreated, epochModified) VALUES \
+             ('PHID-DREV-1', 0, 'PHID-USER-alice', NULL, 1, 9), \
+             ('PHID-DREV-2', 0, 'PHID-USER-alice', NULL, 1, 1), \
+             ('PHID-DREV-3', 1, 'PHID-USER-bob', NULL, 1, 5), \
+             ('PHID-DREV-4', 0, 'PHID-USER-alice', NULL, 1, 3); \
+             INSERT INTO `{{ns}}_differential`.differential_reviewer (revisionPHID, \
+               reviewerPHID, reviewerStatus, dateCreated, dateModified, options) VALUES \
+             ('PHID-DREV-1', 'PHID-USER-bob', 'added', 1, 1, '{{}}'); \
+             INSERT INTO `{{ns}}_project`.project (name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             ('Build', 'PHID-PROJ-build', 'x', 1, 1, '0', 'users', 'users', 'users', 'fa-x', \
+               'blue', 'k', 0, 0, 0, 'a', 0, 'k001', '{{}}', 'default', 'build'); \
+             INSERT INTO `{{ns}}_project`.project_slug (slug, projectPHID, dateCreated, \
+               dateModified) VALUES ('build', 'PHID-PROJ-build', 1, 1)",
+            secret = ACCOUNT_SECRET,
+            bob = session_key("bob-token"),
+            expires = NOW + 29 * 86_400,
+        ))
+        .await;
+    Some(test_db)
+}
+
+/// A CSRF token of Bob's session.
+async fn csrf_token(test_db: &TestDatabase) -> String {
+    let Outcome::Done(key) = csrf::load_key(test_db.database()).await.unwrap() else {
+        panic!("no CSRF key");
+    };
+    let secret = CsrfSecret::for_session(
+        &Phid::new("PHID-USER-bob"),
+        ACCOUNT_SECRET,
+        &session_key("bob-token"),
+    );
+    csrf::new_token(&secret, &key, NOW).unwrap()
+}
+
+async fn send(test_db: &TestDatabase, request: Request<Body>) -> Response {
+    let config = config();
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    phab_web::router::<State>()
+        .with_state(state)
+        .oneshot(request)
+        .await
+        .unwrap()
+}
+
+async fn body(response: Response) -> String {
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8_lossy(&body).into_owned()
+}
+
+async fn get(test_db: &TestDatabase, path: &str) -> Response {
+    let request = Request::get(path)
+        .header(header::COOKIE, BOB)
+        .header(header::HOST, "phabricator.test")
+        .body(Body::empty())
+        .unwrap();
+    send(test_db, request).await
+}
+
+async fn post(test_db: &TestDatabase, path: &str, fields: &[(&str, &str)]) -> Response {
+    let request = Request::post(path)
+        .header(header::COOKIE, BOB)
+        .header(header::HOST, "phabricator.test")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(
+            form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(fields)
+                .finish(),
+        ))
+        .unwrap();
+    send(test_db, request).await
+}
+
+/// Posts PHP's form: `__form__`, a CSRF token and `fields`.
+async fn save(test_db: &TestDatabase, path: &str, fields: &[(&str, &str)]) -> Response {
+    let token = csrf_token(test_db).await;
+    let mut all = vec![("__form__", "1"), ("__csrf__", token.as_str())];
+    all.extend_from_slice(fields);
+    post(test_db, path, &all).await
+}
+
+fn fallback_reason(response: &Response) -> &str {
+    assert_eq!(
+        response.status(),
+        StatusCode::MISDIRECTED_REQUEST,
+        "{response:?}"
+    );
+    response.headers()[FALLBACK_HEADER].to_str().unwrap()
+}
+
+/// The rows `sql` selects, as one `line` column each.
+async fn lines(test_db: &TestDatabase, sql: &str) -> Vec<String> {
+    let sql = sql.replace("{ns}", test_db.database().namespace());
+    phab_db::sqlx::query(&sql)
+        .fetch_all(test_db.database().pool())
+        .await
+        .unwrap_or_else(|error| panic!("{sql}: {error}"))
+        .iter()
+        .map(|row| phab_db::rows::text(row, "line").expect("a line"))
+        .collect()
+}
+
+/// The "depends on" edges of revisions (5) and their inverse (6).
+async fn edges(test_db: &TestDatabase) -> Vec<String> {
+    lines(
+        test_db,
+        "SELECT CONCAT_WS(' ', type, src, dst) AS line FROM `{ns}_differential`.edge \
+         WHERE type IN (5, 6) ORDER BY type, src, dst",
+    )
+    .await
+}
+
+/// The edge transactions: object, values, content source and metadata
+/// without the group ID.
+async fn edge_transactions(test_db: &TestDatabase) -> Vec<String> {
+    lines(
+        test_db,
+        "SELECT CONCAT_WS(' ', objectPHID, oldValue, newValue, contentSource, \
+           REPLACE(metadata, SUBSTRING(metadata, LOCATE('core.groupID', metadata) + 15, 32), \
+             'G')) AS line \
+         FROM `{ns}_differential`.differential_transaction \
+         WHERE transactionType = 'core:edge' ORDER BY id",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_dialog_shows_the_related_revisions() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let response = get(&test_db, PATH).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = body(response).await;
+    for expected in [
+        "<h1 id=\"dialog-title\">Edit Parent Revisions</h1>",
+        "Current Parent Revisions",
+        r#"name="rust.add""#,
+    ] {
+        assert!(page.contains(expected), "{expected} in {page}");
+    }
+    // Rust's own post isn't PHP's form post.
+    assert!(!page.contains("__form__"), "{page}");
+
+    // Monograms typed in come back in the confirmation, PHP's form.
+    let response = post(
+        &test_db,
+        PATH,
+        &[("rust.initial", ""), ("rust.add", "D2, d3")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = body(response).await;
+    for expected in [
+        r#"<input type="hidden" name="__form__" value="1">"#,
+        r#"<input type="hidden" name="phids" value="PHID-DREV-2;PHID-DREV-3">"#,
+        r#"<a href="/D2">D2: Second</a>"#,
+        "Save Parent Revisions</button>",
+    ] {
+        assert!(page.contains(expected), "{expected} in {page}");
+    }
+    assert!(!page.contains("initialPHIDs"), "{page}");
+    // Names which aren't revisions Bob sees, and the revision itself.
+    for (typed, error) in [
+        ("D4", "No revision is named D4."),
+        ("D1", "A revision can not be related to itself."),
+        ("alice", "alice is not a revision, like D123."),
+    ] {
+        let response = post(&test_db, PATH, &[("rust.add", typed)]).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let page = body(response).await;
+        assert!(page.contains(error), "{error} in {page}");
+    }
+    // PHP's workflow requests, commits and other objects go to PHP.
+    let response = get(&test_db, &format!("{PATH}?__ajax__=true&__wflow__=true")).await;
+    assert_eq!(fallback_reason(&response), "a workflow request");
+    let response = get(&test_db, "/search/rel/revision.has-commit/PHID-DREV-1/").await;
+    assert_eq!(fallback_reason(&response), "commit relationships");
+    let response = get(&test_db, "/search/rel/task.has-parent/PHID-TASK-1/").await;
+    assert_eq!(fallback_reason(&response), "relationships of other objects");
+    // Unknown keys, and revisions Bob can't see.
+    let response = get(&test_db, "/search/rel/task.has-parent/PHID-DREV-1/").await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = get(&test_db, "/search/rel/revision.has-parent/PHID-DREV-4/").await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn posts_are_written_as_php_writes_them() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let response = save(&test_db, PATH, &[("phids", "PHID-DREV-2")]).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::FOUND,
+        "{:?}",
+        response.headers()
+    );
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "http://phabricator.test/D1"
+    );
+    assert_eq!(
+        edges(&test_db).await,
+        ["5 PHID-DREV-1 PHID-DREV-2", "6 PHID-DREV-2 PHID-DREV-1"]
+    );
+    // The dialog now selects D2, whose removal is posted against its
+    // initial PHIDs; D3 is added at the same time.
+    let page = body(get(&test_db, PATH).await).await;
+    assert!(
+        page.contains(r#"name="rust.keep[]" value="PHID-DREV-2" checked> D2: Second"#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"name="rust.initial" value="PHID-DREV-2""#),
+        "{page}"
+    );
+    let response = save(
+        &test_db,
+        PATH,
+        &[("phids", "PHID-DREV-3"), ("initialPHIDs", "PHID-DREV-2")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        edges(&test_db).await,
+        ["5 PHID-DREV-1 PHID-DREV-3", "6 PHID-DREV-3 PHID-DREV-1"]
+    );
+    // A child goes the other way.
+    let children = "/search/rel/revision.has-child/PHID-DREV-1/";
+    let response = save(&test_db, children, &[("phids", "PHID-DREV-2")]).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        edges(&test_db).await,
+        [
+            "5 PHID-DREV-1 PHID-DREV-3",
+            "5 PHID-DREV-2 PHID-DREV-1",
+            "6 PHID-DREV-1 PHID-DREV-2",
+            "6 PHID-DREV-3 PHID-DREV-1",
+        ]
+    );
+    for line in edge_transactions(&test_db).await {
+        assert!(line.contains(WEB_SOURCE), "{line}");
+    }
+}
+
+#[tokio::test]
+async fn posts_rust_does_not_write_go_to_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-DREV-2', 5, 'PHID-DREV-1', 1, 0), ('PHID-DREV-1', 6, 'PHID-DREV-2', 1, 0)",
+        )
+        .await;
+    let hidden = "revisions the viewer can't see or which don't exist";
+    for (fields, reason) in [
+        (vec![("phids", "")], "edits without effect"),
+        (vec![("phids", "PHID-DREV-4")], hidden),
+        (vec![("phids", "PHID-DREV-9")], hidden),
+        (
+            vec![("phids", "PHID-TASK-1")],
+            "relationships with other objects",
+        ),
+        (
+            vec![("phids", "PHID-DREV-1")],
+            "revisions related to themselves",
+        ),
+        // D2 depends on D1 already.
+        (vec![("phids", "PHID-DREV-2")], "dependency cycles"),
+        (
+            vec![("phids", "PHID-DREV-3"), ("__ajax__", "true")],
+            "a workflow request",
+        ),
+    ] {
+        let response = save(&test_db, PATH, &fields).await;
+        assert_eq!(fallback_reason(&response), reason, "{fields:?}");
+    }
+    let response = post(
+        &test_db,
+        PATH,
+        &[
+            ("__form__", "1"),
+            ("__csrf__", "nope"),
+            ("phids", "PHID-DREV-3"),
+        ],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
+    assert_eq!(edge_transactions(&test_db).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn the_source_lists_revisions_like_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let source = "/search/source/revision.has-parent/PHID-DREV-1/";
+    let payload = |body: String| -> serde_json::Value {
+        let json = body.strip_prefix("for (;;);").expect("the shield");
+        serde_json::from_str(json).unwrap()
+    };
+    let fields = [
+        ("__ajax__", "1"),
+        ("filter", "all"),
+        ("query", ""),
+        ("exclude", "PHID-DREV-1"),
+    ];
+    let response = post(&test_db, source, &fields).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "text/plain; charset=UTF-8"
+    );
+    let text = body(response).await;
+    assert!(text.contains(r#""uri":"\/D3""#), "{text}");
+    assert_eq!(
+        payload(text),
+        json!({"error": null, "payload": [
+            {"phid": "PHID-DREV-3", "name": "D3: Third", "uri": "/D3"},
+            {"phid": "PHID-DREV-2", "name": "D2: Second", "uri": "/D2"},
+        ]})
+    );
+    // "Created By Me" and "All Open Objects" select the open documents.
+    let response = post(&test_db, source, &[("filter", "created")]).await;
+    assert_eq!(payload(body(response).await)["payload"], json!([]));
+    let response = post(&test_db, source, &[("filter", "open")]).await;
+    let names: Vec<serde_json::Value> = payload(body(response).await)["payload"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["name"].clone())
+        .collect();
+    assert_eq!(names, [json!("D2: Second"), json!("D1: Open")]);
+    // Queries are fulltext searches.
+    let response = post(&test_db, source, &[("query", "second")]).await;
+    assert_eq!(fallback_reason(&response), "fulltext queries");
+    let hidden = "/search/source/revision.has-parent/PHID-DREV-4/";
+    let response = post(&test_db, hidden, &[]).await;
+    assert_eq!(fallback_reason(&response), "relationships which don't load");
+}

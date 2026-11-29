@@ -152,7 +152,7 @@ fn text(request: &LoginRequest, key: &str) -> Option<String> {
 }
 
 /// `getStrList()`: the items between whitespace and commas.
-fn str_list(text: &str) -> Vec<String> {
+pub(crate) fn str_list(text: &str) -> Vec<String> {
     text.split(|character: char| {
         matches!(character, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r' | ',')
     })

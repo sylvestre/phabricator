@@ -9,8 +9,8 @@ use crate::{
     actions, assets, changeset_view, comment_edit, dashboards, datasource, diff_create, diff_page,
     diffusion, edit_engines, favorites, feed, files, flags, harbormaster, herald, inline_edit,
     login, notifications, opt_in, people, people_admin, people_lists, people_logs, preview,
-    project_edit, project_manage, project_members, projects, queue, revision, revision_edit,
-    revision_pages, settings, subscriptions, transactions, typeahead, web_edit,
+    project_edit, project_manage, project_members, projects, queue, relationships, revision,
+    revision_edit, revision_pages, settings, subscriptions, transactions, typeahead, web_edit,
 };
 
 /// The login, registration and account linking pages (W7).
@@ -448,6 +448,7 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .merge(differential::<S>())
         .merge(web_edit::routes::<S>())
         .merge(revision_edit::routes::<S>())
+        .merge(relationships::routes::<S>())
         .merge(diff_create::routes::<S>())
         .merge(project_edit::routes::<S>())
         .merge(project_members::routes::<S>())

@@ -45,6 +45,7 @@ mod project_members;
 mod projects;
 mod queue;
 mod raw_diff;
+mod relationships;
 pub mod remarkup;
 mod response;
 mod revision;

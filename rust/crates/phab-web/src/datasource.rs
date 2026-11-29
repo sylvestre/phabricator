@@ -532,7 +532,7 @@ fn filter_phase(phase: Phase, items: Vec<Item>, prefix: Option<&str>) -> Vec<Ite
 
 /// The request's parameters, as `AphrontRequest` merges them: the form
 /// body wins over the query string.
-fn parameters(query: Option<&str>, body: &[u8]) -> HashMap<String, String> {
+pub(crate) fn parameters(query: Option<&str>, body: &[u8]) -> HashMap<String, String> {
     let mut parameters: HashMap<String, String> =
         form_urlencoded::parse(query.unwrap_or("").as_bytes())
             .into_owned()
