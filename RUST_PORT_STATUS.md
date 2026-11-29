@@ -1136,3 +1136,14 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
 - A reboot during the merge left the 13 files it touched empty in the main checkout
   (restored from git), and nginx restarted with the empty `rust-web.conf`, serving every
   page from PHP until it was reloaded. tinyproxy didn't restart either.
+
+## 2026-11-29 (later): Diffusion and Transactions read pages
+
+- Rust pages (opt-in users): `/diffusion/commit/` and its builtin queries (with audit
+  buckets), `/diffusion/identity/` and identity views, `/diffusion/lint/`,
+  `/diffusion/external/`, `/transactions/{old|new}/` for policy transactions (custom
+  policy rules), `/transactions/editengine/` and each engine's form list.
+- Left to PHP: `/transactions/showolder/` (PHP's full timeline markup) and the edit engine
+  form view (every field of the engine); saved queries, filters and dialog variants.
+- Verified: page comparison shows the same data, with the known gap (no search or filter
+  forms; the lint page also lacks the empty table's headers); nginx routing 196 ok.
