@@ -8,6 +8,7 @@ pub mod merge_conflict;
 pub mod metamta;
 pub mod publish;
 pub mod repository;
+pub mod review_helper;
 pub mod search;
 pub mod test_worker;
 pub mod update_after_commit;
@@ -24,6 +25,7 @@ pub fn registry() -> Registry {
     registry.register(repository::MessageParserWorker);
     registry.register(repository::ChangeParserWorker);
     registry.register(repository::PublishWorker::from_env());
+    registry.register(review_helper::ReviewHelperWorker::default());
     registry.register(search::SearchWorker);
     registry.register(test_worker::TestWorker);
     registry.register(update_after_commit::UpdateObjectAfterCommitWorker);

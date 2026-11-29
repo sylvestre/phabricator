@@ -2237,6 +2237,7 @@ dependencies = [
  "phab-conduit",
  "phab-core",
  "phab-db",
+ "reqwest",
  "rustix",
  "serde_json",
  "sqlx",

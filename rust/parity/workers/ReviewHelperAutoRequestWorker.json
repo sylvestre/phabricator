@@ -1,0 +1,164 @@
+[
+ {
+  "name": "review helper: D1, queued",
+  "class": "ReviewHelperAutoRequestWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "UPDATE phabricator_differential.differential_revision SET viewPolicy = 'users' WHERE id = 1",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.url', '\"http://fake-http.test/ok\"', 0, 'PHID-CONF-parityrhurl00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.auth-key', '\"parity-key\"', 0, 'PHID-CONF-parityrhkey00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.timeout', '5', 0, 'PHID-CONF-parityrhtime0', 1, 1)"
+  ]
+ },
+ {
+  "name": "review helper: D1, refused with a message (422)",
+  "class": "ReviewHelperAutoRequestWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "UPDATE phabricator_differential.differential_revision SET viewPolicy = 'users' WHERE id = 1",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.url', '\"http://fake-http.test/status/422\"', 0, 'PHID-CONF-parityrhurl00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.auth-key', '\"parity-key\"', 0, 'PHID-CONF-parityrhkey00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.timeout', '5', 0, 'PHID-CONF-parityrhtime0', 1, 1)"
+  ]
+ },
+ {
+  "name": "review helper: D1, server error (500)",
+  "class": "ReviewHelperAutoRequestWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "UPDATE phabricator_differential.differential_revision SET viewPolicy = 'users' WHERE id = 1",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.url', '\"http://fake-http.test/status/500\"', 0, 'PHID-CONF-parityrhurl00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.auth-key', '\"parity-key\"', 0, 'PHID-CONF-parityrhkey00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.timeout', '5', 0, 'PHID-CONF-parityrhtime0', 1, 1)"
+  ]
+ },
+ {
+  "name": "review helper: D1, answer which is not JSON",
+  "class": "ReviewHelperAutoRequestWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "UPDATE phabricator_differential.differential_revision SET viewPolicy = 'users' WHERE id = 1",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.url', '\"http://fake-http.test/text\"', 0, 'PHID-CONF-parityrhurl00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.auth-key', '\"parity-key\"', 0, 'PHID-CONF-parityrhkey00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.timeout', '5', 0, 'PHID-CONF-parityrhtime0', 1, 1)"
+  ]
+ },
+ {
+  "name": "review helper: D1, answer without a message",
+  "class": "ReviewHelperAutoRequestWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "UPDATE phabricator_differential.differential_revision SET viewPolicy = 'users' WHERE id = 1",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.url', '\"http://fake-http.test/list\"', 0, 'PHID-CONF-parityrhurl00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.auth-key', '\"parity-key\"', 0, 'PHID-CONF-parityrhkey00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.timeout', '5', 0, 'PHID-CONF-parityrhtime0', 1, 1)"
+  ]
+ },
+ {
+  "name": "review helper: D1, timed out",
+  "class": "ReviewHelperAutoRequestWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "UPDATE phabricator_differential.differential_revision SET viewPolicy = 'users' WHERE id = 1",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.url', '\"http://fake-http.test/slow/8\"', 0, 'PHID-CONF-parityrhurl00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.auth-key', '\"parity-key\"', 0, 'PHID-CONF-parityrhkey00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.timeout', '5', 0, 'PHID-CONF-parityrhtime0', 1, 1)"
+  ]
+ },
+ {
+  "name": "review helper: D1, private (not eligible, no request)",
+  "class": "ReviewHelperAutoRequestWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.url', '\"http://fake-http.test/ok\"', 0, 'PHID-CONF-parityrhurl00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.auth-key', '\"parity-key\"', 0, 'PHID-CONF-parityrhkey00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.timeout', '5', 0, 'PHID-CONF-parityrhtime0', 1, 1)"
+  ]
+ },
+ {
+  "name": "review helper: D1, private with reviewhelper.allow-private-revisions",
+  "class": "ReviewHelperAutoRequestWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.url', '\"http://fake-http.test/ok\"', 0, 'PHID-CONF-parityrhurl00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.auth-key', '\"parity-key\"', 0, 'PHID-CONF-parityrhkey00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.timeout', '5', 0, 'PHID-CONF-parityrhtime0', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.allow-private-revisions', 'true', 0, 'PHID-CONF-parityrhpriv0', 1, 1)"
+  ]
+ },
+ {
+  "name": "review helper: D1, in a repository Review Helper doesn't review",
+  "class": "ReviewHelperAutoRequestWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "UPDATE phabricator_differential.differential_revision SET viewPolicy = 'users' WHERE id = 1",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.url', '\"http://fake-http.test/ok\"', 0, 'PHID-CONF-parityrhurl00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.auth-key', '\"parity-key\"', 0, 'PHID-CONF-parityrhkey00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.timeout', '5', 0, 'PHID-CONF-parityrhtime0', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.repository-phids', '[\"PHID-REPO-wsjgxglylx2klxfvabgk\"]', 0, 'PHID-CONF-parityrhrepo0', 1, 1)"
+  ]
+ },
+ {
+  "name": "review helper: D1, without reviewhelper.url (no request)",
+  "class": "ReviewHelperAutoRequestWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "UPDATE phabricator_differential.differential_revision SET viewPolicy = 'users' WHERE id = 1"
+  ]
+ },
+ {
+  "name": "review helper: a revision which does not exist",
+  "class": "ReviewHelperAutoRequestWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-paritynone0000"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-DREV-paritynone0000",
+  "setup": [
+   "UPDATE phabricator_differential.differential_revision SET viewPolicy = 'users' WHERE id = 1",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.url', '\"http://fake-http.test/ok\"', 0, 'PHID-CONF-parityrhurl00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.auth-key', '\"parity-key\"', 0, 'PHID-CONF-parityrhkey00', 1, 1)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'reviewhelper.timeout', '5', 0, 'PHID-CONF-parityrhtime0', 1, 1)"
+  ]
+ }
+]

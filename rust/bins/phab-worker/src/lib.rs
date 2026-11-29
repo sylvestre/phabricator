@@ -10,6 +10,7 @@ pub mod daemon;
 pub mod execute;
 pub mod handler;
 pub mod handlers;
+pub mod http;
 pub mod lease;
 pub mod repository_command;
 pub mod task;

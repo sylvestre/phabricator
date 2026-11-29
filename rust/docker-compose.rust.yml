@@ -44,6 +44,20 @@ services:
           - bmo.test
     restart: on-failure
 
+  # A fake HTTP service at http://fake-http.test, which records what the
+  # workers calling other services send (Review Helper, Herald webhooks):
+  # rust/docker/fake-http/server.py says how it answers.
+  fake-http:
+    image: python:3.12-alpine
+    command: ["python", "-u", "/srv/fake-http/server.py"]
+    volumes:
+      - ./rust/docker/fake-http:/srv/fake-http:ro
+    networks:
+      default:
+        aliases:
+          - fake-http.test
+    restart: on-failure
+
   phabricator:
     volumes:
       - phabricator-repo:/var/repo

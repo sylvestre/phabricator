@@ -5,7 +5,8 @@ the development stack.
     rust/scripts/worker-parity.py [--sides php,rust] [--show] [--feed N]
         [--metamta N] [--publish N] [--search N] [--harbormaster]
         [--update-after-commit]
-        [--rust-worker CMD] [--repository ID [--repository-path PATH]
+        [--rust-worker CMD] [--fake-http CONTAINER]
+        [--repository ID [--repository-path PATH]
         [--repository-origin PATH] [--rust-repository CMD]]
         [scenarios.json]...
 
@@ -111,6 +112,16 @@ normalized, as `write-parity.py` does (PHIDs, the current time), plus:
   story into the markup cache while loading it; Rust doesn't);
 - the chronological key of a new feed story, whose lower 32 bits are
   random: `<chronological key N>`, by order of appearance.
+
+`--fake-http CONTAINER` (`phabricator-fake-http-1`, the `fake-http` service
+of `rust/docker-compose.rust.yml`, which must be started) also compares the
+HTTP requests each side sent to it (`rust/docker/fake-http/server.py`
+records them; the method, path, body and the headers the workers set), as
+`http request` rows. The scenarios of the task classes which call other
+services (`parity/workers/ReviewHelperAutoRequestWorker.json`,
+`parity/workers/HeraldWebhookWorker.json`) point both sides at it in their
+setup (`reviewhelper.url`, a webhook URI on `http://fake-http.test/`): run
+them with `--fake-http`.
 
 A side is `php` (`bin/worker execute --id`, in the PHP container) or `rust`
 (`--rust-worker`, `phab-worker --once --id` in the Rust container by
@@ -302,8 +313,22 @@ def run_command(side, arguments, rust_repository):
     raise ValueError(side)
 
 
+def http_requests(container):
+    """The requests `fake-http` recorded since the last call, which it
+    forgets, as rows."""
+    if not container:
+        return set()
+    done = subprocess.run(
+        ["docker", "exec", container, "wget", "-qO-",
+         "http://127.0.0.1/__requests__"], capture_output=True, text=True,
+        check=True)
+    return {("http request", json.dumps(request, sort_keys=True))
+            for request in json.loads(done.stdout)}
+
+
 def run_side(side, scenario, saved, before, known, names, rust_worker,
-             rust_repository):
+             rust_repository, fake_http=None):
+    http_requests(fake_http)
     started = int(time.time())
     for statement in scenario.get("setup", []):
         query(statement)
@@ -319,15 +344,16 @@ def run_side(side, scenario, saved, before, known, names, rust_worker,
     else:
         status = run(side, task_id, rust_worker)
     finished = int(time.time())
+    sent = http_requests(fake_http)
     moved = {row[0] for row in WP.counters() ^ initial}
     after = WP.rows(WP.dump())
     changed = WP.changed_databases(before, after) | WP.TOUCHED | moved
     if status is None:
-        wrote = (after ^ queued)
+        wrote = (after ^ queued) | sent
         WP.restore(saved, changed)
         return None, wrote
-    added = mask_keys(WP.normalize(mask_lease(after - queued, task_id, names),
-                                   known, started, finished),
+    added = mask_keys(WP.normalize(mask_lease(after - queued, task_id, names)
+                                   | sent, known, started, finished),
                       started, finished)
     removed = mask_keys(WP.normalize(mask_lease(queued - after, task_id, names),
                                      known, started, finished),
@@ -849,6 +875,9 @@ def main():
     parser.add_argument("--rust-repository", default=RUST_REPOSITORY,
                         help="command running a bin/repository workflow, "
                         "{args} its arguments")
+    parser.add_argument("--fake-http", default=None,
+                        help="the container of the fake-http service, whose "
+                        "recorded requests are compared too")
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
     sides = args.sides.split(",")
@@ -892,7 +921,7 @@ def main():
             for side in sides:
                 result, wrote = run_side(side, scenario, saved, before, known,
                                          names, args.rust_worker,
-                                         args.rust_repository)
+                                         args.rust_repository, args.fake_http)
                 if wrote:
                     failures += 1
                     print(f"DIFFERENT: {scenario['name']}: {side} left the "

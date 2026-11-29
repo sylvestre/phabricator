@@ -314,6 +314,20 @@ fails the task (PHP stores an `unknown` verdict). Its scenarios are
 `parity/workers/RevisionMergeConflictWorker.json`, against R2's working
 copy.
 
+`ReviewHelperAutoRequestWorker` asks Review Helper (`reviewhelper.url`) to
+review a revision on its author's behalf, with PHP's request
+(`ReviewHelperService::requestReview()`: the JSON payload, the bearer key,
+the `Origin`), sent with `reqwest` (`bins/phab-worker/src/http.rs`; tests
+give the handler a client of their own). It writes no row: whatever the
+service answers is logged and the task succeeds. Left to PHP: revisions
+without diffs, a `phabricator.timezone` other than UTC, unusual option
+values and installs without `phabricator.base-uri`. Its scenarios,
+`parity/workers/ReviewHelperAutoRequestWorker.json`, point both sides at
+the `fake-http` service (`rust/docker/fake-http`, started with
+`docker compose -f docker-compose.yml -f rust/docker-compose.rust.yml up -d
+fake-http`), whose recorded requests `worker-parity.py --fake-http
+phabricator-fake-http-1` compares.
+
 `diffusion.commit.edit` (`crates/apps/diffusion/src/commit_edit.rs`)
 applies comments, audit actions, auditors, subscribers and projects to Git
 commits as `PhabricatorAuditEditor` does and queues the publish task,

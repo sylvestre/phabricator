@@ -18,6 +18,8 @@ phab-app-transactions.workspace = true
 phab-conduit.workspace = true
 phab-core.workspace = true
 phab-db.workspace = true
+jiff.workspace = true
+reqwest.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
@@ -29,7 +31,6 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 base64.workspace = true
 hex.workspace = true
-jiff.workspace = true
 md-5.workspace = true
 phab-db = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
