@@ -481,6 +481,49 @@ async fn file_pages(test_db: &TestDatabase) {
         fallback(test_db, "/file/?authorPHIDs=x", &[("cookie", ALICE)]).await,
         "a search query"
     );
+
+    // Root's image is hidden from Alice, until it is a thumbnail of F1.
+    assert_eq!(
+        fallback(test_db, "/file/transforms/2/", &[("cookie", ALICE)]).await,
+        "a file the viewer can't see"
+    );
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file_transformedfile (originalPHID, transform, \
+               transformedPHID, dateCreated, dateModified) VALUES \
+             ('PHID-FILE-1', 'thumbgrid', 'PHID-FILE-2', 1, 1)",
+        )
+        .await;
+    let page_text = page(test_db, "/file/transforms/2/", ROOT).await;
+    assert!(page_text.contains("shot.png Transforms"), "{page_text}");
+    assert!(
+        page_text.contains(
+            "<td>thumbgrid</td><td><a href=\"/F1\">F1: notes &quot;v1&quot;.txt</a></td>"
+        ),
+        "{page_text}"
+    );
+    assert!(
+        page_text
+            .contains("/file/xform/thumbgrid/PHID-FILE-2/key2xxxxxxxxxxxxxxxx/?regenerate=true"),
+        "{page_text}"
+    );
+    assert!(
+        page_text.contains("Profile (400px × 400px) (Image will be Public)"),
+        "{page_text}"
+    );
+    let page_text = page(test_db, "/file/transforms/1/", ALICE).await;
+    assert!(
+        page_text.contains("This file was not created by transforming another file."),
+        "{page_text}"
+    );
+    assert!(
+        page_text.contains("<td><a href=\"/F2\">F2: shot.png</a></td>"),
+        "{page_text}"
+    );
+    assert!(!page_text.contains("Regenerate"), "{page_text}");
+    assert!(page_text.contains("<em>No</em>"), "{page_text}");
+    let response = get(test_db, "/file/transforms/99/", &[("cookie", ALICE)]).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

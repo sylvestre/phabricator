@@ -50,6 +50,8 @@ PAGES = [
     "/transactions/editengine/", "/transactions/editengine/differential.revision/",
     "/transactions/editengine/differential.revision/query/create/",
     "/transactions/editengine/files.file/",
+    "/people/commits/4/", "/people/commits/1/", "/people/logs/", "/people/logs/query/all/",
+    "/people/logs/64/", "/people/logs/73/", "/file/transforms/14/", "/file/transforms/15/",
 ]
 
 # Words of the page chrome (menus, footers) that differ by design.

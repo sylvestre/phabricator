@@ -1,0 +1,20 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="profile-header">
+  <h1>{% if !real_name.is_empty() %}{{ real_name }} <span class="muted">({{ user_name }})</span>{% else %}{{ user_name }}{% endif %}</h1>
+  <nav class="bucket-switch" aria-label="Profile">
+    <a href="/p/{{ user_name }}/">Profile</a>
+    <strong>Recent Commits</strong>
+  </nav>
+</header>
+<section class="queue-group">
+  <h2>Recent Commits</h2>
+  {%- if !items.is_empty() %}
+  <ul class="hm-list">
+    {%- for item in items %}
+    {%- include "diffusion_commit_item.html" %}
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+</section>
+{% endblock %}

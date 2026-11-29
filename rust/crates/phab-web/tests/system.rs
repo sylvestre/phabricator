@@ -453,6 +453,85 @@ async fn the_home_page_and_its_menu(test_db: &TestDatabase) {
     assert_eq!(fallback_reason(&response), "a customized home menu");
 }
 
+/// The activity logs of People: the list for administrators, an entry
+/// for the users it concerns.
+async fn activity_logs(test_db: &TestDatabase) {
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_user`.user_log (id, actorPHID, userPHID, action, oldValue, \
+               newValue, details, remoteAddr, session, dateCreated, dateModified) VALUES \
+             (1, NULL, 'PHID-USER-alice', 'login', 'null', 'null', '{}', '10.0.0.1', \
+               'abcdef123456', 1700000000, 1700000000), \
+             (2, 'PHID-USER-root', 'PHID-USER-alice', 'mystery', 'null', 'null', '{}', \
+               '10.0.0.2', NULL, 1700000100, 1700000100), \
+             (3, 'PHID-USER-root', 'PHID-USER-root', 'logout', 'null', 'null', '{}', \
+               '10.0.0.3', NULL, 1700000200, 1700000200)",
+        )
+        .await;
+    let list = page(test_db, "/people/logs/", ROOT).await;
+    let newest = list.find("/people/logs/3/").expect("log 3");
+    let oldest = list.find("/people/logs/1/").expect("log 1");
+    assert!(newest < oldest, "{list}");
+    assert!(
+        list.contains("<a href=\"/people/logs/1/\">Login</a>"),
+        "{list}"
+    );
+    assert!(list.contains(">mystery</a>"), "{list}");
+    assert!(
+        list.contains("<a href=\"/people/logs/?ip=10.0.0.2#R\">10.0.0.2</a>"),
+        "{list}"
+    );
+    assert!(list.contains("<td>abcdef</td>"), "{list}");
+    let query = page(test_db, "/people/logs/query/all/", ROOT).await;
+    assert!(
+        query.contains("<a href=\"/people/logs/2/\">mystery</a>"),
+        "{query}"
+    );
+    for path in ["/people/logs/", "/people/logs/query/all/"] {
+        assert_eq!(
+            fallback_reason(&get(test_db, path, ALICE).await),
+            "policy exceptions"
+        );
+    }
+    assert_eq!(
+        fallback_reason(&get(test_db, "/people/logs/query/abc/", ROOT).await),
+        "a saved activity log query"
+    );
+    assert_eq!(
+        fallback_reason(&get(test_db, "/people/logs/?ip=10.0.0.1", ROOT).await),
+        "a query string"
+    );
+
+    // Alice sees the entries about her; the address of Root's action on
+    // her account is his.
+    let entry = page(test_db, "/people/logs/1/", ALICE).await;
+    assert!(entry.contains("Activity Log 1"), "{entry}");
+    assert!(
+        entry.contains("<dt>Remote Address</dt><dd>10.0.0.1</dd>"),
+        "{entry}"
+    );
+    assert!(!entry.contains("Acting User"), "{entry}");
+    let entry = page(test_db, "/people/logs/2/", ALICE).await;
+    assert!(
+        entry.contains("<dt>Acting User</dt><dd><a href=\"/p/root/\">root</a></dd>"),
+        "{entry}"
+    );
+    assert!(!entry.contains("10.0.0.2"), "{entry}");
+    assert_eq!(
+        fallback_reason(&get(test_db, "/people/logs/3/", ALICE).await),
+        "policy exceptions"
+    );
+    let entry = page(test_db, "/people/logs/3/", ROOT).await;
+    assert!(
+        entry.contains("<dt>Event Type</dt><dd>Logout</dd>"),
+        "{entry}"
+    );
+    assert_eq!(
+        get(test_db, "/people/logs/9/", ROOT).await.status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
 /// One set of databases for every page: creating them is what makes
 /// these tests slow.
 #[tokio::test]
@@ -467,5 +546,6 @@ async fn system_pages() {
     conduit_methods(&test_db).await;
     spaces_mail_help_and_search(&test_db).await;
     the_home_page_and_its_menu(&test_db).await;
+    activity_logs(&test_db).await;
     test_db.drop_databases().await;
 }

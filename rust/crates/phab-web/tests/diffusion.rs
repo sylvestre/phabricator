@@ -884,6 +884,25 @@ async fn commit_list(fixture: &Fixture) {
 
     fallback(fixture, "/diffusion/commit/query/abcdef/").await;
     fallback(fixture, "/diffusion/commit/?authors=alice").await;
+
+    // The commits Alice wrote, on her profile: by import, newest first.
+    let page = self::page(fixture, "/people/commits/1/", ALICE).await;
+    check!(page.contains("Recent Commits"), page);
+    check!(page.contains(&format!("rGIT{}", &C2[..12])), page);
+    check!(!page.contains(&format!("rGIT{}", &C1[..12])), page);
+    check!(!page.contains("Secret work"), page);
+    let page = self::page(fixture, "/people/commits/1/", ROOT).await;
+    let secret = page.find("Secret work").expect("the secret commit");
+    let public = page
+        .find(&format!("rGIT{}", &C2[..12]))
+        .expect("the commit");
+    check!(secret < public, page);
+    let page = self::page(fixture, "/people/commits/2/", ALICE).await;
+    check!(!page.contains("rGIT"), page);
+    check_eq!(
+        get(fixture, "/people/commits/99/", ALICE).await.status(),
+        StatusCode::NOT_FOUND
+    );
 }
 
 async fn identities(fixture: &Fixture) {

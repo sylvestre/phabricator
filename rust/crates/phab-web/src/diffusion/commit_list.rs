@@ -342,6 +342,58 @@ impl Context {
     }
 }
 
+/// `buildCommitsView()` of the profile shows this many commits.
+const USER_COMMIT_LIMIT: usize = 100;
+
+#[derive(Template)]
+#[template(path = "user_commits.html")]
+pub(crate) struct UserCommits {
+    shell: Shell,
+    user_name: String,
+    real_name: String,
+    items: Vec<Item>,
+}
+
+/// `GET /people/commits/{id}/` (`PhabricatorPeopleProfileCommitsController`):
+/// the last commits the user wrote, by import (`DiffusionCommitQuery`'s
+/// default order), as `DiffusionCommitGraphView` shows them.
+pub(crate) async fn user_commits<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<i64>,
+    uri: Uri,
+) -> Result<Page<UserCommits>, PageError> {
+    let state = state.as_ref();
+    viewer
+        .require_application(state, phab_policy::application::PEOPLE)
+        .await?;
+    let user = phab_auth::user::load_user_by_id(state.database(), id)
+        .await?
+        .ok_or(PageError::NotFound)?;
+    // `isClassInstalledForViewer()`, or a 404.
+    viewer.require_application(state, APPLICATION).await?;
+    let scope = Scope::new(state, &viewer);
+    let query = ListQuery::ByAuthor(user.phid.clone());
+    let (listed, _) = commit_search::list_page(&scope.request(), &query, USER_COMMIT_LIMIT, None)
+        .await
+        .map_err(method_error)?;
+    let context = Context::load(state, &viewer, &listed).await?;
+    let commits: Vec<&ListedCommit> = listed.iter().collect();
+    let items = context.items(&commits)?;
+    let current = uri.path_and_query().map_or("/", |path| path.as_str());
+    Ok(Page(UserCommits {
+        shell: Shell::for_user(
+            state.config(),
+            &viewer,
+            &format!("Recent Commits · {}", user.user_name),
+            current,
+        ),
+        user_name: user.user_name,
+        real_name: user.real_name,
+        items,
+    }))
+}
+
 async fn query_page<S: WebState>(
     state: &S,
     viewer: &WebUser,

@@ -34,6 +34,7 @@ mod notifications;
 pub mod opt_in;
 mod people;
 mod people_lists;
+mod people_logs;
 pub mod php;
 mod php_headers;
 mod preview;

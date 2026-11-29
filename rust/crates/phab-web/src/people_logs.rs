@@ -1,0 +1,307 @@
+//! The account activity logs of People: the builtin query of
+//! `PhabricatorPeopleLogSearchEngine` (`/people/logs/`,
+//! `PhabricatorPeopleLogsController`, for administrators) and one log
+//! entry (`/people/logs/<id>/`, `PhabricatorPeopleLogViewController`).
+//!
+//! `PhabricatorUserLog` has the view policy "no one": administrators see
+//! every entry, other users the entries they took or which affected them
+//! (`hasAutomaticCapability()`). Remote addresses follow
+//! `getRemoteAddressForViewer()`.
+//!
+//! Left to PHP: saved queries and search parameters, lists longer than a
+//! page, log entries the viewer can't see (PHP explains its policy) and
+//! handles of objects other than users.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::extract::{Path, State};
+use axum::http::Uri;
+use phab_app_harbormaster::web::has_named_queries;
+use phab_core::Phid;
+use phab_db::sqlx::mysql::MySqlRow;
+use phab_db::{Database, DbError, rows};
+use phab_policy::application;
+
+use crate::diff_html::escape;
+use crate::error::PageError;
+use crate::harbormaster::{self, Handle, Scope};
+use crate::response::Page;
+use crate::state::WebState;
+use crate::system::{self, Body, Link, PageBuilder, Property, Section, SystemPage, Table};
+use crate::time;
+use crate::viewer::WebUser;
+
+/// `PhabricatorPeopleLogSearchEngine`.
+const ENGINE: &str = "PhabricatorPeopleLogSearchEngine";
+
+/// `getPageSize()` of the engine.
+const PAGE_SIZE: usize = 500;
+
+/// `getLogTypeKey()` and `getLogTypeName()` of the `PhabricatorUserLogType`
+/// classes.
+const LOG_TYPES: &[(&str, &str)] = &[
+    ("email-add", "Email: Add Address"),
+    ("multi-add", "Multi-Factor: Add Factor"),
+    ("change-password", "Change Password"),
+    ("conduit-cert-fail", "Conduit: Read Certificate Failure"),
+    ("conduit-cert", "Conduit: Read Certificate"),
+    ("email-login", "Email: Recovery Link"),
+    ("hisec-enter", "Hisec: Enter"),
+    ("hisec-exit", "Hisec: Exit"),
+    ("hisec-fail", "Hisec: Failed Attempt"),
+    ("login-full", "Login: Upgrade to Full"),
+    ("login-fail", "Login: Failure"),
+    ("login", "Login"),
+    ("logout", "Logout"),
+    ("login-partial", "Login: Partial Login"),
+    ("email-primary", "Email: Change Primary"),
+    ("email-reassign", "Email: Reassign"),
+    ("email-remove", "Email: Remove Address"),
+    ("multi-remove", "Multi-Factor: Remove Factor"),
+    ("reset-pass", "Reset Password"),
+    ("email-verify", "Email: Verify Address"),
+];
+
+/// `idx($type_map, $action, $action)`.
+fn type_name(action: &str) -> &str {
+    LOG_TYPES
+        .iter()
+        .find(|(key, _)| *key == action)
+        .map_or(action, |(_, name)| name)
+}
+
+/// A `user_log` row.
+struct Log {
+    id: i64,
+    actor_phid: Option<String>,
+    user_phid: String,
+    action: String,
+    remote_address: String,
+    session: Option<String>,
+    date_created: i64,
+}
+
+impl Log {
+    fn from_row(row: &MySqlRow) -> Result<Self, DbError> {
+        Ok(Self {
+            id: rows::int(row, "id")?,
+            actor_phid: rows::opt_text(row, "actorPHID")?.filter(|phid| !phid.is_empty()),
+            user_phid: rows::text(row, "userPHID")?,
+            action: rows::text(row, "action")?,
+            remote_address: rows::text(row, "remoteAddr")?,
+            session: rows::opt_text(row, "session")?,
+            date_created: rows::int(row, "dateCreated")?,
+        })
+    }
+
+    /// `hasAutomaticCapability(CAN_VIEW)`: the policy is "no one".
+    fn is_visible_to(&self, viewer: &WebUser) -> bool {
+        let phid = viewer.user.phid.as_str();
+        viewer.user.is_admin || self.user_phid == phid || self.actor_phid.as_deref() == Some(phid)
+    }
+
+    /// `getRemoteAddressForViewer()`.
+    fn remote_address_for(&self, viewer: &WebUser) -> Option<&str> {
+        let phid = viewer.user.phid.as_str();
+        let can_see = viewer.user.is_admin
+            || self.actor_phid.as_deref() == Some(phid)
+            || (self.actor_phid.is_none() && self.user_phid == phid);
+        can_see.then_some(self.remote_address.as_str())
+    }
+
+    /// The PHIDs the page names.
+    fn phids(&self) -> impl Iterator<Item = Phid> + '_ {
+        self.actor_phid
+            .iter()
+            .chain(std::iter::once(&self.user_phid))
+            .filter(|phid| !phid.is_empty())
+            .map(|phid| Phid::new(phid.as_str()))
+    }
+}
+
+const COLUMNS: &str = "id, actorPHID, userPHID, action, remoteAddr, session, dateCreated";
+
+async fn handles<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    logs: &[Log],
+) -> Result<HashMap<Phid, Handle>, PageError> {
+    let phids: Vec<Phid> = logs.iter().flat_map(Log::phids).collect();
+    harbormaster::load_handles(state, &Scope::new(state, viewer), &phids).await
+}
+
+/// The handle link of a PHID, `None` when empty.
+fn handle_link(handles: &HashMap<Phid, Handle>, phid: Option<&str>) -> Option<String> {
+    let phid = phid.filter(|phid| !phid.is_empty())?;
+    Some(harbormaster::handle(handles, &Phid::new(phid)).link_html())
+}
+
+async fn load_logs(database: &Database, limit: usize) -> Result<Vec<Log>, PageError> {
+    let sql = format!(
+        "SELECT {COLUMNS} FROM {} ORDER BY id DESC LIMIT ?",
+        database.table("user", "user_log")
+    );
+    phab_db::sqlx::query(&sql)
+        .bind(u64::try_from(limit).unwrap_or(u64::MAX))
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .iter()
+        .map(|row| Log::from_row(row).map_err(PageError::from))
+        .collect()
+}
+
+/// `GET /people/logs/`: the "All" query, the only builtin one.
+pub(crate) async fn list<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    uri: Uri,
+) -> Result<Page<SystemPage>, PageError> {
+    logs_page(state.as_ref(), &viewer, &uri).await
+}
+
+/// `GET /people/logs/query/{key}/`.
+pub(crate) async fn query<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(key): Path<String>,
+    uri: Uri,
+) -> Result<Page<SystemPage>, PageError> {
+    if key != "all" {
+        system::require_admin(state.as_ref(), &viewer, application::PEOPLE).await?;
+        return Err(PageError::Fallback("a saved activity log query"));
+    }
+    logs_page(state.as_ref(), &viewer, &uri).await
+}
+
+/// `PhabricatorUserLogView`, for an administrator: every log, newest first.
+async fn logs_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    uri: &Uri,
+) -> Result<Page<SystemPage>, PageError> {
+    // `shouldRequireAdmin()`: PHP answers other users with a 403.
+    system::require_admin(state, viewer, application::PEOPLE).await?;
+    system::no_query(uri)?;
+    let database = state.database();
+    if has_named_queries(database, &viewer.user.phid, ENGINE).await? {
+        return Err(PageError::Fallback("saved activity log queries"));
+    }
+    let logs = load_logs(database, PAGE_SIZE + 1).await?;
+    if logs.len() > PAGE_SIZE {
+        return Err(PageError::Fallback("more than a page of activity logs"));
+    }
+    let handles = handles(state, viewer, &logs).await?;
+    let mut rows = Vec::with_capacity(logs.len());
+    for log in &logs {
+        // Administrators see every address, as a search link.
+        let address = log
+            .remote_address_for(viewer)
+            .map_or_else(String::new, |address| {
+                format!(
+                    "<a href=\"{}\">{}</a>",
+                    escape(&format!("/people/logs/?ip={address}#R")),
+                    escape(address)
+                )
+            });
+        let session: String = log
+            .session
+            .as_deref()
+            .unwrap_or("")
+            .chars()
+            .take(6)
+            .collect();
+        let created = time::format_utc(log.date_created);
+        let (date, clock) = created.split_once(' ').unwrap_or((created.as_str(), ""));
+        rows.push(vec![
+            log.id.to_string(),
+            format!(
+                "<a href=\"/people/logs/{}/\">{}</a>",
+                log.id,
+                escape(type_name(&log.action))
+            ),
+            handle_link(&handles, log.actor_phid.as_deref()).unwrap_or_default(),
+            handle_link(&handles, Some(&log.user_phid)).unwrap_or_default(),
+            address,
+            escape(&session),
+            escape(date),
+            escape(clock),
+        ]);
+    }
+    Ok(PageBuilder::new("Activity Logs")
+        .title("All")
+        .icon("fa-list")
+        .nav(vec![
+            Link::new("All", "/people/logs/query/all/").inactive(true),
+        ])
+        .section(Section::untitled(Body::Table(Table {
+            headers: vec![
+                "ID", "Action", "Actor", "User", "IP", "Session", "Date", "Time",
+            ],
+            rows,
+            empty: "No data available.".to_owned(),
+        })))
+        .build(state, viewer, uri))
+}
+
+/// `GET /people/logs/{id}/`: one entry, for the users who may see it.
+pub(crate) async fn view<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<i64>,
+    uri: Uri,
+) -> Result<Page<SystemPage>, PageError> {
+    let state = state.as_ref();
+    viewer
+        .require_application(state, application::PEOPLE)
+        .await?;
+    system::no_query(&uri)?;
+    let database = state.database();
+    let sql = format!(
+        "SELECT {COLUMNS} FROM {} WHERE id = ?",
+        database.table("user", "user_log")
+    );
+    let log = phab_db::sqlx::query(&sql)
+        .bind(id)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .map(|row| Log::from_row(&row))
+        .transpose()?
+        .ok_or(PageError::NotFound)?;
+    if !log.is_visible_to(&viewer) {
+        // `executeOne()` raises a policy exception, which PHP explains.
+        return Err(PageError::PolicyDenied);
+    }
+    let handles = handles(state, &viewer, std::slice::from_ref(&log)).await?;
+    let mut properties = vec![
+        Property::text("Event Type", type_name(&log.action)),
+        Property::text("Event Date", &time::format_utc(log.date_created)),
+    ];
+    if let Some(actor) = handle_link(&handles, log.actor_phid.as_deref()) {
+        properties.push(Property::html("Acting User", actor));
+    }
+    if let Some(user) = handle_link(&handles, Some(&log.user_phid)) {
+        properties.push(Property::html("Affected User", user));
+    }
+    if let Some(address) = log.remote_address_for(&viewer) {
+        properties.push(Property::text("Remote Address", address));
+    }
+    let name = format!("Activity Log {}", log.id);
+    Ok(PageBuilder::new(name)
+        .section(Section::new("Details", Body::Properties(properties)))
+        .build(state, &viewer, &uri))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_log_types_show_their_key() {
+        assert_eq!(type_name("login"), "Login");
+        assert_eq!(type_name("hisec-fail"), "Hisec: Failed Attempt");
+        assert_eq!(type_name("mystery"), "mystery");
+    }
+}

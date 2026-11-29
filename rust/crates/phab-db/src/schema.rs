@@ -866,7 +866,7 @@ pub const CONTRACT: &[TableContract] = &[
     TableContract {
         database: "file",
         table: "file_transformedfile",
-        columns: &["transformedPHID"],
+        columns: &["originalPHID", "transform", "transformedPHID"],
     },
     TableContract {
         database: "herald",

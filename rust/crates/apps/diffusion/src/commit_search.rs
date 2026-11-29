@@ -769,6 +769,9 @@ pub enum ListQuery {
     Audited(Phid),
     /// "All Commits".
     All,
+    /// The commits a user wrote, as their profile lists them
+    /// (`withAuthorPHIDs()` in the query's default order, by ID).
+    ByAuthor(Phid),
 }
 
 /// A commit of a list, with its repository.
@@ -820,7 +823,7 @@ pub async fn list_page(
             unreachable: Some(false),
             ..Filters::default()
         },
-        ListQuery::Authored(viewer) => Filters {
+        ListQuery::Authored(viewer) | ListQuery::ByAuthor(viewer) => Filters {
             authors: one(viewer),
             ..Filters::default()
         },
@@ -830,7 +833,11 @@ pub async fn list_page(
         },
         ListQuery::All => Filters::default(),
     };
-    let commits = Commits::resolve(request, &filters, Order::Newest).await?;
+    let order = match query {
+        ListQuery::ByAuthor(_) => Order::ImportNew,
+        _ => Order::Newest,
+    };
+    let commits = Commits::resolve(request, &filters, order).await?;
     let cursor = after.map(|id| pager::Cursor {
         text: id.to_string(),
         truthy: id != 0,

@@ -7,6 +7,7 @@
 //! go to PHP. Editing, deleting, uploading and transforms link to PHP.
 
 mod data;
+mod transforms;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use phab_core::Phid;
 use serde_json::{Value, json};
 
 pub(crate) use data::{data, download};
+pub(crate) use transforms::transforms;
 
 use crate::error::PageError;
 use crate::harbormaster::{Action, Handle, Scope, handle, load_handles, method_error};

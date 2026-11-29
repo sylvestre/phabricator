@@ -8,9 +8,9 @@ use crate::state::WebState;
 use crate::{
     actions, assets, changeset_view, comment_edit, dashboards, datasource, diff_create, diff_page,
     diffusion, edit_engines, favorites, feed, files, flags, harbormaster, herald, inline_edit,
-    login, notifications, opt_in, people, people_lists, preview, project_edit, project_manage,
-    project_members, projects, queue, revision, revision_edit, revision_pages, settings,
-    subscriptions, transactions, typeahead, web_edit,
+    login, notifications, opt_in, people, people_lists, people_logs, preview, project_edit,
+    project_manage, project_members, projects, queue, revision, revision_edit, revision_pages,
+    settings, subscriptions, transactions, typeahead, web_edit,
 };
 
 /// The login, registration and account linking pages (W7).
@@ -52,6 +52,22 @@ fn people_and_activity<S: WebState>() -> Router<Arc<S>> {
         .route(
             "/people/revisions/{id}/",
             routing::get(people::revisions::<S>),
+        )
+        .route(
+            "/people/commits/{id}/",
+            routing::get(diffusion::user_commits::<S>),
+        )
+        .route(
+            "/people/logs/",
+            crate::system::read_only(people_logs::list::<S>),
+        )
+        .route(
+            "/people/logs/query/{key}/",
+            crate::system::read_only(people_logs::query::<S>),
+        )
+        .route(
+            "/people/logs/{id}/",
+            crate::system::read_only(people_logs::view::<S>),
         )
         .route("/people/", routing::get(people_lists::list::<S>))
         .route(
@@ -212,6 +228,10 @@ fn file_routes<S: WebState>() -> Router<Arc<S>> {
         .route("/file/query/{key}/", routing::get(files::query::<S>))
         .route("/file/info/{phid}/", routing::get(files::info::<S>))
         .route("/file/view/{id}/", routing::get(files::view::<S>))
+        .route(
+            "/file/transforms/{id}/",
+            crate::system::read_only(files::transforms::<S>),
+        )
         .route("/file/data/{*rest}", routing::any(files::data::<S>))
         .route("/file/download/{*rest}", routing::any(files::download::<S>))
 }

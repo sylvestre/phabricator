@@ -18,18 +18,7 @@
   {%- else %}
   <ul class="hm-list">
     {%- for item in group.items %}
-    <li{% if item.disabled %} class="hm-disabled"{% endif %}>
-      <p class="hm-item"><a href="{{ item.href }}"><span class="muted">{{ item.name }}</span> {{ item.description_html|safe }}</a></p>
-      <p class="hm-attribute">Auditors: {% if let Some(auditors) = item.auditors_html %}{{ auditors|safe }}{% else %}<em>None</em>{% endif %}</p>
-      <p class="hm-attribute">
-        {%- if let Some(author) = item.author_html %}Author: {{ author|safe }}{% endif %}
-        {%- if !item.revisions_html.is_empty() %} · Revisions: {% for revision in item.revisions_html %}{% if !loop.first %}, {% endif %}{{ revision|safe }}{% endfor %}{% endif %}
-      </p>
-      <p class="hm-attribute">
-        {%- if let Some(href) = item.build.1 %}<a href="{{ href }}">{{ item.build.0.html()|safe }}</a>{% else %}<span class="muted">{{ item.build.0.html()|safe }}</span>{% endif %}
-        · {% if let Some((name, icon, color)) = item.audit %}<a href="{{ item.href }}"><span class="fa {{ icon }} remarkup-icon-{{ color }}" aria-hidden="true"></span> {{ name }}</a>{% else %}<span class="muted"><span class="fa fa-check" aria-hidden="true"></span> No Audits</span>{% endif %}
-      </p>
-    </li>
+    {%- include "diffusion_commit_item.html" %}
     {%- endfor %}
   </ul>
   {%- endif %}
