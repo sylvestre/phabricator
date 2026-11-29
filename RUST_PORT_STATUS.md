@@ -1177,3 +1177,20 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
   `projects.json` (alice) 14 / 22; 0 different. Routing 215 ok.
 - Inventory: web 56 Rust / 104 partial / 16 ported not routed (W7 login and People admin,
   both for the security review) / 202 not ported.
+
+## 2026-11-29 (morning): relationships, handles, hovercards
+
+- Rust (opt-in users): the "Edit Parent/Child Revisions" dialogs (`/search/rel/`) and
+  their revision selector (`/search/source/`, exact for an empty query; searches go to
+  PHP), `/search/handle/` for users, projects and revisions, and `/search/hovercard/`
+  for users and revisions (PHP's JSON with Javelin metadata and Celerity resources, read
+  from PHP's `resources/celerity/map.php`; `PHAB_CELERITY_MAP`).
+- New `scripts/ajax-compare.py` replays JSON endpoints against both sides
+  (`parity/ajax/*.json`).
+- Fix: revision reviewers are read in ID order, as `loadReviewers()` does (they came in
+  MySQL's order before).
+- Verified: relationships web writes (alice) 6 same / 6 to PHP; hovercards and selectors
+  10 same / 6 to PHP; read replay 0 differed; reviewers/accept/Herald actions 59 / 4 / 1
+  (the one: a same-second ordering, same when rerun alone twice); routing 223 ok;
+  Differential and web tests 504 passed.
+- Inventory: web 56 Rust / 108 partial / 16 ported not routed / 198 not ported.

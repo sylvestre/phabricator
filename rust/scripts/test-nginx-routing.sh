@@ -297,6 +297,9 @@ check "deleting steps goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/h
 check "archiving projects goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/project/archive/1/"
 check "locking projects goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/project/lock/1/"
 check "editing plans goes to PHP" "php /harbormaster/plan/edit/1/ x=1" -X POST -d 'x=1' -b "$optin" "$site/harbormaster/plan/edit/1/"
+check "the parent revision dialog goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/search/rel/revision.has-parent/PHID-DREV-abc/"
+check "the revision selector goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/search/source/revision.has-child/PHID-DREV-abc/"
+check "the commit relationship goes to PHP" "php /search/rel/revision.has-commit/PHID-DREV-abc/ x=1" -X POST -d 'x=1' -b "$optin" "$site/search/rel/revision.has-commit/PHID-DREV-abc/"
 check "the switch always goes to Rust" "rust /rust-ui/on?next=/D1" "$site/rust-ui/on?next=/D1"
 check "Rust static files go to Rust" "rust /rsrc-rust/abc/phab.css" "$site/rsrc-rust/abc/phab.css"
 docker stop routing-rust >/dev/null

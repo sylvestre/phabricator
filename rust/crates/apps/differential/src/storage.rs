@@ -276,14 +276,20 @@ async fn with_reviewers(
         .iter()
         .map(|row| rows::text(row, "phid").map(Phid::new))
         .collect::<Result<Vec<_>, _>>()?;
-    let reviewer_rows = select_by_phid(
-        database,
-        "revisionPHID, reviewerPHID, reviewerStatus, voidedPHID, lastActionDiffPHID",
-        &database.table("differential", "differential_reviewer"),
-        "revisionPHID",
-        &phids,
-    )
-    .await?;
+    // In ID order, as `loadReviewers()` reads them.
+    let reviewer_rows = if phids.is_empty() {
+        Vec::new()
+    } else {
+        let sql = format!(
+            "SELECT revisionPHID, reviewerPHID, reviewerStatus, voidedPHID, lastActionDiffPHID \
+             FROM {} WHERE revisionPHID IN ({}) ORDER BY id ASC",
+            database.table("differential", "differential_reviewer"),
+            phab_db::placeholders(phids.len())
+        );
+        phab_db::bind_all(phab_db::sqlx::query(&sql), phids_of(&phids))
+            .fetch_all(database.pool())
+            .await?
+    };
     let mut reviewers: HashMap<String, Vec<Reviewer>> = HashMap::new();
     for row in reviewer_rows {
         reviewers
