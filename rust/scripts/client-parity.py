@@ -22,6 +22,19 @@ The client's home holds an `.arcrc` with `token` for the stack, a Git
 identity, and moz-phab's configuration without updates nor telemetry. Its output is
 compared too (lines naming revisions and diffs are normalized).
 
+With `--jj`, each side then makes the working copy a colocated Jujutsu
+repository (`jj git init --colocate`, after removing the `.jj` directory and
+the `refs/jj/` references the previous side left), whose first commit is
+immutable, so that `moz-phab submit` without revisions submits the changes
+on top of it (`jujutsu.py`). jj runs with fixed dates, user and host
+(`JJ_TIMESTAMP`, `JJ_OP_TIMESTAMP`, `JJ_USER`, `JJ_EMAIL`, `JJ_OP_HOSTNAME`,
+`JJ_OP_USERNAME`) and its own configuration (`JJ_CONFIG`), and each command
+of a scenario with its own `JJ_RANDOMNESS_SEED`: the same seed for two
+commands would give the changes they create the same change ID (a divergent
+change), and the same seeds on both sides give both sides the same change
+IDs and commits. At the end, the working copy is put back on its branch and
+its first commit, without the `.jj` directory.
+
 The daemons are stopped while it runs, and started again at the end.
 """
 
@@ -48,6 +61,19 @@ WRITE_LOCATION = re.compile(r"(location ~ \^/api/\((?:differential\\\.creatediff
 # Commits made on both sides must be identical.
 GIT_DATES = {"GIT_AUTHOR_DATE": "2026-11-20T12:00:00+00:00",
              "GIT_COMMITTER_DATE": "2026-11-20T12:00:00+00:00"}
+# The same for Jujutsu (`--jj`), but `JJ_RANDOMNESS_SEED`, set per command.
+JJ_ENV = {"JJ_TIMESTAMP": "2026-11-20T12:00:00+00:00",
+          "JJ_OP_TIMESTAMP": "2026-11-20T12:00:00+00:00",
+          "JJ_USER": "Alice", "JJ_EMAIL": "alice@example.com",
+          "JJ_OP_HOSTNAME": "client-parity", "JJ_OP_USERNAME": "alice"}
+JJ_CONFIG = """[user]
+name = "Alice"
+email = "alice@example.com"
+
+[ui]
+paginate = "never"
+color = "never"
+"""
 MOZ_PHAB_CONFIG = """[updater]
 self_last_check = 9999999999
 self_auto_update = False
@@ -129,6 +155,8 @@ def client_home(token):
         json.dump(MOZ_PHAB_USER_INFO, user_info)
     with open(os.path.join(home, ".gitconfig"), "w") as gitconfig:
         gitconfig.write("[user]\n\tname = Alice\n\temail = alice@example.com\n")
+    with open(os.path.join(home, "jj.toml"), "w") as jj_config:
+        jj_config.write(JJ_CONFIG)
     address = WP.sh(["docker", "inspect", "-f",
                      "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}",
                      WP.WEB]).decode().split()[0]
@@ -141,7 +169,10 @@ def client_home(token):
 def client_env(home):
     env = dict(os.environ, HOME=home, HTTP_ALLOWED="1",
                http_proxy=WP.PROXY, HTTP_PROXY=WP.PROXY,
-               PYTHONPATH=os.path.join(home, "python"), **GIT_DATES)
+               PYTHONPATH=os.path.join(home, "python"),
+               JJ_CONFIG=os.path.join(home, "jj.toml"), **GIT_DATES, **JJ_ENV)
+    # jj reads its configuration from there too.
+    env.pop("XDG_CONFIG_HOME", None)
     env.pop("https_proxy", None)
     env.pop("HTTPS_PROXY", None)
     return env
@@ -159,19 +190,53 @@ def normalized_output(output):
     return output
 
 
-def run_side(scenario, workdir, env, saved, before, known):
+def seeded(env, index):
+    """The environment of the `index`th command of a scenario: its own jj
+    randomness seed."""
+    return dict(env, JJ_RANDOMNESS_SEED=str(1000 + index))
+
+
+def reset(workdir, env, branch):
+    """Puts the working copy back on `branch` (if it was on one) and its
+    first commit, without what is not committed (`.jj` included)."""
+    if branch:
+        run(["git", "checkout", "-q", "-f", branch], workdir, env)
     base = run(["git", "rev-list", "--max-parents=0", "HEAD"], workdir, env)[1]
-    run(["git", "reset", "-q", "--hard", base.split()[0]], workdir, env)
+    base = base.split()[0]
+    run(["git", "reset", "-q", "--hard", base], workdir, env)
     run(["git", "clean", "-qfdx"], workdir, env)
+    return base
+
+
+def init_jj(workdir, env, base):
+    """Makes the working copy a colocated Jujutsu repository whose first
+    commit is immutable."""
+    refs = run(["git", "for-each-ref", "--format=%(refname)", "refs/jj/"],
+               workdir, env)[1].split()
+    for ref in refs:
+        run(["git", "update-ref", "-d", ref], workdir, env)
+    for command in (["jj", "git", "init", "--colocate", "--quiet"],
+                    ["jj", "config", "set", "--repo",
+                     'revset-aliases."immutable_heads()"', base]):
+        code, output = run(command, workdir, seeded(env, 0))
+        if code:
+            raise SystemExit(f"jj setup failed: {command}: {output}")
+
+
+def run_side(scenario, workdir, env, saved, before, known, jj, branch):
+    base = reset(workdir, env, branch)
+    if jj:
+        init_jj(workdir, env, base)
     initial = WP.counters()
     started = int(time.time())
-    for command in scenario.get("setup", []):
-        code, output = run(command, workdir, env)
+    for index, command in enumerate(scenario.get("setup", []), start=1):
+        code, output = run(command, workdir, seeded(env, index))
         if code:
             WP.restore(saved, WP.changed_databases(before, WP.rows(WP.dump()))
                        | WP.TOUCHED | {row[0] for row in WP.counters() ^ initial})
             raise SystemExit(f"setup failed: {command}: {output}")
-    code, output = run(scenario["command"], workdir, env)
+    code, output = run(scenario["command"], workdir,
+                       seeded(env, len(scenario.get("setup", [])) + 1))
     finished = int(time.time())
     moved = {row[0] for row in WP.counters() ^ initial}
     after = WP.rows(WP.dump())
@@ -188,6 +253,9 @@ def main():
                         help="the methods the Rust side routes to Rust")
     parser.add_argument("--workdir", required=True,
                         help="a Git working copy with an .arcconfig")
+    parser.add_argument("--jj", action="store_true",
+                        help="make the working copy a colocated Jujutsu "
+                        "repository on each side")
     parser.add_argument("token")
     parser.add_argument("files", nargs="+")
     args = parser.parse_args()
@@ -196,6 +264,8 @@ def main():
     with open(ROUTES) as routes:
         original = routes.read()
     env = client_env(client_home(args.token))
+    branch = run(["git", "symbolic-ref", "-q", "--short", "HEAD"],
+                 args.workdir, env)[1].strip()
     WP.sh(["docker", "exec", WP.PHP, "/app/phabricator/bin/phd", "stop"])
     saved = WP.snapshots()
     snapshot = WP.dump()
@@ -213,7 +283,8 @@ def main():
                                                 side == "rust"))
                         reload_nginx()
                         results.append(run_side(scenario, args.workdir, env,
-                                                saved, before, known))
+                                                saved, before, known, args.jj,
+                                                branch))
                     (code_a, out_a, added_a, removed_a, raw_a) = results[0]
                     (code_b, out_b, added_b, removed_b, raw_b) = results[1]
                     same = (code_a == code_b and out_a == out_b
@@ -242,6 +313,8 @@ def main():
                         WP.show("only php removed", removed_a - removed_b)
                         WP.show("only rust removed", removed_b - removed_a)
     finally:
+        if args.jj:
+            reset(args.workdir, env, branch)
         with open(ROUTES, "w") as routes:
             routes.write(original)
         reload_nginx()
