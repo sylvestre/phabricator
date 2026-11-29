@@ -28,11 +28,11 @@ const LIST_LIMIT: usize = 10;
 
 /// A behavior option (`HarbormasterBuildPlanBehaviorOption`): key, name,
 /// icon and description.
-type BehaviorOption = (&'static str, &'static str, &'static str, &'static str);
+pub(crate) type BehaviorOption = (&'static str, &'static str, &'static str, &'static str);
 
 /// `HarbormasterBuildPlanBehavior::newPlanBehaviors()`: key, name and
 /// options, the default first.
-const BEHAVIORS: [(&str, &str, &[BehaviorOption]); 5] = [
+pub(crate) const BEHAVIORS: [(&str, &str, &[BehaviorOption]); 5] = [
     (
         "hold-drafts",
         "Hold Drafts",
@@ -161,7 +161,7 @@ const BEHAVIORS: [(&str, &str, &[BehaviorOption]); 5] = [
 
 /// `HarbormasterBuildPlanBehavior::getPlanOption()`: the option stored in
 /// the plan's `behavior.<key>` property if it is one, else the default.
-fn plan_option(plan: &Plan, behavior: &str) -> BehaviorOption {
+pub(crate) fn plan_option(plan: &Plan, behavior: &str) -> BehaviorOption {
     let options = BEHAVIORS
         .iter()
         .find(|(key, _, _)| *key == behavior)

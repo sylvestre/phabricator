@@ -1,0 +1,20 @@
+{% extends "layout.html" %}
+{% block content %}
+<section class="dialog" aria-labelledby="dialog-title">
+  <h1 id="dialog-title">Edit Behavior: {{ name }}</h1>
+  <p>Choose a build plan behavior for "<strong>{{ name }}</strong>".</p>
+  <form class="settings-form" method="post" action="{{ action }}">
+    {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+    <input type="hidden" name="__form__" value="1">
+    <fieldset>
+      <legend>Option</legend>
+      {%- for (key, label, icon, description, checked) in options %}
+      <label><input type="radio" name="option" value="{{ key }}"{% if checked %} checked{% endif %}> <span class="fa {{ icon }}" aria-hidden="true"></span> {{ label }}</label>
+      <p class="muted">{{ description }}</p>
+      {%- endfor %}
+    </fieldset>
+    <button type="submit">Save Changes</button>
+    <a href="{{ cancel }}">Cancel</a>
+  </form>
+</section>
+{% endblock %}

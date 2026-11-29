@@ -485,6 +485,11 @@ pub(crate) async fn send_to_builds(
     Ok(())
 }
 
+/// Whether builds accept `kind` as a command.
+pub(crate) fn is_command(kind: &str) -> bool {
+    COMMANDS.contains(&kind)
+}
+
 /// `getTransactionObjectForMessageType()`: the command, if it is one.
 fn command(kind: &str) -> Result<&'static str, MethodError> {
     COMMANDS

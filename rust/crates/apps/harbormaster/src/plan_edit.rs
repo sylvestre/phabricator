@@ -8,10 +8,16 @@
 //! projects, subscribers), empty names, plans the viewer can't see or
 //! edit (PHP raises policy exceptions), edits without effect, and several
 //! validation errors at once.
+//!
+//! The web pages of plans apply their transactions with the same editor
+//! and a web content source ([`edit_plan()`]): enabling or disabling a
+//! plan (`HarbormasterPlanDisableController`) and one behavior
+//! (`HarbormasterPlanBehaviorController`).
 
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::{PhidType, php};
+use phab_db::editor::{CONDUIT_SOURCE, WEB_SOURCE};
 use serde_json::{Value, json};
 
 use crate::plan::BEHAVIORS;
@@ -28,11 +34,25 @@ fn unsupported(what: &'static str) -> MethodError {
     MethodError::Unsupported(what)
 }
 
+/// The statuses of `HarbormasterBuildPlanStatusTransaction`.
+const STATUSES: &[&str] = &["disabled", "active"];
+
 /// One transaction of the request.
 enum Change {
     Name(String),
     /// A behavior, by its index in [`BEHAVIORS`], and the option.
     Behavior(usize, String),
+    /// `harbormaster:status`, which only the web pages send.
+    Status(String),
+}
+
+/// A transaction of the web pages of plans.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanChange {
+    /// `harbormaster:status`: `active` or `disabled`.
+    Status(&'static str),
+    /// `behavior`, of the behavior with this key, to this option.
+    Behavior(String, String),
 }
 
 /// The transactions of the request, as the edit types build them.
@@ -108,6 +128,21 @@ fn plan_changes(
                 ));
                 edited.name = name;
             }
+            Change::Status(status) => {
+                if !STATUSES.contains(&status.as_str()) {
+                    errors.push(format!(
+                        "Status \"{status}\" is not a valid build plan status. Valid statuses \
+                         are: {}.",
+                        STATUSES.join(", ")
+                    ));
+                }
+                transactions.push(Planned::new(
+                    PLAN,
+                    "harbormaster:status",
+                    (json!(plan.status), json!(status)),
+                ));
+                edited.status = status;
+            }
             Change::Behavior(index, value) => {
                 let (key, options, _) = BEHAVIORS[index];
                 let storage_key = format!("behavior.{key}");
@@ -142,63 +177,104 @@ impl BuildPlanEdit {
         let actor = crate::writes::actor(request)?;
         let plan = load_plan(request, identifier).await?;
         let changes = changes(&raw)?;
-        let (transactions, edited, errors) = plan_changes(&plan, changes)?;
-        match errors.as_slice() {
-            [] => {}
-            [_] => return Err(edit::validation_error(&errors)),
-            _ => return Err(unsupported("several validation errors")),
-        }
-        let transactions: Vec<Planned> = transactions
-            .into_iter()
-            .filter(Planned::has_effect)
-            .collect();
-        if transactions.is_empty() {
-            return Err(unsupported("edits without effect"));
-        }
-
-        let database = &request.context.database;
-        let publication =
-            Publication::new(database, actor, plan.phid.as_str().to_owned(), transactions).await?;
-        let now = request.now;
-        let mut transaction = database.pool().begin().await?;
-        // Lisk saves every column; only these change. The properties were
-        // read as a dictionary, which a list (but an empty one) is not.
-        let table = database.table("harbormaster", "harbormaster_buildplan");
-        let stored = phab_db::sqlx::query(&format!(
-            "SELECT properties FROM {table} WHERE id = ? FOR UPDATE"
-        ))
-        .bind(plan.id)
-        .fetch_one(&mut *transaction)
-        .await?;
-        let is_dictionary = match phab_db::rows::json(&stored, "properties")? {
-            Value::Object(_) => true,
-            Value::Array(list) => list.is_empty(),
-            _ => false,
-        };
-        if !is_dictionary {
-            return Err(unsupported("plan properties which are not a dictionary"));
-        }
-        phab_db::sqlx::query(&format!(
-            "UPDATE {table} SET name = ?, properties = ?, dateModified = ? WHERE id = ?"
-        ))
-        .bind(&edited.name)
-        .bind(php::json_encode(&php::round_trip(&Value::Object(
-            edited.properties.clone(),
-        ))))
-        .bind(now)
-        .bind(plan.id)
-        .execute(&mut *transaction)
-        .await?;
-        let table = database.table("harbormaster", "harbormaster_buildplantransaction");
-        publication
-            .write_transactions(&mut transaction, &table, now)
-            .await?;
-        publication
-            .schedule(&mut transaction, database, now)
-            .await?;
-        transaction.commit().await?;
+        let publication = write(request, (actor, CONDUIT_SOURCE), &plan, changes).await?;
         Ok(publication.response(plan.id))
     }
+}
+
+/// Applies `change` to the plan `id` as the web pages do, with a web
+/// content source. Validation errors, which PHP raises as exceptions, and
+/// what is not ported are [`MethodError::Unsupported`], before anything
+/// is written.
+pub async fn edit_plan(
+    request: &ApiRequest<'_>,
+    id: i64,
+    change: PlanChange,
+) -> Result<(), MethodError> {
+    let actor = crate::writes::actor(request)?;
+    let plan = load_plan(request, Identifier::Id(id)).await?;
+    let change = match change {
+        PlanChange::Status(status) => Change::Status(status.to_owned()),
+        PlanChange::Behavior(key, option) => {
+            let index = BEHAVIORS
+                .iter()
+                .position(|(known, _, _)| *known == key)
+                .ok_or_else(|| unsupported("behaviors not ported"))?;
+            Change::Behavior(index, option)
+        }
+    };
+    match write(request, (actor, WEB_SOURCE), &plan, vec![change]).await {
+        Err(MethodError::Conduit { .. }) => Err(unsupported("edits PHP refuses")),
+        other => other.map(|_| ()),
+    }
+}
+
+/// Plans `changes` on `plan` and writes them.
+async fn write(
+    request: &ApiRequest<'_>,
+    (actor, source): (String, &'static str),
+    plan: &Plan,
+    changes: Vec<Change>,
+) -> Result<Publication, MethodError> {
+    let (transactions, edited, errors) = plan_changes(plan, changes)?;
+    match errors.as_slice() {
+        [] => {}
+        [_] => return Err(edit::validation_error(&errors)),
+        _ => return Err(unsupported("several validation errors")),
+    }
+    let transactions: Vec<Planned> = transactions
+        .into_iter()
+        .filter(Planned::has_effect)
+        .collect();
+    if transactions.is_empty() {
+        return Err(unsupported("edits without effect"));
+    }
+
+    let database = &request.context.database;
+    let mut publication =
+        Publication::new(database, actor, plan.phid.as_str().to_owned(), transactions).await?;
+    publication.content_source = source;
+    let now = request.now;
+    let mut transaction = database.pool().begin().await?;
+    // Lisk saves every column; only these change. The properties were
+    // read as a dictionary, which a list (but an empty one) is not.
+    let table = database.table("harbormaster", "harbormaster_buildplan");
+    let stored = phab_db::sqlx::query(&format!(
+        "SELECT properties FROM {table} WHERE id = ? FOR UPDATE"
+    ))
+    .bind(plan.id)
+    .fetch_one(&mut *transaction)
+    .await?;
+    let is_dictionary = match phab_db::rows::json(&stored, "properties")? {
+        Value::Object(_) => true,
+        Value::Array(list) => list.is_empty(),
+        _ => false,
+    };
+    if !is_dictionary {
+        return Err(unsupported("plan properties which are not a dictionary"));
+    }
+    phab_db::sqlx::query(&format!(
+        "UPDATE {table} SET name = ?, planStatus = ?, properties = ?, dateModified = ? WHERE \
+             id = ?"
+    ))
+    .bind(&edited.name)
+    .bind(&edited.status)
+    .bind(php::json_encode(&php::round_trip(&Value::Object(
+        edited.properties.clone(),
+    ))))
+    .bind(now)
+    .bind(plan.id)
+    .execute(&mut *transaction)
+    .await?;
+    let table = database.table("harbormaster", "harbormaster_buildplantransaction");
+    publication
+        .write_transactions(&mut transaction, &table, now)
+        .await?;
+    publication
+        .schedule(&mut transaction, database, now)
+        .await?;
+    transaction.commit().await?;
+    Ok(publication)
 }
 
 impl Method for BuildPlanEdit {

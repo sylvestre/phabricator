@@ -87,6 +87,12 @@ impl DialogPage {
             cancel,
         }
     }
+
+    /// Adds hidden inputs, like `__dialog__` for `isDialogFormPost()`.
+    pub(crate) fn with_hidden(mut self, hidden: Vec<(&'static str, String)>) -> Self {
+        self.hidden = hidden;
+        self
+    }
 }
 
 /// A policy option of the form.

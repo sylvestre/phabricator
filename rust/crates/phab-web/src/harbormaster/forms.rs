@@ -1,0 +1,561 @@
+//! The write workflows of buildables, plans and steps, whose posts go
+//! through the Rust editors with a web content source:
+//!
+//! - `/harbormaster/buildable/<id>/<command>/`
+//!   (`HarbormasterBuildableActionController`): the builds of a buildable
+//!   and whether each takes the command, then the buildable's command
+//!   transaction and the command sent to the builds which take it;
+//! - `/harbormaster/plan/disable/<id>/` (`HarbormasterPlanDisableController`)
+//!   and `/harbormaster/plan/behavior/<id>/<key>/`
+//!   (`HarbormasterPlanBehaviorController`), through the plan editor of
+//!   `harbormaster.buildplan.edit`;
+//! - `/harbormaster/plan/run/<id>/` (`HarbormasterPlanRunController`): the
+//!   dialog, and a post without a buildable, which shows it again with
+//!   PHP's error;
+//! - `/harbormaster/step/delete/<id>/` (`HarbormasterStepDeleteController`).
+//!
+//! Left to PHP (`421`, before writing): objects the viewer can't edit
+//! (PHP raises policy exceptions), posts which aren't form posts (or
+//! dialog posts where PHP asks for one), workflow requests, invalid CSRF
+//! tokens, what the editors leave to PHP (edits without effect, behavior
+//! options PHP refuses), and running a plan on a buildable, which creates
+//! a buildable and its builds.
+
+use std::sync::Arc;
+
+use askama::Template;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, Method, Uri};
+use axum::response::{IntoResponse, Response};
+use phab_app_harbormaster::web::{self as harbormaster, Lookup, Plan, PlanChange};
+
+use super::command::digits;
+use super::plan::{BEHAVIORS, plan_option};
+use super::{BuildState, Command, Scope, method_error};
+use crate::error::PageError;
+use crate::login::request::LoginRequest;
+use crate::project_edit::DialogPage;
+use crate::response::Page;
+use crate::shell::Shell;
+use crate::state::WebState;
+use crate::viewer::WebUser;
+use crate::web_edit;
+
+fn current(uri: &Uri) -> &str {
+    uri.path_and_query().map_or("/", |path| path.as_str())
+}
+
+/// `isDialogFormPost()`, once the form post is checked.
+fn is_dialog_post(request: &LoginRequest) -> bool {
+    !matches!(request.str("__dialog__"), None | Some("" | "0"))
+}
+
+/// The editors' request, as the viewer, allowing writes.
+fn check_writes<S: WebState>(state: &S) -> Result<(), PageError> {
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    Ok(())
+}
+
+/// A build of the buildable dialog's table.
+pub(crate) struct BuildRow {
+    id: i64,
+    name: String,
+    can_send: bool,
+    title: &'static str,
+    body: &'static str,
+}
+
+#[derive(Template)]
+#[template(path = "hm_buildable_command.html")]
+pub(crate) struct BuildableCommandPage {
+    shell: Shell,
+    title: String,
+    icon: &'static str,
+    rows: Vec<BuildRow>,
+    body: &'static str,
+    warnings: Vec<&'static str>,
+    action: String,
+    submit: Option<&'static str>,
+    cancel: String,
+}
+
+/// `getHarbormasterBuildableMessageEffect()`.
+fn buildable_effect(command: Command) -> &'static str {
+    match command {
+        Command::Restart => "Build will restart.",
+        Command::Pause => "Build will pause.",
+        Command::Resume => "Build will resume.",
+        Command::Abort => "Build will abort.",
+    }
+}
+
+/// `newBuildableConfirmPromptBody()`, when all the builds or only some
+/// take the command.
+fn buildable_prompt(command: Command, all: bool) -> &'static str {
+    match (command, all) {
+        (Command::Restart, true) => "All builds will restart.",
+        (Command::Restart, false) => "You can only restart some builds.",
+        (Command::Pause, true) => {
+            "If you pause all builds, work will halt once the current steps complete. You can \
+             resume the builds later."
+        }
+        (Command::Pause, false) => {
+            "You can only pause some builds. Once the current steps complete, work will halt on \
+             builds you can pause. You can resume the builds later."
+        }
+        (Command::Resume, true) => "Work will continue on all builds. Really resume?",
+        (Command::Resume, false) => {
+            "You can only resume some builds. Work will continue on builds you have permission \
+             to resume."
+        }
+        (Command::Abort, true) => {
+            "If you abort all builds, work will halt immediately. Work will be discarded, and \
+             builds must be completely restarted."
+        }
+        (Command::Abort, false) => {
+            "You can only abort some builds. Work will halt immediately on builds you can abort. \
+             Progress will be discarded, and builds must be completely restarted if you want \
+             them to complete."
+        }
+    }
+}
+
+/// `newBuildableConfirmPromptWarnings()`: only restarts warn.
+fn buildable_warnings(command: Command, sendable: &[&BuildState<'_>]) -> Vec<&'static str> {
+    let mut warnings = Vec::new();
+    if command != Command::Restart {
+        return warnings;
+    }
+    if sendable.iter().any(|state| state.is_building()) {
+        warnings.push("Progress on running builds will be discarded.");
+    }
+    if !sendable.is_empty() {
+        warnings.push(
+            "When a build is restarted, side effects associated with the build may occur again.",
+        );
+    }
+    warnings
+}
+
+/// `GET|POST /harbormaster/buildable/{id}/{command}/`.
+pub(crate) async fn buildable_command<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path((id, command)): Path<(String, String)>,
+    method: Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let id = digits(&id)?;
+    let command = Command::from_key(&command).ok_or(PageError::NotFound)?;
+    viewer
+        .require_application(state, super::APPLICATION)
+        .await?;
+    let scope = Scope::new(state, &viewer);
+    let request = scope.request();
+    let buildable = match harbormaster::buildable(&request, id)
+        .await
+        .map_err(method_error)?
+    {
+        Lookup::Visible(buildable) => buildable,
+        Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
+    };
+    if !super::buildable::can_edit(state, &scope, &buildable).await? {
+        return Err(PageError::Fallback("buildables the viewer can't edit"));
+    }
+    let builds =
+        harbormaster::builds_of_buildables(&request, std::slice::from_ref(&buildable.phid))
+            .await
+            .map_err(method_error)?;
+    let plans = harbormaster::plans_by_phid(
+        &request,
+        &builds
+            .iter()
+            .map(|build| build.plan_phid.clone())
+            .collect::<Vec<_>>(),
+    )
+    .await
+    .map_err(method_error)?;
+    let states = super::build_states(state, &scope, &builds, &plans).await?;
+    let mut rows = Vec::new();
+    let mut sendable = Vec::new();
+    for build_state in &states {
+        let refusal = build_state.refusal(command)?;
+        let (title, body) = refusal.unwrap_or((command.build_name(), buildable_effect(command)));
+        if refusal.is_none() {
+            sendable.push(build_state);
+        }
+        rows.push(BuildRow {
+            id: build_state.build.id,
+            name: super::build_name(build_state.build, &plans),
+            can_send: refusal.is_none(),
+            title,
+            body,
+        });
+    }
+    let done = format!("/B{id}");
+
+    let form = LoginRequest::new(method, uri.clone(), headers, &body);
+    if form.is_post() {
+        web_edit::check_form_post(state, &viewer, &form)?;
+        // Other posts, and posts when no build takes the command, show
+        // the dialog again.
+        if is_dialog_post(&form) && !sendable.is_empty() {
+            check_writes(state)?;
+            let context = web_edit::context(state);
+            let request = web_edit::request(state, &context, &viewer, serde_json::Map::new());
+            let builds: Vec<&harbormaster::Build> =
+                sendable.iter().map(|state| state.build).collect();
+            harbormaster::send_buildable_command(&request, &buildable, &builds, command.key())
+                .await
+                .map_err(method_error)?;
+            return Ok(form.redirect(state.config(), &done));
+        }
+    }
+
+    let (title, body) = if states.is_empty() {
+        (
+            "No Builds".to_owned(),
+            "This buildable has no builds, so you can not issue any commands.",
+        )
+    } else if sendable.is_empty() {
+        (
+            "Unable to Send Command".to_owned(),
+            "You can not send this command to any of the current builds for this buildable.",
+        )
+    } else {
+        let count = i64::try_from(states.len()).unwrap_or(i64::MAX);
+        (
+            format!(
+                "Really {} {} build(s)?",
+                command.key(),
+                crate::system::thousands(count)
+            ),
+            buildable_prompt(command, sendable.len() == states.len()),
+        )
+    };
+    let warnings = buildable_warnings(command, &sendable);
+    Ok(Page(BuildableCommandPage {
+        shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
+        title,
+        icon: command.icon(),
+        rows,
+        body,
+        warnings,
+        action: uri.path().to_owned(),
+        submit: (!sendable.is_empty()).then_some(command.buildable_name()),
+        cancel: done,
+    })
+    .into_response())
+}
+
+/// The plan `id` the viewer may edit (`requireCapabilities()` with
+/// `executeOne()`: PHP raises a policy exception otherwise).
+async fn editable_plan<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+) -> Result<Plan, PageError> {
+    viewer
+        .require_application(state, super::APPLICATION)
+        .await?;
+    let scope = Scope::new(state, viewer);
+    let request = scope.request();
+    let plan = match harbormaster::plan(&request, id)
+        .await
+        .map_err(method_error)?
+    {
+        Lookup::Visible(plan) => plan,
+        Lookup::Missing => return Err(PageError::NotFound),
+        Lookup::Denied => return Err(PageError::PolicyDenied),
+    };
+    let can_edit = harbormaster::can_edit_plans(&request, std::slice::from_ref(&plan))
+        .await
+        .map_err(method_error)?;
+    if !can_edit.first().copied().unwrap_or(false) {
+        return Err(PageError::PolicyDenied);
+    }
+    Ok(plan)
+}
+
+/// Applies `change` to the plan with the plan editor, as the viewer.
+async fn edit_plan<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    change: PlanChange,
+) -> Result<(), PageError> {
+    check_writes(state)?;
+    let context = web_edit::context(state);
+    let request = web_edit::request(state, &context, viewer, serde_json::Map::new());
+    harbormaster::edit_plan(&request, id, change)
+        .await
+        .map_err(method_error)
+}
+
+/// `GET|POST /harbormaster/plan/disable/{id}/`.
+pub(crate) async fn plan_disable<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<String>,
+    method: Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let id = digits(&id)?;
+    let plan = editable_plan(state, &viewer, id).await?;
+    let done = format!("/harbormaster/plan/{id}/");
+    let is_disabled = plan.status == "disabled";
+    let form = LoginRequest::new(method, uri.clone(), headers, &body);
+    if form.is_post() {
+        web_edit::check_form_post(state, &viewer, &form)?;
+        let status = if is_disabled { "active" } else { "disabled" };
+        edit_plan(state, &viewer, id, PlanChange::Status(status)).await?;
+        return Ok(form.redirect(state.config(), &done));
+    }
+    let (title, body, button) = if is_disabled {
+        (
+            "Enable Build Plan",
+            "Enable this build plan?",
+            "Enable Plan",
+        )
+    } else {
+        (
+            "Disable Build Plan",
+            "Disable this build plan? It will no longer be executed automatically.",
+            "Disable Plan",
+        )
+    };
+    Ok(Page(DialogPage::new(
+        Shell::for_user(state.config(), &viewer, title, current(&uri)),
+        title,
+        vec![body],
+        uri.path().to_owned(),
+        Some(button),
+        done,
+    ))
+    .into_response())
+}
+
+#[derive(Template)]
+#[template(path = "hm_plan_behavior.html")]
+pub(crate) struct BehaviorPage {
+    shell: Shell,
+    name: &'static str,
+    /// Key, name, icon, description, and whether it is the plan's.
+    options: Vec<(&'static str, &'static str, String, &'static str, bool)>,
+    action: String,
+    cancel: String,
+}
+
+/// `GET|POST /harbormaster/plan/behavior/{id}/{key}/`.
+pub(crate) async fn plan_behavior<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path((id, key)): Path<(String, String)>,
+    method: Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let id = digits(&id)?;
+    let plan = editable_plan(state, &viewer, id).await?;
+    let (key, name, options) = BEHAVIORS
+        .iter()
+        .find(|(known, _, _)| *known == key)
+        .copied()
+        .ok_or(PageError::NotFound)?;
+    let done = format!("/harbormaster/plan/{id}/");
+    let form = LoginRequest::new(method, uri.clone(), headers, &body);
+    if form.is_post() {
+        web_edit::check_form_post(state, &viewer, &form)?;
+        // `getStr('option')`: a missing option is null, which PHP's
+        // validation refuses.
+        let option = form
+            .str("option")
+            .ok_or(PageError::Fallback("behavior posts without an option"))?
+            .to_owned();
+        edit_plan(
+            state,
+            &viewer,
+            id,
+            PlanChange::Behavior(key.to_owned(), option),
+        )
+        .await?;
+        return Ok(form.redirect(state.config(), &done));
+    }
+    let selected = plan_option(&plan, key).0;
+    let title = format!("Edit Behavior: {name}");
+    Ok(Page(BehaviorPage {
+        shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
+        name,
+        options: options
+            .iter()
+            .map(|(option, label, icon, description)| {
+                let icon = icon.split_once(' ').map_or(*icon, |(icon, _)| icon);
+                (
+                    *option,
+                    *label,
+                    icon.to_owned(),
+                    *description,
+                    *option == selected,
+                )
+            })
+            .collect(),
+        action: uri.path().to_owned(),
+        cancel: done,
+    })
+    .into_response())
+}
+
+#[derive(Template)]
+#[template(path = "hm_plan_run.html")]
+pub(crate) struct RunPage {
+    shell: Shell,
+    id: i64,
+    error: Option<&'static str>,
+    value: String,
+    action: String,
+    cancel: String,
+}
+
+/// `GET|POST /harbormaster/plan/run/{id}/`.
+pub(crate) async fn plan_run<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<String>,
+    method: Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let id = digits(&id)?;
+    viewer
+        .require_application(state, super::APPLICATION)
+        .await?;
+    let scope = Scope::new(state, &viewer);
+    let request = scope.request();
+    let plan = match harbormaster::plan(&request, id)
+        .await
+        .map_err(method_error)?
+    {
+        Lookup::Visible(plan) => plan,
+        Lookup::Missing => return Err(PageError::NotFound),
+        Lookup::Denied => return Err(PageError::PolicyDenied),
+    };
+    // `assertHasRunCapability()`.
+    if !super::plan::can_run_without_edit_capability(&plan) {
+        let can_edit = harbormaster::can_edit_plans(&request, std::slice::from_ref(&plan))
+            .await
+            .map_err(method_error)?;
+        if !can_edit.first().copied().unwrap_or(false) {
+            return Err(PageError::PolicyDenied);
+        }
+    }
+    let cancel = format!("/harbormaster/plan/{id}/");
+    if plan.auto_key.is_some() {
+        let title = "Can Not Run Plan";
+        return Ok(Page(DialogPage::new(
+            Shell::for_user(state.config(), &viewer, title, current(&uri)),
+            title,
+            vec!["This plan can not be run manually."],
+            uri.path().to_owned(),
+            None,
+            cancel,
+        ))
+        .into_response());
+    }
+    let form = LoginRequest::new(method, uri.clone(), headers, &body);
+    let mut error = None;
+    let mut value = String::new();
+    if form.is_post() {
+        web_edit::check_form_post(state, &viewer, &form)?;
+        form.str("buildablePHID")
+            .unwrap_or_default()
+            .clone_into(&mut value);
+        if phab_core::php::is_truthy_str(&value) {
+            return Err(PageError::Fallback("running plans manually"));
+        }
+        error = Some("You must choose a revision or commit to build.");
+    }
+    let title = "Run Build Plan Manually";
+    Ok(Page(RunPage {
+        shell: Shell::for_user(state.config(), &viewer, title, current(&uri)),
+        id,
+        error,
+        value,
+        action: uri.path().to_owned(),
+        cancel,
+    })
+    .into_response())
+}
+
+/// `GET|POST /harbormaster/step/delete/{id}/`.
+pub(crate) async fn step_delete<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<String>,
+    method: Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let id = digits(&id)?;
+    viewer
+        .require_application(state, super::APPLICATION)
+        .await?;
+    let scope = Scope::new(state, &viewer);
+    let request = scope.request();
+    let step = match harbormaster::step(&request, id)
+        .await
+        .map_err(method_error)?
+    {
+        Lookup::Visible(step) => step,
+        Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
+    };
+    // The step has the policies of its plan.
+    let plan = harbormaster::plans_by_phid(&request, std::slice::from_ref(&step.plan_phid))
+        .await
+        .map_err(method_error)?
+        .remove(&step.plan_phid)
+        .ok_or(PageError::NotFound)?;
+    let can_edit = harbormaster::can_edit_plans(&request, std::slice::from_ref(&plan))
+        .await
+        .map_err(method_error)?;
+    if !can_edit.first().copied().unwrap_or(false) {
+        return Err(PageError::PolicyDenied);
+    }
+    let done = format!("/harbormaster/plan/{}/", plan.id);
+    let form = LoginRequest::new(method, uri.clone(), headers, &body);
+    if form.is_post() {
+        web_edit::check_form_post(state, &viewer, &form)?;
+        if !is_dialog_post(&form) {
+            return Err(PageError::Fallback("posts which aren't dialog posts"));
+        }
+        check_writes(state)?;
+        let context = web_edit::context(state);
+        let request = web_edit::request(state, &context, &viewer, serde_json::Map::new());
+        harbormaster::delete_step(&request, &step)
+            .await
+            .map_err(method_error)?;
+        return Ok(form.redirect(state.config(), &done));
+    }
+    let title = "Really Delete Step?";
+    Ok(Page(
+        DialogPage::new(
+            Shell::for_user(state.config(), &viewer, title, current(&uri)),
+            title,
+            vec!["Are you sure you want to delete this step? This can't be undone!"],
+            uri.path().to_owned(),
+            Some("Delete Build Step"),
+            done,
+        )
+        .with_hidden(vec![("__dialog__", "1".to_owned())]),
+    )
+    .into_response())
+}

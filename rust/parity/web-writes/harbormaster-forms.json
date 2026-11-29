@@ -1,0 +1,22 @@
+[
+  {"name": "web: restart the builds of B1", "path": "/harbormaster/buildable/1/restart/", "fields": {"__dialog__": "1"}},
+  {"name": "web: restart the builds of B2 from the buildable", "path": "/harbormaster/buildable/2/restart/", "fields": {"__dialog__": "1"}},
+  {"name": "web: abort the builds of B1, which are complete (the dialog again)", "path": "/harbormaster/buildable/1/abort/", "fields": {"__dialog__": "1"}},
+  {"name": "web: resume the builds of B1, which aren't paused (the dialog again)", "path": "/harbormaster/buildable/1/resume/", "fields": {"__dialog__": "1"}},
+  {"name": "web: restart the builds of B1 without the dialog (the dialog again)", "path": "/harbormaster/buildable/1/restart/", "fields": {}},
+  {"name": "web: pause the building builds of B1", "path": "/harbormaster/buildable/1/pause/", "sql": ["UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'building' WHERE id = 1"], "fields": {"__dialog__": "1"}},
+  {"name": "web: restart the builds of an unknown buildable", "path": "/harbormaster/buildable/99999/restart/", "fields": {"__dialog__": "1"}},
+  {"name": "web: disable build plan 1", "path": "/harbormaster/plan/disable/1/", "fields": {}},
+  {"name": "web: enable the disabled build plan 1", "path": "/harbormaster/plan/disable/1/", "sql": ["UPDATE phabricator_harbormaster.harbormaster_buildplan SET planStatus = 'disabled' WHERE id = 1"], "fields": {}},
+  {"name": "web: hold the drafts of build plan 1 never", "path": "/harbormaster/plan/behavior/1/hold-drafts/", "fields": {"option": "never"}},
+  {"name": "web: make build plan 1 runnable by viewers", "path": "/harbormaster/plan/behavior/1/runnable/", "fields": {"option": "view"}},
+  {"name": "web: set a behavior of build plan 1 to its option (left to PHP: no effect)", "path": "/harbormaster/plan/behavior/1/restartable/", "fields": {"option": "always"}},
+  {"name": "web: set a behavior of build plan 1 to an unknown option (left to PHP)", "path": "/harbormaster/plan/behavior/1/arc-land/", "fields": {"option": "sometimes"}},
+  {"name": "web: post a behavior without an option (left to PHP)", "path": "/harbormaster/plan/behavior/1/buildable/", "fields": {}},
+  {"name": "web: edit an unknown behavior of build plan 1", "path": "/harbormaster/plan/behavior/1/nope/", "fields": {"option": "never"}},
+  {"name": "web: run build plan 1 without a buildable (the dialog again)", "path": "/harbormaster/plan/run/1/", "fields": {"buildablePHID": ""}},
+  {"name": "web: run build plan 1 on D1 (left to PHP)", "path": "/harbormaster/plan/run/1/", "fields": {"buildablePHID": "D1"}},
+  {"name": "web: delete build step 2", "path": "/harbormaster/step/delete/2/", "fields": {"__dialog__": "1"}},
+  {"name": "web: delete build step 2 without the dialog (left to PHP)", "path": "/harbormaster/step/delete/2/", "fields": {}},
+  {"name": "web: delete an unknown build step", "path": "/harbormaster/step/delete/99999/", "fields": {"__dialog__": "1"}}
+]

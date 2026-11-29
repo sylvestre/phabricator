@@ -200,6 +200,27 @@ fn harbormaster_routes<S: WebState>() -> Router<Arc<S>> {
             routing::get(harbormaster::log::<S>),
         )
         .route(
+            "/harbormaster/buildable/{id}/{command}/",
+            routing::get(harbormaster::buildable_command::<S>)
+                .post(harbormaster::buildable_command::<S>),
+        )
+        .route(
+            "/harbormaster/plan/disable/{id}/",
+            routing::get(harbormaster::plan_disable::<S>).post(harbormaster::plan_disable::<S>),
+        )
+        .route(
+            "/harbormaster/plan/behavior/{id}/{key}/",
+            routing::get(harbormaster::plan_behavior::<S>).post(harbormaster::plan_behavior::<S>),
+        )
+        .route(
+            "/harbormaster/plan/run/{id}/",
+            routing::get(harbormaster::plan_run::<S>).post(harbormaster::plan_run::<S>),
+        )
+        .route(
+            "/harbormaster/step/delete/{id}/",
+            routing::get(harbormaster::step_delete::<S>).post(harbormaster::step_delete::<S>),
+        )
+        .route(
             "/harbormaster/log/render/{id}/",
             routing::get(harbormaster::log_render::<S>).post(harbormaster::log_render::<S>),
         )

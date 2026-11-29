@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 56 | – | 97 | 16 | 209 | 378 |
+| Web routes | 56 | – | 97 | 21 | 204 | 378 |
 
 All 3 methods not ported write.
 
@@ -540,16 +540,16 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/harbormaster/step/new/{plan}/{class}/` | `HarbormasterStepEditController` | not ported | write (form or action) |
 | `/harbormaster/step/view/{id}/` | `HarbormasterStepViewController` | partial | steps with credentials and edits in their timeline 421 |
 | `/harbormaster/step/edit/[{id}/]` | `HarbormasterStepEditController` | not ported | write (form or action) |
-| `/harbormaster/step/delete/[{id}/]` | `HarbormasterStepDeleteController` | not ported | write (form or action) |
-| `/harbormaster/buildable/{id}/{pause\|resume\|restart\|abort}/` | `HarbormasterBuildableActionController` | not ported | write (form or action) |
+| `/harbormaster/step/delete/[{id}/]` | `HarbormasterStepDeleteController` | ported, not routed | write: the dialog and its post, which deletes the step row (`crates/phab-web/src/harbormaster/forms.rs`); steps the viewer can't edit, posts which aren't dialog posts and workflow requests 421 |
+| `/harbormaster/buildable/{id}/{pause\|resume\|restart\|abort}/` | `HarbormasterBuildableActionController` | ported, not routed | write: the dialog (each build and whether it takes the command) and its post: the buildable's command transaction (web content source) and the command sent to the builds which take it; buildables the viewer can't edit, plans restartable if failed (PHP fails) and workflow requests 421 |
 | `/harbormaster/build/[query/{queryKey}/[{queryAction}/]]` | `HarbormasterBuildListController` | partial | builtin queries; saved queries and filters 421 |
 | `/harbormaster/build/{id}/[{generation}/]` | `HarbormasterBuildViewController` | Rust | build and its older runs |
 | `/harbormaster/build/{pause\|resume\|restart\|abort}/{id}/[{via}/]` | `HarbormasterBuildActionController` | partial | write: the confirmation dialog and its post (`sendMessage()`); builds the viewer can't edit and commands the build can't take (PHP explains why) 421 |
 | `/harbormaster/plan/[query/{queryKey}/[{queryAction}/]]` | `HarbormasterPlanListController` | partial | builtin queries; saved queries and filters 421 |
 | `/harbormaster/plan/edit/[{id}/][{editAction}/]` | `HarbormasterPlanEditController` | not ported | write (form or action) |
-| `/harbormaster/plan/disable/{id}/` | `HarbormasterPlanDisableController` | not ported | write (form or action) |
-| `/harbormaster/plan/behavior/{id}/{behaviorKey}/` | `HarbormasterPlanBehaviorController` | not ported | write (form or action) |
-| `/harbormaster/plan/run/{id}/` | `HarbormasterPlanRunController` | not ported | write (form or action) |
+| `/harbormaster/plan/disable/{id}/` | `HarbormasterPlanDisableController` | ported, not routed | write: the dialog and its post, through the plan editor of `harbormaster.buildplan.edit` with a web content source; plans the viewer can't edit and workflow requests 421 |
+| `/harbormaster/plan/behavior/{id}/{behaviorKey}/` | `HarbormasterPlanBehaviorController` | ported, not routed | write: the dialog and its post, through the plan editor; plans the viewer can't edit, options PHP refuses, posts without an option, edits without effect and workflow requests 421 |
+| `/harbormaster/plan/run/{id}/` | `HarbormasterPlanRunController` | ported, not routed | the dialog, "Can Not Run Plan" for autoplans and the post without a buildable (PHP's error); posts naming a buildable (which create one and its builds), plans the viewer can't run and workflow requests 421 |
 | `/harbormaster/plan/{id}/` | `HarbormasterPlanViewController` | Rust | build plan |
 | `/harbormaster/unit/{id}/` | `HarbormasterUnitMessageListController` | Rust | all the unit results of a buildable |
 | `/harbormaster/unit/view/{id}/` | `HarbormasterUnitMessageViewController` | Rust | one unit result, with all its details |

@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+{% block content %}
+<section class="dialog" aria-labelledby="dialog-title">
+  <h1 id="dialog-title">Run Build Plan Manually</h1>
+  {%- if let Some(error) = error %}
+  <p class="notice">{{ error }}</p>
+  {%- endif %}
+  <p>Enter the name of a commit or revision to run this plan on (for example, <code>rX123456</code> or <code>D123</code>).</p>
+  <p>For more detailed output, you can also run manual builds from the command line:</p>
+  <pre>  $ ./bin/harbormaster build &lt;object&gt; --plan {{ id }}</pre>
+  <form class="settings-form" method="post" action="{{ action }}">
+    {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+    <input type="hidden" name="__form__" value="1">
+    <label>Buildable Name <input type="text" name="buildablePHID" value="{{ value }}"></label>
+    <button type="submit">Run Plan Manually</button>
+    <a href="{{ cancel }}">Cancel</a>
+  </form>
+</section>
+{% endblock %}

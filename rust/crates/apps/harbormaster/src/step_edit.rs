@@ -120,6 +120,24 @@ async fn can_edit(request: &ApiRequest<'_>, step: &Step) -> Result<bool, MethodE
     Ok(can_edit.first().copied().unwrap_or(false))
 }
 
+/// The post of `HarbormasterStepDeleteController`: `$step->delete()`,
+/// which deletes the row alone (its transactions stay). The actor must be
+/// able to edit the step; the request must allow writes.
+pub async fn delete_step(request: &ApiRequest<'_>, step: &Step) -> Result<(), MethodError> {
+    if !can_edit(request, step).await? {
+        return Err(unsupported("steps the viewer can't edit"));
+    }
+    let database = &request.context.database;
+    phab_db::sqlx::query(&format!(
+        "DELETE FROM {} WHERE id = ?",
+        database.table("harbormaster", "harbormaster_buildstep")
+    ))
+    .bind(step.id)
+    .execute(database.pool())
+    .await?;
+    Ok(())
+}
+
 /// `harbormaster.step.edit`.
 pub struct StepEdit;
 

@@ -1061,6 +1061,231 @@ async fn commands(test_db: &TestDatabase) {
     );
 }
 
+/// One text column of the rows a query returns, as lines.
+async fn lines(test_db: &TestDatabase, sql: &str) -> Vec<String> {
+    phab_db::sqlx::query(&sql.replace("{ns}", test_db.database().namespace()))
+        .fetch_all(test_db.database().pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| phab_db::rows::text(row, "line").unwrap())
+        .collect()
+}
+
+/// The buildable, plan and step workflows, once build 1 restarts.
+async fn forms(test_db: &TestDatabase) {
+    // B1: build 1 restarts and passed; nobody sees build 2's plan.
+    let page = page_as(test_db, "/harbormaster/buildable/1/abort/", ROOT).await;
+    assert!(
+        page.contains("<h1 id=\"dialog-title\">Unable to Send Command</h1>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("You can not abort this biuld because it is already complete."),
+        "{page}"
+    );
+    assert!(page.contains("No Build Plan Permission"), "{page}");
+    assert!(!page.contains("<button type=\"submit\">"), "{page}");
+    let page = page_as(test_db, "/harbormaster/buildable/1/restart/", ROOT).await;
+    assert!(page.contains("Already Restarting"), "{page}");
+    // A dialog post without a build to send to shows the dialog again.
+    let response = post_as_root(
+        test_db,
+        "/harbormaster/buildable/1/restart/",
+        &[("__dialog__", "1")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        status(test_db, "/harbormaster/buildable/1/explode/", ROOT).await,
+        StatusCode::NOT_FOUND
+    );
+    // Alice, who wrote D2, edits B2 but not its build's plan, which only
+    // Root edits.
+    let page = page_as(test_db, "/harbormaster/buildable/2/restart/", ALICE).await;
+    assert!(page.contains("Insufficent Build Plan Permission"), "{page}");
+
+    // B3: build 4 is building, Root may restart it.
+    let page = page_as(test_db, "/harbormaster/buildable/3/restart/", ROOT).await;
+    assert!(
+        page.contains("<h1 id=\"dialog-title\">Really restart 1 build(s)?</h1>"),
+        "{page}"
+    );
+    assert!(page.contains("All builds will restart."), "{page}");
+    assert!(
+        page.contains("Progress on running builds will be discarded."),
+        "{page}"
+    );
+    assert!(page.contains("side effects associated"), "{page}");
+    assert!(
+        page.contains("<button type=\"submit\">Restart Builds</button>"),
+        "{page}"
+    );
+    let response = post_as_root(
+        test_db,
+        "/harbormaster/buildable/3/restart/",
+        &[("__dialog__", "1")],
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::FOUND,
+        "{:?}",
+        response.headers().get(FALLBACK_HEADER)
+    );
+    assert!(
+        response.headers()[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .ends_with("/B3")
+    );
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', authorPHID, objectPHID, transactionType, oldValue, newValue, \
+               contentSource, metadata LIKE '{\"core.groupID\":\"%\"}') AS line \
+             FROM `{ns}_harbormaster`.harbormaster_buildabletransaction WHERE objectPHID = \
+               'PHID-HMBB-3'"
+        )
+        .await,
+        [
+            "PHID-USER-root PHID-HMBB-3 harbormaster:buildable:command null \"restart\" \
+             {\"source\":\"web\",\"params\":[]} 1"
+        ]
+    );
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', taskClass, objectPHID) AS line FROM \
+               `{ns}_worker`.worker_activetask WHERE objectPHID IN ('PHID-HMBB-3', \
+               'PHID-HMBD-4') ORDER BY id"
+        )
+        .await,
+        [
+            "PhabricatorApplicationTransactionPublishWorker PHID-HMBB-3",
+            "HarbormasterBuildWorker PHID-HMBD-4"
+        ]
+    );
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', authorPHID, type, isConsumed) AS line FROM \
+               `{ns}_harbormaster`.harbormaster_buildmessage WHERE receiverPHID = 'PHID-HMBD-4'"
+        )
+        .await,
+        ["PHID-USER-root restart 0"]
+    );
+
+    // Plans: Root disables "Try" and changes a behavior; Alice may not.
+    let page = page_as(test_db, "/harbormaster/plan/disable/1/", ROOT).await;
+    assert!(page.contains("Disable Build Plan</h1>"), "{page}");
+    assert_eq!(
+        fallback(test_db, "/harbormaster/plan/disable/1/", Some(ALICE)).await,
+        "policy exceptions"
+    );
+    let response = post_as_root(test_db, "/harbormaster/plan/disable/1/", &[]).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let page = page_as(test_db, "/harbormaster/plan/behavior/1/hold-drafts/", ROOT).await;
+    assert!(page.contains("Edit Behavior: Hold Drafts</h1>"), "{page}");
+    assert!(
+        page.contains("name=\"option\" value=\"never\" checked>"),
+        "{page}"
+    );
+    let response = post_as_root(
+        test_db,
+        "/harbormaster/plan/behavior/1/hold-drafts/",
+        &[("option", "building")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let response = post_as_root(
+        test_db,
+        "/harbormaster/plan/behavior/1/hold-drafts/",
+        &[("option", "sometimes")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(
+        status(test_db, "/harbormaster/plan/behavior/1/nope/", ROOT).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, metadata LIKE \
+               '%\"behavior-key\":\"hold-drafts\"%') AS line FROM \
+               `{ns}_harbormaster`.harbormaster_buildplantransaction WHERE id > 4 ORDER BY id"
+        )
+        .await,
+        [
+            "harbormaster:status \"active\" \"disabled\" 0",
+            "behavior \"never\" \"building\" 1"
+        ]
+    );
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', planStatus, properties) AS line FROM \
+               `{ns}_harbormaster`.harbormaster_buildplan WHERE id = 1"
+        )
+        .await,
+        ["disabled {\"behavior.hold-drafts\":\"building\"}"]
+    );
+    let page = page_as(test_db, "/harbormaster/plan/disable/1/", ROOT).await;
+    assert!(page.contains("Enable Build Plan</h1>"), "{page}");
+
+    // Running a plan: the dialog and its error; a buildable is PHP's.
+    let page = page_as(test_db, "/harbormaster/plan/run/1/", ROOT).await;
+    assert!(page.contains("Run Build Plan Manually</h1>"), "{page}");
+    let response = post_as_root(test_db, "/harbormaster/plan/run/1/", &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&text).contains("You must choose a revision or commit to build."),
+        "{text:?}"
+    );
+    let response = post_as_root(
+        test_db,
+        "/harbormaster/plan/run/1/",
+        &[("buildablePHID", "D1")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(
+        fallback(test_db, "/harbormaster/plan/run/1/", Some(ALICE)).await,
+        "policy exceptions"
+    );
+
+    // Deleting a step, from its dialog only.
+    let page = page_as(test_db, "/harbormaster/step/delete/2/", ROOT).await;
+    assert!(page.contains("Really Delete Step?</h1>"), "{page}");
+    assert_eq!(
+        fallback(test_db, "/harbormaster/step/delete/2/", Some(ALICE)).await,
+        "policy exceptions"
+    );
+    let response = post_as_root(test_db, "/harbormaster/step/delete/2/", &[]).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    let response = post_as_root(
+        test_db,
+        "/harbormaster/step/delete/2/",
+        &[("__dialog__", "1")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert!(
+        response.headers()[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .ends_with("/harbormaster/plan/1/")
+    );
+    assert_eq!(
+        status(test_db, "/harbormaster/step/view/2/", ROOT).await,
+        StatusCode::NOT_FOUND
+    );
+}
+
 /// Log fragments (`/harbormaster/log/render/`) and log downloads: log 3
 /// is archived to a file only the log grants, log 4 is live and its file
 /// is gone.
@@ -1253,6 +1478,7 @@ async fn harbormaster_pages_show_what_the_viewer_may_see() {
     // Adds a target to build 3, and a command to build 1.
     results(&test_db).await;
     commands(&test_db).await;
+    forms(&test_db).await;
 
     // Buildables of other objects are PHP's, in the list too.
     test_db

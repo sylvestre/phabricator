@@ -17,7 +17,10 @@ use phab_policy::loader::NoExtendedObjects;
 use phab_policy::{AutomaticCapability, Capability, ObjectKind, PolicySubject};
 use serde_json::{Map, Value, json};
 
+pub use crate::object_edit::send_buildable_command;
+pub use crate::plan_edit::{PlanChange, edit_plan};
 use crate::query::{Order, Query};
+pub use crate::step_edit::delete_step;
 use crate::storage::{self, Object};
 pub use crate::storage::{Artifact, Build, Buildable, Log, Plan, Policies, Step, Target};
 

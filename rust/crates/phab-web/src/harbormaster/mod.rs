@@ -2,8 +2,10 @@
 //! buildables (`/B<id>`) and their lint and unit test results, builds,
 //! build plans and the lists of buildables and plans, and the build status
 //! of the revision page. The commands of a build are sent from its
-//! confirmation dialog ([`command`]); the others (buildable commands,
-//! plan edits...) link to PHP's workflows.
+//! confirmation dialog ([`command`]); those of a buildable, enabling or
+//! disabling a plan, its behaviors and deleting a step from theirs
+//! ([`forms`]); the others (plan and step edits...) link to PHP's
+//! workflows.
 //!
 //! Objects are loaded with the queries of the `harbormaster.*.search`
 //! methods, as the viewer, so a page shows what PHP would. What those
@@ -13,6 +15,7 @@
 mod build;
 mod buildable;
 mod command;
+mod forms;
 mod lists;
 mod log;
 mod log_render;
@@ -40,6 +43,7 @@ pub(crate) use buildable::{parse_monogram as parse_buildable_monogram, show as b
 pub(crate) use command::{
     command_via as build_command_via, run_or_command as build_run_or_command,
 };
+pub(crate) use forms::{buildable_command, plan_behavior, plan_disable, plan_run, step_delete};
 pub(crate) use lists::{
     build_query, buildables as buildable_list, builds as build_list, plan_query, plans as plan_list,
 };
@@ -685,11 +689,29 @@ impl BuildState<'_> {
 
     /// `HarbormasterBuildMessageTransaction::canSendMessage()`.
     pub(crate) fn can_send(&self, command: Command) -> Result<bool, PageError> {
+        Ok(self.refusal(command)?.is_none())
+    }
+
+    /// `assertCanSendMessage()`: why the build can't take the command, as
+    /// the title and the body of PHP's `HarbormasterMessageException`.
+    pub(crate) fn refusal(
+        &self,
+        command: Command,
+    ) -> Result<Option<(&'static str, &'static str)>, PageError> {
         let Some((plan, can_edit)) = self.plan else {
-            return Ok(false);
+            return Ok(Some((
+                "No Build Plan Permission",
+                "You can not issue this command because you do not have permission to access \
+                 the build plan for this build.",
+            )));
         };
         if !plan::can_run_without_edit_capability(plan) && !can_edit {
-            return Ok(false);
+            return Ok(Some((
+                "Insufficent Build Plan Permission",
+                "The build plan for this build is configured to prevent users who can not edit \
+                 it from issuing commands to the build, and you do not have permission to edit \
+                 the build plan.",
+            )));
         }
         let pending = self.pending;
         let restarting = pending == Some("x-restarting");
@@ -699,33 +721,88 @@ impl BuildState<'_> {
         // `newCanSendMessageAssertion()`, then `newCanApplyMessageAssertion()`.
         Ok(match command {
             Command::Restart => {
-                if restarting || self.is_autobuild() {
-                    return Ok(false);
-                }
-                match plan::behavior_option(plan, "restartable") {
-                    "never" => false,
-                    // PHP asks the transaction whether it failed, and
-                    // fails.
-                    "failed" => {
-                        return Err(PageError::Fallback("a plan restartable if failed"));
+                if restarting {
+                    Some((
+                        "Already Restarting",
+                        "This build is already restarting. You can not reissue a restart \
+                         command to a restarting build.",
+                    ))
+                } else if self.is_autobuild() {
+                    Some((
+                        "Can Not Restart Autobuild",
+                        "This build can not be restarted because it is an automatic build.",
+                    ))
+                } else {
+                    match plan::behavior_option(plan, "restartable") {
+                        "never" => Some((
+                            "Build Plan Prevents Restart",
+                            "This build can not be restarted because the build plan is \
+                             configured to prevent the build from restarting.",
+                        )),
+                        // PHP asks the transaction whether it failed, and
+                        // fails.
+                        "failed" => {
+                            return Err(PageError::Fallback("a plan restartable if failed"));
+                        }
+                        _ => None,
                     }
-                    _ => true,
                 }
             }
             Command::Pause => {
-                !(pausing
-                    || restarting
-                    || aborting
-                    || self.is_autobuild()
-                    || self.is_paused()
-                    || self.is_complete())
+                let body = if pausing {
+                    Some("You can not pause this build because it is already pausing.")
+                } else if restarting {
+                    Some("You can not pause this build because it is already restarting.")
+                } else if aborting {
+                    Some("You can not pause this build because it is already aborting.")
+                } else if self.is_autobuild() {
+                    Some("You can not pause a build that uses an autoplan.")
+                } else if self.is_paused() {
+                    Some("You can not pause this build because it is already paused.")
+                } else if self.is_complete() {
+                    Some("You can not pause this build because it has already completed.")
+                } else {
+                    None
+                };
+                body.map(|body| ("Unable to Pause Build", body))
             }
             Command::Resume => {
-                !(resuming || restarting || aborting || self.is_autobuild())
-                    && (self.is_paused() || pausing)
+                let body = if resuming {
+                    Some("You can not resume this build beacuse it is already resuming.")
+                } else if restarting {
+                    Some("You can not resume this build because it is already restarting.")
+                } else if aborting {
+                    Some("You can not resume this build because it is already aborting.")
+                } else if self.is_autobuild() {
+                    Some("You can not resume a build that uses an autoplan.")
+                } else if !self.is_paused() && !pausing {
+                    Some(
+                        "You can not resume this build because it is not paused. You can only \
+                         resume a paused build.",
+                    )
+                } else {
+                    None
+                };
+                body.map(|body| ("Unable to Resume Build", body))
             }
-            Command::Abort => !aborting && !self.is_autobuild() && !self.is_complete(),
+            Command::Abort => {
+                let body = if aborting {
+                    Some("You can not abort this build because it is already aborting.")
+                } else if self.is_autobuild() {
+                    Some("You can not abort a build that uses an autoplan.")
+                } else if self.is_complete() {
+                    Some("You can not abort this biuld because it is already complete.")
+                } else {
+                    None
+                };
+                body.map(|body| ("Unable to Abort Build", body))
+            }
         })
+    }
+
+    /// `isBuilding()`, of the stored status.
+    pub(crate) fn is_building(&self) -> bool {
+        matches!(self.build.status.as_str(), "pending" | "building")
     }
 }
 

@@ -11,13 +11,14 @@
 //! the object (Lisk writes `dateModified`) and queue the publish task. Left
 //! to PHP: creations, and objects the viewer can't see or edit.
 
-use phab_conduit::edit::{self, Identifier, Publication};
+use phab_conduit::edit::{self, Identifier, Planned, Publication};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
-use phab_core::{Phid, php};
+use phab_core::{Phid, PhidType, php};
+use phab_db::editor::WEB_SOURCE;
 use phab_db::sqlx::MySqlConnection;
 use phab_policy::loader::NoExtendedObjects;
 use phab_policy::{Capability, ObjectKind, PolicySubject};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::storage::{self, Build, Buildable, Object, Policies};
 
@@ -163,6 +164,57 @@ async fn save_without_transactions(
         .await?;
     transaction.commit().await?;
     Ok(publication.response(edited.id))
+}
+
+/// The post of `HarbormasterBuildableActionController`: the buildable's
+/// `harbormaster:buildable:command` transaction, applied by
+/// `HarbormasterBuildableTransactionEditor` with a web content source
+/// (the buildable is saved, and the publish task queued), then
+/// `sendMessage()` of `command` to each of `builds`, which must take it.
+/// The actor must be able to edit the buildable; the request must allow
+/// writes.
+pub async fn send_buildable_command(
+    request: &ApiRequest<'_>,
+    buildable: &Buildable,
+    builds: &[&Build],
+    command: &str,
+) -> Result<(), MethodError> {
+    if !crate::message::is_command(command) {
+        return Err(unsupported("commands not ported"));
+    }
+    let actor = crate::writes::actor(request)?;
+    let database = &request.context.database;
+    let planned = Planned::new(
+        PhidType::new(*b"HMBB"),
+        "harbormaster:buildable:command",
+        (Value::Null, json!(command)),
+    );
+    let mut publication = Publication::new(
+        database,
+        actor,
+        buildable.phid.as_str().to_owned(),
+        vec![planned],
+    )
+    .await?;
+    publication.content_source = WEB_SOURCE;
+    let now = request.now;
+    let table = database.table("harbormaster", "harbormaster_buildable");
+    let mut transaction = database.pool().begin().await?;
+    lock_row(&mut transaction, &table, buildable.id, &[]).await?;
+    phab_db::sqlx::query(&format!("UPDATE {table} SET dateModified = ? WHERE id = ?"))
+        .bind(now)
+        .bind(buildable.id)
+        .execute(&mut *transaction)
+        .await?;
+    let transactions = database.table("harbormaster", "harbormaster_buildabletransaction");
+    publication
+        .write_transactions(&mut transaction, &transactions, now)
+        .await?;
+    publication
+        .schedule(&mut transaction, database, now)
+        .await?;
+    transaction.commit().await?;
+    crate::message::send_to_builds(request, command, builds).await
 }
 
 /// `harbormaster.build.edit`.

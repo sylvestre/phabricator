@@ -194,7 +194,7 @@ pub(crate) async fn command_via<S: WebState>(
 }
 
 /// A route's `\d+`: other paths are PHP's 404.
-fn digits(text: &str) -> Result<i64, PageError> {
+pub(super) fn digits(text: &str) -> Result<i64, PageError> {
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(PageError::NotFound);
     }
