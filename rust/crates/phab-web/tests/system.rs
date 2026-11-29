@@ -416,6 +416,49 @@ async fn spaces_mail_help_and_search(test_db: &TestDatabase) {
     assert_eq!(fallback_reason(&response), "the search page");
 }
 
+async fn handles_are_shown(test_db: &TestDatabase) {
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (7, 'Fix <it>', 'PHID-DREV-7', 'published', '', '', 'PHID-USER-alice', 1, 1, '{}', \
+               'k', 'users', 'users', NULL, '{}', 'PHID-DIFF-7'), \
+             (8, 'Hidden', 'PHID-DREV-8', 'needs-review', '', '', 'PHID-USER-root', 1, 1, '{}', \
+               'k', 'PHID-USER-root', 'PHID-USER-root', NULL, '{}', 'PHID-DIFF-8')",
+        )
+        .await;
+    let revision = page(test_db, "/search/handle/PHID-DREV-7/", ALICE).await;
+    for expected in [
+        "Handle: PHID-DREV-7</h1>",
+        "<dt>PHID Type</dt><dd>DREV</dd>",
+        "<dt>Object Name</dt><dd>D7</dd>",
+        "<dt>Full Name</dt><dd>D7: Fix &lt;it&gt;</dd>",
+        r#"<a href="/D7" class="remarkup-object-closed">D7: Fix &lt;it&gt;</a>"#,
+    ] {
+        assert!(revision.contains(expected), "{expected} in {revision}");
+    }
+    let user = page(test_db, "/search/handle/PHID-USER-root/", ALICE).await;
+    assert!(
+        user.contains("<dt>Full Name</dt><dd>root (Root)</dd>"),
+        "{user}"
+    );
+    for (path, reason) in [
+        (
+            "/search/handle/PHID-DREV-8/",
+            "handles of objects the viewer can't see",
+        ),
+        ("/search/handle/PHID-TASK-1/", "handles of other objects"),
+        (
+            "/search/handle/PHID-DREV-7/?__ajax__=true",
+            "a workflow request",
+        ),
+    ] {
+        let response = get(test_db, path, ALICE).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+}
+
 async fn the_home_page_and_its_menu(test_db: &TestDatabase) {
     let home = page(test_db, "/", ALICE).await;
     assert!(home.contains("<h2>Recent Activity</h2>"), "{home}");
@@ -544,6 +587,7 @@ async fn system_pages() {
     configuration_is_for_administrators(&test_db).await;
     the_daemon_console_and_tasks(&test_db).await;
     conduit_methods(&test_db).await;
+    handles_are_shown(&test_db).await;
     spaces_mail_help_and_search(&test_db).await;
     the_home_page_and_its_menu(&test_db).await;
     activity_logs(&test_db).await;

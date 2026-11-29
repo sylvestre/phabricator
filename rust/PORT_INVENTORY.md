@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 56 | – | 104 | 18 | 200 | 378 |
+| Web routes | 56 | – | 105 | 18 | 199 | 378 |
 
 All 3 methods not ported write.
 
@@ -686,7 +686,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 |---|---|---|---|
 | `/search/[query/{queryKey}/]` | `PhabricatorSearchController` | partial | the jumps of the search box (`f`, `d`, `r`, `a`, `D123`); fulltext searches go to PHP |
 | `/search/hovercard/` | `PhabricatorSearchHovercardController` | not ported | hovercards of PHP pages |
-| `/search/handle/{phid}/` | `PhabricatorSearchHandleController` | not ported | handle redirect; read-only, small |
+| `/search/handle/{phid}/` | `PhabricatorSearchHandleController` | partial | the handle's properties for users, projects and revisions the viewer can see (`crates/phab-web/src/system/search.rs`, without PHP's icon and tag views); other objects, hidden ones and the dialog of workflow requests 421 |
 | `/search/edit/key/{queryKey}/` | `PhabricatorSearchEditController` | not ported | write (form or action) |
 | `/search/edit/id/{id}/` | `PhabricatorSearchEditController` | not ported | write (form or action) |
 | `/search/default/{queryKey}/{engine}/` | `PhabricatorSearchDefaultController` | not ported | write (form or action) |

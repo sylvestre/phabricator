@@ -293,6 +293,7 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             read_only(help::keyboard_shortcuts::<S>),
         )
         .route("/search/", read_only(search::search::<S>))
+        .route("/search/handle/{phid}/", read_only(search::handle::<S>))
 }
 
 /// `shouldRequireAdmin()`: the page is for administrators, after the

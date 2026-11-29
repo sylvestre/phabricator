@@ -54,6 +54,11 @@ PAGES = [
     "/transactions/editengine/files.file/",
     "/people/commits/4/", "/people/commits/1/", "/people/logs/", "/people/logs/query/all/",
     "/people/logs/64/", "/people/logs/73/", "/file/transforms/14/", "/file/transforms/15/",
+    "/search/handle/PHID-USER-smtgbo5evsea6efnaz7m/",
+    "/search/handle/PHID-DREV-edjtusnk22iepdwjfktk/",
+    "/search/handle/PHID-PROJ-fw4ppopw3mj73juscyek/",
+    "/search/rel/revision.has-parent/PHID-DREV-edjtusnk22iepdwjfktk/",
+    "/search/rel/revision.has-child/PHID-DREV-edjtusnk22iepdwjfktk/",
 ]
 
 # Words of the page chrome (menus, footers) that differ by design.
