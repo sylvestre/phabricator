@@ -306,6 +306,50 @@ async fn resolve(domain: &str) -> Vec<Ipv4Addr> {
     }
 }
 
+/// `PhabricatorEnv::requireSafeRemoteURIForFetch()` for `http` and
+/// `https`: the URI to fetch (for `http`, with the domain replaced by the
+/// first address it resolves to) and the `Host` header to send with it,
+/// or `None` where PHP throws (another protocol, a domain which doesn't
+/// resolve, an address of `security.outbound-blacklist`). URIs `PhutilURI`
+/// would parse differently are not ported.
+///
+/// # Errors
+///
+/// `EngineError::Unsupported` for what is not ported.
+pub async fn safe_remote_uri(
+    config: &Config,
+    uri: &str,
+) -> Result<Option<(String, Option<String>)>, EngineError> {
+    let parsed = parse_uri(uri)?;
+    if parsed.protocol != "http" && parsed.protocol != "https" {
+        return Ok(None);
+    }
+    let addresses = resolve(parsed.domain).await;
+    let Some(first) = addresses.first() else {
+        return Ok(None);
+    };
+    for address in &addresses {
+        if is_blacklisted(config, *address)? {
+            return Ok(None);
+        }
+    }
+    if parsed.protocol != "http" {
+        return Ok(Some((uri.to_owned(), None)));
+    }
+    let host = match parsed.port {
+        Some(port) => format!("{}:{port}", parsed.domain),
+        None => parsed.domain.to_owned(),
+    };
+    let port = parsed
+        .port
+        .map(|port| format!(":{port}"))
+        .unwrap_or_default();
+    Ok(Some((
+        format!("http://{first}{port}{}", parsed.rest),
+        Some(host),
+    )))
+}
+
 /// A setting of the step (`$settings[$key]`): a string, or nothing.
 fn setting<'a>(
     settings: &'a Map<String, Value>,
@@ -334,19 +378,9 @@ pub(super) async fn plan(
         Some(method) if phab_core::php::is_truthy_str(method) => method.to_owned(),
         _ => "POST".to_owned(),
     };
-    let parsed = parse_uri(&uri)?;
-    if parsed.protocol != "http" && parsed.protocol != "https" {
-        return Ok(Plan::InvalidUri);
-    }
-    let addresses = resolve(parsed.domain).await;
-    let Some(first) = addresses.first() else {
+    let Some((fetch_uri, host)) = safe_remote_uri(config, &uri).await? else {
         return Ok(Plan::InvalidUri);
     };
-    for address in &addresses {
-        if is_blacklisted(config, *address)? {
-            return Ok(Plan::InvalidUri);
-        }
-    }
     if settings
         .get("credential")
         .is_some_and(phab_core::php::is_truthy)
@@ -368,19 +402,6 @@ pub(super) async fn plan(
             Some(merge_variables(body, variables)?)
         }
         _ => None,
-    };
-    let (fetch_uri, host) = if parsed.protocol == "http" {
-        let host = match parsed.port {
-            Some(port) => format!("{}:{port}", parsed.domain),
-            None => parsed.domain.to_owned(),
-        };
-        let port = parsed
-            .port
-            .map(|port| format!(":{port}"))
-            .unwrap_or_default();
-        (format!("http://{first}{port}{}", parsed.rest), Some(host))
-    } else {
-        (uri.clone(), None)
     };
     if uri.len() > super::log::SOURCE_LIMIT {
         return Err(unsupported(

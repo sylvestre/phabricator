@@ -58,7 +58,7 @@ use phab_db::DbError;
 use serde_json::Value;
 use thiserror::Error;
 
-pub use http::{HttpClient, HttpFuture, HttpRequest, HttpResponse};
+pub use http::{HttpClient, HttpFuture, HttpRequest, HttpResponse, safe_remote_uri};
 
 /// `HarbormasterBuildWorker`.
 pub const BUILD_WORKER: &str = "HarbormasterBuildWorker";

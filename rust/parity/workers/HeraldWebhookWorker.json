@@ -1,0 +1,170 @@
+[
+ {
+  "name": "webhook: D1, sent",
+  "class": "HeraldWebhookWorker",
+  "data": {
+   "webhookRequestPHID": "PHID-HWBR-parityrequest01"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HWBR-parityrequest01",
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'security.outbound-blacklist', '[]', 0, 'PHID-CONF-parityblack00', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (99001, 'PHID-HWBH-parityhook0001', 'Parity', 'http://fake-http.test/ok', 'users', 'admin', 'enabled', 'abcdefghijklmnopqrstuvwxyz234567', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhookrequest (id, phid, webhookPHID, objectPHID, status, properties, lastRequestResult, lastRequestEpoch, dateCreated, dateModified) VALUES (99001, 'PHID-HWBR-parityrequest01', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'queued', '{\"retry\":\"never\",\"triggerPHIDs\":[\"PHID-USER-qtho2qargwhzuh5wzjaj\"],\"transactionPHIDs\":[\"PHID-XACT-DREV-epcuqslgjmxfz7o\",\"PHID-XACT-DREV-6arfckgshiz6q64\",\"PHID-XACT-DREV-paritynone00\"]}', 'none', 0, 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "webhook: D1, HTTP 500 (failed for good)",
+  "class": "HeraldWebhookWorker",
+  "data": {
+   "webhookRequestPHID": "PHID-HWBR-parityrequest01"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HWBR-parityrequest01",
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'security.outbound-blacklist', '[]', 0, 'PHID-CONF-parityblack00', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (99001, 'PHID-HWBH-parityhook0001', 'Parity', 'http://fake-http.test/status/500', 'users', 'admin', 'enabled', 'abcdefghijklmnopqrstuvwxyz234567', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhookrequest (id, phid, webhookPHID, objectPHID, status, properties, lastRequestResult, lastRequestEpoch, dateCreated, dateModified) VALUES (99001, 'PHID-HWBR-parityrequest01', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'queued', '{\"retry\":\"never\",\"triggerPHIDs\":[\"PHID-USER-qtho2qargwhzuh5wzjaj\"],\"transactionPHIDs\":[\"PHID-XACT-DREV-epcuqslgjmxfz7o\",\"PHID-XACT-DREV-6arfckgshiz6q64\",\"PHID-XACT-DREV-paritynone00\"]}', 'none', 0, 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "webhook: D1, HTTP 500, retried forever",
+  "class": "HeraldWebhookWorker",
+  "data": {
+   "webhookRequestPHID": "PHID-HWBR-parityrequest01"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HWBR-parityrequest01",
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'security.outbound-blacklist', '[]', 0, 'PHID-CONF-parityblack00', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (99001, 'PHID-HWBH-parityhook0001', 'Parity', 'http://fake-http.test/status/500', 'users', 'admin', 'enabled', 'abcdefghijklmnopqrstuvwxyz234567', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhookrequest (id, phid, webhookPHID, objectPHID, status, properties, lastRequestResult, lastRequestEpoch, dateCreated, dateModified) VALUES (99001, 'PHID-HWBR-parityrequest01', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'queued', '{\"retry\":\"forever\",\"triggerPHIDs\":[\"PHID-USER-qtho2qargwhzuh5wzjaj\"],\"transactionPHIDs\":[\"PHID-XACT-DREV-epcuqslgjmxfz7o\",\"PHID-XACT-DREV-6arfckgshiz6q64\",\"PHID-XACT-DREV-paritynone00\"]}', 'none', 0, 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "webhook: D1, timed out (15 seconds)",
+  "class": "HeraldWebhookWorker",
+  "data": {
+   "webhookRequestPHID": "PHID-HWBR-parityrequest01"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HWBR-parityrequest01",
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'security.outbound-blacklist', '[]', 0, 'PHID-CONF-parityblack00', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (99001, 'PHID-HWBH-parityhook0001', 'Parity', 'http://fake-http.test/slow/20', 'users', 'admin', 'enabled', 'abcdefghijklmnopqrstuvwxyz234567', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhookrequest (id, phid, webhookPHID, objectPHID, status, properties, lastRequestResult, lastRequestEpoch, dateCreated, dateModified) VALUES (99001, 'PHID-HWBR-parityrequest01', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'queued', '{\"retry\":\"never\",\"triggerPHIDs\":[\"PHID-USER-qtho2qargwhzuh5wzjaj\"],\"transactionPHIDs\":[\"PHID-XACT-DREV-epcuqslgjmxfz7o\",\"PHID-XACT-DREV-6arfckgshiz6q64\",\"PHID-XACT-DREV-paritynone00\"]}', 'none', 0, 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "webhook: test request about the webhook itself",
+  "class": "HeraldWebhookWorker",
+  "data": {
+   "webhookRequestPHID": "PHID-HWBR-parityrequest01"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HWBR-parityrequest01",
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'security.outbound-blacklist', '[]', 0, 'PHID-CONF-parityblack00', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (99001, 'PHID-HWBH-parityhook0001', 'Parity', 'http://fake-http.test/ok', 'users', 'admin', 'enabled', 'abcdefghijklmnopqrstuvwxyz234567', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhookrequest (id, phid, webhookPHID, objectPHID, status, properties, lastRequestResult, lastRequestEpoch, dateCreated, dateModified) VALUES (99001, 'PHID-HWBR-parityrequest01', 'PHID-HWBH-parityhook0001', 'PHID-HWBH-parityhook0001', 'queued', '{\"retry\":\"never\",\"triggerPHIDs\":[\"PHID-USER-qtho2qargwhzuh5wzjaj\"],\"test\":true,\"transactionPHIDs\":[]}', 'none', 0, 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "webhook: D1, phabricator.silent",
+  "class": "HeraldWebhookWorker",
+  "data": {
+   "webhookRequestPHID": "PHID-HWBR-parityrequest01"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HWBR-parityrequest01",
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'security.outbound-blacklist', '[]', 0, 'PHID-CONF-parityblack00', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (99001, 'PHID-HWBH-parityhook0001', 'Parity', 'http://fake-http.test/ok', 'users', 'admin', 'enabled', 'abcdefghijklmnopqrstuvwxyz234567', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhookrequest (id, phid, webhookPHID, objectPHID, status, properties, lastRequestResult, lastRequestEpoch, dateCreated, dateModified) VALUES (99001, 'PHID-HWBR-parityrequest01', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'queued', '{\"retry\":\"never\",\"triggerPHIDs\":[\"PHID-USER-qtho2qargwhzuh5wzjaj\"],\"transactionPHIDs\":[\"PHID-XACT-DREV-epcuqslgjmxfz7o\",\"PHID-XACT-DREV-6arfckgshiz6q64\",\"PHID-XACT-DREV-paritynone00\"]}', 'none', 0, 1794600000, 1794600000)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'phabricator.silent', 'true', 0, 'PHID-CONF-paritysilent0', 1, 1)"
+  ]
+ },
+ {
+  "name": "webhook: D1, disabled webhook",
+  "class": "HeraldWebhookWorker",
+  "data": {
+   "webhookRequestPHID": "PHID-HWBR-parityrequest01"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HWBR-parityrequest01",
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'security.outbound-blacklist', '[]', 0, 'PHID-CONF-parityblack00', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (99001, 'PHID-HWBH-parityhook0001', 'Parity', 'http://fake-http.test/ok', 'users', 'admin', 'disabled', 'abcdefghijklmnopqrstuvwxyz234567', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhookrequest (id, phid, webhookPHID, objectPHID, status, properties, lastRequestResult, lastRequestEpoch, dateCreated, dateModified) VALUES (99001, 'PHID-HWBR-parityrequest01', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'queued', '{\"retry\":\"never\",\"triggerPHIDs\":[\"PHID-USER-qtho2qargwhzuh5wzjaj\"],\"transactionPHIDs\":[\"PHID-XACT-DREV-epcuqslgjmxfz7o\",\"PHID-XACT-DREV-6arfckgshiz6q64\",\"PHID-XACT-DREV-paritynone00\"]}', 'none', 0, 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "webhook: D1, blacklisted address (default outbound blacklist)",
+  "class": "HeraldWebhookWorker",
+  "data": {
+   "webhookRequestPHID": "PHID-HWBR-parityrequest01"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HWBR-parityrequest01",
+  "setup": [
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (99001, 'PHID-HWBH-parityhook0001', 'Parity', 'http://fake-http.test/ok', 'users', 'admin', 'enabled', 'abcdefghijklmnopqrstuvwxyz234567', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhookrequest (id, phid, webhookPHID, objectPHID, status, properties, lastRequestResult, lastRequestEpoch, dateCreated, dateModified) VALUES (99001, 'PHID-HWBR-parityrequest01', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'queued', '{\"retry\":\"never\",\"triggerPHIDs\":[\"PHID-USER-qtho2qargwhzuh5wzjaj\"],\"transactionPHIDs\":[\"PHID-XACT-DREV-epcuqslgjmxfz7o\",\"PHID-XACT-DREV-6arfckgshiz6q64\",\"PHID-XACT-DREV-paritynone00\"]}', 'none', 0, 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "webhook: a revision which does not exist",
+  "class": "HeraldWebhookWorker",
+  "data": {
+   "webhookRequestPHID": "PHID-HWBR-parityrequest01"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HWBR-parityrequest01",
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'security.outbound-blacklist', '[]', 0, 'PHID-CONF-parityblack00', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (99001, 'PHID-HWBH-parityhook0001', 'Parity', 'http://fake-http.test/ok', 'users', 'admin', 'enabled', 'abcdefghijklmnopqrstuvwxyz234567', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhookrequest (id, phid, webhookPHID, objectPHID, status, properties, lastRequestResult, lastRequestEpoch, dateCreated, dateModified) VALUES (99001, 'PHID-HWBR-parityrequest01', 'PHID-HWBH-parityhook0001', 'PHID-DREV-paritynone00', 'queued', '{\"retry\":\"never\",\"triggerPHIDs\":[\"PHID-USER-qtho2qargwhzuh5wzjaj\"],\"transactionPHIDs\":[\"PHID-XACT-DREV-epcuqslgjmxfz7o\",\"PHID-XACT-DREV-6arfckgshiz6q64\",\"PHID-XACT-DREV-paritynone00\"]}', 'none', 0, 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "webhook: D1, request already sent",
+  "class": "HeraldWebhookWorker",
+  "data": {
+   "webhookRequestPHID": "PHID-HWBR-parityrequest01"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HWBR-parityrequest01",
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'security.outbound-blacklist', '[]', 0, 'PHID-CONF-parityblack00', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (99001, 'PHID-HWBH-parityhook0001', 'Parity', 'http://fake-http.test/ok', 'users', 'admin', 'enabled', 'abcdefghijklmnopqrstuvwxyz234567', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhookrequest (id, phid, webhookPHID, objectPHID, status, properties, lastRequestResult, lastRequestEpoch, dateCreated, dateModified) VALUES (99001, 'PHID-HWBR-parityrequest01', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'sent', '{\"retry\":\"never\",\"triggerPHIDs\":[\"PHID-USER-qtho2qargwhzuh5wzjaj\"],\"transactionPHIDs\":[\"PHID-XACT-DREV-epcuqslgjmxfz7o\",\"PHID-XACT-DREV-6arfckgshiz6q64\",\"PHID-XACT-DREV-paritynone00\"]}', 'none', 0, 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "webhook: D1, in error backoff (yields)",
+  "class": "HeraldWebhookWorker",
+  "data": {
+   "webhookRequestPHID": "PHID-HWBR-parityrequest01"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HWBR-parityrequest01",
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'security.outbound-blacklist', '[]', 0, 'PHID-CONF-parityblack00', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (99001, 'PHID-HWBH-parityhook0001', 'Parity', 'http://fake-http.test/ok', 'users', 'admin', 'enabled', 'abcdefghijklmnopqrstuvwxyz234567', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhookrequest (id, phid, webhookPHID, objectPHID, status, properties, lastRequestResult, lastRequestEpoch, dateCreated, dateModified) VALUES (99001, 'PHID-HWBR-parityrequest01', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'queued', '{\"retry\":\"never\",\"triggerPHIDs\":[\"PHID-USER-qtho2qargwhzuh5wzjaj\"],\"transactionPHIDs\":[\"PHID-XACT-DREV-epcuqslgjmxfz7o\",\"PHID-XACT-DREV-6arfckgshiz6q64\",\"PHID-XACT-DREV-paritynone00\"]}', 'none', 0, 1794600000, 1794600000)",
+   "INSERT INTO phabricator_herald.herald_webhookrequest (id, phid, webhookPHID, objectPHID, status, properties, lastRequestResult, lastRequestEpoch, dateCreated, dateModified) VALUES (99010, 'PHID-HWBR-parityfail00000', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'failed', '{}', 'fail', UNIX_TIMESTAMP(), 1, 1), (99011, 'PHID-HWBR-parityfail00001', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'failed', '{}', 'fail', UNIX_TIMESTAMP(), 1, 1), (99012, 'PHID-HWBR-parityfail00002', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'failed', '{}', 'fail', UNIX_TIMESTAMP(), 1, 1), (99013, 'PHID-HWBR-parityfail00003', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'failed', '{}', 'fail', UNIX_TIMESTAMP(), 1, 1), (99014, 'PHID-HWBR-parityfail00004', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'failed', '{}', 'fail', UNIX_TIMESTAMP(), 1, 1), (99015, 'PHID-HWBR-parityfail00005', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'failed', '{}', 'fail', UNIX_TIMESTAMP(), 1, 1), (99016, 'PHID-HWBR-parityfail00006', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'failed', '{}', 'fail', UNIX_TIMESTAMP(), 1, 1), (99017, 'PHID-HWBR-parityfail00007', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'failed', '{}', 'fail', UNIX_TIMESTAMP(), 1, 1), (99018, 'PHID-HWBR-parityfail00008', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'failed', '{}', 'fail', UNIX_TIMESTAMP(), 1, 1), (99019, 'PHID-HWBR-parityfail00009', 'PHID-HWBH-parityhook0001', 'PHID-DREV-edjtusnk22iepdwjfktk', 'failed', '{}', 'fail', UNIX_TIMESTAMP(), 1, 1)"
+  ]
+ },
+ {
+  "name": "webhook: a request which does not exist",
+  "class": "HeraldWebhookWorker",
+  "data": {
+   "webhookRequestPHID": "PHID-HWBR-parityrequest01"
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HWBR-parityrequest01",
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'security.outbound-blacklist', '[]', 0, 'PHID-CONF-parityblack00', 1, 1)",
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (99001, 'PHID-HWBH-parityhook0001', 'Parity', 'http://fake-http.test/ok', 'users', 'admin', 'enabled', 'abcdefghijklmnopqrstuvwxyz234567', 1, 1)"
+  ]
+ }
+]

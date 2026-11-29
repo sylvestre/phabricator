@@ -12,6 +12,7 @@ pub mod review_helper;
 pub mod search;
 pub mod test_worker;
 pub mod update_after_commit;
+pub mod webhook;
 
 /// Every ported class.
 pub fn registry() -> Registry {
@@ -29,5 +30,6 @@ pub fn registry() -> Registry {
     registry.register(search::SearchWorker);
     registry.register(test_worker::TestWorker);
     registry.register(update_after_commit::UpdateObjectAfterCommitWorker);
+    registry.register(webhook::WebhookWorker::default());
     registry
 }

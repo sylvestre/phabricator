@@ -328,6 +328,18 @@ the `fake-http` service (`rust/docker/fake-http`, started with
 fake-http`), whose recorded requests `worker-parity.py --fake-http
 phabricator-fake-http-1` compares.
 
+`HeraldWebhookWorker` sends Herald's webhook requests: the
+`PhutilJSON` payload signed with the webhook's HMAC key, to the address
+`requireSafeRemoteURIForFetch()` resolves (`security.outbound-blacklist`),
+under PHP's `webhook(<phid>)` lock, after the error backoff check (10
+failures in 5 minutes: a yield), and records the outcome on the
+`herald_webhookrequest` row as PHP does (`sent`; `failed`, for good, or
+kept `queued` and retried for `forever` requests; hook errors: silent,
+disabled, URI, object). Requests about objects other than revisions,
+commits and webhooks, and `daemon.lock-log`, are left to PHP. Its
+scenarios are `parity/workers/HeraldWebhookWorker.json`, against
+`fake-http` like Review Helper's.
+
 `diffusion.commit.edit` (`crates/apps/diffusion/src/commit_edit.rs`)
 applies comments, audit actions, auditors, subscribers and projects to Git
 commits as `PhabricatorAuditEditor` does and queues the publish task,
