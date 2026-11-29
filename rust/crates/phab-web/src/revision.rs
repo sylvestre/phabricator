@@ -118,6 +118,8 @@ pub(crate) struct RevisionPage {
     test_plan: Option<Markup>,
     diff_id: Option<i64>,
     changesets: Vec<String>,
+    /// The "Commits" tab: the diff's `local:commits`.
+    local_commits: Option<crate::local_commits::LocalCommits>,
     timeline: Vec<crate::timeline::Entry>,
     /// The builds, lint and unit results of the active diff.
     checks: crate::harbormaster::DiffChecks,
@@ -990,6 +992,12 @@ async fn page<S: WebState>(
         Some(diff) => changesets(state, &as_viewer, diff, searchfox.clone()).await?,
         None => (None, Vec::new()),
     };
+    let local_commits = match diff_id {
+        Some(diff_id) => {
+            crate::local_commits::load(state, &as_viewer, revision.id, diff_id).await?
+        }
+        None => None,
+    };
 
     let subscription = subscription(viewer, &revision, &subscribers);
     let monogram = format!("D{}", revision.id);
@@ -1034,6 +1042,7 @@ async fn page<S: WebState>(
         test_plan,
         diff_id,
         changesets,
+        local_commits,
         timeline,
         checks,
         monogram,

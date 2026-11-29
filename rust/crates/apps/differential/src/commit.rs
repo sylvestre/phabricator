@@ -182,9 +182,38 @@ pub async fn load_visible_by_identifiers(
         .iter()
         .map(|identifier| split(identifier))
         .collect();
-    let scopes = visible_scopes(database, config, viewer, &references, now).await?;
-    let Some((clauses, values)) = where_clauses(&references, &scopes) else {
-        return Ok(HashMap::new());
+    let commits = load_visible(database, config, viewer, &references, now).await?;
+    Ok(identifier_map(&references, commits.into_iter()))
+}
+
+/// Every commit `identifiers` name that `viewer` can see, ambiguous
+/// identifiers included: what `DiffusionCommitQuery::withIdentifiers()`
+/// executes to, before its identifier map.
+pub async fn load_visible_matching(
+    database: &Database,
+    config: &Config,
+    viewer: &Viewer,
+    identifiers: &[String],
+    now: i64,
+) -> Result<Vec<Commit>, VisibilityError> {
+    let references: Vec<Reference> = identifiers
+        .iter()
+        .map(|identifier| split(identifier))
+        .collect();
+    load_visible(database, config, viewer, &references, now).await
+}
+
+/// The commits `references` name, in repositories `viewer` can see.
+async fn load_visible(
+    database: &Database,
+    config: &Config,
+    viewer: &Viewer,
+    references: &[Reference],
+    now: i64,
+) -> Result<Vec<Commit>, VisibilityError> {
+    let scopes = visible_scopes(database, config, viewer, references, now).await?;
+    let Some((clauses, values)) = where_clauses(references, &scopes) else {
+        return Ok(Vec::new());
     };
     let sql = format!(
         "SELECT repositoryID, phid, commitIdentifier, summary, importStatus FROM {} WHERE {}",
@@ -213,19 +242,18 @@ pub async fn load_visible_by_identifiers(
             .into_iter()
             .map(|repository| (repository.id, repository))
             .collect();
-    let commits =
-        found
-            .into_iter()
-            .filter_map(|(repository_id, phid, identifier, summary, status)| {
-                Some(Commit {
-                    phid,
-                    identifier,
-                    summary,
-                    is_unreachable: status & IMPORTED_UNREACHABLE != 0,
-                    repository: repositories.get(&repository_id)?.clone(),
-                })
-            });
-    Ok(identifier_map(&references, commits))
+    Ok(found
+        .into_iter()
+        .filter_map(|(repository_id, phid, identifier, summary, status)| {
+            Some(Commit {
+                phid,
+                identifier,
+                summary,
+                is_unreachable: status & IMPORTED_UNREACHABLE != 0,
+                repository: repositories.get(&repository_id)?.clone(),
+            })
+        })
+        .collect())
 }
 
 /// The condition of `DiffusionCommitQuery::withIdentifiers()` on

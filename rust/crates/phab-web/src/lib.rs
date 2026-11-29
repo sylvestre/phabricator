@@ -31,6 +31,7 @@ mod herald;
 mod highlight;
 mod hovercard;
 mod inline_edit;
+mod local_commits;
 pub mod login;
 mod notifications;
 pub mod opt_in;

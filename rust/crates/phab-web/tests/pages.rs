@@ -932,6 +932,86 @@ async fn revisions_show_their_header_text_and_diff() {
 }
 
 #[tokio::test]
+async fn revisions_show_their_local_commits() {
+    let Some(test_db) = setup(true).await else {
+        return;
+    };
+    insert_revision_fixtures(&test_db).await;
+    // What moz-phab sets from a Jujutsu working copy: a 12-character base
+    // and parent, the commit before moz-phab described it. The base names
+    // a commit Alice sees, which the commit column links when it is that
+    // commit (here, a second local commit).
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository (id, phid, name, callsign, \
+               versionControlSystem, details, dateCreated, dateModified, viewPolicy, editPolicy, \
+               pushPolicy, repositorySlug) VALUES \
+             (1, 'PHID-REPO-git', 'test', 'TEST', 'git', '{}', 1, 1, 'users', 'users', 'users', \
+               'test'); \
+             INSERT INTO `{ns}_repository`.repository_commit (repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus) VALUES \
+             (1, 'PHID-CMIT-base', '82d4bd3ec42e45276c1f1519a1ba0aae9ce2c121', 1, 'none', 'init', 15); \
+             UPDATE `{ns}_differential`.differential_diff \
+               SET sourceControlBaseRevision = '82d4bd3ec42e' WHERE id = 7; \
+             INSERT INTO `{ns}_differential`.differential_diffproperty (diffID, name, data, \
+               dateCreated, dateModified) VALUES (7, 'local:commits', \
+               '{\"76851d34c1bf52c94cf2c7c9793920519b18a747\": {\"author\": \"Alice\", \
+               \"authorEmail\": \"alice@example.com\", \"time\": 1795176000.0, \
+               \"summary\": \"Bug 1002 - Contract <change>\", \
+               \"message\": \"Bug 1002 - Contract <change>\\\\n\\\\nDifferential Revision: D3\", \
+               \"commit\": \"76851d34c1bf52c94cf2c7c9793920519b18a747\", \
+               \"parents\": [\"82d4bd3ec42e\"], \"tree\": \"f6f31791da268050c5fab86fb6e6cccd5d6430bd\"}, \
+               \"82d4bd3ec42e45276c1f1519a1ba0aae9ce2c121\": {\"author\": \"Alice\", \
+               \"summary\": \"init\", \"commit\": \"82d4bd3ec42e45276c1f1519a1ba0aae9ce2c121\", \
+               \"parents\": [], \"tree\": \"\"}}', 1, 1)",
+        )
+        .await;
+    let response = get(
+        &test_db,
+        Config::default(),
+        "/D3",
+        Some("phsid=alice-token"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains("<th>Commit</th><th>Tree</th><th>Parents</th>"),
+        "{page}"
+    );
+    assert!(page.contains("<code>76851d34c1bf</code>"), "{page}");
+    assert!(page.contains("<code>f6f31791da26</code>"), "{page}");
+    assert!(page.contains("<code>82d4bd3ec42e</code></td>"), "{page}");
+    assert!(
+        page.contains("<summary>Bug 1002 - Contract &#60;change&#62;</summary>"),
+        "{page}"
+    );
+    assert!(page.contains("Differential Revision: D3</pre>"), "{page}");
+    assert!(page.contains("2026-11-20 12:00 UTC"), "{page}");
+    assert!(
+        page.contains("<code><a href=\"/rTEST82d4bd3ec42e45276c1f1519a1ba0aae9ce2c121\">82d4bd3ec42e</a></code>"),
+        "{page}"
+    );
+
+    // A value PHP can't render goes to PHP.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diffproperty SET data = '{\"a\": \"b\"}' \
+             WHERE diffID = 7",
+        )
+        .await;
+    let response = get(
+        &test_db,
+        Config::default(),
+        "/D3",
+        Some("phsid=alice-token"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn revisions_show_their_merge_conflict_status() {
     let Some(test_db) = setup(true).await else {
         return;

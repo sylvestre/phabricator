@@ -1,0 +1,21 @@
+<section class="local-commits">
+  <h2>Commits</h2>
+  {%- if let Some(table) = local_commits %}
+  <table class="hm-table">
+    <thead><tr><th>Commit</th>{% if table.has_tree %}<th>Tree</th>{% endif %}{% if table.has_local %}<th>Local</th>{% endif %}<th>Parents</th><th>Author</th><th>Summary</th><th>Date</th></tr></thead>
+    <tbody>
+      {%- for row in table.rows %}
+      <tr><td><code>{% if let Some(link) = row.commit %}{% if let Some(uri) = link.uri %}<a href="{{ uri }}">{{ link.label }}</a>{% else %}{{ link.label }}{% endif %}{% endif %}</code></td>
+        {%- if let Some(link) = row.tree %}<td><code>{% if let Some(uri) = link.uri %}<a href="{{ uri }}">{{ link.label }}</a>{% else %}{{ link.label }}{% endif %}</code></td>{% endif %}
+        {%- if let Some(link) = row.local %}<td><code>{% if let Some(uri) = link.uri %}<a href="{{ uri }}">{{ link.label }}</a>{% else %}{{ link.label }}{% endif %}</code></td>{% endif %}
+        <td><code>{% for link in row.parents %}{% if !loop.first %}<br>{% endif %}{% if let Some(uri) = link.uri %}<a href="{{ uri }}">{{ link.label }}</a>{% else %}{{ link.label }}{% endif %}{% endfor %}</code></td>
+        <td>{{ row.author }}</td>
+        <td class="hm-pri">{% if let Some(message) = row.message %}<details><summary>{{ row.summary }}</summary><pre class="commit-message">{{ message }}</pre></details>{% else %}{{ row.summary }}{% endif %}</td>
+        <td>{% if let Some(date) = row.date %}{{ date }}{% endif %}</td></tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  {%- else %}
+  <p class="muted">No local commits.</p>
+  {%- endif %}
+</section>
