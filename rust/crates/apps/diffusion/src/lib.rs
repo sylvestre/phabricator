@@ -26,6 +26,7 @@ pub mod last_modified_query;
 pub mod legacy_query;
 pub mod lint_messages;
 pub mod look_soon;
+pub mod merge_check;
 pub mod merged_commits_query;
 pub mod php;
 pub mod query;

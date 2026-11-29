@@ -59,6 +59,14 @@ scenarios: tasks without a commit or an object, or whose commit or
 revision doesn't exist (PHP fails them for good), and the closing of D1 by
 the newest commit (left to PHP).
 
+`parity/workers/RevisionMergeConflictWorker.json` checks D1, and revisions
+stacked on it, against R2's working copy (`/var/repo/2`, the history of
+`scripts/seed-dev-git-repo.sh`, which both containers must see): each
+scenario adds a diff to check (clean, conflicting, not applying, missing or
+no base, moz-phab's first public parent, parents open, landed or abandoned)
+and the task stores the verdict in the merge conflict field's row; Git only
+writes to temporary directories, so the working copy stays as it is.
+
 `--repository ID` (3 for R3, rFAB, on the dev stack) adds the import
 pipeline of that Git repository, whose working copy (`--repository-path`,
 `/var/repo/3/`) has the history of `scripts/seed-dev-git-repo.sh`, as a bare

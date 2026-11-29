@@ -1778,6 +1778,17 @@ pub const CONTRACT: &[TableContract] = &[
             "description",
         ],
     },
+    // RevisionMergeConflictWorker.
+    TableContract {
+        database: "differential",
+        table: "differential_revision",
+        columns: &["id", "phid", "status", "repositoryPHID", "dateModified"],
+    },
+    TableContract {
+        database: "repository",
+        table: "repository_commit",
+        columns: &["phid", "repositoryID", "commitIdentifier", "epoch"],
+    },
 ];
 
 /// The columns `phab_db::editor::insert_transaction()` writes.

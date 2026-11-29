@@ -1,0 +1,271 @@
+[
+ {
+  "name": "merge check: D1 clean on master (README from C2)",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "diffPHID": "PHID-DIFF-paritymerge99001"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99001, 'PHID-DIFF-paritymerge99001', 1, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '85948bd7ad4beca2df6fabad0d7f08b90365eff5', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99001, 'PHID-DCHG-paritymerge99001', 99001, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99001, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)"
+  ]
+ },
+ {
+  "name": "merge check: D1 conflicting with C4 (dir/a.txt deleted)",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "diffPHID": "PHID-DIFF-paritymerge99001"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99001, 'PHID-DIFF-paritymerge99001', 1, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '85948bd7ad4beca2df6fabad0d7f08b90365eff5', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99001, 'PHID-DCHG-paritymerge99001', 99001, 'dir/a.txt', 'dir/a.txt', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99001, 1, 3, 1, 3, 'text', 'utf8', 'byte', ' one\\n-two\\n+2\\n three\\n', 1, 1)"
+  ]
+ },
+ {
+  "name": "merge check: D1 whose patch does not apply",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "diffPHID": "PHID-DIFF-paritymerge99001"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99001, 'PHID-DIFF-paritymerge99001', 1, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '85948bd7ad4beca2df6fabad0d7f08b90365eff5', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99001, 'PHID-DCHG-paritymerge99001', 99001, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99001, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-Goodbye\\n+Earth\\n', 1, 1)"
+  ]
+ },
+ {
+  "name": "merge check: D1 based on a commit Git doesn't have",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "diffPHID": "PHID-DIFF-paritymerge99001"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99001, 'PHID-DIFF-paritymerge99001', 1, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '0000000000000000000000000000000000000001', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99001, 'PHID-DCHG-paritymerge99001', 99001, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99001, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)"
+  ]
+ },
+ {
+  "name": "merge check: D1 without a recorded base",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "diffPHID": "PHID-DIFF-paritymerge99001"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99001, 'PHID-DIFF-paritymerge99001', 1, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', NULL, 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99001, 'PHID-DCHG-paritymerge99001', 99001, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99001, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)"
+  ]
+ },
+ {
+  "name": "merge check: D1 from moz-phab's first public parent",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "diffPHID": "PHID-DIFF-paritymerge99001"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99001, 'PHID-DIFF-paritymerge99001', 1, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '0000000000000000000000000000000000000001', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99001, 'PHID-DCHG-paritymerge99001', 99001, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99001, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)",
+   "INSERT INTO phabricator_differential.differential_diffproperty (diffID, name, data, dateCreated, dateModified) VALUES (99001, 'local:commits', '{\"0000000000000000000000000000000000000001\":{\"firstPublicParent\":\"85948bd7ad4beca2df6fabad0d7f08b90365eff5\"}}', 1, 1)"
+  ]
+ },
+ {
+  "name": "merge check: D1 for an older diff (stale, nothing written)",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "diffPHID": "PHID-DIFF-paritymerge99000"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99001, 'PHID-DIFF-paritymerge99001', 1, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '85948bd7ad4beca2df6fabad0d7f08b90365eff5', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99001, 'PHID-DCHG-paritymerge99001', 99001, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99001, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)"
+  ]
+ },
+ {
+  "name": "merge check: D1 in a repository not checked (nothing written)",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "diffPHID": "PHID-DIFF-paritymerge99001"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99001, 'PHID-DIFF-paritymerge99001', 1, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '85948bd7ad4beca2df6fabad0d7f08b90365eff5', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99001, 'PHID-DCHG-paritymerge99001', 99001, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99001, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)",
+   "UPDATE phabricator_config.config_entry SET value = '[]' WHERE namespace = 'default' AND configKey = 'merge.conflict.repository-phids'"
+  ]
+ },
+ {
+  "name": "merge check: D1 with a current stored verdict (nothing written)",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "diffPHID": "PHID-DIFF-paritymerge99001"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99001, 'PHID-DIFF-paritymerge99001', 1, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '85948bd7ad4beca2df6fabad0d7f08b90365eff5', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99001, 'PHID-DCHG-paritymerge99001', 99001, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99001, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)",
+   "INSERT INTO phabricator_differential.differential_customfieldstorage (objectPHID, fieldIndex, fieldValue) VALUES ('PHID-DREV-edjtusnk22iepdwjfktk', 'XMavE7kek8fg', '{\"status\":\"clean\",\"reason\":\"Kept\",\"checkedAgainstCommit\":\"81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4\",\"checkedAgainstDiffPHID\":\"PHID-DIFF-paritymerge99001\",\"checkedAgainstStackDiffPHIDs\":[\"PHID-DIFF-paritymerge99001\"]}')"
+  ]
+ },
+ {
+  "name": "merge check: D1 with a stored verdict for another tip (replaced)",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "diffPHID": "PHID-DIFF-paritymerge99001"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99001, 'PHID-DIFF-paritymerge99001', 1, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '85948bd7ad4beca2df6fabad0d7f08b90365eff5', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99001, 'PHID-DCHG-paritymerge99001', 99001, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99001, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)",
+   "INSERT INTO phabricator_differential.differential_customfieldstorage (objectPHID, fieldIndex, fieldValue) VALUES ('PHID-DREV-edjtusnk22iepdwjfktk', 'XMavE7kek8fg', '{\"status\":\"clean\",\"reason\":\"Kept\",\"checkedAgainstCommit\":\"85948bd7ad4beca2df6fabad0d7f08b90365eff5\",\"checkedAgainstDiffPHID\":\"PHID-DIFF-paritymerge99001\",\"checkedAgainstStackDiffPHIDs\":[\"PHID-DIFF-paritymerge99001\"]}')"
+  ]
+ },
+ {
+  "name": "merge check: a revision on top of D1 (open parent applied first)",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-paritymerge99102",
+   "diffPHID": "PHID-DIFF-paritymerge99102"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-paritymerge99102",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99001, 'PHID-DIFF-paritymerge99001', 1, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '85948bd7ad4beca2df6fabad0d7f08b90365eff5', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99001, 'PHID-DCHG-paritymerge99001', 99001, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99001, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)",
+   "INSERT INTO phabricator_differential.differential_revision (id, title, phid, status, summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES (99102, 'Merge check 99102', 'PHID-DREV-paritymerge99102', 'needs-review', '', '', 'PHID-USER-qtho2qargwhzuh5wzjaj', 1, 1, '{}', 'k', 'users', 'users', 'PHID-REPO-paritygit000000', '{}', 'PHID-DIFF-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99102, 'PHID-DIFF-paritymerge99102', 99102, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '1111111111111111111111111111111111111111', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99102, 'PHID-DCHG-paritymerge99102', 99102, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99102, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-Earth\\n+Mars\\n', 1, 1)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-DREV-paritymerge99102', 5, 'PHID-DREV-edjtusnk22iepdwjfktk', 1, 0), ('PHID-DREV-edjtusnk22iepdwjfktk', 6, 'PHID-DREV-paritymerge99102', 1, 0)"
+  ]
+ },
+ {
+  "name": "merge check: a revision on top of D1, landed as C2",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-paritymerge99102",
+   "diffPHID": "PHID-DIFF-paritymerge99102"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-paritymerge99102",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99001, 'PHID-DIFF-paritymerge99001', 1, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '85948bd7ad4beca2df6fabad0d7f08b90365eff5', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99001, 'PHID-DCHG-paritymerge99001', 99001, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99001, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)",
+   "INSERT INTO phabricator_differential.differential_revision (id, title, phid, status, summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES (99102, 'Merge check 99102', 'PHID-DREV-paritymerge99102', 'needs-review', '', '', 'PHID-USER-qtho2qargwhzuh5wzjaj', 1, 1, '{}', 'k', 'users', 'users', 'PHID-REPO-paritygit000000', '{}', 'PHID-DIFF-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99102, 'PHID-DIFF-paritymerge99102', 99102, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '1111111111111111111111111111111111111111', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99102, 'PHID-DCHG-paritymerge99102', 99102, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99102, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-DREV-paritymerge99102', 5, 'PHID-DREV-edjtusnk22iepdwjfktk', 1, 0), ('PHID-DREV-edjtusnk22iepdwjfktk', 6, 'PHID-DREV-paritymerge99102', 1, 0)",
+   "UPDATE phabricator_differential.differential_revision SET status = 'published' WHERE id = 1",
+   "INSERT INTO phabricator_repository.repository_commit (id, repositoryID, phid, commitIdentifier, epoch, auditStatus, summary, importStatus) VALUES (99001, 2, 'PHID-CMIT-paritymerge99001', '85948bd7ad4beca2df6fabad0d7f08b90365eff5', 1794600100, 'none', 'C2', 15)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-DREV-edjtusnk22iepdwjfktk', 31, 'PHID-CMIT-paritymerge99001', 1, 0)"
+  ]
+ },
+ {
+  "name": "merge check: a revision on top of D1, abandoned",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-paritymerge99102",
+   "diffPHID": "PHID-DIFF-paritymerge99102"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-paritymerge99102",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99001, 'PHID-DIFF-paritymerge99001', 1, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '85948bd7ad4beca2df6fabad0d7f08b90365eff5', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99001, 'PHID-DCHG-paritymerge99001', 99001, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99001, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)",
+   "INSERT INTO phabricator_differential.differential_revision (id, title, phid, status, summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES (99102, 'Merge check 99102', 'PHID-DREV-paritymerge99102', 'needs-review', '', '', 'PHID-USER-qtho2qargwhzuh5wzjaj', 1, 1, '{}', 'k', 'users', 'users', 'PHID-REPO-paritygit000000', '{}', 'PHID-DIFF-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99102, 'PHID-DIFF-paritymerge99102', 99102, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '1111111111111111111111111111111111111111', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99102, 'PHID-DCHG-paritymerge99102', 99102, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99102, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-DREV-paritymerge99102', 5, 'PHID-DREV-edjtusnk22iepdwjfktk', 1, 0), ('PHID-DREV-edjtusnk22iepdwjfktk', 6, 'PHID-DREV-paritymerge99102', 1, 0)",
+   "UPDATE phabricator_differential.differential_revision SET status = 'abandoned' WHERE id = 1"
+  ]
+ },
+ {
+  "name": "merge check: a revision with two open parents (not linear)",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-paritymerge99102",
+   "diffPHID": "PHID-DIFF-paritymerge99102"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-paritymerge99102",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99001, 'PHID-DIFF-paritymerge99001', 1, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '85948bd7ad4beca2df6fabad0d7f08b90365eff5', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99001, 'PHID-DCHG-paritymerge99001', 99001, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99001, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)",
+   "INSERT INTO phabricator_differential.differential_revision (id, title, phid, status, summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES (99102, 'Merge check 99102', 'PHID-DREV-paritymerge99102', 'needs-review', '', '', 'PHID-USER-qtho2qargwhzuh5wzjaj', 1, 1, '{}', 'k', 'users', 'users', 'PHID-REPO-paritygit000000', '{}', 'PHID-DIFF-paritymerge99102')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99102, 'PHID-DIFF-paritymerge99102', 99102, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '1111111111111111111111111111111111111111', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99102, 'PHID-DCHG-paritymerge99102', 99102, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99102, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-Earth\\n+Mars\\n', 1, 1)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-DREV-paritymerge99102', 5, 'PHID-DREV-edjtusnk22iepdwjfktk', 1, 0), ('PHID-DREV-edjtusnk22iepdwjfktk', 6, 'PHID-DREV-paritymerge99102', 1, 0)",
+   "INSERT INTO phabricator_differential.differential_revision (id, title, phid, status, summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES (99103, 'Merge check 99103', 'PHID-DREV-paritymerge99103', 'needs-review', '', '', 'PHID-USER-qtho2qargwhzuh5wzjaj', 1, 1, '{}', 'k', 'users', 'users', 'PHID-REPO-paritygit000000', '{}', 'PHID-DIFF-paritymerge99103')",
+   "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlBaseRevision, sourceControlSystem, creationMethod, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) VALUES (99103, 'PHID-DIFF-paritymerge99103', 99103, 'PHID-USER-qtho2qargwhzuh5wzjaj', 'PHID-REPO-paritygit000000', '85948bd7ad4beca2df6fabad0d7f08b90365eff5', 'git', 'moz-phab-git', 0, 0, 1, 1, 1, 'users')",
+   "INSERT INTO phabricator_differential.differential_changeset (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) VALUES (99103, 'PHID-DCHG-paritymerge99103', 99103, 'README', 'README', '[]', 2, 1, '{}', '[]', '[]', 1, 1, 1, 1)",
+   "INSERT INTO phabricator_differential.differential_hunk (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (99103, 1, 2, 1, 2, 'text', 'utf8', 'byte', ' Hello\\n-World\\n+Earth\\n', 1, 1)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-DREV-paritymerge99102', 5, 'PHID-DREV-paritymerge99103', 1, 0), ('PHID-DREV-paritymerge99103', 6, 'PHID-DREV-paritymerge99102', 1, 0)"
+  ]
+ },
+ {
+  "name": "merge check: a revision which does not exist",
+  "class": "RevisionMergeConflictWorker",
+  "data": {
+   "revisionPHID": "PHID-DREV-paritymergenone"
+  },
+  "priority": 3000,
+  "objectPHID": "PHID-DREV-paritymergenone",
+  "setup": [
+   "DELETE FROM phabricator_differential.differential_customfieldstorage WHERE objectPHID IN ('PHID-DREV-edjtusnk22iepdwjfktk', 'PHID-DREV-paritymerge99102')"
+  ]
+ }
+]

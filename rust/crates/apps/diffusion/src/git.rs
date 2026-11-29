@@ -10,6 +10,7 @@
 //! message quotes the command line and Git's output, is left to PHP too:
 //! see [`WorkingCopy::execx()`].
 
+use std::ffi::OsStr;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -129,11 +130,32 @@ impl WorkingCopy {
         stdin: Option<Vec<u8>>,
         timeout: Duration,
     ) -> Result<Output, MethodError> {
-        let command = self.command(&argv)?;
+        self.exec_with_env(argv, &[], stdin, timeout)
+            .await?
+            .ok_or(MethodError::Unsupported("a Git command which timed out"))
+    }
+
+    /// [`Self::exec()`] with these environment variables
+    /// (`ExecFuture::updateEnv()`), killed after `timeout`
+    /// (`setTimeout()`): `None` when it was (`getWasKilledByTimeout()`).
+    pub async fn exec_with_env(
+        &self,
+        argv: Vec<String>,
+        env: &[(&str, &OsStr)],
+        stdin: Option<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<Option<Output>, MethodError> {
+        let mut command = self.command(&argv)?;
+        for (name, value) in env {
+            command.env(name, value);
+        }
         let output = tokio::task::spawn_blocking(move || run(command, stdin, timeout))
             .await
             .map_err(MethodError::internal)??;
-        if !output.success() && contains(&output.stderr, DUBIOUS_OWNERSHIP) {
+        if let Some(output) = &output
+            && !output.success()
+            && contains(&output.stderr, DUBIOUS_OWNERSHIP)
+        {
             return Err(MethodError::Unsupported(
                 "a working copy Git won't read as this user",
             ));
@@ -317,20 +339,25 @@ fn exit_code(status: ExitStatus) -> Option<i32> {
     status.code()
 }
 
-fn run(command: Command, stdin: Option<Vec<u8>>, timeout: Duration) -> Result<Output, MethodError> {
+/// Runs `command`; `None` when it was killed after `timeout`.
+fn run(
+    command: Command,
+    stdin: Option<Vec<u8>>,
+    timeout: Duration,
+) -> Result<Option<Output>, MethodError> {
     let mut child = spawn(command, stdin)?;
     let stdout = read_all(child.stdout.take());
     let stderr = read_all(child.stderr.take());
     let Some(status) = child.wait_timeout(timeout).map_err(MethodError::internal)? else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(MethodError::Unsupported("a Git command which timed out"));
+        return Ok(None);
     };
-    Ok(Output {
+    Ok(Some(Output {
         status: exit_code(status),
         stdout: stdout.join().unwrap_or_default(),
         stderr: stderr.join().unwrap_or_default(),
-    })
+    }))
 }
 
 /// Kills `child` once `deadline` passes, until it exits.

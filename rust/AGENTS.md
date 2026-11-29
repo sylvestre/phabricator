@@ -298,6 +298,22 @@ step), and so are objects other than revisions. The scenarios to compare
 once it is ported are `parity/workers/update-after-commit.json`
 (`worker-parity.py parity/workers/update-after-commit.json`).
 
+`RevisionMergeConflictWorker` (Mozilla's merge conflict detection,
+`crates/apps/diffusion/src/merge_check`) checks whether a revision's
+active diff, on top of the open revisions below it, merges into the
+default branch of its Git repository, with PHP's Git commands in the
+working copy (a temporary index and object directory, `git apply
+--cached`, `git merge-tree --write-tree --merge-base`), and stores the
+verdict, its reason and what it was checked against in the merge conflict
+field's `differential_customfieldstorage` row, which
+`phab_app_differential::merge_conflict` reads. A stored verdict for the
+same diff, stack and branch tip is kept. Left to PHP, before the lease: a
+working copy this host doesn't have, and stacks with binary changes,
+multicopies or hunks Rust can't read. A database error during the check
+fails the task (PHP stores an `unknown` verdict). Its scenarios are
+`parity/workers/RevisionMergeConflictWorker.json`, against R2's working
+copy.
+
 `diffusion.commit.edit` (`crates/apps/diffusion/src/commit_edit.rs`)
 applies comments, audit actions, auditors, subscribers and projects to Git
 commits as `PhabricatorAuditEditor` does and queues the publish task,
@@ -350,7 +366,9 @@ tasks; `--search N` indexes the newest revisions, users and projects, as
 queued, forced and from scratch; `--harbormaster` sends messages to builds
 1 and 2 and buildables B1 and B2 and runs their build and target workers;
 `--update-after-commit` queues `DiffusionUpdateObjectAfterCommitWorker`
-tasks; `--repository 3` runs the import pipeline of R3).
+tasks; `--repository 3` runs the import pipeline of R3; scenario files
+such as `parity/workers/RevisionMergeConflictWorker.json` queue tasks of
+their own).
 
 ## Checking a deployment
 

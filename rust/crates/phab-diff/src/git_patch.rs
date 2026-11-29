@@ -25,6 +25,10 @@ pub enum PatchError {
     /// A file mode which is not a string.
     #[error("unusual file modes")]
     FileMode,
+    /// The hunks need more bytes than the limit
+    /// (`ArcanistDiffByteSizeException`).
+    #[error("the patch needs more bytes than it is allowed to use")]
+    TooLarge,
 }
 
 /// The number of context lines of the hunks.
@@ -112,10 +116,28 @@ fn small_hunks(hunk: &Hunk) -> Vec<SmallHunk> {
     results
 }
 
+/// `reserveBytes()`: what the hunks used so far, against the limit
+/// (`setByteLimit()`; none when `None`).
+struct Budget {
+    limit: Option<usize>,
+    reserved: usize,
+}
+
+impl Budget {
+    fn reserve(&mut self, bytes: usize) -> Result<(), PatchError> {
+        self.reserved = self.reserved.saturating_add(bytes);
+        match self.limit {
+            Some(limit) if self.reserved > limit => Err(PatchError::TooLarge),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// `buildHunkChanges()`.
-fn hunk_changes(hunks: &[Hunk]) -> String {
+fn hunk_changes(hunks: &[Hunk], budget: &mut Budget) -> Result<String, PatchError> {
     let mut result = String::new();
     for hunk in hunks.iter().flat_map(small_hunks) {
+        budget.reserve(hunk.corpus.len())?;
         let head = |offset: i64, length: i64| {
             if length == 1 {
                 offset.to_string()
@@ -136,7 +158,7 @@ fn hunk_changes(hunks: &[Hunk]) -> String {
             result.push('\n');
         }
     }
-    result
+    Ok(result)
 }
 
 /// `unix:filemode` of a property map, if set.
@@ -159,6 +181,19 @@ fn target(path: &str) -> String {
 
 /// `toGitPatch()` of the changesets, in their order.
 pub fn to_git_patch(changesets: &[Changeset]) -> Result<String, PatchError> {
+    to_git_patch_with_limit(changesets, None)
+}
+
+/// [`to_git_patch()`] of a bundle with `setByteLimit()`: the text of the
+/// hunks may use at most `byte_limit` bytes.
+pub fn to_git_patch_with_limit(
+    changesets: &[Changeset],
+    byte_limit: Option<usize>,
+) -> Result<String, PatchError> {
+    let mut budget = Budget {
+        limit: byte_limit.filter(|limit| *limit > 0),
+        reserved: 0,
+    };
     let mut result = String::new();
     for changeset in changesets {
         let change_type = changeset.change_type;
@@ -175,7 +210,7 @@ pub fn to_git_patch(changesets: &[Changeset]) -> Result<String, PatchError> {
         }
         let old_mode = file_mode(&changeset.old_properties)?.unwrap_or("100644");
         let new_mode = file_mode(&changeset.new_properties)?.unwrap_or("100644");
-        let body = hunk_changes(&changeset.hunks);
+        let body = hunk_changes(&changeset.hunks, &mut budget)?;
         if change_type == ChangeType::CopyAway && body.is_empty() && old_mode == new_mode {
             continue;
         }
@@ -364,6 +399,27 @@ mod tests {
                 hunks[1].new_len
             ),
             (9, 5, 8, 6)
+        );
+    }
+
+    #[test]
+    fn limits_the_bytes_of_hunks() {
+        // `reserveBytes()` counts the corpus of each hunk: 15 bytes here.
+        let change = changeset(
+            ChangeType::Change,
+            Some("a.txt"),
+            "a.txt",
+            vec![hunk(1, 1, " a\n-b\n+c\n d\n e\n")],
+        );
+        let changes = [change.clone(), change];
+        assert!(to_git_patch_with_limit(&changes, Some(30)).is_ok());
+        assert_eq!(
+            to_git_patch_with_limit(&changes, Some(29)),
+            Err(PatchError::TooLarge)
+        );
+        assert_eq!(
+            to_git_patch_with_limit(&changes, Some(0)),
+            to_git_patch(&changes)
         );
     }
 

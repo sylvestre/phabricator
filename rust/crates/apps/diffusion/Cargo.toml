@@ -27,6 +27,7 @@ phab-policy.workspace = true
 phab-remarkup.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "process"] }
 wait-timeout.workspace = true
