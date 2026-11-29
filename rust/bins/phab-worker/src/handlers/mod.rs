@@ -4,6 +4,7 @@ use crate::handler::Registry;
 
 pub mod feed_publisher;
 pub mod harbormaster;
+pub mod identity;
 pub mod merge_conflict;
 pub mod metamta;
 pub mod publish;
@@ -21,6 +22,7 @@ pub fn registry() -> Registry {
     registry.register(harbormaster::BuildWorker);
     registry.register(harbormaster::TargetWorker::default());
     registry.register(harbormaster::LogWorker);
+    registry.register(identity::IdentityChangeWorker);
     registry.register(merge_conflict::MergeConflictWorker);
     registry.register(metamta::MetaMTAWorker::default());
     registry.register(publish::PublishWorker);

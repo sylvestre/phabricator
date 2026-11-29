@@ -1,0 +1,9 @@
+[
+ {"name": "identity change: alice's address", "class": "PhabricatorRepositoryIdentityChangeWorker", "data": {"emailAddresses": ["alice@example.com"]}, "priority": 2000},
+ {"name": "identity change: alice's address, her guess cleared first", "class": "PhabricatorRepositoryIdentityChangeWorker", "data": {"emailAddresses": ["alice@example.com"]}, "priority": 2000, "setup": ["UPDATE phabricator_repository.repository_identity SET automaticGuessedUserPHID = NULL, currentEffectiveUserPHID = NULL WHERE id = 1"]},
+ {"name": "identity change: bob, related, manually set to a destroyed user", "class": "PhabricatorRepositoryIdentityChangeWorker", "data": {"relatedPHIDs": ["PHID-USER-gjsswwcaxvzc2p3qhkkk", "PHID-USER-paritygone000"]}, "priority": 2000, "setup": ["UPDATE phabricator_repository.repository_identity SET manuallySetUserPHID = 'PHID-USER-paritygone000', currentEffectiveUserPHID = 'PHID-USER-paritygone000' WHERE id = 2"]},
+ {"name": "identity change: an old task's userPHID and an address nobody has", "class": "PhabricatorRepositoryIdentityChangeWorker", "data": {"userPHID": "PHID-USER-qtho2qargwhzuh5wzjaj", "emailAddresses": ["someone@nowhere.test"]}, "priority": 2000},
+ {"name": "identity change: unassigned identity", "class": "PhabricatorRepositoryIdentityChangeWorker", "data": {"emailAddresses": ["dave@example.com"]}, "priority": 2000, "setup": ["UPDATE phabricator_repository.repository_identity SET manuallySetUserPHID = 'unassigned()', currentEffectiveUserPHID = NULL WHERE id = 5"]},
+ {"name": "identity change: nothing related", "class": "PhabricatorRepositoryIdentityChangeWorker", "data": {"relatedPHIDs": ["PHID-USER-paritynone000"]}, "priority": 2000},
+ {"name": "identity change: empty data", "class": "PhabricatorRepositoryIdentityChangeWorker", "data": {}, "priority": 2000}
+]

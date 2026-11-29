@@ -72,38 +72,85 @@ pub fn parse_address(raw: &str) -> (Option<String>, String) {
     (None, raw.to_owned())
 }
 
+/// The columns [`Identity::from_row()`] reads.
+const COLUMNS: &str = "id, phid, identityNameRaw, identityNameEncoding, \
+     automaticGuessedUserPHID, manuallySetUserPHID, currentEffectiveUserPHID, authorPHID, \
+     dateCreated";
+
 impl Identity {
-    /// The identity of `name`, by `identityNameHash`.
-    async fn load(database: &Database, name: &str) -> Result<Option<Self>, ImportError> {
-        let row = sqlx::query(&format!(
-            "SELECT id, phid, identityNameRaw, identityNameEncoding, automaticGuessedUserPHID, \
-             manuallySetUserPHID, currentEffectiveUserPHID, authorPHID, dateCreated FROM {} \
-             WHERE identityNameHash = ?",
-            database.table("repository", "repository_identity")
-        ))
-        .bind(digest_for_index(name.as_bytes()))
-        .fetch_optional(database.pool())
-        .await?;
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let raw: Vec<u8> = sqlx::Row::try_get(&row, "identityNameRaw").map_err(DbError::from)?;
-        let encoding = rows::opt_text(&row, "identityNameEncoding")?;
+    /// A row with [`COLUMNS`]; its name must be stored as UTF-8.
+    fn from_row(row: &sqlx::mysql::MySqlRow) -> Result<Self, ImportError> {
+        let raw: Vec<u8> = sqlx::Row::try_get(row, "identityNameRaw").map_err(DbError::from)?;
+        let encoding = rows::opt_text(row, "identityNameEncoding")?;
         let (Ok(name), Some("utf8")) = (String::from_utf8(raw), encoding.as_deref()) else {
             return Err(ImportError::unsupported(
                 "an identity whose name is not stored as UTF-8",
             ));
         };
-        Ok(Some(Self {
-            id: Some(rows::int(&row, "id")?),
-            phid: rows::text(&row, "phid")?,
+        Ok(Self {
+            id: Some(rows::int(row, "id")?),
+            phid: rows::text(row, "phid")?,
             name,
-            automatic_user_phid: rows::opt_text(&row, "automaticGuessedUserPHID")?,
-            manual_user_phid: rows::opt_text(&row, "manuallySetUserPHID")?,
-            effective_user_phid: rows::opt_text(&row, "currentEffectiveUserPHID")?,
-            author_phid: rows::text(&row, "authorPHID")?,
-            date_created: rows::int(&row, "dateCreated")?,
-        }))
+            automatic_user_phid: rows::opt_text(row, "automaticGuessedUserPHID")?,
+            manual_user_phid: rows::opt_text(row, "manuallySetUserPHID")?,
+            effective_user_phid: rows::opt_text(row, "currentEffectiveUserPHID")?,
+            author_phid: rows::text(row, "authorPHID")?,
+            date_created: rows::int(row, "dateCreated")?,
+        })
+    }
+
+    /// The identity of `name`, by `identityNameHash`.
+    async fn load(database: &Database, name: &str) -> Result<Option<Self>, ImportError> {
+        let row = sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM {} WHERE identityNameHash = ?",
+            database.table("repository", "repository_identity")
+        ))
+        .bind(digest_for_index(name.as_bytes()))
+        .fetch_optional(database.pool())
+        .await?;
+        row.as_ref().map(Self::from_row).transpose()
+    }
+
+    /// `PhabricatorRepositoryIdentityQuery` with `withRelatedPHIDs()`, then
+    /// with `withEmailAddresses()` (newest first), merged as
+    /// `PhabricatorRepositoryIdentityChangeWorker` merges them by PHID:
+    /// the identities a change to these users or addresses may affect.
+    pub async fn related(
+        database: &Database,
+        related: &[String],
+        addresses: &[String],
+    ) -> Result<Vec<Self>, ImportError> {
+        let table = database.table("repository", "repository_identity");
+        let mut found: Vec<Self> = Vec::new();
+        if !related.is_empty() {
+            let list = phab_db::placeholders(related.len());
+            let sql = format!(
+                "SELECT {COLUMNS} FROM {table} WHERE (manuallySetUserPHID IN ({list}) OR \
+                 currentEffectiveUserPHID IN ({list}) OR automaticGuessedUserPHID IN ({list})) \
+                 ORDER BY id DESC"
+            );
+            let mut query = sqlx::query(&sql);
+            for _ in 0..3 {
+                query = phab_db::bind_all(query, related.iter().map(String::as_str));
+            }
+            for row in query.fetch_all(database.pool()).await? {
+                found.push(Self::from_row(&row)?);
+            }
+        }
+        if !addresses.is_empty() {
+            let sql = format!(
+                "SELECT {COLUMNS} FROM {table} WHERE emailAddress IN ({}) ORDER BY id DESC",
+                phab_db::placeholders(addresses.len())
+            );
+            let query = phab_db::bind_all(sqlx::query(&sql), addresses.iter().map(String::as_str));
+            for row in query.fetch_all(database.pool()).await? {
+                let identity = Self::from_row(&row)?;
+                if !found.iter().any(|known| known.phid == identity.phid) {
+                    found.push(identity);
+                }
+            }
+        }
+        Ok(found)
     }
 
     /// Checks that the identity of `name`, if there is one, can be updated
@@ -132,18 +179,24 @@ impl Identity {
                 date_created: now(),
             },
         };
-        // A manual user which no longer exists is forgotten.
-        if let Some(manual) = identity
+        identity.update(database).await?;
+        Ok(identity)
+    }
+
+    /// `updateIdentity()` (`newUpdatedIdentity()`): forgets a manual user
+    /// which no longer exists, resolves the user again and saves it.
+    pub async fn update(&mut self, database: &Database) -> Result<(), ImportError> {
+        if let Some(manual) = self
             .manual_user_phid
             .clone()
             .filter(|phid| !phid.is_empty() && phid != UNASSIGNED)
             && user_phid(database, "phid", &manual).await?.is_none()
         {
-            identity.manual_user_phid = None;
+            self.manual_user_phid = None;
         }
-        identity.automatic_user_phid = resolve_user(database, &identity.name).await?;
-        identity.save(database).await?;
-        Ok(identity)
+        self.automatic_user_phid = resolve_user(database, &self.name).await?;
+        self.save(database).await?;
+        Ok(())
     }
 
     /// `save()`: the effective user and address first.

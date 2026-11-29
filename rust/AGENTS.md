@@ -299,6 +299,16 @@ or slow for the `metamta.diffusion.*` limits, Mercurial and Subversion,
 repositories served by a cluster and working copies this host doesn't
 have.
 
+`PhabricatorRepositoryIdentityChangeWorker`, which address and user
+changes queue, resolves again the repository identities related to the
+users (`relatedPHIDs`, older tasks' `userPHID`) or with the addresses
+(`emailAddresses`), as the message parser resolves them
+(`crates/apps/diffusion/src/import/identity.rs`). Its scenarios are
+`parity/workers/PhabricatorRepositoryIdentityChangeWorker.json`.
+`FileDeletionWorker` stays with PHP: it destroys a file with
+`PhabricatorDestructionEngine` (storage, chunks, transforms, attachments,
+edges, search index and the destruction log), which is not ported.
+
 `DiffusionUpdateObjectAfterCommitWorker` fails the tasks PHP fails for
 good (no commit or object PHID, a commit or a revision which doesn't
 load); closing the revision is left to PHP, as it needs the commit's
