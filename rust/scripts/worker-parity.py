@@ -68,6 +68,13 @@ no base, moz-phab's first public parent, parents open, landed or abandoned)
 and the task stores the verdict in the merge conflict field's row; Git only
 writes to temporary directories, so the working copy stays as it is.
 
+`parity/workers/HarbormasterLogWorker.json` finalizes logs of target 1 of
+build 1 (closed logs in text chunks, one of 2.75 MB, an already compressed
+one, forced, live, missing), and
+`parity/workers/PhabricatorRepositoryIdentityChangeWorker.json` resolves
+the seeded identities again (by address, by related user, a destroyed or
+unassigned manual user).
+
 `--repository ID` (3 for R3, rFAB, on the dev stack) adds the import
 pipeline of that Git repository, whose working copy (`--repository-path`,
 `/var/repo/3/`) has the history of `scripts/seed-dev-git-repo.sh`, as a bare
