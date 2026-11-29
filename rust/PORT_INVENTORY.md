@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 55 | – | 85 | 10 | 228 | 378 |
+| Web routes | 55 | – | 86 | 10 | 227 | 378 |
 
 All 3 methods not ported write.
 
@@ -469,7 +469,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/diffusion/symbol/{name}/` | `DiffusionSymbolController` | not ported | symbol search (no symbol index at Mozilla) |
 | `/diffusion/external/` | `DiffusionExternalController` | not ported | external commit redirect; read-only |
 | `/diffusion/lint/` | `DiffusionLintController` | not ported | lint messages; read-only (`repository_lintmessage`) |
-| `/diffusion/commit/[query/{queryKey}/[{queryAction}/]]` | `DiffusionCommitListController` | not ported | commit search engine page; read-only |
+| `/diffusion/commit/[query/{queryKey}/[{queryAction}/]]` | `DiffusionCommitListController` | partial | the builtin queries (`commit_list.rs`): Active Audits grouped by required action (`DiffusionCommitRequiredActionResultBucket`), Authored, Audited and All Commits, of every repository the viewer sees, with their auditors, builds, audit status, authors and revisions, and the `?after=` pager. Saved queries, viewers with saved or reordered queries, filters, invalid or overheated cursors, auditors without a ported handle (packages) and query actions 421 |
 | `/diffusion/commit/edit/[{id}/][{editAction}/]` | `DiffusionCommitEditController` | not ported | write (form or action) |
 | `/diffusion/picture/{id}/` | `DiffusionRepositoryProfilePictureController` | not ported | write: repository picture |
 

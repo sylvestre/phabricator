@@ -111,6 +111,9 @@ pub(crate) struct Filters {
     pub(crate) identifiers: Option<Vec<String>>,
     /// `withAuditorPHIDs()`: commits with an audit request of one of them.
     pub(crate) auditors: Option<Vec<String>>,
+    /// `withResponsiblePHIDs()`: commits one of them wrote or has an audit
+    /// request of (PHP's union of the two queries).
+    pub(crate) responsible: Option<Vec<String>>,
 }
 
 /// `DiffusionCommitAuditStatus::newModernKeys()`: legacy numbers.
@@ -184,6 +187,35 @@ impl Filters {
             }
         }
         Ok(filters)
+    }
+}
+
+/// `withResponsiblePHIDs()`: PHP unions the commits `responsible` wrote
+/// and those with an audit request of theirs; `selectPossibleAuthors()`
+/// leaves the first query empty without users.
+fn responsible_condition(database: &Database, clauses: &mut Clauses, responsible: &[String]) {
+    let audit_requests = format!(
+        "phid IN (SELECT commitPHID FROM {} WHERE auditorPHID IN ({}))",
+        database.table("repository", "repository_auditrequest"),
+        phab_db::placeholders(responsible.len())
+    );
+    let users: Vec<String> = responsible
+        .iter()
+        .filter(|phid| phid.starts_with("PHID-USER-"))
+        .cloned()
+        .collect();
+    if users.is_empty() {
+        clauses.condition(audit_requests, search::strings(responsible));
+    } else {
+        clauses.condition(
+            format!(
+                "(authorPHID IN ({}) OR {audit_requests})",
+                phab_db::placeholders(users.len())
+            ),
+            search::strings(&users)
+                .into_iter()
+                .chain(search::strings(responsible)),
+        );
     }
 }
 
@@ -278,6 +310,9 @@ impl<'a> Commits<'a> {
                 search::strings(auditors),
             );
         }
+        if let Some(responsible) = &filters.responsible {
+            responsible_condition(database, &mut clauses, responsible);
+        }
         for (flag, value) in [
             (IMPORTED_UNREACHABLE, filters.unreachable),
             (IMPORTED_PERMANENT, filters.permanent),
@@ -329,6 +364,7 @@ pub(crate) struct CommitRow {
     repository_id: i64,
     pub(crate) identifier: String,
     pub(crate) epoch: i64,
+    author_phid: Option<String>,
     author_identity: Option<String>,
     committer_identity: Option<String>,
     audit_status: String,
@@ -336,8 +372,8 @@ pub(crate) struct CommitRow {
     pub(crate) repository: Option<Repository>,
 }
 
-const COLUMNS: &str = "id, phid, repositoryID, commitIdentifier, epoch, authorIdentityPHID, \
-     committerIdentityPHID, auditStatus, importStatus";
+const COLUMNS: &str = "id, phid, repositoryID, commitIdentifier, epoch, authorPHID, \
+     authorIdentityPHID, committerIdentityPHID, auditStatus, importStatus";
 
 impl CommitRow {
     fn from_row(row: &MySqlRow) -> Result<Self, DbError> {
@@ -347,6 +383,7 @@ impl CommitRow {
             repository_id: rows::int(row, "repositoryID")?,
             identifier: rows::text(row, "commitIdentifier")?,
             epoch: rows::int(row, "epoch")?,
+            author_phid: rows::opt_text(row, "authorPHID")?,
             author_identity: rows::opt_text(row, "authorIdentityPHID")?,
             committer_identity: rows::opt_text(row, "committerIdentityPHID")?,
             audit_status: rows::text(row, "auditStatus")?,
@@ -718,6 +755,112 @@ impl PageData {
             "attachments": attachments,
         }))
     }
+}
+
+/// A builtin query of `PhabricatorCommitSearchEngine` for a viewer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListQuery {
+    /// "Active Audits": the open audits the viewer is responsible for,
+    /// reachable.
+    Active(Phid),
+    /// "Authored".
+    Authored(Phid),
+    /// "Audited": commits with an audit request of the viewer.
+    Audited(Phid),
+    /// "All Commits".
+    All,
+}
+
+/// A commit of a list, with its repository.
+#[derive(Debug, Clone)]
+pub struct ListedCommit {
+    /// The row ID, the pager's cursor.
+    pub id: i64,
+    /// The commit PHID.
+    pub phid: Phid,
+    /// The hash.
+    pub identifier: String,
+    /// `authorPHID`: the user who wrote it, if known.
+    pub author_phid: Option<String>,
+    /// `auditStatus`.
+    pub audit_status: String,
+    /// Its repository, which the viewer can see.
+    pub repository: Repository,
+}
+
+/// `DiffusionCommitAuditStatus::getOpenStatusConstants()`.
+const OPEN_STATUSES: [&str; 4] = [
+    "needs-audit",
+    "concern-raised",
+    "partially-audited",
+    "needs-verification",
+];
+
+/// The commits of a builtin query the viewer can see, newest first,
+/// `size` at a time after the commit `after` (the pager's cursor): the
+/// commits and the ID of the last one when there are more
+/// (`AphrontCursorPagerView`). A cursor which isn't a commit the viewer
+/// sees and an overheated query are left to PHP.
+pub async fn list_page(
+    request: &ApiRequest<'_>,
+    query: &ListQuery,
+    size: usize,
+    after: Option<i64>,
+) -> Result<(Vec<ListedCommit>, Option<i64>), MethodError> {
+    let one = |phid: &Phid| Some(vec![phid.as_str().to_owned()]);
+    let filters = match query {
+        ListQuery::Active(viewer) => Filters {
+            responsible: one(viewer),
+            statuses: Some(
+                OPEN_STATUSES
+                    .iter()
+                    .map(|&status| status.to_owned())
+                    .collect(),
+            ),
+            unreachable: Some(false),
+            ..Filters::default()
+        },
+        ListQuery::Authored(viewer) => Filters {
+            authors: one(viewer),
+            ..Filters::default()
+        },
+        ListQuery::Audited(viewer) => Filters {
+            auditors: one(viewer),
+            ..Filters::default()
+        },
+        ListQuery::All => Filters::default(),
+    };
+    let commits = Commits::resolve(request, &filters, Order::Newest).await?;
+    let cursor = after.map(|id| pager::Cursor {
+        text: id.to_string(),
+        truthy: id != 0,
+    });
+    let mut found = pager::execute(&commits, cursor.as_ref(), Direction::Forward, size + 1)
+        .await
+        .map_err(|error| match error {
+            MethodError::Conduit { .. } => {
+                MethodError::Unsupported("invalid or overheated queries")
+            }
+            other => other,
+        })?;
+    let next = (found.len() > size).then(|| found[size - 1].id);
+    found.truncate(size);
+    let listed = found
+        .into_iter()
+        .map(|row| {
+            Ok(ListedCommit {
+                id: row.id,
+                phid: row.phid,
+                identifier: row.identifier,
+                author_phid: row.author_phid,
+                audit_status: row.audit_status,
+                repository: row
+                    .repository
+                    .ok_or_else(|| MethodError::internal("commit without its repository"))?,
+            })
+        })
+        .collect::<Result<_, MethodError>>()?;
+    Ok((listed, next))
 }
 
 /// `diffusion.commit.search`.

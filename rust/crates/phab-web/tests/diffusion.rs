@@ -820,6 +820,72 @@ async fn list_and_manage(fixture: &Fixture) {
     );
 }
 
+async fn commit_list(fixture: &Fixture) {
+    let page = page(fixture, "/diffusion/commit/query/all/", ALICE).await;
+    let names: Vec<usize> = [C5, C3, C2, C1]
+        .iter()
+        .map(|hash| {
+            page.find(&format!("<span class=\"muted\">rGIT{}</span>", &hash[..12]))
+                .unwrap_or_else(|| panic!("{hash}: {page}"))
+        })
+        .collect();
+    check!(names.windows(2).all(|pair| pair[0] < pair[1]), page);
+    check!(page.contains(&format!("<a href=\"/rGIT{C2}\">")), page);
+    check!(
+        page.contains("Author: <a href=\"/p/alice/\">alice</a>"),
+        page
+    );
+    check!(page.contains("Revisions: <a href=\"/D1\""), page);
+    check!(page.contains("Auditors: <em>None</em>"), page);
+    check!(page.contains("Audit Required"), page);
+    check!(!page.contains("Ready to Audit"), page);
+
+    let page = self::page(fixture, "/diffusion/commit/query/authored/", ALICE).await;
+    check!(page.contains(&format!("rGIT{}", &C2[..12])), page);
+    check!(!page.contains(&format!("rGIT{}", &C1[..12])), page);
+    let page = self::page(fixture, "/diffusion/commit/query/audited/", ALICE).await;
+    check!(page.contains("No commits found."), page);
+    let page = self::page(fixture, "/diffusion/commit/", ALICE).await;
+    check!(
+        page.contains("None of your commits are waiting on audit."),
+        page
+    );
+    check!(!page.contains("rGIT"), page);
+
+    // An audit of Alice's, and a commit of a repository she can't see.
+    fixture
+        .test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_auditrequest (auditorPHID, commitPHID, \
+               auditStatus, auditReasons) VALUES ('PHID-USER-alice', 'PHID-CMIT-1', \
+               'audit-required', '[]'); \
+             INSERT INTO `{ns}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES \
+             (20, 3, 'PHID-CMIT-secret', 'aaaabbbbccccdddd', 1794600500, 'needs-audit', \
+               'Secret work', 1035, 'PHID-USER-alice')",
+        )
+        .await;
+    let page = self::page(fixture, "/diffusion/commit/", ALICE).await;
+    let ready = page.find("Ready to Audit").expect("the group");
+    let commit = page
+        .find(&format!("rGIT{}", &C1[..12]))
+        .expect("the commit");
+    check!(ready < commit, page);
+    check!(
+        page.contains("Auditors: <a href=\"/p/alice/\">alice</a>"),
+        page
+    );
+    check!(!page.contains("Secret work"), page);
+    let page = self::page(fixture, "/diffusion/commit/query/audited/", ALICE).await;
+    check!(page.contains(&format!("rGIT{}", &C1[..12])), page);
+    let page = self::page(fixture, "/diffusion/commit/query/all/", ROOT).await;
+    check!(page.contains("rSECaaaabbbbcccc"), page);
+    check!(page.contains("Secret work"), page);
+
+    fallback(fixture, "/diffusion/commit/query/abcdef/").await;
+    fallback(fixture, "/diffusion/commit/?authors=alice").await;
+}
+
 #[tokio::test]
 async fn diffusion_pages() {
     let Some(fixture) = setup().await else {
@@ -832,6 +898,7 @@ async fn diffusion_pages() {
     scripts(&fixture).await;
     change_and_compare(&fixture).await;
     list_and_manage(&fixture).await;
+    commit_list(&fixture).await;
     let Fixture {
         test_db,
         _directory: directory,

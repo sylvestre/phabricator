@@ -408,6 +408,14 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         )
         .route("/diffusion/", routing::get(diffusion::list::<S>))
         .route(
+            "/diffusion/commit/",
+            routing::get(diffusion::commit_list::<S>),
+        )
+        .route(
+            "/diffusion/commit/query/{key}/",
+            routing::get(diffusion::commit_query::<S>),
+        )
+        .route(
             "/diffusion/query/{key}/",
             routing::get(diffusion::list_query::<S>),
         )

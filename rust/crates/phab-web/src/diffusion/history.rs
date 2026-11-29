@@ -76,7 +76,7 @@ pub(crate) fn attach_graph(
 
 /// The buildables of `commits`, by commit: the last of each, as
 /// `mpull($buildables, null, 'getBuildablePHID')` keeps it.
-async fn buildables<S: WebState>(
+pub(crate) async fn buildables<S: WebState>(
     state: &S,
     viewer: &WebUser,
     scope: &Scope,

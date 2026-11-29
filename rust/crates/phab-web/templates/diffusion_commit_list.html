@@ -1,0 +1,41 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="queue-header">
+  <h1>Commits: {{ title }}</h1>
+  <nav class="bucket-switch" aria-label="Queries">
+    {%- for (query, name) in queries %}
+    {%- if key == *query %} <strong>{{ name }}</strong>{% else %} <a href="/diffusion/commit/query/{{ query }}/">{{ name }}</a>{% endif %}
+    {%- endfor %}
+  </nav>
+</header>
+{%- for group in groups %}
+<section class="queue-group">
+  {%- if let Some(name) = group.name %}
+  <h2>{{ name }}</h2>
+  {%- endif %}
+  {%- if group.items.is_empty() %}
+  {%- if !group.no_data.is_empty() %}<p class="muted">{{ group.no_data }}</p>{% endif %}
+  {%- else %}
+  <ul class="hm-list">
+    {%- for item in group.items %}
+    <li{% if item.disabled %} class="hm-disabled"{% endif %}>
+      <p class="hm-item"><a href="{{ item.href }}"><span class="muted">{{ item.name }}</span> {{ item.description_html|safe }}</a></p>
+      <p class="hm-attribute">Auditors: {% if let Some(auditors) = item.auditors_html %}{{ auditors|safe }}{% else %}<em>None</em>{% endif %}</p>
+      <p class="hm-attribute">
+        {%- if let Some(author) = item.author_html %}Author: {{ author|safe }}{% endif %}
+        {%- if !item.revisions_html.is_empty() %} · Revisions: {% for revision in item.revisions_html %}{% if !loop.first %}, {% endif %}{{ revision|safe }}{% endfor %}{% endif %}
+      </p>
+      <p class="hm-attribute">
+        {%- if let Some(href) = item.build.1 %}<a href="{{ href }}">{{ item.build.0.html()|safe }}</a>{% else %}<span class="muted">{{ item.build.0.html()|safe }}</span>{% endif %}
+        · {% if let Some((name, icon, color)) = item.audit %}<a href="{{ item.href }}"><span class="fa {{ icon }} remarkup-icon-{{ color }}" aria-hidden="true"></span> {{ name }}</a>{% else %}<span class="muted"><span class="fa fa-check" aria-hidden="true"></span> No Audits</span>{% endif %}
+      </p>
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+</section>
+{%- endfor %}
+{%- if let Some(next) = next %}
+<nav class="pager"><a href="?after={{ next }}">Next Page</a></nav>
+{%- endif %}
+{% endblock %}

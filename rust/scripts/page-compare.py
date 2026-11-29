@@ -42,7 +42,8 @@ PAGES = [
     "/differential/revision/inlines/1/", "/differential/revision/paths/1/",
     "/differential/revision/paths/2/", "/differential/query/active/",
     "/differential/query/action-not-accepted/", "/differential/query/authored/",
-    "/differential/query/all/",
+    "/differential/query/all/", "/diffusion/commit/", "/diffusion/commit/query/authored/",
+    "/diffusion/commit/query/audited/", "/diffusion/commit/query/all/",
 ]
 
 # Words of the page chrome (menus, footers) that differ by design.

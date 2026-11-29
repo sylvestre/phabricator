@@ -18,6 +18,7 @@ pub(crate) use ajax::response as ajax_response;
 mod browse;
 mod change;
 mod commit;
+mod commit_list;
 mod commits;
 mod compare;
 mod graph;
@@ -42,6 +43,7 @@ use phab_conduit::Method;
 use serde_json::{Map, Value, json};
 
 pub(crate) use commit::{parse_monogram as parse_commit_monogram, show as commit};
+pub(crate) use commit_list::{list as commit_list, query as commit_query};
 pub(crate) use list::{list, list_query};
 
 use crate::error::PageError;
