@@ -1,0 +1,21 @@
+[
+  {"name": "web: admin disables alice", "path": "/people/disable/4/", "sql": ["UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1 WHERE userName IN ('alice', 'bob', 'carol')"], "fields": {"__dialog__": "1"}},
+  {"name": "web: admin enables bob", "path": "/people/disable/5/", "sql": ["UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1 WHERE userName IN ('alice', 'bob', 'carol')", "UPDATE phabricator_user.user SET isDisabled = 1 WHERE userName = 'bob'"], "fields": {"__dialog__": "1"}},
+  {"name": "web: admin disables themself (a dialog)", "path": "/people/disable/1/", "fields": {"__dialog__": "1"}},
+  {"name": "web: admin disables a user who doesn't exist (404)", "path": "/people/disable/999/", "fields": {"__dialog__": "1"}},
+  {"name": "web: admin disables alice with a bad CSRF token (left to PHP)", "path": "/people/disable/4/", "sql": ["UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1 WHERE userName IN ('alice', 'bob', 'carol')"], "fields": {"__csrf__": "nope", "__dialog__": "1"}},
+  {"name": "web: admin disapproves dave", "path": "/people/disapprove/7/", "sql": ["UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 0 WHERE userName = 'dave'"], "fields": {"__dialog__": "1"}},
+  {"name": "web: admin disapproves carol, who is approved (a dialog)", "path": "/people/disapprove/6/", "sql": ["UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1 WHERE userName IN ('alice', 'bob', 'carol')"], "fields": {"__dialog__": "1"}},
+  {"name": "web: admin approves dave (left to PHP: mail)", "path": "/people/approve/7/via/profile/", "sql": ["UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 0 WHERE userName = 'dave'"], "fields": {"__dialog__": "1"}},
+  {"name": "web: admin approves carol, who is approved (a dialog)", "path": "/people/approve/6/", "sql": ["UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1 WHERE userName IN ('alice', 'bob', 'carol')"], "fields": {"__dialog__": "1"}},
+  {"name": "web: admin makes carol an administrator", "path": "/people/empower/6/", "sql": ["UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1 WHERE userName IN ('alice', 'bob', 'carol')"], "fields": {"__dialog__": "1"}},
+  {"name": "web: admin removes bob as an administrator", "path": "/people/empower/5/", "sql": ["UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1 WHERE userName IN ('alice', 'bob', 'carol')", "UPDATE phabricator_user.user SET isAdmin = 1 WHERE userName = 'bob'"], "fields": {"__dialog__": "1"}},
+  {"name": "web: admin removes themself as an administrator (a validation error)", "path": "/people/empower/1/", "fields": {"__dialog__": "1"}},
+  {"name": "web: admin renames carol to an invalid name (a validation error)", "path": "/people/rename/6/", "fields": {"__dialog__": "1", "username": "bad."}},
+  {"name": "web: admin renames carol to alice's name (a validation error)", "path": "/people/rename/6/", "fields": {"__dialog__": "1", "username": "ALICE"}},
+  {"name": "web: admin renames carol to an empty name (a validation error)", "path": "/people/rename/6/", "fields": {"__dialog__": "1", "username": ""}},
+  {"name": "web: admin renames carol to caroline (left to PHP: mail)", "path": "/people/rename/6/", "fields": {"__dialog__": "1", "username": "caroline"}},
+  {"name": "web: admin renames carol to carol (left to PHP: no effect)", "path": "/people/rename/6/", "fields": {"__dialog__": "1", "username": "carol"}},
+  {"name": "web: admin edits their profile (left to PHP: custom fields)", "path": "/people/editprofile/1/", "fields": {"user:realname": "Admin", "user:title": "", "user:icon": "person", "user:blurb": ""}},
+  {"name": "web: admin edits alice's profile (left to PHP: policy)", "path": "/people/editprofile/4/", "fields": {"user:realname": "Alice", "user:title": "", "user:icon": "person", "user:blurb": ""}}
+]

@@ -56,6 +56,11 @@ impl UserProfile {
     }
 }
 
+/// The icons of `PhabricatorPeopleIconSet`, in order: their key and name.
+pub fn icons() -> impl Iterator<Item = (&'static str, &'static str)> {
+    ICONS.iter().map(|(key, _, name)| (*key, *name))
+}
+
 /// `PhabricatorPeopleIconSet::getIconName()`.
 pub fn icon_name(key: &str) -> Option<&'static str> {
     ICONS

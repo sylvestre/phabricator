@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 55 | – | 92 | 10 | 221 | 378 |
+| Web routes | 56 | – | 95 | 16 | 211 | 378 |
 
 All 3 methods not ported write.
 
@@ -511,7 +511,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/file/delete/{id}/` | `PhabricatorFileDeleteController` | not ported | write (form or action) |
 | `/file/edit/[{id}/][{editAction}/]` | `PhabricatorFileEditController` | not ported | write (form or action) |
 | `/file/imageproxy/` | `PhabricatorFileImageProxyController` | not ported | fetches external images (writes a file) |
-| `/file/transforms/{id}/` | `PhabricatorFileTransformListController` | not ported | admin: transforms of a file |
+| `/file/transforms/{id}/` | `PhabricatorFileTransformListController` | partial | the file's sources and thumbnails (`crates/phab-web/src/files/transforms.rs`); files the viewer can't see 421 (PHP's policy page) |
 | `/file/uploaddialog/[{single}]` | `PhabricatorFileUploadDialogController` | not ported | write (form or action) |
 | `/file/iconset/{key}/select/` | `PhabricatorFileIconSetSelectController` | not ported | icon picker dialog of PHP forms |
 | `/file/document/{engineKey}/{phid}/` | `PhabricatorFileDocumentController` | not ported | document engine render of PHP pages |
@@ -621,21 +621,21 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | Route | Controller | Port | Note |
 |---|---|---|---|
 | `/people/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorPeopleListController` | partial | the builtin queries `active` (the default) and `all`, saved queries and the "Advanced Search" form (`query/advanced/`, `crates/phab-web/src/search_form.rs`), through `user.search`; the approval queue, search parameters and form posts (which save a query), queries the viewer named, and saved queries with dates, a fulltext query or IDs 421 |
-| `/people/logs/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorPeopleLogsController` | not ported | admin: user activity logs (search engine) |
-| `/people/logs/{id}/` | `PhabricatorPeopleLogViewController` | not ported | admin: one log entry |
+| `/people/logs/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorPeopleLogsController` | partial | for administrators (others 421: PHP's 403), the builtin query `all` (`crates/phab-web/src/people_logs.rs`); saved queries, search parameters, query actions and lists longer than a page (500) 421 |
+| `/people/logs/{id}/` | `PhabricatorPeopleLogViewController` | partial | one entry, for administrators and the users it names (`hasAutomaticCapability()`), with the address as `getRemoteAddressForViewer()` shows it; entries the viewer can't see 421 (PHP's policy page) |
 | `/people/invite/[query/{queryKey}/]` | `PhabricatorPeopleInviteListController` | not ported | admin: invites (unused with BMO login) |
 | `/people/invite/send/` | `PhabricatorPeopleInviteSendController` | not ported | write (form or action) |
-| `/people/approve/{id}/[via/{via}/]` | `PhabricatorPeopleApproveController` | not ported | write (form or action) |
-| `/people/disapprove/{id}/` | `PhabricatorPeopleDisableController` | not ported | write (form or action) |
-| `/people/disable/{id}/` | `PhabricatorPeopleDisableController` | not ported | write (form or action) |
-| `/people/empower/{id}/` | `PhabricatorPeopleEmpowerController` | not ported | write (form or action) |
+| `/people/approve/{id}/[via/{via}/]` | `PhabricatorPeopleApproveController` | ported, not routed | the dialogs, for administrators (`crates/phab-web/src/people_admin.rs`); the post 421 (approvals send mail) |
+| `/people/disapprove/{id}/` | `PhabricatorPeopleDisableController` | ported, not routed | the dialogs and the post (`user.disable` as the omnipotent user acting as the viewer, for administrators); `rust/parity/web-writes/people-admin.json` |
+| `/people/disable/{id}/` | `PhabricatorPeopleDisableController` | ported, not routed | the dialogs and the post (`user.disable`, with "Can Disable Users"; disabling oneself is refused in a dialog); viewers without the capability 421 (PHP's policy page) |
+| `/people/empower/{id}/` | `PhabricatorPeopleEmpowerController` | ported, not routed | the dialog and the post (`user.admin`, for administrators; one's own status is a validation error the dialog shows); viewers with MFA factors or a high-security session 421 (PHP prompts or signs the edit) |
 | `/people/delete/{id}/` | `PhabricatorPeopleDeleteController` | not ported | write (form or action) |
-| `/people/rename/{id}/` | `PhabricatorPeopleRenameController` | not ported | write (form or action) |
+| `/people/rename/{id}/` | `PhabricatorPeopleRenameController` | ported, not routed | the dialogs and the validation errors of a post; renames which would apply 421 (they send mail), as do posts without effect |
 | `/people/welcome/{id}/` | `PhabricatorPeopleWelcomeController` | not ported | write (form or action) |
 | `/people/create/` | `PhabricatorPeopleCreateController` | not ported | write (form or action) |
 | `/people/new/{type}/` | `PhabricatorPeopleNewController` | not ported | write (form or action) |
-| `/people/editprofile/{id}/` | `PhabricatorPeopleProfileEditController` | not ported | write (form or action) |
-| `/people/commits/{id}/` | `PhabricatorPeopleProfileCommitsController` | not ported | read-only; needs commits by author across repositories with their policies |
+| `/people/editprofile/{id}/` | `PhabricatorPeopleProfileEditController` | ported, not routed | the form, for the users who may edit the user; the post 421 (custom field transactions are not ported) and configured user fields 421 |
+| `/people/commits/{id}/` | `PhabricatorPeopleProfileCommitsController` | Rust | the last 100 commits of the user, by import, as the commit list shows them |
 | `/people/revisions/{id}/` | `PhabricatorPeopleProfileRevisionsController` | Rust | new: recent revisions of a user |
 | `/people/picture/{id}/` | `PhabricatorPeopleProfilePictureController` | not ported | write (form or action) |
 | `/people/manage/{id}/` | `PhabricatorPeopleProfileManageController` | partial | details, timeline and the actions, which link to PHP; timelines with custom field changes or comments 421 |

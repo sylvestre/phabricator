@@ -1,0 +1,26 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="profile-header">
+  <h1><span class="fa fa-pencil" aria-hidden="true"></span> Edit Profile: {{ full_name }}</h1>
+</header>
+{%- if allow_public %}
+<p class="notice">Information on user profiles on this install is publicly visible.</p>
+{%- endif %}
+<section class="system-section">
+  <h2>Profile</h2>
+  <form class="settings-form" method="post" action="{{ action }}">
+    {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+    <input type="hidden" name="__form__" value="1">
+    <label>Real Name <input type="text" name="user:realname" value="{{ real_name }}"{% if !real_name_editable %} disabled{% endif %}></label>
+    <label>Title <input type="text" name="user:title" value="{{ title }}"></label>
+    <label>Icon <select name="user:icon">
+      {%- for (key, name) in icons %}
+      <option value="{{ key }}"{% if *key == icon %} selected{% endif %}>{{ name }}</option>
+      {%- endfor %}
+    </select></label>
+    <label>Blurb <textarea name="user:blurb" rows="8">{{ blurb }}</textarea></label>
+    <button type="submit">Save Profile</button>
+    <a href="{{ cancel }}">Cancel</a>
+  </form>
+</section>
+{% endblock %}

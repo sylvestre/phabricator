@@ -1,0 +1,495 @@
+//! The administration dialogs of People against a test database: disabling,
+//! disapproving, approving, empowering, renaming and the profile form.
+//!
+//! Root (1) is an administrator; Alice (2) and Carol (3) are users; Dave
+//! (4) waits for approval. Root has a second session in high security.
+
+// Few databases, many scenarios: creating schemas is slow.
+#![allow(clippy::too_many_lines)]
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use axum::response::Response;
+use phab_auth::Outcome;
+use phab_auth::csrf::{self, CsrfSecret};
+use phab_core::{Config, Phid, hash};
+use phab_db::Database;
+use phab_db::testing::TestDatabase;
+use phab_web::{FALLBACK_HEADER, WebState};
+use serde_json::{Map, json};
+use tower::ServiceExt;
+
+const NOW: i64 = 1_700_000_000;
+/// A user's `accountSecret`, which fills its `binary(64)` column.
+const ACCOUNT_SECRET: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const DIGEST_KEY_HEX: &str = "00112233445566778899aabbccddeeff";
+const WEB_SOURCE: &str = r#"{"source":"web","params":[]}"#;
+
+const ROOT: (&str, &str) = ("PHID-USER-root", "root-token");
+const ROOT_HISEC: (&str, &str) = ("PHID-USER-root", "hisec-token");
+const ALICE: (&str, &str) = ("PHID-USER-alice", "alice-token");
+
+struct State {
+    database: Database,
+    config: Config,
+    remarkup: phab_remarkup::Engine,
+}
+
+impl WebState for State {
+    fn database(&self) -> &Database {
+        &self.database
+    }
+
+    fn config(&self) -> &Config {
+        &self.config
+    }
+
+    fn now(&self) -> i64 {
+        NOW
+    }
+
+    fn remarkup(&self) -> &phab_remarkup::Engine {
+        &self.remarkup
+    }
+
+    fn php(&self) -> Option<&phab_web::php::PhpConduit> {
+        None
+    }
+
+    fn hostname(&self) -> Option<&str> {
+        Some("web1")
+    }
+}
+
+fn session_key(token: &str) -> String {
+    hash::hmac_sha256(token.as_bytes(), &hex::decode(DIGEST_KEY_HEX).unwrap()).unwrap()
+}
+
+fn config() -> Config {
+    let mut config = Config::default();
+    let mut values = Map::new();
+    values.insert(
+        "phabricator.base-uri".to_owned(),
+        json!("http://phabricator.test/"),
+    );
+    config.push_layer("test", values);
+    config
+}
+
+async fn setup() -> Option<TestDatabase> {
+    let test_db = TestDatabase::create(&[
+        "user",
+        "policy",
+        "spaces",
+        "conduit",
+        "auth",
+        "herald",
+        "worker",
+        "search",
+        "file",
+        "project",
+        "application",
+    ])
+    .await?;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user (id, phid, userName, realName, dateCreated, \
+               dateModified, conduitCertificate, isSystemAgent, isDisabled, isAdmin, \
+               isEmailVerified, isApproved, accountSecret, isEnrolledInMultiFactor, \
+               isMailingList) VALUES \
+             (1, 'PHID-USER-root', 'root', 'Root', 1, 1, 'c', 0, 0, 1, 1, 1, '{secret}', 0, 0), \
+             (2, 'PHID-USER-alice', 'alice', 'Alice', 1, 1, 'c', 0, 0, 0, 1, 1, '{secret}', 0, 0), \
+             (3, 'PHID-USER-carol', 'carol', 'Carol', 1, 1, 'c', 0, 0, 0, 1, 1, '{secret}', 0, 0), \
+             (4, 'PHID-USER-dave', 'dave', 'Dave', 1, 1, 'c', 0, 0, 0, 1, 0, '{secret}', 0, 0); \
+             INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, dateModified) \
+             VALUES ('session.digest', '{DIGEST_KEY_HEX}', 1, 1), ('csrf', '6b3379', 1, 1); \
+             INSERT INTO `{{ns}}_user`.phabricator_session \
+               (userPHID, type, sessionKey, sessionStart, sessionExpires, phid, isPartial, \
+                highSecurityUntil) VALUES \
+             ('PHID-USER-root', 'web', '{root}', 1699000000, {expires}, 'PHID-SSSN-1', 0, NULL), \
+             ('PHID-USER-root', 'web', '{hisec}', 1699000000, {expires}, 'PHID-SSSN-2', 0, \
+               {hisec_until}), \
+             ('PHID-USER-alice', 'web', '{alice}', 1699000000, {expires}, 'PHID-SSSN-3', 0, NULL)",
+            secret = ACCOUNT_SECRET,
+            root = session_key(ROOT.1),
+            hisec = session_key(ROOT_HISEC.1),
+            alice = session_key(ALICE.1),
+            expires = NOW + 29 * 86_400,
+            hisec_until = NOW + 600,
+        ))
+        .await;
+    Some(test_db)
+}
+
+async fn csrf_token(test_db: &TestDatabase, (phid, token): (&str, &str)) -> String {
+    let Outcome::Done(key) = csrf::load_key(test_db.database()).await.unwrap() else {
+        panic!("no CSRF key");
+    };
+    let secret = CsrfSecret::for_session(&Phid::new(phid), ACCOUNT_SECRET, &session_key(token));
+    csrf::new_token(&secret, &key, NOW).unwrap()
+}
+
+async fn send(test_db: &TestDatabase, request: Request<Body>) -> Response {
+    let config = config();
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    phab_web::router::<State>()
+        .with_state(state)
+        .oneshot(request)
+        .await
+        .unwrap()
+}
+
+fn cookie((_, token): (&str, &str)) -> String {
+    format!("phsid={token}; phab_ui=rust")
+}
+
+/// Posts a dialog as `who`, with `__form__` and a valid CSRF token.
+async fn post(
+    test_db: &TestDatabase,
+    who: (&str, &str),
+    path: &str,
+    pairs: &[(&str, &str)],
+) -> Response {
+    let token = csrf_token(test_db, who).await;
+    let mut all = vec![
+        ("__form__", "1"),
+        ("__dialog__", "1"),
+        ("__csrf__", token.as_str()),
+    ];
+    all.extend_from_slice(pairs);
+    post_raw(test_db, who, path, &all).await
+}
+
+async fn post_raw(
+    test_db: &TestDatabase,
+    who: (&str, &str),
+    path: &str,
+    pairs: &[(&str, &str)],
+) -> Response {
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish();
+    let request = Request::post(path)
+        .header(header::COOKIE, cookie(who))
+        .header(header::HOST, "phabricator.test")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    send(test_db, request).await
+}
+
+async fn text(response: Response) -> String {
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8_lossy(&body).into_owned()
+}
+
+/// Gets a page as `who`: its status and body.
+async fn get(test_db: &TestDatabase, who: (&str, &str), path: &str) -> (StatusCode, String) {
+    let request = Request::get(path)
+        .header(header::COOKIE, cookie(who))
+        .header(header::HOST, "phabricator.test")
+        .body(Body::empty())
+        .unwrap();
+    let response = send(test_db, request).await;
+    let status = response.status();
+    (status, text(response).await)
+}
+
+/// The dialog at `path`, which must answer 200.
+async fn dialog(test_db: &TestDatabase, who: (&str, &str), path: &str) -> String {
+    let (status, body) = get(test_db, who, path).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    body
+}
+
+fn fallback_reason(response: &Response) -> &str {
+    assert_eq!(
+        response.status(),
+        StatusCode::MISDIRECTED_REQUEST,
+        "{response:?}"
+    );
+    response.headers()[FALLBACK_HEADER].to_str().unwrap()
+}
+
+fn location(response: &Response) -> &str {
+    assert_eq!(response.status(), StatusCode::FOUND, "{response:?}");
+    response.headers()[header::LOCATION].to_str().unwrap()
+}
+
+/// The rows `sql` selects, as one `line` column each.
+async fn lines(test_db: &TestDatabase, sql: &str) -> Vec<String> {
+    let sql = sql.replace("{ns}", test_db.database().namespace());
+    phab_db::sqlx::query(&sql)
+        .fetch_all(test_db.database().pool())
+        .await
+        .unwrap_or_else(|error| panic!("{sql}: {error}"))
+        .iter()
+        .map(|row| phab_db::rows::text(row, "line").expect("a line"))
+        .collect()
+}
+
+/// The transactions of a user: type, values, metadata without the group
+/// ID, author and content source.
+async fn transactions(test_db: &TestDatabase, user: &str) -> Vec<String> {
+    lines(
+        test_db,
+        &format!(
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, \
+               REPLACE(metadata, SUBSTRING(metadata, LOCATE('\"core.groupID\":\"', metadata) + \
+               16, 32), 'G'), authorPHID, contentSource) AS line \
+             FROM `{{ns}}_user`.user_transaction WHERE objectPHID = '{user}' ORDER BY id"
+        ),
+    )
+    .await
+}
+
+/// `isDisabled isAdmin isApproved` of a user.
+async fn flags(test_db: &TestDatabase, id: i64) -> String {
+    lines(
+        test_db,
+        &format!(
+            "SELECT CONCAT_WS(' ', isDisabled, isAdmin, isApproved) AS line \
+             FROM `{{ns}}_user`.user WHERE id = {id}"
+        ),
+    )
+    .await
+    .remove(0)
+}
+
+async fn disabling(test_db: &TestDatabase) {
+    let page = dialog(test_db, ROOT, "/people/disable/2/").await;
+    assert!(page.contains("Disable User?"), "{page}");
+    assert!(
+        page.contains("Disable <strong>alice</strong>? They will"),
+        "{page}"
+    );
+    assert!(page.contains("href=\"/people/manage/2/\""), "{page}");
+    let response = post(test_db, ROOT, "/people/disable/2/", &[]).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/people/manage/2/"
+    );
+    assert_eq!(flags(test_db, 2).await, "1 0 1");
+    assert_eq!(
+        transactions(test_db, "PHID-USER-alice").await,
+        vec![format!(
+            r#"user.disable false true {{"core.groupID":"G"}} PHID-USER-root {WEB_SOURCE}"#
+        )]
+    );
+    let page = dialog(test_db, ROOT, "/people/disable/2/").await;
+    assert!(page.contains("Enable <strong>alice</strong>?"), "{page}");
+    let response = post(test_db, ROOT, "/people/disable/2/", &[]).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/people/manage/2/"
+    );
+    assert_eq!(flags(test_db, 2).await, "0 0 1");
+
+    // Nobody disables themself: a dialog, for posts too.
+    let page = dialog(test_db, ROOT, "/people/disable/1/").await;
+    assert!(page.contains("Something Stays Your Hand"), "{page}");
+    assert!(page.contains(">Curses!</a>"), "{page}");
+    let response = post(test_db, ROOT, "/people/disable/1/", &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(flags(test_db, 1).await, "0 1 1");
+
+    // "Can Disable Users" is for administrators; PHP explains the policy.
+    let (status, _) = get(test_db, ALICE, "/people/disable/3/").await;
+    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    let response = post(test_db, ALICE, "/people/disable/3/", &[]).await;
+    assert_eq!(fallback_reason(&response), "policy exceptions");
+    assert_eq!(flags(test_db, 3).await, "0 0 1");
+    // Without a valid CSRF token, nothing is written.
+    let response = post_raw(
+        test_db,
+        ROOT,
+        "/people/disable/3/",
+        &[("__form__", "1"), ("__csrf__", "nope")],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
+    let response = post_raw(test_db, ROOT, "/people/disable/3/", &[("x", "1")]).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "requests which aren't form posts"
+    );
+    assert_eq!(flags(test_db, 3).await, "0 0 1");
+    let (status, _) = get(test_db, ROOT, "/people/disable/99/").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+async fn approvals(test_db: &TestDatabase) {
+    let page = dialog(test_db, ALICE, "/people/disapprove/4/").await;
+    assert!(page.contains("No Permission"), "{page}");
+    assert!(page.contains("Only administrators can disapprove users."));
+    let response = post(test_db, ALICE, "/people/disapprove/4/", &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = dialog(test_db, ROOT, "/people/disapprove/3/").await;
+    assert!(page.contains("Already Approved"), "{page}");
+    let page = dialog(test_db, ROOT, "/people/disapprove/4/").await;
+    assert!(page.contains("Disable <strong>dave</strong>?"), "{page}");
+    assert!(page.contains("href=\"/people/query/approval/\""), "{page}");
+
+    // Approving: for administrators, and the post is PHP's (mail).
+    let (status, _) = get(test_db, ALICE, "/people/approve/4/").await;
+    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    let page = dialog(test_db, ROOT, "/people/approve/4/via/profile/").await;
+    assert!(page.contains("Confirm Approval"), "{page}");
+    assert!(page.contains("Allow <strong>dave</strong> to access this server?"));
+    assert!(page.contains("href=\"/people/manage/4/\""), "{page}");
+    let page = dialog(test_db, ROOT, "/people/approve/4/").await;
+    assert!(page.contains("href=\"/people/query/approval/\""), "{page}");
+    let response = post(test_db, ROOT, "/people/approve/4/", &[]).await;
+    assert_eq!(fallback_reason(&response), "approvals, which send mail");
+    let page = dialog(test_db, ROOT, "/people/approve/3/").await;
+    assert!(page.contains("Already Approved"), "{page}");
+
+    // Disapproving disables, as the omnipotent user acting as Root.
+    let response = post(test_db, ROOT, "/people/disapprove/4/", &[]).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/people/query/approval/"
+    );
+    assert_eq!(flags(test_db, 4).await, "1 0 0");
+    assert_eq!(
+        transactions(test_db, "PHID-USER-dave").await,
+        vec![format!(
+            r#"user.disable false true {{"core.groupID":"G"}} PHID-USER-root {WEB_SOURCE}"#
+        )]
+    );
+}
+
+async fn empowering(test_db: &TestDatabase) {
+    let (status, _) = get(test_db, ALICE, "/people/empower/3/").await;
+    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    let response = post(test_db, ALICE, "/people/empower/3/", &[]).await;
+    assert_eq!(fallback_reason(&response), "pages for administrators");
+    let page = dialog(test_db, ROOT, "/people/empower/3/").await;
+    assert!(page.contains("Make Administrator?"), "{page}");
+    assert!(page.contains("Empower <strong>carol</strong> as an administrator?"));
+
+    // A session in high security signs the edit: PHP's.
+    let response = post(test_db, ROOT_HISEC, "/people/empower/3/", &[]).await;
+    assert_eq!(fallback_reason(&response), "edits signed with MFA");
+    let response = post(test_db, ROOT, "/people/empower/3/", &[]).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/people/manage/3/"
+    );
+    assert_eq!(flags(test_db, 3).await, "0 1 1");
+    assert_eq!(
+        transactions(test_db, "PHID-USER-carol").await,
+        vec![format!(
+            r#"user.admin false true {{"core.groupID":"G"}} PHID-USER-root {WEB_SOURCE}"#
+        )]
+    );
+    let page = dialog(test_db, ROOT, "/people/empower/3/").await;
+    assert!(page.contains("Remove as Administrator?"), "{page}");
+
+    // Nobody changes their own status: the dialog shows the error.
+    let response = post(test_db, ROOT, "/people/empower/1/", &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains("After a time, your efforts fail. You can not adjust your own status"),
+        "{page}"
+    );
+    assert_eq!(flags(test_db, 1).await, "0 1 1");
+
+    // With a factor, PHP prompts for it.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_factorprovider (phid, providerFactorKey, status, \
+               properties, dateCreated, dateModified, name) VALUES \
+             ('PHID-FPRV-on', 'totp', 'active', '{}', 1, 1, ''); \
+             INSERT INTO `{ns}_auth`.auth_factorconfig (phid, userPHID, factorName, \
+               factorSecret, properties, dateCreated, dateModified, factorProviderPHID) VALUES \
+             ('PHID-AFTR-1', 'PHID-USER-root', '', '', '{}', 1, 1, 'PHID-FPRV-on')",
+        )
+        .await;
+    let response = post(test_db, ROOT, "/people/empower/3/", &[]).await;
+    assert_eq!(fallback_reason(&response), "a multi-factor prompt");
+    assert_eq!(flags(test_db, 3).await, "0 1 1");
+}
+
+async fn renaming(test_db: &TestDatabase) {
+    let page = dialog(test_db, ALICE, "/people/rename/3/").await;
+    assert!(
+        page.contains("You can not change usernames because you are not an administrator."),
+        "{page}"
+    );
+    assert!(page.contains(">Okay</a>"), "{page}");
+    assert!(!page.contains("name=\"username\""), "{page}");
+
+    let page = dialog(test_db, ROOT, "/people/rename/3/").await;
+    assert!(page.contains("<dd>carol</dd>"), "{page}");
+    assert!(
+        page.contains("<input type=\"text\" name=\"username\" value=\"carol\">"),
+        "{page}"
+    );
+    let response = post(test_db, ROOT, "/people/rename/3/", &[("username", "bad.")]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(page.contains("can not end with a period"), "{page}");
+    assert!(page.contains("value=\"bad.\""), "{page}");
+    let response = post(test_db, ROOT, "/people/rename/3/", &[("username", "ALICE")]).await;
+    let page = text(response).await;
+    assert!(
+        page.contains("Another user already has the username &#34;ALICE&#34;."),
+        "{page}"
+    );
+    let response = post(test_db, ROOT, "/people/rename/3/", &[]).await;
+    assert!(text(response).await.contains("New username is required."));
+    let response = post(test_db, ROOT, "/people/rename/3/", &[("username", "carol")]).await;
+    assert_eq!(fallback_reason(&response), "edits without effect");
+    let response = post(
+        test_db,
+        ROOT,
+        "/people/rename/3/",
+        &[("username", "caroline")],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "renames, which send mail");
+    let response = post(test_db, ALICE, "/people/rename/3/", &[("username", "x")]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+async fn profiles(test_db: &TestDatabase) {
+    let page = dialog(test_db, ALICE, "/people/editprofile/2/").await;
+    assert!(page.contains("Edit Profile: alice (Alice)"), "{page}");
+    assert!(
+        page.contains("<input type=\"text\" name=\"user:realname\" value=\"Alice\">"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<option value=\"person\" selected>User</option>"),
+        "{page}"
+    );
+    let (status, _) = get(test_db, ROOT, "/people/editprofile/2/").await;
+    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    let response = post(test_db, ALICE, "/people/editprofile/2/", &[]).await;
+    assert_eq!(fallback_reason(&response), "profile edits");
+    let (status, _) = get(test_db, ALICE, "/people/editprofile/99/").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn people_admin_dialogs() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    disabling(&test_db).await;
+    approvals(&test_db).await;
+    empowering(&test_db).await;
+    renaming(&test_db).await;
+    profiles(&test_db).await;
+    test_db.drop_databases().await;
+}

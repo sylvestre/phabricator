@@ -18,7 +18,8 @@
 //!
 //! Users have no Herald adapter, no mail and no edges.
 //!
-//! Ported transactions: `user.disable`, and `user.approve` without effect.
+//! Ported transactions: `user.disable`, `user.admin` (the web's "Make
+//! Administrator", see [`crate::web`]), and `user.approve` without effect.
 //! Left to PHP: approvals (they send mail), configured custom fields, edits
 //! the actor may not make (PHP raises policy exceptions), users without a
 //! conduit certificate or account secret (`save()` makes them up) and
@@ -28,7 +29,7 @@
 use phab_auth::user::{is_plain, name_tokens as tokenize};
 use phab_conduit::{ApiRequest, MethodError, pager};
 use phab_core::{Phid, PhidType, php, random};
-use phab_db::editor::{self as db_editor, CONDUIT_SOURCE, TransactionRow};
+use phab_db::editor::{self as db_editor, CONDUIT_SOURCE, TransactionRow, WEB_SOURCE};
 use phab_db::{Database, rows, worker};
 use phab_policy::loader::{self, NoExtendedObjects};
 use phab_policy::{Capability, ObjectKind, POLICY_ADMIN, PolicySubject, Viewer};
@@ -50,6 +51,9 @@ pub(crate) enum Change {
     Disabled(bool),
     /// `approved`: `user.approve`.
     Approved(bool),
+    /// `user.admin` (`PhabricatorUserEmpowerTransaction`), which only the
+    /// web makes.
+    Empower(bool),
 }
 
 impl Change {
@@ -57,6 +61,28 @@ impl Change {
         match self {
             Self::Disabled(_) => "user.disable",
             Self::Approved(_) => "user.approve",
+            Self::Empower(_) => "user.admin",
+        }
+    }
+}
+
+/// How an edit is made: by Conduit, or by a web form as the viewer, or
+/// as the omnipotent user acting as the viewer (the "Disapprove" flow,
+/// `setActor(PhabricatorUser::getOmnipotentUser())->setActingAsPHID()`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    Conduit,
+    Web,
+    /// The web, with the omnipotent user as the actor: no capability
+    /// check, the viewer as the author.
+    WebOmnipotent,
+}
+
+impl Source {
+    fn content_source(self) -> &'static str {
+        match self {
+            Self::Conduit => CONDUIT_SOURCE,
+            Self::Web | Self::WebOmnipotent => WEB_SOURCE,
         }
     }
 }
@@ -70,6 +96,7 @@ pub(crate) struct EditedUser {
     real_name: String,
     is_disabled: bool,
     is_approved: bool,
+    is_admin: bool,
     is_system_agent: bool,
     is_mailing_list: bool,
     has_certificate: bool,
@@ -92,7 +119,7 @@ pub(crate) async fn load_user(
         Identifier::Phid(phid) => ("phid", phid.to_owned()),
     };
     let sql = format!(
-        "SELECT id, phid, userName, realName, isDisabled, isApproved, isSystemAgent, \
+        "SELECT id, phid, userName, realName, isDisabled, isApproved, isAdmin, isSystemAgent, \
          isMailingList, conduitCertificate, accountSecret FROM {} WHERE {column} = ?",
         database.table("user", "user")
     );
@@ -110,11 +137,44 @@ pub(crate) async fn load_user(
         real_name: rows::text(&row, "realName")?,
         is_disabled: rows::flag(&row, "isDisabled")?,
         is_approved: rows::flag(&row, "isApproved")?,
+        is_admin: rows::flag(&row, "isAdmin")?,
         is_system_agent: rows::flag(&row, "isSystemAgent")?,
         is_mailing_list: rows::flag(&row, "isMailingList")?,
         has_certificate: !rows::text(&row, "conduitCertificate")?.is_empty(),
         has_secret: !rows::text(&row, "accountSecret")?.is_empty(),
     }))
+}
+
+impl EditedUser {
+    /// The user's ID.
+    pub(crate) fn id(&self) -> i64 {
+        self.id
+    }
+
+    /// The user's PHID.
+    pub(crate) fn phid(&self) -> &str {
+        &self.phid
+    }
+
+    /// The username.
+    pub(crate) fn user_name(&self) -> &str {
+        &self.user_name
+    }
+
+    /// `getIsDisabled()`.
+    pub(crate) fn is_disabled(&self) -> bool {
+        self.is_disabled
+    }
+
+    /// `getIsApproved()`.
+    pub(crate) fn is_approved(&self) -> bool {
+        self.is_approved
+    }
+
+    /// `getIsAdmin()`.
+    pub(crate) fn is_admin(&self) -> bool {
+        self.is_admin
+    }
 }
 
 /// A transaction with an effect.
@@ -131,6 +191,9 @@ pub(crate) struct Plan {
     user: EditedUser,
     /// The new value of `isDisabled`.
     is_disabled: bool,
+    /// The new value of `isAdmin`.
+    is_admin: bool,
+    source: Source,
     tokens: Vec<String>,
     transactions: Vec<Planned>,
     group_id: String,
@@ -188,7 +251,8 @@ pub(crate) async fn check_environment(request: &ApiRequest<'_>) -> Result<(), Me
     Ok(())
 }
 
-/// `requireApplicationCapability(PeopleDisableUsersCapability)`.
+/// `requireApplicationCapability(PeopleDisableUsersCapability)` of the
+/// request's viewer.
 pub async fn can_disable_users(request: &ApiRequest<'_>) -> Result<bool, MethodError> {
     let context = request.context;
     let applications = phab_policy::ApplicationPolicies::from_config(&context.config);
@@ -241,17 +305,22 @@ async fn saved_header(database: &Database, phid: &str) -> Result<Option<String>,
 }
 
 /// The validation errors of `validateTransactions()`, in the order of the
-/// transaction types (`user.approve` before `user.disable`).
+/// transaction types (`user.approve` before `user.disable` before
+/// `user.admin`). `actor` is the acting user (`getActingAsPHID()`); the
+/// omnipotent actor of `Source::WebOmnipotent` passes every capability.
 async fn validate(
     request: &ApiRequest<'_>,
     (actor, user): (&str, &EditedUser),
     changes: &[Change],
+    source: Source,
 ) -> Result<Vec<&'static str>, MethodError> {
+    let is_omnipotent = source == Source::WebOmnipotent;
     let mut errors = Vec::new();
     for change in changes {
         if let Change::Approved(approved) = *change
             && approved != user.is_approved
             && !request.viewer.is_admin
+            && !is_omnipotent
         {
             errors.push("You must be an administrator to approve users.");
         }
@@ -260,12 +329,27 @@ async fn validate(
         if let Change::Disabled(disabled) = *change
             && disabled != user.is_disabled
         {
-            if !can_disable_users(request).await? {
+            if !is_omnipotent && !can_disable_users(request).await? {
                 // A policy exception, whose message PHP builds.
                 return Err(unsupported("users the actor may not disable"));
             }
             if actor == user.phid {
                 errors.push("You can not enable or disable your own account.");
+            }
+        }
+    }
+    for change in changes {
+        if let Change::Empower(admin) = *change
+            && admin != user.is_admin
+        {
+            if actor == user.phid {
+                errors.push(
+                    "After a time, your efforts fail. You can not adjust your own status as an \
+                     administrator.",
+                );
+            }
+            if !request.viewer.is_admin && !is_omnipotent {
+                errors.push("You must be an administrator to create administrators.");
             }
         }
     }
@@ -279,6 +363,25 @@ pub(crate) async fn plan(
     user: EditedUser,
     changes: &[Change],
 ) -> Result<Plan, MethodError> {
+    match plan_from(request, user, changes, Source::Conduit).await? {
+        Ok(plan) => Ok(plan),
+        Err(errors) => match errors.as_slice() {
+            [error] => Err(pager::core_error(format!(
+                "Validation errors:\n  - {error}"
+            ))),
+            _ => Err(unsupported("several validation errors")),
+        },
+    }
+}
+
+/// Plans the edit of `user` by `changes` from `source`, or the
+/// validation errors which stop it (`PhabricatorApplicationTransactionValidationException`).
+pub(crate) async fn plan_from(
+    request: &ApiRequest<'_>,
+    user: EditedUser,
+    changes: &[Change],
+    source: Source,
+) -> Result<Result<Plan, Vec<&'static str>>, MethodError> {
     let database = &request.context.database;
     let actor = request
         .viewer
@@ -297,15 +400,9 @@ pub(crate) async fn plan(
         }
     }
 
-    let errors = validate(request, (&actor, &user), changes).await?;
-    match errors.as_slice() {
-        [] => {}
-        [error] => {
-            return Err(pager::core_error(format!(
-                "Validation errors:\n  - {error}"
-            )));
-        }
-        _ => return Err(unsupported("several validation errors")),
+    let errors = validate(request, (&actor, &user), changes, source).await?;
+    if !errors.is_empty() {
+        return Ok(Err(errors));
     }
 
     // applyCapabilityChecks(): without transactions, the edit needs
@@ -316,16 +413,19 @@ pub(crate) async fn plan(
 
     let mut transactions = Vec::new();
     let mut is_disabled = user.is_disabled;
+    let mut is_admin = user.is_admin;
     for change in changes {
         let (old, new) = match *change {
             Change::Disabled(disabled) => (user.is_disabled, disabled),
             Change::Approved(approved) => (user.is_approved, approved),
+            Change::Empower(admin) => (user.is_admin, admin),
         };
         if old == new {
             continue;
         }
         match change {
             Change::Disabled(_) => is_disabled = new,
+            Change::Empower(_) => is_admin = new,
             Change::Approved(_) => return Err(unsupported("approvals, which send mail")),
         }
         transactions.push(Planned {
@@ -346,15 +446,17 @@ pub(crate) async fn plan(
     }
     let tokens = tokenize(&format!("{} {}", user.user_name, user.real_name));
     let herald_header = saved_header(database, &user.phid).await?;
-    Ok(Plan {
+    Ok(Ok(Plan {
         actor,
         user,
         is_disabled,
+        is_admin,
+        source,
         tokens,
         transactions,
         group_id: random::random_characters(32),
         herald_header,
-    })
+    }))
 }
 
 /// The publish task's data (`getWorkerState()`): users publish feed
@@ -402,10 +504,11 @@ pub(crate) async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), M
 
     // PhabricatorUser::save(): Lisk saves every column; only these change.
     phab_db::sqlx::query(&format!(
-        "UPDATE {} SET isDisabled = ?, dateModified = ? WHERE id = ?",
+        "UPDATE {} SET isDisabled = ?, isAdmin = ?, dateModified = ? WHERE id = ?",
         database.table("user", "user")
     ))
     .bind(plan.is_disabled)
+    .bind(plan.is_admin)
     .bind(now)
     .bind(user.id)
     .execute(&mut *connection)
@@ -454,7 +557,7 @@ pub(crate) async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), M
             old: &old,
             new: &new,
             metadata: &metadata,
-            content_source: CONDUIT_SOURCE,
+            content_source: plan.source.content_source(),
         };
         db_editor::insert_transaction(connection, &table, row, now).await?;
     }
@@ -483,6 +586,7 @@ mod tests {
             real_name: "Bob".to_owned(),
             is_disabled: false,
             is_approved: true,
+            is_admin: false,
             is_system_agent: bot,
             is_mailing_list: false,
             has_certificate: true,

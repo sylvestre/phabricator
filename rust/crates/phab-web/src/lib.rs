@@ -33,6 +33,7 @@ pub mod login;
 mod notifications;
 pub mod opt_in;
 mod people;
+mod people_admin;
 mod people_lists;
 mod people_logs;
 pub mod php;

@@ -9,6 +9,7 @@ pub mod profile;
 pub mod profile_image;
 pub mod query;
 pub mod search;
+pub mod web;
 pub mod whoami;
 
 use phab_conduit::{Application, Registry};
