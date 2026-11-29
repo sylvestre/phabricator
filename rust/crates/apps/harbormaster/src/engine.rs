@@ -44,6 +44,7 @@
 //! whose JSON PHP would encode differently on save; and lock logs
 //! (`daemon.lock-log` retention).
 
+pub mod finalize;
 mod http;
 mod lock;
 mod log;

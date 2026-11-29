@@ -662,7 +662,7 @@ pub async fn log_text(database: &Database, log_id: i64) -> Result<Vec<u8>, LogEr
 
 /// `HarbormasterBuildLogChunk::getChunkDisplayText()` of a row with its
 /// `id`, `encoding` and `chunk`.
-fn chunk_display_text(row: &MySqlRow) -> Result<Vec<u8>, LogError> {
+pub(crate) fn chunk_display_text(row: &MySqlRow) -> Result<Vec<u8>, LogError> {
     let id = rows::int(row, "id")?;
     let chunk: Vec<u8> = phab_db::sqlx::Row::try_get(row, "chunk").map_err(DbError::from)?;
     match rows::text(row, "encoding")?.as_str() {

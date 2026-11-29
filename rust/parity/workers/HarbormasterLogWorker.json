@@ -1,0 +1,134 @@
+[
+ {
+  "name": "log worker: a closed log in two text chunks",
+  "class": "HarbormasterLogWorker",
+  "data": {
+   "logPHID": "PHID-HMCL-paritylog00001",
+   "force": false
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HMCL-paritylog00001",
+  "setup": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlog (id, phid, buildTargetPHID, logSource, logType, duration, live, filePHID, byteLength, chunkFormat, lineMap, dateCreated, dateModified) VALUES (99001, 'PHID-HMCL-paritylog00001', 'PHID-HMBT-bq7ptcz2nqzfrxfyeg2f', 'parity', 'http-body', 1, 0, NULL, 0, 'text', '[]', 1794600000, 1794600000)",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlogchunk (id, logID, encoding, headOffset, tailOffset, size, chunk) VALUES (99001, 99001, 'text', 0, 12, 12, 'line one\\r\\nab')",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlogchunk (id, logID, encoding, headOffset, tailOffset, size, chunk) VALUES (99002, 99001, 'text', 12, 28, 16, 'c\\nline three\\nend')"
+  ]
+ },
+ {
+  "name": "log worker: a closed log of 2.75 MB (three gzip chunks)",
+  "class": "HarbormasterLogWorker",
+  "data": {
+   "logPHID": "PHID-HMCL-paritylog00001",
+   "force": false
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HMCL-paritylog00001",
+  "setup": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlog (id, phid, buildTargetPHID, logSource, logType, duration, live, filePHID, byteLength, chunkFormat, lineMap, dateCreated, dateModified) VALUES (99001, 'PHID-HMCL-paritylog00001', 'PHID-HMBT-bq7ptcz2nqzfrxfyeg2f', 'parity', 'http-body', 1, 0, NULL, 0, 'text', '[]', 1794600000, 1794600000)",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlogchunk (id, logID, encoding, headOffset, tailOffset, size, chunk) VALUES (99001, 99001, 'text', 0, 2750000, 2750000, REPEAT('abcdefghij\\n', 250000))"
+  ]
+ },
+ {
+  "name": "log worker: a closed log with its line map, compressed, without a file",
+  "class": "HarbormasterLogWorker",
+  "data": {
+   "logPHID": "PHID-HMCL-paritylog00001",
+   "force": false
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HMCL-paritylog00001",
+  "setup": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlog (id, phid, buildTargetPHID, logSource, logType, duration, live, filePHID, byteLength, chunkFormat, lineMap, dateCreated, dateModified) VALUES (99001, 'PHID-HMCL-paritylog00001', 'PHID-HMBT-bq7ptcz2nqzfrxfyeg2f', 'parity', 'http-body', 1, 0, NULL, 28, 'gzip', '[[],27,3,\"ZA==\"]', 1794600000, 1794600000)",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlogchunk (id, logID, encoding, headOffset, tailOffset, size, chunk) VALUES (99001, 99001, 'gzip', 0, 28, 28, FROM_BASE64('y8nMS1XIz0vl5UpMSubKAfFKMopSU7lS81IA'))"
+  ]
+ },
+ {
+  "name": "log worker: the same, forced (rebuilt and compressed again)",
+  "class": "HarbormasterLogWorker",
+  "data": {
+   "logPHID": "PHID-HMCL-paritylog00001",
+   "force": true
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HMCL-paritylog00001",
+  "setup": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlog (id, phid, buildTargetPHID, logSource, logType, duration, live, filePHID, byteLength, chunkFormat, lineMap, dateCreated, dateModified) VALUES (99001, 'PHID-HMCL-paritylog00001', 'PHID-HMBT-bq7ptcz2nqzfrxfyeg2f', 'parity', 'http-body', 1, 0, NULL, 28, 'gzip', '[[],27,3,\"ZA==\"]', 1794600000, 1794600000)",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlogchunk (id, logID, encoding, headOffset, tailOffset, size, chunk) VALUES (99001, 99001, 'gzip', 0, 28, 28, FROM_BASE64('y8nMS1XIz0vl5UpMSubKAfFKMopSU7lS81IA'))"
+  ]
+ },
+ {
+  "name": "log worker: a closed log without chunks",
+  "class": "HarbormasterLogWorker",
+  "data": {
+   "logPHID": "PHID-HMCL-paritylog00001",
+   "force": false
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HMCL-paritylog00001",
+  "setup": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlog (id, phid, buildTargetPHID, logSource, logType, duration, live, filePHID, byteLength, chunkFormat, lineMap, dateCreated, dateModified) VALUES (99001, 'PHID-HMCL-paritylog00001', 'PHID-HMBT-bq7ptcz2nqzfrxfyeg2f', 'parity', 'http-body', 1, 0, NULL, 0, 'text', '[]', 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "log worker: a closed log of 5.5 MB (a chunked file: left to PHP)",
+  "class": "HarbormasterLogWorker",
+  "data": {
+   "logPHID": "PHID-HMCL-paritylog00001",
+   "force": false
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HMCL-paritylog00001",
+  "setup": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlog (id, phid, buildTargetPHID, logSource, logType, duration, live, filePHID, byteLength, chunkFormat, lineMap, dateCreated, dateModified) VALUES (99001, 'PHID-HMCL-paritylog00001', 'PHID-HMBT-bq7ptcz2nqzfrxfyeg2f', 'parity', 'http-body', 1, 0, NULL, 0, 'text', '[]', 1794600000, 1794600000)",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlogchunk (id, logID, encoding, headOffset, tailOffset, size, chunk) VALUES (99001, 99001, 'text', 0, 5500000, 5500000, REPEAT('abcdefghij\\n', 500000))"
+  ]
+ },
+ {
+  "name": "log worker: log 1, already finalized",
+  "class": "HarbormasterLogWorker",
+  "data": {
+   "logPHID": "PHID-HMCL-6qvliah5not4f3uih6sd",
+   "force": false
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HMCL-6qvliah5not4f3uih6sd",
+  "setup": []
+ },
+ {
+  "name": "log worker: log 1, forced (its file destroyed: left to PHP)",
+  "class": "HarbormasterLogWorker",
+  "data": {
+   "logPHID": "PHID-HMCL-6qvliah5not4f3uih6sd",
+   "force": true
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HMCL-6qvliah5not4f3uih6sd",
+  "setup": []
+ },
+ {
+  "name": "log worker: a live log",
+  "class": "HarbormasterLogWorker",
+  "data": {
+   "logPHID": "PHID-HMCL-paritylog00001",
+   "force": false
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HMCL-paritylog00001",
+  "setup": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlog (id, phid, buildTargetPHID, logSource, logType, duration, live, filePHID, byteLength, chunkFormat, lineMap, dateCreated, dateModified) VALUES (99001, 'PHID-HMCL-paritylog00001', 'PHID-HMBT-bq7ptcz2nqzfrxfyeg2f', 'parity', 'http-body', 1, 1, NULL, 0, 'text', '[]', 1794600000, 1794600000)",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlogchunk (id, logID, encoding, headOffset, tailOffset, size, chunk) VALUES (99001, 99001, 'text', 0, 12, 12, 'line one\\r\\nab')",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildlogchunk (id, logID, encoding, headOffset, tailOffset, size, chunk) VALUES (99002, 99001, 'text', 12, 28, 16, 'c\\nline three\\nend')"
+  ]
+ },
+ {
+  "name": "log worker: a log which does not exist",
+  "class": "HarbormasterLogWorker",
+  "data": {
+   "logPHID": "PHID-HMCL-paritynone0000",
+   "force": false
+  },
+  "priority": 2000,
+  "objectPHID": "PHID-HMCL-paritynone0000",
+  "setup": []
+ }
+]

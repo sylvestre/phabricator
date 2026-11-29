@@ -266,6 +266,17 @@ evaluate, project watchers...), targets of revisions with a repository
 other step implementations, credentials, and lock logs
 (`daemon.lock-log`).
 
+`HarbormasterLogWorker` (`crates/apps/harbormaster/src/engine/finalize.rs`)
+finalizes closed build logs under PHP's `build.log(...)` lock: the line map
+and length rebuilt when missing (or forced), the text chunks compressed
+into `gzip` chunks of 1 MiB of text (`gzdeflate()`, byte for byte), and the
+log archived into a file (`harbormaster-log-<id>.log`, no one may see it,
+`application/octet-stream`) attached to the log. It plans everything
+before writing; left to PHP: logs of buildables of other objects than
+diffs, logs large enough for a chunked file, storage engines other than
+MySQL, and forced rebuilds of logs which have a file (PHP destroys it).
+Its scenarios are `parity/workers/HarbormasterLogWorker.json`.
+
 The import of Git commits (`crates/apps/diffusion/src/import`) runs the
 three steps discovery queues for each commit:
 `PhabricatorRepositoryGitCommitMessageParserWorker` (author, committer,

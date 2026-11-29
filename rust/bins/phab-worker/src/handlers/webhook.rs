@@ -363,8 +363,12 @@ async fn plan(database: &Database, config: &Config, data: &Value) -> Result<Plan
         .await
         .map_err(temporary)?;
     phid_list(&request.properties, "triggerPHIDs")?;
-    if config.truthy("daemon.lock-log") {
-        return Err(decline("lock logs (daemon.lock-log)"));
+    // PHP logs its global locks when `daemon.lock-log` has a retention
+    // policy.
+    if let Some(Value::Object(policies)) = config.value("phd.garbage-collection")
+        && policies.get("daemon.lock-log").is_some_and(php::is_truthy)
+    {
+        return Err(decline("global lock logs (daemon.lock-log)"));
     }
     Ok(Plan::Call {
         request: Box::new(request),

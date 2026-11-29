@@ -1832,6 +1832,7 @@ dependencies = [
  "phab-conduit",
  "phab-core",
  "phab-db",
+ "phab-diff",
  "phab-policy",
  "phab-remarkup",
  "serde_json",
@@ -2224,6 +2225,7 @@ name = "phab-worker"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "hex",
  "jiff",
  "md-5",
@@ -2239,6 +2241,7 @@ dependencies = [
  "phab-conduit",
  "phab-core",
  "phab-db",
+ "phab-diff",
  "reqwest",
  "rustix",
  "serde_json",

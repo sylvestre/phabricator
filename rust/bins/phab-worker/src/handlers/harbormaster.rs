@@ -1,11 +1,13 @@
 //! Harbormaster's workers ([`phab_app_harbormaster::engine`]):
 //! `HarbormasterBuildWorker`, which continues a build after a message or
-//! updates a buildable, and `HarbormasterTargetWorker`, which runs a build
-//! target's step. Both plan the whole task before the lease, and decline
-//! what isn't ported then.
+//! updates a buildable, `HarbormasterTargetWorker`, which runs a build
+//! target's step, and `HarbormasterLogWorker`, which finalizes a closed
+//! build log. They plan the whole task before the lease, and decline what
+//! isn't ported then.
 
 use std::sync::Arc;
 
+use phab_app_harbormaster::engine::finalize::{self, Finalized};
 use phab_app_harbormaster::engine::{self, EngineError, HttpClient, Mode};
 use phab_core::Config;
 use phab_db::Database;
@@ -17,6 +19,10 @@ use crate::task::ActiveTask;
 /// `HarbormasterBuildWorker`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BuildWorker;
+
+/// `HarbormasterLogWorker`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LogWorker;
 
 /// `HarbormasterTargetWorker`, which sends the requests of HTTP steps with
 /// its client; without one, those targets are left to PHP.
@@ -126,6 +132,42 @@ impl Handler for TargetWorker {
             self.run(work.data(), work.database, work.config, Mode::Run)
                 .await
                 .map_err(failure)
+        })
+    }
+}
+
+async fn finalize(
+    data: &Value,
+    database: &Database,
+    config: &Config,
+    mode: Mode,
+) -> Result<Finalized, EngineError> {
+    let context = crate::context(database, config);
+    finalize::log_worker(&context, data, crate::time(), mode).await
+}
+
+impl Handler for LogWorker {
+    fn class(&self) -> &'static str {
+        finalize::LOG_WORKER
+    }
+
+    fn inspect<'a>(&'a self, task: &'a Unleased<'a>) -> ClaimFuture<'a> {
+        Box::pin(async move {
+            claim(
+                finalize(task.data, task.database, task.config, Mode::Inspect)
+                    .await
+                    .map(|_| ()),
+            )
+        })
+    }
+
+    fn do_work<'a>(&'a self, work: &'a Work<'a>) -> WorkFuture<'a> {
+        Box::pin(async move {
+            match finalize(work.data(), work.database, work.config, Mode::Run).await {
+                Ok(Finalized::Done) => Ok(()),
+                Ok(Finalized::Yield(duration)) => Err(Failure::Yield(duration)),
+                Err(error) => Err(failure(error)),
+            }
         })
     }
 }

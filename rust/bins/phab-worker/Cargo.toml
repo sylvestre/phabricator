@@ -32,9 +32,11 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
+flate2.workspace = true
 hex.workspace = true
 md-5.workspace = true
 phab-db = { workspace = true, features = ["test-support"] }
+phab-diff.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "net"] }
 

@@ -20,6 +20,7 @@ pub fn registry() -> Registry {
     registry.register(feed_publisher::FeedPublisherWorker);
     registry.register(harbormaster::BuildWorker);
     registry.register(harbormaster::TargetWorker::default());
+    registry.register(harbormaster::LogWorker);
     registry.register(merge_conflict::MergeConflictWorker);
     registry.register(metamta::MetaMTAWorker::default());
     registry.register(publish::PublishWorker);

@@ -113,6 +113,18 @@ fn count(haystack: &[u8], needle: &[u8]) -> usize {
         .count()
 }
 
+/// `setByteLength(0)->setLineMap(array())`, then `updateLineMap()` with
+/// each block: the length and the `lineMap` column.
+pub(super) fn line_map_of<'a>(blocks: impl Iterator<Item = &'a [u8]>) -> (usize, String) {
+    let mut map = LineMap::default();
+    let mut length = 0;
+    for block in blocks {
+        map.update(block);
+        length += block.len();
+    }
+    (length, map.encode())
+}
+
 /// The log `append($text)` writes to a new log: chunks of at most
 /// `CHUNK_BYTE_LIMIT` bytes, the line map updated with each.
 pub(super) fn write(text: &[u8]) -> Log {
