@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 55 | – | 90 | 10 | 223 | 378 |
+| Web routes | 55 | – | 92 | 10 | 221 | 378 |
 
 All 3 methods not ported write.
 
@@ -758,14 +758,14 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/transactions/quote/{phid}/` | `PhabricatorApplicationTransactionCommentQuoteController` | partial | quote text for PHP comment forms: revision comments; removed comments and other objects 421 |
 | `/transactions/raw/{phid}/` | `PhabricatorApplicationTransactionCommentRawController` | partial | revision comments, as a page; the dialog (Ajax), removed comments and other objects 421 |
 | `/transactions/detail/{phid}/` | `PhabricatorApplicationTransactionDetailController` | partial | summary and test plan edits of revisions, as a page; the dialog (Ajax) and other transactions 421 |
-| `/transactions/showolder/{phid}/` | `PhabricatorApplicationTransactionShowOlderController` | not ported | timeline paging of PHP pages |
+| `/transactions/showolder/{phid}/` | `PhabricatorApplicationTransactionShowOlderController` | not ported | timeline paging of PHP pages: the Ajax answer is PHP's timeline markup (`PHUITimelineView` events with Javelin metadata, `getTitle()` of every transaction type, inline comment summaries, comment menus), which Rust doesn't render; left to PHP |
 | `/transactions/{old\|new}/{phid}/` | `PhabricatorApplicationTransactionValueController` | partial | the rules of the custom policy a policy transaction of a revision or an application set (`PhabricatorPolicyRulesView`), as a page; other values and transactions 404 as in PHP. The dialog (Ajax), transactions of other objects, policy values which aren't strings and rules of unknown classes or with unusual values 421 |
 | `/transactions/remarkuppreview/` | `PhabricatorApplicationTransactionRemarkupPreviewController` | not ported | Rust pages use `/rust-ui/preview` |
-| `/transactions/editengine/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorEditEngineListController` | not ported | admin: form configurations |
-| `/transactions/editengine/{engineKey}/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorEditEngineConfigurationListController` | not ported | admin: form configurations |
+| `/transactions/editengine/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorEditEngineListController` | partial | the builtin query (All Edit Engines, `edit_engines.rs`): the five configurable engines of the viewer's applications; saved queries, viewers with saved queries, parameters and query actions 421 |
+| `/transactions/editengine/{engineKey}/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorEditEngineConfigurationListController` | partial | the builtin queries (All, Create and Edit Forms, `edit_engines.rs`): the saved forms the viewer sees and the builtin form; engines not ported or the viewer can't use (PHP fails), forms with a subtype, saved queries, parameters and query actions 421 |
 | `/transactions/editengine/{engineKey}/edit/[{id}/][{editAction}/]` | `PhabricatorEditEngineConfigurationEditController` | not ported | write (form or action) |
 | `/transactions/editengine/{engineKey}/sort/{edit\|create}/` | `PhabricatorEditEngineConfigurationSortController` | not ported | write (form or action) |
-| `/transactions/editengine/{engineKey}/view/{key}/` | `PhabricatorEditEngineConfigurationViewController` | not ported | admin: form configurations |
+| `/transactions/editengine/{engineKey}/view/{key}/` | `PhabricatorEditEngineConfigurationViewController` | not ported | read-only, but its form preview renders every field of the engine (`getFieldsForConfig()`), not ported; left to PHP |
 | `/transactions/editengine/{engineKey}/save/{key}/` | `PhabricatorEditEngineConfigurationSaveController` | not ported | write (form or action) |
 | `/transactions/editengine/{engineKey}/reorder/{key}/` | `PhabricatorEditEngineConfigurationReorderController` | not ported | write (form or action) |
 | `/transactions/editengine/{engineKey}/defaults/{key}/` | `PhabricatorEditEngineConfigurationDefaultsController` | not ported | write (form or action) |

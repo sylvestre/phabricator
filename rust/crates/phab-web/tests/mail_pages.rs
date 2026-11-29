@@ -392,3 +392,91 @@ async fn pages_linked_from_mail() {
     );
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn edit_engine_forms() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
+               builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, \
+               dateModified, isEdit, createOrder, editOrder, subtype) VALUES \
+             (1, 'PHID-FORM-1', 'differential.revision', 'default', 'Create Revision', \
+               'users', '{}', 0, 1, 1, 1, 0, 0, 0, 'default'), \
+             (2, 'PHID-FORM-2', 'differential.revision', NULL, 'Edit Form', 'users', '{}', 0, \
+               0, 1, 1, 1, 0, 0, 'default'), \
+             (3, 'PHID-FORM-3', 'differential.revision', NULL, 'Secret', 'PHID-USER-alice', \
+               '{}', 1, 0, 1, 1, 0, 0, 0, 'default'), \
+             (4, 'PHID-FORM-4', 'projects.project', NULL, '', 'users', '{}', 0, 0, 1, 1, 0, \
+               0, 0, 'milestone')",
+        )
+        .await;
+    let engines = page(&test_db, "/transactions/editengine/", BOB).await;
+    let revision = engines.find("Configure Revision Forms").expect("revisions");
+    let projects = engines.find("Configure Project Forms").expect("projects");
+    assert!(revision < projects, "{engines}");
+    assert!(
+        engines.contains("href=\"/transactions/editengine/files.file/\""),
+        "{engines}"
+    );
+    page(&test_db, "/transactions/editengine/query/all/", BOB).await;
+
+    let forms = page(
+        &test_db,
+        "/transactions/editengine/differential.revision/",
+        BOB,
+    )
+    .await;
+    let second = forms.find("Form 2: Edit Form").expect("form 2");
+    let first = forms.find("Form 1: Create Revision").expect("form 1");
+    assert!(second < first, "{forms}");
+    // Bob can't see Alice's form, and the builtin form was saved.
+    assert!(!forms.contains("Secret"), "{forms}");
+    assert!(!forms.contains("Builtin"), "{forms}");
+    assert!(
+        forms.contains("href=\"/transactions/editengine/differential.revision/view/2/\""),
+        "{forms}"
+    );
+    let alice = page(
+        &test_db,
+        "/transactions/editengine/differential.revision/query/all/",
+        ALICE,
+    )
+    .await;
+    assert!(alice.contains("Form 3: Secret"), "{alice}");
+    let create = page(
+        &test_db,
+        "/transactions/editengine/differential.revision/query/create/",
+        BOB,
+    )
+    .await;
+    assert!(
+        create.contains("Form 1:") && !create.contains("Form 2:"),
+        "{create}"
+    );
+    let files = page(&test_db, "/transactions/editengine/files.file/", BOB).await;
+    assert!(files.contains("Create File"), "{files}");
+    assert!(files.contains("Builtin"), "{files}");
+    assert!(
+        files.contains("href=\"/transactions/editengine/files.file/view/default/\""),
+        "{files}"
+    );
+    assert_eq!(
+        fallback(&test_db, "/transactions/editengine/projects.project/", BOB).await,
+        "a form with a subtype"
+    );
+    assert_eq!(
+        fallback(&test_db, "/transactions/editengine/maniphest.task/", BOB).await,
+        "an edit engine not ported"
+    );
+    fallback(
+        &test_db,
+        "/transactions/editengine/differential.revision/query/abc/",
+        BOB,
+    )
+    .await;
+    fallback(&test_db, "/transactions/editengine/?order=newest", BOB).await;
+    test_db.drop_databases().await;
+}

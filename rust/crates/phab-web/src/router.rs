@@ -7,8 +7,8 @@ use axum::{Router, routing};
 use crate::state::WebState;
 use crate::{
     actions, assets, changeset_view, comment_edit, dashboards, datasource, diff_create, diff_page,
-    diffusion, favorites, feed, files, flags, harbormaster, herald, inline_edit, login,
-    notifications, opt_in, people, people_lists, preview, project_edit, project_manage,
+    diffusion, edit_engines, favorites, feed, files, flags, harbormaster, herald, inline_edit,
+    login, notifications, opt_in, people, people_lists, preview, project_edit, project_manage,
     project_members, projects, queue, revision, revision_edit, revision_pages, settings,
     subscriptions, transactions, typeahead, web_edit,
 };
@@ -288,6 +288,22 @@ fn transaction_routes<S: WebState>() -> Router<Arc<S>> {
         .route(
             "/transactions/remove/{phid}/",
             routing::get(transactions::remove::<S>).post(comment_edit::remove::<S>),
+        )
+        .route(
+            "/transactions/editengine/",
+            crate::system::read_only(edit_engines::engines::<S>),
+        )
+        .route(
+            "/transactions/editengine/query/{key}/",
+            crate::system::read_only(edit_engines::engines_query::<S>),
+        )
+        .route(
+            "/transactions/editengine/{engine}/",
+            crate::system::read_only(edit_engines::forms::<S>),
+        )
+        .route(
+            "/transactions/editengine/{engine}/query/{key}/",
+            crate::system::read_only(edit_engines::forms_query::<S>),
         )
         .route(
             "/transactions/old/{phid}/",

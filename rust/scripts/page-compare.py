@@ -47,6 +47,9 @@ PAGES = [
     "/diffusion/identity/", "/diffusion/identity/query/all/", "/diffusion/identity/view/1/",
     "/diffusion/identity/view/4/", "/diffusion/lint/",
     "/diffusion/external/?id=9f1c2e3d4b5a",
+    "/transactions/editengine/", "/transactions/editengine/differential.revision/",
+    "/transactions/editengine/differential.revision/query/create/",
+    "/transactions/editengine/files.file/",
 ]
 
 # Words of the page chrome (menus, footers) that differ by design.
