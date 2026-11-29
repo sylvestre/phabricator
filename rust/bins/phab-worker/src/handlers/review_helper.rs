@@ -98,15 +98,12 @@ fn decline(reason: &str) -> Failure {
     Failure::Decline(reason.to_owned())
 }
 
-/// `DifferentialRevisionQuery::withPHIDs()` as the omnipotent viewer: not
-/// a revision whose repository is gone (`willFilterPage()`).
+/// `DifferentialRevisionQuery::withPHIDs()` as the omnipotent viewer, who
+/// sees revisions whose repository is gone too.
 async fn load_revision(database: &Database, phid: &str) -> Result<Option<Revision>, DbError> {
     let sql = format!(
-        "SELECT r.id, r.authorPHID, r.viewPolicy, r.repositoryPHID, r.dateCreated FROM {} r \
-         WHERE r.phid = ? AND (r.repositoryPHID IS NULL OR r.repositoryPHID = '' OR EXISTS \
-         (SELECT 1 FROM {} p WHERE p.phid = r.repositoryPHID))",
+        "SELECT id, authorPHID, viewPolicy, repositoryPHID, dateCreated FROM {} WHERE phid = ?",
         database.table("differential", "differential_revision"),
-        database.table("repository", "repository"),
     );
     let Some(row) = phab_db::sqlx::query(&sql)
         .bind(phid)

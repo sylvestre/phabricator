@@ -130,17 +130,13 @@ async fn load(database: &Database, phid: &str) -> Result<Option<Request>, Failur
 }
 
 /// The table of the object's transactions, if `PhabricatorObjectQuery`
-/// loads it: revisions (whose repository loads), commits (whose
-/// repository loads) and webhooks.
+/// loads it: revisions, commits (whose repository loads) and webhooks.
 async fn object_transactions(database: &Database, phid: &str) -> Result<Option<String>, Failure> {
     let (exists, transactions) = match Phid::new(phid).phid_type().as_str() {
         "DREV" => (
             format!(
-                "SELECT 1 FROM {} r WHERE r.phid = ? AND (r.repositoryPHID IS NULL OR \
-                 r.repositoryPHID = '' OR EXISTS (SELECT 1 FROM {} p WHERE p.phid = \
-                 r.repositoryPHID))",
+                "SELECT 1 FROM {} WHERE phid = ?",
                 database.table("differential", "differential_revision"),
-                database.table("repository", "repository"),
             ),
             database.table("differential", "differential_transaction"),
         ),

@@ -3,9 +3,9 @@
 //!
 //! Revisions are loaded as `DifferentialRevisionQuery` loads them for the
 //! omnipotent viewer, with `needActiveDiffs(true)`: in `dateModified`
-//! order, newest first, without those whose repository is gone
-//! (`willFilterPage()`), each with the diff of the highest ID as its
-//! active diff.
+//! order, newest first (also those whose repository is gone, which
+//! `willFilterPage()` keeps for the omnipotent viewer), each with the diff
+//! of the highest ID as its active diff.
 
 use std::collections::{HashMap, HashSet};
 
@@ -71,12 +71,10 @@ pub async fn load_revisions(
         return Ok(Vec::new());
     }
     let sql = format!(
-        "SELECT r.id, r.phid, r.status, r.repositoryPHID FROM {} r WHERE r.phid IN ({}) AND \
-         (r.repositoryPHID IS NULL OR r.repositoryPHID = '' OR EXISTS (SELECT 1 FROM {} p \
-         WHERE p.phid = r.repositoryPHID)) ORDER BY r.dateModified DESC, r.id DESC",
+        "SELECT id, phid, status, repositoryPHID FROM {} WHERE phid IN ({}) ORDER BY \
+         dateModified DESC, id DESC",
         database.table("differential", "differential_revision"),
         phab_db::placeholders(phids.len()),
-        database.table("repository", "repository"),
     );
     let found = phab_db::bind_all(phab_db::sqlx::query(&sql), phids.iter().map(String::as_str))
         .fetch_all(database.pool())
