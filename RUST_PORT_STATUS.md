@@ -1119,3 +1119,20 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
 - Question for production: the dev stack requires test plans (the PHP default), so every
   moz-phab stack submit is refused there; production presumably sets
   `differential.require-test-plan-field` to false.
+
+## 2026-11-29: mentions in new revisions, the revision list queries
+
+- `differential.revision.edit` writes mentions in new revisions' texts as PHP does.
+  Commit references, "Depends on" and embedded files in new revisions still go to PHP.
+- `/differential/query/{active,authored,all,action-not-accepted}/` are Rust pages
+  (routed for opt-in users); saved queries and query actions go to PHP.
+- `/differential/preview/` and the inline editor's rendering operations stay with PHP;
+  the inventory says what blocks them.
+- Verified: `mozphab.json` (admin) 19 same / 6 to PHP / 1 DIFFERENT, the known
+  same-second tie of merge checks (same on 2 of 3 reruns alone); `mentions.json`,
+  `references.json`, `create.json`, `stack.json` 23 / 32; nginx routing 183 ok; pages:
+  the new queries render in Rust with the known gaps (no advanced search form).
+  `phab-app-differential` and `phab-web` tests: 475 passed.
+- A reboot during the merge left the 13 files it touched empty in the main checkout
+  (restored from git), and nginx restarted with the empty `rust-web.conf`, serving every
+  page from PHP until it was reloaded. tinyproxy didn't restart either.
