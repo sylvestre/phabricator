@@ -28,6 +28,7 @@
     {% include "dashboard_columns.html" %}
     {%- when Content::Empty(title, message) %}
     <p class="notice"><strong>{{ title }}</strong> {{ message }}</p>
+    {%- when Content::Nothing %}
     {%- when Content::Sections(sections) %}
     {%- include "system_sections.html" %}
     {%- endmatch %}

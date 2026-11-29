@@ -31,6 +31,10 @@ pub(crate) enum Content {
     Dashboard(Vec<ColumnView>),
     /// An empty state: its title and message.
     Empty(&'static str, &'static str),
+    /// Nothing: the home menu adds its upload target to every item's
+    /// content (`PhabricatorHomeProfileMenuEngine::buildItemViewContent()`),
+    /// which is then never empty.
+    Nothing,
     /// The sections of the home page.
     Sections(Vec<Section>),
 }
@@ -91,6 +95,7 @@ async fn render<S: WebState>(
     let (heading, content) = match selected {
         Some(index) => {
             let content = match &resolved[index].content {
+                ItemContent::Nothing if matches!(engine.owner, Owner::Home) => Content::Nothing,
                 ItemContent::Nothing => Content::Empty("Empty", "There is nothing here."),
                 // `PhabricatorDashboardProfileMenuItem::newPageContent()`.
                 ItemContent::Dashboard(None) => Content::Empty(

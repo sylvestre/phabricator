@@ -1194,3 +1194,17 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
   (the one: a same-second ordering, same when rerun alone twice); routing 223 ok;
   Differential and web tests 504 passed.
 - Inventory: web 56 Rust / 108 partial / 16 ported not routed / 198 not ported.
+
+## 2026-11-29 (late morning): the profile menu engine
+
+- One engine (`crates/phab-web/src/profile_menu/`) for the home, favorites, portal and
+  project menus: item pages (`view/`), configure lists, and hiding, pinning and
+  reordering items, written as `PhabricatorProfileMenuEditor` writes them. The item
+  forms (`edit/`, `new/`, `builtin/`) and unported item types stay with PHP.
+- Fix: the home menu shows no "There is nothing here." on an item page; PHP's home engine
+  adds its upload target to every item's content.
+- Verified: `menu-items.json` + `dashboards.json` (admin) 27 same / 11 to PHP,
+  `menu-items-alice.json` 7 same; pages: the same data with the known gaps; routing
+  236 ok; phab-web, dashboard and conduit tests 366 passed.
+- Inventory: web 57 Rust / 127 partial / 16 ported not routed (W7 login and People admin)
+  / 178 not ported.

@@ -552,6 +552,8 @@ async fn menus(test_db: &TestDatabase) {
     let text = page(test_db, "/home/menu/view/20/", BOB).await;
     assert!(text.contains("<title>Mine · Phabricator</title>"), "{text}");
     assert!(text.contains("portal-divider"), "{text}");
+    // The home menu's upload target fills every item's content.
+    assert!(!text.contains("There is nothing here."), "{text}");
     assert!(text.contains("<a href=\"/applications/\"><span class=\"fa fa-ellipsis-h\" aria-hidden=\"true\"></span> More Applications</a>"), "{text}");
     let text = page(test_db, "/home/menu/view/20/", ALICE).await;
     assert!(
