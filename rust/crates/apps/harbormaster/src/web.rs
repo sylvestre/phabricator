@@ -652,20 +652,106 @@ pub async fn log_text(database: &Database, log_id: i64) -> Result<Vec<u8>, LogEr
         .await
         .map_err(DbError::from)?
     {
-        let id = rows::int(&row, "id")?;
-        let chunk: Vec<u8> = phab_db::sqlx::Row::try_get(&row, "chunk").map_err(DbError::from)?;
-        match rows::text(&row, "encoding")?.as_str() {
-            "text" => text.extend_from_slice(&chunk),
-            // `gzinflate()`: raw deflate.
-            "gzip" => {
-                flate2::read::DeflateDecoder::new(chunk.as_slice())
-                    .read_to_end(&mut text)
-                    .map_err(|_| LogError::Chunk(id))?;
-            }
-            _ => return Err(LogError::Chunk(id)),
-        }
+        text.extend(chunk_display_text(&row)?);
     }
     Ok(text)
+}
+
+/// `HarbormasterBuildLogChunk::getChunkDisplayText()` of a row with its
+/// `id`, `encoding` and `chunk`.
+fn chunk_display_text(row: &MySqlRow) -> Result<Vec<u8>, LogError> {
+    let id = rows::int(row, "id")?;
+    let chunk: Vec<u8> = phab_db::sqlx::Row::try_get(row, "chunk").map_err(DbError::from)?;
+    match rows::text(row, "encoding")?.as_str() {
+        "text" => Ok(chunk),
+        // `gzinflate()`: raw deflate.
+        "gzip" => {
+            let mut text = Vec::new();
+            flate2::read::DeflateDecoder::new(chunk.as_slice())
+                .read_to_end(&mut text)
+                .map_err(|_| LogError::Chunk(id))?;
+            Ok(text)
+        }
+        _ => Err(LogError::Chunk(id)),
+    }
+}
+
+/// A `harbormaster_buildlogchunk` row: the bytes it holds, and its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogChunk {
+    /// `headOffset`.
+    pub head: i64,
+    /// `tailOffset`.
+    pub tail: i64,
+    /// `getChunkDisplayText()`.
+    pub text: Vec<u8>,
+}
+
+/// The chunks `HarbormasterBuildLog::loadData()` reads for the bytes
+/// `offset` to `end`: those starting before `end` and ending at or after
+/// `offset`, by their first byte.
+pub async fn log_chunks(
+    database: &Database,
+    log_id: i64,
+    (offset, end): (i64, i64),
+) -> Result<Vec<LogChunk>, LogError> {
+    let sql = format!(
+        "SELECT id, encoding, chunk, headOffset, tailOffset FROM {} WHERE logID = ? AND \
+         headOffset < ? AND tailOffset >= ? ORDER BY headOffset ASC, id ASC",
+        database.table("harbormaster", "harbormaster_buildlogchunk"),
+    );
+    let mut chunks = Vec::new();
+    for row in phab_db::sqlx::query(&sql)
+        .bind(log_id)
+        .bind(end)
+        .bind(offset)
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?
+    {
+        chunks.push(LogChunk {
+            head: rows::int(&row, "headOffset")?,
+            tail: rows::int(&row, "tailOffset")?,
+            text: chunk_display_text(&row)?,
+        });
+    }
+    Ok(chunks)
+}
+
+/// What rendering a log reads besides its chunks: `live`, the `lineMap`
+/// as Lisk decodes it, and the sum of its chunk sizes (which older logs
+/// without `byteLength` are measured by).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogLayout {
+    /// `live`.
+    pub live: bool,
+    /// `lineMap`.
+    pub line_map: Value,
+    /// `SUM(size)` of the chunks.
+    pub chunk_bytes: i64,
+}
+
+/// The [`LogLayout`] of the log `log_id`.
+pub async fn log_layout(database: &Database, log_id: i64) -> Result<LogLayout, DbError> {
+    let row = phab_db::sqlx::query(&format!(
+        "SELECT live, lineMap FROM {} WHERE id = ?",
+        database.table("harbormaster", "harbormaster_buildlog"),
+    ))
+    .bind(log_id)
+    .fetch_one(database.pool())
+    .await?;
+    let total = phab_db::sqlx::query(&format!(
+        "SELECT CAST(COALESCE(SUM(size), 0) AS SIGNED) AS total FROM {} WHERE logID = ?",
+        database.table("harbormaster", "harbormaster_buildlogchunk"),
+    ))
+    .bind(log_id)
+    .fetch_one(database.pool())
+    .await?;
+    Ok(LogLayout {
+        live: rows::flag(&row, "live")?,
+        line_map: rows::json(&row, "lineMap")?,
+        chunk_bytes: rows::int(&total, "total")?,
+    })
 }
 
 /// The transactions of one Harbormaster object type.

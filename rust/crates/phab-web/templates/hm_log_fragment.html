@@ -1,0 +1,17 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="profile-header">
+  <h1><span class="fa fa-file-text-o" aria-hidden="true"></span> Build Log {{ id }}</h1>
+  <p class="muted"><a href="/harbormaster/log/view/{{ id }}/">Build Log {{ id }}</a> / Fragment</p>
+</header>
+<section class="hm-log">
+  <h3>Standalone Log Fragment</h3>
+  <table class="hm-log-lines">
+    {%- for row in rows %}
+    {%- if let Some((number, href, text)) = row.line %}<tr{% if row.highlighted %} class="hm-log-highlight"{% endif %}><th><a href="{{ href }}">{{ number }}</a></th><td>{{ text }}</td></tr>
+    {%- else %}<tr><th></th><td>{% for (text, icon, href) in row.links %}{% if !loop.first %} &middot; {% endif %}<a href="{{ href }}">{% if !icon.is_empty() %}<span class="fa {{ icon }}" aria-hidden="true"></span> {% endif %}{{ text }}</a>{% endfor %}</td></tr>
+    {%- endif %}
+    {%- endfor %}
+  </table>
+</section>
+{% endblock %}

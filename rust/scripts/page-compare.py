@@ -30,6 +30,8 @@ PAGES = [
     "/diffusion/2/history/master/", "/diffusion/2/branches/", "/diffusion/2/tags/",
     "/harbormaster/", "/harbormaster/build/1/", "/harbormaster/plan/1/",
     "/B1", "/harbormaster/lint/1/", "/harbormaster/unit/1/", "/harbormaster/unit/view/1/",
+    "/harbormaster/log/render/1/", "/harbormaster/log/render/1/$3-5",
+    "/harbormaster/log/download/1/",
     "/settings/user/alice/", "/settings/user/alice/page/datetime/",
     "/dashboard/", "/applications/", "/file/", "/flag/", "/conduit/",
     "/feed/query/all/", "/feed/7709175067316311499/", "/feed/7710881926747863418/",

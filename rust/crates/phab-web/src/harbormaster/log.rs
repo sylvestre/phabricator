@@ -2,17 +2,30 @@
 //! a build log, with links to its build. PHP's view loads the lines as
 //! they are scrolled to and highlights ranges (`$12-14`); this page shows
 //! the log, or its last lines with `?l=`, like the build page does.
+//!
+//! `/harbormaster/log/download/<id>/`
+//! (`HarbormasterBuildLogDownloadController`) redirects to the file the
+//! log was archived to (`newDownloadResponse()`; PHP writes nothing), or
+//! explains why it can't. Workflow requests, which PHP answers with JSON,
+//! and files attached to other objects than the log are left to PHP.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use askama::Template;
+use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Method, Uri};
+use axum::response::{IntoResponse, Response};
+use phab_app_files as files;
 use phab_app_harbormaster::web::{self as harbormaster, Lookup};
+use phab_core::Phid;
 
 use super::build::{LogView, line_limit, log_view};
 use super::{Scope, method_error};
 use crate::error::PageError;
+use crate::login::request::LoginRequest;
+use crate::project_edit::DialogPage;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
@@ -86,4 +99,98 @@ pub(crate) async fn show<S: WebState>(
         build_id,
         log: view,
     }))
+}
+
+/// The file of `log`, if the viewer sees it (`PhabricatorFileQuery`): the
+/// log grants it, as the object it is attached to.
+async fn log_file<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    log: &harbormaster::Log,
+    file_phid: &str,
+) -> Result<Option<files::File>, PageError> {
+    let database = state.database();
+    let found = files::load_by_phids(database, &[Phid::new(file_phid)]).await?;
+    if found.is_empty() {
+        return Ok(None);
+    }
+    if !files::originals(database, &found).await?.is_empty() {
+        return Err(PageError::Fallback("log files which are thumbnails"));
+    }
+    let attachments = files::attached_objects(database, &found).await?;
+    let mut granted = HashSet::new();
+    match attachments.get(&Phid::new(file_phid)) {
+        Some(objects) if objects.contains(&log.phid) => {
+            granted.insert(Phid::new(file_phid));
+        }
+        Some(objects) if !objects.is_empty() => {
+            return Err(PageError::Fallback("log files attached to other objects"));
+        }
+        _ => {}
+    }
+    let visible = files::visible(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        found,
+        &granted,
+        state.now(),
+    )
+    .await
+    .map_err(super::internal)?;
+    Ok(visible.into_iter().next())
+}
+
+/// `GET|POST /harbormaster/log/download/<id>/`.
+pub(crate) async fn download<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<i64>,
+    method: Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer
+        .require_application(state, super::APPLICATION)
+        .await?;
+    let scope = Scope::new(state, &viewer);
+    let log = match harbormaster::log(&scope.request(), id)
+        .await
+        .map_err(method_error)?
+    {
+        Lookup::Visible(log) => log,
+        Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
+    };
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if request.exists("__ajax__") || request.exists("__wflow__") {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    let cancel = format!("/harbormaster/log/view/{id}/");
+    let dialog = |title: &'static str, body: &'static str| {
+        let current = uri.path_and_query().map_or("/", |path| path.as_str());
+        Page(DialogPage::new(
+            Shell::for_user(state.config(), &viewer, title, current),
+            title,
+            vec![body],
+            uri.path().to_owned(),
+            None,
+            cancel.clone(),
+        ))
+        .into_response()
+    };
+    let Some(file_phid) = log.file_phid.as_deref().filter(|phid| !phid.is_empty()) else {
+        return Ok(dialog(
+            "Log Not Finalized",
+            "Logs must be fully written and processed before they can be downloaded. This log \
+             is still being written or processed.",
+        ));
+    };
+    let Some(file) = log_file(state, &viewer, &log, file_phid).await? else {
+        return Ok(dialog(
+            "Unable to Load File",
+            "Unable to load the file for this log. The file may have been destroyed.",
+        ));
+    };
+    Ok(request.redirect_external(&file.download_uri(state.config())))
 }

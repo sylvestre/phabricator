@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 56 | – | 95 | 16 | 211 | 378 |
+| Web routes | 56 | – | 97 | 16 | 209 | 378 |
 
 All 3 methods not ported write.
 
@@ -555,8 +555,8 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/harbormaster/unit/view/{id}/` | `HarbormasterUnitMessageViewController` | Rust | one unit result, with all its details |
 | `/harbormaster/lint/{id}/` | `HarbormasterLintMessagesController` | Rust | all the lint messages of a buildable |
 | `/harbormaster/log/view/{id}/[${lines}]` | `HarbormasterBuildLogViewController` | partial | without `$lines`; the whole log, or its last lines (`?l=`) |
-| `/harbormaster/log/render/{id}/[${lines}]` | `HarbormasterBuildLogRenderController` | not ported | log rendering of PHP pages |
-| `/harbormaster/log/download/{id}/` | `HarbormasterBuildLogDownloadController` | not ported | log download (writes a file) |
+| `/harbormaster/log/render/{id}/[${lines}]` | `HarbormasterBuildLogRenderController` | partial | the Ajax fragments of PHP's log view, as PHP's JSON, and the standalone fragment page (in Rust's interface); Ajax fragments with "Show More" or "Follow Log" rows (whose icons make PHP list a CSS package), logs PHP fails on (no line map, bytes no chunk holds), parameters which aren't plain integers, lines which aren't UTF-8 and Quicksand requests 421 |
+| `/harbormaster/log/download/{id}/` | `HarbormasterBuildLogDownloadController` | partial | the redirect to the file the log was archived to (PHP writes nothing), and the dialogs of logs without a file; workflow requests and files attached to other objects 421 |
 
 ### Help (`PhabricatorHelpApplication`)
 

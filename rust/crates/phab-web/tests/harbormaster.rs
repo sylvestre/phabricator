@@ -1061,6 +1061,149 @@ async fn commands(test_db: &TestDatabase) {
     );
 }
 
+/// Log fragments (`/harbormaster/log/render/`) and log downloads: log 3
+/// is archived to a file only the log grants, log 4 is live and its file
+/// is gone.
+async fn log_fragments(test_db: &TestDatabase) {
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_harbormaster`.harbormaster_buildlog (id, phid, logSource, \
+               logType, duration, live, dateCreated, dateModified, buildTargetPHID, filePHID, \
+               byteLength, chunkFormat, lineMap) VALUES \
+             (3, 'PHID-HMCL-3', 'remote', 'stdout', NULL, 0, 9, 10, 'PHID-HMBT-1', \
+               'PHID-FILE-3', 14, 'text', '[[],13,3,\"\"]'), \
+             (4, 'PHID-HMCL-4', 'remote', 'stdout', NULL, 1, 9, 10, 'PHID-HMBT-1', \
+               'PHID-FILE-gone', 14, 'text', '[[],13,3,\"\"]'); \
+             INSERT INTO `{ns}_harbormaster`.harbormaster_buildlogchunk (logID, encoding, size, \
+               chunk, headOffset, tailOffset) VALUES \
+             (3, 'text', 14, 'one\\ntwo\\nthree\\n', 0, 14), \
+             (4, 'text', 14, 'one\\ntwo\\nthree\\n', 0, 14); \
+             INSERT INTO `{ns}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy) VALUES \
+             (3, 'PHID-FILE-3', 'harbormaster-log-3.log', 'application/octet-stream', 14, \
+               'blob', 'raw', '3', 1, 1, NULL, 'secret3xxxxxxxxxxxxx', '{}', 'k', 'no-one'); \
+             INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
+               attachmentMode, dateCreated, dateModified) VALUES \
+             ('PHID-HMCL-3', 'PHID-FILE-3', NULL, 'attach', 1, 1)",
+        )
+        .await;
+    let answer = page(
+        test_db,
+        "/harbormaster/log/render/3/?__ajax__=1&__metablock__=2",
+        ALICE,
+    )
+    .await;
+    assert_eq!(
+        answer,
+        "for (;;);{\"error\":null,\"payload\":{\"markup\":\"\\u003ctable \
+         class=\\\"harbormaster-log-table PhabricatorMonospaced\\\" \
+         data-sigil=\\\"phabricator-source\\\" data-meta=\\\"2_0\\\"\\u003e\\u003ctr\\u003e\
+         \\u003cth\\u003e\\u003ca href=\\\"\\/harbormaster\\/log\\/view\\/3\\/$1\\\" \
+         data-n=\\\"1\\\"\\u003e\\u003c\\/a\\u003e\\u003c\\/th\\u003e\\u003ctd\\u003eone\\n\
+         \\u003c\\/td\\u003e\\u003c\\/tr\\u003e\\u003ctr\\u003e\\u003cth\\u003e\\u003ca \
+         href=\\\"\\/harbormaster\\/log\\/view\\/3\\/$2\\\" data-n=\\\"2\\\"\\u003e\\u003c\\/a\
+         \\u003e\\u003c\\/th\\u003e\\u003ctd\\u003etwo\\n\\u003c\\/td\\u003e\\u003c\\/tr\\u003e\
+         \\u003ctr\\u003e\\u003cth\\u003e\\u003ca href=\\\"\\/harbormaster\\/log\\/view\\/3\\/$3\
+         \\\" data-n=\\\"3\\\"\\u003e\\u003c\\/a\\u003e\\u003c\\/th\\u003e\\u003ctd\\u003ethree\
+         \\n\\u003c\\/td\\u003e\\u003c\\/tr\\u003e\\u003c\\/table\\u003e\"},\
+         \"javelin_metadata\":[{\"uri\":\"\\/harbormaster\\/log\\/view\\/3\\/\"}]}"
+    );
+    let answer = page(test_db, "/harbormaster/log/render/3/$2?__ajax__=1", ALICE).await;
+    assert!(
+        answer.contains(
+            "\\u003ctr class=\\\"phabricator-source-highlight\\\"\\u003e\\u003cth\\u003e\\u003ca \
+             href=\\\"\\/harbormaster\\/log\\/view\\/3\\/$2\\\""
+        ),
+        "{answer}"
+    );
+    assert_eq!(
+        status(test_db, "/harbormaster/log/render/3/$x", ALICE).await,
+        StatusCode::NOT_FOUND
+    );
+    // Only the head, from the second line: the rest is behind "Show More",
+    // whose icons PHP's answer lists the CSS of.
+    assert_eq!(
+        fallback(
+            test_db,
+            "/harbormaster/log/render/3/?__ajax__=1&headOffset=4&tail=0&head=1",
+            Some(ALICE)
+        )
+        .await,
+        "log fragments with expand or follow rows"
+    );
+    let page_text = page(
+        test_db,
+        "/harbormaster/log/render/3/?headOffset=4&tail=0&head=1",
+        ALICE,
+    )
+    .await;
+    assert!(page_text.contains("Standalone Log Fragment"), "{page_text}");
+    assert!(page_text.contains("<td>two\n</td>"), "{page_text}");
+    assert!(!page_text.contains("<td>one"), "{page_text}");
+    assert!(page_text.contains("Show More (6 Bytes)"), "{page_text}");
+    // A live log ends with "Follow Log".
+    assert_eq!(
+        fallback(
+            test_db,
+            "/harbormaster/log/render/4/?__ajax__=1",
+            Some(ALICE)
+        )
+        .await,
+        "log fragments with expand or follow rows"
+    );
+    let page_text = page(test_db, "/harbormaster/log/render/4/", ALICE).await;
+    assert!(page_text.contains("Follow Log"), "{page_text}");
+    // PHP fails on logs without a line map.
+    assert_eq!(
+        fallback(
+            test_db,
+            "/harbormaster/log/render/1/?__ajax__=1",
+            Some(ALICE)
+        )
+        .await,
+        "log line maps PHP can't read"
+    );
+    assert_eq!(
+        fallback(
+            test_db,
+            "/harbormaster/log/render/3/?__ajax__=1&head=1e3",
+            Some(ALICE)
+        )
+        .await,
+        "log parameters which aren't integers"
+    );
+
+    // Downloads redirect to the file the log grants.
+    let response = get(test_db, "/harbormaster/log/download/3/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert!(
+        response.headers()[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .ends_with("/file/download/secret3xxxxxxxxxxxxx/PHID-FILE-3/harbormaster-log-3.log"),
+        "{:?}",
+        response.headers()
+    );
+    let page_text = page(test_db, "/harbormaster/log/download/1/", ALICE).await;
+    assert!(page_text.contains("Log Not Finalized"), "{page_text}");
+    let page_text = page(test_db, "/harbormaster/log/download/4/", ALICE).await;
+    assert!(page_text.contains("Unable to Load File"), "{page_text}");
+    assert_eq!(
+        fallback(
+            test_db,
+            "/harbormaster/log/download/3/?__wflow__=true",
+            Some(ALICE)
+        )
+        .await,
+        "a workflow request"
+    );
+    assert_eq!(
+        status(test_db, "/harbormaster/log/download/99/", ALICE).await,
+        StatusCode::NOT_FOUND
+    );
+}
+
 async fn checks(test_db: &TestDatabase) {
     // File artifacts show the file, or that it is restricted.
     let page = page_as(test_db, "/harbormaster/build/1/", ALICE).await;
@@ -1105,6 +1248,7 @@ async fn harbormaster_pages_show_what_the_viewer_may_see() {
     plans(&test_db).await;
     lists(&test_db).await;
     more_pages(&test_db).await;
+    log_fragments(&test_db).await;
     revision(&test_db).await;
     // Adds a target to build 3, and a command to build 1.
     results(&test_db).await;

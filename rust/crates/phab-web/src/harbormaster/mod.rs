@@ -15,6 +15,7 @@ mod buildable;
 mod command;
 mod lists;
 mod log;
+mod log_render;
 mod plan;
 mod results;
 mod revision;
@@ -42,7 +43,8 @@ pub(crate) use command::{
 pub(crate) use lists::{
     build_query, buildables as buildable_list, builds as build_list, plan_query, plans as plan_list,
 };
-pub(crate) use log::show as log;
+pub(crate) use log::{download as log_download, show as log};
+pub(crate) use log_render::{show as log_render, show_lines as log_render_lines};
 pub(crate) use plan::show as plan;
 pub(crate) use results::{
     lint_page as lint_messages, unit_page as unit_messages, unit_view as unit_message,

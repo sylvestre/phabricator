@@ -200,6 +200,19 @@ fn harbormaster_routes<S: WebState>() -> Router<Arc<S>> {
             routing::get(harbormaster::log::<S>),
         )
         .route(
+            "/harbormaster/log/render/{id}/",
+            routing::get(harbormaster::log_render::<S>).post(harbormaster::log_render::<S>),
+        )
+        .route(
+            "/harbormaster/log/render/{id}/{lines}",
+            routing::get(harbormaster::log_render_lines::<S>)
+                .post(harbormaster::log_render_lines::<S>),
+        )
+        .route(
+            "/harbormaster/log/download/{id}/",
+            routing::get(harbormaster::log_download::<S>).post(harbormaster::log_download::<S>),
+        )
+        .route(
             "/harbormaster/step/view/{id}/",
             routing::get(harbormaster::step::<S>),
         )
