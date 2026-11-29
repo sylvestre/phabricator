@@ -1164,3 +1164,16 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
 - Fix: transactions of the omnipotent actor (disapprove) get the "no one" edit policy,
   as `populateTransaction()` gives them (`phab_db::editor::insert_transaction_as`).
 - Inventory: web 56 Rust / 95 partial / 16 ported not routed / 211 not ported.
+
+## 2026-11-29 (early morning): Harbormaster forms, project archive and lock
+
+- Rust (opt-in users): build log fragments (`/harbormaster/log/render/`, PHP's Ajax JSON
+  byte for byte, logs with "Show More"/"Follow Log" rows left to PHP) and log downloads
+  (the same redirect to the archived file); buildable commands, plan disable and
+  behaviors, the "Run Plan" dialog (running a plan on a buildable stays PHP), step
+  deletion; project archive/activate and lock (`project.can.lock`).
+- Verified against PHP (admin session): `harbormaster-forms.json` and
+  `project-archive.json` 20 same / 8 to PHP; `harbormaster.json`, `project-members.json`,
+  `projects.json` (alice) 14 / 22; 0 different. Routing 215 ok.
+- Inventory: web 56 Rust / 104 partial / 16 ported not routed (W7 login and People admin,
+  both for the security review) / 202 not ported.
