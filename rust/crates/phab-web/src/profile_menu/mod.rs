@@ -316,11 +316,12 @@ impl Engine {
         }
     }
 
-    /// The edit mode of the item an edit route selected (`buildResponse()`):
-    /// the item's own, except for "Edit Menu", whose mode is the route's.
-    pub(crate) fn item_mode(item: &MenuItem, route: Option<Mode>) -> Option<Mode> {
+    /// The edit mode of the item an item route selected (`buildResponse()`):
+    /// the item's own, except for "Edit Menu", whose mode would be the
+    /// route's, which item routes don't have.
+    pub(crate) fn item_mode(item: &MenuItem) -> Option<Mode> {
         if item.builtin_key.as_deref() == Some(menu::ITEM_MANAGE) {
-            return route;
+            return None;
         }
         Some(if item.custom_phid.is_some() {
             Mode::Custom

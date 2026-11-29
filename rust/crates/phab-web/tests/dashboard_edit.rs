@@ -682,6 +682,48 @@ async fn menu_items_are_hidden_pinned_and_reordered_from_the_web() {
     );
     assert_eq!(portal_items(&test_db).await.len(), 5);
 
+    // Projects have no "Edit Menu" item: the route's mode is the mode.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, isMembershipLocked, \
+               icon, color, mailKey, primarySlug, parentProjectPHID, milestoneNumber, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype) VALUES \
+             (1, 'Build', 'PHID-PROJ-build', 'PHID-USER-bob', 5, 5, '0', 'users', 'users', \
+               'users', 0, 'project', 'blue', 'k', 'build', NULL, NULL, 0, 0, 0, 'aaaa', 0, \
+               'aaaa', '[]', 'default')",
+        )
+        .await;
+    let order = [("order", "project.members")];
+    assert_eq!(
+        location(&post(&test_db, "/project/1/item/reorder/global/", &order).await),
+        "http://phabricator.test/project/1/item/configure/global/"
+    );
+    let project_items = lines(
+        &test_db,
+        "SELECT CONCAT_WS(' ', builtinKey, menuItemOrder) AS line \
+         FROM `{ns}_search`.search_profilepanelconfiguration \
+         WHERE profilePHID = 'PHID-PROJ-build' ORDER BY id",
+    )
+    .await;
+    assert_eq!(
+        project_items,
+        [
+            "project.members 1",
+            "project.picture 2",
+            "project.profile 3",
+            "project.subprojects 4",
+            "project.manage 5"
+        ]
+    );
+    assert_eq!(
+        get(&test_db, "/project/1/item/reorder/custom/")
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+
     // Workflow requests and gets are PHP's.
     let ajax = [("__ajax__", "true"), ("order", "1")];
     assert_eq!(

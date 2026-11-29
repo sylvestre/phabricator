@@ -31,15 +31,14 @@ use crate::{project_edit, web_edit};
 /// A dialog's title, paragraph and submit button.
 type Dialog = (&'static str, &'static str, Option<&'static str>);
 
-/// The item an edit route names, with what PHP checks first: the item
-/// must exist (404), and its edit mode (`route`'s for "Edit Menu") must
-/// be one the viewer may use when they may use any (404). Returns the
-/// engine, the combined items, the index of the item and the edit mode.
+/// The item an item route names, with what PHP checks first: the item
+/// must exist (404), and its edit mode must be one the viewer may use
+/// when they may use any (404). Returns the engine, the combined items,
+/// the index of the item and the edit mode.
 async fn select<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (menu, identifier): (MenuRef<'_>, &str),
-    route: Option<Mode>,
 ) -> Result<(Engine, Vec<MenuItem>, usize, Option<Mode>), PageError> {
     // `if (!$item_id)`: "0" names no item, so the route edits the menu.
     let identifier = if identifier == "0" {
@@ -52,7 +51,7 @@ async fn select<S: WebState>(
     let refs: Vec<&MenuItem> = items.iter().collect();
     let resolved = resolve(state, viewer, &engine, &refs).await?;
     let index = select_edit_item(&items, &resolved, identifier).ok_or(PageError::NotFound)?;
-    let mode = Engine::item_mode(&items[index], route);
+    let mode = Engine::item_mode(&items[index]);
     let modes = engine.modes();
     let mode = if modes.is_empty() {
         None
@@ -116,7 +115,7 @@ async fn hide<S: WebState>(
     (menu, identifier): (MenuRef<'_>, &str),
     (method, uri, headers, body): (Method, Uri, HeaderMap, Bytes),
 ) -> Result<Response, PageError> {
-    let (engine, items, index, mode) = select(state, viewer, (menu, identifier), None).await?;
+    let (engine, items, index, mode) = select(state, viewer, (menu, identifier)).await?;
     let item = &items[index];
     if !engine.can_edit_item(viewer, item) {
         return Err(PageError::PolicyDenied);
@@ -224,7 +223,7 @@ async fn make_default<S: WebState>(
     (menu, identifier): (MenuRef<'_>, &str),
     (method, uri, headers, body): (Method, Uri, HeaderMap, Bytes),
 ) -> Result<Response, PageError> {
-    let (engine, items, index, mode) = select(state, viewer, (menu, identifier), None).await?;
+    let (engine, items, index, mode) = select(state, viewer, (menu, identifier)).await?;
     if !engine.is_pinnable() {
         return Err(PageError::NotFound);
     }
@@ -295,14 +294,19 @@ async fn reorder_items<S: WebState>(
     (menu, mode): (MenuRef<'_>, &str),
     (method, uri, headers, body): (Method, Uri, HeaderMap, Bytes),
 ) -> Result<Response, PageError> {
-    let route = custom_or_global(mode)?;
-    let selected = select(state, viewer, (menu, menu::ITEM_MANAGE), Some(route)).await?;
-    let (engine, _, _, mode) = selected;
-    // Without an edit mode, PHP requires editing the object, which the
-    // viewer can't (or they would have the global mode).
-    let Some(mode) = mode else {
+    // The route names the mode: "Edit Menu", which PHP selects, takes it,
+    // and menus without one (projects) select nothing.
+    let mode = custom_or_global(mode)?;
+    let engine = Engine::load(state, viewer, menu).await?;
+    let modes = engine.modes();
+    if modes.is_empty() {
+        // Without an edit mode, PHP requires editing the object, which the
+        // viewer can't (or they would have the global mode).
         return Err(PageError::PolicyDenied);
-    };
+    }
+    if !modes.contains(&mode) {
+        return Err(PageError::NotFound);
+    }
     let request = LoginRequest::new(method, uri, headers, &body);
     // `validateCSRF()`: PHP's own page posts with Ajax.
     if !request.is_post() {
