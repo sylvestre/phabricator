@@ -7,10 +7,11 @@ use axum::{Router, routing};
 use crate::state::WebState;
 use crate::{
     actions, assets, changeset_view, comment_edit, dashboards, datasource, diff_create, diff_page,
-    diffusion, edit_engines, favorites, feed, files, flags, harbormaster, herald, inline_edit,
-    login, notifications, opt_in, people, people_admin, people_lists, people_logs, preview,
-    project_edit, project_manage, project_members, projects, queue, relationships, revision,
-    revision_edit, revision_pages, settings, subscriptions, transactions, typeahead, web_edit,
+    diffusion, edit_engines, favorites, feed, files, flags, harbormaster, herald, hovercard,
+    inline_edit, login, notifications, opt_in, people, people_admin, people_lists, people_logs,
+    preview, project_edit, project_manage, project_members, projects, queue, relationships,
+    revision, revision_edit, revision_pages, settings, subscriptions, transactions, typeahead,
+    web_edit,
 };
 
 /// The login, registration and account linking pages (W7).
@@ -521,6 +522,10 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .route("/rust-ui/off", routing::get(opt_in::off))
         .route("/rust-ui/preview", routing::post(preview::render::<S>))
         .route("/rust-ui/typeahead", routing::get(typeahead::suggest::<S>))
+        .route(
+            "/search/hovercard/",
+            routing::get(hovercard::hovercards::<S>).post(hovercard::hovercards::<S>),
+        )
         .route(
             "/typeahead/class/{class}/",
             routing::get(datasource::class::<S>).post(datasource::class::<S>),

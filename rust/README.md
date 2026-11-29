@@ -143,5 +143,7 @@ image uses `busybox diff`, like PHP's) and `PHAB_PHP_URL` where PHP answers,
 for shadow mode and the forms of the Rust pages. `PHAB_SEARCHFOX_TREES`
 maps repositories, by short name or callsign, to Searchfox trees
 (`mozilla-central=mozilla-central`): their files link to Searchfox, which
-Mozilla uses instead of Diffusion. `GET /status` reports the database state
-and the ported methods.
+Mozilla uses instead of Diffusion. `PHAB_CELERITY_MAP` is PHP's map of
+static resources, which the Ajax answers of PHP's pages list (default:
+`resources/celerity/map.php` of the tree `PHAB_CONFIG_DIR` is in). `GET
+/status` reports the database state and the ported methods.

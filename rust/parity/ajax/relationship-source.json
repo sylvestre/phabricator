@@ -1,0 +1,9 @@
+[
+  {"name": "the parent selector of D53, created by alice", "path": "/search/source/revision.has-parent/{D53}/", "fields": {"__ajax__": "1", "filter": "created", "query": "", "exclude": "{D53}"}},
+  {"name": "the parent selector of D53, open revisions", "path": "/search/source/revision.has-parent/{D53}/", "fields": {"__ajax__": "1", "filter": "open", "query": "", "exclude": "{D53}"}},
+  {"name": "the parent selector of D53, assigned to alice", "path": "/search/source/revision.has-parent/{D53}/", "fields": {"__ajax__": "1", "filter": "assigned", "query": "", "exclude": "{D53}"}},
+  {"name": "the parent selector of D53, all revisions", "path": "/search/source/revision.has-parent/{D53}/", "fields": {"__ajax__": "1", "filter": "all", "query": "", "exclude": "{D53}"}},
+  {"name": "the child selector of D53, without parameters", "path": "/search/source/revision.has-child/{D53}/", "fields": {"__ajax__": "1"}},
+  {"name": "the parent selector of D53, searching (left to PHP)", "path": "/search/source/revision.has-parent/{D53}/", "fields": {"__ajax__": "1", "filter": "all", "query": "ships", "exclude": "{D53}"}},
+  {"name": "the commit selector of D53 (left to PHP)", "path": "/search/source/revision.has-commit/{D53}/", "fields": {"__ajax__": "1", "filter": "all", "query": ""}}
+]

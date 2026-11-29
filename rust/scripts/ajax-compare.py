@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Compares PHP's and Rust's answers to the same Ajax requests of PHP's
+pages (hovercards, the object selector's results), byte for byte, on the
+development stack.
+
+    rust/scripts/ajax-compare.py [--show] <phsid> rust/parity/ajax/*.json
+
+A scenario posts one request as the user of the session cookie:
+
+    {"name": "the hovercard of D1", "path": "/search/hovercard/",
+     "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "{D1}"}}}}
+
+A field which is a list or an object is sent JSON-encoded; `{D3}` and
+`{@alice}` are the PHIDs of revision D3 and user alice, as in
+`web-write-parity.py`. PHP answers through nginx with `X-Phab-Skip-Rust`;
+Rust is asked directly (`http://phab-rust:8080`, from the stack's nginx
+container). A `421` from Rust is reported `left to PHP`. These requests
+don't write.
+"""
+
+import argparse
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import urllib.parse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SPEC = importlib.util.spec_from_file_location(
+    "web_write_parity", os.path.join(HERE, "web-write-parity.py"))
+WWP = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(WWP)
+
+PROXY = "http://localhost:1090"
+STACK = "http://phabricator.test"
+RUST_URL = "http://phab-rust:8080"
+NGINX = "phabricator-phabricator.test-1"
+
+
+def body(scenario):
+    fields = {}
+    for key, value in scenario.get("fields", {}).items():
+        if not isinstance(value, str):
+            value = json.dumps(value)
+        fields[WWP.expand(key)] = WWP.expand(value)
+    return urllib.parse.urlencode(fields)
+
+
+def php(path, data, phsid):
+    done = subprocess.run(
+        ["curl", "-s", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
+         "-b", f"phsid={phsid}", "--data", data, STACK + path],
+        capture_output=True, text=True, errors="replace")
+    return done.stdout
+
+
+def rust(path, data, phsid):
+    """The body, or None for a 421 (wget fails on any error status)."""
+    done = subprocess.run(
+        ["docker", "exec", NGINX, "wget", "-qO-",
+         "--header", f"Cookie: phsid={phsid}; phab_ui=rust",
+         "--header", "Host: phabricator.test",
+         "--post-data", data, RUST_URL + path],
+        capture_output=True, text=True, errors="replace")
+    if done.returncode != 0:
+        return None
+    return done.stdout
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--show", action="store_true")
+    parser.add_argument("phsid")
+    parser.add_argument("files", nargs="+")
+    args = parser.parse_args()
+    totals = {"same": 0, "left to PHP": 0, "DIFFERENT": 0}
+    for path in args.files:
+        with open(path) as scenarios:
+            for scenario in json.load(scenarios):
+                data = body(scenario)
+                url = WWP.expand(scenario["path"])
+                expected = php(url, data, args.phsid)
+                actual = rust(url, data, args.phsid)
+                if actual is None:
+                    verdict = "left to PHP"
+                elif actual == expected:
+                    verdict = "same"
+                else:
+                    verdict = "DIFFERENT"
+                totals[verdict] += 1
+                print(f"{verdict:12} {scenario['name']}")
+                if verdict == "DIFFERENT" and args.show:
+                    print(f"    php:  {expected[:2000]}")
+                    print(f"    rust: {actual[:2000]}")
+    print(", ".join(f"{count} {verdict}" for verdict, count in totals.items()))
+    sys.exit(1 if totals["DIFFERENT"] else 0)
+
+
+if __name__ == "__main__":
+    main()

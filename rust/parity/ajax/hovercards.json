@@ -1,0 +1,11 @@
+[
+  {"name": "the hovercard of bob and of D1", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "{@bob}"}, "1": {"objectPHID": "{D1}"}}}},
+  {"name": "the hovercard of D2, in metadata block 3", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "__metablock__": "3", "cards": {"0": {"objectPHID": "{D2}"}}}},
+  {"name": "the hovercard of admin, keyed as PHP pages key it", "path": "/search/hovercard/", "fields": {"__ajax__": "true", "__metablock__": "2", "cards": {"{@admin}/": {"objectPHID": "{@admin}", "contextPHID": null}}}},
+  {"name": "the hovercards of alice, carol, dave, D3, D7 and D52", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"a": {"objectPHID": "{@alice}"}, "b": {"objectPHID": "{@carol}"}, "c": {"objectPHID": "{@dave}"}, "d": {"objectPHID": "{D3}"}, "e": {"objectPHID": "{D7}"}, "f": {"objectPHID": "{D52}"}}}},
+  {"name": "no hovercards", "path": "/search/hovercard/", "fields": {"__ajax__": "1"}},
+  {"name": "the hovercard of a project (left to PHP)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-PROJ-fw4ppopw3mj73juscyek"}}}},
+  {"name": "the hovercard of D4, hidden from alice (left to PHP)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "{D4}"}}}},
+  {"name": "a hovercard by object name (left to PHP)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "names": "D1"}},
+  {"name": "a hovercard with a context object (left to PHP)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "{@bob}", "contextPHID": "{D1}"}}}}
+]

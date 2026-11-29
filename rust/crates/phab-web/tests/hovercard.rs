@@ -1,0 +1,292 @@
+//! Hovercards (`/search/hovercard/`) against a test database holding the
+//! development stack's users and revisions, compared byte for byte with
+//! PHP's answers on that stack (`tests/data/hovercard-*.txt`, fetched as
+//! alice with `__ajax__=1` and the `cards` of each check). They name
+//! Celerity hashes of `resources/celerity/map.php`: fetch them again when
+//! the resources they list change.
+
+use std::sync::Arc;
+
+use axum::body::{self, Body};
+use axum::http::{Request, StatusCode, header};
+use axum::response::Response;
+use phab_core::{Config, hash};
+use phab_db::Database;
+use phab_db::testing::TestDatabase;
+use phab_web::{FALLBACK_HEADER, WebState};
+use serde_json::{Map, json};
+use tower::ServiceExt;
+
+/// Five days after alice and bob were created.
+const NOW: i64 = 1_795_000_000;
+const DIGEST_KEY_HEX: &str = "00112233445566778899aabbccddeeff";
+const ALICE: &str = "phsid=alice-token";
+const BASE: &str = "http://phab-rust-1.tail153c3.ts.net/";
+
+const ALICE_PHID: &str = "PHID-USER-smtgbo5evsea6efnaz7m";
+const BOB_PHID: &str = "PHID-USER-gjsswwcaxvzc2p3qhkkk";
+const ADMIN_PHID: &str = "PHID-USER-p2ejxxxls4jnndhjs4qb";
+const D1_PHID: &str = "PHID-DREV-edjtusnk22iepdwjfktk";
+const D2_PHID: &str = "PHID-DREV-pw4eh5zhfr66pkgngvgf";
+
+struct State {
+    database: Database,
+    config: Config,
+    remarkup: phab_remarkup::Engine,
+}
+
+impl WebState for State {
+    fn database(&self) -> &Database {
+        &self.database
+    }
+
+    fn config(&self) -> &Config {
+        &self.config
+    }
+
+    fn now(&self) -> i64 {
+        NOW
+    }
+
+    fn remarkup(&self) -> &phab_remarkup::Engine {
+        &self.remarkup
+    }
+
+    fn php(&self) -> Option<&phab_web::php::PhpConduit> {
+        None
+    }
+}
+
+fn session_key(token: &str) -> String {
+    hash::hmac_sha256(token.as_bytes(), &hex::decode(DIGEST_KEY_HEX).unwrap()).unwrap()
+}
+
+/// The stack's configuration of these URIs, with Calendar, a prototype.
+fn config() -> Config {
+    let mut config = Config::default();
+    let mut values = Map::new();
+    values.insert("phabricator.base-uri".to_owned(), json!(BASE));
+    values.insert("security.alternate-file-domain".to_owned(), json!(BASE));
+    values.insert("phabricator.show-prototypes".to_owned(), json!(true));
+    values.insert("phabricator.timezone".to_owned(), json!("UTC"));
+    config.push_layer("test", values);
+    config
+}
+
+/// The stack's alice, bob and admin, with their cached profile images,
+/// and D1 and D2 by alice.
+async fn setup() -> Option<TestDatabase> {
+    let test_db = TestDatabase::create(&[
+        "user",
+        "auth",
+        "project",
+        "policy",
+        "spaces",
+        "file",
+        "calendar",
+        "differential",
+        "repository",
+    ])
+    .await?;
+    let image = |file: &str| format!("WjGBis3NO3aU,{BASE}file/data/{file}");
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user (id, phid, userName, realName, dateCreated, \
+               dateModified, conduitCertificate, isSystemAgent, isDisabled, isAdmin, \
+               isEmailVerified, isApproved, accountSecret, isEnrolledInMultiFactor, \
+               isMailingList, availabilityCache, availabilityCacheTTL) VALUES \
+             (1, '{ADMIN_PHID}', 'admin', 'Administrator', 1512572643, 1, 'c', 0, 0, 1, 1, 1, \
+               's', 0, 0, '{{\"until\":null}}', 1796045362), \
+             (4, '{ALICE_PHID}', 'alice', 'Alice Liddell', 1794601609, 1, 'c', 0, 0, 0, 1, 1, \
+               's', 0, 0, '{{\"until\":null}}', 1796045362), \
+             (5, '{BOB_PHID}', 'bob', 'Bob Builder', 1794601609, 1, 'c', 0, 0, 0, 1, 1, 's', 0, \
+               0, '{{\"until\":null}}', 1796045362); \
+             INSERT INTO `{{ns}}_user`.user_cache (userPHID, cacheIndex, cacheKey, cacheData, \
+               cacheType) VALUES \
+             ('{ADMIN_PHID}', 'y_FPXujT93U3', 'user.profile.image.uri.v1', '{admin_image}', \
+               'user.profile'), \
+             ('{ALICE_PHID}', 'y_FPXujT93U3', 'user.profile.image.uri.v1', '{alice_image}', \
+               'user.profile'), \
+             ('{BOB_PHID}', 'y_FPXujT93U3', 'user.profile.image.uri.v1', '{bob_image}', \
+               'user.profile'); \
+             INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, dateModified) \
+             VALUES ('session.digest', '{DIGEST_KEY_HEX}', 1, 1), ('csrf', '6b3379', 1, 1); \
+             INSERT INTO `{{ns}}_user`.phabricator_session \
+               (userPHID, type, sessionKey, sessionStart, sessionExpires, phid, isPartial) VALUES \
+             ('{ALICE_PHID}', 'web', '{alice}', 1, {expires}, 'PHID-SSSN-1', 0); \
+             INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (6, 'Build Reviewers', 'PHID-PROJ-fw4ppopw3mj73juscyek', 'x', 1, 1, '0', 'users', \
+               'users', 'users', 'fa-x', 'blue', 'k', 0, 0, 0, 'a', 0, 'k006', '{{}}', \
+               'default', 'build_reviewers'); \
+             INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (1, 'Bug 1890001 - Throw InvalidCharacterError for empty attribute names', \
+               '{D1_PHID}', 'needs-review', '{d1_summary}', '', '{ALICE_PHID}', 1, 1, '{{}}', \
+               'k', 'users', 'users', NULL, '{{}}', 'PHID-DIFF-1'), \
+             (2, 'Bug 1890002 - Add the attribute tests to the mochitest manifests', \
+               '{D2_PHID}', 'accepted', 'Registers the new directory so the tests run in CI.', \
+               '', '{ALICE_PHID}', 1, 1, '{{}}', 'k', 'users', 'users', NULL, '{{}}', \
+               'PHID-DIFF-2'), \
+             (3, 'Hidden', 'PHID-DREV-hidden', 'needs-review', '', '', '{ADMIN_PHID}', 1, 1, \
+               '{{}}', 'k', '{ADMIN_PHID}', '{ADMIN_PHID}', NULL, '{{}}', 'PHID-DIFF-3'); \
+             INSERT INTO `{{ns}}_differential`.differential_reviewer (id, revisionPHID, \
+               reviewerPHID, reviewerStatus, dateCreated, dateModified, options) VALUES \
+             (2, '{D1_PHID}', 'PHID-PROJ-fw4ppopw3mj73juscyek', 'blocking', 1, 1, '{{}}'), \
+             (1, '{D1_PHID}', '{BOB_PHID}', 'added', 1, 1, '{{}}'), \
+             (3, '{D2_PHID}', '{ADMIN_PHID}', 'accepted', 1, 1, '{{}}')",
+            admin_image = image(
+                "xbx377tuiypkmtywnp4j/PHID-FILE-fm5c34wxzbuct5hw454h/\
+                 alphanumeric_aleo-white_A.png-_335862-0%2C0%2C0%2C0.3.png"
+            ),
+            alice_image = image(
+                "oqh77sfa5uia5klbjlz2/PHID-FILE-jsi3frqefk6lf4a73g3e/\
+                 5880b0-alphanumeric_lato-dark_A.png-255%2C255%2C255%2C0.7.png"
+            ),
+            bob_image = image(
+                "5pxouthmvdeuxpcmmuq7/PHID-FILE-6lbptsfcukcxedbavcfl/\
+                 ac7e8b-alphanumeric_lato-white_B.png-0%2C0%2C0%2C0.png"
+            ),
+            d1_summary = "The spec says `setAttribute(\"\", x)` throws an \
+                          `InvalidCharacterError`.\n\n  - Matches the WHATWG DOM spec.\n  \
+                          - See bug 1890001 comment 3.\n\nDepends on nothing; @bob knows \
+                          this code."
+                .replace('"', "\\\""),
+            alice = session_key("alice-token"),
+            expires = NOW + 29 * 86_400,
+        ))
+        .await;
+    Some(test_db)
+}
+
+async fn send(test_db: &TestDatabase, fields: &[(&str, &str)]) -> Response {
+    let config = config();
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    let request = Request::post("/search/hovercard/")
+        .header(header::COOKIE, ALICE)
+        .header(header::HOST, "phabricator.test")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(
+            form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(fields)
+                .finish(),
+        ))
+        .unwrap();
+    phab_web::router::<State>()
+        .with_state(state)
+        .oneshot(request)
+        .await
+        .unwrap()
+}
+
+async fn text(response: Response) -> String {
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    let body = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8(body.to_vec()).unwrap()
+}
+
+fn php(name: &str) -> String {
+    let path = format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(path).unwrap().trim_end().to_owned()
+}
+
+fn fallback_reason(response: &Response) -> &str {
+    assert_eq!(
+        response.status(),
+        StatusCode::MISDIRECTED_REQUEST,
+        "{response:?}"
+    );
+    response.headers()[FALLBACK_HEADER].to_str().unwrap()
+}
+
+#[tokio::test]
+async fn hovercards_are_php_answers() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let cards =
+        format!(r#"{{"0":{{"objectPHID":"{BOB_PHID}"}},"1":{{"objectPHID":"{D1_PHID}"}}}}"#);
+    let answer = text(send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await).await;
+    assert_eq!(answer, php("hovercard-bob-d1.txt"));
+    let cards = format!(r#"{{"0":{{"objectPHID":"{D2_PHID}"}}}}"#);
+    let fields = [("__ajax__", "1"), ("__metablock__", "3"), ("cards", &cards)];
+    let answer = text(send(&test_db, &fields).await).await;
+    assert_eq!(answer, php("hovercard-d2.txt"));
+    let cards = format!(r#"{{"x":{{"objectPHID":"{ADMIN_PHID}"}}}}"#);
+    let answer = text(send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await).await;
+    assert_eq!(answer, php("hovercard-admin.txt"));
+    // No cards.
+    let answer = text(send(&test_db, &[("__ajax__", "1")]).await).await;
+    assert_eq!(answer, r#"for (;;);{"error":null,"payload":{"cards":[]}}"#);
+
+    for (fields, reason) in [
+        (vec![("cards", "{}")], "hovercard pages"),
+        (
+            vec![("__ajax__", "1"), ("names", "D1")],
+            "hovercards of object names",
+        ),
+        (
+            vec![
+                ("__ajax__", "1"),
+                (
+                    "cards",
+                    r#"[{"objectPHID":"PHID-PROJ-fw4ppopw3mj73juscyek"}]"#,
+                ),
+            ],
+            "hovercards of other objects",
+        ),
+        (
+            vec![
+                ("__ajax__", "1"),
+                ("cards", r#"[{"objectPHID":"PHID-DREV-hidden"}]"#),
+            ],
+            "hovercards of hidden or unknown objects",
+        ),
+        (
+            vec![
+                ("__ajax__", "1"),
+                (
+                    "cards",
+                    r#"[{"objectPHID":"PHID-USER-p2ejxxxls4jnndhjs4qb","contextPHID":"PHID-DREV-x"}]"#,
+                ),
+            ],
+            "hovercards with a context object",
+        ),
+    ] {
+        let response = send(&test_db, &fields).await;
+        assert_eq!(fallback_reason(&response), reason, "{fields:?}");
+    }
+
+    // Users who are away, and those PHP marks, go to PHP.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET availabilityCache = '{{\"until\":{NOW}}}' \
+             WHERE phid = '{BOB_PHID}'"
+        ))
+        .await;
+    let cards = format!(r#"[{{"objectPHID":"{D1_PHID}"}}]"#);
+    let response = send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await;
+    assert_eq!(fallback_reason(&response), "users who are away");
+    let cards = format!(r#"[{{"objectPHID":"{BOB_PHID}"}}]"#);
+    let response = send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await;
+    assert_eq!(fallback_reason(&response), "users who are away");
+    // Another language.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user_preferences (phid, userPHID, preferences, \
+               dateCreated, dateModified) VALUES ('PHID-PSET-1', '{ALICE_PHID}', \
+               '{{\"translation\":\"fr_FR\"}}', 1, 1)"
+        ))
+        .await;
+    let response = send(&test_db, &[("__ajax__", "1")]).await;
+    assert_eq!(fallback_reason(&response), "viewers with another language");
+}
