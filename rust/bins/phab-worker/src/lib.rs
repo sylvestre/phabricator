@@ -12,6 +12,7 @@ pub mod handler;
 pub mod handlers;
 pub mod http;
 pub mod lease;
+pub mod pull_daemon;
 pub mod repository_command;
 pub mod task;
 

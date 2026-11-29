@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use phab_worker::{
-    Executed, LeaseOwner, Worker, config_dir, connect, handlers, repository_command,
+    Executed, LeaseOwner, Worker, config_dir, connect, handlers, pull_daemon, repository_command,
 };
 use tokio::sync::watch;
 use tracing_subscriber::layer::SubscriberExt;
@@ -13,6 +13,7 @@ use tracing_subscriber::{EnvFilter, Layer};
 
 const USAGE: &str = "usage: phab-worker [--once [--id <task id>]...]
        phab-worker repository <workflow> ... (see phab-worker repository --help)
+       phab-worker pull-daemon [--no-discovery] [--not <repository>]... [<repository>...]
 
 Without arguments, runs the ported task classes until SIGTERM. With --once,
 leases at most one task (among the --id ones if given), runs it, prints what
@@ -159,12 +160,82 @@ async fn repository(arguments: impl Iterator<Item = String>) -> std::process::Ex
     std::process::ExitCode::from(repository_command::run(&command, &database, &config).await)
 }
 
+/// `phab-worker pull-daemon ...`: `PhabricatorRepositoryPullLocalDaemon`
+/// until SIGTERM, logging JSON to stdout.
+async fn pull_daemon(arguments: impl Iterator<Item = String>) -> std::process::ExitCode {
+    let options = match pull_daemon::parse(arguments) {
+        Ok(options) => options,
+        Err(error) if error.is_empty() => {
+            println!("{}", pull_daemon::USAGE);
+            return std::process::ExitCode::SUCCESS;
+        }
+        Err(error) => {
+            eprintln!("{error}\n\n{}", pull_daemon::USAGE);
+            return std::process::ExitCode::from(EXIT_USAGE);
+        }
+    };
+    tracing_subscriber::registry()
+        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with(tracing_subscriber::fmt::layer().json())
+        .init();
+    let config_dir = config_dir();
+    // AlmanacKeys::getDeviceID(): `conf/keys/device.id`, next to
+    // `conf/local`.
+    if config_dir.join("../keys/device.id").exists() {
+        tracing::error!("left to PHP: this host is a cluster device");
+        return std::process::ExitCode::from(EXIT_DECLINED);
+    }
+    let program = match std::env::current_exe() {
+        Ok(program) => program,
+        Err(error) => {
+            tracing::error!(%error, "cannot find phab-worker's binary");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let (_config, database) = match connect(&config_dir).await {
+        Ok(context) => context,
+        Err(error) => {
+            tracing::error!(%error, "startup failed");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    // The repositories named must exist, as PHP's daemon checks.
+    if let Err(error) = pull_daemon::load_pullable(&database, &options).await {
+        tracing::error!(%error, "startup failed");
+        return std::process::ExitCode::FAILURE;
+    }
+    tracing::info!(?options, "pulling repositories");
+    let mut daemon =
+        pull_daemon::PullDaemon::new(database, options, pull_daemon::ProcessRunner { program });
+    let (stop, stopped) = watch::channel(false);
+    let mut running = tokio::spawn(async move { daemon.run(stopped).await });
+    tokio::select! {
+        _ = &mut running => return std::process::ExitCode::SUCCESS,
+        () = shutdown_signal() => {}
+    }
+    let _ = stop.send(true);
+    tokio::select! {
+        _ = &mut running => {}
+        () = shutdown_signal() => {
+            // The updates' processes are killed with their futures.
+            tracing::warn!("killing the running updates");
+            running.abort();
+            let _ = running.await;
+        }
+    }
+    std::process::ExitCode::SUCCESS
+}
+
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
     let mut arguments = std::env::args().skip(1).peekable();
     if arguments.peek().map(String::as_str) == Some("repository") {
         arguments.next();
         return repository(arguments).await;
+    }
+    if arguments.peek().map(String::as_str) == Some("pull-daemon") {
+        arguments.next();
+        return pull_daemon(arguments).await;
     }
     let once = match parse_arguments(std::env::args().skip(1)) {
         Ok(once) => once,

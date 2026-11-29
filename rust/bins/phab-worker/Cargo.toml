@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 phab-app-config.workspace = true
 phab-app-diffusion.workspace = true
+phab-app-differential.workspace = true
 phab-app-feed.workspace = true
 phab-app-files.workspace = true
 phab-app-harbormaster.workspace = true
@@ -21,12 +22,13 @@ phab-conduit.workspace = true
 phab-core.workspace = true
 phab-db.workspace = true
 jiff.workspace = true
+rand.workspace = true
 reqwest.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true, features = ["process", "sync", "time"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
