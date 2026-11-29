@@ -3,7 +3,9 @@
 //! (`PhabricatorApplicationTransactionDetailController` and the
 //! `...Comment*Controller`s): the change details of a transaction, the
 //! versions of its comment, its raw text, its quote for a comment form, and
-//! the forms editing and removing it, as pages for the links of mail.
+//! the forms editing and removing it, as pages for the links of mail; and
+//! `/transactions/{old|new}/<phid>/`, the rules of the custom policy a
+//! policy transaction changed.
 //!
 //! PHP's pages open these as dialogs (Ajax requests), which stay with PHP,
 //! as do transactions of objects other than revisions, change details of
@@ -397,6 +399,159 @@ pub(crate) async fn quote<S: WebState>(
     Ok(crate::diffusion::ajax_response(&serde_json::json!({
         "quoteText": quote_text(&comment.content, name, reference.as_deref()),
     })))
+}
+
+/// A policy transaction: its type, old and new values, and the object it
+/// edits, as the cancel button links to it (`guessCancelURI()`).
+struct PolicyEdit {
+    transaction_type: String,
+    old_value: Value,
+    new_value: Value,
+    object_uri: String,
+}
+
+/// The application transaction with this PHID, if the viewer can see it
+/// and its application (`PhabricatorApplicationApplicationTransactionQuery`).
+async fn load_application_transaction<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+) -> Result<PolicyEdit, PageError> {
+    viewer
+        .require_application(state, crate::system::applications::APPLICATION)
+        .await
+        .map_err(|error| match error {
+            PageError::PolicyDenied => PageError::NotFound,
+            other => other,
+        })?;
+    let database = state.database();
+    let sql = format!(
+        "SELECT objectPHID, viewPolicy, transactionType, oldValue, newValue FROM {} \
+         WHERE phid = ?",
+        database.table("application", "application_applicationtransaction")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .ok_or(PageError::NotFound)?;
+    let object = phab_db::rows::text(&row, "objectPHID")?;
+    let class = object
+        .strip_prefix("PHID-APPS-")
+        .ok_or(PageError::Fallback(
+            "an application transaction of another object",
+        ))?;
+    let application = crate::system::catalog::application(class).ok_or(PageError::NotFound)?;
+    if viewer.can_view_applications(state, &[class]).await?.first() != Some(&true) {
+        return Err(PageError::NotFound);
+    }
+    let subject =
+        phab_policy::PolicySubject::new(Some(Phid::new(phid)), phab_policy::ObjectKind::Other)
+            .with_policy(
+                phab_policy::Capability::VIEW,
+                phab_db::rows::text(&row, "viewPolicy")?,
+            );
+    let as_viewer = viewer.user.viewer();
+    let internal = |error: phab_policy::loader::LoaderError| PageError::Internal(Box::new(error));
+    let facts = phab_policy::loader::load_facts(
+        database,
+        state.config(),
+        &as_viewer,
+        &[&subject],
+        &phab_policy::loader::NoExtendedObjects,
+        state.now(),
+    )
+    .await
+    .map_err(internal)?;
+    if !phab_policy::filter::has_capability(
+        &as_viewer,
+        &subject,
+        phab_policy::Capability::VIEW,
+        &facts,
+    )
+    .map_err(|error| PageError::Internal(Box::new(error)))?
+    {
+        return Err(PageError::NotFound);
+    }
+    // `getApplicationURI()`: applications without one have no page.
+    let object_uri = application
+        .base_uri
+        .clone()
+        .ok_or(PageError::Fallback("an application without a URI"))?;
+    Ok(PolicyEdit {
+        transaction_type: phab_db::rows::text(&row, "transactionType")?,
+        old_value: phab_db::rows::json(&row, "oldValue")?,
+        new_value: phab_db::rows::json(&row, "newValue")?,
+        object_uri,
+    })
+}
+
+/// `GET /transactions/{old|new}/<phid>/`
+/// (`PhabricatorApplicationTransactionValueController`): the rules of the
+/// custom policy a policy transaction of a revision or an application
+/// changed from or to, as a page. Other values and transactions are
+/// `404`s, as in PHP; the dialog (Ajax) and transactions of other objects
+/// go to PHP.
+pub(crate) async fn value<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(phid): Path<String>,
+    RawQuery(query): RawQuery,
+    uri: Uri,
+) -> Result<Page<crate::system::SystemPage>, PageError> {
+    if is_ajax(query.as_deref()) {
+        return Err(PageError::Fallback("a transaction dialog"));
+    }
+    let state = state.as_ref();
+    let edit = if phid.starts_with("PHID-XACT-APPS-") {
+        load_application_transaction(state, &viewer, &phid).await?
+    } else {
+        let (transaction, revision) = load(state, &viewer, &phid).await?;
+        PolicyEdit {
+            transaction_type: transaction.transaction_type,
+            old_value: transaction.old_value,
+            new_value: transaction.new_value,
+            object_uri: format!("/D{}", revision.id),
+        }
+    };
+    if !matches!(
+        edit.transaction_type.as_str(),
+        "core:view-policy"
+            | "core:edit-policy"
+            | "core:join-policy"
+            | "diffusion:push-policy"
+            | "application.policy"
+    ) {
+        return Err(PageError::NotFound);
+    }
+    let value = if uri.path().starts_with("/transactions/old/") {
+        &edit.old_value
+    } else {
+        &edit.new_value
+    };
+    // `PhabricatorPolicyQuery`: only custom policies have rules to show.
+    let policy = match value {
+        Value::String(policy) if !policy.is_empty() => policy,
+        Value::String(_) | Value::Null => {
+            return Err(PageError::Fallback("a policy transaction without a value"));
+        }
+        _ => return Err(PageError::Fallback("a policy value which is not a string")),
+    };
+    if !policy.starts_with("PHID-PLCY-") {
+        return Err(PageError::NotFound);
+    }
+    let (rules, default_action) = crate::system::policy::load_custom(state, policy)
+        .await?
+        .ok_or(PageError::NotFound)?;
+    let html = crate::system::policy::rules_html(state, &viewer, &rules, &default_action).await?;
+    Ok(crate::system::PageBuilder::new("Custom Policy")
+        .icon("fa-certificate")
+        .section(crate::system::Section::untitled(crate::system::Body::Html(
+            html,
+        )))
+        .side(crate::system::Link::new("Close", edit.object_uri).icon("fa-times"))
+        .build(state, &viewer, &uri))
 }
 
 #[cfg(test)]

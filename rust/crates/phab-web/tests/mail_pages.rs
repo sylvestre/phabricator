@@ -68,6 +68,7 @@ async fn setup() -> Option<TestDatabase> {
         "harbormaster",
         "flag",
         "search",
+        "application",
     ])
     .await?;
     test_db
@@ -114,7 +115,40 @@ async fn setup() -> Option<TestDatabase> {
              INSERT INTO `{{ns}}_flag`.flag (ownerPHID, type, objectPHID, reasonPHID, color, \
                note, dateCreated, dateModified) VALUES \
              ('PHID-USER-alice', 'DREV', 'PHID-DREV-1', 'PHID-USER-alice', 3, 'Look again', 5, 5), \
-             ('PHID-USER-bob', 'DREV', 'PHID-DREV-1', 'PHID-USER-bob', 0, 'Bob''s', 5, 5)",
+             ('PHID-USER-bob', 'DREV', 'PHID-DREV-1', 'PHID-USER-bob', 0, 'Bob''s', 5, 5); \
+             INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+               dateModified) VALUES \
+             (4, 'PHID-XACT-DREV-pol', 'PHID-USER-alice', 'PHID-DREV-1', 'users', 'users', NULL, \
+               0, 'core:view-policy', '\"users\"', '\"PHID-PLCY-custom\"', '{{}}', '{{}}', 40, \
+               40), \
+             (5, 'PHID-XACT-DREV-odd', 'PHID-USER-alice', 'PHID-DREV-1', 'users', 'users', NULL, \
+               0, 'core:edit-policy', '\"PHID-PLCY-custom\"', '\"PHID-PLCY-odd\"', '{{}}', \
+               '{{}}', 50, 50); \
+             INSERT INTO `{{ns}}_policy`.policy (phid, rules, defaultAction, dateCreated, \
+               dateModified) VALUES \
+             ('PHID-PLCY-custom', '[{{\"action\":\"allow\",\"rule\":\"PhabricatorProjectsPolicyRule\",\
+               \"value\":[\"PHID-PROJ-team\"]}},{{\"action\":\"deny\",\"rule\":\
+               \"PhabricatorUsersPolicyRule\",\"value\":[\"PHID-USER-bob\",\"PHID-USER-alice\"]}},\
+               {{\"action\":\"allow\",\"rule\":\"PhabricatorDifferentialReviewersPolicyRule\",\
+               \"value\":null}}]', 'deny', 1, 1), \
+             ('PHID-PLCY-odd', '[{{\"action\":\"allow\",\"rule\":\"NoSuchPolicyRule\",\
+               \"value\":null}}]', 'allow', 1, 1); \
+             INSERT INTO `{{ns}}_project`.project (name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             ('Team', 'PHID-PROJ-team', 'x', 1, 1, '0', 'users', 'users', 'users', 'fa-x', \
+               'blue', 'k', 0, 0, 0, 'a', 0, 'k001', '{{}}', 'default', 'team'); \
+             INSERT INTO `{{ns}}_application`.application_applicationtransaction (phid, \
+               authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+               dateModified) VALUES \
+             ('PHID-XACT-APPS-pol', 'PHID-USER-alice', \
+               'PHID-APPS-PhabricatorDifferentialApplication', 'public', 'admin', NULL, 0, \
+               'application.policy', '\"users\"', '\"PHID-PLCY-custom\"', '{{}}', \
+               '{{\"capability.name\":\"differential.default.view\"}}', 1, 1)",
             alice = session_key("alice-token"),
             bob = session_key("bob-token"),
             expires = NOW + 29 * 86_400,
@@ -273,6 +307,63 @@ async fn pages_linked_from_mail() {
     );
     assert_eq!(
         fallback(&test_db, "/transactions/raw/PHID-XACT-TASK-1/", BOB).await,
+        "a transaction of an object not ported"
+    );
+
+    // The rules of the custom policy a policy transaction set.
+    let rules = page(&test_db, "/transactions/new/PHID-XACT-DREV-pol/", BOB).await;
+    for expected in [
+        "These rules are processed in order:",
+        "fa-check-circle green\" aria-hidden=\"true\"></span> Allow members of any project \
+         <span><a href=\"/tag/team/\">Team</a></span>",
+        "fa-minus-circle red\" aria-hidden=\"true\"></span> Deny users <span><a \
+         href=\"/p/bob/\">bob</a>, <a href=\"/p/alice/\">alice</a></span>",
+        "</span> Allow reviewers</div>",
+        "If no rules match, <b>deny</b> all other users.",
+        "<a href=\"/D1\"",
+    ] {
+        assert!(rules.contains(expected), "{expected}: {rules}");
+    }
+    let application = page(&test_db, "/transactions/new/PHID-XACT-APPS-pol/", BOB).await;
+    assert!(
+        application.contains("Allow members of any project"),
+        "{application}"
+    );
+    assert!(
+        application.contains("<a href=\"/differential/\""),
+        "{application}"
+    );
+    for path in [
+        // Global policies have no rules.
+        "/transactions/old/PHID-XACT-DREV-pol/",
+        "/transactions/old/PHID-XACT-APPS-pol/",
+        // Not a policy transaction.
+        "/transactions/new/PHID-XACT-DREV-sum/",
+        "/transactions/new/PHID-XACT-APPS-none/",
+        "/transactions/new/PHID-XACT-DREV-hid/",
+    ] {
+        assert_eq!(
+            get(&test_db, path, BOB).await.status(),
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    page(&test_db, "/transactions/old/PHID-XACT-DREV-odd/", BOB).await;
+    assert_eq!(
+        fallback(&test_db, "/transactions/new/PHID-XACT-DREV-odd/", BOB).await,
+        "an unusual custom policy"
+    );
+    assert_eq!(
+        fallback(
+            &test_db,
+            "/transactions/new/PHID-XACT-DREV-pol/?__ajax__=1",
+            BOB
+        )
+        .await,
+        "a transaction dialog"
+    );
+    assert_eq!(
+        fallback(&test_db, "/transactions/new/PHID-XACT-PROJ-1/", BOB).await,
         "a transaction of an object not ported"
     );
 

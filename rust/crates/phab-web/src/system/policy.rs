@@ -4,13 +4,16 @@
 //! and spaces Rust doesn't describe, and go to PHP.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::Uri;
 use phab_core::Phid;
+use phab_db::rows;
 use phab_policy::loader::{self, NoExtendedObjects};
 use phab_policy::{ApplicationPolicies, Capability};
+use serde_json::Value;
 
 use super::catalog::{self, Application};
 use super::{Body, Link, PageBuilder, Section, SystemPage, no_query};
@@ -248,4 +251,194 @@ pub(crate) async fn explain<S: WebState>(
             .side(Link::new("Done", done).icon("fa-check"))
             .build(state, &viewer, &uri),
     )
+}
+
+/// `getRuleDescription()` of the `PhabricatorPolicyRule` classes, and
+/// whether their value is a tokenizer's PHIDs
+/// (`getRequiredHandlePHIDsForSummary()`).
+const RULE_DESCRIPTIONS: &[(&str, &str, bool)] = &[
+    ("PhabricatorUsersPolicyRule", "users", true),
+    (
+        "PhabricatorAdministratorsPolicyRule",
+        "administrators",
+        false,
+    ),
+    (
+        "PhabricatorProjectsPolicyRule",
+        "members of any project",
+        true,
+    ),
+    (
+        "PhabricatorProjectsAllPolicyRule",
+        "members of all projects",
+        true,
+    ),
+    ("PhabricatorLunarPhasePolicyRule", "when the moon", false),
+    (
+        "PhabricatorSubscriptionsSubscribersPolicyRule",
+        "subscribers",
+        false,
+    ),
+    (
+        "PhabricatorProjectMembersPolicyRule",
+        "members of project",
+        false,
+    ),
+    (
+        "PhabricatorDifferentialReviewersPolicyRule",
+        "reviewers",
+        false,
+    ),
+    (
+        "PhabricatorCalendarEventHostPolicyRule",
+        "event host",
+        false,
+    ),
+    (
+        "PhabricatorCalendarEventInviteesPolicyRule",
+        "event invitees",
+        false,
+    ),
+    (
+        "PassphraseCredentialAuthorPolicyRule",
+        "credential author",
+        false,
+    ),
+];
+
+/// A custom policy (`PHID-PLCY-...`): its rules and default action, or
+/// `None` if there is no such policy (`PhabricatorPolicyQuery`).
+pub(crate) async fn load_custom<S: WebState>(
+    state: &S,
+    phid: &str,
+) -> Result<Option<(Value, String)>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT rules, defaultAction FROM {} WHERE phid = ?",
+        database.table("policy", "policy")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    Ok(Some((
+        rows::json(&row, "rules")?,
+        rows::text(&row, "defaultAction")?,
+    )))
+}
+
+/// A rule of a custom policy, as the rules view shows it.
+struct ShownRule<'a> {
+    action: &'a str,
+    description: &'static str,
+    /// The objects of a tokenizer's value, shown as handles.
+    phids: Option<Vec<Phid>>,
+    /// Any other value, as HTML.
+    text: String,
+}
+
+/// `PhabricatorPolicyRulesView`: the rules of a custom policy, in order,
+/// with what they apply to, and its default action. Rules of classes PHP
+/// doesn't have (on which it fails) and values it would render other than
+/// as text go to PHP.
+pub(crate) async fn rules_html<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    rules: &Value,
+    default_action: &str,
+) -> Result<String, PageError> {
+    let unusual = || PageError::Fallback("an unusual custom policy");
+    let rules = rules.as_array().ok_or_else(unusual)?;
+    let mut shown = Vec::with_capacity(rules.len());
+    for rule in rules {
+        let class = rule
+            .get("rule")
+            .and_then(Value::as_str)
+            .ok_or_else(unusual)?;
+        let &(_, description, tokenizer) = RULE_DESCRIPTIONS
+            .iter()
+            .find(|(known, ..)| *known == class)
+            .ok_or_else(unusual)?;
+        let action = rule
+            .get("action")
+            .and_then(Value::as_str)
+            .ok_or_else(unusual)?;
+        let value = rule.get("value").unwrap_or(&Value::Null);
+        let (phids, text) = match value {
+            Value::Array(list) if tokenizer && !list.is_empty() => {
+                let phids = list
+                    .iter()
+                    .map(|phid| phid.as_str().map(Phid::new))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(unusual)?;
+                (Some(phids), String::new())
+            }
+            Value::Null => (None, String::new()),
+            Value::Array(list) if list.is_empty() => (None, String::new()),
+            Value::String(text) if !tokenizer => (None, escape(text)),
+            _ => return Err(unusual()),
+        };
+        shown.push(ShownRule {
+            action,
+            description,
+            phids,
+            text,
+        });
+    }
+    let objects: Vec<Phid> = shown
+        .iter()
+        .filter_map(|rule| rule.phids.as_ref())
+        .flatten()
+        .cloned()
+        .collect();
+    let handles = if objects.is_empty() {
+        HashMap::new()
+    } else {
+        harbormaster::load_handles(state, &Scope::new(state, viewer), &objects).await?
+    };
+    let mut html =
+        "<p class=\"policy-transaction-detail-intro\">These rules are processed in order:</p>"
+            .to_owned();
+    for rule in shown {
+        let icon = if rule.action == "allow" {
+            "fa-check-circle green"
+        } else {
+            "fa-minus-circle red"
+        };
+        // `ucfirst()`.
+        let mut verb = rule.action.to_owned();
+        if let Some(first) = verb.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        let value = match &rule.phids {
+            Some(phids) => phids
+                .iter()
+                .map(|phid| harbormaster::handle(&handles, phid).short_link_html())
+                .collect::<Vec<_>>()
+                .join(", "),
+            None => rule.text,
+        };
+        let _ = write!(
+            html,
+            "<div class=\"policy-transaction-detail-row\"><span class=\"fa {icon}\" \
+             aria-hidden=\"true\"></span> {} {}",
+            escape(&verb),
+            rule.description
+        );
+        if !value.is_empty() {
+            let _ = write!(html, " <span>{value}</span>");
+        }
+        html.push_str("</div>");
+    }
+    let _ = write!(
+        html,
+        "<p class=\"policy-transaction-detail-end\">If no rules match, <b>{}</b> all other \
+         users.</p>",
+        escape(default_action)
+    );
+    Ok(html)
 }

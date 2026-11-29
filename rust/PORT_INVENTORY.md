@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 55 | – | 84 | 10 | 229 | 378 |
+| Web routes | 55 | – | 85 | 10 | 228 | 378 |
 
 All 3 methods not ported write.
 
@@ -759,7 +759,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/transactions/raw/{phid}/` | `PhabricatorApplicationTransactionCommentRawController` | partial | revision comments, as a page; the dialog (Ajax), removed comments and other objects 421 |
 | `/transactions/detail/{phid}/` | `PhabricatorApplicationTransactionDetailController` | partial | summary and test plan edits of revisions, as a page; the dialog (Ajax) and other transactions 421 |
 | `/transactions/showolder/{phid}/` | `PhabricatorApplicationTransactionShowOlderController` | not ported | timeline paging of PHP pages |
-| `/transactions/{old\|new}/{phid}/` | `PhabricatorApplicationTransactionValueController` | not ported | old/new values dialog; read-only |
+| `/transactions/{old\|new}/{phid}/` | `PhabricatorApplicationTransactionValueController` | partial | the rules of the custom policy a policy transaction of a revision or an application set (`PhabricatorPolicyRulesView`), as a page; other values and transactions 404 as in PHP. The dialog (Ajax), transactions of other objects, policy values which aren't strings and rules of unknown classes or with unusual values 421 |
 | `/transactions/remarkuppreview/` | `PhabricatorApplicationTransactionRemarkupPreviewController` | not ported | Rust pages use `/rust-ui/preview` |
 | `/transactions/editengine/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorEditEngineListController` | not ported | admin: form configurations |
 | `/transactions/editengine/{engineKey}/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorEditEngineConfigurationListController` | not ported | admin: form configurations |

@@ -289,6 +289,14 @@ fn transaction_routes<S: WebState>() -> Router<Arc<S>> {
             "/transactions/remove/{phid}/",
             routing::get(transactions::remove::<S>).post(comment_edit::remove::<S>),
         )
+        .route(
+            "/transactions/old/{phid}/",
+            crate::system::read_only(transactions::value::<S>),
+        )
+        .route(
+            "/transactions/new/{phid}/",
+            crate::system::read_only(transactions::value::<S>),
+        )
 }
 
 /// Herald: rules, transcripts, the read side of its forms and webhooks.
