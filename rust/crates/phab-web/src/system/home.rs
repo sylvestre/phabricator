@@ -44,10 +44,13 @@ async fn has_stored_items<S: WebState>(state: &S) -> Result<bool, PageError> {
         .is_some())
 }
 
-/// The builtin menu (`getBuiltinProfileItems()`): Home, the "Favorites"
-/// label, the applications pinned by default the viewer can use, "More
-/// Applications", and "Edit Menu".
-async fn menu<S: WebState>(state: &S, viewer: &WebUser) -> Result<Vec<Link>, PageError> {
+/// The applications the builtin home menu pins for the viewer
+/// (`getBuiltinProfileItems()`): installed, listed and launchable ones
+/// the viewer sees, pinned by default, in `getAllApplications()` order.
+pub(crate) async fn pinned_applications<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<Vec<&'static catalog::Application>, PageError> {
     let policies = ApplicationPolicies::from_config(state.config());
     // `withInstalled(true)->withUnlisted(false)->withLaunchable(true)`, in
     // `getAllApplications()` order.
@@ -63,16 +66,26 @@ async fn menu<S: WebState>(state: &S, viewer: &WebUser) -> Result<Vec<Link>, Pag
     classes.push("PhabricatorDiffusionApplication");
     let visible = viewer.can_see_applications(state, &classes).await?;
     let can_use_diffusion = visible.last().copied().unwrap_or(false);
-    let mut links = vec![Link::new("Home", "/").icon("fa-home").inactive(true)];
-    for (application, visible) in candidates.iter().zip(visible) {
-        let pinned = if application.class == "PhabricatorAuditApplication" {
+    let mut pinned = Vec::new();
+    for (application, visible) in candidates.into_iter().zip(visible) {
+        let is_pinned = if application.class == "PhabricatorAuditApplication" {
             can_use_diffusion
         } else {
             application.is_pinned_by_default(viewer.user.is_admin)
         };
-        if !visible || !pinned {
-            continue;
+        if visible && is_pinned {
+            pinned.push(application);
         }
+    }
+    Ok(pinned)
+}
+
+/// The builtin menu (`getBuiltinProfileItems()`): Home, the "Favorites"
+/// label, the applications pinned by default the viewer can use, "More
+/// Applications", and "Edit Menu".
+async fn menu<S: WebState>(state: &S, viewer: &WebUser) -> Result<Vec<Link>, PageError> {
+    let mut links = vec![Link::new("Home", "/").icon("fa-home").inactive(true)];
+    for application in pinned_applications(state, viewer).await? {
         let Some(uri) = application.base_uri.clone() else {
             continue;
         };
@@ -178,25 +191,14 @@ async fn repositories<S: WebState>(state: &S, viewer: &WebUser) -> Result<Vec<It
     Ok(items)
 }
 
-/// `GET /`.
-pub(crate) async fn show<S: WebState>(
-    State(state): State<Arc<S>>,
-    viewer: WebUser,
-    Query(params): Query<Params>,
-    uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
-    let state = state.as_ref();
-    viewer.require_application(state, application::HOME).await?;
-    if uri.query().is_some_and(|query| !query.is_empty()) && params.bucket.is_none() {
-        return Err(PageError::Fallback("a query string"));
-    }
-    if has_stored_items(state).await? {
-        return Err(PageError::Fallback("a customized home menu"));
-    }
-    let menu = menu(state, &viewer).await?;
-    let mut page = PageBuilder::new("Home").icon("fa-home");
-
-    // `PHUIHomeView`.
+/// `PHUIHomeView`: the viewer's active revisions in `bucket`, the active
+/// repositories and the recent activity.
+pub(crate) async fn sections<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    bucket: Bucket,
+) -> Result<Vec<Section>, PageError> {
+    let mut sections = Vec::new();
     let can_use = viewer
         .can_see_applications(
             state,
@@ -204,12 +206,7 @@ pub(crate) async fn show<S: WebState>(
         )
         .await?;
     if can_use[0] {
-        let bucket = params
-            .bucket
-            .as_deref()
-            .and_then(Bucket::from_key)
-            .unwrap_or(Bucket::RequiredAction);
-        for group in queue::active_groups(state, &viewer, bucket).await? {
+        for group in queue::active_groups(state, viewer, bucket).await? {
             let items = group
                 .items
                 .iter()
@@ -225,7 +222,7 @@ pub(crate) async fn show<S: WebState>(
                     ..Item::default()
                 })
                 .collect();
-            page = page.section(Section::new(
+            sections.push(Section::new(
                 format!("Active Revisions: {}", group.name),
                 Body::List(List {
                     items,
@@ -235,17 +232,17 @@ pub(crate) async fn show<S: WebState>(
         }
     }
     if can_use[1] {
-        page = page.section(Section::new(
+        sections.push(Section::new(
             "Active Repositories",
             Body::List(List {
-                items: repositories(state, &viewer).await?,
+                items: repositories(state, viewer).await?,
                 empty: "No repositories found.".to_owned(),
             }),
         ));
     }
     let (listing, handles) = crate::feed::load(
         state,
-        &viewer,
+        viewer,
         FeedQuery {
             cursor: Cursor::Newest,
             limit: 40,
@@ -274,7 +271,35 @@ pub(crate) async fn show<S: WebState>(
     } else {
         format!("<ul class=\"feed\">{}</ul>", stories.join(""))
     };
-    page = page.section(Section::new("Recent Activity", Body::Html(feed)));
+    sections.push(Section::new("Recent Activity", Body::Html(feed)));
+    Ok(sections)
+}
+
+/// `GET /`.
+pub(crate) async fn show<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Query(params): Query<Params>,
+    uri: Uri,
+) -> Result<Page<SystemPage>, PageError> {
+    let state = state.as_ref();
+    viewer.require_application(state, application::HOME).await?;
+    if uri.query().is_some_and(|query| !query.is_empty()) && params.bucket.is_none() {
+        return Err(PageError::Fallback("a query string"));
+    }
+    if has_stored_items(state).await? {
+        return Err(PageError::Fallback("a customized home menu"));
+    }
+    let menu = menu(state, &viewer).await?;
+    let bucket = params
+        .bucket
+        .as_deref()
+        .and_then(Bucket::from_key)
+        .unwrap_or(Bucket::RequiredAction);
+    let mut page = PageBuilder::new("Home").icon("fa-home");
+    for section in sections(state, &viewer, bucket).await? {
+        page = page.section(section);
+    }
     for link in menu {
         page = page.side(link);
     }

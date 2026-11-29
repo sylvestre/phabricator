@@ -9,9 +9,9 @@ use crate::{
     actions, assets, changeset_view, comment_edit, dashboards, datasource, diff_create, diff_page,
     diffusion, edit_engines, favorites, feed, files, flags, harbormaster, herald, hovercard,
     inline_edit, login, notifications, opt_in, people, people_admin, people_lists, people_logs,
-    preview, project_edit, project_manage, project_members, projects, queue, relationships,
-    revision, revision_edit, revision_pages, settings, subscriptions, transactions, typeahead,
-    web_edit,
+    preview, profile_menu, project_edit, project_manage, project_members, projects, queue,
+    relationships, revision, revision_edit, revision_pages, settings, subscriptions, transactions,
+    typeahead, web_edit,
 };
 
 /// The login, registration and account linking pages (W7).
@@ -118,10 +118,13 @@ fn dashboards<S: WebState>() -> Router<Arc<S>> {
             "/dashboard/view/{id}/",
             routing::get(dashboards::dashboard::<S>),
         )
-        .route("/portal/view/{id}/", routing::get(dashboards::portal::<S>))
+        .route(
+            "/portal/view/{id}/",
+            crate::system::read_only(profile_menu::portal_page::<S>),
+        )
         .route(
             "/portal/view/{id}/view/{item}/",
-            routing::get(dashboards::portal_item::<S>),
+            crate::system::read_only(profile_menu::portal_item::<S>),
         )
         .route("/portal/", routing::get(dashboards::portal_list::<S>))
         .route(
@@ -131,18 +134,6 @@ fn dashboards<S: WebState>() -> Router<Arc<S>> {
         .route(
             "/dashboard/console/",
             routing::get(dashboards::console::<S>),
-        )
-        .route(
-            "/portal/view/{id}/configure/",
-            routing::get(dashboards::configure_portal::<S>),
-        )
-        .route(
-            "/home/menu/configure/",
-            routing::get(dashboards::configure_home::<S>),
-        )
-        .route(
-            "/favorites/menu/configure/",
-            routing::get(dashboards::configure_favorites::<S>),
         )
         .route("/dashboard/", routing::get(dashboards::dashboard_list::<S>))
         .route(
@@ -156,6 +147,56 @@ fn dashboards<S: WebState>() -> Router<Arc<S>> {
         .route(
             "/dashboard/panel/query/{key}/",
             routing::get(dashboards::panel_query::<S>),
+        )
+}
+
+/// The profile menus of portals, projects, the home page and favorites
+/// (`PhabricatorProfileMenuEngine`).
+fn profile_menus<S: WebState>() -> Router<Arc<S>> {
+    Router::new()
+        .route(
+            "/portal/view/{id}/configure/",
+            crate::system::read_only(profile_menu::configure_portal::<S>),
+        )
+        .route(
+            "/portal/view/{id}/configure/{mode}/",
+            crate::system::read_only(profile_menu::configure_portal_mode::<S>),
+        )
+        .route(
+            "/project/{id}/item/view/{item}/",
+            crate::system::read_only(profile_menu::project_item::<S>),
+        )
+        .route(
+            "/project/{id}/item/configure/",
+            crate::system::read_only(profile_menu::configure_project::<S>),
+        )
+        .route(
+            "/project/{id}/item/configure/{mode}/",
+            crate::system::read_only(profile_menu::configure_project_mode::<S>),
+        )
+        .route(
+            "/home/menu/view/{item}/",
+            crate::system::read_only(profile_menu::home_item::<S>),
+        )
+        .route(
+            "/home/menu/configure/",
+            crate::system::read_only(profile_menu::configure_home::<S>),
+        )
+        .route(
+            "/home/menu/configure/{mode}/",
+            crate::system::read_only(profile_menu::configure_home_mode::<S>),
+        )
+        .route(
+            "/favorites/menu/view/{item}/",
+            crate::system::read_only(profile_menu::favorites_item::<S>),
+        )
+        .route(
+            "/favorites/menu/configure/",
+            crate::system::read_only(profile_menu::configure_favorites::<S>),
+        )
+        .route(
+            "/favorites/menu/configure/{mode}/",
+            crate::system::read_only(profile_menu::configure_favorites_mode::<S>),
         )
 }
 
@@ -467,6 +508,7 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .merge(harbormaster_routes::<S>())
         .merge(herald_routes::<S>())
         .merge(dashboards::<S>())
+        .merge(profile_menus::<S>())
         .route(
             "/source/{short}/",
             routing::get(diffusion::source_root::<S>),

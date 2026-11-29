@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% block content %}
 <header class="profile-header">
-  <h1><span class="fa fa-compass" aria-hidden="true"></span> {{ name }}</h1>
+  <h1><span class="fa {{ icon }}" aria-hidden="true"></span> {{ name }}</h1>
   {%- if archived %}<ul class="tags"><li class="tag">Archived</li></ul>{% endif %}
 </header>
 <div class="columns">
@@ -13,6 +13,8 @@
       <li class="portal-divider" role="separator"></li>
       {%- when MenuView::Label(label) %}
       <li class="portal-label">{{ label }}</li>
+      {%- when MenuView::Picture { disabled } %}
+      <li class="portal-picture{% if *disabled %} hm-disabled{% endif %}"><span class="fa fa-image" aria-hidden="true"></span></li>
       {%- when MenuView::Link { name, uri, icon, tooltip, disabled, selected } %}
       <li{% if *selected %} class="portal-selected"{% endif %}>{% if *disabled %}<span class="hm-disabled" aria-disabled="true"><span class="fa {{ icon }}" aria-hidden="true"></span> {{ name }}</span>{% else %}<a href="{{ uri }}"{% if let Some(tooltip) = tooltip %} title="{{ tooltip }}"{% endif %}{% if *selected %} aria-current="page"{% endif %}><span class="fa {{ icon }}" aria-hidden="true"></span> {{ name }}</a>{% endif %}</li>
       {%- endmatch %}
@@ -26,6 +28,8 @@
     {% include "dashboard_columns.html" %}
     {%- when Content::Empty(title, message) %}
     <p class="notice"><strong>{{ title }}</strong> {{ message }}</p>
+    {%- when Content::Sections(sections) %}
+    {%- include "system_sections.html" %}
     {%- endmatch %}
   </section>
 </div>

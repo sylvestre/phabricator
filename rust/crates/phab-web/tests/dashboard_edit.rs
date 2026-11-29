@@ -498,10 +498,9 @@ async fn console_portals_and_menus_read_like_php() {
     assert!(body.contains("<title>Team · Phabricator</title>"), "{body}");
     let (_, body) = page(&test_db, "/portal/view/1/view/2/").await;
     assert!(body.contains("This dashboard has been archived."), "{body}");
-    assert_eq!(
-        fallback_reason(&get(&test_db, "/portal/view/1/view/3/").await),
-        "portal items other than dashboards"
-    );
+    // A link has no page of its own.
+    let (_, body) = page(&test_db, "/portal/view/1/view/3/").await;
+    assert!(body.contains("There is nothing here."), "{body}");
     let (_, body) = page(&test_db, "/portal/view/1/view/99/").await;
     assert!(
         body.contains("No visible menu items can render content."),

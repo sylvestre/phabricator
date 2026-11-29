@@ -90,6 +90,7 @@ async fn setup() -> Option<TestDatabase> {
         .await;
     test_db.execute(DASHBOARDS).await;
     test_db.execute(PORTALS).await;
+    test_db.execute(MENUS).await;
     Some(test_db)
 }
 
@@ -171,6 +172,27 @@ const PORTALS: &str = "\
       '{\"name\":\"Change Menu\"}', 1, 1, NULL); \
     INSERT INTO `{ns}_search`.edge (src, type, dst, dateCreated, seq) VALUES \
     ('PHID-PANL-2', 70, 'PHID-DSHB-1', 1, 0), ('PHID-PANL-8', 70, 'PHID-DSHB-1', 1, 0)";
+
+/// Project 1, whose menu has a link; on the home menu, a link of Bob's
+/// and a global label.
+const MENUS: &str = "\
+    INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+      dateModified, status, viewPolicy, editPolicy, joinPolicy, isMembershipLocked, icon, \
+      color, mailKey, primarySlug, parentProjectPHID, milestoneNumber, hasWorkboard, \
+      hasMilestones, hasSubprojects, projectPath, projectDepth, projectPathKey, \
+      properties, subtype) VALUES \
+    (1, 'Build', 'PHID-PROJ-build', 'PHID-USER-alice', 5, 5, '0', 'users', 'users', 'users', \
+      0, 'project', 'blue', 'k', 'build', NULL, NULL, 0, 0, 0, 'aaaa', 0, 'aaaa', '[]', \
+      'default'); \
+    INSERT INTO `{ns}_search`.search_profilepanelconfiguration (id, phid, profilePHID, \
+      menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, \
+      dateModified, customPHID) VALUES \
+    (20, 'PHID-PANL-20', 'PHID-APPS-PhabricatorHomeApplication', 'link', NULL, 1, \
+      'visible', '{\"name\":\"Mine\",\"uri\":\"/D1\"}', 1, 1, 'PHID-USER-bob'), \
+    (21, 'PHID-PANL-21', 'PHID-APPS-PhabricatorHomeApplication', 'label', NULL, 1, \
+      'visible', '{\"name\":\"Pinned\"}', 1, 1, NULL), \
+    (22, 'PHID-PANL-22', 'PHID-PROJ-build', 'link', NULL, NULL, 'visible', \
+      '{\"name\":\"CI\",\"uri\":\"https://ci.example/\"}', 1, 1, NULL)";
 
 async fn get(test_db: &TestDatabase, path: &str, cookie: Option<&str>) -> Response {
     let config = Config::default();
@@ -378,10 +400,171 @@ async fn portals(test_db: &TestDatabase) {
         status(test_db, "/portal/view/99/", BOB).await,
         StatusCode::NOT_FOUND
     );
-    assert_eq!(
-        fallback(test_db, "/portal/view/3/", Some(BOB)).await,
-        "a portal menu item not ported"
+    // An application nobody can see is a "(Restricted/Invalid
+    // Application)" item, with no view.
+    let text = page(test_db, "/portal/view/3/", BOB).await;
+    assert!(
+        text.contains("No visible menu items can render content."),
+        "{text}"
     );
+    assert!(!text.contains("Restricted/Invalid"), "{text}");
+
+    // Items without a page of their own show that there is nothing here.
+    let text = page(test_db, "/portal/view/1/view/4/", BOB).await;
+    assert!(text.contains("<title>Docs · Phabricator</title>"), "{text}");
+    assert!(text.contains("There is nothing here."), "{text}");
+    let text = page(test_db, "/portal/view/1/view/3/", BOB).await;
+    assert!(
+        text.contains("This dashboard is invalid and could not be loaded."),
+        "{text}"
+    );
+    assert_eq!(
+        fallback(test_db, "/portal/view/1/view/manage/", Some(BOB)).await,
+        "the \"Manage Portal\" page"
+    );
+    // No item matches: the menu with no content.
+    let text = page(test_db, "/portal/view/1/view/99/", BOB).await;
+    assert!(
+        text.contains("<title>Empty · Phabricator</title>"),
+        "{text}"
+    );
+}
+
+async fn portal_configuration(test_db: &TestDatabase) {
+    // Only editors configure a portal's (global) items.
+    let response = get(test_db, "/portal/view/1/configure/", Some(ROOT)).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "/portal/view/1/configure/global/"
+    );
+    assert_eq!(
+        status(test_db, "/portal/view/1/configure/global/", BOB).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        status(test_db, "/portal/view/1/configure/other/", ROOT).await,
+        StatusCode::NOT_FOUND
+    );
+    let text = page(test_db, "/portal/view/1/configure/global/", ROOT).await;
+    assert!(
+        text.contains("<title>Configure Menu · Phabricator</title>"),
+        "{text}"
+    );
+    assert!(text.contains("<h2>Current Menu Items</h2>"), "{text}");
+    // Disabled items are listed, to enable them again.
+    assert!(
+        text.contains("<a href=\"/portal/view/1/edit/6/\">Gone</a>"),
+        "{text}"
+    );
+    assert!(text.contains("<a href=\"/portal/view/1/hide/6/\"><span class=\"fa fa-plus\" aria-hidden=\"true\"></span> Enable</a>"), "{text}");
+    // Stored items are deleted, builtin ones disabled; "Manage Portal" stays.
+    assert!(text.contains("<a href=\"/portal/view/1/hide/1/\"><span class=\"fa fa-times\" aria-hidden=\"true\"></span> Delete</a>"), "{text}");
+    assert!(text.contains("<a href=\"/portal/view/1/hide/tail/\"><span class=\"fa fa-times\" aria-hidden=\"true\"></span> Disable</a>"), "{text}");
+    assert!(
+        text.contains("<a href=\"/portal/view/1/builtin/manage/\">Manage Portal</a>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<span class=\"fa fa-times\" aria-hidden=\"true\"></span> Disable</span>"),
+        "{text}"
+    );
+    // Portals pin dashboards.
+    assert!(text.contains("<a href=\"/portal/view/1/default/5/\"><span class=\"fa fa-thumb-tack green\" aria-hidden=\"true\"></span> Current Default</a>"), "{text}");
+    assert!(text.contains("<a href=\"/portal/view/1/default/2/\"><span class=\"fa fa-thumb-tack\" aria-hidden=\"true\"></span> Make Default</a>"), "{text}");
+    assert!(!text.contains("/portal/view/1/default/4/"), "{text}");
+    assert!(text.contains("Restricted Dashboard"), "{text}");
+    assert!(
+        text.contains("name=\"order\" value=\"2,1,3,4,5,6\""),
+        "{text}"
+    );
+    assert!(text.contains("<a href=\"/portal/view/1/new/global/link/\"><span class=\"fa fa-link\" aria-hidden=\"true\"></span> Link</a>"), "{text}");
+    assert!(!text.contains("Motivator"), "{text}");
+}
+
+async fn menus(test_db: &TestDatabase) {
+    // The project's menu: its builtin items and a stored link.
+    let text = page(test_db, "/project/1/item/view/project.profile/", BOB).await;
+    assert!(
+        text.contains("<title>Project Details · Phabricator</title>"),
+        "{text}"
+    );
+    assert!(text.contains("There is nothing here."), "{text}");
+    assert!(text.contains("<a href=\"/project/members/1/\"><span class=\"fa fa-group\" aria-hidden=\"true\"></span> Members</a>"), "{text}");
+    assert!(text.contains("<a href=\"https://ci.example/\"><span class=\"fa fa-link\" aria-hidden=\"true\"></span> CI</a>"), "{text}");
+    assert_eq!(
+        status(test_db, "/project/99/item/view/1/", BOB).await,
+        StatusCode::NOT_FOUND
+    );
+    let text = page(test_db, "/project/1/item/configure/global/", BOB).await;
+    for name in [
+        "Project Picture",
+        "Project Details",
+        "Members",
+        "Subprojects",
+        "Manage",
+        "CI",
+    ] {
+        assert!(text.contains(&format!(">{name}</a>")), "{name}: {text}");
+    }
+    assert!(
+        text.contains("/project/1/item/default/project.profile/"),
+        "{text}"
+    );
+    // The picture and "Manage" don't move.
+    assert!(
+        text.contains(
+            "name=\"order\" value=\"project.members,project.profile,project.subprojects,22\""
+        ),
+        "{text}"
+    );
+
+    // The home menu: Bob's own items, and the global ones for administrators.
+    let response = get(test_db, "/home/menu/configure/global/", Some(BOB)).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "/home/menu/configure/custom/"
+    );
+    let text = page(test_db, "/home/menu/configure/custom/", BOB).await;
+    assert!(
+        text.contains("<a href=\"/home/menu/edit/20/\">Mine</a>"),
+        "{text}"
+    );
+    assert!(!text.contains("Pinned"), "{text}");
+    assert!(!text.contains("Make Default"), "{text}");
+    let text = page(test_db, "/home/menu/configure/custom/", ALICE).await;
+    assert!(text.contains("This menu currently has no items."), "{text}");
+    let text = page(test_db, "/home/menu/configure/global/", ROOT).await;
+    for name in [
+        "Home",
+        "Favorites",
+        "More Applications",
+        "Edit Menu",
+        "Pinned",
+    ] {
+        assert!(text.contains(&format!(">{name}</a>")), "{name}: {text}");
+    }
+    assert!(text.contains("<li class=\"tag\">Global</li>"), "{text}");
+    assert!(text.contains("Motivator"), "{text}");
+    assert!(text.contains("Built-in Homepage"), "{text}");
+    // Bob's link, then a divider, then the global items.
+    let text = page(test_db, "/home/menu/view/20/", BOB).await;
+    assert!(text.contains("<title>Mine · Phabricator</title>"), "{text}");
+    assert!(text.contains("portal-divider"), "{text}");
+    assert!(text.contains("<a href=\"/applications/\"><span class=\"fa fa-ellipsis-h\" aria-hidden=\"true\"></span> More Applications</a>"), "{text}");
+    let text = page(test_db, "/home/menu/view/20/", ALICE).await;
+    assert!(
+        text.contains("<title>Empty · Phabricator</title>"),
+        "{text}"
+    );
+
+    // Favorites: the quick-create forms.
+    let text = page(test_db, "/favorites/menu/configure/global/", ROOT).await;
+    assert!(text.contains(">Create Project</a>"), "{text}");
+    assert!(text.contains(">Edit Favorites</a>"), "{text}");
+    let text = page(test_db, "/favorites/menu/configure/", ROOT).await;
+    assert!(text.contains("Personal Menu Items"), "{text}");
 }
 
 #[tokio::test]
@@ -391,6 +574,7 @@ async fn dashboard_pages_show_what_the_viewer_may_see() {
     };
     dashboards(&test_db).await;
     portals(&test_db).await;
-    let _ = ROOT;
+    portal_configuration(&test_db).await;
+    menus(&test_db).await;
     test_db.drop_databases().await;
 }

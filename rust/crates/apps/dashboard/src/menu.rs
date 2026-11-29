@@ -1,11 +1,13 @@
-//! Profile menus (`PhabricatorProfileMenuEngine`) as portals use them:
-//! the stored items (`search_profilepanelconfiguration`) merged into the
-//! builtin ones and sorted, and the menus a dashboard appears in.
+//! Profile menus (`PhabricatorProfileMenuEngine`): the stored items
+//! (`search_profilepanelconfiguration`) merged into the builtin ones and
+//! sorted (`loadItems()`), the menus a dashboard appears in, and the
+//! writes of `PhabricatorProfileMenuEditor` ([`apply()`], [`delete()`]).
 
-use phab_core::Phid;
+use phab_core::{Phid, PhidType, php};
+use phab_db::sqlx::MySqlConnection;
 use phab_db::sqlx::mysql::MySqlRow;
 use phab_db::{Database, DbError, rows};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 /// `PhabricatorDividerProfileMenuItem::MENUITEMKEY`.
 pub const DIVIDER: &str = "divider";
@@ -20,8 +22,50 @@ pub const MANAGE_MENU: &str = "menu.manage";
 /// `PhabricatorDashboardPortalMenuItem::MENUITEMKEY`.
 pub const MANAGE_PORTAL: &str = "portal";
 
+/// The item types PHP has (`PhabricatorProfileMenuItem::getAllMenuItems()`),
+/// by class name: stored items of other types are dropped.
+pub const ITEM_TYPES: &[&str] = &[
+    "application",
+    "portal",
+    "dashboard",
+    "divider",
+    "editengine",
+    "home.launcher.menu",
+    "home.dashboard",
+    "label",
+    "link",
+    "menu.manage",
+    "motivator",
+    "people.commits",
+    "people.details",
+    "people.manage",
+    "people.picture",
+    "people.revisions",
+    "project.details",
+    "project.manage",
+    "project.members",
+    "project.picture",
+    "project",
+    "project.subprojects",
+];
+
+/// `PhabricatorProfileMenuEngine::ITEM_MANAGE`.
+pub const ITEM_MANAGE: &str = "item.configure";
+/// `PhabricatorProfileMenuEngine::ITEM_CUSTOM_DIVIDER`.
+pub const ITEM_CUSTOM_DIVIDER: &str = "engine.divider";
+
+/// `PhabricatorProfileMenuItemPHIDType::TYPECONST`.
+pub const ITEM: PhidType = PhidType::new(*b"PANL");
+
 /// `PhabricatorProfileMenuItemAffectsObjectEdgeType::EDGECONST`.
 const ITEM_AFFECTS_OBJECT: i64 = 70;
+
+/// `PhabricatorProfileMenuItemConfiguration::VISIBILITY_VISIBLE`.
+pub const VISIBLE: &str = "visible";
+/// `VISIBILITY_DEFAULT`.
+pub const DEFAULT: &str = "default";
+/// `VISIBILITY_DISABLED`.
+pub const DISABLED: &str = "disabled";
 
 /// A menu item (`PhabricatorProfileMenuItemConfiguration`), stored or
 /// builtin.
@@ -29,6 +73,8 @@ const ITEM_AFFECTS_OBJECT: i64 = 70;
 pub struct MenuItem {
     /// The row ID; `None` for builtin items without a stored version.
     pub id: Option<i64>,
+    /// The row PHID, for stored items.
+    pub phid: Option<Phid>,
     /// The menu's object.
     pub profile_phid: Phid,
     /// The item type, like `dashboard`.
@@ -43,6 +89,8 @@ pub struct MenuItem {
     pub properties: Map<String, Value>,
     /// The user of a personal item.
     pub custom_phid: Option<Phid>,
+    /// Builtin head items go before the others.
+    pub is_head: bool,
     /// Builtin tail items go after the others.
     pub is_tail: bool,
 }
@@ -51,6 +99,7 @@ impl MenuItem {
     fn from_row(row: &MySqlRow) -> Result<Self, DbError> {
         Ok(Self {
             id: Some(rows::int(row, "id")?),
+            phid: Some(Phid::new(rows::text(row, "phid")?)),
             profile_phid: Phid::new(rows::text(row, "profilePHID")?),
             menu_item_key: rows::text(row, "menuItemKey")?,
             builtin_key: rows::opt_text(row, "builtinKey")?,
@@ -62,6 +111,7 @@ impl MenuItem {
             },
             custom_phid: rows::opt_phid(row, "customPHID")?
                 .filter(|phid| !phid.as_str().is_empty()),
+            is_head: false,
             is_tail: false,
         })
     }
@@ -69,13 +119,15 @@ impl MenuItem {
     fn builtin(profile: &Phid, key: &str, menu_item_key: &str, order: i64) -> Self {
         Self {
             id: None,
+            phid: None,
             profile_phid: profile.clone(),
             menu_item_key: menu_item_key.to_owned(),
             builtin_key: Some(key.to_owned()),
             order: Some(order),
-            visibility: "visible".to_owned(),
+            visibility: VISIBLE.to_owned(),
             properties: Map::new(),
             custom_phid: None,
+            is_head: false,
             is_tail: true,
         }
     }
@@ -93,26 +145,63 @@ impl MenuItem {
         }
     }
 
-    /// `canHideMenuItem()`: the management items can't be hidden.
-    fn can_hide(&self) -> bool {
-        !matches!(self.menu_item_key.as_str(), MANAGE_MENU | MANAGE_PORTAL)
+    /// `matchesIdentifier()`: the ID, or the builtin key.
+    pub fn matches_identifier(&self, identifier: &str) -> bool {
+        if identifier.is_empty() {
+            return false;
+        }
+        // `(int)` casts: a missing ID is 0, a huge number saturates.
+        let by_id = identifier.bytes().all(|byte| byte.is_ascii_digit()) && {
+            let digits = identifier.trim_start_matches('0');
+            let number = if digits.is_empty() {
+                0
+            } else {
+                digits.parse::<i64>().unwrap_or(i64::MAX)
+            };
+            number == self.id.unwrap_or(0)
+        };
+        by_id || self.builtin_key.as_deref() == Some(identifier)
+    }
+
+    /// `canHideMenuItem()`: the management items and the items of the
+    /// object itself can't be hidden.
+    pub fn can_hide(&self) -> bool {
+        !matches!(
+            self.menu_item_key.as_str(),
+            MANAGE_MENU
+                | MANAGE_PORTAL
+                | "home.launcher.menu"
+                | "project.details"
+                | "project.manage"
+                | "project.picture"
+                | "people.details"
+                | "people.manage"
+                | "people.picture"
+        )
     }
 
     /// `isDisabled()`.
     pub fn is_disabled(&self) -> bool {
-        self.can_hide() && self.visibility == "disabled"
+        self.can_hide() && self.visibility == DISABLED
     }
 
     /// `isDefault()`.
     pub fn is_default(&self) -> bool {
-        self.visibility == "default"
+        self.visibility == DEFAULT
     }
 
     /// `getSortVector()`.
     fn sort_vector(&self) -> (i64, i64, i64, i64, i64) {
+        let position = if self.is_head {
+            0
+        } else if self.is_tail {
+            2
+        } else {
+            1
+        };
         (
             i64::from(self.custom_phid.is_none()),
-            if self.is_tail { 2 } else { 1 },
+            position,
             i64::from(self.order.is_none()),
             self.order.unwrap_or(0),
             self.id.unwrap_or(0),
@@ -120,35 +209,154 @@ impl MenuItem {
     }
 }
 
-/// The stored global items of a menu (`withCustomPHIDs(array(null),
-/// true)`), in ID order.
-async fn load_global_items(database: &Database, profile: &Phid) -> Result<Vec<MenuItem>, DbError> {
+/// A builtin item of a menu (`getBuiltinProfileItems()`).
+#[derive(Debug, Clone)]
+pub struct Builtin {
+    /// `builtinKey`.
+    pub key: String,
+    /// The item type.
+    pub menu_item_key: String,
+    /// Its default properties.
+    pub properties: Map<String, Value>,
+    /// `setIsHeadItem()`.
+    pub head: bool,
+    /// `setIsTailItem()`.
+    pub tail: bool,
+}
+
+impl Builtin {
+    /// A builtin item of type `menu_item_key`, neither head nor tail.
+    pub fn new(key: impl Into<String>, menu_item_key: &str) -> Self {
+        Self {
+            key: key.into(),
+            menu_item_key: menu_item_key.to_owned(),
+            properties: Map::new(),
+            head: false,
+            tail: false,
+        }
+    }
+
+    /// `newDividerItem()`.
+    pub fn divider(key: &str) -> Self {
+        Self::new(key, DIVIDER).tail()
+    }
+
+    /// `newManageItem()`.
+    pub fn manage() -> Self {
+        Self::new(ITEM_MANAGE, MANAGE_MENU).tail()
+    }
+
+    /// Sorted before the other items.
+    #[must_use]
+    pub fn head(mut self) -> Self {
+        self.head = true;
+        self
+    }
+
+    /// Sorted after the other items.
+    #[must_use]
+    pub fn tail(mut self) -> Self {
+        self.tail = true;
+        self
+    }
+
+    /// With the property `key`.
+    #[must_use]
+    pub fn property(mut self, key: &str, value: Value) -> Self {
+        self.properties.insert(key.to_owned(), value);
+        self
+    }
+}
+
+/// What `loadItems()` loads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// `MODE_COMBINED`: the menu as it shows, global and personal items.
+    Combined,
+    /// `MODE_GLOBAL`: the items everyone sees.
+    Global,
+    /// `MODE_CUSTOM`: the viewer's own items.
+    Custom,
+}
+
+impl Mode {
+    /// The mode of the configuration routes: `global` or `custom`.
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "global" => Some(Self::Global),
+            "custom" => Some(Self::Custom),
+            _ => None,
+        }
+    }
+
+    /// The key of the routes.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Combined => "combined",
+            Self::Global => "global",
+            Self::Custom => "custom",
+        }
+    }
+}
+
+/// `loadItems($mode)` of the menu of `profile`: the builtin items of the
+/// mode (`builtins` for the global ones; menus have no builtin personal
+/// items), the stored items replacing the builtin ones they store changes
+/// to, sorted, with a divider between personal and global items in
+/// combined mode. `custom` is the engine's custom PHID; stored items of
+/// the types in `disabled` are dropped (`shouldEnableForObject()`), and so
+/// are stored items of other builtin keys and of unknown types, as PHP
+/// does.
+pub async fn load_items(
+    database: &Database,
+    profile: &Phid,
+    builtins: Vec<Builtin>,
+    (mode, custom): (Mode, Option<&Phid>),
+    disabled: &[&str],
+) -> Result<Vec<MenuItem>, DbError> {
+    let builtins = if mode == Mode::Custom {
+        Vec::new()
+    } else {
+        builtins
+    };
+    let mut items: Vec<MenuItem> = Vec::new();
+    for (order, builtin) in (1..).zip(builtins) {
+        let mut item = MenuItem::builtin(profile, &builtin.key, &builtin.menu_item_key, order);
+        item.properties = builtin.properties;
+        item.is_head = builtin.head;
+        item.is_tail = builtin.tail;
+        items.push(item);
+    }
+
+    let custom_condition = match (mode, custom) {
+        (Mode::Global, _) | (Mode::Combined, None) => "customPHID IS NULL".to_owned(),
+        (Mode::Combined, Some(_)) => "(customPHID IN (?) OR customPHID IS NULL)".to_owned(),
+        (Mode::Custom, Some(_)) => "customPHID IN (?)".to_owned(),
+        (Mode::Custom, None) => return Ok(Vec::new()),
+    };
     let sql = format!(
-        "SELECT id, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, \
+        "SELECT id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, \
          menuItemProperties, customPHID FROM {} \
-         WHERE profilePHID = ? AND (customPHID IS NULL OR customPHID = '') ORDER BY id DESC",
+         WHERE profilePHID = ? AND {custom_condition} ORDER BY id DESC",
         database.table("search", "search_profilepanelconfiguration"),
     );
-    phab_db::sqlx::query(&sql)
-        .bind(profile.as_str())
+    let mut query = phab_db::sqlx::query(&sql).bind(profile.as_str());
+    if mode != Mode::Global
+        && let Some(custom) = custom
+    {
+        query = query.bind(custom.as_str());
+    }
+    let stored: Vec<MenuItem> = query
         .fetch_all(database.pool())
         .await?
         .iter()
         .map(MenuItem::from_row)
-        .collect()
-}
-
-/// `PhabricatorDashboardPortalProfileMenuEngine::loadItems(MODE_COMBINED)`:
-/// the builtin items (a divider, "Edit Menu", "Manage Portal") with their
-/// stored changes, and the stored items, sorted. Stored items of other
-/// builtin keys are dropped, as PHP does.
-pub async fn portal_items(database: &Database, portal: &Phid) -> Result<Vec<MenuItem>, DbError> {
-    let mut items = vec![
-        MenuItem::builtin(portal, "tail", DIVIDER, 1),
-        MenuItem::builtin(portal, "item.configure", MANAGE_MENU, 2),
-        MenuItem::builtin(portal, "manage", MANAGE_PORTAL, 3),
-    ];
-    for mut stored in load_global_items(database, portal).await? {
+        .collect::<Result<_, _>>()?;
+    for mut stored in stored {
+        let key = stored.menu_item_key.as_str();
+        if !ITEM_TYPES.contains(&key) || disabled.contains(&key) {
+            continue;
+        }
         match stored.builtin_key.clone() {
             Some(key) => {
                 // Rows come newest first and the last one wins, like PHP.
@@ -156,6 +364,7 @@ pub async fn portal_items(database: &Database, portal: &Phid) -> Result<Vec<Menu
                     .iter_mut()
                     .find(|item| item.builtin_key.as_deref() == Some(&key))
                 {
+                    stored.is_head = builtin.is_head;
                     stored.is_tail = builtin.is_tail;
                     *builtin = stored;
                 }
@@ -164,69 +373,50 @@ pub async fn portal_items(database: &Database, portal: &Phid) -> Result<Vec<Menu
         }
     }
     items.sort_by_key(MenuItem::sort_vector);
+
+    if mode == Mode::Combined {
+        // `arrangeItems()`.
+        let mut list = Vec::with_capacity(items.len() + 1);
+        let (mut seen_custom, mut seen_global) = (false, false);
+        for item in items {
+            if item.custom_phid.is_some() {
+                seen_custom = true;
+            } else {
+                if seen_custom && !seen_global {
+                    let mut divider = MenuItem::builtin(profile, ITEM_CUSTOM_DIVIDER, DIVIDER, 0);
+                    divider.order = None;
+                    divider.is_tail = false;
+                    list.push(divider);
+                }
+                seen_global = true;
+            }
+            list.push(item);
+        }
+        items = list;
+    }
     Ok(items)
 }
 
-/// `PhabricatorFavoritesProfileMenuEngine::loadItems(MODE_COMBINED)` for
-/// `user`: the builtin items `forms` (builtin key, item key and form key,
-/// in order) then a divider and "Edit Favorites", with their stored
-/// changes, and the items stored for everyone or for `user`, sorted.
-pub async fn favorites_items(
-    database: &Database,
-    profile: &Phid,
-    user: &Phid,
-    forms: Vec<(String, &str, Option<String>)>,
-) -> Result<Vec<MenuItem>, DbError> {
-    let mut items = Vec::new();
-    let mut order = 1;
-    for (key, item_key, form_key) in forms {
-        let mut item = MenuItem::builtin(profile, &key, item_key, order);
-        item.is_tail = false;
-        if let Some(form_key) = form_key {
-            item.properties
-                .insert("formKey".to_owned(), Value::String(form_key));
-        }
-        items.push(item);
-        order += 1;
-    }
-    items.push(MenuItem::builtin(profile, "tail", DIVIDER, order));
-    items.push(MenuItem::builtin(
-        profile,
-        "item.configure",
-        MANAGE_MENU,
-        order + 1,
-    ));
-    let sql = format!(
-        "SELECT id, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, \
-         menuItemProperties, customPHID FROM {} \
-         WHERE profilePHID = ? AND (customPHID = ? OR customPHID IS NULL OR customPHID = '') \
-         ORDER BY id DESC",
-        database.table("search", "search_profilepanelconfiguration"),
-    );
-    let stored: Vec<MenuItem> = phab_db::sqlx::query(&sql)
-        .bind(profile.as_str())
-        .bind(user.as_str())
-        .fetch_all(database.pool())
-        .await?
-        .iter()
-        .map(MenuItem::from_row)
-        .collect::<Result<_, _>>()?;
-    for mut stored in stored {
-        match stored.builtin_key.clone() {
-            Some(key) => {
-                if let Some(builtin) = items
-                    .iter_mut()
-                    .find(|item| item.builtin_key.as_deref() == Some(&key))
-                {
-                    stored.is_tail = builtin.is_tail;
-                    *builtin = stored;
-                }
-            }
-            None => items.push(stored),
-        }
-    }
-    items.sort_by_key(MenuItem::sort_vector);
-    Ok(items)
+/// The builtin items of a portal (`PhabricatorDashboardPortalProfileMenuEngine`):
+/// a divider, "Edit Menu" and "Manage Portal".
+pub fn portal_builtins() -> Vec<Builtin> {
+    vec![
+        Builtin::divider("tail"),
+        Builtin::manage(),
+        Builtin::new("manage", MANAGE_PORTAL).tail(),
+    ]
+}
+
+/// `PhabricatorDashboardPortalProfileMenuEngine::loadItems(MODE_COMBINED)`.
+pub async fn portal_items(database: &Database, portal: &Phid) -> Result<Vec<MenuItem>, DbError> {
+    load_items(
+        database,
+        portal,
+        portal_builtins(),
+        (Mode::Combined, None),
+        &[],
+    )
+    .await
 }
 
 /// The items of any menu which point to `object` (`withAffectedObjectPHIDs()`),
@@ -242,10 +432,11 @@ pub async fn items_affecting(
         "config.customPHID IS NULL"
     };
     let sql = format!(
-        "SELECT config.id, config.profilePHID, config.menuItemKey, config.builtinKey, \
-         config.menuItemOrder, config.visibility, config.menuItemProperties, config.customPHID \
-         FROM {} config JOIN {} affected ON affected.src = config.phid AND affected.type = ? \
-         WHERE {custom_condition} AND affected.dst = ? ORDER BY config.id DESC",
+        "SELECT config.id, config.phid, config.profilePHID, config.menuItemKey, \
+         config.builtinKey, config.menuItemOrder, config.visibility, config.menuItemProperties, \
+         config.customPHID FROM {} config JOIN {} affected ON affected.src = config.phid \
+         AND affected.type = ? WHERE {custom_condition} AND affected.dst = ? \
+         ORDER BY config.id DESC",
         database.table("search", "search_profilepanelconfiguration"),
         database.table("search", "edge"),
     );
@@ -260,6 +451,174 @@ pub async fn items_affecting(
         .iter()
         .map(MenuItem::from_row)
         .collect()
+}
+
+/// A transaction of `PhabricatorProfileMenuEditor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// `profilepanel.visibility`: `visible`, `default` or `disabled`.
+    Visibility(&'static str),
+    /// `profilepanel.order`.
+    Order(i64),
+}
+
+/// Saves a builtin item for the first time, with `change` applied: its
+/// ID, its new PHID and the old value of the change, which PHP keeps as
+/// it built it (an integer order).
+async fn insert_builtin(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    item: &MenuItem,
+    change: Change,
+    now: i64,
+) -> Result<(i64, Phid, Value), phab_conduit::MethodError> {
+    let old = match change {
+        Change::Visibility(_) => json!(item.visibility),
+        Change::Order(_) => json!(item.order),
+    };
+    let (visibility, order) = match change {
+        Change::Visibility(value) => (value.to_owned(), item.order),
+        Change::Order(value) => (item.visibility.clone(), Some(value)),
+    };
+    let phid = Phid::generate(ITEM, None);
+    let properties = php::json_encode(&php::round_trip(&Value::Object(item.properties.clone())));
+    let inserted = phab_db::sqlx::query(&format!(
+        "INSERT INTO {} (phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, \
+         visibility, menuItemProperties, dateCreated, dateModified, customPHID) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        database.table("search", "search_profilepanelconfiguration")
+    ))
+    .bind(phid.as_str())
+    .bind(item.profile_phid.as_str())
+    .bind(&item.menu_item_key)
+    .bind(item.builtin_key.as_deref())
+    .bind(order)
+    .bind(visibility)
+    .bind(properties)
+    .bind(now)
+    .bind(now)
+    .bind(item.custom_phid.as_ref().map(Phid::as_str))
+    .execute(&mut *connection)
+    .await?;
+    let id =
+        i64::try_from(inserted.last_insert_id()).map_err(phab_conduit::MethodError::internal)?;
+    Ok((id, phid, old))
+}
+
+/// Reloads the stored item `id` (Lisk reads integers as strings) and
+/// saves it with `change` applied: its PHID and the old value.
+async fn update_stored(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    id: i64,
+    change: Change,
+    now: i64,
+) -> Result<(i64, Phid, Value), phab_conduit::MethodError> {
+    let table = database.table("search", "search_profilepanelconfiguration");
+    let row = phab_db::sqlx::query(&format!(
+        "SELECT phid, CAST(menuItemOrder AS CHAR) AS menuItemOrder, visibility, \
+         menuItemProperties FROM {table} WHERE id = ? FOR UPDATE"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *connection)
+    .await?
+    .ok_or(phab_conduit::MethodError::Unsupported(
+        "items deleted meanwhile",
+    ))?;
+    let phid = Phid::new(rows::text(&row, "phid")?);
+    let stored_order = rows::opt_text(&row, "menuItemOrder")?;
+    let stored_visibility = rows::text(&row, "visibility")?;
+    let old = match change {
+        Change::Visibility(_) => json!(stored_visibility),
+        Change::Order(_) => json!(stored_order),
+    };
+    // Lisk saves every column: the properties are encoded again.
+    let properties = php::json_encode(&php::round_trip(&rows::json(&row, "menuItemProperties")?));
+    let (visibility, order) = match change {
+        Change::Visibility(value) => (value.to_owned(), stored_order),
+        Change::Order(value) => (stored_visibility, Some(value.to_string())),
+    };
+    phab_db::sqlx::query(&format!(
+        "UPDATE {table} SET menuItemOrder = ?, visibility = ?, menuItemProperties = ?, \
+         dateModified = ? WHERE id = ?"
+    ))
+    .bind(order)
+    .bind(visibility)
+    .bind(properties)
+    .bind(now)
+    .bind(id)
+    .execute(&mut *connection)
+    .await?;
+    Ok((id, phid, old))
+}
+
+/// Applies `change` to `item` as `PhabricatorProfileMenuEditor` does with
+/// `setContinueOnNoEffect(true)`, acting as `actor` from `source`: a
+/// builtin item without a stored version is saved as a new row, a stored
+/// one is reloaded and saved again (every column, as Lisk does), even when
+/// the transaction has no effect and is dropped; the publish task follows
+/// (it indexes the item). Returns the item's ID.
+///
+/// # Errors
+///
+/// Database failures.
+pub async fn apply(
+    database: &Database,
+    item: &MenuItem,
+    change: Change,
+    (actor, source): (&str, &'static str),
+    now: i64,
+) -> Result<i64, phab_conduit::MethodError> {
+    let mut transaction = database.pool().begin().await?;
+    let is_new = item.id.is_none();
+    let (id, phid, old) = match item.id {
+        None => insert_builtin(&mut transaction, database, item, change, now).await?,
+        Some(id) => update_stored(&mut transaction, database, id, change, now).await?,
+    };
+    let (kind, new) = match change {
+        Change::Visibility(value) => ("profilepanel.visibility", json!(value)),
+        Change::Order(value) => ("profilepanel.order", json!(value)),
+    };
+    let planned = phab_conduit::edit::Planned::new(ITEM, kind, (old, new));
+    let planned = if planned.has_effect() {
+        vec![planned]
+    } else {
+        Vec::new()
+    };
+    let mut publication = phab_conduit::edit::Publication::new(
+        database,
+        actor.to_owned(),
+        phid.as_str().to_owned(),
+        planned,
+    )
+    .await?;
+    publication.content_source = source;
+    publication.is_new_object = is_new;
+    let transactions = database.table("search", "search_profilepanelconfigurationtransaction");
+    publication
+        .write_transactions(&mut transaction, &transactions, now)
+        .await?;
+    publication
+        .schedule(&mut transaction, database, now)
+        .await?;
+    transaction.commit().await?;
+    Ok(id)
+}
+
+/// `$configuration->delete()`: the row only, without transactions.
+///
+/// # Errors
+///
+/// Database failures.
+pub async fn delete(database: &Database, id: i64) -> Result<(), DbError> {
+    phab_db::sqlx::query(&format!(
+        "DELETE FROM {} WHERE id = ?",
+        database.table("search", "search_profilepanelconfiguration")
+    ))
+    .bind(id)
+    .execute(database.pool())
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -278,23 +637,41 @@ mod tests {
 
     #[test]
     fn tail_items_go_last_and_unordered_items_after_ordered_ones() {
+        let mut head = stored(9, "project.picture", Some("project.picture"), Some(9));
+        head.is_head = true;
         let mut items = [
             MenuItem::builtin(&Phid::new("PHID-PRTL-1"), "tail", DIVIDER, 1),
             stored(5, DASHBOARD, None, None),
             stored(6, LINK, None, Some(9)),
             stored(7, LABEL, None, Some(2)),
+            head,
         ];
         items.sort_by_key(MenuItem::sort_vector);
         let keys: Vec<String> = items.iter().map(MenuItem::identifier).collect();
-        assert_eq!(keys, ["7", "6", "5", "tail"]);
+        assert_eq!(keys, ["9", "7", "6", "5", "tail"]);
     }
 
     #[test]
     fn management_items_cannot_be_hidden() {
         let mut item = stored(1, MANAGE_PORTAL, Some("manage"), None);
-        item.visibility = "disabled".to_owned();
+        item.visibility = DISABLED.to_owned();
+        assert!(!item.is_disabled());
+        item.menu_item_key = "project.details".to_owned();
         assert!(!item.is_disabled());
         item.menu_item_key = LINK.to_owned();
         assert!(item.is_disabled());
+    }
+
+    #[test]
+    fn matches_identifiers_like_php() {
+        let item = stored(12, LINK, None, None);
+        assert!(item.matches_identifier("12"));
+        assert!(item.matches_identifier("012"));
+        assert!(!item.matches_identifier("12a"));
+        assert!(!item.matches_identifier(""));
+        let builtin = MenuItem::builtin(&Phid::new("PHID-PRTL-1"), "tail", DIVIDER, 1);
+        assert!(builtin.matches_identifier("tail"));
+        // `(int)null === 0`.
+        assert!(builtin.matches_identifier("0"));
     }
 }

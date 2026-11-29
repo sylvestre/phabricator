@@ -41,6 +41,7 @@ mod people_logs;
 pub mod php;
 mod php_headers;
 mod preview;
+mod profile_menu;
 mod project_edit;
 mod project_manage;
 mod project_members;

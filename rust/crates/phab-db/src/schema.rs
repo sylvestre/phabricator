@@ -1371,6 +1371,29 @@ pub const CONTRACT: &[TableContract] = &[
         table: "dashboard_portaltransaction",
         columns: &TRANSACTION_COLUMNS,
     },
+    // The profile menus and their editor (`PhabricatorProfileMenuEditor`).
+    TableContract {
+        database: "search",
+        table: "search_profilepanelconfiguration",
+        columns: &[
+            "id",
+            "phid",
+            "profilePHID",
+            "menuItemKey",
+            "builtinKey",
+            "menuItemOrder",
+            "visibility",
+            "menuItemProperties",
+            "dateCreated",
+            "dateModified",
+            "customPHID",
+        ],
+    },
+    TableContract {
+        database: "search",
+        table: "search_profilepanelconfigurationtransaction",
+        columns: &TRANSACTION_COLUMNS,
+    },
     // diffusion.repository.edit.
     TableContract {
         database: "repository",

@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 56 | – | 108 | 16 | 198 | 378 |
+| Web routes | 57 | – | 115 | 16 | 190 | 378 |
 
 All 3 methods not ported write.
 
@@ -388,11 +388,11 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/portal/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorDashboardPortalListController` | partial | the builtin query (`all`); saved queries and query actions go to PHP |
 | `/portal/edit/[{id}/][{editAction}/]` | `PhabricatorDashboardPortalEditController` | partial | write: `/portal/edit/{id}/`, the form and its posts which rename the portal (`portal.edit`'s core with a web content source); policy and tag changes, new portals and validation errors 421 before writing |
 | `/portal/view/{portalID}/` | `PhabricatorDashboardPortalViewController` | Rust | portal with its menu and default dashboard |
-| `/portal/view/{portalID}/view/{itemID}/` | `PhabricatorDashboardPortalViewController` | partial | dashboard items (and identifiers no item has); the "Manage Portal" page and other items go to PHP |
+| `/portal/view/{portalID}/view/{itemID}/` | `PhabricatorDashboardPortalViewController` | partial | the item's content (dashboards; "There is nothing here." for links and labels, as PHP shows); the "Manage Portal" page, and menus with items of types not ported (motivators, forms other than the default project and repository ones, configured forms) go to PHP |
 | `/portal/view/{portalID}/hide/{itemID}/` | `PhabricatorDashboardPortalViewController` | not ported | portal menu items (configure/edit write) |
 | `/portal/view/{portalID}/default/{itemID}/` | `PhabricatorDashboardPortalViewController` | not ported | portal menu items (configure/edit write) |
 | `/portal/view/{portalID}/configure/` | `PhabricatorDashboardPortalViewController` | Rust | redirects editors to the global items, 404 for others |
-| `/portal/view/{portalID}/configure/{global\|custom}/` | `PhabricatorDashboardPortalViewController` | not ported | portal menu items (configure/edit write) |
+| `/portal/view/{portalID}/configure/{global\|custom}/` | `PhabricatorDashboardPortalViewController` | partial | the items of the mode with their actions, for editors (404 for others); the engine's items (dividers, labels, links, dashboards, applications, the builtin items); menus with items of other types (motivators, forms other than the default project and repository ones, configured forms) go to PHP |
 | `/portal/view/{portalID}/reorder/{global\|custom}/` | `PhabricatorDashboardPortalViewController` | not ported | portal menu items (configure/edit write) |
 | `/portal/view/{portalID}/edit/[{id}/][{editAction}/]` | `PhabricatorDashboardPortalViewController` | not ported | portal menu items (configure/edit write) |
 | `/portal/view/{portalID}/new/{global\|custom}/{itemKey}/[{id}/][{editAction}/]` | `PhabricatorDashboardPortalViewController` | not ported | portal menu items (configure/edit write) |
@@ -478,11 +478,11 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | Route | Controller | Port | Note |
 |---|---|---|---|
 | `/favorites/` | `PhabricatorFavoritesMenuItemController` | partial | the viewer's favorites menu, read-only; items of other types and configured project or repository forms 421 |
-| `/favorites/menu/view/{itemID}/` | `PhabricatorFavoritesMenuItemController` | not ported | favorites menu (configure/edit write) |
+| `/favorites/menu/view/{itemID}/` | `PhabricatorFavoritesMenuItemController` | partial | the menu with the item's content (the builtin home page for the home item, "There is nothing here." for items without a page); the engine's items (dividers, labels, links, dashboards, applications, the builtin items); menus with items of other types (motivators, forms other than the default project and repository ones, configured forms) go to PHP |
 | `/favorites/menu/hide/{itemID}/` | `PhabricatorFavoritesMenuItemController` | not ported | favorites menu (configure/edit write) |
 | `/favorites/menu/default/{itemID}/` | `PhabricatorFavoritesMenuItemController` | not ported | favorites menu (configure/edit write) |
 | `/favorites/menu/configure/` | `PhabricatorFavoritesMenuItemController` | Rust | the edit modes: redirects to the personal items, or lists both for viewers who can edit the Favorites application |
-| `/favorites/menu/configure/{global\|custom}/` | `PhabricatorFavoritesMenuItemController` | not ported | favorites menu (configure/edit write) |
+| `/favorites/menu/configure/{global\|custom}/` | `PhabricatorFavoritesMenuItemController` | partial | the viewer's personal items, or the global ones for editors of the application (other viewers see the modes page, as in PHP); the engine's items (dividers, labels, links, dashboards, applications, the builtin items); menus with items of other types (motivators, forms other than the default project and repository ones, configured forms) go to PHP |
 | `/favorites/menu/reorder/{global\|custom}/` | `PhabricatorFavoritesMenuItemController` | not ported | favorites menu (configure/edit write) |
 | `/favorites/menu/edit/[{id}/][{editAction}/]` | `PhabricatorFavoritesMenuItemController` | not ported | favorites menu (configure/edit write) |
 | `/favorites/menu/new/{global\|custom}/{itemKey}/[{id}/][{editAction}/]` | `PhabricatorFavoritesMenuItemController` | not ported | favorites menu (configure/edit write) |
@@ -591,11 +591,11 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 |---|---|---|---|
 | `/` | `PhabricatorHomeMenuItemController` | partial | the home menu and the builtin home page (active revisions, repositories, recent activity); menus with stored items (pinned dashboards, personal items) go to PHP |
 | `/home/` | `PhabricatorHomeMenuItemController` | partial | as `/` |
-| `/home/menu/view/{itemID}/` | `PhabricatorHomeMenuItemController` | not ported | home menu items (configure/edit write) |
+| `/home/menu/view/{itemID}/` | `PhabricatorHomeMenuItemController` | partial | the menu with the item's content (the builtin home page for the home item, "There is nothing here." for items without a page); the engine's items (dividers, labels, links, dashboards, applications, the builtin items); menus with items of other types (motivators, forms other than the default project and repository ones, configured forms) go to PHP |
 | `/home/menu/hide/{itemID}/` | `PhabricatorHomeMenuItemController` | not ported | home menu items (configure/edit write) |
 | `/home/menu/default/{itemID}/` | `PhabricatorHomeMenuItemController` | not ported | home menu items (configure/edit write) |
 | `/home/menu/configure/` | `PhabricatorHomeMenuItemController` | Rust | the edit modes: redirects to the personal items, or lists both for viewers who can edit the Home application |
-| `/home/menu/configure/{global\|custom}/` | `PhabricatorHomeMenuItemController` | not ported | home menu items (configure/edit write) |
+| `/home/menu/configure/{global\|custom}/` | `PhabricatorHomeMenuItemController` | partial | the viewer's personal items, or the global ones for editors of the application (other viewers see the modes page, as in PHP); the engine's items (dividers, labels, links, dashboards, applications, the builtin items); menus with items of other types (motivators, forms other than the default project and repository ones, configured forms) go to PHP |
 | `/home/menu/reorder/{global\|custom}/` | `PhabricatorHomeMenuItemController` | not ported | home menu items (configure/edit write) |
 | `/home/menu/edit/[{id}/][{editAction}/]` | `PhabricatorHomeMenuItemController` | not ported | home menu items (configure/edit write) |
 | `/home/menu/new/{global\|custom}/{itemKey}/[{id}/][{editAction}/]` | `PhabricatorHomeMenuItemController` | not ported | home menu items (configure/edit write) |
@@ -663,11 +663,11 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/project/view/{id}/` | `PhabricatorProjectViewController` | Rust | project profile |
 | `/project/picture/{id}/` | `PhabricatorProjectEditPictureController` | not ported | write (form or action) |
 | `/project/edit/[{id}/][{editAction}/]` | `PhabricatorProjectEditController` | partial | `/project/edit/{id}/`: the form, and its posts which change the name, icon, color or hashtags, written by the Rust editor with a web content source; description and policy changes, milestones, subprojects, archived projects, custom fields, spaces and configured forms 421 before writing; new projects go to PHP |
-| `/project/{projectID}/item/view/{itemID}/` | `PhabricatorProjectMenuItemController` | not ported | profile menu items (custom menus; writes for configure/reorder/edit) |
+| `/project/{projectID}/item/view/{itemID}/` | `PhabricatorProjectMenuItemController` | partial | the project menu with the item's content (dashboards; "There is nothing here." for the builtin items and links); the engine's items (dividers, labels, links, dashboards, applications, the builtin items); menus with items of other types (motivators, forms other than the default project and repository ones, configured forms) go to PHP |
 | `/project/{projectID}/item/hide/{itemID}/` | `PhabricatorProjectMenuItemController` | not ported | profile menu items (custom menus; writes for configure/reorder/edit) |
 | `/project/{projectID}/item/default/{itemID}/` | `PhabricatorProjectMenuItemController` | not ported | profile menu items (custom menus; writes for configure/reorder/edit) |
-| `/project/{projectID}/item/configure/` | `PhabricatorProjectMenuItemController` | not ported | profile menu items (custom menus; writes for configure/reorder/edit) |
-| `/project/{projectID}/item/configure/{global\|custom}/` | `PhabricatorProjectMenuItemController` | not ported | profile menu items (custom menus; writes for configure/reorder/edit) |
+| `/project/{projectID}/item/configure/` | `PhabricatorProjectMenuItemController` | Rust | the edit modes: redirects editors to the global items, 404 for others |
+| `/project/{projectID}/item/configure/{global\|custom}/` | `PhabricatorProjectMenuItemController` | partial | the global items with their actions, for editors; the engine's items (dividers, labels, links, dashboards, applications, the builtin items); menus with items of other types (motivators, forms other than the default project and repository ones, configured forms) go to PHP |
 | `/project/{projectID}/item/reorder/{global\|custom}/` | `PhabricatorProjectMenuItemController` | not ported | profile menu items (custom menus; writes for configure/reorder/edit) |
 | `/project/{projectID}/item/edit/[{id}/][{editAction}/]` | `PhabricatorProjectMenuItemController` | not ported | profile menu items (custom menus; writes for configure/reorder/edit) |
 | `/project/{projectID}/item/new/{global\|custom}/{itemKey}/[{id}/][{editAction}/]` | `PhabricatorProjectMenuItemController` | not ported | profile menu items (custom menus; writes for configure/reorder/edit) |

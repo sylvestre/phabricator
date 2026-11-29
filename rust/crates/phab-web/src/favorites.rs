@@ -10,10 +10,11 @@ use std::sync::Arc;
 use askama::Template;
 use axum::extract::State;
 use axum::http::Uri;
-use phab_app_dashboard::menu::{self, MenuItem};
+use phab_app_dashboard::menu::{self, Builtin, MenuItem};
 use phab_app_dashboard::storage as dashboard;
 use phab_core::{Phid, hash};
 use phab_policy::{Capability, ObjectKind, POLICY_ADMIN, PolicySubject, Viewer, loader};
+use serde_json::Value;
 
 use crate::error::PageError;
 use crate::harbormaster;
@@ -25,24 +26,24 @@ use crate::viewer::WebUser;
 /// `PhabricatorFavoritesApplication`.
 const APPLICATION: &str = "PhabricatorFavoritesApplication";
 /// `PhabricatorEditEngineProfileMenuItem::MENUITEMKEY`.
-const EDIT_FORM: &str = "editengine";
+pub(crate) const EDIT_FORM: &str = "editengine";
 /// `PhabricatorProjectProfileMenuItem::MENUITEMKEY`.
 const PROJECT: &str = "project";
 
 /// A builtin quick-create form: its engine, application, create
 /// capability and its default, form name and URI.
-struct QuickCreate {
-    engine: &'static str,
-    application: &'static str,
-    capability: (&'static str, &'static str),
-    name: &'static str,
-    icon: &'static str,
-    uri: &'static str,
+pub(crate) struct QuickCreate {
+    pub(crate) engine: &'static str,
+    pub(crate) application: &'static str,
+    pub(crate) capability: (&'static str, &'static str),
+    pub(crate) name: &'static str,
+    pub(crate) icon: &'static str,
+    pub(crate) uri: &'static str,
 }
 
 /// The engines whose default form is a quick-create item
 /// (`isDefaultQuickCreateEngine()`), by `getQuickCreateOrderVector()`.
-const QUICK_CREATE: &[QuickCreate] = &[
+pub(crate) const QUICK_CREATE: &[QuickCreate] = &[
     QuickCreate {
         engine: "projects.project",
         application: "PhabricatorProjectApplication",
@@ -112,7 +113,7 @@ pub(crate) async fn has_application_capability<S: WebState>(
 
 /// Whether forms of these engines are configured: the builtin forms
 /// may then be renamed, disabled or replaced.
-async fn has_configured_forms<S: WebState>(state: &S) -> Result<bool, PageError> {
+pub(crate) async fn has_configured_forms<S: WebState>(state: &S) -> Result<bool, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT id FROM {} WHERE engineKey IN (?, ?) LIMIT 1",
@@ -229,6 +230,27 @@ async fn entries<S: WebState>(
     Ok(entries)
 }
 
+/// `PhabricatorFavoritesProfileMenuEngine::getBuiltinProfileItems()`:
+/// the quick-create forms, a divider and "Edit Favorites".
+pub(crate) fn builtins() -> Vec<Builtin> {
+    let mut builtins = Vec::new();
+    for form in QUICK_CREATE {
+        let form_key = format!("{}/default", form.engine);
+        let builtin_key = format!(
+            "editengine.form({})",
+            hash::digest_for_index(form_key.as_bytes())
+        );
+        builtins.push(
+            Builtin::new(builtin_key, EDIT_FORM)
+                .property("name", Value::Null)
+                .property("formKey", Value::String(form_key)),
+        );
+    }
+    builtins.push(Builtin::divider("tail"));
+    builtins.push(Builtin::manage().property("name", Value::String("Edit Favorites".to_owned())));
+    builtins
+}
+
 /// `GET /favorites/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
@@ -241,17 +263,14 @@ pub(crate) async fn show<S: WebState>(
         return Err(PageError::Fallback("configured quick-create forms"));
     }
     let profile = Phid::new(format!("PHID-APPS-{APPLICATION}"));
-    let mut builtins = Vec::new();
-    for form in QUICK_CREATE {
-        let form_key = format!("{}/default", form.engine);
-        let builtin_key = format!(
-            "editengine.form({})",
-            hash::digest_for_index(form_key.as_bytes())
-        );
-        builtins.push((builtin_key, EDIT_FORM, Some(form_key)));
-    }
-    let items =
-        menu::favorites_items(state.database(), &profile, &viewer.user.phid, builtins).await?;
+    let items = menu::load_items(
+        state.database(),
+        &profile,
+        builtins(),
+        (menu::Mode::Combined, Some(&viewer.user.phid)),
+        &[],
+    )
+    .await?;
     let entries = entries(state, &viewer, &items).await?;
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
     Ok(Page(FavoritesPage {

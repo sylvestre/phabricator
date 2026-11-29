@@ -292,6 +292,8 @@ pub struct Publication {
     /// The serialized content source of the transactions: Conduit's,
     /// unless the edit comes from a web form.
     pub content_source: &'static str,
+    /// Whether the edit created the object (`getIsNewObject()`).
+    pub is_new_object: bool,
 }
 
 impl Publication {
@@ -320,6 +322,7 @@ impl Publication {
             group_id: random::random_characters(32),
             herald_header,
             content_source: CONDUIT_SOURCE,
+            is_new_object: false,
         })
     }
 
@@ -376,7 +379,7 @@ impl Publication {
             "xactionPHIDs": self.transaction_phids(),
             "state": {
                 "parentMessageID": null,
-                "isNewObject": false,
+                "isNewObject": self.is_new_object,
                 "heraldEmailPHIDs": [],
                 "heraldForcedEmailPHIDs": [],
                 "heraldHeader": self.herald_header,

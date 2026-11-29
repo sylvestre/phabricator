@@ -59,6 +59,11 @@ PAGES = [
     "/search/handle/PHID-PROJ-fw4ppopw3mj73juscyek/",
     "/search/rel/revision.has-parent/PHID-DREV-edjtusnk22iepdwjfktk/",
     "/search/rel/revision.has-child/PHID-DREV-edjtusnk22iepdwjfktk/",
+    "/home/menu/view/3/", "/home/menu/view/5/", "/home/menu/view/16/",
+    "/home/menu/configure/", "/home/menu/configure/custom/", "/home/menu/configure/global/",
+    "/favorites/menu/configure/custom/", "/favorites/menu/configure/global/",
+    "/project/1/item/view/project.profile/", "/project/1/item/configure/",
+    "/project/1/item/configure/global/",
 ]
 
 # Words of the page chrome (menus, footers) that differ by design.
