@@ -1208,3 +1208,20 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
   236 ok; phab-web, dashboard and conduit tests 366 passed.
 - Inventory: web 57 Rust / 127 partial / 16 ported not routed (W7 login and People admin)
   / 178 not ported.
+
+## 2026-11-29 (afternoon): more phd task classes in phab-worker
+
+- New handlers: `RevisionMergeConflictWorker` (Mozilla's merge check, Git in the working
+  copy, objects in a temporary directory), `ReviewHelperAutoRequestWorker` (POST to
+  `reviewhelper.url`), `HeraldWebhookWorker` (signed requests, locks, backoff, request
+  rows), `HarbormasterLogWorker` (line map, gzip chunks, archive file in MySQL storage),
+  `PhabricatorRepositoryIdentityChangeWorker`. `FileDeletionWorker` stays with PHP (the
+  destruction engine isn't ported).
+- Dev stack: `fake-http` service records outbound requests; `worker-parity.py
+  --fake-http phabricator-fake-http-1 rust/parity/workers/*.json` compares them too.
+- Verified: the new worker scenarios 53 same / 2 to PHP; `--harbormaster --publish 20
+  --update-after-commit` 54 / 9 / 1, the one a build log's `duration` (seconds; PHP took
+  1, Rust 0), and `--harbormaster` alone again 37 same.
+- Deployment note: `PHAB_WORKER_CLASSES` defaults to every ported class, so a deployed
+  `phab-worker` now also sends Review Helper and webhook requests; list the classes
+  explicitly while `phd` still runs.
