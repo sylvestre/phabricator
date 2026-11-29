@@ -372,10 +372,56 @@ has its scenarios, run as alice.
 `bin/repository`'s workflow for one Git repository (what
 `PhabricatorRepositoryPullLocalDaemon` runs): it takes PHP's repository
 locks and writes PHP's rows, or exits 3 before writing when something is
-not ported (hosted repositories' updates, as PHP installs their hooks;
-remotes which are not local paths; mirrors; fetch rules; branch filters
-with regular expressions). It doesn't replace the pull daemon: run it by
-hand; the locks keep it from working on a repository PHP is updating.
+not ported. The pull (`crates/apps/diffusion/src/import/pull.rs`) creates
+a missing working copy (`git init --bare`, in a parent directory it creates
+too), follows the fetch rules (`fetch-rules`, fetched as `+X:X`), and
+reaches remotes as `getRemoteCommandFuture()` does
+(`crates/apps/diffusion/src/import/remote.rs`): local paths and `file://`,
+`http://`, `https://` (with the user name and password of a Passphrase
+`password` credential, as `getRemoteURIEnvelope()` puts them in the URI)
+and `git://`, the process environment passed through as PHP's daemons do,
+each command killed after the repository's copy time limit
+(`limit.copy`, 15 minutes). It writes the `init` and `fetch` status
+messages PHP writes; when Git fails, their text is what Git printed (PHP's
+quotes its `CommandException`, command line included). PHP doesn't check
+`security.outbound-blacklist` for remotes, and neither does Rust. Branch
+filters (`track-only`, `autoclose-only`) may use `regexp(...)`, matched
+with PCRE2 as `preg_match()` does. Left to PHP (exit 3): hosted
+repositories (PHP installs their hooks), SSH remotes (`bin/ssh-connect`
+and a key), URIs with a query, credentials or a form `PhutilURI` would
+print differently, credentials which aren't passwords or don't load,
+mirrors, broken working copies (PHP destroys and creates them again),
+Mozilla's `diffusion.shallow-repos`, cluster repositories, expressions
+with the `u`, `A` or `D` modifiers or which don't compile, and Mercurial
+and Subversion.
+
+`phab-worker pull-daemon [--no-discovery] [--not <repository>]...
+[<repository>...]` (`bins/phab-worker/src/pull_daemon.rs`) replaces phd's
+`PhabricatorRepositoryPullLocalDaemon`: the same repositories (tracked,
+named or not excluded, not served by a cluster), the same schedule
+(`diffusion.looksoon`'s `needs-update` messages at once, each seen once;
+else `loadUpdateInterval()`: 15 seconds per failure in a row, 15 while
+importing, then from the age of the last commit, up to 6 hours), at most 4
+updates at once, each `phab-worker repository update -- <monogram>` in a
+process of its own killed after 15 minutes (4 hours while importing). An
+update left to PHP (exit 3) is logged (`Update of repository "..." left to
+PHP: ...`) and tried again after the interval, so PHP's daemon must keep
+those repositories. SIGTERM stops it from starting updates and it exits
+once the running ones end; a second SIGTERM kills them. On a cluster device
+(`conf/keys/device.id`) it exits 3. It logs JSON to stdout like the task
+worker. To move repositories from phd to it, run it with the repositories
+which update in Rust, and PHP's daemon without them:
+
+```sh
+phab-worker pull-daemon R2 R3
+./bin/phd launch repositorypulllocal -- --not R2 --not R3
+```
+
+Both must never update the same repositories: running both on one is safe
+(each update takes PHP's `repo.pull`, `repo.look` and `repo.ref` MySQL
+locks, `GET_LOCK()` on the same names, so the second one prints "Another
+process is currently updating..." and skips), but does the work twice and
+their schedules fight.
 
 `phab-cli` (`bins/phab-cli`) replaces the `bin/` workflows the port
 keeps, with the configuration of `PHAB_CONFIG_DIR`:
@@ -413,7 +459,9 @@ tasks; `--search N` indexes the newest revisions, users and projects, as
 queued, forced and from scratch; `--harbormaster` sends messages to builds
 1 and 2 and buildables B1 and B2 and runs their build and target workers;
 `--update-after-commit` queues `DiffusionUpdateObjectAfterCommitWorker`
-tasks; `--repository 3` runs the import pipeline of R3; scenario files
+tasks; `--repository 3` runs the import pipeline of R3, and
+`--repository-remote <URI>` adds its updates from that remote, to an
+existing and to a missing working copy; scenario files
 such as `parity/workers/RevisionMergeConflictWorker.json` queue tasks of
 their own).
 

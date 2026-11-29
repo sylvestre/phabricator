@@ -89,11 +89,43 @@ Start with nothing answered by Rust:
   comment): every write stays with PHP.
 - The pages of `rust-web.conf` only go to Rust for people who set the
   `phab_ui=rust` cookie (`/rust-ui/on`); keep that to volunteers.
-- Don't run `phab-worker` yet: PHP's `phd` keeps every task.
+- Don't run `phab-worker` yet: PHP's `phd` keeps every task and every
+  repository update.
 
 Then move methods out of shadow mode, and writes into nginx, one at a time,
 once they show no differences ([`AGENTS.md`](AGENTS.md), "Rolling out a
 Conduit method").
+
+## 5b. Repository updates: `phab-worker pull-daemon`
+
+`phab-worker pull-daemon` replaces phd's pull daemon
+(`PhabricatorRepositoryPullLocalDaemon`, `repositorypulllocal`), which
+keeps the observed repositories' working copies up to date. Run it on the
+host which has the working copies (`/var/repo`, read-write, owned by the
+user it runs as), with the same `local.json`, `PHAB_MIME_COMMAND` set, and
+Git installed:
+
+```sh
+docker run -d --name phab-pull \
+  -v <php app dir>/phabricator/conf/local:/app/phabricator/conf/local:ro \
+  -v /var/repo:/var/repo \
+  -e PHAB_MIME_COMMAND="file --brief --mime" -e RUST_LOG=info \
+  mozilla/phabricator-rust phab-worker pull-daemon R2 R3
+```
+
+Give it the repositories to update, and launch PHP's daemon without them
+(`./bin/phd launch repositorypulllocal -- --not R2 --not R3`, or the same
+`--not` arguments in phd's daemon configuration). A repository must be
+updated by one of the two only: if both pick it, the repository locks
+(MySQL `GET_LOCK()`, the same names in PHP and Rust) keep their updates
+from overlapping, the second one skipping, but the work is done twice.
+Updates Rust can't do (hosted repositories, SSH remotes, mirrors...) exit 3
+and show in its log as `left to PHP`: give those to PHP's daemon. Before
+moving a repository, run `phab-worker repository update <repository>` once
+by hand: exit 0 means Rust updates it.
+
+To roll back, stop it (SIGTERM; it waits for the running updates) and
+launch PHP's daemon without the `--not` arguments.
 
 ## 6. Check it runs
 

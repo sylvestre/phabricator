@@ -7,7 +7,8 @@ the development stack.
         [--update-after-commit]
         [--rust-worker CMD] [--fake-http CONTAINER]
         [--repository ID [--repository-path PATH]
-        [--repository-origin PATH] [--rust-repository CMD]]
+        [--repository-origin PATH] [--repository-remote URI]
+        [--rust-repository CMD]]
         [scenarios.json]...
 
 A scenario queues one task: `{"name": ..., "class": "FeedPublisherWorker",
@@ -99,6 +100,15 @@ importing. Then:
   PHP), in rVCT mapped by `diffusion.legacy-repos-mapping`, and open and
   touching a file C2 changes while merge conflict detection checks the
   repository.
+
+`--repository-remote URI` (an `http://`, `https://` or `git://` URI of the
+origin, served from a container both sides reach) adds the updates of the
+repository observing that remote instead of the origin's path: from no
+commit, with nothing new, with fetch rules (`refs/heads/master`), with a
+remote which doesn't answer (`<URI>-missing`: the `init` and `fetch` error
+status messages, whose text is Git's on the Rust side), and into a working
+copy which doesn't exist yet (`/tmp/parity-pull-<time>/<id>/`, which each
+side creates in its own container's `/tmp`).
 
 The commands change the working copy (`git fetch`, `git config`), which the
 script doesn't restore: give it one which already has the origin's refs, as
@@ -381,6 +391,63 @@ SEED_COMMITS = [
 MESSAGE_PARSER = "PhabricatorRepositoryGitCommitMessageParserWorker"
 CHANGE_PARSER = "PhabricatorRepositoryGitCommitChangeParserWorker"
 PUBLISHER = "PhabricatorRepositoryCommitPublishWorker"
+
+
+def remote_scenarios(repository, path, remote):
+    """`bin/repository update` of `repository` observing `remote`: from no
+    commit, with nothing new, with fetch rules, from a remote which doesn't
+    answer, and into a missing working copy."""
+    repository = int(repository)
+    callsign = query("SELECT IFNULL(callsign, '') FROM "
+                     "phabricator_repository.repository "
+                     f"WHERE id = {repository}")[0][0]
+    name = callsign or f"R{repository}"
+    phid = query("SELECT phid FROM phabricator_repository.repository "
+                 f"WHERE id = {repository}")[0][0]
+    db = "phabricator_repository"
+    reset = [
+        f"DELETE p FROM {db}.repository_refposition p JOIN "
+        f"{db}.repository_refcursor c ON p.cursorID = c.id "
+        f"WHERE c.repositoryPHID = {quote(phid)}",
+        f"DELETE FROM {db}.repository_refcursor WHERE repositoryPHID = "
+        f"{quote(phid)}",
+        f"DELETE d FROM {db}.repository_commitdata d JOIN "
+        f"{db}.repository_commit c ON c.id = d.commitID "
+        f"WHERE c.repositoryID = {repository}",
+        f"DELETE p FROM {db}.repository_parents p JOIN "
+        f"{db}.repository_commit c ON c.id = p.childCommitID "
+        f"WHERE c.repositoryID = {repository}",
+        f"DELETE FROM {db}.repository_commit WHERE repositoryID = {repository}",
+        f"DELETE FROM {db}.repository_summary WHERE repositoryID = {repository}",
+        f"DELETE FROM {db}.repository_statusmessage "
+        f"WHERE repositoryID = {repository}",
+    ]
+
+    def details(local, **values):
+        return (f"UPDATE {db}.repository SET localPath = {quote(local)}, "
+                f"details = {quote(php_json(values))} WHERE id = {repository}")
+
+    missing = f"/tmp/parity-pull-{int(time.time())}/{repository}/"
+    observed = details(path, **{"remote-uri": remote, "importing": True})
+    return [
+        {"name": f"update {name} from {remote}, from no commit",
+         "command": ["update", name], "setup": reset + [observed]},
+        {"name": f"update {name} from {remote} twice (nothing new)",
+         "command": ["update", name], "setup": reset + [observed],
+         "before": [["update", name]]},
+        {"name": f"update {name} from {remote} with fetch rules",
+         "command": ["update", "--no-discovery", name],
+         "setup": reset + [details(path, **{
+             "remote-uri": remote, "fetch-rules": ["refs/heads/master"]})]},
+        {"name": f"update {name} from a remote which doesn't answer",
+         "command": ["update", name],
+         "setup": reset + [details(path, **{
+             "remote-uri": remote.rstrip("/") + "-missing"})]},
+        {"name": f"update {name} from {remote} into a missing working copy",
+         "command": ["update", name],
+         "setup": reset + [details(missing, **{
+             "remote-uri": remote, "importing": True})]},
+    ]
 
 
 def repository_scenarios(repository, path, origin):
@@ -879,6 +946,9 @@ def main():
                         help="its working copy")
     parser.add_argument("--repository-origin", default="/var/repo/2",
                         help="the repository it observes")
+    parser.add_argument("--repository-remote", default=None,
+                        help="a URI of the origin both sides reach, for "
+                        "the updates from a remote")
     parser.add_argument("--rust-repository", default=RUST_REPOSITORY,
                         help="command running a bin/repository workflow, "
                         "{args} its arguments")
@@ -908,6 +978,10 @@ def main():
     if args.repository:
         scenarios.extend(repository_scenarios(
             args.repository, args.repository_path, args.repository_origin))
+        if args.repository_remote:
+            scenarios.extend(remote_scenarios(
+                args.repository, args.repository_path,
+                args.repository_remote))
     if not scenarios:
         parser.error("no scenarios: give files, --feed, --metamta, --publish, "
                      "--search, --harbormaster, --update-after-commit or "
