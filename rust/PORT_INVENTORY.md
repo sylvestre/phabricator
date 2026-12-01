@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 57 | – | 127 | 16 | 178 | 378 |
+| Web routes | 57 | – | 128 | 16 | 177 | 378 |
 
 All 3 methods not ported write.
 
@@ -519,7 +519,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/file/ui/curtain/list/{phid}/` | `PhabricatorFileUICurtainListController` | not ported | dialog of PHP pages |
 | `/file/ui/curtain/attach/{objectPHID}/{filePHID}/` | `PhabricatorFileUICurtainAttachController` | not ported | write (form or action) |
 | `/file/{data\|download}/[@{instance}/]{key}/{phid}/[{token}/]*` | `PhabricatorFileDataController` | partial | data from MySQL with PHP's headers (type, disposition, cache, ranges, compression); only with the opt-in cookie, so not on an alternate file domain. Download dialogs, wrong keys, partial uploads, the redirect to the file domain, PDFs shown inline, odd ranges and other storage 421 |
-| `/file/xform/[@{instance}/]{transform}/{phid}/{key}/` | `PhabricatorFileTransformController` | not ported | image thumbnails (writes the transform on first use) |
+| `/file/xform/[@{instance}/]{transform}/{phid}/{key}/` | `PhabricatorFileTransformController` | partial | the redirect to a thumbnail made already (`files/xform.rs`), with the opt-in cookie as file data; thumbnails not made yet (PHP makes them with `gd` and writes the file and its `file_transformedfile` row: Rust can't make the same bytes), `?regenerate=`, unknown files and wrong keys 421 |
 
 ### Flags (`PhabricatorFlagsApplication`)
 

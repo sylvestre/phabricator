@@ -4,10 +4,11 @@
 //!
 //! Files are loaded as `file.search` loads them, as the viewer, so a page
 //! shows what PHP would; files visible through objects Rust doesn't load
-//! go to PHP. Editing, deleting, uploading and transforms link to PHP.
+//! go to PHP. Thumbnails made already redirect to their file ([`xform`]).
 
 mod data;
 mod transforms;
+mod xform;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,6 +25,7 @@ use serde_json::{Value, json};
 
 pub(crate) use data::{data, download};
 pub(crate) use transforms::transforms;
+pub(crate) use xform::xform;
 
 use crate::error::PageError;
 use crate::harbormaster::{Action, Handle, Scope, handle, load_handles, method_error};

@@ -526,6 +526,54 @@ async fn file_pages(test_db: &TestDatabase) {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
+/// `/file/xform/...`, once `file_pages()` made F2 the thumbnail of F1.
+async fn transforms_made(test_db: &TestDatabase) {
+    // No session needed: the key is the check.
+    let response = get(
+        test_db,
+        "/file/xform/thumbgrid/PHID-FILE-1/key1xxxxxxxxxxxxxxxx/",
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        header_value(&response, "location"),
+        Some("http://phab.test/file/data/key2xxxxxxxxxxxxxxxx/PHID-FILE-2/shot.png")
+    );
+    assert_eq!(header_value(&response, "cache-control"), Some("no-store"));
+    let response = get(
+        test_db,
+        "/file/xform/@instance/thumbgrid/PHID-FILE-1/key1xxxxxxxxxxxxxxxx/",
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    for (path, reason) in [
+        (
+            "/file/xform/preview/PHID-FILE-1/key1xxxxxxxxxxxxxxxx/",
+            "a transform not made yet",
+        ),
+        (
+            "/file/xform/thumbgrid/PHID-FILE-1/key1xxxxxxxxxxxxxxxx/?regenerate=true",
+            "a transform to regenerate",
+        ),
+        (
+            "/file/xform/thumbgrid/PHID-FILE-1/wrong/",
+            "a transform URI with a wrong key",
+        ),
+        (
+            "/file/xform/thumbgrid/PHID-FILE-9/key1xxxxxxxxxxxxxxxx/",
+            "an unknown file",
+        ),
+        (
+            "/file/xform/thumbgrid/PHID-FILE-1/",
+            "a transform URI PHP doesn't route",
+        ),
+    ] {
+        assert_eq!(fallback(test_db, path, &[]).await, reason, "{path}");
+    }
+}
+
 #[tokio::test]
 async fn files() {
     let Some(test_db) = setup().await else {
@@ -533,5 +581,6 @@ async fn files() {
     };
     file_data(&test_db).await;
     file_pages(&test_db).await;
+    transforms_made(&test_db).await;
     test_db.drop_databases().await;
 }

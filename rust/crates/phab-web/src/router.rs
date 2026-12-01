@@ -367,6 +367,7 @@ fn file_routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route("/file/data/{*rest}", routing::any(files::data::<S>))
         .route("/file/download/{*rest}", routing::any(files::download::<S>))
+        .route("/file/xform/{*rest}", routing::any(files::xform::<S>))
 }
 
 /// Differential: the queue, revisions (whose path is the monogram route
