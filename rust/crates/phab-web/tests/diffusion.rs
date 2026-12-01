@@ -1018,6 +1018,318 @@ async fn lint_and_external(fixture: &Fixture) {
     fallback(fixture, "/diffusion/external/?uri=x&id=y").await;
 }
 
+/// A request with a base URI configured, which the URI pages and the Ajax
+/// answers' resources need.
+async fn send_with_base(fixture: &Fixture, request: Request<Body>) -> Response {
+    let mut config = Config::default();
+    let mut values = serde_json::Map::new();
+    values.insert(
+        "phabricator.base-uri".to_owned(),
+        json!("http://phabricator.test/"),
+    );
+    config.push_layer("test", values);
+    let state = Arc::new(State {
+        database: fixture.test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    phab_web::router::<State>()
+        .with_state(state)
+        .oneshot(request)
+        .await
+        .unwrap()
+}
+
+/// The status, the fallback reason and the body of a request.
+async fn answer(fixture: &Fixture, request: Request<Body>) -> (StatusCode, String, String) {
+    let response = send_with_base(fixture, request).await;
+    let status = response.status();
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned())
+        .unwrap_or_default();
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, reason, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+fn get_request(path: &str) -> Request<Body> {
+    Request::get(path)
+        .header(header::COOKIE, ALICE)
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn ajax_request(path: &str, body: &str) -> Request<Body> {
+    Request::post(path)
+        .header(header::COOKIE, ALICE)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body.to_owned()))
+        .unwrap()
+}
+
+/// The clone dialog, the URI page, the refs table and a repository's
+/// lint.
+async fn uris_refs_and_lint(fixture: &Fixture) {
+    let (status, _, page) = answer(fixture, get_request("/diffusion/GIT/clone/")).await;
+    check_eq!(status, StatusCode::OK);
+    check!(page.contains("Repository has no URIs set."), page);
+    check_eq!(
+        fallback(fixture, "/diffusion/GIT/clone/").await,
+        "base URIs PhutilURI may read differently"
+    );
+    fixture
+        .test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_uri (id, phid, repositoryPHID, uri, \
+               builtinProtocol, builtinIdentifier, ioType, displayType, isDisabled, dateCreated, \
+               dateModified, credentialPHID) VALUES \
+             (100, 'PHID-RURI-observe', 'PHID-REPO-git', 'https://example.com/git.git', NULL, \
+               NULL, 'observe', 'always', 0, 1, 1, NULL), \
+             (101, 'PHID-RURI-mirror', 'PHID-REPO-git', 'ssh://git@example.com:22/x', NULL, \
+               NULL, 'mirror', 'default', 0, 1, 1, NULL), \
+             (102, 'PHID-RURI-builtin', 'PHID-REPO-git', 'ssh://callsign', 'ssh', 'callsign', \
+               'default', 'default', 1, 1, 1, NULL)",
+        )
+        .await;
+    let (_, _, page) = answer(fixture, get_request("/diffusion/GIT/clone/")).await;
+    check!(page.contains("https://example.com/git.git"), page);
+    check!(!page.contains("example.com/x"), page);
+    check!(
+        page.contains("href=\"/diffusion/GIT/repository/master/\""),
+        page
+    );
+
+    let (status, _, page) = answer(fixture, get_request("/diffusion/GIT/uri/view/100/")).await;
+    check_eq!(status, StatusCode::OK);
+    check!(page.contains("rGIT: URI 100"), page);
+    check!(page.contains("Observe") && page.contains("Visible"), page);
+    check!(page.contains("No Credential"), page);
+    check!(page.contains("Disable URI"), page);
+    let (_, _, page) = answer(fixture, get_request("/diffusion/GIT/uri/view/101/")).await;
+    check!(
+        page.contains("ssh://git@example.com/x<") && page.contains("Required"),
+        page
+    );
+    check!(page.contains("Mirror") && page.contains("Hidden"), page);
+    // The builtin URI is disabled by the configuration (no `phd.user`).
+    for path in [
+        "/diffusion/GIT/uri/view/102/",
+        "/diffusion/GIT/uri/view/999/",
+    ] {
+        let (status, ..) = answer(fixture, get_request(path)).await;
+        check_eq!(status, StatusCode::NOT_FOUND);
+    }
+    fixture
+        .test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_uritransaction (phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-RURI-1', 'PHID-USER-root', 'PHID-RURI-mirror', 'users', 'users', NULL, \
+               0, 'diffusion.uri.io', '\"none\"', '\"mirror\"', '{}', '{}', 1, 1)",
+        )
+        .await;
+    let (status, reason, _) = answer(fixture, get_request("/diffusion/GIT/uri/view/101/")).await;
+    check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    check_eq!(reason, "URIs with transactions");
+    fallback(fixture, "/diffusion/GIT/uri/edit/100/").await;
+    fallback(fixture, "/diffusion/GIT/uri/view/x/").await;
+
+    let page = self::page(fixture, "/diffusion/GIT/refs/master/", ALICE).await;
+    check!(page.contains("Ref &#34;master&#34;"), page);
+    check!(
+        page.contains(&format!("href=\"/rGIT{C5}\">{}</a>", &C5[..12])),
+        page
+    );
+    check!(page.contains("<td>Open</td>"), page);
+
+    // The branch of the lint messages has no lint commit yet.
+    check_eq!(
+        fallback(fixture, "/diffusion/GIT/lint/").await,
+        "a branch without a lint commit"
+    );
+    fixture
+        .test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_repository`.repository_branch SET lintCommit = '{C5}' WHERE id = 1"
+        ))
+        .await;
+    let page = self::page(fixture, "/diffusion/GIT/lint/", ALICE).await;
+    check!(
+        page.contains("<td><a href=\"/diffusion/GIT/lint/master/?lint=E1\">2</a></td>"),
+        page
+    );
+    check!(
+        page.contains("<td><a href=\"/diffusion/GIT/browse/master/?lint=E1\">2</a></td>"),
+        page
+    );
+    check!(page.contains("R1") && !page.contains("Secret"), page);
+    check!(page.contains("<dd>3</dd>") || page.contains(">3<"), page);
+    let page = self::page(fixture, "/diffusion/GIT/lint/master/b", ALICE).await;
+    check!(!page.contains("R1"), page);
+    check_eq!(
+        fallback(fixture, "/diffusion/GIT/lint/?lint=E1").await,
+        "the details of a lint code"
+    );
+    fallback(fixture, "/diffusion/SEC/lint/").await;
+}
+
+/// The Ajax endpoints: documents, inline diffs and the path services.
+async fn ajax_endpoints(fixture: &Fixture) {
+    fixture
+        .test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file_storageblob (id, data, dateCreated, dateModified) \
+               VALUES (1, 'hello', 1, 1); \
+             INSERT INTO `{ns}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload) VALUES \
+             (1, 'PHID-FILE-readme', 'README', 'text/plain', 5, 'blob', 'raw', '1', 1, 1, \
+               'PHID-USER-alice', 'key1xxxxxxxxxxxxxxxx', '{}', 'k', 'users', 0, 0, NULL, 0)",
+        )
+        .await;
+    let document = "/diffusion/GIT/document/master/README";
+    let (status, reason, text) = answer(
+        fixture,
+        ajax_request(
+            document,
+            "__ajax__=1&__metablock__=2&as=hexdump&filePHID=PHID-FILE-readme",
+        ),
+    )
+    .await;
+    check_eq!(status, StatusCode::OK);
+    check_eq!(reason, "");
+    check!(
+        text.starts_with(
+            "for (;;);{\"error\":null,\"payload\":{\"markup\":\"\\u003cdiv \
+             class=\\\"document-engine-hexdump PhabricatorMonospaced\\\"\\u003e00000000  68 65"
+        ),
+        text
+    );
+    check!(text.contains("\"javelin_resources\":[\"http:"), text);
+    for (body, reason) in [
+        (
+            "as=hexdump&filePHID=PHID-FILE-readme",
+            "the standalone document page",
+        ),
+        (
+            "__ajax__=1&as=source&filePHID=PHID-FILE-readme",
+            "a document engine Rust doesn't run",
+        ),
+        (
+            "__ajax__=1&as=hexdump&filePHID=PHID-FILE-nope",
+            "document errors in Ajax",
+        ),
+    ] {
+        let (status, found, _) = answer(fixture, ajax_request(document, body)).await;
+        check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+        check_eq!(found, reason);
+    }
+
+    check_eq!(
+        redirect(fixture, "/diffusion/GIT/diff/?ref=master/dir/a.txt;abc").await,
+        "/diffusion/GIT/change/master/dir/a.txt;abc"
+    );
+    check_eq!(
+        redirect(fixture, "/diffusion/GIT/diff/?ref=master/README&view=r").await,
+        "/diffusion/GIT/browse/master/README?view=raw"
+    );
+    let (status, ..) = answer(
+        fixture,
+        ajax_request("/diffusion/GIT/diff/", "__ajax__=1&ref=master/README"),
+    )
+    .await;
+    check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+
+    let (status, _, text) = answer(
+        fixture,
+        ajax_request(
+            "/diffusion/services/path/complete/",
+            "__ajax__=1&repositoryPHID=PHID-REPO-git&q=%2Fdir%2Fa",
+        ),
+    )
+    .await;
+    check_eq!(status, StatusCode::OK);
+    check!(
+        text.starts_with(&format!(
+            "for (;;);{{\"error\":null,\"payload\":[[\"\\/dir\\/b.txt\",null,\"{}\"]],",
+            &md5_of("dir/b.txt")[..7]
+        )),
+        text
+    );
+    let (status, reason, text) = answer(
+        fixture,
+        ajax_request(
+            "/diffusion/services/path/validate/",
+            "__ajax__=1&repositoryPHID=PHID-REPO-git&path=%2Fdir%2Fb.txt",
+        ),
+    )
+    .await;
+    check_eq!((status, reason), (StatusCode::OK, String::new()));
+    check!(text.contains("\"payload\":{\"valid\":true}"), text);
+    let (status, reason, text) = answer(
+        fixture,
+        ajax_request(
+            "/diffusion/services/path/validate/",
+            "__ajax__=1&repositoryPHID=PHID-REPO-git&path=%2Fdir",
+        ),
+    )
+    .await;
+    check!(
+        text.contains("\"payload\":{\"valid\":true}"),
+        format!("{status} {reason} {text}")
+    );
+    for body in [
+        "__ajax__=1&q=%2F",
+        "__ajax__=1&repositoryPHID=PHID-REPO-hg&q=%2F",
+        "__ajax__=1&repositoryPHID=PHID-REPO-secret&q=%2F",
+    ] {
+        let (status, ..) = answer(
+            fixture,
+            ajax_request("/diffusion/services/path/complete/", body),
+        )
+        .await;
+        check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    }
+}
+
+fn md5_of(text: &str) -> String {
+    use md5::Digest as _;
+    hex::encode(md5::Md5::digest(text.as_bytes()))
+}
+
+/// The logs of hosted repositories, which Mozilla doesn't have.
+async fn logs(fixture: &Fixture) {
+    for path in [
+        "/diffusion/pushlog/",
+        "/diffusion/pushlog/query/all/",
+        "/diffusion/pulllog/",
+    ] {
+        let page = page(fixture, path, ALICE).await;
+        check!(page.contains("No data available."), page);
+    }
+    fallback(fixture, "/diffusion/pushlog/query/abcdef/").await;
+    fallback(fixture, "/diffusion/pulllog/?repositories=x").await;
+    let response = get(fixture, "/diffusion/pushlog/view/1/", ALICE).await;
+    check_eq!(response.status(), StatusCode::NOT_FOUND);
+    fixture
+        .test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_pullevent (phid, repositoryPHID, \
+               epoch, pullerPHID, remoteAddress, remoteProtocol, resultType, resultCode, \
+               properties) VALUES ('PHID-PULE-1', 'PHID-REPO-git', 1, 'PHID-USER-alice', NULL, \
+               'ssh', 'pull', 0, '{}')",
+        )
+        .await;
+    check_eq!(
+        fallback(fixture, "/diffusion/pulllog/").await,
+        "logs of hosted repositories"
+    );
+}
+
 #[tokio::test]
 async fn diffusion_pages() {
     let Some(fixture) = setup().await else {
@@ -1033,6 +1345,9 @@ async fn diffusion_pages() {
     commit_list(&fixture).await;
     identities(&fixture).await;
     lint_and_external(&fixture).await;
+    uris_refs_and_lint(&fixture).await;
+    ajax_endpoints(&fixture).await;
+    logs(&fixture).await;
     let Fixture {
         test_db,
         _directory: directory,

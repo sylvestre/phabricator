@@ -236,6 +236,35 @@ pub(crate) async fn document<S: WebState>(
         .into_response())
 }
 
+/// The markup an Ajax `newRenderResponse()` carries for the file `phid`
+/// and the engine `key`, as other applications' rendering engines
+/// (Diffusion's `document/`) answer it; what PHP explains with an error
+/// (an unknown file or engine) and what Rust doesn't render are left to
+/// PHP.
+pub(crate) async fn ajax_markup<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+    key: &str,
+) -> Result<String, PageError> {
+    let database = state.database();
+    let candidates = files::load_by_phids(database, &[Phid::new(phid)]).await?;
+    if candidates.is_empty() {
+        return Err(PageError::Fallback("document errors in Ajax"));
+    }
+    let scope = Scope::new(state, viewer);
+    let file = files::search::visible_files(&scope.request(), candidates)
+        .await
+        .map_err(method_error)?
+        .into_iter()
+        .next()
+        .ok_or(PageError::Fallback("a file the viewer can't see"))?;
+    match render(state, &file, key, Engine::from_key(key), true).await? {
+        Rendered::Markup(markup) => Ok(markup),
+        _ => Err(PageError::Fallback("document errors in Ajax")),
+    }
+}
+
 /// `newRenderResponse()` of a file the viewer can see.
 async fn render<S: WebState>(
     state: &S,

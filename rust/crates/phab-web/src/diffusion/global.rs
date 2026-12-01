@@ -1,6 +1,7 @@
 //! The Diffusion pages about every repository: `/diffusion/lint/`
 //! (`DiffusionLintController` without a repository), the viewer's lint
-//! messages by branch and code, and `/diffusion/external/`
+//! messages by branch and code (and with a repository, `<repository>/lint/`,
+//! the codes of a branch), and `/diffusion/external/`
 //! (`DiffusionExternalController`), which finds a commit by its hash.
 //! Other owners, the details of a code (`?lint=`), and externals found by
 //! their repository URI (`?uri=`) are PHP's.
@@ -20,7 +21,7 @@ use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope, internal};
 use crate::state::WebState;
-use crate::system::{Body, PageBuilder, Section, Table};
+use crate::system::{Body, Link, PageBuilder, Property, Section, Table};
 use crate::viewer::WebUser;
 
 /// The repositories with these IDs the viewer can see, by ID.
@@ -191,6 +192,151 @@ pub(crate) async fn lint<S: WebState>(
         ))
         .build(state, &viewer, &uri)
         .into_response())
+}
+
+/// The lint commit of the page's branch, and the lint codes of its path
+/// (`loadLintCodes()` with a `DiffusionRequest`).
+async fn branch_lint_codes<S: WebState>(
+    state: &S,
+    context: &super::Context,
+) -> Result<(String, Vec<phab_db::sqlx::mysql::MySqlRow>), PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT id, lintCommit FROM {} WHERE repositoryID = ? AND name = ?",
+        database.table("repository", "repository_branch")
+    );
+    let branch = phab_db::sqlx::query(&sql)
+        .bind(context.repository.id)
+        .bind(&context.branch)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .ok_or(PageError::Fallback("a branch without lint"))?;
+    let lint_commit = rows::opt_text(&branch, "lintCommit")?
+        .filter(|commit| !commit.is_empty())
+        .ok_or(PageError::Fallback("a branch without a lint commit"))?;
+    let mut conditions = vec!["branchID = ?".to_owned()];
+    let mut values = vec![rows::int(&branch, "id")?.to_string()];
+    if !context.path.is_empty() {
+        let path = format!("/{}", context.path);
+        if path.ends_with('/') {
+            conditions.push("path LIKE ?".to_owned());
+            values.push(format!("{}%", phab_db::like_escape(&path)));
+        } else {
+            conditions.push("path = ?".to_owned());
+            values.push(path);
+        }
+    }
+    let sql = format!(
+        "SELECT branchID, code, MAX(severity) AS maxSeverity, MAX(name) AS maxName, \
+         MAX(description) AS maxDescription, COUNT(DISTINCT path) AS files, COUNT(*) AS n \
+         FROM {} WHERE {} GROUP BY branchID, code ORDER BY n DESC",
+        database.table("repository", "repository_lintmessage"),
+        conditions.join(" AND ")
+    );
+    let codes = phab_db::bind_all(phab_db::sqlx::query(&sql), values)
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    Ok((lint_commit, codes))
+}
+
+/// `GET <repository>/lint/<blob>`: the codes of the lint messages of the
+/// page's branch and path, most frequent first (`loadLintCodes()` with a
+/// `DiffusionRequest`). The details of a code (`?lint=<code>`) and
+/// branches without lint (PHP fails on them) are PHP's.
+pub(crate) async fn repository_lint<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    context: super::Context,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        match key.as_ref() {
+            "lint" if value.is_empty() => {}
+            "lint" => return Err(PageError::Fallback("the details of a lint code")),
+            _ => return Err(PageError::Fallback("a query string the pages don't read")),
+        }
+    }
+    let (lint_commit, codes) = branch_lint_codes(state, &context).await?;
+    let with_lint = |action: &str, code: &str| {
+        let base = context.uri(action, super::Link::default());
+        format!(
+            "{base}?{}",
+            form_urlencoded::Serializer::new(String::new())
+                .append_pair("lint", code)
+                .finish()
+        )
+    };
+    let mut total = 0;
+    let mut table_rows = Vec::new();
+    for row in &codes {
+        let code = rows::text(row, "code")?;
+        let count = rows::int(row, "n")?;
+        total += count;
+        let severity = severity_name(&rows::text(row, "maxSeverity")?)
+            .ok_or(PageError::Fallback("an unknown lint severity"))?;
+        table_rows.push(vec![
+            format!(
+                "<a href=\"{}\">{count}</a>",
+                escape(&with_lint("lint", &code))
+            ),
+            format!(
+                "<a href=\"{}\">{}</a>",
+                escape(&with_lint("browse", &code)),
+                rows::int(row, "files")?
+            ),
+            severity.to_owned(),
+            escape(&code),
+            escape(&rows::text(row, "maxName")?),
+            escape(&rows::text(row, "maxDescription")?),
+        ]);
+    }
+    let repository = &context.repository;
+    let properties = vec![
+        Property::html(
+            "Lint Commit",
+            format!(
+                "<a href=\"{}\">{}</a>",
+                escape(&repository.commit_uri(&lint_commit)),
+                escape(&repository.format_commit_name(&lint_commit))
+            ),
+        ),
+        Property::text("Total Messages", &crate::system::thousands(total)),
+    ];
+    let page = PageBuilder::new("Lint")
+        .title(context.title("Lint"))
+        .icon("fa-code")
+        .section(Section::untitled(Body::Html(format!(
+            "<p>Lint: {}</p>",
+            context.path_links_html("lint")
+        ))))
+        .section(Section::untitled(Body::Properties(properties)))
+        .section(Section::new(
+            "Lint",
+            Body::Table(Table {
+                headers: vec!["Problems", "Files", "Severity", "Code", "Name", "Example"],
+                rows: table_rows,
+                empty: "No data available.".to_owned(),
+            }),
+        ))
+        .side(Link::new("View As List", with_lint("lint", "")).icon("fa-list"))
+        .side(
+            Link::new(
+                "View History",
+                context.uri("history", super::Link::default()),
+            )
+            .icon("fa-clock-o"),
+        )
+        .side(
+            Link::new(
+                "Browse Content",
+                context.uri("browse", super::Link::default()),
+            )
+            .icon("fa-files-o"),
+        );
+    let current = context.current.parse().unwrap_or_default();
+    Ok(page.build(state, viewer, &current).into_response())
 }
 
 /// `GET /diffusion/external/`: the commit with the hash `id`, as a

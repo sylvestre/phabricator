@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 57 | – | 151 | 18 | 152 | 378 |
+| Web routes | 61 | – | 158 | 18 | 141 | 378 |
 
 All 3 methods not ported write.
 
@@ -426,23 +426,23 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/{repo}/` | `DiffusionRepositoryController` | Rust | repository home with "Locate File" (Git; Mercurial and Subversion 421) |
 | `/{repo}/repository/{dblob...}` | `DiffusionRepositoryController` | Rust | Git only; Mercurial, Subversion and unported views 421 |
 | `/{repo}/change/{dblob...}` | `DiffusionChangeController` | Rust | Git; binary and image changes 421 |
-| `/{repo}/clone/` | `DiffusionCloneController` | not ported | clone dialog; read-only, small |
+| `/{repo}/clone/` | `DiffusionCloneController` | Rust | clone dialog (`uris.rs`, Git), with the ambiguous ref warning; repositories with builtin URIs in use (their URIs come from the `diffusion.ssh-*` options), URIs `PhutilURI` may read differently 421. Page compare: `/diffusion/2/clone/` |
 | `/{repo}/history/{dblob...}` | `DiffusionHistoryController` | Rust | Git only, with the commit graph; Mercurial, Subversion and unported views 421 |
 | `/{repo}/browse/{dblob...}` | `DiffusionBrowseController` | Rust | Git only, with blame (`?blame=off`); Mercurial, Subversion and unported views 421 |
-| `/{repo}/document/{dblob...}` | `DiffusionDocumentController` | not ported | document rendering of a file; read-only |
+| `/{repo}/document/{dblob...}` | `DiffusionDocumentController` | partial | the Ajax answer of the `hexdump`, `void` and `image` engines (`document.rs`, the file engines of `files/document.rs`), byte for byte with the Diffusion stylesheet; the standalone page, other engines (`source` with Pygments...), engines chosen by priority, `encode`/`highlight` and PHP's errors 421 |
 | `/{repo}/blame/{dblob...}` | `DiffusionBlameController` | Rust | JSON of the browse pages; tooltips are `title`s, no profile pictures |
 | `/{repo}/lastmodified/{dblob...}` | `DiffusionLastModifiedController` | Rust | JSON of the browse pages; branches with lint and invalid CSRF tokens 421 |
-| `/{repo}/diff/` | `DiffusionDiffController` | not ported | inline diff of the PHP commit page |
+| `/{repo}/diff/` | `DiffusionDiffController` | partial | the "View Standalone" and "View Raw File" redirects; the Ajax inline diffs (ephemeral changesets PHP highlights with Pygments, uncached) 421. `parity/ajax/diffusion-services.json` |
 | `/{repo}/tags/{dblob...}` | `DiffusionTagListController` | Rust | Git only; Mercurial, Subversion and unported views 421 |
 | `/{repo}/branches/{dblob...}` | `DiffusionBranchTableController` | Rust | Git only; Mercurial, Subversion and unported views 421 |
-| `/{repo}/refs/{dblob...}` | `DiffusionRefTableController` | not ported | refs table; read-only |
-| `/{repo}/lint/{dblob...}` | `DiffusionLintController` | not ported | lint messages; read-only (`repository_lintmessage`) |
+| `/{repo}/refs/{dblob...}` | `DiffusionRefTableController` | Rust | refs table (`ref_table.rs`, Git): the cached and working copy resolutions of the ref. Page compare: `/diffusion/2/refs/master/` |
+| `/{repo}/lint/{dblob...}` | `DiffusionLintController` | partial | the lint codes of the branch and path (`global.rs`); the details of a code (`?lint=`), branches without lint or lint commit (PHP fails) 421 |
 | `/{repo}/commit/{commit}/` | `DiffusionCommitController` | Rust | commit page (Git) |
 | `/{repo}/commit/{commit}/branches/` | `DiffusionCommitBranchesController` | Rust | JSON of the commit pages |
 | `/{repo}/commit/{commit}/tags/` | `DiffusionCommitTagsController` | Rust | JSON of the commit pages |
 | `/{repo}/compare/` | `DiffusionCompareController` | Rust | Git, with the commit graph and the "Compare Against" dialog, whose post goes to PHP (421) |
 | `/{repo}/manage/[{panel}/]` | `DiffusionRepositoryManagePanelsController` | partial | read-only: Basics, Policies, Storage, Limits, Branches, Staging Area, Symbols; URIs, History, cluster repositories and Spaces 421 |
-| `/{repo}/uri/view/{id}/` | `DiffusionRepositoryURIViewController` | not ported | admin: repository URI |
+| `/{repo}/uri/view/{id}/` | `DiffusionRepositoryURIViewController` | partial | a URI which is not builtin (`uris.rs`): its display URI, credential support, I/O and display, and the curtain; URIs with transactions (the timeline) or a credential (Passphrase), builtin URIs in use and URIs `PhutilURI` may read differently 421 |
 | `/{repo}/uri/disable/{id}/` | `DiffusionRepositoryURIDisableController` | not ported | write (form or action) |
 | `/{repo}/uri/edit/[{id}/][{editAction}/]` | `DiffusionRepositoryURIEditController` | not ported | write (form or action) |
 | `/{repo}/uri/credential/{id}/{edit\|remove}/` | `DiffusionRepositoryURICredentialController` | not ported | write (form or action) |
@@ -456,16 +456,16 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/{repo}[/*]` | `DiffusionRepositoryDefaultController` | not ported | catch-all of repository URIs (redirects); Git clients never send the opt-in cookie |
 | `/diffusion/[query/{queryKey}/[{queryAction}/]]` | `DiffusionRepositoryListController` | partial | builtin queries (Active, All); saved queries, filters and query actions 421 |
 | `/diffusion/edit/[{id}/][{editAction}/]` | `DiffusionRepositoryEditController` | not ported | write (form or action) |
-| `/diffusion/pushlog/[query/{queryKey}/[{queryAction}/]]` | `DiffusionPushLogListController` | not ported | push logs (hosting only) |
-| `/diffusion/pushlog/view/{id}/` | `DiffusionPushEventViewController` | not ported | push event (hosting only) |
+| `/diffusion/pushlog/[query/{queryKey}/[{queryAction}/]]` | `DiffusionPushLogListController` | partial | the builtin query while `repository_pushlog` is empty (`logs.rs`: Mozilla hosts no repository); logs, saved queries, filters and query actions 421 |
+| `/diffusion/pushlog/view/{id}/` | `DiffusionPushEventViewController` | partial | PHP's 404 for pushes which don't exist (`logs.rs`); pushes 421 |
 | `/diffusion/synclog/[query/{queryKey}/[{queryAction}/]]` | `DiffusionSyncLogListController` | not ported | cluster sync logs (no cluster) |
-| `/diffusion/pulllog/[query/{queryKey}/[{queryAction}/]]` | `DiffusionPullLogListController` | not ported | pull logs (hosting only) |
+| `/diffusion/pulllog/[query/{queryKey}/[{queryAction}/]]` | `DiffusionPullLogListController` | partial | the builtin query while `repository_pullevent` is empty (`logs.rs`); logs, saved queries, filters and query actions 421 |
 | `/diffusion/identity/[query/{queryKey}/[{queryAction}/]]` | `DiffusionIdentityListController` | partial | the builtin query (All Identities, `identity.rs`) with its `?after=` pager; saved queries, viewers with saved queries, filters, names in other encodings and query actions 421 |
 | `/diffusion/identity/edit/[{id}/][{editAction}/]` | `DiffusionIdentityEditController` | not ported | write (form or action) |
 | `/diffusion/identity/view/{id}/` | `DiffusionIdentityViewController` | partial | the identity, its email address and users (`identity.rs`); identities with transactions (the timeline) or referenced files and names in other encodings 421 |
 | `/diffusion/inline/edit/{phid}/` | `DiffusionInlineCommentController` | not ported | write: commit inline comments |
-| `/diffusion/services/path/complete/` | `DiffusionPathCompleteController` | not ported | path typeahead of PHP forms |
-| `/diffusion/services/path/validate/` | `DiffusionPathValidateController` | not ported | path validation of PHP forms |
+| `/diffusion/services/path/complete/` | `DiffusionPathCompleteController` | Rust | path typeahead of PHP forms (`services.rs`), byte for byte with the Diffusion stylesheet; requests without a repository, text `dirname()` reads differently (no slash, `//`, `..`), repositories the pages leave to PHP and other languages or postprocessors 421. `parity/ajax/diffusion-services.json` |
+| `/diffusion/services/path/validate/` | `DiffusionPathValidateController` | Rust | path validation of PHP forms (`services.rs`), byte for byte; as `complete/`, and Git failures PHP rethrows 421. `parity/ajax/diffusion-services.json` |
 | `/diffusion/symbol/{name}/` | `DiffusionSymbolController` | not ported | symbol search (no symbol index at Mozilla) |
 | `/diffusion/external/` | `DiffusionExternalController` | partial | `?id=` (`global.rs`): the redirect to the browse page of the one commit with that hash, the commits sharing it, or PHP's "Unknown External" notice; `?uri=` (matching repository URIs), other parameters and commits of repositories the viewer can't see (PHP fails) 421 |
 | `/diffusion/lint/` | `DiffusionLintController` | partial | the viewer's lint codes by branch (`global.rs`), with the owner filter's default; other owners, the details of a code (`?lint=`) and unknown severities 421 |

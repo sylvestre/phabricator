@@ -254,11 +254,10 @@ fn builtin_enabled(
 /// builtin URIs `newBuiltinURIs()` disables or doesn't make. Builtin URIs
 /// in use are left to PHP.
 async fn repository_uris(
-    request: &ApiRequest<'_>,
+    (database, config): (&Database, &Config),
     repository: &RepositoryRow,
     base: &RemoteUri,
 ) -> Result<Vec<UriRow>, MethodError> {
-    let database = &request.context.database;
     let sql = format!(
         "SELECT {URI_COLUMNS} FROM {} WHERE repositoryPHID = ? ORDER BY id DESC",
         database.table("repository", "repository_uri")
@@ -272,9 +271,7 @@ async fn repository_uris(
         let uri = UriRow::from_row(&row)?;
         if let Some(protocol) = uri.builtin_protocol.as_deref().filter(|_| uri.is_builtin()) {
             let key = (protocol, uri.builtin_identifier.as_deref());
-            if builtin_enabled(&request.context.config, repository, &base.protocol, key)
-                == Some(true)
-            {
+            if builtin_enabled(config, repository, &base.protocol, key) == Some(true) {
                 return Err(unsupported("repositories with builtin URIs in use"));
             }
             continue;
@@ -499,6 +496,115 @@ async fn write(
     Ok(())
 }
 
+/// A URI of a repository as `PhabricatorRepository::getURIs()` attaches
+/// it, for the web pages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedUri {
+    /// The row ID.
+    pub id: i64,
+    /// The URI PHID.
+    pub phid: String,
+    /// The `uri` column.
+    pub uri: String,
+    /// `ioType`, as stored (`default` included).
+    pub io: String,
+    /// `displayType`, as stored.
+    pub display: String,
+    /// `isDisabled`.
+    pub disabled: bool,
+    /// `credentialPHID`.
+    pub credential: Option<String>,
+    /// `getDisplayURI()` and its protocol, `None` for URIs `PhutilURI` may
+    /// read differently.
+    pub display_uri: Option<(String, String)>,
+}
+
+impl AttachedUri {
+    /// `getEffectiveIOType()` of a URI which is not builtin.
+    pub fn effective_io(&self) -> &str {
+        if self.io == "default" {
+            "none"
+        } else {
+            &self.io
+        }
+    }
+
+    /// `getEffectiveDisplayType()` of a URI which is not builtin: its I/O
+    /// is never a read one, so the default is `never`; `None` for a
+    /// read I/O PHP can't place either (it fails).
+    pub fn effective_display(&self) -> Option<&str> {
+        if self.display != "default" {
+            return Some(&self.display);
+        }
+        match self.effective_io() {
+            "read" | "readwrite" => None,
+            _ => Some("never"),
+        }
+    }
+}
+
+/// The URIs of the repository `phid` (newest first), as `getURIs()`
+/// attaches them; the builtin URIs `newBuiltinURIs()` disables or doesn't
+/// make are left out.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`] for builtin URIs in use (their URIs come
+/// from the `diffusion.ssh-*` options and the base URI), repositories
+/// other than Git and base URIs `PhutilURI` may read differently.
+pub async fn attached_uris(
+    database: &Database,
+    config: &Config,
+    phid: &str,
+) -> Result<Vec<AttachedUri>, MethodError> {
+    let sql = format!(
+        "SELECT id, phid, callsign, repositorySlug, versionControlSystem, viewPolicy, details \
+         FROM {} WHERE phid = ?",
+        database.table("repository", "repository")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await?
+        .ok_or(unsupported("unknown repositories"))?;
+    if rows::text(&row, "versionControlSystem")? != "git" {
+        return Err(unsupported("URIs of repositories other than Git"));
+    }
+    let repository = RepositoryRow {
+        id: rows::int(&row, "id")?,
+        phid: rows::text(&row, "phid")?,
+        has_callsign: rows::opt_text(&row, "callsign")?.is_some(),
+        has_slug: rows::opt_text(&row, "repositorySlug")?.is_some(),
+        view_policy: rows::text(&row, "viewPolicy")?,
+        details: Map::new(),
+    };
+    let base = config
+        .base_uri()
+        .ok()
+        .and_then(RemoteUri::parse)
+        .ok_or(unsupported("base URIs PhutilURI may read differently"))?;
+    let uris = repository_uris((database, config), &repository, &base).await?;
+    Ok(uris
+        .into_iter()
+        .map(|uri| {
+            let display_uri = uri
+                .effective_uri()
+                .ok()
+                .map(|parsed| (parsed.to_uri_string(), parsed.protocol.clone()));
+            AttachedUri {
+                id: uri.id,
+                phid: uri.phid,
+                uri: uri.uri,
+                io: uri.io,
+                display: uri.display,
+                disabled: uri.disabled,
+                credential: uri.credential,
+                display_uri,
+            }
+        })
+        .collect())
+}
+
 /// `diffusion.uri.edit`.
 pub struct UriEdit;
 
@@ -517,7 +623,7 @@ impl UriEdit {
             .ok()
             .and_then(RemoteUri::parse)
             .ok_or(unsupported("base URIs PhutilURI may read differently"))?;
-        let uris = repository_uris(request, &repository, &base).await?;
+        let uris = repository_uris((&request.context.database, config), &repository, &base).await?;
         let changes = changes(request, &raw)?;
         let (transactions, mut edited, errors) = plan(&row, &uris, changes)?;
         match errors.as_slice() {

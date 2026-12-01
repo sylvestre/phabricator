@@ -21,15 +21,20 @@ mod commit;
 mod commit_list;
 mod commits;
 mod compare;
+mod document;
 mod global;
 mod graph;
 mod history;
 mod home;
 mod identity;
 mod list;
+mod logs;
 pub(crate) mod manage;
+mod ref_table;
 mod refs;
+mod services;
 mod uri;
+mod uris;
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -72,6 +77,9 @@ enum Prefix {
     Diffusion,
     /// A commit monogram, which names the repository by callsign or ID.
     Commit,
+    /// A request parameter (`repositoryPHID`), any identifier, without
+    /// the canonical redirect (the Ajax endpoints of PHP's forms).
+    Parameter,
 }
 
 /// A page of a repository: the viewer, the repository and the branch,
@@ -113,6 +121,7 @@ impl Context {
             .map_err(|error| Box::new(error.into_response()))?;
         let identifier = match prefix {
             Prefix::Source => identifier.strip_suffix(".git").unwrap_or(identifier),
+            Prefix::Parameter => identifier,
             Prefix::Diffusion | Prefix::Commit => {
                 let callsign = !identifier.is_empty()
                     && identifier.bytes().all(|byte| byte.is_ascii_uppercase());
@@ -146,7 +155,7 @@ impl Context {
         .ok_or_else(|| Box::new(PageError::PolicyDenied.into_response()))?;
 
         // getCanonicalPath(): the repository's own prefix.
-        if prefix != Prefix::Commit {
+        if matches!(prefix, Prefix::Source | Prefix::Diffusion) {
             let segment = match prefix {
                 Prefix::Source => "source",
                 _ => "diffusion",
@@ -239,29 +248,10 @@ impl Context {
                 kind: "commit".to_owned(),
             });
         }
-        // queryStableCommit().
-        let (reference, types) = match self.commit.as_deref().filter(|commit| !commit.is_empty()) {
-            Some(commit) => (commit.to_owned(), Vec::new()),
-            None => (self.branch.clone(), vec![BRANCH.to_owned()]),
-        };
-        let request = self.scope.request();
-        let mut resolved = self
-            .drequest
-            .resolve_refs(&request, std::slice::from_ref(&reference), &types)
-            .await
-            .map_err(method_error)?;
-        let matches = resolved
-            .shift_remove(&phab_app_diffusion::php::Key::from_text(&reference))
-            .unwrap_or_default();
-        let matches: Vec<&Value> = matches.iter().map(|(_, info)| info).collect();
+        let candidates = self.ref_candidates().await?;
         // chooseBestRefMatch(): the first open one.
-        let best = matches
-            .iter()
-            .find(|info| {
-                !(info.get("type").and_then(Value::as_str) == Some(BRANCH)
-                    && info.get("closed").is_some_and(phab_core::php::is_truthy))
-            })
-            .or(matches.first())
+        let best = candidates
+            .first()
             .ok_or(PageError::Fallback("a ref which doesn't exist"))?;
         Ok(Stable {
             hash: best
@@ -274,6 +264,56 @@ impl Context {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned(),
+        })
+    }
+
+    /// `queryStableCommit()` then `chooseBestRefMatch()`'s candidates: the
+    /// matches of the symbolic commit, or else of the branch, without the
+    /// closed branches (unless every match is one).
+    async fn ref_candidates(&self) -> Result<Vec<Value>, PageError> {
+        let (reference, types) = match self.commit.as_deref().filter(|commit| !commit.is_empty()) {
+            Some(commit) => (commit.to_owned(), Vec::new()),
+            None => (self.branch.clone(), vec![BRANCH.to_owned()]),
+        };
+        let request = self.scope.request();
+        let mut resolved = self
+            .drequest
+            .resolve_refs(&request, std::slice::from_ref(&reference), &types)
+            .await
+            .map_err(method_error)?;
+        let matches: Vec<Value> = resolved
+            .shift_remove(&phab_app_diffusion::php::Key::from_text(&reference))
+            .unwrap_or_default()
+            .iter()
+            .map(|(_, info)| info.clone())
+            .collect();
+        let open: Vec<Value> = matches
+            .iter()
+            .filter(|info| {
+                !(info.get("type").and_then(Value::as_str) == Some(BRANCH)
+                    && info.get("closed").is_some_and(phab_core::php::is_truthy))
+            })
+            .cloned()
+            .collect();
+        Ok(if open.is_empty() { matches } else { open })
+    }
+
+    /// `getRefAlternatives()`: the candidates of the page's ref when there
+    /// are several (none for a full hash, or a ref which doesn't exist).
+    async fn ref_alternatives(&self) -> Result<Vec<Value>, PageError> {
+        if let Some(commit) = &self.commit
+            && commit.len() == 40
+            && commit
+                .bytes()
+                .all(|byte| matches!(byte, b'a'..=b'f' | b'0'..=b'9'))
+        {
+            return Ok(Vec::new());
+        }
+        let candidates = self.ref_candidates().await?;
+        Ok(if candidates.len() > 1 {
+            candidates
+        } else {
+            Vec::new()
         })
     }
 
@@ -630,10 +670,11 @@ async fn dispatch<S: WebState>(
     let action = match action {
         "" | "repository" if rest.is_empty() || action == "repository" => "repository",
         "browse" | "history" | "branches" | "tags" | "commit" | "blame" | "lastmodified"
-        | "change" | "compare" | "pathtree" | "manage" => action,
+        | "change" | "compare" | "pathtree" | "manage" | "clone" | "refs" | "lint" | "document"
+        | "diff" | "uri" => action,
         _ => return Err(PageError::Fallback("a Diffusion page not ported")),
     };
-    if request.body.is_some() && action != "lastmodified" {
+    if request.body.is_some() && !matches!(action, "lastmodified" | "document" | "diff") {
         return Err(PageError::Fallback("a form post"));
     }
     let load = |blob: Option<Blob>| {
@@ -703,12 +744,57 @@ async fn dispatch<S: WebState>(
         };
         return manage::page(&*state, &viewer, context, panel.as_deref()).await;
     }
+    if action == "uri" {
+        let id = match blob
+            .strip_prefix("view/")
+            .and_then(|id| id.strip_suffix('/'))
+        {
+            Some(id) if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) => id
+                .parse()
+                .map_err(|_| PageError::Fallback("an unusual URI ID"))?,
+            _ => return Err(PageError::Fallback("a Diffusion page not ported")),
+        };
+        offset(query)?;
+        let context = match load(None).await {
+            Ok(context) => context,
+            Err(response) => return Ok(*response),
+        };
+        return uris::view(&*state, &viewer, context, id).await;
+    }
+    if matches!(action, "clone" | "diff") && !blob.is_empty() {
+        return Err(PageError::Fallback("a Diffusion page not ported"));
+    }
+    let parameters =
+        crate::datasource::parameters(query, request.body.as_deref().unwrap_or_default());
+    // `diff/` reads its blob from `ref`.
+    let blob = match action {
+        "diff" => parameters.get("ref").map_or("", String::as_str),
+        _ => blob,
+    };
     let blob = if blob.is_empty() {
         None
     } else {
         Some(uri::parse_blob(blob).ok_or(PageError::Fallback("a path PHP refuses"))?)
     };
     match action {
+        "document" | "diff" => {
+            let context = match load(blob).await {
+                Ok(context) => context,
+                Err(response) => return Ok(*response),
+            };
+            return if action == "document" {
+                document::document(&*state, &viewer, (&parameters, &request.headers)).await
+            } else {
+                document::diff(&context, &parameters)
+            };
+        }
+        "lint" => {
+            let context = match load(blob).await {
+                Ok(context) => context,
+                Err(response) => return Ok(*response),
+            };
+            return global::repository_lint(&*state, &viewer, context, query).await;
+        }
         "lastmodified" => {
             let (paths, token) = lastmodified_params(&request);
             if request.body.is_some()
@@ -761,11 +847,47 @@ async fn dispatch<S: WebState>(
     };
     match action {
         "repository" => home::page(&*state, &viewer, context, offset).await,
+        "clone" => uris::clone(&*state, &viewer, context).await,
+        "refs" => ref_table::page(&*state, &viewer, context).await,
         "history" => history::page(&*state, &viewer, context, offset).await,
         "branches" => refs::branches(&*state, &viewer, context, offset).await,
         "change" => change::page(&*state, &viewer, context, offset).await,
         _ => refs::tags(&*state, &viewer, context, offset).await,
     }
+}
+
+/// The routes of the logs and of the services of PHP's forms.
+pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
+    use axum::routing;
+    axum::Router::new()
+        .route(
+            "/diffusion/pushlog/",
+            crate::system::read_only(logs::push_logs::<S>),
+        )
+        .route(
+            "/diffusion/pushlog/query/{key}/",
+            crate::system::read_only(logs::push_log_query::<S>),
+        )
+        .route(
+            "/diffusion/pushlog/view/{id}/",
+            crate::system::read_only(logs::push_event::<S>),
+        )
+        .route(
+            "/diffusion/pulllog/",
+            crate::system::read_only(logs::pull_logs::<S>),
+        )
+        .route(
+            "/diffusion/pulllog/query/{key}/",
+            crate::system::read_only(logs::pull_log_query::<S>),
+        )
+        .route(
+            "/diffusion/services/path/complete/",
+            routing::get(services::complete::<S>).post(services::complete::<S>),
+        )
+        .route(
+            "/diffusion/services/path/validate/",
+            routing::get(services::validate::<S>).post(services::validate::<S>),
+        )
 }
 
 /// `GET /source/{short}/`.

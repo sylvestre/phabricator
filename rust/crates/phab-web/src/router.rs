@@ -683,6 +683,7 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
             "/diffusion/query/{key}/",
             routing::get(diffusion::list_query::<S>),
         )
+        .merge(diffusion::routes::<S>())
         .route(
             "/diffusion/{identifier}/{*rest}",
             routing::get(diffusion::diffusion::<S>).post(diffusion::diffusion_post::<S>),
