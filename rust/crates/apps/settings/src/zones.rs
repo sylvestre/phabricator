@@ -2,7 +2,7 @@
 //! `php -r "echo implode(PHP_EOL, DateTimeZone::listIdentifiers());"`).
 
 /// The time zone identifiers PHP offers, sorted.
-pub(crate) const IDENTIFIERS: &[&str] = &[
+pub const IDENTIFIERS: &[&str] = &[
     "Africa/Abidjan",
     "Africa/Accra",
     "Africa/Addis_Ababa",

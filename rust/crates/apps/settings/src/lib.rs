@@ -7,7 +7,7 @@ pub mod editor_uri;
 pub mod mail_tags;
 pub mod preferences;
 pub mod setting;
-mod zones;
+pub mod zones;
 
 use phab_core::PhidType;
 

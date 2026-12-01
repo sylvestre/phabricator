@@ -23,6 +23,7 @@ mod emails;
 mod form;
 mod lists;
 mod mail;
+mod menus;
 mod sessions;
 mod tokens;
 
@@ -326,6 +327,18 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         .route(
             "/auth/session/downgrade/",
             routing::get(sessions::downgrade::<S>).post(sessions::downgrade::<S>),
+        )
+        .route(
+            "/settings/adjust/",
+            routing::get(menus::adjust::<S>).post(menus::adjust::<S>),
+        )
+        .route(
+            "/settings/timezone/{offset}/",
+            routing::get(menus::timezone::<S>).post(menus::timezone::<S>),
+        )
+        .route(
+            "/settings/issue/",
+            routing::get(menus::issues::<S>).post(menus::issues::<S>),
         )
 }
 

@@ -1,0 +1,9 @@
+[
+  {"name": "web: alice's browser ignores a time zone offset (adjust)", "path": "/settings/adjust/", "fields": {"__ajax__": "1", "key": "time.offset.ignore", "value": "-60"}},
+  {"name": "web: alice's browser clears the ignored offset (adjust)", "path": "/settings/adjust/", "fields": {"__ajax__": "1", "key": "time.offset.ignore", "value": ""}},
+  {"name": "web: alice's browser adjusts a setting Rust doesn't know (left to PHP)", "path": "/settings/adjust/", "fields": {"__ajax__": "1", "key": "filetree.visible", "value": "1"}},
+  {"name": "web: alice ignores the time zone conflict", "path": "/settings/timezone/-60/", "fields": {"timezone": "ignore"}},
+  {"name": "web: alice changes her time zone to match her browser", "path": "/settings/timezone/-60/", "fields": {"timezone": "Europe/Paris"}},
+  {"name": "web: alice picks a time zone of another offset (nothing is saved)", "path": "/settings/timezone/300/", "fields": {"timezone": "Europe/Paris"}},
+  {"name": "web: alice opens the time zone workflow (left to PHP)", "path": "/settings/timezone/-60/", "fields": {"__ajax__": "true", "__wflow__": "true", "timezone": "ignore"}}
+]

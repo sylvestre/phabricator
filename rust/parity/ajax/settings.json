@@ -1,0 +1,5 @@
+[
+  {"name": "the account setup issues of the main menu", "path": "/settings/issue/", "fields": {"__ajax__": "1"}},
+  {"name": "the account setup issues, in metadata block 2", "path": "/settings/issue/", "fields": {"__ajax__": "true", "__metablock__": "2"}},
+  {"name": "the account setup issues without a request for Ajax (left to PHP)", "path": "/settings/issue/", "fields": {}}
+]
