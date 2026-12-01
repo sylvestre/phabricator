@@ -152,6 +152,10 @@ So do the edit forms of panels and portals (`/dashboard/panel/edit/N/`,
 (`/dashboard/panel/archive/N/`, `/dashboard/archive/N/`), through the
 Rust dashboard editor with a web content source
 (`crates/phab-web/src/dashboards/edit.rs`); they aren't routed yet.
+So does the edit form of Git commits (`/diffusion/commit/edit/N/`:
+auditors, tags and subscribers), through the Rust `diffusion.commit.edit`
+editor with a web content source (`crates/phab-web/src/diffusion/commit_edit.rs`);
+its comment form goes to PHP, and it isn't routed yet.
 So do the posts editing and removing a revision comment
 (`/transactions/edit|remove/PHID-XACT-DREV-.../`, `comment_edit.rs`) and
 the inline comment editor's operations which don't render

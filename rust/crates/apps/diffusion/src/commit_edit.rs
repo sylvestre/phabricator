@@ -656,6 +656,8 @@ struct Plan {
     projects: Vec<String>,
     /// `buildOldRecipientLists()`.
     old_recipients: (Vec<String>, Vec<String>),
+    /// The content source of the rows.
+    source: &'static str,
 }
 
 /// A new transaction PHID of commits.
@@ -797,7 +799,7 @@ async fn plan(
     request: &ApiRequest<'_>,
     target: &Target,
     changes: Vec<Change>,
-    actor: String,
+    (actor, source): (String, &'static str),
 ) -> Result<Plan, MethodError> {
     let database = &request.context.database;
     let can_author_close = request
@@ -900,6 +902,7 @@ async fn plan(
         subscribers,
         projects,
         old_recipients,
+        source,
     })
 }
 
@@ -1097,7 +1100,7 @@ async fn write_transaction(
         old: &old,
         new: &new,
         metadata: &metadata,
-        content_source: CONDUIT_SOURCE,
+        content_source: plan.source,
     };
     let table = database.table("audit", "audit_transaction");
     db_editor::insert_transaction(connection, &table, row, now).await?;
@@ -1126,7 +1129,7 @@ async fn write_comment(
     .bind(commit)
     .bind(&plan.actor)
     .bind(comment_phid)
-    .bind(CONDUIT_SOURCE)
+    .bind(plan.source)
     .bind(&metadata)
     .bind(now)
     .bind(now)
@@ -1145,7 +1148,7 @@ async fn write_comment(
     .bind(&plan.actor)
     .bind(&plan.actor)
     .bind(text)
-    .bind(CONDUIT_SOURCE)
+    .bind(plan.source)
     .bind(now)
     .bind(now)
     .execute(&mut *connection)
@@ -1393,7 +1396,7 @@ async fn write(request: &ApiRequest<'_>, target: &Target, plan: &Plan) -> Result
             old: &php::json_encode(&json!(old_status)),
             new: &php::json_encode(&json!(status)),
             metadata: "[]",
-            content_source: CONDUIT_SOURCE,
+            content_source: plan.source,
         };
         let table = database.table("audit", "audit_transaction");
         db_editor::insert_transaction(connection, &table, row, now).await?;
@@ -1416,12 +1419,18 @@ async fn write(request: &ApiRequest<'_>, target: &Target, plan: &Plan) -> Result
     Ok(())
 }
 
+/// Runs the editor with the content source `source` (a Conduit call's,
+/// or the web's for the edit form).
+pub async fn apply(request: &ApiRequest<'_>, source: &'static str) -> Result<Value, MethodError> {
+    CommitEdit::run(request, source).await
+}
+
 /// `diffusion.commit.edit`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CommitEdit;
 
 impl CommitEdit {
-    async fn run(request: &ApiRequest<'_>) -> Result<Value, MethodError> {
+    async fn run(request: &ApiRequest<'_>, source: &'static str) -> Result<Value, MethodError> {
         edit::require_writes(request)?;
         let actor = edit::actor(request)?;
         let raw = edit::raw_transactions(request)?;
@@ -1429,7 +1438,7 @@ impl CommitEdit {
         let identifier = edit::identifier(request)?.ok_or_else(|| unsupported("creations"))?;
         let changes = changes(request, &raw)?;
         let target = load(request, identifier).await?;
-        let plan = plan(request, &target, changes, actor).await?;
+        let plan = plan(request, &target, changes, (actor, source)).await?;
         write(request, &target, &plan).await?;
         Ok(json!({
             "object": {"id": target.commit.id, "phid": target.commit.phid},
@@ -1456,7 +1465,7 @@ impl Method for CommitEdit {
     }
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
-        Box::pin(Self::run(request))
+        Box::pin(Self::run(request, CONDUIT_SOURCE))
     }
 }
 

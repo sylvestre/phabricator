@@ -87,18 +87,18 @@ const LISTS: [(&str, &str, &str, bool); 3] = [
 
 /// A token of a tokenizer.
 pub(crate) struct Token {
-    value: String,
-    label: String,
+    pub(crate) value: String,
+    pub(crate) label: String,
 }
 
 /// A tokenizer, as checkboxes.
 pub(crate) struct TokenField {
-    key: &'static str,
-    label: &'static str,
-    tokens: Vec<Token>,
-    initial: Vec<String>,
+    pub(crate) key: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) tokens: Vec<Token>,
+    pub(crate) initial: Vec<String>,
     /// What was typed in its `rust.add.*` input, kept after an error.
-    adding: String,
+    pub(crate) adding: String,
 }
 
 /// What the form of an update with a diff adds.
@@ -163,7 +163,7 @@ pub(crate) fn str_list(text: &str) -> Vec<String> {
 
 /// `AphrontStringListHTTPParameterType`: `getArr()`, else `getStrList()`;
 /// a missing tokenizer is an empty one.
-fn list(request: &LoginRequest, key: &str) -> Vec<String> {
+pub(crate) fn list(request: &LoginRequest, key: &str) -> Vec<String> {
     let array = request.array(key);
     if !array.is_empty() {
         return array.into_iter().map(|(_, value)| value).collect();
@@ -408,7 +408,7 @@ fn format_bug_id(value: &str) -> String {
 /// The edge transaction of a tokenizer whose value changes the current
 /// list, as `PhabricatorPHIDListEditField` makes it from the posted value
 /// and initial value; `None` when it has no effect.
-fn list_change(
+pub(crate) fn list_change(
     edit_type: &str,
     (value, initial): &(Vec<String>, Vec<String>),
     current: &[String],

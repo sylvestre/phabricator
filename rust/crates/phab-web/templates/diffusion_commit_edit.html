@@ -1,0 +1,29 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="settings-header">
+  <h1>{{ heading }}</h1>
+</header>
+{%- if let Some(error) = error %}
+<div class="notice" role="alert">{{ error }}</div>
+{%- endif %}
+<form class="settings-form" method="post" action="{{ action }}">
+  {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+  <input type="hidden" name="__form__" value="1">
+  <input type="hidden" name="editEngine" value="true">
+  {%- for field in lists %}
+  <fieldset class="settings-field">
+    <legend>{{ field.label }}</legend>
+    {%- for token in field.tokens %}
+    <label><input type="checkbox" name="{{ field.key }}[]" value="{{ token.value }}" checked> {{ token.label }}</label>
+    {%- endfor %}
+    {%- for value in field.initial %}
+    <input type="hidden" name="{{ field.key }}.initial[]" value="{{ value }}">
+    {%- endfor %}
+    <label>Add <input type="text" name="rust.add.{{ field.key }}" value="{{ field.adding }}" placeholder="{% if field.key == "projectPHIDs" %}#tag{% else %}alice, #team{% endif %}" autocomplete="off" data-typeahead></label>
+  </fieldset>
+  {%- endfor %}
+  <p class="muted">Names typed in an "Add" field are added to the form first; save again to write them.</p>
+  <button type="submit">Save Changes</button>
+  <a href="{{ cancel }}">Cancel</a>
+</form>
+{% endblock %}

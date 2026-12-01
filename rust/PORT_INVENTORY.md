@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 61 | – | 166 | 18 | 133 | 378 |
+| Web routes | 61 | – | 166 | 19 | 132 | 378 |
 
 All 3 methods not ported write.
 
@@ -470,7 +470,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/diffusion/external/` | `DiffusionExternalController` | partial | `?id=` (`global.rs`): the redirect to the browse page of the one commit with that hash, the commits sharing it, or PHP's "Unknown External" notice; `?uri=` (matching repository URIs), other parameters and commits of repositories the viewer can't see (PHP fails) 421 |
 | `/diffusion/lint/` | `DiffusionLintController` | partial | the viewer's lint codes by branch (`global.rs`), with the owner filter's default; other owners, the details of a code (`?lint=`) and unknown severities 421 |
 | `/diffusion/commit/[query/{queryKey}/[{queryAction}/]]` | `DiffusionCommitListController` | partial | the builtin queries (`commit_list.rs`): Active Audits grouped by required action (`DiffusionCommitRequiredActionResultBucket`), Authored, Audited and All Commits, of every repository the viewer sees, with their auditors, builds, audit status, authors and revisions, and the `?after=` pager. Saved queries, viewers with saved or reordered queries, filters, invalid or overheated cursors, auditors without a ported handle (packages) and query actions 421 |
-| `/diffusion/commit/edit/[{id}/][{editAction}/]` | `DiffusionCommitEditController` | not ported | write (form or action): the `DiffusionCommitEditEngine` form (the auditors tokenizer, the audit actions, and the project, subscriber and comment extension fields, whose edge `+`/`-` values the form computes from their `.initial` inputs); `diffusion.commit.edit`'s editor is ported, the form isn't yet |
+| `/diffusion/commit/edit/[{id}/][{editAction}/]` | `DiffusionCommitEditController` | ported, not routed | write: `/diffusion/commit/edit/{id}/` of Git commits, the form (auditors, tags, subscribers) and its posts, whose `+`/`-` edge values come from the `.initial` inputs, through the Rust `diffusion.commit.edit` editor with a web content source (`crates/phab-web/src/diffusion/commit_edit.rs`); the comment form (`comment/`) and other edit actions, lists which add and remove, edits without effect and what the editor leaves to PHP 421 before writing; `rust/parity/web-writes/commit-edit.json` |
 | `/diffusion/picture/{id}/` | `DiffusionRepositoryProfilePictureController` | not ported | write: repository picture |
 
 ### Favorites (`PhabricatorFavoritesApplication`)

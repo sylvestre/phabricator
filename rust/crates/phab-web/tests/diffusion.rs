@@ -1553,6 +1553,118 @@ async fn edits(fixture: &Fixture) {
     }
 }
 
+/// The commit edit form, as root.
+async fn commit_edits(fixture: &Fixture) {
+    let (status, _, form) = answer(
+        fixture,
+        root_request("/diffusion/commit/edit/10/", None, ""),
+    )
+    .await;
+    check_eq!(status, StatusCode::OK);
+    check!(form.contains("Edit Commit: rGIT85948bd7ad4b"), form);
+    check!(!form.contains("name=\"auditors.initial[]\""), form);
+    let marker = "name=\"__csrf__\" value=\"";
+    let start = form.find(marker).expect("a CSRF token") + marker.len();
+    let token = &form[start..start + form[start..].find('"').unwrap()];
+    for (path, status) in [
+        ("/diffusion/commit/edit/999/", StatusCode::NOT_FOUND),
+        (
+            "/diffusion/commit/edit/10/comment/",
+            StatusCode::MISDIRECTED_REQUEST,
+        ),
+        (
+            "/diffusion/commit/edit/10/?x=1",
+            StatusCode::MISDIRECTED_REQUEST,
+        ),
+    ] {
+        let (got, ..) = answer(fixture, root_request(path, None, token)).await;
+        check_eq!((path, got), (path, status));
+    }
+    // A Rust form's addition shows the form again.
+    let (status, _, again) = answer(
+        fixture,
+        root_request(
+            "/diffusion/commit/edit/10/",
+            Some(&[
+                ("editEngine", "true"),
+                ("rust.add.subscriberPHIDs", "alice"),
+            ]),
+            token,
+        ),
+    )
+    .await;
+    check_eq!(status, StatusCode::OK);
+    check!(
+        again.contains("name=\"subscriberPHIDs[]\" value=\"PHID-USER-alice\" checked"),
+        again
+    );
+    // Without effect, or both adding and removing: PHP.
+    let (status, reason, _) = answer(
+        fixture,
+        root_request(
+            "/diffusion/commit/edit/10/",
+            Some(&[("editEngine", "true")]),
+            token,
+        ),
+    )
+    .await;
+    check_eq!(
+        (status, reason),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "edits without effect".to_owned()
+        )
+    );
+    let response = send_with_base(
+        fixture,
+        root_request(
+            "/diffusion/commit/edit/10/",
+            Some(&[
+                ("editEngine", "true"),
+                ("auditors[]", "PHID-USER-root"),
+                ("subscriberPHIDs[]", "PHID-USER-alice"),
+            ]),
+            token,
+        ),
+    )
+    .await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    check_eq!((response.status(), reason), (StatusCode::FOUND, None));
+    check_eq!(
+        response
+            .headers()
+            .get(header::LOCATION)
+            .map(|value| value.to_str().unwrap().to_owned())
+            .unwrap_or_default(),
+        format!("http://phabricator.test/rGIT{C2}")
+    );
+    check_eq!(
+        lines(
+            fixture,
+            "SELECT CONCAT_WS(' ', transactionType, newValue, contentSource) AS line FROM \
+             `{ns}_audit`.audit_transaction WHERE objectPHID = 'PHID-CMIT-2' AND \
+             transactionType != 'audit:commit' ORDER BY id"
+        )
+        .await,
+        [
+            "diffusion.commit.auditors {\"PHID-USER-root\":\"requested\"} \
+             {\"source\":\"web\",\"params\":[]}",
+            "core:subscribers [\"PHID-USER-alice\"] {\"source\":\"web\",\"params\":[]}",
+            "diffusion.commit.state \"needs-audit\" {\"source\":\"web\",\"params\":[]}",
+        ]
+    );
+    let (status, _, form) = answer(
+        fixture,
+        root_request("/diffusion/commit/edit/10/", None, ""),
+    )
+    .await;
+    check_eq!(status, StatusCode::OK);
+    check!(
+        form.contains("name=\"auditors.initial[]\" value=\"PHID-USER-root\""),
+        form
+    );
+}
+
 #[tokio::test]
 async fn diffusion_pages() {
     let Some(fixture) = setup().await else {
@@ -1572,6 +1684,7 @@ async fn diffusion_pages() {
     ajax_endpoints(&fixture).await;
     logs(&fixture).await;
     edits(&fixture).await;
+    commit_edits(&fixture).await;
     let Fixture {
         test_db,
         _directory: directory,

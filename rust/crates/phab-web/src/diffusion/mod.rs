@@ -18,6 +18,7 @@ pub(crate) use ajax::response as ajax_response;
 mod browse;
 mod change;
 mod commit;
+mod commit_edit;
 mod commit_list;
 mod commits;
 mod compare;
@@ -929,6 +930,14 @@ pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
         .route(
             "/diffusion/services/path/validate/",
             routing::get(services::validate::<S>).post(services::validate::<S>),
+        )
+        .route(
+            "/diffusion/commit/edit/{id}/",
+            routing::get(commit_edit::edit::<S>).post(commit_edit::edit::<S>),
+        )
+        .route(
+            "/diffusion/commit/edit/{id}/{*action}",
+            routing::any(|| async { crate::fallback_response("commit edit actions") }),
         )
 }
 
