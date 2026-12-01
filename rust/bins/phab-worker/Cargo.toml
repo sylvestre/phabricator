@@ -21,6 +21,7 @@ phab-app-transactions.workspace = true
 phab-conduit.workspace = true
 phab-core.workspace = true
 phab-db.workspace = true
+phab-policy.workspace = true
 jiff.workspace = true
 rand.workspace = true
 reqwest.workspace = true

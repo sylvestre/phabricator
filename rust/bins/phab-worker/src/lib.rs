@@ -18,6 +18,7 @@ pub mod lease;
 pub mod pull_daemon;
 pub mod repository_command;
 pub mod task;
+pub mod trigger_daemon;
 
 pub use daemon::{Ran, Worker};
 pub use execute::{ExecuteError, Executed, execute};

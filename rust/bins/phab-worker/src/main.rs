@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use phab_worker::trigger_daemon::{DaemonError, TriggerDaemon};
 use phab_worker::{
     Executed, LeaseOwner, Worker, config_dir, connect, gc, handlers, pull_daemon,
     repository_command,
@@ -15,6 +16,7 @@ use tracing_subscriber::{EnvFilter, Layer};
 const USAGE: &str = "usage: phab-worker [--once [--id <task id>]...]
        phab-worker repository <workflow> ... (see phab-worker repository --help)
        phab-worker pull-daemon [--no-discovery] [--not <repository>]... [<repository>...]
+       phab-worker trigger-daemon [--once]
        phab-worker garbage collect --collector <collector>
 
 Without arguments, runs the ported task classes until SIGTERM. With --once,
@@ -31,6 +33,13 @@ const EXIT_USAGE: u8 = 64;
 /// Exit status of `bin/` workflows for bad arguments
 /// (`PhutilArgumentUsageException`).
 const EXIT_ARGUMENT_USAGE: u8 = 77;
+
+const TRIGGER_USAGE: &str = "usage: phab-worker trigger-daemon [--once]
+
+Runs PHP's trigger daemon (PhabricatorTriggerDaemon): event triggers,
+garbage collection and Calendar reminders, until SIGTERM. With --once, runs
+one iteration and exits. Exits 3 when it meets work left to PHP, 1 on an
+error (another trigger daemon holding the trigger lock).";
 
 const GARBAGE_USAGE: &str = "usage: phab-worker garbage collect --collector <collector>
 
@@ -236,6 +245,70 @@ async fn pull_daemon(arguments: impl Iterator<Item = String>) -> std::process::E
     std::process::ExitCode::SUCCESS
 }
 
+/// `phab-worker trigger-daemon [--once]`: `PhabricatorTriggerDaemon`
+/// until SIGTERM, logging JSON to stdout.
+async fn trigger_daemon(arguments: impl Iterator<Item = String>) -> std::process::ExitCode {
+    let mut once = false;
+    for argument in arguments {
+        match argument.as_str() {
+            "--once" => once = true,
+            "--help" | "-h" => {
+                println!("{TRIGGER_USAGE}");
+                return std::process::ExitCode::SUCCESS;
+            }
+            other => {
+                eprintln!("unknown argument: {other}\n\n{TRIGGER_USAGE}");
+                return std::process::ExitCode::from(EXIT_USAGE);
+            }
+        }
+    }
+    tracing_subscriber::registry()
+        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with(tracing_subscriber::fmt::layer().json())
+        .init();
+    let (config, database) = match connect(&config_dir()).await {
+        Ok(context) => context,
+        Err(error) => {
+            tracing::error!(%error, "startup failed");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let mut daemon = TriggerDaemon::new(database, config);
+    let outcome = if once {
+        daemon.iteration().await.map(|_| ())
+    } else {
+        if let Err(error) = daemon.check() {
+            tracing::error!(%error, "startup failed");
+            return std::process::ExitCode::from(EXIT_DECLINED);
+        }
+        tracing::info!("running triggers and garbage collection");
+        let (stop, stopped) = watch::channel(false);
+        let mut running = tokio::spawn(async move { daemon.run(stopped).await });
+        tokio::select! {
+            outcome = &mut running => outcome.unwrap_or_else(|error| {
+                Err(DaemonError::Failed(error.to_string()))
+            }),
+            () = shutdown_signal() => {
+                let _ = stop.send(true);
+                running.await.unwrap_or_else(|error| {
+                    Err(DaemonError::Failed(error.to_string()))
+                })
+            }
+        }
+    };
+    match outcome {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(DaemonError::Unsupported(reason)) => {
+            tracing::error!(%reason, "left to PHP: run PHP's trigger daemon");
+            std::process::ExitCode::from(EXIT_DECLINED)
+        }
+        Err(error) => {
+            tracing::error!(%error, "trigger daemon failed");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
 /// `phab-worker garbage collect --collector <key>`: `bin/garbage collect`.
 async fn garbage(arguments: impl Iterator<Item = String>) -> std::process::ExitCode {
     let mut key = None;
@@ -322,6 +395,7 @@ async fn subcommand() -> Option<std::process::ExitCode> {
     let mut arguments = std::env::args().skip(1);
     let name = arguments.next()?;
     Some(match name.as_str() {
+        "trigger-daemon" => trigger_daemon(arguments).await,
         "garbage" => garbage(arguments).await,
         "repository" => repository(arguments).await,
         "pull-daemon" => pull_daemon(arguments).await,
