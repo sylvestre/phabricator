@@ -1,0 +1,30 @@
+{% extends "layout.html" %}
+{% block content %}
+<section class="dialog" aria-labelledby="dialog-title">
+  <h1 id="dialog-title">{{ title }}</h1>
+  {%- if let Some(error) = error %}
+  <div class="notice" role="alert">{{ error }}</div>
+  {%- endif %}
+  {%- for paragraph in paragraphs %}
+  <p>{{ paragraph }}</p>
+  {%- endfor %}
+  <form class="settings-form" method="post" action="{{ action }}">
+    {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+    <input type="hidden" name="__form__" value="1">
+    {%- for (name, value) in hidden %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {%- endfor %}
+    {%- if let Some((phid, label)) = chosen %}
+    <p>Panel: {{ label }}</p>
+    <input type="hidden" name="{{ field }}[]" value="{{ phid }}">
+    {%- endif %}
+    <div class="settings-field">
+      <label for="rust-panel">{% if chosen.is_some() %}Another panel{% else %}Panel{% endif %}</label>
+      <input type="text" id="rust-panel" name="rust.panel" value="{{ typed }}" placeholder="W123" autocomplete="off">
+    </div>
+    <p class="muted">A panel typed here is chosen first; submit again to add it.</p>
+    <button type="submit">{{ submit }}</button>
+    <a href="{{ cancel }}">Cancel</a>
+  </form>
+</section>
+{% endblock %}

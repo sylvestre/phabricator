@@ -237,8 +237,9 @@ fn scalar_string(value: Option<&Value>) -> Option<String> {
     }
 }
 
-/// `PhabricatorDashboardPanelRefList::newFromDictionary()`.
-fn panel_columns(config: &Value) -> Vec<Column> {
+/// `PhabricatorDashboardPanelRefList::newFromDictionary()`: the columns
+/// of a dashboard's `layoutConfig`, with their panels.
+pub fn panel_columns(config: &Value) -> Vec<Column> {
     let config = config.as_object();
     let mode = config
         .and_then(|config| config.get("layoutMode"))

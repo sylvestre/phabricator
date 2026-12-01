@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 61 | – | 166 | 20 | 131 | 378 |
+| Web routes | 61 | – | 166 | 23 | 128 | 378 |
 
 All 3 methods not ported write.
 
@@ -375,16 +375,16 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/dashboard/[query/{queryKey}/]` | `PhabricatorDashboardListController` | partial | the builtin queries (`authored`, the default, `open`, `all`); saved queries and search parameters 421 |
 | `/dashboard/view/{id}/` | `PhabricatorDashboardViewController` | Rust | dashboard with its panels |
 | `/dashboard/archive/{id}/` | `PhabricatorDashboardArchiveController` | partial | write: the dialog, and archiving or activating with the Rust dashboard editor and a web content source; workflow posts and invalid CSRF tokens 421 |
-| `/dashboard/edit/[{id}/][{editAction}/]` | `PhabricatorDashboardEditController` | not ported | write (form or action) |
-| `/dashboard/install/{id}/[{workflowKey}/[{modeKey}/]]` | `PhabricatorDashboardInstallController` | not ported | write (form or action) |
+| `/dashboard/edit/[{id}/][{editAction}/]` | `PhabricatorDashboardEditController` | ported, not routed | write: `/dashboard/edit/{id}/`, the form and its posts which change the name, the icon and the layout mode (`dashboard:name`, `dashboard:icon`, `dashboard:layoutmode` of the Rust dashboard editor with a web content source); policy and tag changes, icons outside the icon set, `?contextPHID=`, new dashboards, other edit actions, validation errors and edits without effect 421 before writing; `rust/parity/web-writes/dashboard-edits.json` |
+| `/dashboard/install/{id}/[{workflowKey}/[{modeKey}/]]` | `PhabricatorDashboardInstallController` | not ported | write (form or action): its workflows add profile menu items to the home page, favorites, portals and projects; the Rust routes answer 421 |
 | `/dashboard/console/` | `PhabricatorDashboardConsoleController` | Rust | console; read-only, static |
-| `/dashboard/adjust/{remove\|add\|move}/` | `PhabricatorDashboardAdjustController` | not ported | write (form or action) |
+| `/dashboard/adjust/{remove\|add\|move}/` | `PhabricatorDashboardAdjustController` | ported, not routed | write: the add and remove dialogs and their posts, and the Ajax move, as `panels` transactions of the Rust dashboard editor (`dashboards/adjust.rs`); dashboards the viewer can't edit, workflow posts, invalid CSRF tokens, the add dialog's errors, moves without a panel or column and edits without effect 421 before writing; `rust/parity/web-writes/dashboard-edits.json` |
 | `/dashboard/panel/install/{engineKey}/[{queryKey}/]` | `PhabricatorDashboardQueryPanelInstallController` | not ported | write (form or action) |
 | `/dashboard/panel/[query/{queryKey}/]` | `PhabricatorDashboardPanelListController` | partial | the builtin queries (`authored`, the default, `active`, `all`); saved queries and search parameters 421 |
 | `/dashboard/panel/edit/[{id}/][{editAction}/]` | `PhabricatorDashboardPanelEditController` | partial | write: `/dashboard/panel/edit/{id}/` of text and tab panels, the form and its posts which rename the panel (`dashboard.panel.edit`'s core with a web content source); text, policy changes, `?contextPHID=`, new panels, query panels and validation errors 421 before writing |
-| `/dashboard/panel/render/{id}/` | `PhabricatorDashboardPanelRenderController` | not ported | async panel rendering of PHP pages |
+| `/dashboard/panel/render/{id}/` | `PhabricatorDashboardPanelRenderController` | not ported | async panel rendering: the Ajax answer is PHP's panel markup with its Javelin metadata, which Rust doesn't reproduce byte for byte; the Rust route answers 421 |
 | `/dashboard/panel/archive/{id}/` | `PhabricatorDashboardPanelArchiveController` | partial | write: the dialog, and archiving or activating with the Rust panel editor and a web content source |
-| `/dashboard/panel/tabs/{id}/{add\|move\|remove\|rename}/` | `PhabricatorDashboardPanelTabsController` | not ported | write (form or action) |
+| `/dashboard/panel/tabs/{id}/{add\|move\|remove\|rename}/` | `PhabricatorDashboardPanelTabsController` | ported, not routed | write: the dialogs and posts of the four operations, PHP's array manipulations of the `config` property ported exactly, as `tabs.tabs` transactions of the Rust panel editor (`dashboards/tabs.rs`); the rename dialog itself (its post is Rust's), contexts other than dashboards and panels, workflow requests, invalid CSRF tokens, the add dialog's errors, configurations with negative keys and edits without effect 421 before writing; `rust/parity/web-writes/dashboard-edits.json` |
 | `/portal/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorDashboardPortalListController` | partial | the builtin query (`all`); saved queries and query actions go to PHP |
 | `/portal/edit/[{id}/][{editAction}/]` | `PhabricatorDashboardPortalEditController` | partial | write: `/portal/edit/{id}/`, the form and its posts which rename the portal (`portal.edit`'s core with a web content source); policy and tag changes, new portals and validation errors 421 before writing |
 | `/portal/view/{portalID}/` | `PhabricatorDashboardPortalViewController` | Rust | portal with its menu and default dashboard |

@@ -18,6 +18,26 @@
     <input type="hidden" name="text_metadata" value="{}">
   </div>
   {%- endif %}
+  {%- if !icons.is_empty() %}
+  <div class="settings-field">
+    <label for="dashboard-icon">Icon</label>
+    <select id="dashboard-icon" name="icon">
+      {%- for option in icons %}
+      <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+      {%- endfor %}
+    </select>
+  </div>
+  {%- endif %}
+  {%- if !layouts.is_empty() %}
+  <div class="settings-field">
+    <label for="dashboard-layout">Layout</label>
+    <select id="dashboard-layout" name="layout">
+      {%- for option in layouts %}
+      <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+      {%- endfor %}
+    </select>
+  </div>
+  {%- endif %}
   {%- for field in policies %}
   <div class="settings-field">
     <label for="dashboard-{{ field.key }}">{{ field.label }}</label>

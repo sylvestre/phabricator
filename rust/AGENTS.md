@@ -160,6 +160,12 @@ So does the identity edit form (`/diffusion/identity/edit/N/`: the
 assignee), through the Rust identity editor
 (`crates/apps/diffusion/src/identity_edit.rs`, `diffusion/identity_edit.rs`);
 it isn't routed yet.
+So do the dashboard edit form (`/dashboard/edit/N/`: name, icon and
+layout), the panels of dashboards (`/dashboard/adjust/{add|remove|move}/`)
+and the tabs of tab panels (`/dashboard/panel/tabs/N/{add|move|remove|rename}/`),
+through the Rust dashboard editor (`crates/phab-web/src/dashboards/edit.rs`,
+`adjust.rs`, `tabs.rs`); they aren't routed yet, and installing dashboards
+and rendering panels go to PHP.
 So do the posts editing and removing a revision comment
 (`/transactions/edit|remove/PHID-XACT-DREV-.../`, `comment_edit.rs`) and
 the inline comment editor's operations which don't render

@@ -9,10 +9,12 @@
 //! renders asynchronously with its search engines, and panels nested
 //! deeper than PHP allows send the page to PHP.
 
+mod adjust;
 mod dashboard;
 mod edit;
 mod lists;
 mod portals;
+mod tabs;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;

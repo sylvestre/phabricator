@@ -737,3 +737,319 @@ async fn menu_items_are_hidden_pinned_and_reordered_from_the_web() {
 
     test_db.drop_databases().await;
 }
+
+async fn body_of(response: Response) -> String {
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8_lossy(&body).into_owned()
+}
+
+async fn layout_config(test_db: &TestDatabase) -> String {
+    lines(
+        test_db,
+        "SELECT layoutConfig AS line FROM `{ns}_dashboard`.dashboard WHERE id = 1",
+    )
+    .await
+    .remove(0)
+}
+
+async fn panel_properties(test_db: &TestDatabase, id: i64) -> String {
+    lines(
+        test_db,
+        &format!(
+            "SELECT properties AS line FROM `{{ns}}_dashboard`.dashboard_panel WHERE id = {id}"
+        ),
+    )
+    .await
+    .remove(0)
+}
+
+#[tokio::test]
+async fn dashboards_and_tabs_are_edited_from_the_web() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // The edit form: name, icon and layout.
+    let (status, body) = page(&test_db, "/dashboard/edit/1/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Edit Dashboard: Team"), "{body}");
+    assert!(
+        body.contains("<option value=\"fa-dashboard\" selected>Dashboard</option>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<option value=\"layout-mode-full\" selected>One Column: 100%</option>"),
+        "{body}"
+    );
+    let form = |name: &'static str, icon: &'static str, layout: &'static str| {
+        vec![
+            ("editEngine", "true"),
+            ("name", name),
+            ("icon", icon),
+            ("layout", layout),
+            ("policy.view", "users"),
+            ("policy.edit", "users"),
+        ]
+    };
+    let response = post(
+        &test_db,
+        "/dashboard/edit/1/",
+        &form("Team", "fa-dashboard", "layout-mode-full")
+            .into_iter()
+            .map(|(key, value)| {
+                if key == "policy.edit" {
+                    (key, "admin")
+                } else {
+                    (key, value)
+                }
+            })
+            .collect::<Vec<_>>(),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "policy changes");
+    let response = post(
+        &test_db,
+        "/dashboard/edit/1/",
+        &form("Team", "fa-nope", "layout-mode-full"),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "icons not in the icon set");
+    let response = post(
+        &test_db,
+        "/dashboard/edit/1/",
+        &form("Team 2", "fa-home", "layout-mode-half-and-half"),
+    )
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/dashboard/view/1/"
+    );
+    assert_eq!(
+        transactions(&test_db, "dashboard_transaction").await,
+        [
+            format!("PHID-DSHB-1 dashboard:name \"Team\" \"Team 2\" PHID-USER-bob {WEB_SOURCE}"),
+            format!(
+                "PHID-DSHB-1 dashboard:icon \"fa-dashboard\" \"fa-home\" PHID-USER-bob \
+                 {WEB_SOURCE}"
+            ),
+            format!(
+                "PHID-DSHB-1 dashboard:layoutmode null \"layout-mode-half-and-half\" \
+                 PHID-USER-bob {WEB_SOURCE}"
+            ),
+        ]
+    );
+    assert_eq!(
+        layout_config(&test_db).await,
+        r#"{"layoutMode":"layout-mode-half-and-half"}"#
+    );
+    let response = post(
+        &test_db,
+        "/dashboard/edit/1/",
+        &form("Team 2", "fa-home", "layout-mode-half-and-half"),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "edits without effect");
+
+    // Adding a panel.
+    let (status, body) = page(
+        &test_db,
+        "/dashboard/adjust/add/?contextPHID=PHID-DSHB-1&columnKey=right",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Add Panel"), "{body}");
+    assert!(
+        body.contains("name=\"columnKey\" value=\"right\""),
+        "{body}"
+    );
+    let adding = [("contextPHID", "PHID-DSHB-1"), ("columnKey", "right")];
+    let mut typed = adding.to_vec();
+    typed.push(("rust.panel", "W1"));
+    let response = post(&test_db, "/dashboard/adjust/add/", &typed).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_of(response).await;
+    assert!(
+        body.contains("name=\"panelPHIDs[]\" value=\"PHID-DSHP-1\""),
+        "{body}"
+    );
+    let mut chosen = adding.to_vec();
+    chosen.push(("panelPHIDs[]", "PHID-DSHP-1"));
+    let response = post(&test_db, "/dashboard/adjust/add/", &chosen).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/dashboard/view/1/"
+    );
+    let config: serde_json::Value = serde_json::from_str(&layout_config(&test_db).await).unwrap();
+    assert_eq!(config["panels"][0]["panelPHID"], "PHID-DSHP-1");
+    assert_eq!(config["panels"][0]["columnKey"], "right");
+    assert_eq!(config["panels"][0]["panelKey"].as_str().unwrap().len(), 8);
+    assert_eq!(
+        fallback_reason(&post(&test_db, "/dashboard/adjust/add/", &adding).await),
+        "add dialogs without a panel"
+    );
+
+    // Removing and moving panels.
+    test_db
+        .execute(
+            "UPDATE `{ns}_dashboard`.dashboard SET layoutConfig = \
+             '{\"layoutMode\":\"layout-mode-half-and-half\",\"panels\":[\
+             {\"panelKey\":\"a\",\"panelPHID\":\"PHID-DSHP-1\",\"columnKey\":\"left\"},\
+             {\"panelKey\":\"b\",\"panelPHID\":\"PHID-DSHP-3\",\"columnKey\":\"right\"},\
+             {\"panelKey\":\"c\",\"panelPHID\":\"PHID-DSHP-2\",\"columnKey\":\"nowhere\"}]}' \
+             WHERE id = 1",
+        )
+        .await;
+    let (status, body) = page(
+        &test_db,
+        "/dashboard/adjust/remove/?contextPHID=PHID-DSHB-1&panelKey=a",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("Remove panel W1 Welcome from dashboard Team 2?"),
+        "{body}"
+    );
+    let (status, _) = page(
+        &test_db,
+        "/dashboard/adjust/remove/?contextPHID=PHID-DSHB-1&panelKey=zz",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let response = post(
+        &test_db,
+        "/dashboard/adjust/remove/",
+        &[("contextPHID", "PHID-DSHB-1"), ("panelKey", "a")],
+    )
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/dashboard/view/1/"
+    );
+    // The panel of an unknown column was placed in the first one.
+    assert_eq!(
+        layout_config(&test_db).await,
+        r#"{"layoutMode":"layout-mode-half-and-half","panels":[{"panelKey":"b","panelPHID":"PHID-DSHP-3","columnKey":"right"},{"panelKey":"c","panelPHID":"PHID-DSHP-2","columnKey":"left"}]}"#
+    );
+    let response = post(
+        &test_db,
+        "/dashboard/adjust/move/",
+        &[
+            ("contextPHID", "PHID-DSHB-1"),
+            ("panelKey", "b"),
+            ("columnKey", "left"),
+            ("afterKey", "c"),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_of(response).await,
+        r#"for (;;);{"error":null,"payload":[]}"#
+    );
+    assert_eq!(
+        layout_config(&test_db).await,
+        r#"{"layoutMode":"layout-mode-half-and-half","panels":[{"panelKey":"c","panelPHID":"PHID-DSHP-2","columnKey":"left"},{"panelKey":"b","panelPHID":"PHID-DSHP-3","columnKey":"left"}]}"#
+    );
+    let response = post(
+        &test_db,
+        "/dashboard/adjust/move/",
+        &[("contextPHID", "PHID-DSHB-1"), ("panelKey", "b")],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "moves without a column");
+
+    // Tabs.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_dashboard`.dashboard_panel (id, phid, name, viewPolicy, \
+               editPolicy, panelType, authorPHID, isArchived, properties, dateCreated, \
+               dateModified) VALUES \
+             (5, 'PHID-DSHP-5', 'Tabbed', 'users', 'users', 'tabs', 'PHID-USER-bob', 0, \
+               '{\"config\":[{\"name\":\"One\",\"panelID\":1},{\"name\":\"Two\",\"panelID\":3}]}', \
+               5, 5)",
+        )
+        .await;
+    let (status, _) = page(&test_db, "/dashboard/panel/tabs/1/remove/?target=0").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = page(&test_db, "/dashboard/panel/tabs/5/remove/?target=7").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Target Tab Not Found"), "{body}");
+    let (status, body) = page(&test_db, "/dashboard/panel/tabs/5/move/?target=0&move=next").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("This is already the first tab."), "{body}");
+    let (status, body) = page(
+        &test_db,
+        "/dashboard/panel/tabs/5/move/?target=1&after=0&move=prev",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Move this tab to the left?"), "{body}");
+    let response = post(
+        &test_db,
+        "/dashboard/panel/tabs/5/rename/",
+        &[("target", "1"), ("name", "Deux")],
+    )
+    .await;
+    assert_eq!(location(&response), "http://phabricator.test/W5");
+    assert_eq!(
+        panel_properties(&test_db, 5).await,
+        r#"{"config":[{"name":"One","panelID":1},{"name":"Deux","panelID":3}]}"#
+    );
+    let response = post(
+        &test_db,
+        "/dashboard/panel/tabs/5/move/",
+        &[
+            ("target", "1"),
+            ("after", "0"),
+            ("move", "prev"),
+            ("contextPHID", "PHID-DSHB-1"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/dashboard/view/1/"
+    );
+    assert_eq!(
+        panel_properties(&test_db, 5).await,
+        r#"{"config":{"1":{"name":"Deux","panelID":3},"0":{"name":"One","panelID":1}}}"#
+    );
+    let response = post(
+        &test_db,
+        "/dashboard/panel/tabs/5/remove/",
+        &[("target", "0")],
+    )
+    .await;
+    assert_eq!(location(&response), "http://phabricator.test/W5");
+    let response = post(
+        &test_db,
+        "/dashboard/panel/tabs/5/add/",
+        &[("panelPHID[]", "PHID-DSHP-1")],
+    )
+    .await;
+    assert_eq!(location(&response), "http://phabricator.test/W5");
+    assert_eq!(
+        panel_properties(&test_db, 5).await,
+        r#"{"config":{"1":{"name":"Deux","panelID":3},"2":{"name":null,"panelID":1}}}"#
+    );
+    let tabs = transactions(&test_db, "dashboard_paneltransaction").await;
+    assert_eq!(tabs.len(), 4, "{tabs:?}");
+    assert!(
+        tabs[0].starts_with(
+            "PHID-DSHP-5 tabs.tabs [{\"name\":\"One\",\"panelID\":1},{\"name\":\"Two\",\
+             \"panelID\":3}] [{\"name\":\"One\",\"panelID\":1},{\"name\":\"Deux\",\
+             \"panelID\":3}] PHID-USER-bob"
+        ),
+        "{tabs:?}"
+    );
+    let response = post(
+        &test_db,
+        "/dashboard/panel/tabs/5/remove/",
+        &[("target", "0")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(body_of(response).await.contains("Target Tab Not Found"));
+    test_db.drop_databases().await;
+}

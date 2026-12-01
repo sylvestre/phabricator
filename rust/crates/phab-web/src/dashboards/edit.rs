@@ -1,7 +1,9 @@
 //! The dashboard writes of the web interface, made as PHP's make them:
 //! the edit forms of panels (`/dashboard/panel/edit/<id>/`,
-//! `PhabricatorDashboardPanelEditEngine`) and portals
-//! (`/portal/edit/<id>/`, `PhabricatorDashboardPortalEditEngine`), and
+//! `PhabricatorDashboardPanelEditEngine`), portals
+//! (`/portal/edit/<id>/`, `PhabricatorDashboardPortalEditEngine`) and
+//! dashboards (`/dashboard/edit/<id>/`, `PhabricatorDashboardEditEngine`:
+//! the name, icon and layout mode, with the policies and tags unchanged), and
 //! archiving or activating panels (`/dashboard/panel/archive/<id>/`) and
 //! dashboards (`/dashboard/archive/<id>/`). They run the Rust dashboard
 //! editor ([`phab_app_dashboard::edit`]) with a web content source; their
@@ -29,7 +31,7 @@ use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Router, routing};
 use phab_app_dashboard::edit::{self, Change, Target};
-use phab_app_dashboard::storage::{self, Dashboard, Panel, Policied, Portal};
+use phab_app_dashboard::storage::{self, Dashboard, Panel, Policied};
 use phab_conduit::MethodError;
 use phab_conduit::edit::Identifier;
 use phab_core::Phid;
@@ -50,10 +52,75 @@ use crate::web_edit;
 /// `PhabricatorCookies::COOKIE_SUBMIT`.
 const SUBMIT_COOKIE: &str = "phfrm";
 
-/// The tags of a portal, which the Rust form posts unchanged.
+/// The tags of a portal or a dashboard, which the Rust form posts
+/// unchanged.
 pub(crate) struct Tags {
     names: Vec<String>,
     phids: Vec<String>,
+}
+
+/// An option of a dashboard's icon or layout.
+pub(crate) struct Choice {
+    value: &'static str,
+    label: &'static str,
+    selected: bool,
+}
+
+/// `PhabricatorDashboardLayoutMode::getLayoutModeMap()`, by
+/// `getLayoutModeOrder()`.
+const LAYOUTS: [(&str, &str); 4] = [
+    ("layout-mode-full", "One Column: 100%"),
+    ("layout-mode-half-and-half", "Two Columns: 50%/50%"),
+    ("layout-mode-thirds-and-third", "Two Columns: 66%/33%"),
+    ("layout-mode-third-and-thirds", "Two Columns: 33%/66%"),
+];
+
+/// `PhabricatorDashboardIconSet`.
+const ICONS: [(&str, &str); 25] = [
+    ("fa-home", "Home"),
+    ("fa-dashboard", "Dashboard"),
+    ("fa-th-large", "Blocks"),
+    ("fa-columns", "Columns"),
+    ("fa-bookmark", "Page Saver"),
+    ("fa-book", "Knowledge"),
+    ("fa-bomb", "Kaboom"),
+    ("fa-pie-chart", "Apple Blueberry"),
+    ("fa-bar-chart", "Serious Business"),
+    ("fa-briefcase", "Project"),
+    ("fa-bell", "Ding Ding"),
+    ("fa-credit-card", "Plastic Debt"),
+    ("fa-code", "PHP is Life"),
+    ("fa-sticky-note", "To Self"),
+    ("fa-newspaper-o", "Stay Woke"),
+    ("fa-server", "Metallica"),
+    ("fa-hashtag", "Corned Beef"),
+    ("fa-anchor", "Tasks"),
+    ("fa-calendar", "Calendar"),
+    ("fa-compass", "Wayfinding"),
+    ("fa-futbol-o", "Sports"),
+    ("fa-flag", "Flag"),
+    ("fa-ship", "Water Vessel"),
+    ("fa-feed", "Wireless"),
+    ("fa-bullhorn", "Announcement"),
+];
+
+/// The options of a select, `current` selected; the first one when none
+/// is, as a browser shows a select.
+fn choices(options: &[(&'static str, &'static str)], current: Option<&str>) -> Vec<Choice> {
+    let any = options.iter().any(|(value, _)| Some(*value) == current);
+    options
+        .iter()
+        .enumerate()
+        .map(|(index, (value, label))| Choice {
+            value,
+            label,
+            selected: if any {
+                Some(*value) == current
+            } else {
+                index == 0
+            },
+        })
+        .collect()
 }
 
 #[derive(Template)]
@@ -65,6 +132,9 @@ pub(crate) struct EditPage {
     name: String,
     /// A text panel's text.
     text: Option<String>,
+    /// A dashboard's icons and layouts; empty for panels and portals.
+    icons: Vec<Choice>,
+    layouts: Vec<Choice>,
     policies: Vec<PolicyField>,
     tags: Option<Tags>,
     cancel: String,
@@ -84,7 +154,7 @@ fn current(uri: &Uri) -> &str {
 }
 
 /// Runs the editor on object `id` of `target` as the viewer.
-async fn apply<S: WebState>(
+pub(super) async fn apply<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (target, id): (Target, i64),
@@ -102,7 +172,7 @@ async fn apply<S: WebState>(
 }
 
 /// The object of `rows` the viewer sees, and whether they can edit it.
-async fn visible<S: WebState, T: Policied>(
+pub(super) async fn visible<S: WebState, T: Policied>(
     state: &S,
     viewer: &WebUser,
     rows: Vec<T>,
@@ -228,6 +298,8 @@ pub(crate) async fn panel_edit<S: WebState>(
             action: format!("/dashboard/panel/edit/{id}/"),
             name: panel.name.clone(),
             text,
+            icons: Vec::new(),
+            layouts: Vec::new(),
             policies: project_edit::policy_controls(state, &viewer, None, values).await?,
             tags: None,
             cancel: format!("/{}", panel.monogram()),
@@ -267,15 +339,39 @@ fn token_list(request: &LoginRequest, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The portal's tags, as the form starts with them (`array_reverse()` of
+/// An object's tags, as the form starts with them (`array_reverse()` of
 /// the edges, oldest first).
-async fn portal_tags<S: WebState>(state: &S, portal: &Portal) -> Result<Vec<Phid>, PageError> {
-    let mut projects = storage::projects(state.database(), std::slice::from_ref(&portal.phid))
+async fn object_tags<S: WebState>(state: &S, phid: &Phid) -> Result<Vec<Phid>, PageError> {
+    let mut projects = storage::projects(state.database(), std::slice::from_ref(phid))
         .await?
-        .remove(&portal.phid)
+        .remove(phid)
         .unwrap_or_default();
     projects.reverse();
     Ok(projects)
+}
+
+/// The tags as the Rust form shows and posts them.
+async fn tags<S: WebState>(state: &S, viewer: &WebUser, phids: &[Phid]) -> Result<Tags, PageError> {
+    let scope = Scope::new(state, viewer);
+    let handles = harbormaster::load_handles(state, &scope, phids).await?;
+    Ok(Tags {
+        names: phids
+            .iter()
+            .map(|phid| harbormaster::handle(&handles, phid).name.clone())
+            .collect(),
+        phids: phids.iter().map(ToString::to_string).collect(),
+    })
+}
+
+/// Whether the posted tags are the object's, unchanged.
+fn same_tags(request: &LoginRequest, tags: &[Phid]) -> bool {
+    let tags: Vec<String> = tags.iter().map(ToString::to_string).collect();
+    let initial: Vec<String> = request
+        .array("projectPHIDs.initial")
+        .into_iter()
+        .map(|(_, value)| value)
+        .collect();
+    token_list(request, "projectPHIDs") == tags && initial == tags
 }
 
 /// `GET|POST /portal/edit/{id}/`.
@@ -292,7 +388,7 @@ pub(crate) async fn portal_edit<S: WebState>(
     let id = parse_id(&id)?;
     let portals = storage::load_portals_by_ids(state.database(), &[id]).await?;
     let portal = editable(state, &viewer, portals, &uri).await?;
-    let tags = portal_tags(state, &portal).await?;
+    let tags = object_tags(state, &portal.phid).await?;
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let manage = format!("/portal/view/{id}/view/manage/");
     if !request.is_post() {
@@ -301,40 +397,93 @@ pub(crate) async fn portal_edit<S: WebState>(
             ("policy.view", "Visible To", portal.view_policy.clone()),
             ("policy.edit", "Editable By", portal.edit_policy.clone()),
         ];
-        let scope = Scope::new(state, &viewer);
-        let handles = harbormaster::load_handles(state, &scope, &tags).await?;
-        let names = tags
-            .iter()
-            .map(|phid| harbormaster::handle(&handles, phid).name.clone())
-            .collect();
+        let tags = self::tags(state, &viewer, &tags).await?;
         return Ok(Page(EditPage {
             shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
             title,
             action: format!("/portal/edit/{id}/"),
             name: portal.name.clone(),
             text: None,
+            icons: Vec::new(),
+            layouts: Vec::new(),
             policies: project_edit::policy_controls(state, &viewer, None, values).await?,
-            tags: Some(Tags {
-                names,
-                phids: tags.iter().map(ToString::to_string).collect(),
-            }),
+            tags: Some(tags),
             cancel: manage,
         })
         .into_response());
     }
     let policies = (portal.view_policy.as_str(), portal.edit_policy.as_str());
     let name = posted_name(state, &viewer, &request, policies)?;
-    let tags: Vec<String> = tags.iter().map(ToString::to_string).collect();
-    let initial: Vec<String> = request
-        .array("projectPHIDs.initial")
-        .into_iter()
-        .map(|(_, value)| value)
-        .collect();
-    if token_list(&request, "projectPHIDs") != tags || initial != tags {
+    if !same_tags(&request, &tags) {
         return Err(PageError::Fallback("tag changes"));
     }
     apply(state, &viewer, (Target::Portal, id), Change::Name(name)).await?;
     Ok(done(state, request, "portal", &manage))
+}
+
+/// `GET|POST /dashboard/edit/{id}/`: the form of
+/// `PhabricatorDashboardEditEngine`. Rust writes the name, the icon and
+/// the layout mode; the policies and the tags must not change.
+pub(crate) async fn dashboard_edit<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<String>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let id = parse_id(&id)?;
+    let dashboards = storage::load_dashboards_by_ids(state.database(), &[id]).await?;
+    let dashboard: Dashboard = editable(state, &viewer, dashboards, &uri).await?;
+    let tags = object_tags(state, &dashboard.phid).await?;
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let view = dashboard.uri();
+    if !request.is_post() {
+        let title = format!("Edit Dashboard: {}", dashboard.name);
+        let values = vec![
+            ("policy.view", "Visible To", dashboard.view_policy.clone()),
+            ("policy.edit", "Editable By", dashboard.edit_policy.clone()),
+        ];
+        let layout = dashboard
+            .layout_config
+            .get("layoutMode")
+            .and_then(serde_json::Value::as_str);
+        return Ok(Page(EditPage {
+            shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
+            title,
+            action: format!("/dashboard/edit/{id}/"),
+            name: dashboard.name.clone(),
+            text: None,
+            icons: choices(&ICONS, Some(dashboard.icon.as_str())),
+            layouts: choices(&LAYOUTS, layout),
+            policies: project_edit::policy_controls(state, &viewer, None, values).await?,
+            tags: Some(self::tags(state, &viewer, &tags).await?),
+            cancel: view,
+        })
+        .into_response());
+    }
+    let policies = (
+        dashboard.view_policy.as_str(),
+        dashboard.edit_policy.as_str(),
+    );
+    let name = posted_name(state, &viewer, &request, policies)?;
+    if !same_tags(&request, &tags) {
+        return Err(PageError::Fallback("tag changes"));
+    }
+    let icon = field(&request, "icon")?;
+    // PHP takes any icon its column holds.
+    if !ICONS.iter().any(|(known, _)| *known == icon) {
+        return Err(PageError::Fallback("icons not in the icon set"));
+    }
+    let change = Change::Dashboard {
+        name,
+        icon,
+        layout: field(&request, "layout")?,
+    };
+    apply(state, &viewer, (Target::Dashboard, id), change).await?;
+    Ok(done(state, request, "dashboard", &view))
 }
 
 /// The object an archive action changes: PHP's query requires
@@ -472,6 +621,34 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             "/dashboard/archive/{id}/",
             routing::get(dashboard_archive::<S>).post(dashboard_archive::<S>),
         )
+        .route(
+            "/dashboard/edit/{id}/",
+            routing::get(dashboard_edit::<S>).post(dashboard_edit::<S>),
+        )
+        .route(
+            "/dashboard/edit/{id}/{*action}",
+            routing::any(|| async { crate::fallback_response("dashboard edit actions") }),
+        )
+        .route(
+            "/dashboard/edit/",
+            routing::any(|| async { crate::fallback_response("new dashboards") }),
+        )
+        // The panels of PHP's pages, rendered by PHP's views.
+        .route(
+            "/dashboard/panel/render/{id}/",
+            routing::any(|| async { crate::fallback_response("panel rendering") }),
+        )
+        // Installing adds profile menu items, which PHP writes.
+        .route(
+            "/dashboard/install/{id}/",
+            routing::any(|| async { crate::fallback_response("installing dashboards") }),
+        )
+        .route(
+            "/dashboard/install/{id}/{*workflow}",
+            routing::any(|| async { crate::fallback_response("installing dashboards") }),
+        )
+        .merge(super::adjust::routes::<S>())
+        .merge(super::tabs::routes::<S>())
 }
 
 #[cfg(test)]
