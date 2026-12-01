@@ -1,0 +1,6 @@
+[
+  {"name": "web: alice marks all her notifications read", "path": "/notification/clear/", "sql": ["UPDATE phabricator_feed.feed_storynotification SET hasViewed = 0 WHERE userPHID = '{@alice}'"], "fields": {"chronoKey": "18446744073709551615"}},
+  {"name": "web: alice marks her notifications up to the oldest read", "path": "/notification/clear/", "sql": ["UPDATE phabricator_feed.feed_storynotification SET hasViewed = 0 WHERE userPHID = '{@alice}'"], "fields": {"chronoKey": "1"}},
+  {"name": "web: alice marks notifications read without a key", "path": "/notification/clear/", "sql": ["UPDATE phabricator_feed.feed_storynotification SET hasViewed = 0 WHERE userPHID = '{@alice}'"], "fields": {}},
+  {"name": "web: alice marks all her notifications read from the menu's workflow (left to PHP)", "path": "/notification/clear/", "sql": ["UPDATE phabricator_feed.feed_storynotification SET hasViewed = 0 WHERE userPHID = '{@alice}'"], "fields": {"chronoKey": "18446744073709551615", "__ajax__": "true", "__wflow__": "true"}}
+]

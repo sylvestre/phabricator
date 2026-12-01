@@ -629,6 +629,10 @@ pub struct VisibleStory {
     /// Its transactions, in order, and whether each is hidden from feed
     /// (`shouldHideForFeed()`).
     pub transactions: Vec<(Transaction, bool)>,
+    /// The text of the comments of its `core:comment` transactions which
+    /// the viewer can see, in order: the markup fields of the story
+    /// (`getFieldStoryMarkupFields()`), which PHP renders as it loads it.
+    pub comments: Vec<String>,
 }
 
 impl VisibleStory {
@@ -639,6 +643,7 @@ impl VisibleStory {
             row,
             object: Phid::new(""),
             transactions: Vec::new(),
+            comments: Vec::new(),
         }
     }
 
@@ -656,6 +661,10 @@ pub struct Stories {
     /// How many stories were left out because Rust can't tell whether the
     /// viewer may see them ([`Unported::Skip`]).
     pub skipped: usize,
+    /// The stories the viewer may see whose transactions are all hidden
+    /// from feed, which PHP loads (and renders the comments of) before it
+    /// drops them.
+    pub hidden: Vec<VisibleStory>,
 }
 
 /// The stories of a page `viewer` can see, in order: `willFilterPage()` of
@@ -685,6 +694,7 @@ pub async fn load_visible(
         return Ok(Stories {
             visible: Vec::new(),
             skipped,
+            hidden: Vec::new(),
         });
     }
     let objects = VisibleObjects::load(database, config, viewer, &candidates, now).await?;
@@ -693,20 +703,31 @@ pub async fn load_visible(
     let can_see_stories = viewer.is_omnipotent || viewer.is_logged_in() || config.allow_public();
 
     let mut visible = Vec::new();
+    let mut hidden = Vec::new();
     for candidate in candidates {
         let Some(transactions) = objects.transactions(&candidate) else {
             continue;
         };
         let feed: Vec<FeedVisibility> = transactions.iter().map(|(_, feed)| *feed).collect();
+        let comments = transactions
+            .iter()
+            .filter(|(xaction, _)| xaction.transaction_type == "core:comment")
+            .filter_map(|(xaction, _)| objects.comments.get(xaction.comment_phid.as_ref()?))
+            .map(|comment| comment.content.clone())
+            .filter(|content| !content.is_empty())
+            .collect();
+        let story = |candidate: Candidate| VisibleStory {
+            object: candidate.object,
+            row: candidate.row,
+            transactions: transactions
+                .into_iter()
+                .map(|(xaction, feed)| (xaction, feed == FeedVisibility::Hidden))
+                .collect(),
+            comments,
+        };
         match feed::story_visibility(&feed) {
-            FeedVisibility::Visible if can_see_stories => visible.push(VisibleStory {
-                object: candidate.object,
-                row: candidate.row,
-                transactions: transactions
-                    .into_iter()
-                    .map(|(xaction, feed)| (xaction, feed == FeedVisibility::Hidden))
-                    .collect(),
-            }),
+            FeedVisibility::Visible if can_see_stories => visible.push(story(candidate)),
+            FeedVisibility::Hidden if can_see_stories => hidden.push(story(candidate)),
             FeedVisibility::Unknown => match unported {
                 Unported::Fail => {
                     return Err(StoryError::Unsupported(
@@ -718,7 +739,11 @@ pub async fn load_visible(
             _ => {}
         }
     }
-    Ok(Stories { visible, skipped })
+    Ok(Stories {
+        visible,
+        skipped,
+        hidden,
+    })
 }
 
 /// The rows of [`load_visible()`], failing on what is not ported: what

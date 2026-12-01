@@ -123,7 +123,7 @@ pub(crate) fn metadata_block(value: Option<&String>) -> Result<i64, PageError> {
 
 /// `getUserSetting()`: the viewer's value, else the global default's,
 /// else `None` for the builtin default.
-fn setting(
+pub(crate) fn setting(
     user: &phab_app_settings::preferences::Preferences,
     global: Option<&Map<String, Value>>,
     key: &str,
@@ -309,18 +309,18 @@ fn user_card(
 
 /// A handle a revision card links to: a user or a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Handle {
-    phid: Phid,
+pub(crate) struct Handle {
+    pub(crate) phid: Phid,
     /// `getLinkName()`.
-    name: String,
-    uri: String,
-    /// Archived projects.
-    closed: bool,
-    is_user: bool,
+    pub(crate) name: String,
+    pub(crate) uri: String,
+    /// Archived projects and closed revisions.
+    pub(crate) closed: bool,
+    pub(crate) is_user: bool,
 }
 
 /// `PhabricatorObjectHandle::renderLink()`, or `renderHovercardLink()`.
-fn handle_link(resources: &mut Resources, handle: &Handle, hovercard: bool) -> String {
+pub(crate) fn handle_link(resources: &mut Resources, handle: &Handle, hovercard: bool) -> String {
     let mut classes = String::from("phui-handle");
     if handle.closed {
         classes.push_str(" handle-status-closed");

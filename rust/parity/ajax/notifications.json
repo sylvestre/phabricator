@@ -1,0 +1,5 @@
+[
+  {"name": "the notification menu", "path": "/notification/panel/", "fields": {"__ajax__": "1"}},
+  {"name": "the notification menu, in metadata block 4", "path": "/notification/panel/", "fields": {"__ajax__": "true", "__metablock__": "4"}},
+  {"name": "the notification menu without a request for Ajax (left to PHP)", "path": "/notification/panel/", "fields": {}}
+]

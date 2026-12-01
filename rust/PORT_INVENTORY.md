@@ -613,8 +613,8 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | Route | Controller | Port | Note |
 |---|---|---|---|
 | `/notification/[query/{queryKey}/]` | `PhabricatorNotificationListController` | partial | new: `all` and `unread`; saved queries and `?unread=` 421 |
-| `/notification/panel/` | `PhabricatorNotificationPanelController` | not ported | JSON for the notification menu of PHP pages |
-| `/notification/clear/` | `PhabricatorNotificationClearController` | not ported | write: mark all read |
+| `/notification/panel/` | `PhabricatorNotificationPanelController` | ported, not routed | the JSON of the notification menu of PHP's pages, byte for byte (`notification_panel.rs`): the ten newest notifications about revisions whose titles name their author and the revision, in the types `titles.expected` pins down (with the metadata of the links `DifferentialTransaction` renders and throws away), dates in the viewer's zone and time format; phantom notifications PHP would discard (it writes), an uncached unread count, other stories and titles, comments which may render links or embeds, authors who are away or can't be reached, hidden tags and what `/search/hovercard/` leaves to PHP 421. `parity/ajax/notifications.json` |
+| `/notification/clear/` | `PhabricatorNotificationClearController` | ported, not routed | write: the dialog (a Rust page), and form posts marking the notifications up to `chronoKey` read and clearing the unread count cache; workflow requests, links carrying a CSRF token and invalid tokens 421. `parity/web-writes/notifications-alice.json` (alice) |
 
 ### People (`PhabricatorPeopleApplication`)
 

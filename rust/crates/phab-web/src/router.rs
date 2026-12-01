@@ -8,10 +8,10 @@ use crate::state::WebState;
 use crate::{
     actions, assets, changeset_view, comment_edit, dashboards, datasource, diff_create, diff_page,
     diffusion, edit_engines, favorites, feed, files, flags, harbormaster, herald, hovercard,
-    inline_edit, login, notifications, opt_in, people, people_admin, people_lists, people_logs,
-    preview, profile_menu, project_edit, project_manage, project_members, projects, queue,
-    relationships, revision, revision_edit, revision_pages, settings, subscriptions, transactions,
-    typeahead, web_edit,
+    inline_edit, login, notification_panel, notifications, opt_in, people, people_admin,
+    people_lists, people_logs, preview, profile_menu, project_edit, project_manage,
+    project_members, projects, queue, relationships, revision, revision_edit, revision_pages,
+    settings, subscriptions, transactions, typeahead, web_edit,
 };
 
 /// The login, registration and account linking pages (W7).
@@ -596,6 +596,7 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .merge(people_admin::routes::<S>())
         .merge(dashboards::edit_routes::<S>())
         .merge(people_and_activity::<S>())
+        .merge(notification_panel::routes::<S>())
         .merge(file_routes::<S>())
         .route("/flag/", routing::get(flags::list::<S>))
         .route("/flag/query/{key}/", routing::get(flags::query::<S>))
