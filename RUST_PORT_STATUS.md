@@ -1241,3 +1241,19 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
   32 existing repository scenarios 31 same / 1 to PHP. Diffusion and worker tests: 205
   passed.
 - Builds and tests now go through sccache (`RUSTC_WRAPPER=sccache CARGO_INCREMENTAL=0`).
+
+## 2026-12-01 (later): Jujutsu
+
+- `RUST_PORT_JJ.md` says what moz-phab sends from jj working copies (the Git calls, with
+  `creationMethod` `moz-phab-jj`, 12-character base revisions, and for new revisions the
+  commit ID from before moz-phab added the "Differential Revision:" line), how PHP stores
+  it, and a ranked list of what Fabrique could do for jj users (two items need the
+  user's decision: a key for jj change IDs in `local:commits`, a Rust-only lookup by
+  change ID).
+- The Rust revision page shows the "Commits" section (local commits, as PHP), and, as a
+  Fabrique-only line, which tool and working copy submitted the diff.
+- `client-parity.py --jj` runs the moz-phab contract in a colocated jj working copy;
+  spinner statuses printed mid-line are now normalized out of the compared output.
+- Verified: `mozphab-jj.json` (admin) 10 same; jj contract 9 / 9 the same (the stack is
+  the expected refusal); web tests 300 passed; revision pages unchanged in the page
+  comparison.

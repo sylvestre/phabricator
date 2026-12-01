@@ -116,8 +116,13 @@ OUTPUT_NOISE = [
     (re.compile(r"D\d+"), "D<n>"),
     (re.compile(r"\b[0-9a-f]{7,40}\b"), "<hash>"),
     (re.compile(r"\d+(?:\.\d+)? ?s(?:ec)?\b"), "<time>"),
-    # Spinner frames: how many depends on how long each call takes.
+    # Spinner frames, and the statuses a slower call lets the spinner print
+    # on the same line: everything from the first frame to the end of the
+    # line ("Checking connection.  -Reading repository data  -\\").
+    (re.compile(r"  [-\\|/][^\n]*$", re.M), ""),
     (re.compile(r"(?<=\.\.)[-\\|/ \x08]+$", re.M), ""),
+    # Lines the spinner left blank.
+    (re.compile(r"^[ \t\x08]*\n", re.M), ""),
 ]
 
 
