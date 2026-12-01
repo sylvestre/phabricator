@@ -789,6 +789,19 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/reviewhelper/request/{revisionID}/` | `ReviewHelperRequestController` | partial | asks Review Helper to review a revision (`review_helper.rs`): the `/request` call of `ReviewHelperService` to `reviewhelper.url` (eligibility, acting capacity, payload, the service's answers and errors), its answer and the closed revision's warning as Rust dialogs; workflow requests, time zones other than UTC, unusual settings, revisions without diffs and failures Rust can't tell cURL's number of 421, before anything is sent. No row written. `parity/web-writes/review-helper-alice.json` (alice; with `reviewhelper.url` on `http://fake-http.test/ok/`, whose `/__requests__` shows what each side sent) |
 | `/reviewhelper/feedback/` | `ReviewHelperFeedbackController` | partial | the Ajax feedback on Review Helper's inline comments, byte for byte: the `/feedback` call and the service's answer (re-encoded as PHP's arrays) or its error; requests without Ajax or a CSRF token (PHP's 400) and comments Rust can't load 421. `parity/ajax/review-helper.json` (with `reviewhelper.url` set) |
 
+## Daemons
+
+What `phd start` launches, and the task classes of `phab-worker` which run without a route. Not counted in the totals above. `AGENTS.md` ("Replacing `phd`") says how to run them next to PHP's.
+
+| PHP | Rust | Port | Note |
+|---|---|---|---|
+| `PhabricatorTaskmasterDaemon` | `phab-worker` | partial | the classes of `bins/phab-worker/src/handlers`; the others, and the tasks they decline, stay with PHP's taskmasters |
+| `PhabricatorRepositoryPullLocalDaemon` | `phab-worker pull-daemon` | partial | Git repositories observed over local paths, HTTP(S) and `git://`; the rest exit 3 |
+| `PhabricatorTriggerDaemon` | `phab-worker trigger-daemon` | partial | triggers (metronomic, one-time, never and daily routine clocks; schedule task action), the 25 garbage collectors, Calendar's reminder check; exits 3 on subscription or log triggers, Calendar reminders to send and `daemon.lock-log`. `parity/workers/garbage-collectors.json` (`bin/garbage collect` against `phab-worker garbage collect`) |
+| `bin/garbage collect` | `phab-worker garbage collect` | partial | batches with files in other storage engines than MySQL and local disk, or with transforms, and mail with attachments exit 3 |
+| `FileDeletionWorker` | `phab-worker` | partial | files in MySQL or local disk storage, without transforms; `parity/workers/FileDeletionWorker.json` |
+| `PhabricatorWorkerBulkJobCreateWorker`, `PhabricatorWorkerBulkJobTaskWorker` | – | not ported | bulk edits: arbitrary edit engine transactions on arbitrary objects |
+
 ## Routing what is ported
 
 Every method ported is routed, except `auth.logout`, which waits for the login review. `differential.revision.edit` matched PHP on real moz-phab submits; Lando hasn't been run against it. The Harbormaster methods CI and Lando call are verified by write parity only: the dev stack has no CI client.

@@ -305,9 +305,30 @@ users (`relatedPHIDs`, older tasks' `userPHID`) or with the addresses
 (`emailAddresses`), as the message parser resolves them
 (`crates/apps/diffusion/src/import/identity.rs`). Its scenarios are
 `parity/workers/PhabricatorRepositoryIdentityChangeWorker.json`.
-`FileDeletionWorker` stays with PHP: it destroys a file with
-`PhabricatorDestructionEngine` (storage, chunks, transforms, attachments,
-edges, search index and the destruction log), which is not ported.
+`FileDeletionWorker`, which deleting a file queues, destroys it as
+`PhabricatorDestructionEngine` does (`bins/phab-worker/src/destruction.rs`):
+the `system_destructionlog` row (`F<id>`, the first row of the engine the
+root of the later ones), the file's row, its data when no other file uses
+the same storage (the `file_storageblob` row, or the file under
+`storage.local-disk.path`), then the extensions: its edges and their
+inverses, flags, notifications, search index version, mail properties,
+file name ngrams, and its transactions with their comments (each with its
+log row). A missing file or task data without `objectPHID` fails for good,
+as in PHP. Left to PHP, before the lease: files with transforms (either
+side), other storage engines (chunks, S3), local disk storage this host
+doesn't have, objects with queued tasks, passwords or Herald transcripts
+(their extensions destroy more objects or archive tasks), and edges whose
+type's inverse isn't known. File attachments (`file_attachment`) stay, as
+in PHP. Its scenarios are `parity/workers/FileDeletionWorker.json`.
+
+`PhabricatorWorkerBulkJobCreateWorker` and
+`PhabricatorWorkerBulkJobTaskWorker` (bulk edits) stay with PHP: the task
+worker applies a job's edit engine transactions to arbitrary objects with
+the job author's policies (`PhabricatorEditEngineBulkJobType`), through
+each object's editor, which Rust has for revisions and a few objects only,
+and the create worker updates the job through
+`PhabricatorWorkerBulkJobEditor`'s transactions; porting the create step
+alone would only queue tasks for PHP.
 
 `DiffusionUpdateObjectAfterCommitWorker` fails the tasks PHP fails for
 good (no commit or object PHID, a commit or a revision which doesn't
@@ -423,6 +444,92 @@ locks, `GET_LOCK()` on the same names, so the second one prints "Another
 process is currently updating..." and skips), but does the work twice and
 their schedules fight.
 
+`phab-worker trigger-daemon [--once]` (`bins/phab-worker/src/trigger_daemon.rs`)
+replaces phd's `PhabricatorTriggerDaemon`, with its loop: it takes PHP's
+`trigger` lock (`GET_LOCK()` on PHP's name, waiting 5 seconds; another
+daemon holding it is an error, exit 1, as PHP's daemon throws and exits),
+schedules the triggers updated since the `trigger.cursor` counter, runs the
+due events (100 at most), releases the lock, then collects garbage until the
+next event (3 minutes at most: one batch of one collector at a time, a cycle
+of every collector at start and every 4 hours) and checks Calendar's
+reminders under PHP's `calendar.notify` lock; then it sleeps. Ported: the
+metronomic, one-time, never and daily routine clocks, and the schedule task
+action (Calendar's imports use it), whose task data carries the epochs as
+the strings PHP reads; triggers PHP's query skips (classes it doesn't have,
+properties its type checks reject) are skipped. It exits 3 before writing
+(`left to PHP: ...` in its JSON log) on the subscription clock, the log
+action, task options PHP rejects or `delayUntil`, Calendar reminders to
+send (Calendar installed, a prototype, and an attended event in the
+window), and `daemon.lock-log` (PHP logs its locks): then run PHP's
+trigger daemon instead. `--once` runs one iteration.
+
+The garbage collectors (`bins/phab-worker/src/gc.rs`) are PHP's 25, in
+PHP's order, with PHP's SQL, batch sizes (100, 5000 for the parse cache),
+default retentions and `phd.garbage-collection` policies (`bin/garbage
+set-policy`; null or 0 keeps forever), each run under PHP's
+`gc(collector=<key>)` lock (5 seconds, else skipped as PHP skips it). The
+ones which destroy objects go through the destruction engine above: expired
+files (`files.ttl`), sent mail older than 90 days (`metamta.sent`, with its
+recipient edges; mail with attachments is left to PHP) and expired external
+file requests with their files (`files.externalttl`); as PHP's, one engine
+serves a whole batch, so its first log row is the root of the batch's. A
+batch with an object Rust can't destroy is left to PHP before anything is
+written: the daemon logs `garbage collection left to PHP` and moves on to
+the next collector until the next cycle; `bin/garbage collect --collector
+<key>` collects it. `phab-worker garbage collect --collector <key>` is
+`bin/garbage collect`: it runs one collector until it finds no more
+garbage, with the same messages, and exits 3 when a batch is left to PHP.
+
+To compare the collectors with PHP's on the dev stack (the Rust image
+rebuilt with this `phab-worker`), from the repository root:
+
+```sh
+rust/scripts/worker-parity.py rust/parity/workers/garbage-collectors.json
+rust/scripts/worker-parity.py rust/parity/workers/FileDeletionWorker.json
+```
+
+Each garbage scenario adds old and fresh rows, runs `bin/garbage collect
+--collector <key>` in the PHP container and `phab-worker garbage collect
+--collector <key>` in the Rust one from the same snapshot, and compares the
+rows each removed or changed (the destruction log's epochs are the current
+time, masked). One collector by hand, without the comparison (this writes
+to the dev database):
+
+```sh
+docker exec phabricator-phabricator-1 /app/phabricator/bin/garbage collect --collector files.ttl
+docker exec phabricator-phab-rust-1 phab-worker garbage collect --collector files.ttl
+```
+
+The trigger daemon's phases take the locks PHP's take, so running both
+daemons is safe (they alternate), but pointless: run one. Mozilla's
+install has no triggers (only Calendar's imports create them, and Calendar
+is a prototype, off unless `phabricator.show-prototypes`).
+
+### Replacing `phd`
+
+`phd start` launches three daemons; their Rust counterparts:
+
+| phd daemon | Rust | What stays with PHP |
+|---|---|---|
+| `PhabricatorTaskmasterDaemon` (`phd.taskmasters`, 4) | `phab-worker` (`PHAB_WORKER_TASKMASTERS`) | the task classes not ported (`FeedPublisherHTTPWorker`, `PhabricatorAuthInviteWorker`, `PhabricatorRebuildIndexesWorker`, `PhabricatorRepositoryPushMailWorker`, `PhabricatorCalendarImportReloadWorker`, the bulk job workers, Mercurial and Subversion parsers) and the tasks the ported classes decline |
+| `PhabricatorRepositoryPullLocalDaemon` | `phab-worker pull-daemon <repositories>` | the repositories whose updates exit 3 |
+| `PhabricatorTriggerDaemon` | `phab-worker trigger-daemon` | everything, while it exits 3 (see above) |
+
+PHP's taskmasters are still needed for the classes and tasks Rust leaves:
+launch them alone, without the pull and trigger daemons, with `./bin/phd
+launch 4 PhabricatorTaskmasterDaemon` and `./bin/phd launch
+PhabricatorRepositoryPullLocalDaemon -- --not <repositories Rust pulls>`.
+Never run `phd start` or `phd restart` while `phab-worker` runs: they free
+every active lease (`UPDATE worker_activetask SET leaseExpires =
+UNIX_TIMESTAMP()`), so PHP's taskmasters would run the tasks `phab-worker`
+is running. What keeps the two from overlapping: `phab-worker` leases only
+its classes with PHP's lease query (a leased task is never leased again
+before it expires); the pull daemons take PHP's `repo.pull`, `repo.look`
+and `repo.ref` locks per repository; the trigger daemons take `trigger`
+(scheduling and execution), `gc(collector=<key>)` (each collector) and
+`calendar.notify`. Neither Rust daemon writes `daemon_log` rows, so the
+Daemons application (`/daemon/`) doesn't list them; follow their JSON logs.
+
 `phab-cli` (`bins/phab-cli`) replaces the `bin/` workflows the port
 keeps, with the configuration of `PHAB_CONFIG_DIR`:
 
@@ -463,7 +570,11 @@ tasks; `--repository 3` runs the import pipeline of R3, and
 `--repository-remote <URI>` adds its updates from that remote, to an
 existing and to a missing working copy; scenario files
 such as `parity/workers/RevisionMergeConflictWorker.json` queue tasks of
-their own).
+their own; those with a `"tool"` run a `bin/` workflow instead, like
+`parity/workers/garbage-collectors.json`, which compares one full pass of
+each garbage collector, `bin/garbage collect --collector <key>` against
+`phab-worker garbage collect --collector <key>`, after adding old and fresh
+rows for it).
 
 ## Checking a deployment
 

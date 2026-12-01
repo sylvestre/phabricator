@@ -69,6 +69,17 @@ no base, moz-phab's first public parent, parents open, landed or abandoned)
 and the task stores the verdict in the merge conflict field's row; Git only
 writes to temporary directories, so the working copy stays as it is.
 
+`parity/workers/FileDeletionWorker.json` destroys files (with their
+transactions, edges, flag, notifications, ngrams, index version and mail
+properties; one sharing its blob; one whose blob is gone; ones which don't
+exist; and, left to PHP, one in S3 and one with a thumbnail).
+
+A scenario with `"tool": "garbage"` runs `bin/garbage <command>` in the PHP
+container and `phab-worker garbage <command>` in the Rust one instead of
+queuing a task: `parity/workers/garbage-collectors.json` runs each garbage
+collector to the end (`collect --collector <key>`, as `bin/garbage collect`
+does) after its setup adds old and fresh rows.
+
 `parity/workers/HarbormasterLogWorker.json` finalizes logs of target 1 of
 build 1 (closed logs in text chunks, one of 2.75 MB, an already compressed
 one, forced, live, missing), and
@@ -166,6 +177,7 @@ SPEC.loader.exec_module(WP)
 RUST = "phabricator-phab-rust-1"
 RUST_WORKER = f"docker exec {RUST} phab-worker --once --id {{id}}"
 RUST_REPOSITORY = f"docker exec {RUST} phab-worker repository {{args}}"
+RUST_TOOL = f"docker exec {RUST} phab-worker {{tool}} {{args}}"
 # `phab-worker --once`: the handler left the task to PHP.
 DECLINED = 3
 # Columns of the task's own row which depend on how it was leased.
@@ -311,16 +323,19 @@ def mask_keys(changes, started, finished):
             for table, values in sorted(changes)}
 
 
-def run_command(side, arguments, rust_repository):
-    """Runs a `bin/repository` workflow; `None` if Rust left it to PHP."""
+def run_command(side, arguments, rust_repository, tool="repository"):
+    """Runs a `bin/repository` workflow, or one of another `bin/` tool
+    (`garbage`: `phab-worker garbage` on the Rust side); `None` if Rust left
+    it to PHP."""
     if side == "php":
         done = subprocess.run(
-            ["docker", "exec", WP.PHP, "/app/phabricator/bin/repository"]
+            ["docker", "exec", WP.PHP, f"/app/phabricator/bin/{tool}"]
             + arguments, capture_output=True, text=True)
         return done.returncode
     if side == "rust":
+        command = rust_repository if tool == "repository" else RUST_TOOL
         done = subprocess.run(
-            rust_repository.format(args=" ".join(arguments)), shell=True,
+            command.format(tool=tool, args=" ".join(arguments)), shell=True,
             capture_output=True, text=True)
         if done.returncode == DECLINED:
             return None
@@ -357,7 +372,8 @@ def run_side(side, scenario, saved, before, known, names, rust_worker,
     queued = WP.rows(WP.dump())
     initial = WP.counters()
     if command:
-        status = run_command(side, command, rust_repository)
+        status = run_command(side, command, rust_repository,
+                             scenario.get("tool", "repository"))
     else:
         status = run(side, task_id, rust_worker)
     finished = int(time.time())

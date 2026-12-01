@@ -89,8 +89,8 @@ Start with nothing answered by Rust:
   comment): every write stays with PHP.
 - The pages of `rust-web.conf` only go to Rust for people who set the
   `phab_ui=rust` cookie (`/rust-ui/on`); keep that to volunteers.
-- Don't run `phab-worker` yet: PHP's `phd` keeps every task and every
-  repository update.
+- Don't run `phab-worker` yet: PHP's `phd` keeps every task, every
+  repository update, the triggers and the garbage collection.
 
 Then move methods out of shadow mode, and writes into nginx, one at a time,
 once they show no differences ([`AGENTS.md`](AGENTS.md), "Rolling out a
@@ -126,6 +126,51 @@ by hand: exit 0 means Rust updates it.
 
 To roll back, stop it (SIGTERM; it waits for the running updates) and
 launch PHP's daemon without the `--not` arguments.
+
+## 5c. Triggers and garbage collection: `phab-worker trigger-daemon`
+
+`phab-worker trigger-daemon` replaces phd's trigger daemon
+(`PhabricatorTriggerDaemon`): scheduled triggers, the garbage collectors
+(`phd.garbage-collection`) and Calendar's reminders. It needs only the
+configuration and MySQL:
+
+```sh
+docker run -d --name phab-trigger \
+  -v <php app dir>/phabricator/conf/local:/app/phabricator/conf/local:ro \
+  -e RUST_LOG=info mozilla/phabricator-rust phab-worker trigger-daemon
+```
+
+Run it instead of PHP's (`./bin/phd launch` the pull and task daemons
+only, see below), never both: they take the same MySQL locks (`trigger`,
+`gc(collector=...)`, `calendar.notify`), so they can't run a phase at
+once, but each would do all the work. It exits 1 when another trigger
+daemon holds the `trigger` lock, and 3 (`left to PHP` in its log) when it
+meets something not ported (subscription or log triggers, Calendar
+reminders to send, `daemon.lock-log` enabled): launch PHP's then
+(`./bin/phd launch PhabricatorTriggerDaemon`). A garbage collection batch
+it can't do (files in S3 or chunks, mail with attachments) is skipped with
+a warning: collect those with PHP's `./bin/garbage collect --collector
+<key>`, from cron for instance. Before switching, `phab-worker garbage
+collect --collector <key>` runs one collector by hand, like `bin/garbage
+collect`: exit 0 means Rust collects it.
+
+To roll back, stop it (SIGTERM; it finishes the current iteration) and
+`./bin/phd launch PhabricatorTriggerDaemon`.
+
+## 5d. Without `phd start`
+
+With the three Rust daemons, PHP's daemons are launched one by one:
+
+```sh
+./bin/phd launch 4 PhabricatorTaskmasterDaemon            # tasks Rust leaves
+./bin/phd launch PhabricatorRepositoryPullLocalDaemon -- --not R2 --not R3
+# and not PhabricatorTriggerDaemon: phab-worker trigger-daemon runs
+```
+
+PHP's taskmasters stay until every task class is ported ([`AGENTS.md`](AGENTS.md),
+"Replacing `phd`", lists those left). Don't use `phd start` or `phd
+restart` while `phab-worker` runs: they free every task lease, so PHP
+would run the tasks Rust is running. `phd stop` stops PHP's daemons only.
 
 ## 6. Check it runs
 
