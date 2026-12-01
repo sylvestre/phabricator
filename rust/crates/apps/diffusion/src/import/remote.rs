@@ -313,14 +313,26 @@ pub fn copy_time_limit(repository: &ImportRepository) -> Duration {
 
 /// `execxRemoteCommand()` / `getRemoteCommandFuture()->resolvex()`:
 /// `git <argv>` in `cwd`; a failure or a timeout is
-/// [`ImportError::Failed`] with what Git printed, without the password
-/// (PHP's `CommandException` quotes the command line too).
+/// [`ImportError::Failed`] with PHP's `CommandException` message. The
+/// first `literals` arguments are the literal words of PHP's format
+/// string, shown as `shown` (PHP runs `ft`, Mozilla's alias of `fetch`);
+/// the others are shown quoted, the remote's URI as `********` (`%P`).
 pub async fn execx(
     remote: &Remote,
+    (shown, literals): (&str, usize),
     argv: Vec<String>,
     cwd: &Path,
     timeout: Duration,
 ) -> Result<Output, ImportError> {
+    let mut command = format!("git {shown}");
+    for argument in argv.iter().skip(literals) {
+        command.push(' ');
+        if argument == remote.envelope() {
+            command.push_str(&escape_shell_arg(MASK));
+        } else {
+            command.push_str(&escape_shell_arg(argument));
+        }
+    }
     let output = crate::git::exec_remote(argv, cwd, timeout).await?;
     let Some(output) = output else {
         return Err(ImportError::Failed(format!(
@@ -329,15 +341,116 @@ pub async fn execx(
         )));
     };
     if !output.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(ImportError::Failed(remote.censor(stderr.trim())));
+        let code = output.status.unwrap_or(-1);
+        let message = command_exception(
+            &format!("Command failed with error #{code}!"),
+            &command,
+            &output.stdout,
+            &output.stderr,
+        );
+        return Err(ImportError::Failed(remote.censor(&message)));
     }
     Ok(output)
+}
+
+/// `escapeshellarg()`.
+fn escape_shell_arg(argument: &str) -> String {
+    format!("'{}'", argument.replace('\'', "'\\''"))
+}
+
+/// `CommandException`'s message: the message, the command, its output
+/// and its errors, each summarized.
+fn command_exception(message: &str, command: &str, stdout: &[u8], stderr: &[u8]) -> String {
+    [
+        summarize(message.as_bytes()),
+        "COMMAND".to_owned(),
+        summarize(command.as_bytes()),
+        String::new(),
+        "STDOUT".to_owned(),
+        summarize(stdout),
+        String::new(),
+        "STDERR".to_owned(),
+        summarize(stderr),
+    ]
+    .join("\n")
+}
+
+/// `CommandException::summarize()`: `(empty)`, or the first 1000 bytes
+/// when it saves more than the notice, credentials censored
+/// (`phutil_censor_credentials()`).
+fn summarize(text: &[u8]) -> String {
+    const LIMIT: usize = 1000;
+    if text.is_empty() {
+        return "(empty)".to_owned();
+    }
+    let mut bytes = text.to_vec();
+    if bytes.len() > LIMIT {
+        let cut = bytes.len() - LIMIT;
+        let suffix = format!(
+            "... ({} more byte(s)) ...",
+            crate::merge_check::number(cut as u64)
+        );
+        if cut > suffix.len() {
+            bytes.truncate(LIMIT);
+            bytes.extend_from_slice(suffix.as_bytes());
+        }
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    censor_credentials(&text)
+}
+
+/// `phutil_censor_credentials()`: what follows `://` up to an `@` (or the
+/// end), with no `/`, `@` or whitespace, becomes `********`.
+fn censor_credentials(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(index) = rest.find("://") {
+        out.push_str(&rest[..index + 3]);
+        rest = &rest[index + 3..];
+        let end = rest
+            .find(|character: char| {
+                character == '/' || character == '@' || character.is_whitespace()
+            })
+            .unwrap_or(rest.len());
+        let at_end = end == rest.len() || rest[end..].starts_with('@');
+        if end > 0 && at_end {
+            out.push_str(MASK);
+            rest = &rest[end..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_exceptions_read_as_php_writes_them() {
+        assert_eq!(
+            command_exception(
+                "Command failed with error #128!",
+                "git ls-remote '********' 'refs/*'",
+                b"",
+                b"fatal: repository 'http://h/x/' not found\n",
+            ),
+            "Command failed with error #128!\nCOMMAND\ngit ls-remote '********' 'refs/*'\n\n\
+             STDOUT\n(empty)\n\nSTDERR\nfatal: repository 'http://h/x/' not found\n"
+        );
+        assert_eq!(
+            censor_credentials("https://u:p@h/x"),
+            "https://********@h/x"
+        );
+        assert_eq!(censor_credentials("see https://h/x"), "see https://h/x");
+        assert_eq!(censor_credentials("a://b"), "a://********");
+        assert_eq!(escape_shell_arg("it's"), "'it'\\''s'");
+        let long = vec![b'a'; 1100];
+        assert_eq!(
+            summarize(&long),
+            format!("{}... (100 more byte(s)) ...", "a".repeat(1000))
+        );
+    }
 
     fn parse(raw: &str) -> Result<String, ()> {
         RemoteUri::parse(raw)

@@ -1225,3 +1225,19 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
 - Deployment note: `PHAB_WORKER_CLASSES` defaults to every ported class, so a deployed
   `phab-worker` now also sends Review Helper and webhook requests; list the classes
   explicitly while `phd` still runs.
+
+## 2026-12-01: remote pulls and the pull daemon
+
+- `phab-worker repository update` fetches Git repositories from http(s) and git://
+  remotes (Passphrase passwords in the URI as PHP does), with fetch rules and regexp
+  branch filters; `phab-worker pull-daemon` schedules updates as
+  `PhabricatorRepositoryPullLocalDaemon` does (rust/DEPLOY.md "5b": split repositories
+  between it and `phd`). SSH remotes, mirrors, hosted and shallow repositories go to PHP.
+- Fix: a failed remote command's status message is PHP's `CommandException` text
+  (`Command failed with error #N!`, the command with `********` for the URI, STDOUT,
+  STDERR, summarized and with credentials censored), not Git's stderr alone.
+- Verified against PHP (origin served over HTTP from the PHP container, Rust side in a
+  one-off container with `/var/repo` writable): the 5 remote updates the same, and the
+  32 existing repository scenarios 31 same / 1 to PHP. Diffusion and worker tests: 205
+  passed.
+- Builds and tests now go through sccache (`RUSTC_WRAPPER=sccache CARGO_INCREMENTAL=0`).

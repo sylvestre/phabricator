@@ -96,7 +96,7 @@ async fn remote_refs(
 ) -> Result<BTreeMap<String, String>, ImportError> {
     let mut argv = vec!["ls-remote".to_owned(), remote.envelope().to_owned()];
     argv.extend(rules.iter().cloned());
-    let output = remote::execx(remote, argv, cwd, timeout).await?;
+    let output = remote::execx(remote, ("ls-remote", 1), argv, cwd, timeout).await?;
     let stdout = crate::php::text(output.stdout)?;
     let mut map = BTreeMap::new();
     if crate::php::rtrim(&stdout).is_empty() {
@@ -261,6 +261,7 @@ async fn create_working_copy(
         .unwrap_or_else(|| Path::new("/"));
     remote::execx(
         remote,
+        ("init --bare --", 3),
         vec![
             "init".to_owned(),
             "--bare".to_owned(),
@@ -340,7 +341,14 @@ async fn update_working_copy(
         remote.envelope().to_owned(),
     ];
     argv.extend(git_fetch_rules(&fetch_rules(repository)?));
-    remote::execx(remote, argv, copy.path(), timeout).await?;
+    remote::execx(
+        remote,
+        ("ft --no-tags --update-head-ok --", 4),
+        argv,
+        copy.path(),
+        timeout,
+    )
+    .await?;
     Ok(())
 }
 
