@@ -914,7 +914,10 @@ async fn menu_item_forms_create_and_edit_items() {
                 r#"profilepanel.property null "https:\/\/wiki.example\/" {{"property.key":"uri",{created}}}"#
             ),
             format!(r#"profilepanel.property null "" {{"property.key":"tooltip",{created}}}"#),
-            format!(r#"profilepanel.property null "link" {{"property.key":"icon",{created}}}"#),
+            // The icon is posted as its default: `core.default`.
+            format!(
+                r#"profilepanel.property null "link" {{"property.key":"icon","core.default":true,{created}}}"#
+            ),
         ]
     );
     assert_eq!(
@@ -926,7 +929,7 @@ async fn menu_item_forms_create_and_edit_items() {
         [
             r#"profilepanel.property "Docs" "Docs!" {"property.key":"name"}"#,
             r#"profilepanel.property null "" {"property.key":"tooltip"}"#,
-            r#"profilepanel.property null "link" {"property.key":"icon"}"#,
+            r#"profilepanel.property null "link" {"property.key":"icon","core.default":true}"#,
         ]
     );
     // One publish task per save.

@@ -658,9 +658,11 @@ const TYPE_PROPERTY: &str = "profilepanel.property";
 /// Saves the item form of `item` (`PhabricatorProfileMenuEditEngine`) as
 /// `PhabricatorProfileMenuEditor` does with `setContinueOnNoEffect(true)`,
 /// acting as `actor` from `source`. `fields` are the posted values of the
-/// form's fields, by property key, in the order of the fields; each makes
-/// a `profilepanel.property` transaction (with the key as `property.key`
-/// metadata), dropped when the value doesn't change. An item without ID
+/// form's fields, by property key, in the order of the fields, each with
+/// whether it is the value the form started with; each makes a
+/// `profilepanel.property` transaction (with the key as `property.key`
+/// metadata, and `core.default` for those), dropped when the value doesn't
+/// change. An item without ID
 /// (a new item, or a builtin item saved for the first time) is inserted,
 /// after a `core:create` transaction and with `core.create` metadata on
 /// every transaction; a stored one is reloaded and saved again, even
@@ -673,7 +675,7 @@ const TYPE_PROPERTY: &str = "profilepanel.property";
 pub async fn save_form(
     database: &Database,
     item: &MenuItem,
-    fields: &[(String, Value)],
+    fields: &[(String, Value, bool)],
     (actor, source): (&str, &'static str),
     now: i64,
 ) -> Result<i64, phab_conduit::MethodError> {
@@ -702,7 +704,7 @@ pub async fn save_form(
     // The old values are those of the object before any transaction
     // applies (`adjustTransactionValues()`).
     let mut effects = Vec::new();
-    for (key, value) in fields {
+    for (key, value, is_default) in fields {
         let old = properties.get(key).map_or(Value::Null, php::round_trip);
         let mut xaction =
             phab_conduit::edit::Planned::new(ITEM, TYPE_PROPERTY, (old, value.clone()));
@@ -712,6 +714,11 @@ pub async fn save_form(
         xaction
             .metadata
             .insert("property.key".to_owned(), json!(key));
+        if *is_default {
+            xaction
+                .metadata
+                .insert("core.default".to_owned(), json!(true));
+        }
         planned.push(xaction);
         effects.push((key.clone(), value.clone()));
     }

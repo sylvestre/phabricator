@@ -390,7 +390,7 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
             format!("core:create null null {{{created}}}"),
             format!(r#"editengine.config.name null "Quick" {{{created}}}"#),
             format!(r#"editengine.config.preamble null "" {{"remarkup.control":[],{created}}}"#),
-            format!(r#"core:view-policy null "users" {{{created}}}"#),
+            format!(r#"core:view-policy null "users" {{"core.default":true,{created}}}"#),
             r#"editengine.config.name "Quick" "Quicker" {}"#.to_owned(),
             r#"editengine.config.preamble "" "Be brief." {"remarkup.control":[]}"#.to_owned(),
         ]

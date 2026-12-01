@@ -1343,3 +1343,16 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
 - Verified (alice): commit edits 7 same / 2 to PHP, identities 4 / 3, dashboards 15 / 5;
   routing 282 ok.
 - Inventory: web 61 Rust / 171 partial / 18 ported not routed / 128 not ported.
+
+## 2026-12-02 (night): menu item forms and form configurations
+
+- Rust (opt-in users, routed after parity): the item forms of the home, favorites,
+  portal and project menus (new, builtin and stored items of the simple types, through a
+  Rust menu item editor), and managing edit engine forms (the edit form, the toggles,
+  saving builtins, form and field order, locks, through a Rust form configuration
+  editor). Left to PHP: other item types, field defaults, subtypes, policy changes.
+- Fix found by the comparison: transactions whose posted value is the one the form
+  started with get `core.default` (`setIsDefaultTransaction()`), in both new editors.
+- Verified: menu item forms (admin) 16 same / 5 to PHP, (alice) 6 same; form
+  configurations (admin) 19 / 6; routing 286 ok; web tests pass.
+- Inventory: web 61 Rust / 191 partial / 18 ported not routed / 108 not ported.

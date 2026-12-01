@@ -42,6 +42,10 @@ pub(crate) enum Change {
     Preamble(String, Value),
     /// `core:view-policy`.
     ViewPolicy(String),
+    /// A change of the edit form whose posted value is the one the form
+    /// started with: its transaction gets `core.default`
+    /// (`setIsDefaultTransaction()`).
+    FromDefault(Box<Self>),
 }
 
 /// `$old !== $new`, which compares arrays with their order and types:
@@ -64,6 +68,13 @@ fn set_property(form: &mut Form, key: &str, value: Value) {
 /// type; applies it to `form` when it has an effect
 /// (`applyInternalEffects()`).
 fn plan(form: &mut Form, change: &Change, is_new: bool) -> Option<Planned> {
+    if let Change::FromDefault(inner) = change {
+        let mut planned = plan(form, inner, is_new)?;
+        planned
+            .metadata
+            .insert("core.default".to_owned(), json!(true));
+        return Some(planned);
+    }
     let flag = |value: bool| json!(i64::from(value));
     let (kind, old, new) = match change {
         Change::Disable(value) => (
@@ -112,6 +123,8 @@ fn plan(form: &mut Form, change: &Change, is_new: bool) -> Option<Planned> {
             },
             json!(name),
         ),
+        // Unwrapped at the top of the function.
+        Change::FromDefault(_) => return None,
         Change::Preamble(text, _) => (
             "editengine.config.preamble",
             form.property("preamble").cloned().unwrap_or(Value::Null),
@@ -142,6 +155,7 @@ fn plan(form: &mut Form, change: &Change, is_new: bool) -> Option<Planned> {
         Change::Name(name) => form.name.clone_from(name),
         Change::Preamble(text, _) => set_property(form, "preamble", json!(text)),
         Change::ViewPolicy(policy) => form.view_policy.clone_from(policy),
+        Change::FromDefault(_) => {}
     }
     let mut planned = Planned::new(FORM, kind, (php::round_trip(&old), php::round_trip(&new)));
     if let Change::Preamble(_, control) = change {

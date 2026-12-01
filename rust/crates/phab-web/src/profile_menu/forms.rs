@@ -166,6 +166,16 @@ fn shown_value(item: &MenuItem, field: &Field) -> String {
     }
 }
 
+/// The value `getValueForTransaction()` gives before the form is read:
+/// the stored property, the icon's default (`getLinkIcon()`), or null.
+fn initial_value(item: &MenuItem, field: &Field) -> Value {
+    match item.properties.get(field.key) {
+        Some(value) if !value.is_null() => value.clone(),
+        _ if field.kind == Kind::Icon => Value::String("link".to_owned()),
+        _ => Value::Null,
+    }
+}
+
 /// A field as the template shows it.
 pub(crate) struct ShownField {
     key: &'static str,
@@ -414,9 +424,14 @@ async fn respond<S: WebState>(
         .map(|field| (*field, posted(&request, field)))
         .collect();
     validate(state, viewer, item, &values).await?;
-    let properties: Vec<(String, Value)> = values
+    // `core.default`: the posted value is the one the form started with
+    // (`$default === getValueForTransaction()`).
+    let properties: Vec<(String, Value, bool)> = values
         .into_iter()
-        .map(|(field, value)| (field.key.to_owned(), value))
+        .map(|(field, value)| {
+            let is_default = initial_value(item, &field) == value;
+            (field.key.to_owned(), value, is_default)
+        })
         .collect();
     menu::save_form(
         state.database(),

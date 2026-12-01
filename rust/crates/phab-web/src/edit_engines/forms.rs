@@ -750,12 +750,26 @@ async fn edit_post<S: WebState>(
         return Err(PageError::Fallback("policy changes"));
     }
     let create = form.id.is_none();
+    // `core.default`: a posted value the form started with.
+    let at_default = |change: Change, is_default: bool| {
+        if is_default {
+            Change::FromDefault(Box::new(change))
+        } else {
+            change
+        }
+    };
+    let name_default = name == form.name;
+    let preamble_default = preamble.as_deref() == Some(posted_preamble.as_str());
     let mut changes = vec![
-        Change::Name(name),
-        Change::Preamble(posted_preamble, control),
+        at_default(Change::Name(name), name_default),
+        at_default(Change::Preamble(posted_preamble, control), preamble_default),
     ];
     if create {
-        changes.push(Change::ViewPolicy(form.view_policy.clone()));
+        // The view policy is posted unchanged (others go to PHP).
+        changes.push(at_default(
+            Change::ViewPolicy(form.view_policy.clone()),
+            true,
+        ));
     }
     let id = apply(state, viewer, form, (&changes, create)).await?;
     let mut request = request;
