@@ -37,4 +37,11 @@ pub trait WebState: Send + Sync + 'static {
     fn mime_command(&self) -> Option<phab_app_files::mime::MimeCommand> {
         phab_app_files::mime::MimeCommand::from_env()
     }
+    /// The client of the requests to other services (Review Helper), which
+    /// follows redirects as cURL does for PHP's `HTTPSFuture`.
+    fn http_client(&self) -> &reqwest::Client {
+        static CLIENT: std::sync::LazyLock<reqwest::Client> =
+            std::sync::LazyLock::new(reqwest::Client::new);
+        &CLIENT
+    }
 }

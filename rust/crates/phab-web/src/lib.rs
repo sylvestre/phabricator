@@ -53,6 +53,7 @@ mod raw_diff;
 mod relationships;
 pub mod remarkup;
 mod response;
+mod review_helper;
 mod revision;
 mod revision_edit;
 mod revision_pages;

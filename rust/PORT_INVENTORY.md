@@ -786,8 +786,8 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 
 | Route | Controller | Port | Note |
 |---|---|---|---|
-| `/reviewhelper/request/{revisionID}/` | `ReviewHelperRequestController` | not ported | write: asks the review helper service about a revision |
-| `/reviewhelper/feedback/` | `ReviewHelperFeedbackController` | not ported | write: review helper feedback |
+| `/reviewhelper/request/{revisionID}/` | `ReviewHelperRequestController` | ported, not routed | asks Review Helper to review a revision (`review_helper.rs`): the `/request` call of `ReviewHelperService` to `reviewhelper.url` (eligibility, acting capacity, payload, the service's answers and errors), its answer and the closed revision's warning as Rust dialogs; workflow requests, time zones other than UTC, unusual settings, revisions without diffs and failures Rust can't tell cURL's number of 421, before anything is sent. No row written. `parity/web-writes/review-helper-alice.json` (alice; with `reviewhelper.url` on `http://fake-http.test/ok/`, whose `/__requests__` shows what each side sent) |
+| `/reviewhelper/feedback/` | `ReviewHelperFeedbackController` | ported, not routed | the Ajax feedback on Review Helper's inline comments, byte for byte: the `/feedback` call and the service's answer (re-encoded as PHP's arrays) or its error; requests without Ajax or a CSRF token (PHP's 400) and comments Rust can't load 421. `parity/ajax/review-helper.json` (with `reviewhelper.url` set) |
 
 ## Routing what is ported
 

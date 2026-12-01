@@ -1,0 +1,6 @@
+[
+  {"name": "web: alice asks Review Helper to review D1", "path": "/reviewhelper/request/1/", "fields": {}},
+  {"name": "web: alice asks Review Helper to review D2", "path": "/reviewhelper/request/2/", "fields": {}},
+  {"name": "web: alice asks Review Helper to review an unknown revision", "path": "/reviewhelper/request/999999/", "fields": {}},
+  {"name": "web: alice asks Review Helper from PHP's workflow (left to PHP)", "path": "/reviewhelper/request/1/", "fields": {"__ajax__": "true", "__wflow__": "true"}}
+]

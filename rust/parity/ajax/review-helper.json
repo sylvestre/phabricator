@@ -1,0 +1,8 @@
+[
+  {"name": "thumbs up on inline comment 1", "path": "/reviewhelper/feedback/", "fields": {"__ajax__": "1", "__csrf__": "{csrf}", "commentID": "1", "feedbackType": "up"}},
+  {"name": "thumbs down on inline comment 2", "path": "/reviewhelper/feedback/", "fields": {"__ajax__": "1", "__csrf__": "{csrf}", "commentID": "2", "feedbackType": "down"}},
+  {"name": "feedback of an unknown type", "path": "/reviewhelper/feedback/", "fields": {"__ajax__": "1", "__csrf__": "{csrf}", "commentID": "1", "feedbackType": "meh"}},
+  {"name": "feedback without a comment", "path": "/reviewhelper/feedback/", "fields": {"__ajax__": "1", "__csrf__": "{csrf}", "feedbackType": "up"}},
+  {"name": "feedback without a CSRF token (left to PHP)", "path": "/reviewhelper/feedback/", "fields": {"__ajax__": "1", "commentID": "1", "feedbackType": "up"}},
+  {"name": "feedback on an unknown comment (left to PHP)", "path": "/reviewhelper/feedback/", "fields": {"__ajax__": "1", "__csrf__": "{csrf}", "commentID": "999999", "feedbackType": "up"}}
+]

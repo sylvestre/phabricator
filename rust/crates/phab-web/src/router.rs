@@ -10,8 +10,8 @@ use crate::{
     diffusion, edit_engines, favorites, feed, files, flags, harbormaster, herald, hovercard,
     inline_edit, login, notification_panel, notifications, opt_in, people, people_admin,
     people_lists, people_logs, preview, profile_menu, project_edit, project_manage,
-    project_members, projects, queue, relationships, revision, revision_edit, revision_pages,
-    settings, subscriptions, transactions, typeahead, web_edit,
+    project_members, projects, queue, relationships, review_helper, revision, revision_edit,
+    revision_pages, settings, subscriptions, transactions, typeahead, web_edit,
 };
 
 /// The login, registration and account linking pages (W7).
@@ -613,6 +613,7 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .merge(dashboards::edit_routes::<S>())
         .merge(people_and_activity::<S>())
         .merge(notification_panel::routes::<S>())
+        .merge(review_helper::routes::<S>())
         .merge(file_routes::<S>())
         .merge(flag_routes::<S>())
         .route(

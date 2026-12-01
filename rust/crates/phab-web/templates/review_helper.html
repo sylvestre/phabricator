@@ -1,0 +1,30 @@
+{% extends "layout.html" %}
+{% block content %}
+<section class="dialog" aria-labelledby="dialog-title">
+  <h1 id="dialog-title">Review Helper</h1>
+  {%- if !errors.is_empty() %}
+  <ul class="errors" role="alert">
+    {%- for error in errors %}
+    <li>{{ error }}</li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- if let Some((title, text)) = warning %}
+  <div class="notice" role="status"><strong>{{ title }}</strong> {{ text }}</div>
+  {%- endif %}
+  {%- if let Some(paragraph) = paragraph %}
+  <p>{{ paragraph }}</p>
+  {%- endif %}
+  {%- if let Some(action) = action %}
+  <form class="settings-form" method="post" action="{{ action }}">
+    {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+    <input type="hidden" name="__form__" value="1">
+    <input type="hidden" name="__dialog__" value="1">
+    <button type="submit">Request Review</button>
+    <a href="{{ cancel }}">{{ cancel_text }}</a>
+  </form>
+  {%- else %}
+  <p><a class="hm-button" href="{{ cancel }}">{{ cancel_text }}</a></p>
+  {%- endif %}
+</section>
+{% endblock %}
