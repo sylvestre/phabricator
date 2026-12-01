@@ -7,6 +7,7 @@
 //! go to PHP. Thumbnails made already redirect to their file ([`xform`]).
 
 mod data;
+mod document;
 mod transforms;
 mod xform;
 
@@ -24,6 +25,7 @@ use phab_core::Phid;
 use serde_json::{Value, json};
 
 pub(crate) use data::{data, download};
+pub(crate) use document::document;
 pub(crate) use transforms::transforms;
 pub(crate) use xform::xform;
 

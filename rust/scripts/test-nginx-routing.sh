@@ -188,6 +188,7 @@ check "file data goes to Rust with the opt-in" "rust /file/data/key/PHID-FILE-ab
 check "file data goes to PHP without the opt-in" "php /file/data/key/PHID-FILE-abc/a.png " "$site/file/data/key/PHID-FILE-abc/a.png"
 check "file thumbnails go to Rust with the opt-in" "rust /file/xform/thumbgrid/PHID-FILE-abc/key/" -b "$optin" "$site/file/xform/thumbgrid/PHID-FILE-abc/key/"
 check "file thumbnails go to PHP without the opt-in" "php /file/xform/thumbgrid/PHID-FILE-abc/key/ " "$site/file/xform/thumbgrid/PHID-FILE-abc/key/"
+check "file documents go to Rust with the opt-in" "rust /file/document/hexdump/PHID-FILE-abc/" -b "$optin" "$site/file/document/hexdump/PHID-FILE-abc/"
 check "file uploads go to PHP" "php /file/upload/ " -b "$optin" "$site/file/upload/"
 check "file transforms go to Rust with the opt-in" "rust /file/transforms/12/" -b "$optin" "$site/file/transforms/12/"
 check "typeaheads go to Rust with the opt-in" "rust" -X POST -d '__ajax__=1' -b "$optin" "$site/typeahead/class/PhabricatorPeopleDatasource/"

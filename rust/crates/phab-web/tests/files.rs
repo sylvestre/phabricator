@@ -574,6 +574,103 @@ async fn transforms_made(test_db: &TestDatabase) {
     }
 }
 
+/// The `markup` of an Ajax answer of `/file/document/...`.
+async fn document_markup(test_db: &TestDatabase, request: Request<Body>) -> String {
+    let response = send(test_db, request).await;
+    let reason = header_value(&response, FALLBACK_HEADER).map(str::to_owned);
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let text = String::from_utf8(bytes(response).await).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str(text.strip_prefix("for (;;);").unwrap()).unwrap();
+    assert_eq!(json["error"], serde_json::Value::Null, "{text}");
+    json["payload"]["markup"].as_str().unwrap().to_owned()
+}
+
+/// An Ajax request of PHP's file page (`JX.Request`).
+fn ajax(path: &str, cookie: &str) -> Request<Body> {
+    Request::post(path)
+        .header("cookie", cookie)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from("__ajax__=true&__metablock__=3"))
+        .unwrap()
+}
+
+/// `/file/document/...`: the Ajax answers and the standalone page.
+async fn documents(test_db: &TestDatabase) {
+    let markup = document_markup(test_db, ajax("/file/document/hexdump/PHID-FILE-1/", ALICE)).await;
+    assert_eq!(
+        markup,
+        "<div class=\"document-engine-hexdump PhabricatorMonospaced\">00000000  \
+         68 65 6c 6c 6f 20 77 6f  72 6c 64 2c 20 68 65 6c  hello world, hel\n00000010  \
+         6c 6f 20 66 69 6c 65 73                           lo files        </div>"
+    );
+    let markup = document_markup(test_db, ajax("/file/document/void/PHID-FILE-1/", ALICE)).await;
+    assert_eq!(
+        markup,
+        "<div class=\"document-engine-message\">No document engine can render the contents \
+         of this file.</div>"
+    );
+    let markup = document_markup(test_db, ajax("/file/document/image/PHID-FILE-2/", ROOT)).await;
+    assert_eq!(
+        markup,
+        "<div class=\"document-engine-image\"><a href=\"http://phab.test/file/data/\
+         key2xxxxxxxxxxxxxxxx/PHID-FILE-2/shot.png\" rel=\"noreferrer\"><img alt=\"shot.png \
+         (480\u{d7}640 px, 21 B)\" src=\"http://phab.test/file/data/key2xxxxxxxxxxxxxxxx/\
+         PHID-FILE-2/shot.png\" /></a></div>"
+    );
+    for (path, cookie, reason) in [
+        (
+            "/file/document/image/PHID-FILE-1/",
+            ALICE,
+            "document errors in Ajax",
+        ),
+        (
+            "/file/document/source/PHID-FILE-1/",
+            ALICE,
+            "source documents in Ajax",
+        ),
+        (
+            "/file/document/json/PHID-FILE-1/",
+            ALICE,
+            "a document engine Rust doesn't run",
+        ),
+    ] {
+        let response = send(test_db, ajax(path, cookie)).await;
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+        assert_eq!(header_value(&response, FALLBACK_HEADER), Some(reason));
+    }
+
+    // The standalone page.
+    let page_text = page(test_db, "/file/document/source/PHID-FILE-1/", ALICE).await;
+    assert!(page_text.contains("<h1>Document</h1>"), "{page_text}");
+    assert!(
+        page_text.contains("<pre class=\"file-text\">hello world, hello files</pre>"),
+        "{page_text}"
+    );
+    let page_text = page(test_db, "/file/document/image/PHID-FILE-1/", ALICE).await;
+    assert!(
+        page_text.contains(
+            "The engine (&quot;image&quot;) is unknown, or unable to render this document."
+        ),
+        "{page_text}"
+    );
+    let page_text = page(test_db, "/file/document/source/PHID-FILE-9/", ALICE).await;
+    assert!(
+        page_text
+            .contains("This file (&quot;PHID-FILE-9&quot;) does not exist or could not be loaded."),
+        "{page_text}"
+    );
+    assert_eq!(
+        fallback(
+            test_db,
+            "/file/document/source/PHID-FILE-1/?encode=latin1",
+            &[("cookie", ALICE)]
+        )
+        .await,
+        "encoding and highlighting settings"
+    );
+}
+
 #[tokio::test]
 async fn files() {
     let Some(test_db) = setup().await else {
@@ -582,5 +679,6 @@ async fn files() {
     file_data(&test_db).await;
     file_pages(&test_db).await;
     transforms_made(&test_db).await;
+    documents(&test_db).await;
     test_db.drop_databases().await;
 }

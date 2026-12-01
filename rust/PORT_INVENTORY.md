@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 57 | – | 128 | 16 | 177 | 378 |
+| Web routes | 57 | – | 129 | 16 | 176 | 378 |
 
 All 3 methods not ported write.
 
@@ -514,7 +514,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/file/transforms/{id}/` | `PhabricatorFileTransformListController` | partial | the file's sources and thumbnails (`crates/phab-web/src/files/transforms.rs`); files the viewer can't see 421 (PHP's policy page) |
 | `/file/uploaddialog/[{single}]` | `PhabricatorFileUploadDialogController` | not ported | write (form or action) |
 | `/file/iconset/{key}/select/` | `PhabricatorFileIconSetSelectController` | not ported | icon picker dialog of PHP forms |
-| `/file/document/{engineKey}/{phid}/` | `PhabricatorFileDocumentController` | not ported | document engine render of PHP pages |
+| `/file/document/{engineKey}/{phid}/` | `PhabricatorFileDocumentController` | partial | `files/document.rs`: the Ajax answers of PHP's file page for the `hexdump`, `image` and `void` engines byte for byte, and the standalone page ("Document"), with `source` as plain text and PHP's errors; `source` in Ajax (Pygments, `PhabricatorSourceCodeView`), the `json`, `remarkup`, `jupyter`, `pdf`, `audio` and `video` engines, `encode`/`highlight`, text which isn't UTF-8, Ajax errors, hidden files and other storage 421 |
 | `/file/ui/detach/{objectPHID}/{filePHID}/` | `PhabricatorFileDetachController` | not ported | write (form or action) |
 | `/file/ui/curtain/list/{phid}/` | `PhabricatorFileUICurtainListController` | not ported | dialog of PHP pages |
 | `/file/ui/curtain/attach/{objectPHID}/{filePHID}/` | `PhabricatorFileUICurtainAttachController` | not ported | write (form or action) |

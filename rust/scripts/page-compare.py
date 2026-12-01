@@ -54,6 +54,8 @@ PAGES = [
     "/transactions/editengine/files.file/",
     "/people/commits/4/", "/people/commits/1/", "/people/logs/", "/people/logs/query/all/",
     "/people/logs/64/", "/people/logs/73/", "/file/transforms/14/", "/file/transforms/15/",
+    "/file/document/hexdump/PHID-FILE-jpuhsdnkbtkrxye277fh/",
+    "/file/document/source/PHID-FILE-fpussfnnrzknyahikh2r/",
     "/search/handle/PHID-USER-smtgbo5evsea6efnaz7m/",
     "/search/handle/PHID-DREV-edjtusnk22iepdwjfktk/",
     "/search/handle/PHID-PROJ-fw4ppopw3mj73juscyek/",

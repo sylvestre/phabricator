@@ -1,0 +1,8 @@
+[
+  {"name": "the hexdump of the favicon F41", "path": "/file/document/hexdump/PHID-FILE-jpuhsdnkbtkrxye277fh/", "fields": {"__ajax__": "true", "__metablock__": "2"}},
+  {"name": "the favicon F41 as an image", "path": "/file/document/image/PHID-FILE-jpuhsdnkbtkrxye277fh/", "fields": {"__ajax__": "true", "__metablock__": "2"}},
+  {"name": "the favicon F41 without an engine (void)", "path": "/file/document/void/PHID-FILE-jpuhsdnkbtkrxye277fh/", "fields": {"__ajax__": "true", "__metablock__": "2"}},
+  {"name": "the hexdump of the project icon F32", "path": "/file/document/hexdump/PHID-FILE-dxirdvl25no7jiibn2gs/", "fields": {"__ajax__": "true", "__metablock__": "4"}},
+  {"name": "the build log F42 as source (left to PHP)", "path": "/file/document/source/PHID-FILE-fpussfnnrzknyahikh2r/", "fields": {"__ajax__": "true", "__metablock__": "2"}},
+  {"name": "an unknown engine for F41 (left to PHP)", "path": "/file/document/nope/PHID-FILE-jpuhsdnkbtkrxye277fh/", "fields": {"__ajax__": "true", "__metablock__": "2"}}
+]
