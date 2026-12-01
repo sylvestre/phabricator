@@ -761,7 +761,7 @@ async fn dispatch<S: WebState>(
             _ => None,
         };
         let known = match (action, segments.as_slice(), id) {
-            ("uri", ["view" | "disable", _], Some(_)) => true,
+            ("uri", ["view" | "disable" | "edit", _], Some(_)) => true,
             ("edit", [page], None) => matches!(
                 *page,
                 "activate" | "update" | "publish" | "dangerous" | "enormous" | "delete"
@@ -790,6 +790,7 @@ async fn dispatch<S: WebState>(
         return match (page, id) {
             ("view", Some(id)) => uris::view(&*state, &viewer, context, id).await,
             ("disable", Some(id)) => edit::disable_uri(&*state, &viewer, context, (id, post)).await,
+            ("edit", Some(id)) => edit::edit_uri(&*state, &viewer, context, (id, post)).await,
             _ => edit::repository(&*state, &viewer, context, (page, post)).await,
         };
     }

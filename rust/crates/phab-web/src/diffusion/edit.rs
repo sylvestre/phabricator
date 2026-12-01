@@ -5,7 +5,8 @@
 //! or disabling publishing (`edit/publish/`,
 //! `DiffusionRepositoryEditPublishingController`), enabling or disabling a
 //! URI (`uri/disable/<id>/`, `DiffusionRepositoryURIDisableController`),
-//! and the dialogs which don't write: dangerous and enormous changes of
+//! editing a URI which is not builtin (`uri/edit/<id>/`, the form of
+//! `DiffusionURIEditEngine`), and the dialogs which don't write: dangerous and enormous changes of
 //! repositories this server doesn't host (`edit/dangerous/`,
 //! `edit/enormous/`), and deleting (`edit/delete/`, a command to run).
 //!
@@ -409,5 +410,133 @@ pub(crate) async fn disable_uri<S: WebState>(
         Vec::new(),
         view,
     )
+    .into_response())
+}
+
+#[derive(askama::Template)]
+#[template(path = "diffusion_uri_edit.html")]
+pub(crate) struct UriEditPage {
+    shell: crate::shell::Shell,
+    title: String,
+    action: String,
+    uri: String,
+    /// The options: value, label and whether it is selected.
+    io: Vec<(&'static str, String, bool)>,
+    display: Vec<(&'static str, String, bool)>,
+    cancel: String,
+}
+
+/// The URI columns the form edits: `uri`, `ioType`, `displayType`, and
+/// whether it is builtin.
+async fn uri_columns<S: WebState>(
+    state: &S,
+    context: &Context,
+    id: i64,
+) -> Result<Option<(String, String, String, bool)>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT uri, ioType, displayType, builtinProtocol FROM {} WHERE id = ? AND \
+         repositoryPHID = ?",
+        database.table("repository", "repository_uri")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(id)
+        .bind(context.repository.phid.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    row.map(|row| {
+        let builtin = phab_db::rows::opt_text(&row, "builtinProtocol")?
+            .is_some_and(|protocol| phab_core::php::is_truthy_str(&protocol));
+        Ok((
+            phab_db::rows::text(&row, "uri")?,
+            phab_db::rows::text(&row, "ioType")?,
+            phab_db::rows::text(&row, "displayType")?,
+            builtin,
+        ))
+    })
+    .transpose()
+}
+
+/// `getAvailableIOTypeOptions()` of a URI which is not builtin, with
+/// `getIOTypeMap()`'s labels.
+const IO_OPTIONS: [(&str, &str, &str); 4] = [
+    ("default", "Default", "Use default behavior."),
+    ("none", "No I/O", "Do not perform any I/O."),
+    ("observe", "Observe", "Copy from a remote."),
+    ("mirror", "Mirror", "Push a copy to a remote."),
+];
+
+/// `getAvailableDisplayTypeOptions()`, with `getDisplayTypeMap()`'s labels.
+const DISPLAY_OPTIONS: [(&str, &str, &str); 3] = [
+    ("default", "Default", "Use default behavior."),
+    ("always", "Visible", "Show as a clone URI."),
+    ("never", "Hidden", "Do not show as a clone URI."),
+];
+
+fn options(
+    choices: &[(&'static str, &str, &str)],
+    current: &str,
+) -> Vec<(&'static str, String, bool)> {
+    choices
+        .iter()
+        .map(|(value, label, short)| (*value, format!("{label}: {short}"), *value == current))
+        .collect()
+}
+
+/// `GET|POST <repository>/uri/edit/<id>/`: the form of
+/// `DiffusionURIEditEngine` for a URI which is not builtin. Its post sends
+/// every field to the Rust `diffusion.uri.edit` editor, which drops those
+/// without effect, as PHP's form does (`setContinueOnNoEffect()`).
+pub(crate) async fn edit_uri<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    context: Context,
+    (id, post): (i64, Post),
+) -> Result<Response, PageError> {
+    require_edit(state, viewer, &context).await?;
+    let (uri, io, display, builtin) = uri_columns(state, &context, id)
+        .await?
+        .ok_or(PageError::NotFound)?;
+    if builtin {
+        // Its URI is locked, and shown as the configuration builds it.
+        return Err(PageError::Fallback("the form of a builtin URI"));
+    }
+    let view = format!("{}uri/view/{id}/", context.repository.uri());
+    let request = post.request();
+    if request.is_post() {
+        web_edit::check_form_post(state, viewer, &request)?;
+        if !request.bool("editEngine") {
+            return Err(PageError::Fallback("posts which aren't edit form posts"));
+        }
+        let field = |name: &str| {
+            request
+                .str(name)
+                .map(str::to_owned)
+                .ok_or(PageError::Fallback("a form without one of its fields"))
+        };
+        let (uri, io, display) = (field("uri")?, field("io")?, field("display")?);
+        let params = json!({
+            "objectIdentifier": id,
+            "transactions": [
+                {"type": "uri", "value": uri},
+                {"type": "io", "value": io},
+                {"type": "display", "value": display},
+            ],
+        });
+        run_editor(state, viewer, params, Editor::Uri).await?;
+        return Ok(request.redirect(state.config(), &view));
+    }
+    let title = format!("Edit Repository URI {id}");
+    let current = post.uri.path_and_query().map_or("/", |path| path.as_str());
+    Ok(crate::response::Page(UriEditPage {
+        shell: crate::shell::Shell::for_user(state.config(), viewer, &title, current),
+        title,
+        action: post.uri.path().to_owned(),
+        uri,
+        io: options(&IO_OPTIONS, &io),
+        display: options(&DISPLAY_OPTIONS, &display),
+        cancel: view,
+    })
     .into_response())
 }

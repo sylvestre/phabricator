@@ -1492,6 +1492,65 @@ async fn edits(fixture: &Fixture) {
         .await,
         ["1 diffusion.uri.disable 0 1 {\"source\":\"web\",\"params\":[]}"]
     );
+
+    let (status, _, page) = answer(
+        fixture,
+        root_request("/diffusion/GIT/uri/edit/100/", None, token),
+    )
+    .await;
+    check_eq!(status, StatusCode::OK);
+    check!(
+        page.contains("Edit Repository URI 100")
+            && page.contains("value=\"https://example.com/git.git\"")
+            && page.contains("<option value=\"observe\" selected>Observe: Copy from a remote."),
+        page
+    );
+    let fields = [
+        ("editEngine", "true"),
+        ("uri", "https://example.com/git.git"),
+        ("io", "observe"),
+        ("display", "never"),
+    ];
+    let (status, reason, _) = answer(
+        fixture,
+        root_request("/diffusion/GIT/uri/edit/100/", Some(&fields[1..]), token),
+    )
+    .await;
+    check_eq!(
+        (status, reason),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "posts which aren't edit form posts".to_owned()
+        )
+    );
+    let response = send_with_base(
+        fixture,
+        root_request("/diffusion/GIT/uri/edit/100/", Some(&fields), token),
+    )
+    .await;
+    check_eq!(response.status(), StatusCode::FOUND);
+    check_eq!(
+        lines(
+            fixture,
+            "SELECT CONCAT_WS(' ', u.displayType, x.transactionType, x.oldValue, x.newValue) \
+               AS line FROM `{ns}_repository`.repository_uri u JOIN \
+               `{ns}_repository`.repository_uritransaction x ON x.objectPHID = u.phid \
+             WHERE u.id = 100"
+        )
+        .await,
+        ["never diffusion.uri.display \"always\" \"never\""]
+    );
+    // Without effect, the post goes to PHP.
+    let (status, ..) = answer(
+        fixture,
+        root_request("/diffusion/GIT/uri/edit/100/", Some(&fields), token),
+    )
+    .await;
+    check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    for path in ["/diffusion/GIT/uri/edit/102/", "/diffusion/GIT/uri/edit/"] {
+        let (status, ..) = answer(fixture, root_request(path, None, token)).await;
+        check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    }
 }
 
 #[tokio::test]

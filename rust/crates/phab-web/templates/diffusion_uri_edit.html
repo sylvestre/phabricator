@@ -1,0 +1,33 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="settings-header">
+  <h1>{{ title }}</h1>
+</header>
+<form class="settings-form" method="post" action="{{ action }}">
+  {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+  <input type="hidden" name="__form__" value="1">
+  <input type="hidden" name="editEngine" value="true">
+  <div class="settings-field">
+    <label for="uri-uri">URI</label>
+    <input type="text" id="uri-uri" name="uri" value="{{ uri }}" required>
+  </div>
+  <div class="settings-field">
+    <label for="uri-io">I/O Type</label>
+    <select id="uri-io" name="io">
+      {%- for (value, label, selected) in io %}
+      <option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>
+      {%- endfor %}
+    </select>
+  </div>
+  <div class="settings-field">
+    <label for="uri-display">Display Type</label>
+    <select id="uri-display" name="display">
+      {%- for (value, label, selected) in display %}
+      <option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>
+      {%- endfor %}
+    </select>
+  </div>
+  <button type="submit">Save Changes</button>
+  <a href="{{ cancel }}">Cancel</a>
+</form>
+{% endblock %}
