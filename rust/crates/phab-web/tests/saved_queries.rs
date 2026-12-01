@@ -1,0 +1,355 @@
+//! Saving, renaming, deleting and pinning the saved queries of search
+//! engines (`/search/edit/`, `/search/delete/id/`, `/search/default/`)
+//! against a test database.
+
+// One database, many checks.
+#![allow(clippy::too_many_lines)]
+
+use std::sync::Arc;
+
+use axum::body::{self, Body};
+use axum::http::{Request, StatusCode, header};
+use axum::response::Response;
+use phab_auth::Outcome;
+use phab_auth::csrf::{self, CsrfSecret};
+use phab_core::{Config, Phid, hash};
+use phab_db::Database;
+use phab_db::testing::TestDatabase;
+use phab_web::{FALLBACK_HEADER, WebState};
+use serde_json::{Map, json};
+use tower::ServiceExt;
+
+const NOW: i64 = 1_700_000_000;
+const DIGEST_KEY_HEX: &str = "00112233445566778899aabbccddeeff";
+const ACCOUNT_SECRET: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const ENGINE: &str = "DifferentialRevisionSearchEngine";
+
+struct State {
+    database: Database,
+    config: Config,
+    remarkup: phab_remarkup::Engine,
+}
+
+impl WebState for State {
+    fn database(&self) -> &Database {
+        &self.database
+    }
+
+    fn config(&self) -> &Config {
+        &self.config
+    }
+
+    fn now(&self) -> i64 {
+        NOW
+    }
+
+    fn remarkup(&self) -> &phab_remarkup::Engine {
+        &self.remarkup
+    }
+
+    fn php(&self) -> Option<&phab_web::php::PhpConduit> {
+        None
+    }
+}
+
+fn session_key(token: &str) -> String {
+    hash::hmac_sha256(token.as_bytes(), &hex::decode(DIGEST_KEY_HEX).unwrap()).unwrap()
+}
+
+/// alice and admin; two saved Differential queries, one of Maniphest;
+/// alice's named query 1, the builtin row 2 and bob's query 3.
+async fn setup() -> Option<TestDatabase> {
+    let test_db = TestDatabase::create(&[
+        "user",
+        "auth",
+        "search",
+        "application",
+        "policy",
+        "project",
+        "spaces",
+    ])
+    .await?;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user (phid, userName, realName, dateCreated, dateModified, \
+               conduitCertificate, isSystemAgent, isDisabled, isAdmin, isEmailVerified, isApproved, \
+               accountSecret, isEnrolledInMultiFactor, isMailingList) VALUES \
+             ('PHID-USER-alice', 'alice', 'Alice', 1, 1, 'c', 0, 0, 0, 1, 1, '{ACCOUNT_SECRET}', \
+               0, 0), \
+             ('PHID-USER-admin', 'admin', 'Admin', 1, 1, 'c', 0, 0, 1, 1, 1, '{ACCOUNT_SECRET}', \
+               0, 0); \
+             INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, dateModified) \
+             VALUES ('session.digest', '{DIGEST_KEY_HEX}', 1, 1), ('csrf', '6b3379', 1, 1); \
+             INSERT INTO `{{ns}}_user`.phabricator_session \
+               (userPHID, type, sessionKey, sessionStart, sessionExpires, phid, isPartial) VALUES \
+             ('PHID-USER-alice', 'web', '{alice}', 1, {expires}, 'PHID-SSSN-1', 0), \
+             ('PHID-USER-admin', 'web', '{admin}', 1, {expires}, 'PHID-SSSN-2', 0); \
+             INSERT INTO `{{ns}}_search`.search_savedquery (engineClassName, parameters, \
+               dateCreated, dateModified, queryKey) VALUES \
+             ('{ENGINE}', '{{}}', 1, 1, 'aaaaaaaaaaaa'), ('{ENGINE}', '{{}}', 1, 1, 'bbbbbbbbbbbb'), \
+             ('ManiphestTaskSearchEngine', '{{}}', 1, 1, 'mmmmmmmmmmmm'); \
+             INSERT INTO `{{ns}}_search`.search_namedquery (id, userPHID, engineClassName, \
+               queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) \
+             VALUES \
+             (1, 'PHID-USER-alice', '{ENGINE}', 'Mine', 'bbbbbbbbbbbb', 1, 1, 0, 0, 0), \
+             (2, 'PHID-USER-alice', '{ENGINE}', 'Active', 'active', 1, 1, 1, 0, 16777216), \
+             (3, 'PHID-USER-bob', '{ENGINE}', 'Bob''s', 'bbbbbbbbbbbb', 1, 1, 0, 0, 0)",
+            alice = session_key("alice-token"),
+            admin = session_key("admin-token"),
+            expires = NOW + 29 * 86_400,
+        ))
+        .await;
+    Some(test_db)
+}
+
+async fn send(test_db: &TestDatabase, request: Request<Body>) -> Response {
+    let mut config = Config::default();
+    let mut values = Map::new();
+    values.insert(
+        "phabricator.base-uri".to_owned(),
+        json!("http://phabricator.test/"),
+    );
+    config.push_layer("test", values);
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    phab_web::router::<State>()
+        .with_state(state)
+        .oneshot(request)
+        .await
+        .unwrap()
+}
+
+async fn get(test_db: &TestDatabase, path: &str, user: &str) -> Response {
+    let request = Request::get(path)
+        .header(header::COOKIE, format!("phsid={user}-token; phab_ui=rust"))
+        .body(Body::empty())
+        .unwrap();
+    send(test_db, request).await
+}
+
+/// Posts a form with `__form__` and a valid CSRF token.
+async fn post(test_db: &TestDatabase, path: &str, user: &str, pairs: &[(&str, &str)]) -> Response {
+    let Outcome::Done(key) = csrf::load_key(test_db.database()).await.unwrap() else {
+        panic!("no CSRF key");
+    };
+    let secret = CsrfSecret::for_session(
+        &Phid::new(format!("PHID-USER-{user}")),
+        ACCOUNT_SECRET,
+        &session_key(&format!("{user}-token")),
+    );
+    let token = csrf::new_token(&secret, &key, NOW).unwrap();
+    let mut all = vec![("__form__", "1"), ("__csrf__", token.as_str())];
+    all.extend_from_slice(pairs);
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(&all)
+        .finish();
+    let request = Request::post(path)
+        .header(header::COOKIE, format!("phsid={user}-token; phab_ui=rust"))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    send(test_db, request).await
+}
+
+async fn text(response: Response) -> String {
+    let status = response.status();
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert_eq!(status, StatusCode::OK, "{text}");
+    text
+}
+
+fn fallback(response: &Response) -> Option<&str> {
+    (response.status() == StatusCode::MISDIRECTED_REQUEST)
+        .then(|| response.headers()[FALLBACK_HEADER].to_str().unwrap())
+}
+
+fn redirected(response: &Response, to: &str) {
+    assert_eq!(response.status(), StatusCode::FOUND, "{response:?}");
+    assert_eq!(response.headers()[header::LOCATION], to);
+}
+
+async fn rows(test_db: &TestDatabase, sql: &str) -> Vec<String> {
+    let sql = sql.replace("{ns}", test_db.database().namespace());
+    phab_db::sqlx::query_scalar::<_, Vec<u8>>(&sql)
+        .fetch_all(test_db.database().pool())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|bytes| String::from_utf8(bytes).unwrap())
+        .collect()
+}
+
+async fn named_queries(test_db: &TestDatabase) -> Vec<String> {
+    rows(
+        test_db,
+        "SELECT CONCAT_WS(' ', id, CAST(userPHID AS CHAR), queryKey, queryName, isBuiltin, \
+         isDisabled, dateModified) FROM `{ns}_search`.search_namedquery ORDER BY id",
+    )
+    .await
+}
+
+const MANAGE: &str = "http://phabricator.test/differential/query/edit/";
+
+#[tokio::test]
+async fn queries_are_saved_renamed_and_deleted() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let page = text(get(&test_db, "/search/edit/key/aaaaaaaaaaaa/", "alice").await).await;
+    assert!(
+        page.contains("<h1 id=\"dialog-title\">Save Query</h1>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("href=\"/differential/query/aaaaaaaaaaaa/\""),
+        "{page}"
+    );
+    assert!(!page.contains("global"), "{page}");
+    let page = text(get(&test_db, "/search/edit/key/aaaaaaaaaaaa/", "admin").await).await;
+    assert!(page.contains("name=\"global\""), "{page}");
+    let response = get(&test_db, "/search/edit/key/zzzzzzzzzzzz/", "alice").await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = get(&test_db, "/search/edit/key/mmmmmmmmmmmm/", "alice").await;
+    assert_eq!(
+        fallback(&response),
+        Some("queries of search engines not ported")
+    );
+
+    let path = "/search/edit/key/aaaaaaaaaaaa/";
+    redirected(
+        &post(&test_db, path, "alice", &[("name", "Reviews")]).await,
+        MANAGE,
+    );
+    let response = post(&test_db, path, "alice", &[("name", "Again")]).await;
+    assert_eq!(fallback(&response), Some("queries saved twice"));
+    let response = post(&test_db, path, "admin", &[("name", "")]).await;
+    assert_eq!(fallback(&response), Some("queries without a name"));
+    redirected(
+        &post(
+            &test_db,
+            path,
+            "admin",
+            &[("name", "Everyone's"), ("global", "1")],
+        )
+        .await,
+        MANAGE,
+    );
+    // A non-admin's "global" is ignored.
+    test_db
+        .execute("DELETE FROM `{ns}_search`.search_namedquery WHERE queryName = 'Reviews'")
+        .await;
+    redirected(
+        &post(
+            &test_db,
+            path,
+            "alice",
+            &[("name", "Reviews"), ("global", "1")],
+        )
+        .await,
+        MANAGE,
+    );
+
+    let page = text(get(&test_db, "/search/edit/id/1/", "alice").await).await;
+    assert!(page.contains("Edit Saved Query"), "{page}");
+    assert!(page.contains("value=\"Mine\""), "{page}");
+    assert_eq!(
+        get(&test_db, "/search/edit/id/3/", "alice").await.status(),
+        StatusCode::NOT_FOUND
+    );
+    redirected(
+        &post(
+            &test_db,
+            "/search/edit/id/1/",
+            "alice",
+            &[("name", "Mine, renamed")],
+        )
+        .await,
+        MANAGE,
+    );
+
+    let page = text(get(&test_db, "/search/delete/id/1/", "alice").await).await;
+    assert!(page.contains("Really Delete Query?"), "{page}");
+    // Without `__dialog__`, PHP shows the dialog again.
+    let page = text(post(&test_db, "/search/delete/id/1/", "alice", &[]).await).await;
+    assert!(page.contains("Really Delete Query?"), "{page}");
+    let page = text(get(&test_db, "/search/delete/id/2/", "alice").await).await;
+    assert!(page.contains("Disable Query?"), "{page}");
+    redirected(
+        &post(
+            &test_db,
+            "/search/delete/id/2/",
+            "alice",
+            &[("__dialog__", "1")],
+        )
+        .await,
+        MANAGE,
+    );
+    redirected(
+        &post(
+            &test_db,
+            "/search/delete/id/1/",
+            "alice",
+            &[("__dialog__", "1")],
+        )
+        .await,
+        MANAGE,
+    );
+    assert_eq!(
+        named_queries(&test_db).await,
+        [
+            "2 PHID-USER-alice active Active 1 1 1700000000",
+            "3 PHID-USER-bob bbbbbbbbbbbb Bob's 0 0 1",
+            "5 scope.global aaaaaaaaaaaa Everyone's 0 0 1700000000",
+            "6 PHID-USER-alice aaaaaaaaaaaa Reviews 0 0 1700000000",
+        ]
+    );
+    // A global query: alice may not delete it.
+    assert_eq!(
+        get(&test_db, "/search/delete/id/5/", "alice")
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn queries_are_pinned() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let path = format!("/search/default/bbbbbbbbbbbb/{ENGINE}/");
+    let page = text(get(&test_db, &path, "alice").await).await;
+    assert!(page.contains("Set Default Query"), "{page}");
+    redirected(&post(&test_db, &path, "alice", &[]).await, MANAGE);
+    let path = format!("/search/default/active/{ENGINE}/");
+    redirected(&post(&test_db, &path, "alice", &[]).await, MANAGE);
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CONCAT_WS(' ', engineClassName, CAST(scopePHID AS CHAR), properties) \
+             FROM `{ns}_search`.search_namedqueryconfig",
+        )
+        .await,
+        [format!(
+            "{ENGINE} PHID-USER-alice {{\"pinned\":\"active\"}}"
+        )]
+    );
+    let path = format!("/search/default/all/{ENGINE}/");
+    assert_eq!(
+        fallback(&post(&test_db, &path, "alice", &[]).await),
+        Some("pinning builtin queries")
+    );
+    let path = "/search/default/bbbbbbbbbbbb/ManiphestTaskSearchEngine/";
+    assert_eq!(
+        fallback(&post(&test_db, path, "alice", &[]).await),
+        Some("queries of search engines not ported")
+    );
+    test_db.drop_databases().await;
+}

@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+{% block content %}
+<section class="dialog" aria-labelledby="dialog-title">
+  <h1 id="dialog-title">{{ title }}</h1>
+  <form class="settings-form" method="post" action="{{ action }}">
+    {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+    <input type="hidden" name="__form__" value="1">
+    <div class="settings-field">
+      <label for="query-name">Query Name</label>
+      <input type="text" id="query-name" name="name" value="{{ name }}" required>
+    </div>
+    {%- if can_global %}
+    <label><input type="checkbox" name="global" value="1"> Save this query as a global query, making it visible to all users.</label>
+    {%- endif %}
+    <button type="submit">Save Query</button>
+    <a href="{{ cancel }}">Cancel</a>
+  </form>
+</section>
+{% endblock %}

@@ -11,7 +11,7 @@ use crate::{
     inline_edit, login, notification_panel, notifications, opt_in, people, people_admin,
     people_lists, people_logs, preview, profile_menu, project_edit, project_manage,
     project_members, projects, queue, relationships, review_helper, revision, revision_edit,
-    revision_pages, settings, subscriptions, transactions, typeahead, web_edit,
+    revision_pages, saved_queries, settings, subscriptions, transactions, typeahead, web_edit,
 };
 
 /// The login, registration and account linking pages (W7).
@@ -581,6 +581,15 @@ fn herald_routes<S: WebState>() -> Router<Arc<S>> {
         )
 }
 
+/// What PHP's menus and search pages call: the notification menu, Review
+/// Helper and the saved queries.
+fn menu_routes<S: WebState>() -> Router<Arc<S>> {
+    Router::new()
+        .merge(notification_panel::routes::<S>())
+        .merge(review_helper::routes::<S>())
+        .merge(saved_queries::routes::<S>())
+}
+
 /// The viewer's flags and their dialogs.
 fn flag_routes<S: WebState>() -> Router<Arc<S>> {
     Router::new()
@@ -612,8 +621,7 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .merge(people_admin::routes::<S>())
         .merge(dashboards::edit_routes::<S>())
         .merge(people_and_activity::<S>())
-        .merge(notification_panel::routes::<S>())
-        .merge(review_helper::routes::<S>())
+        .merge(menu_routes::<S>())
         .merge(file_routes::<S>())
         .merge(flag_routes::<S>())
         .route(
