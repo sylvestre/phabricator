@@ -415,7 +415,8 @@ pub(crate) async fn tabs<S: WebState>(
             }
             web_edit::check_form_post(state, &viewer, &request)?;
             let added = posted_panel(state, &viewer, &request, "panelPHID").await?;
-            let tab = json!({"name": null, "panelID": added.id});
+            // `getID()` of a loaded panel: Lisk gives a string.
+            let tab = json!({"name": null, "panelID": added.id.to_string()});
             let key = phab_core::random::random_characters(12);
             add_tab(&config, after, tab, &key)?
         }

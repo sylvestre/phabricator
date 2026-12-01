@@ -1041,7 +1041,8 @@ fn worker_state(target: &Target, plan: &Plan, audits: &[Audit], header: Option<&
         stamp("string", "phid", json!(commit.phid)),
         stamp("string", "object-type", json!("CMIT")),
         stamp("phid", "actor", json!(actor)),
-        stamp("string", "via", json!("conduit")),
+        // The content source's constant (`getSourceConstant()`).
+        stamp("string", "via", json!(source_constant(plan.source))),
         stamp("bool", "silent", Value::Null),
         stamp("bool", "encrypted", json!([])),
         stamp("bool", "new", json!(false)),
@@ -1417,6 +1418,19 @@ async fn write(request: &ApiRequest<'_>, target: &Target, plan: &Plan) -> Result
     worker::schedule_task(connection, database, task, now).await?;
     transaction.commit().await?;
     Ok(())
+}
+
+/// The constant of an encoded content source, `{"source":"web",...}`.
+fn source_constant(source: &str) -> String {
+    serde_json::from_str::<Value>(source)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("source")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_default()
 }
 
 /// Runs the editor with the content source `source` (a Conduit call's,

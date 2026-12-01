@@ -1031,7 +1031,7 @@ async fn dashboards_and_tabs_are_edited_from_the_web() {
     assert_eq!(location(&response), "http://phabricator.test/W5");
     assert_eq!(
         panel_properties(&test_db, 5).await,
-        r#"{"config":{"1":{"name":"Deux","panelID":3},"2":{"name":null,"panelID":1}}}"#
+        r#"{"config":{"1":{"name":"Deux","panelID":3},"2":{"name":null,"panelID":"1"}}}"#
     );
     let tabs = transactions(&test_db, "dashboard_paneltransaction").await;
     assert_eq!(tabs.len(), 4, "{tabs:?}");

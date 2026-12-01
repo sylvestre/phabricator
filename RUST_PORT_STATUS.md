@@ -1327,3 +1327,19 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
 - Verified: `diffusion-services.json` 5 same / 4 to PHP; `diffusion-admin.json` (admin)
   14 / 8; pages match (known search-form gap); routing 278 ok; web tests pass.
 - Inventory: web 61 Rust / 166 partial / 18 ported not routed / 133 not ported.
+
+## 2026-12-02 (evening): commit, identity and dashboard forms
+
+- Rust (opt-in users, routed after parity): the commit edit form (auditors, tags,
+  subscribers through `diffusion.commit.edit`), assigning identities (a new Rust identity
+  editor, `repository:identity:assign`), editing dashboards (name, icon, layout), adding,
+  removing and moving their panels, and the tabs of tab panels. Left to PHP: the commit
+  comment form, panel rendering (PHP's markup), dashboard install workflows.
+- Fixes found by the comparison: the commit editor's mail stamp `via` comes from the
+  content source (it said `conduit` for web edits); a tab added to a tab panel keeps
+  PHP's string panel ID (`getID()` of a loaded panel). `web-write-parity.py` normalizes
+  the random keys of dashboard panels and tabs; `commit-edit.json` inserted audit
+  requests with a NULL `auditReasons` (now `[]`), which crashed the run.
+- Verified (alice): commit edits 7 same / 2 to PHP, identities 4 / 3, dashboards 15 / 5;
+  routing 282 ok.
+- Inventory: web 61 Rust / 171 partial / 18 ported not routed / 128 not ported.

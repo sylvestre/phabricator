@@ -77,6 +77,10 @@ SESSION_EXPIRES = re.compile(
 TOKEN_SECRET = re.compile(r"'(api|cli|clr)-[a-z2-7]{28}'")
 # A webhook's HMAC key, which "cycle" regenerates at random (32 characters).
 WEBHOOK_KEY = re.compile(r"'[a-z2-7]{32}'(?=,\d+,(?:<now>|\d+)\);?$)")
+# The random keys of a dashboard's panels (8 characters) and of a tab
+# panel's tabs inserted after another (12), from readRandomCharacters().
+PANEL_KEY = re.compile(r'(panelKey\\*":\\*")[a-z2-7]{8}(?=\\*")')
+TAB_KEY = re.compile(r'(\\*")[a-z2-7]{12}(\\*":\{)')
 # A new address's verification code, and the link mail carries it in.
 VERIFICATION_CODE = re.compile(r"'[a-z2-7]{24}'")
 VERIFICATION_LINK = re.compile(r"(emailverify\\*/)[a-z2-7]{24}")
@@ -96,6 +100,9 @@ def settings_values(table, values):
         return TOKEN_SECRET.sub(r"'\1-<secret>'", values)
     if table == "phabricator_herald.herald_webhook":
         return WEBHOOK_KEY.sub("'<hmac key>'", values)
+    if table.startswith("phabricator_dashboard.dashboard"):
+        values = PANEL_KEY.sub(r"\1<panel key>", values)
+        return TAB_KEY.sub(r"\1<tab key>\2", values)
     if table == "phabricator_user.user_email":
         return VERIFICATION_CODE.sub("'<code>'", values)
     if table == "phabricator_metamta.metamta_mail":
