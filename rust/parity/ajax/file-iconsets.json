@@ -1,0 +1,8 @@
+[
+  {"name": "the project icon picker, choosing Tag", "path": "/file/iconset/projects/select/", "fields": {"__form__": "1", "__csrf__": "{csrf}", "__ajax__": "true", "__wflow__": "true", "__metablock__": "5", "icon": "tag"}},
+  {"name": "the user icon picker, choosing Spy", "path": "/file/iconset/people/select/", "fields": {"__form__": "1", "__csrf__": "{csrf}", "__ajax__": "true", "__wflow__": "true", "__metablock__": "3", "icon": "spy"}},
+  {"name": "the dashboard icon picker, choosing Kaboom", "path": "/file/iconset/dashboards/select/", "fields": {"__form__": "1", "__csrf__": "{csrf}", "__ajax__": "true", "__wflow__": "true", "__metablock__": "12", "icon": "fa-bomb"}},
+  {"name": "the menu item icon picker, choosing Create", "path": "/file/iconset/profilemenuitem/select/", "fields": {"__form__": "1", "__csrf__": "{csrf}", "__ajax__": "true", "__wflow__": "true", "__metablock__": "1", "icon": "create"}},
+  {"name": "the project icon picker without a choice (left to PHP: the dialog)", "path": "/file/iconset/projects/select/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "5", "icon": "tag"}},
+  {"name": "the milestone icon, which the picker doesn't offer (left to PHP: the dialog)", "path": "/file/iconset/projects/select/", "fields": {"__form__": "1", "__csrf__": "{csrf}", "__ajax__": "true", "__wflow__": "true", "__metablock__": "5", "icon": "milestone"}}
+]

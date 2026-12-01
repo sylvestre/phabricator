@@ -671,6 +671,250 @@ async fn documents(test_db: &TestDatabase) {
     );
 }
 
+/// A CSRF token of the session `token` of `phid`.
+async fn csrf_token(test_db: &TestDatabase, phid: &str, token: &str) -> String {
+    use phab_auth::csrf::{self, CsrfSecret};
+    let phab_auth::Outcome::Done(key) = csrf::load_key(test_db.database()).await.unwrap() else {
+        panic!("no CSRF key");
+    };
+    // `accountSecret` is a `binary(64)`: "s", padded with zeros.
+    let account_secret = format!("s{}", "\0".repeat(63));
+    let secret = CsrfSecret::for_session(
+        &phab_core::Phid::new(phid),
+        &account_secret,
+        &session_key(token),
+    );
+    csrf::new_token(&secret, &key, NOW).unwrap()
+}
+
+/// Posts `pairs` as the session `cookie`.
+async fn post_form(
+    test_db: &TestDatabase,
+    path: &str,
+    cookie: &str,
+    pairs: &[(&str, &str)],
+) -> Response {
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish();
+    send(
+        test_db,
+        Request::post(path)
+            .header("cookie", cookie)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap(),
+    )
+    .await
+}
+
+/// The curtain's dialogs, with F1 attached to Alice and F3 referenced.
+async fn curtain_dialogs(test_db: &TestDatabase) {
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
+               attachmentMode, dateCreated, dateModified) VALUES \
+             ('PHID-USER-alice', 'PHID-FILE-1', NULL, 'attach', 1, 1), \
+             ('PHID-USER-alice', 'PHID-FILE-3', NULL, 'reference', 2, 2)",
+        )
+        .await;
+    let list = page(test_db, "/file/ui/curtain/list/PHID-USER-alice/", ALICE).await;
+    assert!(list.contains("<h1>Referenced Files</h1>"), "{list}");
+    let (newest, oldest) = (
+        list.find("F3: a.zip").unwrap(),
+        list.find("F1: notes &#34;v1&#34;.txt").unwrap(),
+    );
+    assert!(newest < oldest, "{list}");
+    let response = get(
+        test_db,
+        "/file/ui/curtain/list/PHID-USER-nobody/",
+        &[("cookie", ALICE)],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        fallback(
+            test_db,
+            "/file/ui/curtain/list/PHID-HMCL-x/",
+            &[("cookie", ALICE)]
+        )
+        .await,
+        "objects of a type Rust doesn't load"
+    );
+    assert_eq!(
+        fallback(
+            test_db,
+            "/file/ui/curtain/list/PHID-USER-alice/?__ajax__=1",
+            &[("cookie", ALICE)]
+        )
+        .await,
+        "a workflow request"
+    );
+
+    let dialog = page(
+        test_db,
+        "/file/ui/detach/PHID-USER-alice/PHID-FILE-1/",
+        ALICE,
+    )
+    .await;
+    assert!(
+        dialog.contains(
+            "<p>Detach the file <strong><a href=\"/F1\">F1: notes &quot;v1&quot;.txt</a>\
+             </strong> from the object <strong><a href=\"/p/alice/\">alice</a></strong>?</p>"
+        ),
+        "{dialog}"
+    );
+    assert!(dialog.contains("<button type=\"submit\">Detach File</button>"));
+    let dialog = page(
+        test_db,
+        "/file/ui/detach/PHID-USER-alice/PHID-FILE-3/",
+        ALICE,
+    )
+    .await;
+    assert!(dialog.contains("but not attached to it, so it can not be detached."));
+    let dialog = page(
+        test_db,
+        "/file/ui/detach/PHID-USER-root/PHID-FILE-1/",
+        ALICE,
+    )
+    .await;
+    assert!(dialog.contains("is not attached to the object"), "{dialog}");
+    let token = csrf_token(test_db, "PHID-USER-alice", "alice-token").await;
+    let form = [
+        ("__form__", "1"),
+        ("__dialog__", "1"),
+        ("__csrf__", token.as_str()),
+    ];
+    let response = post_form(
+        test_db,
+        "/file/ui/detach/PHID-USER-alice/PHID-FILE-1/",
+        ALICE,
+        &form,
+    )
+    .await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("detaching files through the object's editor")
+    );
+    let response = post_form(
+        test_db,
+        "/file/ui/detach/PHID-USER-alice/PHID-FILE-1/",
+        ALICE,
+        &[("__form__", "1"), ("__dialog__", "1"), ("__csrf__", "nope")],
+    )
+    .await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("invalid CSRF tokens")
+    );
+
+    let path = "/file/ui/curtain/attach/PHID-USER-alice/PHID-FILE-3/";
+    let dialog = page(test_db, path, ALICE).await;
+    assert!(
+        dialog.contains("Do you want to attach the file"),
+        "{dialog}"
+    );
+    let response = post_form(test_db, path, ALICE, &form).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let dialog = String::from_utf8(bytes(response).await).unwrap();
+    assert!(dialog.contains("Confirm File Attachment"), "{dialog}");
+    assert!(
+        dialog.contains("<input type=\"hidden\" name=\"confirm\" value=\"1\">"),
+        "{dialog}"
+    );
+    let mut confirmed = form.to_vec();
+    confirmed.push(("confirm", "1"));
+    let response = post_form(test_db, path, ALICE, &confirmed).await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("attaching files through the object's editor")
+    );
+    let dialog = page(
+        test_db,
+        "/file/ui/curtain/attach/PHID-USER-alice/PHID-FILE-1/",
+        ALICE,
+    )
+    .await;
+    assert!(
+        dialog.contains("is already attached to the object"),
+        "{dialog}"
+    );
+    let response = get(
+        test_db,
+        "/file/ui/curtain/attach/PHID-USER-root/PHID-FILE-1/",
+        &[("cookie", ALICE)],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+/// The icon picker.
+async fn icon_sets(test_db: &TestDatabase) {
+    let dialog = page(test_db, "/file/iconset/dashboards/select/", ALICE).await;
+    assert!(dialog.contains("Choose Dashboard Icon"), "{dialog}");
+    assert!(
+        dialog.contains("Choose &quot;Apple Blueberry&quot; Icon"),
+        "{dialog}"
+    );
+    let dialog = page(test_db, "/file/iconset/projects/select/?icon=tag", ALICE).await;
+    assert!(
+        dialog.contains("<button class=\"icon-button selected\" name=\"icon\" value=\"tag\""),
+        "{dialog}"
+    );
+    assert!(!dialog.contains("value=\"milestone\""), "{dialog}");
+    let response = get(test_db, "/file/iconset/nope/select/", &[("cookie", ALICE)]).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        fallback(
+            test_db,
+            "/file/iconset/calendar/select/",
+            &[("cookie", ALICE)]
+        )
+        .await,
+        "the Calendar icons"
+    );
+
+    // A chosen icon: PHP's Ajax answer.
+    let token = csrf_token(test_db, "PHID-USER-alice", "alice-token").await;
+    let response = post_form(
+        test_db,
+        "/file/iconset/people/select/",
+        ALICE,
+        &[
+            ("__form__", "1"),
+            ("__csrf__", token.as_str()),
+            ("__ajax__", "true"),
+            ("__wflow__", "true"),
+            ("__metablock__", "7"),
+            ("icon", "spy"),
+        ],
+    )
+    .await;
+    let reason = header_value(&response, FALLBACK_HEADER).map(str::to_owned);
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let text = String::from_utf8(bytes(response).await).unwrap();
+    assert!(
+        text.starts_with(
+            "for (;;);{\"error\":null,\"payload\":{\"value\":\"spy\",\"display\":\"\\u003cspan\\u003e\
+             \\u003cspan class=\\\"visual-only phui-icon-view phui-font-fa fa-user-secret\\\" \
+             data-meta=\\\"7_0\\\" aria-hidden=\\\"true\\\"\\u003e\\u003c\\/span\\u003e Spy\\u003c\\/span\\u003e\"},\
+             \"javelin_metadata\":[[]],\"javelin_resources\":["
+        ),
+        "{text}"
+    );
+    let response = post_form(
+        test_db,
+        "/file/iconset/people/select/",
+        ALICE,
+        &[("__form__", "1"), ("__csrf__", "nope"), ("icon", "spy")],
+    )
+    .await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("invalid CSRF tokens")
+    );
+}
+
 #[tokio::test]
 async fn files() {
     let Some(test_db) = setup().await else {
@@ -680,5 +924,7 @@ async fn files() {
     file_pages(&test_db).await;
     transforms_made(&test_db).await;
     documents(&test_db).await;
+    curtain_dialogs(&test_db).await;
+    icon_sets(&test_db).await;
     test_db.drop_databases().await;
 }

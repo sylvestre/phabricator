@@ -108,7 +108,7 @@ fn is_list(keys: &[&str]) -> bool {
 }
 
 /// `(int)$_REQUEST['__metablock__']`, for plain numbers.
-fn metadata_block(value: Option<&String>) -> Result<i64, PageError> {
+pub(crate) fn metadata_block(value: Option<&String>) -> Result<i64, PageError> {
     match value {
         None => Ok(0),
         Some(text) if !text.is_empty() && text.len() < 10 => text
@@ -140,7 +140,7 @@ fn setting(
 
 /// The viewer's time zone, when the cards render as PHP's defaults do:
 /// English, the default postprocessor.
-async fn viewer_time_zone<S: WebState>(
+pub(crate) async fn viewer_time_zone<S: WebState>(
     state: &S,
     viewer: &WebUser,
 ) -> Result<jiff::tz::TimeZone, PageError> {
@@ -196,7 +196,7 @@ fn date(epoch: i64, zone: &jiff::tz::TimeZone, now: i64) -> Result<String, PageE
 }
 
 /// `PHUIIconView` of a Font Awesome icon, with an added class.
-fn icon_html(resources: &mut Resources, icon: &str, class: Option<&str>) -> String {
+pub(crate) fn icon_html(resources: &mut Resources, icon: &str, class: Option<&str>) -> String {
     resources.require("phui-icon-view-css");
     resources.require("phui-font-icon-base-css");
     resources.require("font-fontawesome");

@@ -1,0 +1,332 @@
+//! The dialogs of the "Referenced Files" curtain box of PHP's object
+//! pages, shown as pages: the list (`/file/ui/curtain/list/<phid>/`,
+//! `PhabricatorFileUICurtainListController`), and the dialogs which attach
+//! a file an object references (`/file/ui/curtain/attach/<object>/<file>/`)
+//! and detach an attached one (`/file/ui/detach/<object>/<file>/`). Their
+//! final posts apply a `core:file` transaction with the object's own
+//! editor; they are left to PHP.
+//!
+//! The object is loaded as `PhabricatorObjectQuery` would through its
+//! handle: objects of types Rust doesn't load go to PHP, objects the
+//! viewer can't see get PHP's 404. The list has every attachment of the
+//! object, newest first (`PhabricatorFileAttachmentQuery`), with the
+//! handles of its files, restricted when the viewer can't see them.
+//!
+//! Left to PHP (`421`): workflow (Ajax) requests, which want PHP's
+//! dialog, objects of types Rust doesn't load, and the posts which attach
+//! or detach.
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, Method, Uri};
+use axum::response::{IntoResponse, Response};
+use phab_core::{Phid, PhidType};
+use phab_db::{DbError, rows};
+
+use super::{APPLICATION, FileDialog};
+use crate::error::PageError;
+use crate::harbormaster::{self, Handle, Scope};
+use crate::login::request::LoginRequest;
+use crate::response::Page;
+use crate::shell::Shell;
+use crate::state::WebState;
+use crate::system::{Body, Item, Link, List, PageBuilder, Section, SystemPage};
+use crate::transactions;
+use crate::viewer::WebUser;
+
+/// A `file_attachment` row.
+pub(super) struct Attachment {
+    pub(super) file_phid: Phid,
+    pub(super) mode: String,
+}
+
+/// The attachments of `object` (`PhabricatorFileAttachmentQuery`, newest
+/// first), of `file` only when given.
+pub(super) async fn attachments(
+    database: &phab_db::Database,
+    object: &Phid,
+    file: Option<&Phid>,
+) -> Result<Vec<Attachment>, DbError> {
+    let mut sql = format!(
+        "SELECT filePHID, attachmentMode FROM {} WHERE objectPHID = ?",
+        database.table("file", "file_attachment"),
+    );
+    if file.is_some() {
+        sql.push_str(" AND filePHID = ?");
+    }
+    sql.push_str(" ORDER BY id DESC");
+    let mut query = phab_db::sqlx::query(&sql).bind(object.as_str());
+    if let Some(file) = file {
+        query = query.bind(file.as_str());
+    }
+    query
+        .fetch_all(database.pool())
+        .await?
+        .iter()
+        .map(|row| {
+            Ok(Attachment {
+                file_phid: Phid::new(rows::text(row, "filePHID")?),
+                mode: rows::text(row, "attachmentMode")?,
+            })
+        })
+        .collect()
+}
+
+/// The handle of an object the viewer can see (`PhabricatorObjectQuery`
+/// with the viewer, `executeOne()`), or PHP's 404.
+pub(super) async fn visible_object<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    phid: &Phid,
+) -> Result<Handle, PageError> {
+    if !harbormaster::is_supported(phid) {
+        return Err(PageError::Fallback("objects of a type Rust doesn't load"));
+    }
+    let mut handles = harbormaster::load_handles(state, scope, std::slice::from_ref(phid)).await?;
+    match handles.remove(phid) {
+        Some(handle) if handle.uri.is_some() => Ok(handle),
+        _ => Err(PageError::NotFound),
+    }
+}
+
+/// `GET /file/ui/curtain/list/{phid}/`.
+pub(crate) async fn list<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(phid): Path<String>,
+    uri: Uri,
+) -> Result<Page<SystemPage>, PageError> {
+    let state = state.as_ref();
+    if transactions::is_ajax(uri.query()) {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    viewer.require_application(state, APPLICATION).await?;
+    let scope = Scope::new(state, &viewer);
+    let object_phid = Phid::new(phid);
+    let object = visible_object(state, &scope, &object_phid).await?;
+    let attachments = attachments(state.database(), &object_phid, None).await?;
+    let file_phids: Vec<Phid> = attachments
+        .iter()
+        .map(|attachment| attachment.file_phid.clone())
+        .collect();
+    let handles = harbormaster::load_handles(state, &scope, &file_phids).await?;
+    let items = attachments
+        .iter()
+        .map(|attachment| {
+            let handle = harbormaster::handle(&handles, &attachment.file_phid);
+            Item {
+                name: handle.full_name.clone(),
+                uri: handle.uri.clone(),
+                icon: None,
+                tags: Vec::new(),
+                attributes_html: Vec::new(),
+                disabled: handle.closed,
+            }
+        })
+        .collect();
+    let close = object.uri.clone().unwrap_or_default();
+    Ok(PageBuilder::new("Referenced Files")
+        .section(Section::untitled(Body::List(List {
+            items,
+            empty: "No data.".to_owned(),
+        })))
+        .side(Link::new("Close", close).icon("fa-times"))
+        .build(state, &viewer, &uri))
+}
+
+/// `PhabricatorFileAttachment::MODE_ATTACH`.
+const MODE_ATTACH: &str = "attach";
+
+/// `PhabricatorFileAttachment::MODE_REFERENCE`.
+const MODE_REFERENCE: &str = "reference";
+
+/// The object, the file's attachment to it when the viewer can see the
+/// file (`withVisibleFiles(true)`), and the handles of both.
+pub(super) struct Context {
+    pub(super) object: Handle,
+    pub(super) file: Handle,
+    pub(super) attachment: Option<Attachment>,
+}
+
+impl Context {
+    /// The links of the file and of the object, in `<strong>`.
+    fn links(&self) -> (String, String) {
+        (
+            format!("<strong>{}</strong>", self.file.link_html()),
+            format!("<strong>{}</strong>", self.object.link_html()),
+        )
+    }
+}
+
+pub(super) async fn load_context<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (object_phid, file_phid): (&Phid, &Phid),
+) -> Result<Context, PageError> {
+    viewer.require_application(state, APPLICATION).await?;
+    let scope = Scope::new(state, viewer);
+    let object = visible_object(state, &scope, object_phid).await?;
+    if !harbormaster::is_supported(file_phid) {
+        return Err(PageError::Fallback("handles of objects Rust doesn't load"));
+    }
+    let handles =
+        harbormaster::load_handles(state, &scope, std::slice::from_ref(file_phid)).await?;
+    let file = harbormaster::handle(&handles, file_phid).clone();
+    let attachment = if file_phid.phid_type() == PhidType::FILE && file.uri.is_some() {
+        attachments(state.database(), object_phid, Some(file_phid))
+            .await?
+            .into_iter()
+            .next()
+    } else {
+        None
+    };
+    Ok(Context {
+        object,
+        file,
+        attachment,
+    })
+}
+
+/// What a dialog's request is.
+pub(super) struct DialogRequest {
+    /// `isDialogFormPost()`.
+    pub(super) dialog_post: bool,
+    /// `getBool('confirm')`.
+    pub(super) confirm: bool,
+}
+
+/// The request of a dialog: `isFormPost()` checks the CSRF token, and
+/// PHP's error dialog answers an invalid one.
+pub(super) fn dialog_request<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<DialogRequest, PageError> {
+    if request.exists("__ajax__") || request.exists("__wflow__") {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    let form_post =
+        request.is_post() && request.exists("__form__") && !request.exists("__getmethod__");
+    if form_post {
+        let token = request.str("__csrf__").unwrap_or_default();
+        if !viewer.is_valid_csrf_token(token, state.now())? {
+            return Err(PageError::Fallback("invalid CSRF tokens"));
+        }
+    }
+    Ok(DialogRequest {
+        dialog_post: form_post && request.nonempty_str("__dialog__").is_some(),
+        confirm: request.bool("confirm"),
+    })
+}
+
+/// `GET|POST /file/ui/detach/{objectPHID}/{filePHID}/`
+/// (`PhabricatorFileDetachController`).
+pub(crate) async fn detach<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path((object_phid, file_phid)): Path<(String, String)>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let kind = dialog_request(state, &viewer, &request)?;
+    let phids = (&Phid::new(object_phid), &Phid::new(file_phid));
+    let context = load_context(state, &viewer, phids).await?;
+    let (file_link, object_link) = context.links();
+    let cancel = context.file.uri.clone().unwrap_or_default();
+    let current = uri.path_and_query().map_or("/", |path| path.as_str());
+    let shell = Shell::for_user(state.config(), &viewer, "Detach File", current);
+    let dialog = FileDialog::new(shell, "Detach File", uri.path(), ("Close", &cancel));
+    let dialog = match &context.attachment {
+        None => dialog.paragraph(format!(
+            "The file {file_link} is not attached to the object {object_link}."
+        )),
+        Some(attachment) if attachment.mode == MODE_REFERENCE => dialog.paragraph(format!(
+            "The file {file_link} is referenced by the object {object_link}, but not \
+             attached to it, so it can not be detached."
+        )),
+        Some(attachment) if attachment.mode != MODE_ATTACH => dialog.paragraph(format!(
+            "The file {file_link} can not be detached from the object {object_link}."
+        )),
+        Some(_) if !kind.dialog_post => dialog
+            .paragraph(format!(
+                "Detach the file {file_link} from the object {object_link}?"
+            ))
+            .hidden("__dialog__", "1")
+            .submit("Detach File"),
+        Some(_) => {
+            return Err(PageError::Fallback(
+                "detaching files through the object's editor",
+            ));
+        }
+    };
+    Ok(Page(dialog).into_response())
+}
+
+/// `GET|POST /file/ui/curtain/attach/{objectPHID}/{filePHID}/`
+/// (`PhabricatorFileUICurtainAttachController`).
+pub(crate) async fn attach<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path((object_phid, file_phid)): Path<(String, String)>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let kind = dialog_request(state, &viewer, &request)?;
+    let phids = (&Phid::new(object_phid), &Phid::new(file_phid));
+    let context = load_context(state, &viewer, phids).await?;
+    let Some(attachment) = &context.attachment else {
+        return Err(PageError::NotFound);
+    };
+    let (file_link, object_link) = context.links();
+    let cancel = context.object.uri.clone().unwrap_or_default();
+    let current = uri.path_and_query().map_or("/", |path| path.as_str());
+    let shell = Shell::for_user(state.config(), &viewer, "Attach File", current);
+    let dialog = FileDialog::new(shell, "Attach File", uri.path(), ("Close", &cancel));
+    let dialog = if attachment.mode == MODE_ATTACH {
+        dialog.paragraph(format!(
+            "The file {file_link} is already attached to the object {object_link}."
+        ))
+    } else if !kind.dialog_post {
+        dialog
+            .paragraph(
+                "WARNING: This file is referenced by this object, but not formally attached \
+                 to it. Users who can see the object may not be able to see the file."
+                    .to_owned(),
+            )
+            .paragraph(format!(
+                "Do you want to attach the file {file_link} to the object {object_link}?"
+            ))
+            .hidden("__dialog__", "1")
+            .submit("Attach File")
+    } else if !kind.confirm {
+        dialog
+            .title("Confirm File Attachment")
+            .hidden("__dialog__", "1")
+            .hidden("confirm", "1")
+            .paragraph(
+                "IMPORTANT: If you attach this file to this object, any user who has \
+                 permission to view the object will be able to view and download the file!"
+                    .to_owned(),
+            )
+            .paragraph(format!(
+                "Really attach the file {file_link} to the object {object_link}, allowing \
+                 any user who can view the object to view and download the file?"
+            ))
+            .submit("Grant Permission")
+    } else {
+        return Err(PageError::Fallback(
+            "attaching files through the object's editor",
+        ));
+    };
+    Ok(Page(dialog).into_response())
+}

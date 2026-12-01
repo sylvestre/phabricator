@@ -12,7 +12,9 @@ A scenario posts one request as the user of the session cookie:
 
 A field which is a list or an object is sent JSON-encoded; `{D3}` and
 `{@alice}` are the PHIDs of revision D3 and user alice, as in
-`web-write-parity.py`. PHP answers through nginx with `X-Phab-Skip-Rust`;
+`web-write-parity.py`, and `{csrf}` a CSRF token of the session (from
+PHP's `/D1`, for the form posts of PHP's dialogs, like the icon picker's).
+PHP answers through nginx with `X-Phab-Skip-Rust`;
 Rust is asked directly (`http://phab-rust:8080`, from the stack's nginx
 container). A `421` from Rust is reported `left to PHP`. These requests
 don't write.
@@ -38,11 +40,22 @@ RUST_URL = "http://phab-rust:8080"
 NGINX = "phabricator-phabricator.test-1"
 
 
-def body(scenario):
+TOKENS = {}
+
+
+def csrf(phsid):
+    if phsid not in TOKENS:
+        TOKENS[phsid] = WWP.csrf_token(phsid, "/D1")
+    return TOKENS[phsid]
+
+
+def body(scenario, phsid):
     fields = {}
     for key, value in scenario.get("fields", {}).items():
         if not isinstance(value, str):
             value = json.dumps(value)
+        if value == "{csrf}":
+            value = csrf(phsid)
         fields[WWP.expand(key)] = WWP.expand(value)
     return urllib.parse.urlencode(fields)
 
@@ -78,7 +91,7 @@ def main():
     for path in args.files:
         with open(path) as scenarios:
             for scenario in json.load(scenarios):
-                data = body(scenario)
+                data = body(scenario, args.phsid)
                 url = WWP.expand(scenario["path"])
                 expected = php(url, data, args.phsid)
                 actual = rust(url, data, args.phsid)

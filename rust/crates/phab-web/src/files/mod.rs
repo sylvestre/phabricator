@@ -6,8 +6,10 @@
 //! shows what PHP would; files visible through objects Rust doesn't load
 //! go to PHP. Thumbnails made already redirect to their file ([`xform`]).
 
+mod curtain;
 mod data;
 mod document;
+mod iconset;
 mod transforms;
 mod xform;
 
@@ -24,8 +26,10 @@ use phab_conduit::Method as _;
 use phab_core::Phid;
 use serde_json::{Value, json};
 
+pub(crate) use curtain::{attach as curtain_attach, detach, list as curtain_list};
 pub(crate) use data::{data, download};
 pub(crate) use document::document;
+pub(crate) use iconset::select as iconset_select;
 pub(crate) use transforms::transforms;
 pub(crate) use xform::xform;
 
@@ -88,6 +92,72 @@ pub(crate) struct FilePage {
     created: String,
     size: String,
     dimensions: Option<String>,
+}
+
+/// A dialog of the Files application, shown as a page
+/// (`AphrontDialogView` outside a workflow).
+#[derive(Template)]
+#[template(path = "file_dialog.html")]
+pub(crate) struct FileDialog {
+    shell: Shell,
+    title: String,
+    /// Paragraphs, as HTML.
+    paragraphs_html: Vec<String>,
+    /// What comes before the buttons, as HTML.
+    body_html: Option<String>,
+    /// Where the form posts.
+    action: String,
+    hidden: Vec<(String, String)>,
+    submit: Option<String>,
+    /// The cancel button's text and URI.
+    cancel: (String, String),
+}
+
+impl FileDialog {
+    /// A dialog without paragraphs, form fields or a submit button.
+    pub(crate) fn new(
+        shell: Shell,
+        title: impl Into<String>,
+        action: impl Into<String>,
+        cancel: (&str, &str),
+    ) -> Self {
+        Self {
+            shell,
+            title: title.into(),
+            paragraphs_html: Vec::new(),
+            body_html: None,
+            action: action.into(),
+            hidden: Vec::new(),
+            submit: None,
+            cancel: (cancel.0.to_owned(), cancel.1.to_owned()),
+        }
+    }
+
+    /// `appendParagraph()`, of HTML.
+    pub(crate) fn paragraph(mut self, html: String) -> Self {
+        self.paragraphs_html.push(html);
+        self
+    }
+
+    pub(crate) fn body(mut self, html: String) -> Self {
+        self.body_html = Some(html);
+        self
+    }
+
+    pub(crate) fn hidden(mut self, name: &str, value: &str) -> Self {
+        self.hidden.push((name.to_owned(), value.to_owned()));
+        self
+    }
+
+    pub(crate) fn submit(mut self, text: &str) -> Self {
+        self.submit = Some(text.to_owned());
+        self
+    }
+
+    pub(crate) fn title(mut self, title: &str) -> Self {
+        title.clone_into(&mut self.title);
+        self
+    }
 }
 
 /// `GET /file/info/<phid>/`: a redirect to the file's page.

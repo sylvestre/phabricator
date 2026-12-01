@@ -372,6 +372,22 @@ fn file_routes<S: WebState>() -> Router<Arc<S>> {
             "/file/document/{key}/{phid}/",
             routing::get(files::document::<S>).post(files::document::<S>),
         )
+        .route(
+            "/file/ui/curtain/list/{phid}/",
+            crate::system::read_only(files::curtain_list::<S>),
+        )
+        .route(
+            "/file/ui/curtain/attach/{object}/{file}/",
+            routing::get(files::curtain_attach::<S>).post(files::curtain_attach::<S>),
+        )
+        .route(
+            "/file/ui/detach/{object}/{file}/",
+            routing::get(files::detach::<S>).post(files::detach::<S>),
+        )
+        .route(
+            "/file/iconset/{key}/select/",
+            routing::get(files::iconset_select::<S>).post(files::iconset_select::<S>),
+        )
 }
 
 /// Differential: the queue, revisions (whose path is the monogram route

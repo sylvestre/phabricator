@@ -223,6 +223,44 @@ impl Choices {
     }
 }
 
+/// An icon of `PhabricatorProjectIconSet::newIcons()`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetIcon {
+    /// `getKey()`.
+    pub key: String,
+    /// `getIcon()`: the Font Awesome class.
+    pub icon: String,
+    /// `getLabel()`.
+    pub label: String,
+    /// `getIsDisabled()`.
+    pub disabled: bool,
+}
+
+/// `PhabricatorIconSet::getIcons()` of the project icons: those of
+/// `projects.icons` but the milestone's, by key, the last specification
+/// of a key in the place of the first. `None` when a key, an icon or a
+/// name isn't a string.
+pub fn set_icons(config: &phab_core::Config) -> Option<Vec<SetIcon>> {
+    let set = IconSet::load(config);
+    let mut icons: Vec<SetIcon> = Vec::new();
+    for spec in set.icons() {
+        if spec["special"] == "milestone" {
+            continue;
+        }
+        let icon = SetIcon {
+            key: spec["key"].as_str()?.to_owned(),
+            icon: spec["icon"].as_str()?.to_owned(),
+            label: spec["name"].as_str()?.to_owned(),
+            disabled: phab_core::php::is_truthy(&spec["disabled"]),
+        };
+        match icons.iter_mut().find(|known| known.key == icon.key) {
+            Some(known) => *known = icon,
+            None => icons.push(icon),
+        }
+    }
+    Some(icons)
+}
+
 /// `PhabricatorIconSet::getIconLabel()`: the name of the icon `key` of
 /// `projects.icons`, disabled or not, or the key itself.
 pub fn icon_label(config: &phab_core::Config, key: &str) -> String {
