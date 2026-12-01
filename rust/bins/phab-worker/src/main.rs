@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use phab_worker::{
-    Executed, LeaseOwner, Worker, config_dir, connect, handlers, pull_daemon, repository_command,
+    Executed, LeaseOwner, Worker, config_dir, connect, gc, handlers, pull_daemon,
+    repository_command,
 };
 use tokio::sync::watch;
 use tracing_subscriber::layer::SubscriberExt;
@@ -14,6 +15,7 @@ use tracing_subscriber::{EnvFilter, Layer};
 const USAGE: &str = "usage: phab-worker [--once [--id <task id>]...]
        phab-worker repository <workflow> ... (see phab-worker repository --help)
        phab-worker pull-daemon [--no-discovery] [--not <repository>]... [<repository>...]
+       phab-worker garbage collect --collector <collector>
 
 Without arguments, runs the ported task classes until SIGTERM. With --once,
 leases at most one task (among the --id ones if given), runs it, prints what
@@ -26,6 +28,14 @@ const EXIT_NOTHING: u8 = 2;
 const EXIT_DECLINED: u8 = 3;
 /// Exit status for bad arguments.
 const EXIT_USAGE: u8 = 64;
+/// Exit status of `bin/` workflows for bad arguments
+/// (`PhutilArgumentUsageException`).
+const EXIT_ARGUMENT_USAGE: u8 = 77;
+
+const GARBAGE_USAGE: &str = "usage: phab-worker garbage collect --collector <collector>
+
+Runs a garbage collector until it finds no more garbage, as
+`bin/garbage collect` does. Exits 3 when a batch is left to PHP.";
 
 /// `--once` and its `--id`s: `None` to run as a daemon, no IDs for one
 /// task of any ID.
@@ -226,16 +236,103 @@ async fn pull_daemon(arguments: impl Iterator<Item = String>) -> std::process::E
     std::process::ExitCode::SUCCESS
 }
 
+/// `phab-worker garbage collect --collector <key>`: `bin/garbage collect`.
+async fn garbage(arguments: impl Iterator<Item = String>) -> std::process::ExitCode {
+    let mut key = None;
+    let mut collect = false;
+    let mut arguments = arguments.peekable();
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "collect" if !collect => collect = true,
+            "--collector" => key = arguments.next(),
+            "--help" | "-h" => {
+                println!("{GARBAGE_USAGE}");
+                return std::process::ExitCode::SUCCESS;
+            }
+            other => {
+                eprintln!("unknown argument: {other}\n\n{GARBAGE_USAGE}");
+                return std::process::ExitCode::from(EXIT_USAGE);
+            }
+        }
+    }
+    if !collect {
+        eprintln!("{GARBAGE_USAGE}");
+        return std::process::ExitCode::from(EXIT_USAGE);
+    }
+    let mut keys: Vec<&str> = gc::COLLECTORS
+        .iter()
+        .map(|collector| collector.key)
+        .collect();
+    keys.sort_unstable();
+    let keys = keys.join(", ");
+    let collector = match key.as_deref().filter(|key| !key.is_empty()) {
+        None => {
+            eprintln!("Specify a collector with \"--collector\". Valid collectors are: {keys}.");
+            return std::process::ExitCode::from(EXIT_ARGUMENT_USAGE);
+        }
+        Some(key) => {
+            let Some(collector) = gc::find(key) else {
+                eprintln!("No such collector \"{key}\". Choose a valid collector: {keys}.");
+                return std::process::ExitCode::from(EXIT_ARGUMENT_USAGE);
+            };
+            collector
+        }
+    };
+    tracing_subscriber::registry()
+        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")))
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
+        .init();
+    let (config, database) = match connect(&config_dir()).await {
+        Ok(context) => context,
+        Err(error) => {
+            eprintln!("{error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    if gc::lock_log_enabled(&config) {
+        eprintln!("left to PHP: global lock logs (daemon.lock-log)");
+        return std::process::ExitCode::from(EXIT_DECLINED);
+    }
+    println!("Collecting \"{}\" garbage...", collector.name);
+    let mut any = false;
+    loop {
+        match collector.run(&database, &config).await {
+            Ok(true) => any = true,
+            Ok(false) => break,
+            Err(gc::GcError::Unsupported(reason)) => {
+                eprintln!("left to PHP: {reason}");
+                return std::process::ExitCode::from(EXIT_DECLINED);
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+    }
+    if any {
+        println!("\nFinished collecting all the garbage.");
+    } else {
+        println!("\nCould not find any garbage to collect.");
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+/// The subcommands: `None` without one.
+async fn subcommand() -> Option<std::process::ExitCode> {
+    let mut arguments = std::env::args().skip(1);
+    let name = arguments.next()?;
+    Some(match name.as_str() {
+        "garbage" => garbage(arguments).await,
+        "repository" => repository(arguments).await,
+        "pull-daemon" => pull_daemon(arguments).await,
+        _ => return None,
+    })
+}
+
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    let mut arguments = std::env::args().skip(1).peekable();
-    if arguments.peek().map(String::as_str) == Some("repository") {
-        arguments.next();
-        return repository(arguments).await;
-    }
-    if arguments.peek().map(String::as_str) == Some("pull-daemon") {
-        arguments.next();
-        return pull_daemon(arguments).await;
+    if let Some(status) = subcommand().await {
+        return status;
     }
     let once = match parse_arguments(std::env::args().skip(1)) {
         Ok(once) => once,

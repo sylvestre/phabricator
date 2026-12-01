@@ -7,7 +7,10 @@
 //! `PhabricatorWorkerArchiveTask` would write.
 
 pub mod daemon;
+pub mod destruction;
 pub mod execute;
+pub mod gc;
+pub mod global_lock;
 pub mod handler;
 pub mod handlers;
 pub mod http;

@@ -1843,6 +1843,332 @@ pub const CONTRACT: &[TableContract] = &[
         table: "repository",
         columns: &["id", "details", "almanacServicePHID", "dateCreated"],
     },
+    // The garbage collectors, the destruction engine and the trigger daemon
+    // of `phab-worker`.
+    TableContract {
+        database: "conduit",
+        table: "conduit_methodcalllog",
+        columns: &["dateCreated"],
+    },
+    TableContract {
+        database: "conduit",
+        table: "conduit_token",
+        columns: &["expires", "dateCreated"],
+    },
+    TableContract {
+        database: "differential",
+        table: "differential_changeset_parse_cache",
+        columns: &["dateCreated"],
+    },
+    TableContract {
+        database: "differential",
+        table: "differential_viewstate",
+        columns: &["dateModified"],
+    },
+    TableContract {
+        database: "repository",
+        table: "repository_pullevent",
+        columns: &["epoch"],
+    },
+    TableContract {
+        database: "feed",
+        table: "feed_storynotification",
+        columns: &["primaryObjectPHID", "chronologicalKey"],
+    },
+    TableContract {
+        database: "herald",
+        table: "herald_transcript",
+        columns: &[
+            "objectPHID",
+            "time",
+            "objectTranscript",
+            "ruleTranscripts",
+            "conditionTranscripts",
+            "applyTranscripts",
+            "garbageCollected",
+        ],
+    },
+    TableContract {
+        database: "herald",
+        table: "herald_webhookrequest",
+        columns: &["dateCreated"],
+    },
+    TableContract {
+        database: "metamta",
+        table: "metamta_mail",
+        columns: &["id", "phid", "parameters", "dateCreated"],
+    },
+    TableContract {
+        database: "metamta",
+        table: "metamta_mailproperties",
+        columns: &["objectPHID"],
+    },
+    TableContract {
+        database: "metamta",
+        table: "edge",
+        columns: &["src", "type", "dst", "dateCreated", "seq"],
+    },
+    TableContract {
+        database: "user",
+        table: "user_log",
+        columns: &["dateCreated"],
+    },
+    TableContract {
+        database: "user",
+        table: "phabricator_session",
+        columns: &["sessionExpires"],
+    },
+    TableContract {
+        database: "auth",
+        table: "auth_challenge",
+        columns: &["challengeTTL"],
+    },
+    TableContract {
+        database: "auth",
+        table: "auth_temporarytoken",
+        columns: &["tokenExpires"],
+    },
+    TableContract {
+        database: "auth",
+        table: "auth_password",
+        columns: &["objectPHID"],
+    },
+    TableContract {
+        database: "cache",
+        table: "cache_general",
+        columns: &["cacheCreated", "cacheExpires"],
+    },
+    TableContract {
+        database: "cache",
+        table: "cache_markupcache",
+        columns: &["dateCreated"],
+    },
+    TableContract {
+        database: "daemon",
+        table: "daemon_locklog",
+        columns: &["dateCreated"],
+    },
+    TableContract {
+        database: "daemon",
+        table: "daemon_logevent",
+        columns: &["epoch"],
+    },
+    TableContract {
+        database: "daemon",
+        table: "daemon_log",
+        columns: &["dateModified"],
+    },
+    TableContract {
+        database: "worker",
+        table: "worker_archivetask",
+        columns: &["id", "dataID", "dateCreated"],
+    },
+    TableContract {
+        database: "worker",
+        table: "worker_activetask",
+        columns: &["objectPHID"],
+    },
+    TableContract {
+        database: "worker",
+        table: "worker_trigger",
+        columns: &[
+            "id",
+            "phid",
+            "triggerVersion",
+            "clockClass",
+            "clockProperties",
+            "actionClass",
+            "actionProperties",
+        ],
+    },
+    TableContract {
+        database: "worker",
+        table: "worker_triggerevent",
+        columns: &["id", "triggerID", "lastEventEpoch", "nextEventEpoch"],
+    },
+    TableContract {
+        database: "file",
+        table: "file",
+        columns: &["id", "phid", "storageEngine", "storageHandle", "ttl"],
+    },
+    TableContract {
+        database: "file",
+        table: "file_storageblob",
+        columns: &["id"],
+    },
+    TableContract {
+        database: "file",
+        table: "file_transformedfile",
+        columns: &["originalPHID", "transformedPHID"],
+    },
+    TableContract {
+        database: "file",
+        table: "file_transaction",
+        columns: &["id", "phid", "objectPHID"],
+    },
+    TableContract {
+        database: "file",
+        table: "file_transaction_comment",
+        columns: &["id", "phid", "transactionPHID"],
+    },
+    TableContract {
+        database: "file",
+        table: "file_filename_ngrams",
+        columns: &["objectID"],
+    },
+    TableContract {
+        database: "file",
+        table: "file_externalrequest",
+        columns: &["id", "filePHID", "ttl"],
+    },
+    TableContract {
+        database: "file",
+        table: "edge",
+        columns: &["src", "type", "dst", "dateCreated", "seq"],
+    },
+    TableContract {
+        database: "flag",
+        table: "flag",
+        columns: &["ownerPHID", "objectPHID"],
+    },
+    TableContract {
+        database: "search",
+        table: "search_indexversion",
+        columns: &["objectPHID"],
+    },
+    TableContract {
+        database: "system",
+        table: "system_actionlog",
+        columns: &["epoch"],
+    },
+    TableContract {
+        database: "system",
+        table: "system_destructionlog",
+        columns: &[
+            "id",
+            "objectClass",
+            "rootLogID",
+            "objectPHID",
+            "objectMonogram",
+            "epoch",
+        ],
+    },
+    TableContract {
+        database: "calendar",
+        table: "calendar_event",
+        columns: &[
+            "phid",
+            "isCancelled",
+            "importSourcePHID",
+            "utcInitialEpoch",
+            "utcUntilEpoch",
+        ],
+    },
+    TableContract {
+        database: "calendar",
+        table: "calendar_eventinvitee",
+        columns: &["eventPHID", "status"],
+    },
+    TableContract {
+        database: "differential",
+        table: "differential_revision_fngrams",
+        columns: &FERRET_NGRAMS,
+    },
+    TableContract {
+        database: "differential",
+        table: "differential_revision_fngrams_common",
+        columns: &FERRET_COMMON,
+    },
+    TableContract {
+        database: "passphrase",
+        table: "passphrase_credential_fngrams",
+        columns: &FERRET_NGRAMS,
+    },
+    TableContract {
+        database: "passphrase",
+        table: "passphrase_credential_fngrams_common",
+        columns: &FERRET_COMMON,
+    },
+    TableContract {
+        database: "calendar",
+        table: "calendar_event_fngrams",
+        columns: &FERRET_NGRAMS,
+    },
+    TableContract {
+        database: "calendar",
+        table: "calendar_event_fngrams_common",
+        columns: &FERRET_COMMON,
+    },
+    TableContract {
+        database: "dashboard",
+        table: "dashboard_dashboard_fngrams",
+        columns: &FERRET_NGRAMS,
+    },
+    TableContract {
+        database: "dashboard",
+        table: "dashboard_dashboard_fngrams_common",
+        columns: &FERRET_COMMON,
+    },
+    TableContract {
+        database: "dashboard",
+        table: "dashboard_panel_fngrams",
+        columns: &FERRET_NGRAMS,
+    },
+    TableContract {
+        database: "dashboard",
+        table: "dashboard_panel_fngrams_common",
+        columns: &FERRET_COMMON,
+    },
+    TableContract {
+        database: "dashboard",
+        table: "dashboard_portal_fngrams",
+        columns: &FERRET_NGRAMS,
+    },
+    TableContract {
+        database: "dashboard",
+        table: "dashboard_portal_fngrams_common",
+        columns: &FERRET_COMMON,
+    },
+    TableContract {
+        database: "project",
+        table: "project_project_fngrams",
+        columns: &FERRET_NGRAMS,
+    },
+    TableContract {
+        database: "project",
+        table: "project_project_fngrams_common",
+        columns: &FERRET_COMMON,
+    },
+    TableContract {
+        database: "repository",
+        table: "repository_repository_fngrams",
+        columns: &FERRET_NGRAMS,
+    },
+    TableContract {
+        database: "repository",
+        table: "repository_repository_fngrams_common",
+        columns: &FERRET_COMMON,
+    },
+    TableContract {
+        database: "repository",
+        table: "repository_commit_fngrams",
+        columns: &FERRET_NGRAMS,
+    },
+    TableContract {
+        database: "repository",
+        table: "repository_commit_fngrams_common",
+        columns: &FERRET_COMMON,
+    },
+    TableContract {
+        database: "user",
+        table: "user_user_fngrams",
+        columns: &FERRET_NGRAMS,
+    },
+    TableContract {
+        database: "user",
+        table: "user_user_fngrams_common",
+        columns: &FERRET_COMMON,
+    },
 ];
 
 /// The columns `phab_db::editor::insert_transaction()` writes.
