@@ -296,7 +296,13 @@ pub(crate) async fn upload_dialog<S: WebState>(
     visible.sort_by_key(|file| std::cmp::Reverse(file.id));
     let results: Vec<Value> = visible
         .iter()
-        .map(|file| Value::Object(dictionary(file, state.config())))
+        .map(|file| {
+            let mut dictionary = dictionary(file, state.config());
+            // Read back by `PhabricatorFileQuery`: Lisk gives the ID as a
+            // string.
+            dictionary.insert("id".to_owned(), json!(file.id.to_string()));
+            Value::Object(dictionary)
+        })
         .collect();
     Ok(ajax(state, &headers, &json!({ "files": results })))
 }

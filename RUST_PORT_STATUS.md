@@ -1257,3 +1257,19 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
 - Verified: `mozphab-jj.json` (admin) 10 same; jj contract 9 / 9 the same (the stack is
   the expected refusal); web tests 300 passed; revision pages unchanged in the page
   comparison.
+
+## 2026-12-01 (evening): Files
+
+- Rust pages (opt-in users): thumbnails PHP made already (`/file/xform/`), the hexdump,
+  image, void and source document engines (`/file/document/`, Ajax byte for byte), the
+  Referenced Files list, the icon picker (its Ajax answer byte for byte); and, routed
+  after parity, uploads (form, drag and drop, the upload dialog's answer), renaming and
+  alt text (`/file/edit/`), deleting (a Rust `PhabricatorFileEditor`, which queues
+  `FileDeletionWorker`). Left to PHP: new thumbnails (GD bytes), lightbox comments,
+  attach/detach posts (the object's own editor), compose and the image proxy.
+- Fixes: the upload dialog's answer gives file IDs as strings (read back through Lisk);
+  a location regex with `{4}` broke `nginx -t` (now quoted; agents must run the routing
+  test whenever they touch rust/nginx/).
+- Verified: `files.json` web writes (admin) 12 same / 7 to PHP; Ajax (files, hovercards,
+  relationship sources) 17 same / 15 to PHP; pages match; routing 249 ok.
+- Inventory: web 57 Rust / 136 partial / 18 ported not routed / 167 not ported.

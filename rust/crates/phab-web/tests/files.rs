@@ -1224,6 +1224,9 @@ async fn uploads(test_db: &TestDatabase) {
             ],
         )
         .await;
+        // The dialog reads the file back: its ID is a string, as Lisk gives it.
+        let mut answer = answer;
+        answer["id"] = json!(answer["id"].to_string());
         assert_eq!(payload(response).await, json!({"files": [answer]}));
     }
     // Without a token, PHP throws.
