@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 57 | – | 136 | 18 | 167 | 378 |
+| Web routes | 57 | – | 138 | 31 | 152 | 378 |
 
 All 3 methods not ported write.
 
