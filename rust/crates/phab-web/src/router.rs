@@ -385,6 +385,10 @@ fn file_routes<S: WebState>() -> Router<Arc<S>> {
             routing::get(files::detach::<S>).post(files::detach::<S>),
         )
         .route(
+            "/file/delete/{id}/",
+            routing::get(files::delete::<S>).post(files::delete::<S>),
+        )
+        .route(
             "/file/iconset/{key}/select/",
             routing::get(files::iconset_select::<S>).post(files::iconset_select::<S>),
         )

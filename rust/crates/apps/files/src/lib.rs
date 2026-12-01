@@ -7,6 +7,7 @@
 pub mod allocate;
 pub mod chunks;
 pub mod download;
+pub mod editor;
 pub mod info;
 pub mod mime;
 pub mod search;

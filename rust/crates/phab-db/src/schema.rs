@@ -903,6 +903,32 @@ pub const CONTRACT: &[TableContract] = &[
         table: "user_nametoken",
         columns: &["userID", "token"],
     },
+    // The Files web forms (`PhabricatorFileEditor`).
+    TableContract {
+        database: "file",
+        table: "file",
+        columns: &["name", "metadata", "isDeleted", "dateModified"],
+    },
+    TableContract {
+        database: "file",
+        table: "file_transaction",
+        columns: &[
+            "phid",
+            "authorPHID",
+            "objectPHID",
+            "viewPolicy",
+            "editPolicy",
+            "commentPHID",
+            "commentVersion",
+            "transactionType",
+            "oldValue",
+            "newValue",
+            "contentSource",
+            "metadata",
+            "dateCreated",
+            "dateModified",
+        ],
+    },
     TableContract {
         database: "user",
         table: "user_transaction",

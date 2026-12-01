@@ -8,6 +8,7 @@
 
 mod curtain;
 mod data;
+mod delete;
 mod document;
 mod iconset;
 mod transforms;
@@ -28,6 +29,7 @@ use serde_json::{Value, json};
 
 pub(crate) use curtain::{attach as curtain_attach, detach, list as curtain_list};
 pub(crate) use data::{data, download};
+pub(crate) use delete::delete;
 pub(crate) use document::document;
 pub(crate) use iconset::select as iconset_select;
 pub(crate) use transforms::transforms;

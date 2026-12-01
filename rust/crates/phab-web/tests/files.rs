@@ -74,6 +74,8 @@ async fn setup() -> Option<TestDatabase> {
         "file",
         "harbormaster",
         "search",
+        "worker",
+        "herald",
     ])
     .await?;
     test_db
@@ -915,6 +917,110 @@ async fn icon_sets(test_db: &TestDatabase) {
     );
 }
 
+/// The rows of a query of one string column (`CONCAT_WS('|', ...)`).
+async fn rows_of(test_db: &TestDatabase, sql: &str) -> Vec<String> {
+    use phab_db::sqlx::Row as _;
+    let sql = sql.replace("{ns}", test_db.database().namespace());
+    phab_db::sqlx::query(&sql)
+        .fetch_all(test_db.database().pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| String::from_utf8(row.get::<Vec<u8>, _>(0)).unwrap())
+        .collect()
+}
+
+/// Deleting F3, Root's download.
+async fn deletes(test_db: &TestDatabase) {
+    let dialog = page(test_db, "/file/delete/3/", ROOT).await;
+    assert!(dialog.contains("Really delete file?"), "{dialog}");
+    assert!(
+        dialog.contains("<p>Permanently delete \"a.zip\"? This action can not be undone.</p>"),
+        "{dialog}"
+    );
+    // Alice can see it, not edit it: PHP's policy page.
+    assert_eq!(
+        fallback(test_db, "/file/delete/3/", &[("cookie", ALICE)]).await,
+        "a file the viewer can't edit"
+    );
+    let response = get(test_db, "/file/delete/5/", &[("cookie", ROOT)]).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = post_form(
+        test_db,
+        "/file/delete/3/",
+        ROOT,
+        &[("__form__", "1"), ("__csrf__", "nope")],
+    )
+    .await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("invalid CSRF tokens")
+    );
+
+    let token = csrf_token(test_db, "PHID-USER-root", "root-token").await;
+    let response = post_form(
+        test_db,
+        "/file/delete/3/",
+        ROOT,
+        &[("__form__", "1"), ("__csrf__", token.as_str())],
+    )
+    .await;
+    let reason = header_value(&response, FALLBACK_HEADER).map(str::to_owned);
+    assert_eq!(response.status(), StatusCode::FOUND, "{reason:?}");
+    assert_eq!(
+        header_value(&response, "location"),
+        Some("http://phab.test/file/")
+    );
+    assert_eq!(
+        rows_of(
+            test_db,
+            "SELECT CONCAT_WS('|', isDeleted, metadata, dateModified) \
+             FROM `{ns}_file`.file WHERE id = 3"
+        )
+        .await,
+        [format!("1|[]|{NOW}")]
+    );
+    let transactions = rows_of(
+        test_db,
+        "SELECT CONCAT_WS('|', authorPHID, transactionType, oldValue, newValue, contentSource) \
+         FROM `{ns}_file`.file_transaction WHERE objectPHID = 'PHID-FILE-3'",
+    )
+    .await;
+    assert_eq!(
+        transactions,
+        ["PHID-USER-root|file:delete|\"active\"|true|{\"source\":\"web\",\"params\":[]}"]
+    );
+    let tasks = rows_of(
+        test_db,
+        "SELECT CONCAT_WS('|', t.taskClass, t.priority, d.data) FROM `{ns}_worker`.worker_activetask t \
+         JOIN `{ns}_worker`.worker_taskdata d ON d.id = t.dataID ORDER BY t.id",
+    )
+    .await;
+    assert_eq!(tasks.len(), 2, "{tasks:?}");
+    assert_eq!(
+        tasks[0],
+        "FileDeletionWorker|3000|{\"objectPHID\":\"PHID-FILE-3\"}"
+    );
+    assert!(
+        tasks[1].starts_with(
+            "PhabricatorApplicationTransactionPublishWorker|1000|{\"objectPHID\":\"PHID-FILE-3\",\
+             \"actorPHID\":\"PHID-USER-root\",\"xactionPHIDs\":[\"PHID-XACT-FILE-"
+        ),
+        "{tasks:?}"
+    );
+    assert!(
+        tasks[1].contains(
+            "\"mailToPHIDs\":[\"PHID-USER-root\",\"PHID-USER-root\"],\"mailCCPHIDs\":[],\
+             \"feedNotifyPHIDs\":[\"PHID-USER-root\"],\"feedRelatedPHIDs\":[\"PHID-FILE-3\",\
+             \"PHID-USER-root\"],\"feedShouldPublish\":true,\"mailShouldSend\":true"
+        ),
+        "{tasks:?}"
+    );
+    // Deleted now.
+    let response = get(test_db, "/file/delete/3/", &[("cookie", ROOT)]).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn files() {
     let Some(test_db) = setup().await else {
@@ -926,5 +1032,6 @@ async fn files() {
     documents(&test_db).await;
     curtain_dialogs(&test_db).await;
     icon_sets(&test_db).await;
+    deletes(&test_db).await;
     test_db.drop_databases().await;
 }
