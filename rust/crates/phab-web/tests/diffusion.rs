@@ -141,6 +141,8 @@ async fn setup() -> Option<Fixture> {
         "cache",
         "search",
         "daemon",
+        "worker",
+        "herald",
     ])
     .await?;
     let directory = tempfile::tempdir().expect("a temporary directory");
@@ -1330,6 +1332,168 @@ async fn logs(fixture: &Fixture) {
     );
 }
 
+/// The rows `sql` selects, as one `line` column each.
+async fn lines(fixture: &Fixture, sql: &str) -> Vec<String> {
+    let database = fixture.test_db.database();
+    let sql = sql.replace("{ns}", database.namespace());
+    phab_db::sqlx::query(&sql)
+        .fetch_all(database.pool())
+        .await
+        .unwrap_or_else(|error| panic!("{sql}: {error}"))
+        .iter()
+        .map(|row| phab_db::rows::text(row, "line").expect("a line"))
+        .collect()
+}
+
+/// A request as root; a form post when `pairs` is given, with `__form__`
+/// and a valid CSRF token.
+fn root_request(path: &str, pairs: Option<&[(&str, &str)]>, token: &str) -> Request<Body> {
+    let Some(pairs) = pairs else {
+        return Request::get(path)
+            .header(header::COOKIE, ROOT)
+            .body(Body::empty())
+            .unwrap();
+    };
+    let mut all = vec![("__form__", "1"), ("__csrf__", token)];
+    all.extend_from_slice(pairs);
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(&all)
+        .finish();
+    Request::post(path)
+        .header(header::COOKIE, ROOT)
+        .header(header::HOST, "phabricator.test")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+/// The repository writes of the management pages, as root.
+async fn edits(fixture: &Fixture) {
+    // The token of the dialog's form.
+    let (_, _, dialog) = answer(
+        fixture,
+        root_request("/diffusion/GIT/edit/activate/", None, ""),
+    )
+    .await;
+    let marker = "name=\"__csrf__\" value=\"";
+    let start = dialog.find(marker).expect("a CSRF token") + marker.len();
+    let token = &dialog[start..start + dialog[start..].find('"').unwrap()];
+    let (status, reason, _) = answer(fixture, get_request("/diffusion/GIT/edit/activate/")).await;
+    check_eq!(
+        (status, reason),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "repositories the viewer can't edit".to_owned()
+        )
+    );
+    for (path, text) in [
+        ("/diffusion/GIT/edit/activate/", "Deactivate Repository"),
+        ("/diffusion/GIT/edit/publish/", "Disable Publishing"),
+        ("/diffusion/GIT/edit/update/", "Schedule Update"),
+        ("/diffusion/GIT/edit/dangerous/", "Unprotectable Repository"),
+        ("/diffusion/GIT/edit/enormous/", "enormous changes"),
+        ("/diffusion/GIT/edit/delete/", "./bin/remove destroy rGIT"),
+        ("/diffusion/GIT/uri/disable/100/", "Disable URI"),
+        ("/diffusion/GIT/uri/disable/102/", "Builtin URI"),
+    ] {
+        let (status, _, page) = answer(fixture, root_request(path, None, token)).await;
+        check_eq!(status, StatusCode::OK);
+        check!(page.contains(text), page);
+    }
+    let (status, ..) = answer(
+        fixture,
+        root_request("/diffusion/GIT/uri/disable/999/", None, token),
+    )
+    .await;
+    check_eq!(status, StatusCode::NOT_FOUND);
+    let (status, reason, _) = answer(
+        fixture,
+        root_request("/diffusion/GIT/edit/activate/", Some(&[]), "nope"),
+    )
+    .await;
+    check_eq!(
+        (status, reason),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "invalid CSRF tokens".to_owned()
+        )
+    );
+
+    for path in [
+        "/diffusion/GIT/edit/activate/",
+        "/diffusion/GIT/edit/publish/",
+        "/diffusion/GIT/edit/update/",
+    ] {
+        let response = send_with_base(fixture, root_request(path, Some(&[]), token)).await;
+        if response.status() != StatusCode::FOUND {
+            let reason = response.headers().get(FALLBACK_HEADER).cloned();
+            fail(format!("{path}: {reason:?}"));
+            continue;
+        }
+        check_eq!(response.status(), StatusCode::FOUND);
+        check_eq!(
+            response
+                .headers()
+                .get(header::LOCATION)
+                .map(|value| value.to_str().unwrap().to_owned())
+                .unwrap_or_default(),
+            "http://phabricator.test/diffusion/GIT/manage/basics/"
+        );
+    }
+    check_eq!(
+        lines(
+            fixture,
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, authorPHID, \
+               contentSource) AS line FROM `{ns}_repository`.repository_transaction \
+             WHERE objectPHID = 'PHID-REPO-git' ORDER BY id"
+        )
+        .await,
+        [
+            "repo:activate true \"inactive\" PHID-USER-root {\"source\":\"web\",\"params\":[]}",
+            "repo:notify 1 0 PHID-USER-root {\"source\":\"web\",\"params\":[]}",
+        ]
+    );
+    check_eq!(
+        lines(
+            fixture,
+            "SELECT details AS line FROM `{ns}_repository`.repository WHERE id = 1"
+        )
+        .await,
+        [
+            "{\"tracking-enabled\":\"inactive\",\"description\":\"The **test** repository\",\
+             \"newly-initialized\":false,\"herald-disabled\":1}"
+        ]
+    );
+    check_eq!(
+        lines(
+            fixture,
+            "SELECT statusCode AS line FROM `{ns}_repository`.repository_statusmessage \
+             WHERE repositoryID = 1 AND statusType = 'needs-update'"
+        )
+        .await,
+        ["okay"]
+    );
+
+    let response = send_with_base(
+        fixture,
+        root_request("/diffusion/GIT/uri/disable/101/", Some(&[]), token),
+    )
+    .await;
+    check_eq!(response.status(), StatusCode::FOUND);
+    check_eq!(
+        lines(
+            fixture,
+            "SELECT CONCAT_WS(' ', isDisabled, (SELECT CONCAT_WS(' ', transactionType, \
+               oldValue, newValue, contentSource) FROM \
+               `{ns}_repository`.repository_uritransaction WHERE objectPHID = u.phid \
+               ORDER BY id DESC LIMIT 1)) AS line FROM `{ns}_repository`.repository_uri u \
+             WHERE id = 101"
+        )
+        .await,
+        ["1 diffusion.uri.disable 0 1 {\"source\":\"web\",\"params\":[]}"]
+    );
+}
+
 #[tokio::test]
 async fn diffusion_pages() {
     let Some(fixture) = setup().await else {
@@ -1348,6 +1512,7 @@ async fn diffusion_pages() {
     uris_refs_and_lint(&fixture).await;
     ajax_endpoints(&fixture).await;
     logs(&fixture).await;
+    edits(&fixture).await;
     let Fixture {
         test_db,
         _directory: directory,

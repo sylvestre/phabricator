@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 61 | – | 158 | 18 | 141 | 378 |
+| Web routes | 61 | – | 158 | 25 | 134 | 378 |
 
 All 3 methods not ported write.
 
@@ -443,15 +443,15 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/{repo}/compare/` | `DiffusionCompareController` | Rust | Git, with the commit graph and the "Compare Against" dialog, whose post goes to PHP (421) |
 | `/{repo}/manage/[{panel}/]` | `DiffusionRepositoryManagePanelsController` | partial | read-only: Basics, Policies, Storage, Limits, Branches, Staging Area, Symbols; URIs, History, cluster repositories and Spaces 421 |
 | `/{repo}/uri/view/{id}/` | `DiffusionRepositoryURIViewController` | partial | a URI which is not builtin (`uris.rs`): its display URI, credential support, I/O and display, and the curtain; URIs with transactions (the timeline) or a credential (Passphrase), builtin URIs in use and URIs `PhutilURI` may read differently 421 |
-| `/{repo}/uri/disable/{id}/` | `DiffusionRepositoryURIDisableController` | not ported | write (form or action) |
+| `/{repo}/uri/disable/{id}/` | `DiffusionRepositoryURIDisableController` | ported, not routed | write (`diffusion/edit.rs`): the dialog, the builtin URI dialog, and the post through the Rust `diffusion.uri.edit` editor with a web content source (`diffusion.uri.disable`, the final effects on the repository); scenarios in `parity/web-writes/diffusion-admin.json` (admin's session). Repositories the viewer can't edit (PHP's policy page), hosted, Mercurial and cluster repositories, workflow requests, invalid CSRF tokens and what the editors leave to PHP 421 |
 | `/{repo}/uri/edit/[{id}/][{editAction}/]` | `DiffusionRepositoryURIEditController` | not ported | write (form or action) |
 | `/{repo}/uri/credential/{id}/{edit\|remove}/` | `DiffusionRepositoryURICredentialController` | not ported | write (form or action) |
-| `/{repo}/edit/activate/` | `DiffusionRepositoryEditActivateController` | not ported | write (form or action) |
-| `/{repo}/edit/dangerous/` | `DiffusionRepositoryEditDangerousController` | not ported | write (form or action) |
-| `/{repo}/edit/enormous/` | `DiffusionRepositoryEditEnormousController` | not ported | write (form or action) |
-| `/{repo}/edit/delete/` | `DiffusionRepositoryEditDeleteController` | not ported | write (form or action) |
-| `/{repo}/edit/update/` | `DiffusionRepositoryEditUpdateController` | not ported | write (form or action) |
-| `/{repo}/edit/publish/` | `DiffusionRepositoryEditPublishingController` | not ported | write (form or action) |
+| `/{repo}/edit/activate/` | `DiffusionRepositoryEditActivateController` | ported, not routed | write (`diffusion/edit.rs`): the dialog and the post through the Rust `diffusion.repository.edit` editor with a web content source (`repo:activate`); scenarios in `parity/web-writes/diffusion-admin.json` (admin's session). Repositories the viewer can't edit (PHP's policy page), hosted, Mercurial and cluster repositories, workflow requests, invalid CSRF tokens and what the editors leave to PHP 421 |
+| `/{repo}/edit/dangerous/` | `DiffusionRepositoryEditDangerousController` | ported, not routed | write (`diffusion/edit.rs`): the "Unprotectable Repository" dialog of repositories this server doesn't host, which writes nothing (hosted repositories, whose post writes `repo:dangerous`, are PHP's); scenarios in `parity/web-writes/diffusion-admin.json` (admin's session). Repositories the viewer can't edit (PHP's policy page), hosted, Mercurial and cluster repositories, workflow requests, invalid CSRF tokens and what the editors leave to PHP 421 |
+| `/{repo}/edit/enormous/` | `DiffusionRepositoryEditEnormousController` | ported, not routed | write (`diffusion/edit.rs`): as `dangerous/`: the dialog of repositories this server doesn't host; scenarios in `parity/web-writes/diffusion-admin.json` (admin's session). Repositories the viewer can't edit (PHP's policy page), hosted, Mercurial and cluster repositories, workflow requests, invalid CSRF tokens and what the editors leave to PHP 421 |
+| `/{repo}/edit/delete/` | `DiffusionRepositoryEditDeleteController` | ported, not routed | write (`diffusion/edit.rs`): PHP's dialog, which only gives the `bin/remove destroy` command; scenarios in `parity/web-writes/diffusion-admin.json` (admin's session). Repositories the viewer can't edit (PHP's policy page), hosted, Mercurial and cluster repositories, workflow requests, invalid CSRF tokens and what the editors leave to PHP 421 |
+| `/{repo}/edit/update/` | `DiffusionRepositoryEditUpdateController` | ported, not routed | write (`diffusion/edit.rs`): the dialog and the post through the Rust `diffusion.looksoon` (the `needs-update` message); scenarios in `parity/web-writes/diffusion-admin.json` (admin's session). Repositories the viewer can't edit (PHP's policy page), hosted, Mercurial and cluster repositories, workflow requests, invalid CSRF tokens and what the editors leave to PHP 421 |
+| `/{repo}/edit/publish/` | `DiffusionRepositoryEditPublishingController` | ported, not routed | write (`diffusion/edit.rs`): the dialog and the post through the Rust `diffusion.repository.edit` editor with a web content source (`repo:notify`); scenarios in `parity/web-writes/diffusion-admin.json` (admin's session). Repositories the viewer can't edit (PHP's policy page), hosted, Mercurial and cluster repositories, workflow requests, invalid CSRF tokens and what the editors leave to PHP 421 |
 | `/{repo}/pathtree/{dblob...}` | `DiffusionPathTreeController` | Rust | JSON of "Locate File" (repository pages) |
 | `/{repo}[/*]` | `DiffusionRepositoryDefaultController` | not ported | catch-all of repository URIs (redirects); Git clients never send the opt-in cookie |
 | `/diffusion/[query/{queryKey}/[{queryAction}/]]` | `DiffusionRepositoryListController` | partial | builtin queries (Active, All); saved queries, filters and query actions 421 |

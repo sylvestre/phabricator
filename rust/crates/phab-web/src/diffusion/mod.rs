@@ -22,6 +22,7 @@ mod commit_list;
 mod commits;
 mod compare;
 mod document;
+mod edit;
 mod global;
 mod graph;
 mod history;
@@ -671,10 +672,15 @@ async fn dispatch<S: WebState>(
         "" | "repository" if rest.is_empty() || action == "repository" => "repository",
         "browse" | "history" | "branches" | "tags" | "commit" | "blame" | "lastmodified"
         | "change" | "compare" | "pathtree" | "manage" | "clone" | "refs" | "lint" | "document"
-        | "diff" | "uri" => action,
+        | "diff" | "uri" | "edit" => action,
         _ => return Err(PageError::Fallback("a Diffusion page not ported")),
     };
-    if request.body.is_some() && !matches!(action, "lastmodified" | "document" | "diff") {
+    if request.body.is_some()
+        && !matches!(
+            action,
+            "lastmodified" | "document" | "diff" | "uri" | "edit"
+        )
+    {
         return Err(PageError::Fallback("a form post"));
     }
     let load = |blob: Option<Blob>| {
@@ -744,22 +750,48 @@ async fn dispatch<S: WebState>(
         };
         return manage::page(&*state, &viewer, context, panel.as_deref()).await;
     }
-    if action == "uri" {
-        let id = match blob
-            .strip_prefix("view/")
-            .and_then(|id| id.strip_suffix('/'))
-        {
-            Some(id) if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) => id
-                .parse()
-                .map_err(|_| PageError::Fallback("an unusual URI ID"))?,
-            _ => return Err(PageError::Fallback("a Diffusion page not ported")),
+    if action == "uri" || action == "edit" {
+        // `uri/{view|disable}/<id>/` and `edit/<action>/`.
+        let segments: Vec<&str> = blob.strip_suffix('/').unwrap_or("-/").split('/').collect();
+        let id = match segments.as_slice() {
+            [_, id] if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) => Some(
+                id.parse::<i64>()
+                    .map_err(|_| PageError::Fallback("an unusual URI ID"))?,
+            ),
+            _ => None,
         };
-        offset(query)?;
+        let known = match (action, segments.as_slice(), id) {
+            ("uri", ["view" | "disable", _], Some(_)) => true,
+            ("edit", [page], None) => matches!(
+                *page,
+                "activate" | "update" | "publish" | "dangerous" | "enormous" | "delete"
+            ),
+            _ => false,
+        };
+        if !known {
+            return Err(PageError::Fallback("a Diffusion page not ported"));
+        }
+        let page = segments[0];
+        if query.is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("a query string the pages don't read"));
+        }
+        if page == "view" && request.body.is_some() {
+            return Err(PageError::Fallback("a form post"));
+        }
         let context = match load(None).await {
             Ok(context) => context,
             Err(response) => return Ok(*response),
         };
-        return uris::view(&*state, &viewer, context, id).await;
+        let post = edit::Post {
+            uri: request.uri.clone(),
+            headers: request.headers.clone(),
+            body: request.body.clone(),
+        };
+        return match (page, id) {
+            ("view", Some(id)) => uris::view(&*state, &viewer, context, id).await,
+            ("disable", Some(id)) => edit::disable_uri(&*state, &viewer, context, (id, post)).await,
+            _ => edit::repository(&*state, &viewer, context, (page, post)).await,
+        };
     }
     if matches!(action, "clone" | "diff") && !blob.is_empty() {
         return Err(PageError::Fallback("a Diffusion page not ported"));

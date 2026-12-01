@@ -17,6 +17,7 @@ use phab_app_differential::repository;
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::{PhidType, php};
+use phab_db::editor::CONDUIT_SOURCE;
 use phab_db::{Database, rows};
 use serde_json::{Map, Value, json};
 
@@ -395,11 +396,25 @@ async fn plan(
     Ok((transactions, edited, errors))
 }
 
+/// Applies the transactions of `request` (its `objectIdentifier` and
+/// `transactions`, as `diffusion.repository.edit` reads them) on an existing
+/// repository, with the content source `source`
+/// (`phab_db::editor::CONDUIT_SOURCE` or `WEB_SOURCE`), for the web forms
+/// which make the same edits.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`], before anything is written, for what is
+/// left to PHP, and PHP's validation errors.
+pub async fn apply(request: &ApiRequest<'_>, source: &'static str) -> Result<Value, MethodError> {
+    RepositoryEdit::run(request, source).await
+}
+
 /// `diffusion.repository.edit`.
 pub struct RepositoryEdit;
 
 impl RepositoryEdit {
-    async fn run(request: &ApiRequest<'_>) -> Result<Value, MethodError> {
+    async fn run(request: &ApiRequest<'_>, source: &'static str) -> Result<Value, MethodError> {
         let raw = edit::raw_transactions(request)?;
         let Some(identifier) = edit::identifier(request)? else {
             return Err(unsupported("creating repositories"));
@@ -423,7 +438,9 @@ impl RepositoryEdit {
         }
 
         let database = &request.context.database;
-        let publication = Publication::new(database, actor, row.phid.clone(), transactions).await?;
+        let mut publication =
+            Publication::new(database, actor, row.phid.clone(), transactions).await?;
+        publication.content_source = source;
         let now = request.now;
         let mut transaction = database.pool().begin().await?;
         // Lisk saves every column; only these change.
@@ -477,7 +494,7 @@ impl Method for RepositoryEdit {
     }
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
-        Box::pin(Self::run(request))
+        Box::pin(Self::run(request, CONDUIT_SOURCE))
     }
 }
 

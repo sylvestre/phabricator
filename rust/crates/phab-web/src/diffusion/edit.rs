@@ -1,0 +1,413 @@
+//! The repository writes of the management pages, made as PHP's make
+//! them: activating or deactivating (`edit/activate/`,
+//! `DiffusionRepositoryEditActivateController`), scheduling an update
+//! (`edit/update/`, `DiffusionRepositoryEditUpdateController`), enabling
+//! or disabling publishing (`edit/publish/`,
+//! `DiffusionRepositoryEditPublishingController`), enabling or disabling a
+//! URI (`uri/disable/<id>/`, `DiffusionRepositoryURIDisableController`),
+//! and the dialogs which don't write: dangerous and enormous changes of
+//! repositories this server doesn't host (`edit/dangerous/`,
+//! `edit/enormous/`), and deleting (`edit/delete/`, a command to run).
+//!
+//! The posts run the Rust editors of `diffusion.repository.edit`,
+//! `diffusion.uri.edit` and `diffusion.looksoon` with a web content source;
+//! the GET pages are PHP's dialogs. The forms post what PHP's dialogs post
+//! (nothing but the CSRF token), so the replay of a post Rust leaves to
+//! PHP is PHP's own.
+//!
+//! Left to PHP (`421`, before writing): repositories the viewer can't edit
+//! (PHP raises a policy exception), workflow (Ajax) requests, invalid
+//! CSRF tokens, hosted repositories (the pages leave them to PHP),
+//! read-only installs, and every edit the editors leave to PHP (cluster
+//! repositories, repositories with builtin URIs in use, URIs `PhutilURI`
+//! may read differently...).
+
+use axum::body::Bytes;
+use axum::http::{HeaderMap, Method, Uri};
+use axum::response::{IntoResponse, Response};
+use phab_app_differential::repository;
+use phab_app_diffusion::look_soon::LookSoon;
+use phab_conduit::Method as _;
+use phab_db::editor::WEB_SOURCE;
+use serde_json::{Map, Value, json};
+
+use super::Context;
+use super::manage::doclink;
+use crate::error::PageError;
+use crate::harbormaster::internal;
+use crate::login::request::LoginRequest;
+use crate::project_edit::{self, dialog_page};
+use crate::state::WebState;
+use crate::viewer::WebUser;
+use crate::web_edit;
+
+/// A write page's request: its method, URI, headers and body.
+pub(crate) struct Post {
+    pub(crate) uri: Uri,
+    pub(crate) headers: HeaderMap,
+    pub(crate) body: Option<Bytes>,
+}
+
+impl Post {
+    fn request(&self) -> LoginRequest {
+        let method = if self.body.is_some() {
+            Method::POST
+        } else {
+            Method::GET
+        };
+        LoginRequest::new(
+            method,
+            self.uri.clone(),
+            self.headers.clone(),
+            &self.body.clone().unwrap_or_default(),
+        )
+    }
+}
+
+/// `loadDiffusionContextForEdit()`: PHP's query requires `CAN_EDIT` and
+/// raises a policy exception without it.
+async fn require_edit<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    context: &Context,
+) -> Result<(), PageError> {
+    let can_edit = repository::can_edit(
+        state.database(),
+        state.config(),
+        &viewer.user.viewer(),
+        &context.repository,
+        state.now(),
+    )
+    .await
+    .map_err(internal)?;
+    if can_edit {
+        Ok(())
+    } else {
+        Err(PageError::Fallback("repositories the viewer can't edit"))
+    }
+}
+
+/// Runs `apply` (an editor's entry point) as the viewer with `params`.
+async fn run_editor<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    params: Value,
+    method: Editor,
+) -> Result<(), PageError> {
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let Value::Object(params) = params else {
+        return Err(internal(std::io::Error::other(
+            "parameters which are not a map",
+        )));
+    };
+    let context = web_edit::context(state);
+    let request = web_edit::request(state, &context, viewer, params);
+    let result = match method {
+        Editor::Repository => {
+            phab_app_diffusion::repository_edit::apply(&request, WEB_SOURCE).await
+        }
+        Editor::Uri => phab_app_diffusion::uri_edit::apply(&request, WEB_SOURCE).await,
+        Editor::LookSoon => LookSoon.execute(&request).await,
+    };
+    result.map_err(project_edit::method_error)?;
+    Ok(())
+}
+
+/// The editors the pages run.
+#[derive(Debug, Clone, Copy)]
+enum Editor {
+    Repository,
+    Uri,
+    LookSoon,
+}
+
+/// One repository transaction, as `objectIdentifier` and `transactions`.
+fn transaction(id: i64, kind: &str, value: &Value) -> Value {
+    json!({
+        "objectIdentifier": id,
+        "transactions": [{"type": kind, "value": value}],
+    })
+}
+
+/// A dialog: its title, paragraphs, submit button and documentation link.
+struct Dialog {
+    title: &'static str,
+    paragraphs: Vec<String>,
+    submit: Option<&'static str>,
+    link: Option<&'static str>,
+}
+
+impl Dialog {
+    fn new(title: &'static str, paragraphs: &[&str], submit: Option<&'static str>) -> Self {
+        Self {
+            title,
+            paragraphs: paragraphs.iter().map(|text| (*text).to_owned()).collect(),
+            submit,
+            link: None,
+        }
+    }
+}
+
+/// The dialogs of `edit/<action>/` which only explain: the protections
+/// this server can't give a repository it doesn't host, and deleting.
+fn explaining_dialog(repository: &repository::Repository, action: &str) -> Option<Dialog> {
+    let unprotectable = |what: &str| Dialog {
+        title: "Unprotectable Repository",
+        paragraphs: vec![format!(
+            "This repository can not be protected from {what} changes because this server does \
+             not control what users are allowed to push to it."
+        )],
+        submit: None,
+        link: None,
+    };
+    Some(match action {
+        "dangerous" => unprotectable("dangerous"),
+        "enormous" => unprotectable("enormous"),
+        "delete" => Dialog {
+            title: "Delete Repository",
+            paragraphs: vec![
+                "To permanently destroy this repository, run this command from the command line:"
+                    .to_owned(),
+                format!(
+                    "phabricator/ $ ./bin/remove destroy {}",
+                    super::uris::readable_argument(&repository.monogram())
+                ),
+                "Repositories can not be permanently destroyed from the web interface. See \
+                 Permanently Destroying Data in the documentation for more information."
+                    .to_owned(),
+            ],
+            submit: None,
+            link: Some("Permanently Destroying Data"),
+        },
+        _ => return None,
+    })
+}
+
+/// The confirmation dialog of `edit/<action>/` before its post.
+fn confirmation(repository: &repository::Repository, action: &str) -> Dialog {
+    match action {
+        "activate" if repository.is_tracked() => Dialog::new(
+            "Deactivate Repository",
+            &[
+                "If you deactivate this repository, it will no longer be updated. Observation and \
+               mirroring will cease, and pushing and pulling will be disabled. You can \
+               reactivate the repository later.",
+            ],
+            Some("Deactivate Repository"),
+        ),
+        "activate" => {
+            let is_new = repository
+                .detail("newly-initialized")
+                .is_some_and(phab_core::php::is_truthy);
+            let body = if is_new {
+                "This repository will observe an existing remote repository. It will begin \
+                 fetching changes from the remote."
+            } else {
+                "This repository will resume updates, observation, mirroring, and serving any \
+                 configured read and write traffic."
+            };
+            Dialog::new("Activate Repository", &[body], Some("Activate Repository"))
+        }
+        "publish" if !is_publishing_disabled(repository.detail("herald-disabled")) => Dialog::new(
+            "Disable Publishing",
+            &[
+                "If you disable publishing for this repository, new commits will not: send \
+                 email, publish feed stories, trigger audits, or trigger Herald.",
+                "This option is most commonly used to temporarily allow a major repository \
+                 maintenance operation (like a history rewrite) to occur with minimal \
+                 disruption to users.",
+            ],
+            Some("Disable Publishing"),
+        ),
+        "publish" => Dialog::new(
+            "Reactivate Publishing",
+            &[
+                "If you reactivate publishing for this repository, new commits that become \
+                 reachable from permanent refs will: send email, publish feed stories, trigger \
+                 audits, and trigger Herald.",
+                "Commits which became reachable from a permanent ref while publishing was \
+                 disabled will not trigger these actions retroactively.",
+            ],
+            Some("Reactivate Publishing"),
+        ),
+        _ => {
+            let name = "Diffusion User Guide: Repository Updates";
+            let mut dialog = Dialog::new(
+                "Update Repository Now",
+                &[
+                    "Normally, repositories are automatically updated based on how much time \
+                     has elapsed since the last commit. This helps reduce load if you have a \
+                     large number of mostly inactive repositories, which is common.",
+                    "You can manually schedule an update for this repository. The daemons will \
+                     perform the update as soon as possible. This may be helpful if you have \
+                     just made a commit to a rarely used repository.",
+                ],
+                Some("Schedule Update"),
+            );
+            dialog.paragraphs.push(format!(
+                "To learn more about how repositories are updated, read {name} in the \
+                 documentation."
+            ));
+            dialog.link = Some(name);
+            dialog
+        }
+    }
+}
+
+/// `GET|POST <repository>/edit/<action>/`.
+pub(crate) async fn repository<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    context: Context,
+    (action, post): (&str, Post),
+) -> Result<Response, PageError> {
+    require_edit(state, viewer, &context).await?;
+    let repository = &context.repository;
+    let panel = format!("{}manage/basics/", repository.uri());
+    let request = post.request();
+    // Neither hosted (the pages leave them to PHP) nor a cluster's: these
+    // dialogs only explain, and their posts show them again.
+    let explaining = explaining_dialog(repository, action);
+    if request.is_post() && explaining.is_none() {
+        web_edit::check_form_post(state, viewer, &request)?;
+        let (params, editor) = match action {
+            "activate" => {
+                let status = if repository.is_tracked() {
+                    "inactive"
+                } else {
+                    "active"
+                };
+                (
+                    transaction(repository.id, "status", &json!(status)),
+                    Editor::Repository,
+                )
+            }
+            "publish" => {
+                let disabled = is_publishing_disabled(repository.detail("herald-disabled"));
+                (
+                    transaction(repository.id, "publish", &json!(disabled)),
+                    Editor::Repository,
+                )
+            }
+            _ => (
+                json!({"repositories": [repository.phid.as_str()]}),
+                Editor::LookSoon,
+            ),
+        };
+        run_editor(state, viewer, params, editor).await?;
+        return Ok(request.redirect(state.config(), &panel));
+    }
+    let dialog = explaining.unwrap_or_else(|| confirmation(repository, action));
+    let page = dialog_page(
+        state,
+        viewer,
+        &post.uri,
+        (dialog.title, dialog.paragraphs, dialog.submit),
+        Vec::new(),
+        panel,
+    );
+    Ok(match dialog.link {
+        Some(name) => page.with_link(name, doclink(name)).into_response(),
+        None => page.into_response(),
+    })
+}
+
+/// `isPublishingDisabled()`, as a boolean.
+fn is_publishing_disabled(value: Option<&Value>) -> bool {
+    value.is_some_and(phab_core::php::is_truthy)
+}
+
+/// A `repository_uri` row of the repository: its builtin protocol and
+/// whether it is disabled; `None` when the repository has no URI `id`.
+async fn uri_row<S: WebState>(
+    state: &S,
+    context: &Context,
+    id: i64,
+) -> Result<Option<(bool, bool)>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT builtinProtocol, isDisabled FROM {} WHERE id = ? AND repositoryPHID = ?",
+        database.table("repository", "repository_uri")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(id)
+        .bind(context.repository.phid.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    row.map(|row| {
+        let builtin = phab_db::rows::opt_text(&row, "builtinProtocol")?
+            .is_some_and(|protocol| phab_core::php::is_truthy_str(&protocol));
+        Ok((builtin, phab_db::rows::int(&row, "isDisabled")? != 0))
+    })
+    .transpose()
+}
+
+/// `GET|POST <repository>/uri/disable/<id>/`.
+pub(crate) async fn disable_uri<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    context: Context,
+    (id, post): (i64, Post),
+) -> Result<Response, PageError> {
+    require_edit(state, viewer, &context).await?;
+    let (builtin, disabled) = uri_row(state, &context, id)
+        .await?
+        .ok_or(PageError::NotFound)?;
+    let view = format!("{}uri/view/{id}/", context.repository.uri());
+    let uri = &post.uri;
+    if builtin {
+        return Ok(dialog_page(
+            state,
+            viewer,
+            uri,
+            (
+                "Builtin URI",
+                vec![
+                    "You can not manually disable builtin URIs. To hide a builtin URI, \
+                     configure its \"Display\" behavior instead."
+                        .to_owned(),
+                ],
+                None,
+            ),
+            Vec::new(),
+            view,
+        )
+        .into_response());
+    }
+    let request = post.request();
+    if request.is_post() {
+        web_edit::check_form_post(state, viewer, &request)?;
+        let mut params = Map::new();
+        params.insert("objectIdentifier".to_owned(), json!(id));
+        params.insert(
+            "transactions".to_owned(),
+            json!([{"type": "disable", "value": !disabled}]),
+        );
+        run_editor(state, viewer, Value::Object(params), Editor::Uri).await?;
+        return Ok(request.redirect(state.config(), &view));
+    }
+    let (title, body) = if disabled {
+        (
+            "Enable URI",
+            "Enable this URI? Any configured behaviors will begin working again.",
+        )
+    } else {
+        (
+            "Disable URI",
+            "Disable this URI? It will no longer be observed, fetched, mirrored, served or \
+             shown to users.",
+        )
+    };
+    Ok(dialog_page(
+        state,
+        viewer,
+        uri,
+        (title, vec![body.to_owned()], Some(title)),
+        Vec::new(),
+        view,
+    )
+    .into_response())
+}
