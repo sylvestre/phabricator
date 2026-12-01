@@ -6,7 +6,9 @@ use std::sync::Arc;
 use axum::body::{self, Body};
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
-use phab_core::{Config, hash};
+use phab_auth::Outcome;
+use phab_auth::csrf::{self, CsrfSecret};
+use phab_core::{Config, Phid, hash};
 use phab_db::Database;
 use phab_db::testing::TestDatabase;
 use phab_web::{FALLBACK_HEADER, WebState};
@@ -68,6 +70,7 @@ async fn setup() -> Option<TestDatabase> {
         "daemon",
         "metamta",
         "application",
+        "conduit",
     ])
     .await?;
     test_db
@@ -575,6 +578,311 @@ async fn activity_logs(test_db: &TestDatabase) {
     );
 }
 
+/// Posts a form as alice, with `__form__` and a valid CSRF token unless
+/// `token` is given.
+async fn post_as_alice(
+    test_db: &TestDatabase,
+    path: &str,
+    pairs: &[(&str, &str)],
+    token: Option<&str>,
+) -> Response {
+    let Outcome::Done(key) = csrf::load_key(test_db.database()).await.unwrap() else {
+        panic!("no CSRF key");
+    };
+    let secret = CsrfSecret::for_session(
+        &Phid::new("PHID-USER-alice"),
+        &"a".repeat(64),
+        &session_key("alice-token"),
+    );
+    let valid = csrf::new_token(&secret, &key, NOW).unwrap();
+    let mut all = vec![("__form__", "1"), ("__csrf__", token.unwrap_or(&valid))];
+    all.extend_from_slice(pairs);
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(&all)
+        .finish();
+    let config = Config::default();
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    phab_web::router::<State>()
+        .with_state(state)
+        .oneshot(
+            Request::post(path)
+                .header(header::COOKIE, ALICE)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+fn base_config() -> Config {
+    let mut config = Config::default();
+    let serde_json::Value::Object(values) = serde_json::json!({
+        "phabricator.base-uri": "http://phabricator.test/",
+    }) else {
+        unreachable!();
+    };
+    config.push_layer("test", values);
+    config
+}
+
+async fn small_system_pages(test_db: &TestDatabase) {
+    // `accountSecret` is a `binary(64)`: the forms' CSRF tokens need all of it.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET accountSecret = '{}' WHERE userName = 'alice'",
+            "a".repeat(64)
+        ))
+        .await;
+    // Object names.
+    let response = send(
+        test_db,
+        base_config(),
+        Request::get("/object/@alice/"),
+        ALICE,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "http://phabricator.test/p/alice/"
+    );
+    let response = send(
+        test_db,
+        base_config(),
+        Request::get("/object/@nobody/"),
+        ALICE,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = get(test_db, "/object/T5/", ALICE).await;
+    assert_eq!(fallback_reason(&response), "objects of other names");
+    let response = get(test_db, "/object/@alice/?__ajax__=1", ALICE).await;
+    assert_eq!(fallback_reason(&response), "a query string");
+
+    // Read-only mode explanations.
+    let config = page(test_db, "/readonly/config/", ALICE).await;
+    assert!(
+        config.contains("Administrative Read-Only Mode</h1>"),
+        "{config}"
+    );
+    assert!(config.contains("<tt>cluster.read-only</tt>"));
+    assert!(!config.contains("Cluster Database Status"));
+    let severed = page(test_db, "/readonly/severed/", ROOT).await;
+    assert!(severed.contains("served from a replica database"));
+    assert!(severed.contains("<a href=\"/config/cluster/databases/\">Cluster Database Status</a>"));
+    assert!(severed.contains(">Panic!</a>"));
+    let response = get(test_db, "/readonly/other/", ALICE).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = get(test_db, "/readonly/config/?__wflow__=1", ALICE).await;
+    assert_eq!(fallback_reason(&response), "a workflow request");
+
+    // The choosers of PHP's pages.
+    let response = post_as_alice(
+        test_db,
+        "/services/encoding/",
+        &[("encoding", "UTF-8")],
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        text(response).await,
+        "for (;;);{\"error\":null,\"payload\":{\"encoding\":\"UTF-8\"}}"
+    );
+    let response = post_as_alice(test_db, "/services/highlight/", &[], None).await;
+    assert_eq!(
+        text(response).await,
+        "for (;;);{\"error\":null,\"payload\":{\"highlight\":null}}"
+    );
+    let response = post_as_alice(test_db, "/services/viewas/", &[("engine", "a/b")], None).await;
+    assert_eq!(
+        text(response).await,
+        "for (;;);{\"error\":null,\"payload\":{\"engine\":\"a\\/b\"}}"
+    );
+    let response = post_as_alice(test_db, "/services/encoding/", &[], Some("bad")).await;
+    assert_eq!(fallback_reason(&response), "an invalid CSRF token");
+    let response =
+        post_as_alice(test_db, "/services/encoding/", &[("encoding[]", "x")], None).await;
+    assert_eq!(fallback_reason(&response), "an array parameter");
+    let response = get(test_db, "/services/encoding/", ALICE).await;
+    assert_eq!(fallback_reason(&response), "the chooser dialog");
+}
+
+async fn robots_favicon_and_typeahead_help(test_db: &TestDatabase) {
+    let robots = send(
+        test_db,
+        base_config(),
+        Request::get("/robots.txt").header(header::HOST, "phabricator.test"),
+        ALICE,
+    )
+    .await;
+    assert_eq!(robots.status(), StatusCode::OK);
+    assert_eq!(
+        robots.headers()[header::CACHE_CONTROL],
+        "max-age=7200, public"
+    );
+    assert_eq!(
+        robots.headers()[header::CONTENT_TYPE],
+        "text/plain; charset=utf-8"
+    );
+    assert_eq!(
+        text(robots).await,
+        "User-Agent: *\nDisallow: /diffusion/\nDisallow: /source/\nCrawl-delay: 1\n"
+    );
+    let other = send(
+        test_db,
+        base_config(),
+        Request::get("/robots.txt").header(header::HOST, "elsewhere.test"),
+        ALICE,
+    )
+    .await;
+    assert_eq!(fallback_reason(&other), "another site");
+    let favicon = send(
+        test_db,
+        base_config(),
+        Request::get("/favicon.ico").header(header::HOST, "phabricator.test"),
+        ALICE,
+    )
+    .await;
+    assert_eq!(fallback_reason(&favicon), "a favicon template PHP creates");
+
+    // Typeahead function help.
+    let help = page(
+        test_db,
+        "/typeahead/help/DifferentialReviewerDatasource/",
+        ALICE,
+    )
+    .await;
+    assert!(help.contains("Typeahead Function Help"), "{help}");
+    assert!(help.contains("Select a blocking reviewer."));
+    let help = page(
+        test_db,
+        "/typeahead/help/PhabricatorPeopleDatasource/",
+        ALICE,
+    )
+    .await;
+    assert!(!help.contains("blocking"));
+    let response = get(
+        test_db,
+        "/typeahead/help/ManiphestTaskPriorityDatasource/",
+        ALICE,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "a datasource not ported");
+    let response = get(
+        test_db,
+        "/typeahead/help/PhabricatorPeopleDatasource/?parameters=%7B%7D",
+        ALICE,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "datasource parameters");
+}
+
+async fn daemon_logs_and_bulk_jobs(test_db: &TestDatabase) {
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_daemon`.daemon_log (id, daemon, host, pid, argv, \
+               explicitArgv, dateCreated, dateModified, status, runningAsUser, daemonID) VALUES \
+             (1, 'PhabricatorTaskmasterDaemon', 'web1', 42, '[\"--trace\",\"x\"]', '[]', 1, \
+               {fresh}, 'run', 'phd', 'd1'), \
+             (2, 'PhabricatorTriggerDaemon', 'web1', 43, '[]', '[]', 1, 1, 'dead', 'phd', 'd2'); \
+             INSERT INTO `{{ns}}_worker`.worker_bulkjob (id, phid, authorPHID, jobTypeKey, \
+               status, parameters, size, isSilent, dateCreated, dateModified) VALUES \
+             (1, 'PHID-BULK-1', 'PHID-USER-alice', 'transaction.edit', 'confirm', \
+               '{{\"doneURI\":\"/differential/\"}}', 3, 0, 1, 1), \
+             (2, 'PHID-BULK-2', 'PHID-USER-root', 'transaction.edit', 'complete', \
+               '{{\"doneURI\":\"/differential/\"}}', 2, 0, 1, 1), \
+             (3, 'PHID-BULK-3', 'PHID-USER-root', 'export', 'running', '[]', 1, 0, 1, 1); \
+             INSERT INTO `{{ns}}_worker`.worker_bulktask (bulkJobPHID, objectPHID, status, \
+               data) VALUES \
+             ('PHID-BULK-2', 'PHID-DREV-1', 'done', '[]'), \
+             ('PHID-BULK-2', 'PHID-DREV-2', 'fail', '[]')",
+            fresh = NOW - 60,
+        ))
+        .await;
+    let response = get(test_db, "/daemon/log/", ALICE).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    let logs = page(test_db, "/daemon/log/", ROOT).await;
+    assert!(
+        logs.contains("<a href=\"/daemon/log/1/\">PhabricatorTaskmasterDaemon</a>"),
+        "{logs}"
+    );
+    assert!(logs.contains("Dead"));
+    let log = page(test_db, "/daemon/log/1/", ROOT).await;
+    assert!(log.contains("<dt>Running as</dt><dd>phd</dd>"), "{log}");
+    assert!(log.contains("--trace\nx</textarea>"));
+    assert!(log.contains("reported a status update recently (within 6 m)."));
+    let response = get(test_db, "/daemon/log/9/", ROOT).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    test_db
+        .execute("UPDATE `{ns}_daemon`.daemon_log SET dateModified = 1 WHERE id = 1")
+        .await;
+    let response = get(test_db, "/daemon/log/", ROOT).await;
+    assert_eq!(fallback_reason(&response), "daemon statuses PHP updates");
+
+    let job = page(test_db, "/daemon/bulk/view/1/", ROOT).await;
+    assert!(job.contains("<dt>Status</dt><dd>Confirming</dd>"), "{job}");
+    assert!(job.contains("href=\"/daemon/bulk/monitor/1/\""));
+    let export = page(test_db, "/daemon/bulk/view/3/", ROOT).await;
+    assert!(export.contains("Exporting Data..."), "{export}");
+
+    let confirm = page(test_db, "/daemon/bulk/monitor/1/", ALICE).await;
+    assert!(confirm.contains("Confirm Bulk Job"), "{confirm}");
+    assert!(confirm.contains("affect 3 object(s)."));
+    assert!(confirm.contains("<tt>phabricator/ $ ./bin/bulk make-silent --id 1</tt>"));
+    let waiting = page(test_db, "/daemon/bulk/monitor/1/", ROOT).await;
+    assert!(waiting.contains("Waiting For Confirmation"));
+    let response = post_as_alice(test_db, "/daemon/bulk/monitor/1/", &[], None).await;
+    assert_eq!(fallback_reason(&response), "starting a bulk job");
+    let complete = page(test_db, "/daemon/bulk/monitor/2/", ALICE).await;
+    assert!(complete.contains("Bulk Job 2: Complete"), "{complete}");
+    assert!(complete.contains("Done: 1, Failed: 1"));
+    assert!(complete.contains("name=\"done\""));
+    let response = post_as_alice(test_db, "/daemon/bulk/monitor/2/", &[("done", "1")], None).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(response.headers()[header::LOCATION], "/differential/");
+}
+
+async fn conduit_logs_and_mail_lists(test_db: &TestDatabase) {
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_conduit`.conduit_methodcalllog (id, connectionID, method, \
+               error, duration, dateCreated, dateModified, callerPHID) VALUES \
+             (1, NULL, 'conduit.ping', '', 1234, {NOW}, {NOW}, 'PHID-USER-alice'), \
+             (2, NULL, 'user.whoami', 'ERR-CONDUIT-CORE', 5, {NOW}, {NOW}, 'PHID-USER-root'); \
+             INSERT INTO `{{ns}}_metamta`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-MTAM-1', 57, 'PHID-USER-alice', 1, 0)"
+        ))
+        .await;
+    let mine = page(test_db, "/conduit/log/", ALICE).await;
+    assert!(mine.contains("<td>conduit.ping</td>"), "{mine}");
+    assert!(!mine.contains("user.whoami"));
+    assert!(mine.contains("1,234 us"));
+    let all = page(test_db, "/conduit/log/query/all/", ALICE).await;
+    assert!(all.contains("ERR-CONDUIT-CORE"), "{all}");
+    let view = page(test_db, "/conduit/log/view/anything/", ALICE).await;
+    assert!(view.contains("<td>conduit.ping</td>"));
+    let response = get(test_db, "/conduit/log/query/abcdef/", ALICE).await;
+    assert_eq!(fallback_reason(&response), "a saved call log query");
+
+    let inbox = page(test_db, "/mail/", ALICE).await;
+    assert!(inbox.contains("Mail 1: Hi"), "{inbox}");
+    let outbox = page(test_db, "/mail/query/outbox/", ALICE).await;
+    assert!(
+        outbox.contains("No results found for this query."),
+        "{outbox}"
+    );
+    let outbox = page(test_db, "/mail/query/outbox/", ROOT).await;
+    assert!(outbox.contains("Mail 2: Content Redacted"), "{outbox}");
+    // Mail 1 has no `from`: its actor isn't among those who may see it.
+    assert!(!outbox.contains("Mail 1: Hi"));
+}
+
 /// One set of databases for every page: creating them is what makes
 /// these tests slow.
 #[tokio::test]
@@ -591,5 +899,9 @@ async fn system_pages() {
     spaces_mail_help_and_search(&test_db).await;
     the_home_page_and_its_menu(&test_db).await;
     activity_logs(&test_db).await;
+    small_system_pages(&test_db).await;
+    robots_favicon_and_typeahead_help(&test_db).await;
+    daemon_logs_and_bulk_jobs(&test_db).await;
+    conduit_logs_and_mail_lists(&test_db).await;
     test_db.drop_databases().await;
 }

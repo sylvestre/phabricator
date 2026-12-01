@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 61 | – | 191 | 18 | 108 | 378 |
+| Web routes | 63 | – | 205 | 18 | 92 | 378 |
 
 All 3 methods not ported write.
 
@@ -325,8 +325,8 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 |---|---|---|---|
 | `/conduit/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorConduitListController` | partial | builtin queries (Modern, All), from the method catalog (`scripts/generate-catalogs.php`); saved queries go to PHP |
 | `/conduit/method/{method}/` | `PhabricatorConduitConsoleController` | partial | properties, description and parameters; methods with documentation pages (search and edit engines) go to PHP, and the "Call Method" form stays PHP's |
-| `/conduit/log/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorConduitLogController` | not ported | admin: call log (search engine) |
-| `/conduit/log/view/{view}/` | `PhabricatorConduitLogController` | not ported | admin: call log (search engine) |
+| `/conduit/log/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorConduitLogController` | partial | the builtin queries (My Calls, My Deprecated Calls, All, Deprecated; every user may see the log), method statuses from the catalog; saved queries and more than a page go to PHP |
+| `/conduit/log/view/{view}/` | `PhabricatorConduitLogController` | partial | the default query, as PHP (which ignores `{view}`) |
 | `/conduit/token/` | `PhabricatorConduitTokenController` | not ported | shows (and on first use creates) the CLI token |
 | `/conduit/token/edit/[{id}/]` | `PhabricatorConduitTokenEditController` | Rust | generates and shows the viewer's tokens (and bots' for administrators), behind the TOTP high security prompt; other users' tokens, non-TOTP factors and workflow dialogs 421 |
 | `/conduit/token/terminate/[{id}/]` | `PhabricatorConduitTokenTerminateController` | Rust | expires one or all of the viewer's tokens (and bots' for administrators), behind the TOTP high security prompt; other users' tokens, non-TOTP factors and workflow dialogs 421 |
@@ -361,11 +361,11 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 |---|---|---|---|
 | `/daemon/` | `PhabricatorDaemonConsoleController` | Rust | admin: completed, queued, leased and upcoming tasks, live daemons (their status computed, not saved as PHP does) and triggers |
 | `/daemon/task/{id}/` | `PhabricatorWorkerTaskDetailController` | partial | admin: a task and its retries; the tasks of Harbormaster and of the commit parsers, whose data PHP renders, go to PHP |
-| `/daemon/log/` | `PhabricatorDaemonLogListController` | not ported | admin: daemon logs |
-| `/daemon/log/{id}/` | `PhabricatorDaemonLogViewController` | not ported | admin: daemon log |
+| `/daemon/log/` | `PhabricatorDaemonLogListController` | partial | admin: every daemon log (PHP's daemons'; Rust's write none); a page with a status PHP downgrades and saves, or more than a page, goes to PHP |
+| `/daemon/log/{id}/` | `PhabricatorDaemonLogViewController` | partial | admin: a daemon's details; a status PHP downgrades and saves goes to PHP |
 | `/daemon/bulk/[query/{queryKey}/]` | `PhabricatorDaemonBulkJobListController` | partial | builtin queries (Authored, All); saved queries go to PHP |
-| `/daemon/bulk/monitor/{id}/` | `PhabricatorDaemonBulkJobMonitorController` | not ported | admin: bulk job monitor |
-| `/daemon/bulk/view/{id}/` | `PhabricatorDaemonBulkJobViewController` | not ported | admin: bulk job |
+| `/daemon/bulk/monitor/{id}/` | `PhabricatorDaemonBulkJobMonitorController` | partial | the dialogs as pages (confirmation, waiting, progress) and the "Continue" post of finished jobs; starting a job (`PhabricatorWorkerBulkJobEditor`), Ajax requests and other job types 421 |
+| `/daemon/bulk/view/{id}/` | `PhabricatorDaemonBulkJobViewController` | partial | author, status and the job type's actions (bulk edits, data exports); the timeline is left out; other job types 421 |
 
 ### Dashboard (`PhabricatorDashboardApplication`)
 
@@ -494,7 +494,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 |---|---|---|---|
 | `/feed/{id}/` | `PhabricatorFeedDetailController` | Rust | new: one story; `?text=1` and stories Rust can't render 421 |
 | `/feed/[query/{queryKey}/]` | `PhabricatorFeedListController` | partial | `/feed/` (`?userPHIDs=`, paging) and the builtin queries `all` and `projects` (new), with the stories of revisions, commits, projects and application policies; saved queries 421, stories whose titles aren't ported are counted in a notice |
-| `/feed/transactions/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorFeedTransactionListController` | not ported | transaction search engine page; read-only |
+| `/feed/transactions/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorFeedTransactionListController` | not ported | transaction search engine page; read-only, but its one builtin query merges the newest transactions of every application's transaction table (`PhabricatorFeedTransactionQuery`), each with its object's policy and its `getTitle()`, which Rust has for revisions only |
 
 ### Files (`PhabricatorFilesApplication`)
 
@@ -605,7 +605,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 
 | Route | Controller | Port | Note |
 |---|---|---|---|
-| `/mail/[query/{queryKey}/]` | `PhabricatorMetaMTAMailListController` | not ported | mail search engine page; read-only |
+| `/mail/[query/{queryKey}/]` | `PhabricatorMetaMTAMailListController` | partial | the builtin queries (Inbox: recipient edges; Outbox: actor), filtered by PHP's mail policy (the `from` parameter and the recipients), subjects of sensitive mail redacted; mail to projects or lists, saved queries and more than a page go to PHP |
 | `/mail/detail/{id}/` | `PhabricatorMetaMTAMailViewController` | partial | message, headers, delivery and metadata for the sender and the recipients; mail to projects or lists, encryption reasons and routing rules go to PHP |
 
 ### Notifications (`PhabricatorNotificationsApplication`)
@@ -739,14 +739,14 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 |---|---|---|---|
 | `/status/` | `PhabricatorStatusController` | not ported | load balancer health check; trivial, but keep it on PHP while PHP serves pages |
 | `/debug/` | `PhabricatorDebugController` | not ported | debug page (off in production) |
-| `/favicon*ico` | `PhabricatorFaviconController` | not ported | static |
-| `/robots*txt` | `PhabricatorRobotsPlatformController` | not ported | static |
-| `/services/encoding/` | `PhabricatorSystemSelectEncodingController` | not ported | dialog of PHP pages |
-| `/services/highlight/` | `PhabricatorSystemSelectHighlightController` | not ported | dialog of PHP pages |
-| `/services/viewas/` | `PhabricatorSystemSelectViewAsController` | not ported | dialog of PHP pages |
-| `/readonly/{reason}/` | `PhabricatorSystemReadOnlyController` | not ported | read-only mode explanation; static |
-| `/object/{name}/` | `PhabricatorSystemObjectController` | not ported | object name redirect (`/object/D1/`); read-only, small |
-| `/robots*txt` | `PhabricatorRobotsResourceController` | not ported | static |
+| `/favicon*ico` | `PhabricatorFaviconController` | partial | the redirect to the 64x64 icon PHP composed and stored (`file_transformedfile`, its cache key checked against PHP's); composing it, custom `ui.favicons` and other sites 421 |
+| `/robots*txt` | `PhabricatorRobotsPlatformController` | Rust | PHP's rules, bytes and cache headers; hosts PHP's platform site doesn't serve 421 |
+| `/services/encoding/` | `PhabricatorSystemSelectEncodingController` | partial | the dialog's post (`AphrontAjaxResponse`, byte for byte); the dialog, invalid CSRF tokens and array values 421 |
+| `/services/highlight/` | `PhabricatorSystemSelectHighlightController` | partial | the dialog's post (`AphrontAjaxResponse`, byte for byte); the dialog, invalid CSRF tokens and array values 421 |
+| `/services/viewas/` | `PhabricatorSystemSelectViewAsController` | partial | the dialog's post (`AphrontAjaxResponse`, byte for byte); the dialog, invalid CSRF tokens and array values 421 |
+| `/readonly/{reason}/` | `PhabricatorSystemReadOnlyController` | partial | the explanation of each reason as a page; Ajax (workflow) requests 421 |
+| `/object/{name}/` | `PhabricatorSystemObjectController` | partial | the redirect for the names and objects `phid.lookup` reads (`D1`, `@user`, `#tag`, PHIDs of users, revisions, diffs, projects, repositories); other names and query strings 421 |
+| `/robots*txt` | `PhabricatorRobotsResourceController` | Rust | the file domain's rules, as PHP sends them |
 
 ### Transactions (`PhabricatorTransactionsApplication`)
 
@@ -780,7 +780,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | Route | Controller | Port | Note |
 |---|---|---|---|
 | `/typeahead/{browse\|class}/[{class}/]` | `PhabricatorTypeaheadModularDatasourceController` | partial | `class/` of users, projects and (blocking) reviewers, byte for byte; browsing, functions, away users and other datasources 421 |
-| `/typeahead/help/{class}/` | `PhabricatorTypeaheadFunctionHelpController` | not ported | help page of typeahead functions |
+| `/typeahead/help/{class}/` | `PhabricatorTypeaheadFunctionHelpController` | partial | PHP's remarkup document for the datasources Rust implements (users, projects, reviewers); other classes and `parameters` 421 |
 
 ### ReviewHelper (`PhabricatorReviewHelperApplication`)
 

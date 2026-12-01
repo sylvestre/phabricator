@@ -1,0 +1,9 @@
+[
+  {"name": "choosing an encoding", "path": "/services/encoding/", "fields": {"__form__": "1", "__csrf__": "{csrf}", "__ajax__": "true", "__wflow__": "true", "__metablock__": "1", "encoding": "ISO-8859-1"}},
+  {"name": "choosing the default encoding", "path": "/services/encoding/", "fields": {"__form__": "1", "__csrf__": "{csrf}", "__ajax__": "true", "__wflow__": "true", "__metablock__": "1", "encoding": ""}},
+  {"name": "choosing a highlighting", "path": "/services/highlight/", "fields": {"__form__": "1", "__csrf__": "{csrf}", "__ajax__": "true", "__wflow__": "true", "__metablock__": "2", "highlight": "rust"}},
+  {"name": "a highlighting post without a choice", "path": "/services/highlight/", "fields": {"__form__": "1", "__csrf__": "{csrf}", "__ajax__": "true", "__wflow__": "true", "__metablock__": "2"}},
+  {"name": "choosing a document engine", "path": "/services/viewas/", "fields": {"__form__": "1", "__csrf__": "{csrf}", "__ajax__": "true", "__wflow__": "true", "__metablock__": "3", "engine": "source", "options": "source,hexdump"}},
+  {"name": "the encoding dialog (left to PHP)", "path": "/services/encoding/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "1", "encoding": "UTF-8"}},
+  {"name": "the document engine dialog (left to PHP)", "path": "/services/viewas/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "3", "options": "source,hexdump"}}
+]

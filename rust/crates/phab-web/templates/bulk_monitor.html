@@ -1,0 +1,20 @@
+{% extends "layout.html" %}
+{% block content %}
+<section class="dialog" aria-labelledby="dialog-title">
+  <h1 id="dialog-title">{{ title }}</h1>
+  {%- for paragraph in paragraphs %}
+  <p>{{ paragraph|safe }}</p>
+  {%- endfor %}
+  <form class="settings-form" method="post" action="{{ action }}">
+    {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+    <input type="hidden" name="__form__" value="1">
+    {%- if done %}
+    <input type="hidden" name="done" value="1">
+    {%- endif %}
+    {%- if let Some(submit) = submit %}
+    <button type="submit">{{ submit }}</button>
+    {%- endif %}
+    <a href="{{ details }}">Details</a>
+  </form>
+</section>
+{% endblock %}

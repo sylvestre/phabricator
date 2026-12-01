@@ -9,14 +9,21 @@
 pub(crate) mod applications;
 pub(crate) mod catalog;
 pub(crate) mod conduit;
+pub(crate) mod conduit_log;
 pub(crate) mod config;
+pub(crate) mod daemon_logs;
 pub(crate) mod daemons;
 pub(crate) mod help;
 pub(crate) mod home;
 pub(crate) mod mail;
+pub(crate) mod object;
 pub(crate) mod policy;
+pub(crate) mod readonly;
 pub(crate) mod search;
+pub(crate) mod services;
+pub(crate) mod site;
 pub(crate) mod spaces;
+pub(crate) mod typeahead_help;
 
 use std::sync::Arc;
 
@@ -274,9 +281,28 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             "/daemon/bulk/query/{key}/",
             read_only(daemons::bulk_query::<S>),
         )
+        .route("/daemon/log/", read_only(daemon_logs::log_list::<S>))
+        .route("/daemon/log/{id}/", read_only(daemon_logs::log_view::<S>))
+        .route(
+            "/daemon/bulk/view/{id}/",
+            read_only(daemon_logs::bulk_view::<S>),
+        )
+        .route(
+            "/daemon/bulk/monitor/{id}/",
+            routing::any(daemon_logs::bulk_monitor::<S>),
+        )
         .route("/conduit/", read_only(conduit::list::<S>))
         .route("/conduit/query/{key}/", read_only(conduit::query::<S>))
         .route("/conduit/method/{method}/", read_only(conduit::method::<S>))
+        .route("/conduit/log/", read_only(conduit_log::default_query::<S>))
+        .route(
+            "/conduit/log/query/{key}/",
+            read_only(conduit_log::query::<S>),
+        )
+        .route(
+            "/conduit/log/view/{view}/",
+            read_only(conduit_log::view::<S>),
+        )
         .route(
             "/policy/explain/{phid}/{capability}/",
             read_only(policy::explain::<S>),
@@ -284,6 +310,8 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         .route("/spaces/", read_only(spaces::list::<S>))
         .route("/spaces/query/{key}/", read_only(spaces::query::<S>))
         .route("/mail/detail/{id}/", read_only(mail::detail::<S>))
+        .route("/mail/", read_only(mail::list::<S>))
+        .route("/mail/query/{key}/", read_only(mail::query::<S>))
         .route(
             "/help/documentation/{class}/",
             read_only(help::documentation::<S>),
@@ -293,6 +321,20 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             read_only(help::keyboard_shortcuts::<S>),
         )
         .route("/search/", read_only(search::search::<S>))
+        .route("/object/{name}/", read_only(object::redirect::<S>))
+        .route("/readonly/{reason}/", read_only(readonly::show::<S>))
+        .route("/services/encoding/", routing::any(services::encoding::<S>))
+        .route(
+            "/services/highlight/",
+            routing::any(services::highlight::<S>),
+        )
+        .route("/services/viewas/", routing::any(services::view_as::<S>))
+        .route("/robots.txt", read_only(site::robots::<S>))
+        .route("/favicon.ico", read_only(site::favicon::<S>))
+        .route(
+            "/typeahead/help/{class}/",
+            read_only(typeahead_help::show::<S>),
+        )
         .route("/search/handle/{phid}/", read_only(search::handle::<S>))
 }
 
@@ -334,6 +376,13 @@ pub(crate) fn thousands(number: i64) -> String {
     } else {
         grouped
     }
+}
+
+/// Whether a query string asks for an Ajax answer (`__ajax__`) or a
+/// workflow (`__wflow__`), which PHP answers with its dialog markup.
+pub(crate) fn is_workflow(query: Option<&str>) -> bool {
+    form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .any(|(key, _)| key == "__ajax__" || key == "__wflow__")
 }
 
 /// A positive ID from the route, or the page doesn't exist.

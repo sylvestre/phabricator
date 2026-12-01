@@ -170,21 +170,11 @@ pub(crate) async fn detail<S: WebState>(
         .map_err(unsupported)?
         .ok_or(PageError::NotFound)?;
 
-    // The policy is "no one", but for the sender and the recipients
-    // (`getExpandedRecipientPHIDs()`).
+    // The policy is "no one", but for the sender (the `from` parameter) and
+    // the recipients (`getExpandedRecipientPHIDs()`).
     let to = phids(&mail, "to")?;
     let cc = phids(&mail, "cc")?;
-    let mut recipients: Vec<Phid> = to.iter().chain(&cc).cloned().collect();
-    if let Some(actor) = &mail.actor_phid {
-        recipients.push(Phid::new(actor.clone()));
-    }
-    if !recipients.contains(&viewer.user.phid) {
-        if recipients
-            .iter()
-            .any(|phid| phid.phid_type() != phab_core::PhidType::USER)
-        {
-            return Err(PageError::Fallback("mail to projects or lists"));
-        }
+    if !is_visible(&mail, &viewer.user.phid)? {
         return Err(PageError::NotFound);
     }
     if !phids(&mail, "mustEncryptReasons")?.is_empty() {
@@ -457,4 +447,159 @@ async fn mail_date<S: WebState>(state: &S, mail: &Mail) -> Result<i64, PageError
         .await
         .map_err(phab_db::DbError::from)?;
     Ok(phab_db::rows::int(&row, "dateCreated")?)
+}
+
+/// `PhabricatorMetaMTAMailSearchEngine`.
+const ENGINE: &str = "PhabricatorMetaMTAMailSearchEngine";
+
+/// `PhabricatorMetaMTAMailHasRecipientEdgeType`.
+const MAIL_HAS_RECIPIENT: i64 = 57;
+
+/// Whether the viewer may see the mail (`hasAutomaticCapability()`: the
+/// expanded sender and recipients, `getExpandedRecipientPHIDs()`); `Err`
+/// when the answer needs the members of projects or lists.
+fn is_visible(mail: &Mail, viewer: &Phid) -> Result<bool, PageError> {
+    let mut actors = vec![
+        mail.string_param("from")
+            .map_err(unsupported)?
+            .unwrap_or_default()
+            .to_owned(),
+    ];
+    actors.extend(mail.strings_param("to").map_err(unsupported)?);
+    actors.extend(mail.strings_param("cc").map_err(unsupported)?);
+    if actors.iter().any(|actor| actor == viewer.as_str()) {
+        return Ok(true);
+    }
+    let expands = actors
+        .iter()
+        .filter(|actor| !actor.is_empty())
+        .any(|actor| Phid::new(actor.clone()).phid_type() != phab_core::PhidType::USER);
+    if expands {
+        return Err(PageError::Fallback("mail to projects or lists"));
+    }
+    Ok(false)
+}
+
+/// `GET /mail/`: the first builtin query, unless the viewer saved or
+/// reordered queries.
+pub(crate) async fn list<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    uri: Uri,
+) -> Result<Page<SystemPage>, PageError> {
+    viewer.require_application(&*state, APPLICATION).await?;
+    if phab_app_harbormaster::web::has_named_queries(state.database(), &viewer.user.phid, ENGINE)
+        .await?
+    {
+        return Err(PageError::Fallback("saved mail queries"));
+    }
+    render_list(state.as_ref(), &viewer, "inbox", &uri).await
+}
+
+/// `GET /mail/query/<key>/`.
+pub(crate) async fn query<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(key): Path<String>,
+    uri: Uri,
+) -> Result<Page<SystemPage>, PageError> {
+    viewer.require_application(&*state, APPLICATION).await?;
+    let key = match key.as_str() {
+        "inbox" => "inbox",
+        "outbox" => "outbox",
+        _ => return Err(PageError::Fallback("a saved mail query")),
+    };
+    render_list(state.as_ref(), &viewer, key, &uri).await
+}
+
+/// The icon of a status (`getStatusIcon()`, `getStatusColor()`).
+fn status_icon(status: &str) -> &'static str {
+    match status {
+        "queued" => "fa-clock-o remarkup-icon-blue",
+        "fail" => "fa-warning remarkup-icon-red",
+        "sent" => "fa-envelope remarkup-icon-green",
+        "void" => "fa-trash",
+        _ => "fa-question-circle remarkup-icon-yellow",
+    }
+}
+
+/// The mail of the viewer's inbox (mail with a recipient edge to them) or
+/// outbox (mail they caused), newest first, a page of 100 visible ones.
+async fn render_list<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    key: &'static str,
+    uri: &Uri,
+) -> Result<Page<SystemPage>, PageError> {
+    no_query(uri)?;
+    let database = state.database();
+    let mail_table = database.table("metamta", "metamta_mail");
+    let sql = if key == "inbox" {
+        format!(
+            "SELECT mail.id, mail.dateCreated FROM {mail_table} mail JOIN {} recipient \
+             ON mail.phid = recipient.src AND recipient.type = {MAIL_HAS_RECIPIENT} \
+             AND recipient.dst IN (?) ORDER BY mail.id DESC LIMIT 101",
+            database.table("metamta", "edge")
+        )
+    } else {
+        format!(
+            "SELECT mail.id, mail.dateCreated FROM {mail_table} mail \
+             WHERE mail.actorPHID IN (?) ORDER BY mail.id DESC LIMIT 101"
+        )
+    };
+    let found = phab_db::sqlx::query(&sql)
+        .bind(viewer.user.phid.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    if found.len() > 100 {
+        return Err(PageError::Fallback("more than a page of mail"));
+    }
+    let mut items = Vec::new();
+    for row in &found {
+        let id = phab_db::rows::int(row, "id")?;
+        let mail = mail::load(database, id)
+            .await
+            .map_err(unsupported)?
+            .ok_or(PageError::NotFound)?;
+        if !is_visible(&mail, &viewer.user.phid)? {
+            continue;
+        }
+        // `hasSensitiveContent()`.
+        let sensitive = mail
+            .param("sensitive")
+            .is_none_or(phab_core::php::is_truthy);
+        let header = if sensitive {
+            "Content Redacted".to_owned()
+        } else {
+            mail.string_param("subject")
+                .map_err(unsupported)?
+                .unwrap_or_default()
+                .to_owned()
+        };
+        items.push(super::Item {
+            name: format!("Mail {id}: {header}"),
+            uri: Some(mail.uri()),
+            icon: Some(status_icon(&mail.status).to_owned()),
+            tags: vec![status_name(&mail.status).to_owned()],
+            attributes_html: vec![escape(&time::format_utc(phab_db::rows::int(
+                row,
+                "dateCreated",
+            )?))],
+            disabled: false,
+        });
+    }
+    let title = if key == "inbox" { "Inbox" } else { "Outbox" };
+    Ok(PageBuilder::new("Mail")
+        .title(title)
+        .icon("fa-envelope")
+        .nav(vec![
+            super::Link::new("Inbox", "/mail/query/inbox/").inactive(key == "inbox"),
+            super::Link::new("Outbox", "/mail/query/outbox/").inactive(key == "outbox"),
+        ])
+        .section(Section::untitled(Body::List(super::List {
+            items,
+            empty: "No results found for this query.".to_owned(),
+        })))
+        .build(state, viewer, uri))
 }

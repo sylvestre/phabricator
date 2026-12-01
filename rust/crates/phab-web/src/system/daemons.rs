@@ -1,8 +1,8 @@
 //! `/daemon/`, read-only: the console (`PhabricatorDaemonConsoleController`)
 //! and a task (`PhabricatorWorkerTaskDetailController`), for
 //! administrators, and the builtin bulk job queries
-//! (`PhabricatorWorkerBulkJobSearchEngine`). Daemon logs and bulk job
-//! pages stay with PHP.
+//! (`PhabricatorWorkerBulkJobSearchEngine`). The daemon logs and the pages
+//! of a bulk job are in [`super::daemon_logs`].
 //!
 //! PHP's console downgrades the status of daemons it hasn't heard from and
 //! saves it; this page computes the same status without writing it.
@@ -41,10 +41,10 @@ const HEARTBEAT: i64 = 120;
 /// `PhutilDaemonHandle::getWaitBeforeRestart()`.
 const WAIT_BEFORE_RESTART: f64 = 5.0;
 
-fn navigation(current: &str) -> Vec<Link> {
+pub(super) fn navigation(current: &str) -> Vec<Link> {
     vec![
         Link::new("Console", "/daemon/").inactive(current == "console"),
-        Link::new("All Daemons", "/daemon/log/"),
+        Link::new("All Daemons", "/daemon/log/").inactive(current == "log"),
         Link::new("Manage Bulk Jobs", "/daemon/bulk/").inactive(current == "bulk"),
     ]
 }
@@ -436,7 +436,7 @@ async fn alive_daemons(database: &Database, now: i64) -> Result<Vec<Daemon>, DbE
 }
 
 /// `PhabricatorDaemonLogListView`'s icon and label of a status.
-fn daemon_status(status: &str) -> (&'static str, &'static str) {
+pub(super) fn daemon_status(status: &str) -> (&'static str, &'static str) {
     match status {
         "run" => ("fa-rocket remarkup-icon-green", "Running"),
         "dead" => ("fa-warning remarkup-icon-red", "Dead"),

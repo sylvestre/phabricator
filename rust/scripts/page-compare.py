@@ -73,6 +73,11 @@ PAGES = [
     "/favorites/menu/configure/custom/", "/favorites/menu/configure/global/",
     "/project/1/item/view/project.profile/", "/project/1/item/configure/",
     "/project/1/item/configure/global/",
+    "/object/D1/", "/object/@alice/", "/readonly/config/", "/readonly/severed/",
+    "/typeahead/help/DifferentialReviewerDatasource/",
+    "/typeahead/help/PhabricatorPeopleDatasource/", "/robots.txt",
+    "/daemon/log/", "/conduit/log/", "/conduit/log/query/all/",
+    "/conduit/log/query/deprecated/", "/mail/", "/mail/query/outbox/",
 ]
 
 # Words of the page chrome (menus, footers) that differ by design.

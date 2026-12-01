@@ -2179,6 +2179,46 @@ pub const CONTRACT: &[TableContract] = &[
         table: "user_user_fngrams_common",
         columns: &FERRET_COMMON,
     },
+    // The daemon logs, bulk jobs and Conduit call logs of the system pages.
+    TableContract {
+        database: "daemon",
+        table: "daemon_log",
+        columns: &[
+            "id",
+            "daemon",
+            "host",
+            "pid",
+            "argv",
+            "status",
+            "runningAsUser",
+            "dateCreated",
+        ],
+    },
+    TableContract {
+        database: "worker",
+        table: "worker_bulkjob",
+        columns: &[
+            "id",
+            "phid",
+            "authorPHID",
+            "jobTypeKey",
+            "status",
+            "parameters",
+            "size",
+            "isSilent",
+            "dateCreated",
+        ],
+    },
+    TableContract {
+        database: "worker",
+        table: "worker_bulktask",
+        columns: &["bulkJobPHID", "status"],
+    },
+    TableContract {
+        database: "conduit",
+        table: "conduit_methodcalllog",
+        columns: &["id"],
+    },
 ];
 
 /// The columns `phab_db::editor::insert_transaction()` writes.

@@ -35,21 +35,34 @@ async fn visible_methods<S: WebState>(
     viewer: &WebUser,
     deprecated: bool,
 ) -> Result<Vec<&'static Method>, PageError> {
+    methods_where(state, viewer, |method| {
+        !method.internal
+            && match method.status.as_str() {
+                "stable" | "frozen" | "unstable" => true,
+                "deprecated" => deprecated,
+                _ => false,
+            }
+    })
+    .await
+}
+
+/// The methods of installed applications the viewer can see which pass
+/// `keep`, internal ones included.
+pub(super) async fn methods_where<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    keep: impl Fn(&Method) -> bool,
+) -> Result<Vec<&'static Method>, PageError> {
     let policies = ApplicationPolicies::from_config(state.config());
     let methods: Vec<&Method> = catalog::methods()
         .iter()
-        .filter(|method| !method.internal)
         .filter(|method| {
             method
                 .application
                 .as_deref()
                 .is_none_or(|class| policies.is_installed(class))
         })
-        .filter(|method| match method.status.as_str() {
-            "stable" | "frozen" | "unstable" => true,
-            "deprecated" => deprecated,
-            _ => false,
-        })
+        .filter(|method| keep(method))
         .collect();
     let mut classes: Vec<&str> = methods
         .iter()
