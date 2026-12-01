@@ -255,12 +255,17 @@ struct FileRow {
     is_chunk: bool,
 }
 
+/// The default view policy of new files (`FilesDefaultViewCapability`).
+pub fn default_view_policy(config: &Config) -> String {
+    ApplicationPolicies::from_config(config)
+        .policy(APPLICATION_CLASS, DEFAULT_VIEW, config.allow_public())
+        .to_owned()
+}
+
 impl FileRow {
     /// `initializeNewFile()`: the default view policy of Files.
     fn new(config: &Config) -> Self {
-        let view_policy = ApplicationPolicies::from_config(config)
-            .policy(APPLICATION_CLASS, DEFAULT_VIEW, config.allow_public())
-            .to_owned();
+        let view_policy = default_view_policy(config);
         Self {
             name: None,
             mime_type: None,

@@ -388,6 +388,19 @@ fn file_routes<S: WebState>() -> Router<Arc<S>> {
             "/file/edit/{id}/",
             routing::get(files::edit::<S>).post(files::edit::<S>),
         )
+        .route("/file/dropupload/", routing::any(files::drop_upload::<S>))
+        .route(
+            "/file/upload/",
+            routing::get(files::upload::<S>).post(files::upload::<S>),
+        )
+        .route(
+            "/file/uploaddialog/",
+            routing::any(files::upload_dialog::<S>),
+        )
+        .route(
+            "/file/uploaddialog/single/",
+            routing::any(files::upload_dialog::<S>),
+        )
         .route(
             "/file/delete/{id}/",
             routing::get(files::delete::<S>).post(files::delete::<S>),

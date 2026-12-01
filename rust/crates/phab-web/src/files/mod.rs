@@ -4,7 +4,11 @@
 //!
 //! Files are loaded as `file.search` loads them, as the viewer, so a page
 //! shows what PHP would; files visible through objects Rust doesn't load
-//! go to PHP. Thumbnails made already redirect to their file ([`xform`]).
+//! go to PHP. Thumbnails made already redirect to their file ([`xform`]);
+//! [`document`] renders files with some document engines, [`curtain`] and
+//! [`iconset`] are dialogs of PHP's pages. The writes go through Rust's
+//! `PhabricatorFileEditor` ([`delete`], [`edit`]) or store new files
+//! ([`upload`]).
 
 mod curtain;
 mod data;
@@ -12,7 +16,9 @@ mod delete;
 mod document;
 mod edit;
 mod iconset;
+mod multipart;
 mod transforms;
+mod upload;
 mod xform;
 
 use std::collections::HashMap;
@@ -35,6 +41,7 @@ pub(crate) use document::document;
 pub(crate) use edit::edit;
 pub(crate) use iconset::select as iconset_select;
 pub(crate) use transforms::transforms;
+pub(crate) use upload::{drop_upload, upload, upload_dialog};
 pub(crate) use xform::xform;
 
 use crate::error::PageError;

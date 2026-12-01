@@ -18,7 +18,9 @@ the stack and copy it from the browser). A scenario posts one form:
 unless the scenario gives its own. The token comes from the `__csrf__`
 input of `--csrf-page`, fetched from PHP before the first snapshot. `{D3}`
 in a path, a field or a field's name is the PHID of revision D3, `{@alice}`
-the PHID of user alice. The optional `sql`
+the PHID of user alice. A scenario with `files` (a field name mapped to
+the `filename` and the `data` of an upload) posts a `multipart/form-data`
+form instead, as browsers post file inputs. The optional `sql`
 statements run on both sides before the post, and are undone with the
 rest.
 
@@ -135,7 +137,7 @@ POST = r"""
 $in = json_decode(stream_get_contents(STDIN), true);
 $context = stream_context_create(array('http' => array(
   'method' => 'POST',
-  'header' => "Content-Type: application/x-www-form-urlencoded\r\n".
+  'header' => 'Content-Type: '.$in['type']."\r\n".
     'Cookie: phsid='.$in['phsid']."\r\n",
   'content' => $in['body'],
   'follow_location' => 0,
@@ -184,13 +186,32 @@ def csrf_token(phsid, page):
     return found.group(1)
 
 
+# The boundary of the multipart posts.
+BOUNDARY = "----parity0boundary0e5f"
+
+
 def form_body(scenario, token):
+    """The content type and the body of the scenario's post."""
     fields = {"__form__": "1", "__csrf__": token}
     for key, value in scenario.get("fields", {}).items():
         if not isinstance(value, str):
             value = json.dumps(value)
         fields[expand(key)] = expand(value)
-    return urllib.parse.urlencode(fields)
+    files = scenario.get("files")
+    if not files:
+        return ("application/x-www-form-urlencoded",
+                urllib.parse.urlencode(fields))
+    parts = []
+    for key, value in fields.items():
+        parts.append(f'--{BOUNDARY}\r\nContent-Disposition: form-data; '
+                     f'name="{key}"\r\n\r\n{value}\r\n')
+    for key, upload in files.items():
+        parts.append(f'--{BOUNDARY}\r\nContent-Disposition: form-data; '
+                     f'name="{key}"; filename="{upload["filename"]}"\r\n'
+                     'Content-Type: application/octet-stream\r\n\r\n'
+                     f'{upload["data"]}\r\n')
+    parts.append(f"--{BOUNDARY}--\r\n")
+    return (f"multipart/form-data; boundary={BOUNDARY}", "".join(parts))
 
 
 def answer(headers):
@@ -207,17 +228,17 @@ def answer(headers):
 
 def post(side, scenario, phsid, token):
     path = expand(scenario["path"])
-    body = form_body(scenario, token)
+    content_type, body = form_body(scenario, token)
     if side == "php":
         out = WP.sh(["curl", "-s", "-o", "/dev/null", "-D", "-",
                      "-H", "X-Phab-Skip-Rust: 1", "-x", WP.PROXY,
                      "-b", f"phsid={phsid}",
-                     "-H", "Content-Type: application/x-www-form-urlencoded",
+                     "-H", f"Content-Type: {content_type}",
                      "--data-binary", body, f"{WP.STACK}{path}"])
         return answer(out.decode("utf-8", "replace").splitlines())
     if side == "rust":
         request = json.dumps({"url": f"{RUST_URL}{path}", "phsid": phsid,
-                              "body": body})
+                              "body": body, "type": content_type})
         out = WP.sh(["docker", "exec", "-i", CLIENT, "php", "-r", POST],
                     stdin=request.encode())
         status, location = answer(json.loads(out)["headers"])

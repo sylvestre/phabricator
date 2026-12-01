@@ -31,4 +31,10 @@ pub trait WebState: Send + Sync + 'static {
     fn login(&self) -> Option<&crate::login::LoginSettings> {
         None
     }
+    /// The command which detects the MIME types of uploads, from
+    /// `PHAB_MIME_COMMAND`; without one, uploads which need a type go to
+    /// PHP.
+    fn mime_command(&self) -> Option<phab_app_files::mime::MimeCommand> {
+        phab_app_files::mime::MimeCommand::from_env()
+    }
 }

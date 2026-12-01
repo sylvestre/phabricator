@@ -1,0 +1,6 @@
+[
+  {"name": "the upload dialog's answer for the favicon F41", "path": "/file/uploaddialog/", "fields": {"__form__": "1", "__csrf__": "{csrf}", "__dialog__": "1", "__ajax__": "true", "__wflow__": "true", "filePHIDs": "PHID-FILE-jpuhsdnkbtkrxye277fh"}},
+  {"name": "the single upload dialog's answer for F41 and F32, and an unknown file", "path": "/file/uploaddialog/single/", "fields": {"__form__": "1", "__csrf__": "{csrf}", "__dialog__": "1", "__ajax__": "true", "__wflow__": "true", "filePHIDs": "PHID-FILE-jpuhsdnkbtkrxye277fh,PHID-FILE-dxirdvl25no7jiibn2gs,PHID-FILE-parity999999"}},
+  {"name": "the upload dialog without files (left to PHP: the dialog)", "path": "/file/uploaddialog/", "fields": {"__form__": "1", "__csrf__": "{csrf}", "__dialog__": "1", "__ajax__": "true", "__wflow__": "true"}},
+  {"name": "the chunks of F41, which has none (left to PHP: an error)", "path": "/file/dropupload/", "fields": {"__csrf__": "{csrf}", "__ajax__": "true", "querychunks": "1", "phid": "PHID-FILE-jpuhsdnkbtkrxye277fh"}}
+]

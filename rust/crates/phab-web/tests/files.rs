@@ -56,6 +56,10 @@ impl WebState for State {
     fn php(&self) -> Option<&phab_web::php::PhpConduit> {
         None
     }
+
+    fn mime_command(&self) -> Option<phab_app_files::mime::MimeCommand> {
+        phab_app_files::mime::MimeCommand::parse("/usr/bin/file --brief --mime")
+    }
 }
 
 fn session_key(token: &str) -> String {
@@ -1122,6 +1126,182 @@ async fn edits(test_db: &TestDatabase) {
     );
 }
 
+/// The payload of an Ajax answer.
+async fn payload(response: Response) -> serde_json::Value {
+    let reason = header_value(&response, FALLBACK_HEADER).map(str::to_owned);
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let text = String::from_utf8(bytes(response).await).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str(text.strip_prefix("for (;;);").unwrap()).unwrap();
+    assert_eq!(json["error"], serde_json::Value::Null, "{text}");
+    json["payload"].clone()
+}
+
+/// Drag and drop uploads, and the upload dialog's answer.
+async fn uploads(test_db: &TestDatabase) {
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, dateModified) \
+             VALUES ('file.integrity', 'f00d', 1, 1)",
+        )
+        .await;
+    let token = csrf_token(test_db, "PHID-USER-alice", "alice-token").await;
+    // A small file: no chunks.
+    let response = post_form(
+        test_db,
+        "/file/dropupload/",
+        ALICE,
+        &[
+            ("__csrf__", token.as_str()),
+            ("name", "drop.txt"),
+            ("length", "10"),
+            ("allocate", "1"),
+            ("__ajax__", "true"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        payload(response).await,
+        json!({"upload": true, "filePHID": null})
+    );
+
+    // The data itself, as the body.
+    let path = format!("/file/dropupload/?name=drop.txt&__csrf__={token}&__ajax__=true");
+    let request = |body: &'static str, cookie: &str| {
+        Request::post(path.as_str())
+            .header("cookie", cookie)
+            .body(Body::from(body))
+            .unwrap()
+    };
+    if std::path::Path::new("/usr/bin/file").exists() {
+        let answer = payload(send(test_db, request("hello drop", ALICE)).await).await;
+        let phid = answer["phid"].as_str().unwrap().to_owned();
+        assert!(phid.starts_with("PHID-FILE-"), "{answer}");
+        let id = answer["id"].as_i64().unwrap();
+        let rows = rows_of(
+            test_db,
+            &format!(
+                "SELECT CONCAT_WS('|', name, mimeType, authorPHID, viewPolicy, isExplicitUpload, \
+                 byteSize) FROM `{{ns}}_file`.file WHERE id = {id}"
+            ),
+        )
+        .await;
+        assert_eq!(
+            rows,
+            ["drop.txt|text/plain|PHID-USER-alice|PHID-USER-alice|1|10"]
+        );
+        let key = rows_of(
+            test_db,
+            &format!("SELECT secretKey FROM `{{ns}}_file`.file WHERE id = {id}"),
+        )
+        .await
+        .remove(0);
+        assert_eq!(
+            answer,
+            json!({
+                "id": id,
+                "phid": phid,
+                "uri": format!("http://phab.test/file/data/{key}/{phid}/drop.txt"),
+            })
+        );
+
+        // The dialog's answer.
+        let dialog_token = csrf_token(test_db, "PHID-USER-alice", "alice-token").await;
+        let response = post_form(
+            test_db,
+            "/file/uploaddialog/",
+            ALICE,
+            &[
+                ("__form__", "1"),
+                ("__dialog__", "1"),
+                ("__csrf__", dialog_token.as_str()),
+                ("__ajax__", "true"),
+                ("filePHIDs", &format!("{phid}, PHID-FILE-9")),
+            ],
+        )
+        .await;
+        assert_eq!(payload(response).await, json!({"files": [answer]}));
+    }
+    // Without a token, PHP throws.
+    let response = send(
+        test_db,
+        Request::post("/file/dropupload/?name=x.txt")
+            .header("cookie", ALICE)
+            .body(Body::from("x"))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("invalid CSRF tokens")
+    );
+    let response = post_form(
+        test_db,
+        "/file/uploaddialog/single/",
+        ALICE,
+        &[
+            ("__form__", "1"),
+            ("__dialog__", "1"),
+            ("__csrf__", token.as_str()),
+        ],
+    )
+    .await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("the upload dialog")
+    );
+}
+
+/// The upload form and its multipart post.
+async fn form_uploads(test_db: &TestDatabase) {
+    let form = page(test_db, "/file/upload/", ALICE).await;
+    assert!(form.contains("enctype=\"multipart/form-data\""), "{form}");
+    assert!(form.contains("name=\"viewPolicy\""), "{form}");
+    let token = csrf_token(test_db, "PHID-USER-alice", "alice-token").await;
+    let multipart = |name: &str, filename: &str, data: &str| {
+        format!(
+            "--B0\r\nContent-Disposition: form-data; name=\"__form__\"\r\n\r\n1\r\n\
+             --B0\r\nContent-Disposition: form-data; name=\"__csrf__\"\r\n\r\n{token}\r\n\
+             --B0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n\
+             Content-Type: text/plain\r\n\r\n{data}\r\n\
+             --B0\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\n{name}\r\n\
+             --B0\r\nContent-Disposition: form-data; name=\"viewPolicy\"\r\n\r\nusers\r\n\
+             --B0--\r\n"
+        )
+    };
+    let post = |body: String| {
+        Request::post("/file/upload/")
+            .header("cookie", ALICE)
+            .header("content-type", "multipart/form-data; boundary=B0")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let response = send(test_db, post(multipart("", "", ""))).await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("an upload without a file")
+    );
+    if !std::path::Path::new("/usr/bin/file").exists() {
+        return;
+    }
+    let response = send(test_db, post(multipart("", "form.txt", "uploaded by form"))).await;
+    let reason = header_value(&response, FALLBACK_HEADER).map(str::to_owned);
+    assert_eq!(response.status(), StatusCode::FOUND, "{reason:?}");
+    let location = header_value(&response, "location").unwrap().to_owned();
+    let id = location.strip_prefix("http://phab.test/F").unwrap();
+    assert_eq!(
+        rows_of(
+            test_db,
+            &format!(
+                "SELECT CONCAT_WS('|', name, mimeType, viewPolicy, byteSize, isExplicitUpload) \
+                 FROM `{{ns}}_file`.file WHERE id = {id}"
+            ),
+        )
+        .await,
+        ["form.txt|text/plain|users|16|1"]
+    );
+}
+
 #[tokio::test]
 async fn files() {
     let Some(test_db) = setup().await else {
@@ -1135,5 +1315,7 @@ async fn files() {
     icon_sets(&test_db).await;
     deletes(&test_db).await;
     edits(&test_db).await;
+    uploads(&test_db).await;
+    form_uploads(&test_db).await;
     test_db.drop_databases().await;
 }
