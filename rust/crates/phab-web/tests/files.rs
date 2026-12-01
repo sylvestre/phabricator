@@ -1038,6 +1038,10 @@ async fn edits(test_db: &TestDatabase) {
         fallback(test_db, "/file/edit/2/", &[("cookie", ALICE)]).await,
         "a file the viewer can't edit"
     );
+    assert_eq!(
+        fallback(test_db, "/file/edit/5/", &[("cookie", ROOT)]).await,
+        "deleted files"
+    );
     let token = csrf_token(test_db, "PHID-USER-alice", "alice-token").await;
     let post = |pairs: Vec<(&'static str, String)>| {
         let token = token.clone();

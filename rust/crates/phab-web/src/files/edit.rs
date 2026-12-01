@@ -10,7 +10,7 @@
 //!
 //! Left to PHP (`421`, before writing): changes to the view policy or the
 //! subscribers, a missing field, edits without effect (PHP still saves the
-//! file), the form of new files (`/file/edit/`) and edit actions, workflow
+//! file), deleted files (which PHP's form edits), the form of new files (`/file/edit/`) and edit actions, workflow
 //! (Ajax) requests, invalid CSRF tokens, files the viewer can't edit, and
 //! what the editor leaves to PHP, which includes the validation errors PHP
 //! shows on the form.
@@ -148,6 +148,17 @@ pub(crate) async fn edit<S: WebState>(
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if request.exists("__ajax__") || request.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));
+    }
+    // The engine's query doesn't skip deleted files, which PHP edits.
+    if let Some(file) = phab_app_files::load_by_ids(state.database(), &[id])
+        .await?
+        .first()
+        && phab_app_files::details(state.database(), std::slice::from_ref(&file.phid))
+            .await?
+            .get(&file.phid)
+            .is_some_and(|details| details.is_deleted)
+    {
+        return Err(PageError::Fallback("deleted files"));
     }
     let file = load_editable(state, &viewer, id).await?;
     let subscriber_phids: Vec<String> = subscribers(state, &file)
