@@ -27,7 +27,7 @@ pub struct Handle {
 }
 
 /// `getTypeName()` of the types whose handles are ported.
-fn type_name(phid_type: PhidType) -> Option<&'static str> {
+pub fn type_name(phid_type: PhidType) -> Option<&'static str> {
     match phid_type {
         PhidType::USER => Some("User"),
         PhidType::REVISION => Some("Differential Revision"),

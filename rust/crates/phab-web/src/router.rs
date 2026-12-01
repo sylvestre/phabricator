@@ -581,6 +581,22 @@ fn herald_routes<S: WebState>() -> Router<Arc<S>> {
         )
 }
 
+/// The viewer's flags and their dialogs.
+fn flag_routes<S: WebState>() -> Router<Arc<S>> {
+    Router::new()
+        .route("/flag/", routing::get(flags::list::<S>))
+        .route("/flag/query/{key}/", routing::get(flags::query::<S>))
+        .route("/flag/view/{view}/", routing::get(flags::view::<S>))
+        .route(
+            "/flag/edit/{phid}/",
+            routing::get(flags::edit::<S>).post(flags::edit::<S>),
+        )
+        .route(
+            "/flag/delete/{id}/",
+            routing::get(flags::delete::<S>).post(flags::delete::<S>),
+        )
+}
+
 /// The pages, the static files and the interface switch. nginx decides
 /// which of them reach the service (`rust/nginx/rust-web.conf`).
 pub fn router<S: WebState>() -> Router<Arc<S>> {
@@ -598,8 +614,7 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .merge(people_and_activity::<S>())
         .merge(notification_panel::routes::<S>())
         .merge(file_routes::<S>())
-        .route("/flag/", routing::get(flags::list::<S>))
-        .route("/flag/query/{key}/", routing::get(flags::query::<S>))
+        .merge(flag_routes::<S>())
         .route(
             "/subscriptions/list/{phid}/",
             routing::get(subscriptions::list::<S>),

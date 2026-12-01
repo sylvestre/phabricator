@@ -1,6 +1,6 @@
 //! The pages mail and menus link to: change details and comment
 //! histories of revision transactions, subscribers of revisions, and the
-//! viewer's flags.
+//! viewer's flags with their edit and remove dialogs.
 
 // The checks share one database, so they are one long function.
 #![allow(clippy::too_many_lines)]
@@ -10,7 +10,9 @@ use std::sync::Arc;
 use axum::body::{self, Body};
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
-use phab_core::{Config, hash};
+use phab_auth::Outcome;
+use phab_auth::csrf::{self, CsrfSecret};
+use phab_core::{Config, Phid, hash};
 use phab_db::Database;
 use phab_db::testing::TestDatabase;
 use phab_web::{FALLBACK_HEADER, WebState};
@@ -478,5 +480,161 @@ async fn edit_engine_forms() {
     )
     .await;
     fallback(&test_db, "/transactions/editengine/?order=newest", BOB).await;
+    test_db.drop_databases().await;
+}
+
+/// Posts a form as alice, with `__form__` and a valid CSRF token.
+async fn post(test_db: &TestDatabase, path: &str, pairs: &[(&str, &str)]) -> Response {
+    let Outcome::Done(key) = csrf::load_key(test_db.database()).await.unwrap() else {
+        panic!("no CSRF key");
+    };
+    let secret = CsrfSecret::for_session(
+        &Phid::new("PHID-USER-alice"),
+        &"a".repeat(64),
+        &session_key("alice-token"),
+    );
+    let token = csrf::new_token(&secret, &key, NOW).unwrap();
+    let mut all = vec![("__form__", "1"), ("__csrf__", token.as_str())];
+    all.extend_from_slice(pairs);
+    let mut config = Config::default();
+    if let serde_json::Value::Object(map) = json!({"phabricator.base-uri": "http://phab.test/"}) {
+        config.push_layer("test", map);
+    }
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(&all)
+        .finish();
+    phab_web::router::<State>()
+        .with_state(state)
+        .oneshot(
+            Request::post(path)
+                .header(header::COOKIE, ALICE)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+async fn flags(test_db: &TestDatabase) -> Vec<(String, String, i64, String)> {
+    let sql = format!(
+        "SELECT CAST(ownerPHID AS CHAR), CAST(objectPHID AS CHAR), CAST(color AS SIGNED), \
+         CAST(note AS CHAR) FROM {} ORDER BY id",
+        test_db.database().table("flag", "flag")
+    );
+    phab_db::sqlx::query_as(&sql)
+        .fetch_all(test_db.database().pool())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn flags_are_edited_and_removed() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // A secret which fills its `binary(64)` column, for the CSRF tokens.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET accountSecret = '{}'",
+            "a".repeat(64)
+        ))
+        .await;
+    let view = page(&test_db, "/flag/view/all/", ALICE).await;
+    assert!(view.contains("Look again"), "{view}");
+
+    let dialog = page(&test_db, "/flag/edit/PHID-DREV-1/", ALICE).await;
+    assert!(
+        dialog.contains("<h1 id=\"dialog-title\">Flag Differential Revision</h1>"),
+        "{dialog}"
+    );
+    assert!(dialog.contains("value=\"3\" checked"), "{dialog}");
+    assert!(dialog.contains(">Look again</textarea>"), "{dialog}");
+    assert!(
+        dialog.contains("<button type=\"submit\">Save</button>"),
+        "{dialog}"
+    );
+    let dialog = page(&test_db, "/flag/edit/PHID-USER-bob/", ALICE).await;
+    assert!(
+        dialog.contains("You can flag this User if you want"),
+        "{dialog}"
+    );
+    assert!(dialog.contains("Create Flag"), "{dialog}");
+    let response = get(&test_db, "/flag/edit/PHID-DREV-2/", BOB).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        fallback(&test_db, "/flag/edit/PHID-TASK-1/", ALICE).await,
+        "flags of objects whose handles aren't ported"
+    );
+
+    let response = post(
+        &test_db,
+        "/flag/edit/PHID-DREV-1/",
+        &[("__dialog__", "1"), ("color", "6"), ("note", "Later")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "http://phab.test/flag/"
+    );
+    let response = post(
+        &test_db,
+        "/flag/edit/PHID-USER-bob/",
+        &[("__dialog__", "1"), ("color", "0"), ("note", "")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let response = post(
+        &test_db,
+        "/flag/edit/PHID-USER-bob/",
+        &[("__dialog__", "1"), ("color", "red"), ("note", "")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(
+        flags(&test_db).await,
+        [
+            (
+                "PHID-USER-alice".to_owned(),
+                "PHID-DREV-1".to_owned(),
+                6,
+                "Later".to_owned()
+            ),
+            (
+                "PHID-USER-bob".to_owned(),
+                "PHID-DREV-1".to_owned(),
+                0,
+                "Bob's".to_owned()
+            ),
+            (
+                "PHID-USER-alice".to_owned(),
+                "PHID-USER-bob".to_owned(),
+                0,
+                String::new()
+            ),
+        ]
+    );
+
+    let dialog = page(&test_db, "/flag/delete/1/", ALICE).await;
+    assert!(dialog.contains("Remove Flag"), "{dialog}");
+    assert_eq!(
+        fallback(&test_db, "/flag/delete/2/", ALICE).await,
+        "flags of other users"
+    );
+    let response = get(&test_db, "/flag/delete/99/", ALICE).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = post(&test_db, "/flag/delete/1/", &[]).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "http://phab.test/flag/"
+    );
+    assert_eq!(flags(&test_db).await.len(), 2);
     test_db.drop_databases().await;
 }

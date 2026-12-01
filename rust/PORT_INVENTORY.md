@@ -526,9 +526,9 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | Route | Controller | Port | Note |
 |---|---|---|---|
 | `/flag/[query/{queryKey}/]` | `PhabricatorFlagListController` | partial | the Flagged query; saved queries, filters and more than a page 421 |
-| `/flag/view/{view}/` | `PhabricatorFlagListController` | not ported | flag list; read-only (`flag.query` is ported) |
-| `/flag/edit/{phid}/` | `PhabricatorFlagEditController` | not ported | write (form or action) |
-| `/flag/delete/{id}/` | `PhabricatorFlagDeleteController` | not ported | write (form or action) |
+| `/flag/view/{view}/` | `PhabricatorFlagListController` | partial | the default query, as `/flag/` (PHP ignores the view); saved queries, filters and more than a page 421 |
+| `/flag/edit/{phid}/` | `PhabricatorFlagEditController` | ported, not routed | write: the dialog (a Rust page; 404 for objects the viewer can't see), and its posts (`__dialog__`) saved with `flag.edit`'s code; workflow requests, objects whose handles aren't ported, colors which aren't numbers, posts without a note and invalid CSRF tokens 421. `parity/web-writes/flags-alice.json` (alice) |
+| `/flag/delete/{id}/` | `PhabricatorFlagDeleteController` | ported, not routed | write: a Rust confirmation (PHP has none: it deletes on any request with a CSRF token), and form posts deleting with `flag.delete`'s code; 404 for unknown flags; other users' flags (PHP's 400), workflow requests and invalid CSRF tokens 421. `parity/web-writes/flags-alice.json` (alice) |
 
 ### Harbormaster (`PhabricatorHarbormasterApplication`)
 

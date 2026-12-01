@@ -1,0 +1,28 @@
+{% extends "layout.html" %}
+{% block content %}
+<section class="dialog" aria-labelledby="dialog-title">
+  <h1 id="dialog-title">{{ title }}</h1>
+  <form class="settings-form" method="post" action="{{ action }}">
+    {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+    <input type="hidden" name="__form__" value="1">
+    <input type="hidden" name="__dialog__" value="1">
+    {%- if let Some(intro) = intro %}
+    <p>{{ intro }}</p>
+    {%- endif %}
+    {%- if let Some(edit) = edit %}
+    <fieldset>
+      <legend>Flag Color</legend>
+      {%- for (value, name, checked) in edit.colors %}
+      <label><input type="radio" name="color" value="{{ value }}"{% if checked %} checked{% endif %}> <span class="fa fa-flag flag-{{ name|lower }}" aria-hidden="true"></span> {{ name }}</label>
+      {%- endfor %}
+    </fieldset>
+    <div class="settings-field">
+      <label for="flag-note">Note</label>
+      <textarea id="flag-note" name="note" rows="3">{{ edit.note }}</textarea>
+    </div>
+    {%- endif %}
+    <button type="submit">{{ submit }}</button>
+    <a href="{{ cancel }}">Cancel</a>
+  </form>
+</section>
+{% endblock %}

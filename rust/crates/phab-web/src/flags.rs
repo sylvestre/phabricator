@@ -1,24 +1,31 @@
 //! `/flag/` (`PhabricatorFlagListController`): the viewer's flags, the
 //! "Flagged" query of `PhabricatorFlagSearchEngine`, loaded as `flag.query`
-//! loads them. Editing and removing flags link to PHP's workflows. Saved
-//! queries, filters (types, colors, grouping) and more than a page of
-//! flags go to PHP.
+//! loads them, also at `/flag/view/<view>/`; and the dialogs which edit
+//! (`/flag/edit/<phid>/`) and remove (`/flag/delete/<id>/`) a flag, which
+//! write as `flag.edit` and `flag.delete` do. Saved queries, filters
+//! (types, colors, grouping) and more than a page of flags go to PHP.
 
 use std::sync::Arc;
 
 use askama::Template;
+use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Method, Uri};
+use axum::response::{IntoResponse, Response};
+use phab_app_phid::handles;
 use phab_conduit::Method as _;
+use phab_core::Phid;
+use phab_db::Database;
 use serde_json::{Value, json};
 
 use crate::error::PageError;
 use crate::harbormaster::{Scope, method_error};
+use crate::login::request::LoginRequest;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
-use crate::time;
 use crate::viewer::WebUser;
+use crate::{time, web_edit};
 
 /// `PhabricatorFlagsApplication`.
 const APPLICATION: &str = "PhabricatorFlagsApplication";
@@ -132,4 +139,237 @@ async fn show<S: WebState>(
         shell: Shell::for_user(state.config(), &viewer, "Flagged", current),
         items,
     }))
+}
+
+/// `GET /flag/view/{view}/`: PHP's list controller ignores the view and
+/// shows the default query, as `/flag/` does.
+pub(crate) async fn view<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(_view): Path<String>,
+    RawQuery(query): RawQuery,
+    uri: Uri,
+) -> Result<Page<FlagList>, PageError> {
+    list(State(state), viewer, RawQuery(query), uri).await
+}
+
+/// `PhabricatorFlagColor::getColorNameMap()`, in order.
+const COLORS: [(i64, &str); 8] = [
+    (0, "Red"),
+    (1, "Orange"),
+    (2, "Yellow"),
+    (3, "Green"),
+    (4, "Blue"),
+    (5, "Pink"),
+    (6, "Purple"),
+    (7, "Checkered"),
+];
+
+/// The color and the note of the edit dialog.
+pub(crate) struct FlagFields {
+    /// Each color's value and name, and whether it is the flag's.
+    colors: Vec<(i64, &'static str, bool)>,
+    note: String,
+}
+
+#[derive(Template)]
+#[template(path = "flag_dialog.html")]
+pub(crate) struct FlagDialog {
+    shell: Shell,
+    title: String,
+    intro: Option<String>,
+    edit: Option<FlagFields>,
+    action: String,
+    submit: &'static str,
+    cancel: String,
+}
+
+/// A `flag` row: its ID, owner, color and note.
+struct FlagRow {
+    id: i64,
+    owner: String,
+    color: i64,
+    note: String,
+}
+
+async fn load_flags(
+    database: &Database,
+    condition: &str,
+    values: &[&str],
+) -> Result<Vec<FlagRow>, PageError> {
+    let sql = format!(
+        "SELECT id, ownerPHID, color, note FROM {} WHERE {condition}",
+        database.table("flag", "flag")
+    );
+    let rows = phab_db::bind_all(phab_db::sqlx::query(&sql), values.iter().copied())
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let flags = rows
+        .iter()
+        .map(|row| {
+            Ok(FlagRow {
+                id: phab_db::rows::int(row, "id")?,
+                owner: phab_db::rows::text(row, "ownerPHID")?,
+                color: phab_db::rows::int(row, "color")?,
+                note: phab_db::rows::text(row, "note")?,
+            })
+        })
+        .collect::<Result<_, phab_db::DbError>>()?;
+    Ok(flags)
+}
+
+/// `getInt('color')` of the colors PHP's form posts: digits.
+fn posted_color(value: Option<&str>) -> Result<i64, PageError> {
+    value
+        .filter(|text| {
+            !text.is_empty() && text.len() < 10 && text.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .and_then(|text| text.parse().ok())
+        .ok_or(PageError::Fallback("unusual flag colors"))
+}
+
+/// `GET|POST /flag/edit/{phid}/` (`PhabricatorFlagEditController`): the
+/// dialog, and its post (`isDialogFormPost()`), saved as `flag.edit`
+/// saves flags. Workflow requests, objects whose handles aren't ported,
+/// colors which aren't numbers and posts without a note go to PHP.
+pub(crate) async fn edit<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(phid): Path<String>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer.require_application(state, APPLICATION).await?;
+    let object = Phid::new(phid.as_str());
+    let Some(type_name) = handles::type_name(object.phid_type()) else {
+        return Err(PageError::Fallback(
+            "flags of objects whose handles aren't ported",
+        ));
+    };
+    let scope = Scope::new(state, &viewer);
+    let handle = handles::load(&scope.request(), std::slice::from_ref(&object))
+        .await
+        .map_err(method_error)?
+        .remove(&object)
+        // `isComplete()`: hidden and unknown objects.
+        .ok_or(PageError::NotFound)?;
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if request.exists("__ajax__") || request.exists("__wflow__") {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    let mut flags = load_flags(
+        state.database(),
+        "objectPHID = ? AND ownerPHID = ?",
+        &[object.as_str(), viewer.user.phid.as_str()],
+    )
+    .await?;
+    if flags.len() > 1 {
+        return Err(PageError::Fallback("several flags of one object"));
+    }
+    let existing = flags.pop();
+    if request.is_post() && request.exists("__dialog__") {
+        web_edit::check_form_post(state, &viewer, &request)?;
+        if state.config().is_read_only() {
+            return Err(PageError::Fallback("writes on a read-only install"));
+        }
+        let color = posted_color(request.str("color"))?;
+        let note = request
+            .str("note")
+            .ok_or(PageError::Fallback("posts without a note"))?;
+        let mut params = serde_json::Map::new();
+        params.insert("objectPHID".to_owned(), json!(object.as_str()));
+        params.insert("color".to_owned(), json!(color));
+        params.insert("note".to_owned(), json!(note));
+        phab_app_flag::edit::FlagEdit
+            .execute(&scope.request_with(params))
+            .await
+            .map_err(method_error)?;
+        // AphrontReloadResponse.
+        return Ok(request.redirect(state.config(), "/flag/"));
+    }
+    let is_new = existing.is_none();
+    let (color, note) =
+        existing.map_or((None, String::new()), |flag| (Some(flag.color), flag.note));
+    let title = format!("Flag {type_name}");
+    let current = uri.path_and_query().map_or("/", |path| path.as_str());
+    Ok(Page(FlagDialog {
+        shell: Shell::for_user(state.config(), &viewer, &title, current),
+        title,
+        intro: is_new.then(|| {
+            format!("You can flag this {type_name} if you want to remember to look at it later.")
+        }),
+        edit: Some(FlagFields {
+            colors: COLORS
+                .iter()
+                .map(|(value, name)| (*value, *name, color == Some(*value)))
+                .collect(),
+            note,
+        }),
+        action: uri.path().to_owned(),
+        submit: if is_new { "Create Flag" } else { "Save" },
+        cancel: handle.uri,
+    })
+    .into_response())
+}
+
+/// `GET|POST /flag/delete/{id}/` (`PhabricatorFlagDeleteController`):
+/// PHP deletes the flag on any request with a valid CSRF token, as its
+/// workflow posts; Rust asks first, then deletes as `flag.delete` does.
+/// Flags of other users (PHP's 400) and workflow requests go to PHP.
+pub(crate) async fn delete<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<String>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer.require_application(state, APPLICATION).await?;
+    // `load()` of the IDs routes match: digits.
+    if id.is_empty() || id.len() > 18 || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(PageError::Fallback("unusual flag IDs"));
+    }
+    let flag = load_flags(state.database(), "id = ?", &[id.as_str()])
+        .await?
+        .pop()
+        .ok_or(PageError::NotFound)?;
+    if flag.owner != viewer.user.phid.as_str() {
+        return Err(PageError::Fallback("flags of other users"));
+    }
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if request.is_post() {
+        web_edit::check_form_post(state, &viewer, &request)?;
+        if state.config().is_read_only() {
+            return Err(PageError::Fallback("writes on a read-only install"));
+        }
+        let scope = Scope::new(state, &viewer);
+        let mut params = serde_json::Map::new();
+        params.insert("id".to_owned(), json!(flag.id));
+        phab_app_flag::edit::FlagDelete
+            .execute(&scope.request_with(params))
+            .await
+            .map_err(method_error)?;
+        return Ok(request.redirect(state.config(), "/flag/"));
+    }
+    if request.exists("__csrf__") || request.exists("__ajax__") {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    let title = "Remove Flag".to_owned();
+    let current = uri.path_and_query().map_or("/", |path| path.as_str());
+    Ok(Page(FlagDialog {
+        shell: Shell::for_user(state.config(), &viewer, &title, current),
+        title,
+        intro: Some("Remove this flag?".to_owned()),
+        edit: None,
+        action: uri.path().to_owned(),
+        submit: "Remove Flag",
+        cancel: "/flag/".to_owned(),
+    })
+    .into_response())
 }
