@@ -1,0 +1,30 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="settings-header">
+  <h1>Edit Space</h1>
+</header>
+<form class="settings-form" method="post" action="/spaces/edit/{{ id }}/">
+  {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+  <input type="hidden" name="__form__" value="1">
+  <div class="settings-field">
+    <label for="space-name">Name</label>
+    <input type="text" id="space-name" name="name" value="{{ name }}" required>
+  </div>
+  <div class="settings-field">
+    <label for="space-description">Description</label>
+    <textarea id="space-description" name="description" rows="8">{{ description }}</textarea>
+  </div>
+  {%- for field in policies %}
+  <div class="settings-field">
+    <label for="space-{{ field.key }}">{{ field.label }}</label>
+    <select id="space-{{ field.key }}" name="{{ field.key }}">
+      {%- for option in field.options %}
+      <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+      {%- endfor %}
+    </select>
+  </div>
+  {%- endfor %}
+  <button type="submit">Save Changes</button>
+  <a href="/S{{ id }}">Cancel</a>
+</form>
+{% endblock %}

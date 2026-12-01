@@ -71,6 +71,7 @@ async fn setup() -> Option<TestDatabase> {
         "metamta",
         "application",
         "conduit",
+        "herald",
     ])
     .await?;
     test_db
@@ -883,6 +884,108 @@ async fn conduit_logs_and_mail_lists(test_db: &TestDatabase) {
     assert!(!outbox.contains("Mail 1: Hi"));
 }
 
+/// The rows `sql` selects, as one `line` column each.
+async fn lines(test_db: &TestDatabase, sql: &str) -> Vec<String> {
+    let sql = sql.replace("{ns}", test_db.database().namespace());
+    phab_db::sqlx::query(&sql)
+        .fetch_all(test_db.database().pool())
+        .await
+        .unwrap_or_else(|error| panic!("{sql}: {error}"))
+        .iter()
+        .map(|row| phab_db::rows::text(row, "line").expect("a line"))
+        .collect()
+}
+
+async fn space_forms(test_db: &TestDatabase) {
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_spaces`.spaces_namespace (id, phid, namespaceName, viewPolicy, \
+               editPolicy, isDefaultNamespace, dateCreated, dateModified, description, \
+               isArchived) VALUES \
+             (2, 'PHID-SPCE-2', 'Team', 'users', 'users', NULL, 1, 1, 'Ours.', 0)",
+        )
+        .await;
+    let form = page(test_db, "/spaces/edit/2/", ALICE).await;
+    assert!(form.contains("name=\"name\" value=\"Team\""), "{form}");
+    assert!(form.contains("<option value=\"users\" selected>All Users</option>"));
+    let unchanged = [
+        ("description", "Ours."),
+        ("viewPolicy", "users"),
+        ("editPolicy", "users"),
+    ];
+    let mut fields = vec![("name", "Team")];
+    fields.extend(unchanged);
+    let response = post_as_alice(test_db, "/spaces/edit/2/", &fields, None).await;
+    assert_eq!(fallback_reason(&response), "edits without effect");
+    let response = post_as_alice(
+        test_db,
+        "/spaces/edit/2/",
+        &[
+            ("name", "Team"),
+            ("description", "Theirs."),
+            ("viewPolicy", "users"),
+            ("editPolicy", "users"),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "description and policy changes");
+    let mut fields = vec![("name", "")];
+    fields.extend(unchanged);
+    let response = post_as_alice(test_db, "/spaces/edit/2/", &fields, None).await;
+    assert_eq!(fallback_reason(&response), "names PHP refuses");
+
+    let mut fields = vec![("name", "Crew")];
+    fields.extend(unchanged);
+    let response = post_as_alice(test_db, "/spaces/edit/2/", &fields, None).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(response.headers()[header::LOCATION], "/S2");
+    let response = post_as_alice(test_db, "/spaces/archive/2/", &[], None).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', namespaceName, isArchived, dateModified) AS line \
+             FROM `{ns}_spaces`.spaces_namespace WHERE id = 2",
+        )
+        .await,
+        [format!("Crew 1 {NOW}")]
+    );
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, authorPHID, \
+               contentSource) AS line \
+             FROM `{ns}_spaces`.spaces_namespacetransaction ORDER BY id",
+        )
+        .await,
+        [
+            "spaces:name \"Team\" \"Crew\" PHID-USER-alice {\"source\":\"web\",\"params\":[]}",
+            "spaces:archive 0 1 PHID-USER-alice {\"source\":\"web\",\"params\":[]}",
+        ]
+    );
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT(COUNT(*)) AS line FROM `{ns}_worker`.worker_activetask \
+             WHERE taskClass = 'PhabricatorApplicationTransactionPublishWorker' \
+             AND objectPHID = 'PHID-SPCE-2'",
+        )
+        .await,
+        ["2"]
+    );
+    let response = post_as_alice(test_db, "/spaces/archive/2/", &[], None).await;
+    assert_eq!(fallback_reason(&response), "edits without effect");
+    let dialog = page(test_db, "/spaces/activate/2/", ALICE).await;
+    assert!(dialog.contains("Activate Space: Crew"), "{dialog}");
+    let response = post_as_alice(test_db, "/spaces/archive/1/", &[], None).await;
+    assert_eq!(fallback_reason(&response), "spaces the viewer can't edit");
+    let response = get(test_db, "/spaces/edit/99/", ALICE).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = get(test_db, "/spaces/create/", ALICE).await;
+    assert_eq!(fallback_reason(&response), "creating a space");
+}
+
 /// One set of databases for every page: creating them is what makes
 /// these tests slow.
 #[tokio::test]
@@ -903,5 +1006,6 @@ async fn system_pages() {
     robots_favicon_and_typeahead_help(&test_db).await;
     daemon_logs_and_bulk_jobs(&test_db).await;
     conduit_logs_and_mail_lists(&test_db).await;
+    space_forms(&test_db).await;
     test_db.drop_databases().await;
 }

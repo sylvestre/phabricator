@@ -55,7 +55,7 @@ const SUBMIT_COOKIE: &str = "phfrm";
 #[template(path = "project_dialog.html")]
 pub(crate) struct DialogPage {
     shell: Shell,
-    title: &'static str,
+    title: String,
     paragraphs: Vec<String>,
     /// A link after the paragraphs: its text and its URI.
     link: Option<(&'static str, String)>,
@@ -78,7 +78,7 @@ impl DialogPage {
     ) -> Self {
         Self {
             shell,
-            title,
+            title: title.to_owned(),
             paragraphs: paragraphs.into_iter().map(str::to_owned).collect(),
             link: None,
             action,
@@ -252,7 +252,7 @@ pub(crate) fn dialog_page<S: WebState>(
     let (title, paragraphs, submit) = dialog;
     Page(DialogPage {
         shell: Shell::for_user(state.config(), viewer, title, current(uri)),
-        title,
+        title: title.to_owned(),
         paragraphs,
         link: None,
         action: uri.path().to_owned(),
@@ -266,6 +266,12 @@ impl Page<DialogPage> {
     /// Adds a link after the paragraphs.
     pub(crate) fn with_link(mut self, text: &'static str, uri: String) -> Self {
         self.0.link = Some((text, uri));
+        self
+    }
+
+    /// Replaces the dialog's title, for titles built from the object.
+    pub(crate) fn with_title(mut self, title: String) -> Self {
+        self.0.title = title;
         self
     }
 }

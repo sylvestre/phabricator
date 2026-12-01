@@ -2219,6 +2219,23 @@ pub const CONTRACT: &[TableContract] = &[
         table: "conduit_methodcalllog",
         columns: &["id"],
     },
+    // The forms of Spaces.
+    TableContract {
+        database: "spaces",
+        table: "spaces_namespace",
+        columns: &[
+            "id",
+            "namespaceName",
+            "description",
+            "isArchived",
+            "dateModified",
+        ],
+    },
+    TableContract {
+        database: "spaces",
+        table: "spaces_namespacetransaction",
+        columns: &TRANSACTION_COLUMNS,
+    },
 ];
 
 /// The columns `phab_db::editor::insert_transaction()` writes.

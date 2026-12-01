@@ -27,15 +27,15 @@ pub(crate) const APPLICATION: &str = "PhabricatorSpacesApplication";
 const ENGINE: &str = "PhabricatorSpacesNamespaceSearchEngine";
 
 /// A `spaces_namespace` row.
-struct Space {
-    id: i64,
-    phid: Phid,
-    name: String,
-    view_policy: String,
-    edit_policy: String,
+pub(super) struct Space {
+    pub(super) id: i64,
+    pub(super) phid: Phid,
+    pub(super) name: String,
+    pub(super) view_policy: String,
+    pub(super) edit_policy: String,
     is_default: bool,
-    description: String,
-    is_archived: bool,
+    pub(super) description: String,
+    pub(super) is_archived: bool,
 }
 
 impl Space {
@@ -59,7 +59,7 @@ impl Space {
     }
 }
 
-async fn load(database: &Database, condition: &str) -> Result<Vec<Space>, DbError> {
+pub(super) async fn load(database: &Database, condition: &str) -> Result<Vec<Space>, DbError> {
     let sql = format!(
         "SELECT id, phid, namespaceName, viewPolicy, editPolicy, isDefaultNamespace, \
          description, isArchived FROM {} {condition}",
@@ -74,7 +74,7 @@ async fn load(database: &Database, condition: &str) -> Result<Vec<Space>, DbErro
 }
 
 /// Which of `spaces` the viewer has `capability` on.
-async fn allowed<S: WebState>(
+pub(super) async fn allowed<S: WebState>(
     state: &S,
     viewer: &WebUser,
     spaces: &[Space],

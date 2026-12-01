@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 63 | – | 205 | 18 | 92 | 378 |
+| Web routes | 63 | – | 205 | 20 | 90 | 378 |
 
 All 3 methods not ported write.
 
@@ -714,9 +714,9 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 |---|---|---|---|
 | `/S{id}` | `PhabricatorSpacesViewController` | partial | space page; spaces with a history (their timeline) go to PHP |
 | `/spaces/[query/{queryKey}/]` | `PhabricatorSpacesListController` | partial | builtin queries (Active, All); saved queries go to PHP |
-| `/spaces/create/` | `PhabricatorSpacesEditController` | not ported | write (form or action) |
-| `/spaces/edit/[{id}/]` | `PhabricatorSpacesEditController` | not ported | write (form or action) |
-| `/spaces/{activate\|archive}/{id}/` | `PhabricatorSpacesArchiveController` | not ported | write (form or action) |
+| `/spaces/create/` | `PhabricatorSpacesEditController` | not ported | write: creates a space (the default one first, the application's default policies); the Rust route answers 421 |
+| `/spaces/edit/[{id}/]` | `PhabricatorSpacesEditController` | ported, not routed | write: the form, and renames through `PhabricatorSpacesNamespaceEditor`'s transactions with a web content source (`system/spaces_edit.rs`); description and policy changes, spaces with policies other than the global ones, names PHP refuses, edits without effect, spaces the viewer can't edit and creations (`edit/` without ID) 421 |
+| `/spaces/{activate\|archive}/{id}/` | `PhabricatorSpacesArchiveController` | ported, not routed | write: the dialogs, and the posts archiving and activating spaces through the Rust editor; edits without effect and spaces the viewer can't edit 421 |
 
 ### Subscriptions (`PhabricatorSubscriptionsApplication`)
 

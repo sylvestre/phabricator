@@ -23,6 +23,7 @@ pub(crate) mod search;
 pub(crate) mod services;
 pub(crate) mod site;
 pub(crate) mod spaces;
+pub(crate) mod spaces_edit;
 pub(crate) mod typeahead_help;
 
 use std::sync::Arc;
@@ -309,6 +310,19 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route("/spaces/", read_only(spaces::list::<S>))
         .route("/spaces/query/{key}/", read_only(spaces::query::<S>))
+        .route("/spaces/edit/{id}/", routing::any(spaces_edit::edit::<S>))
+        .route(
+            "/spaces/{action}/{id}/",
+            routing::any(spaces_edit::archive::<S>),
+        )
+        .route(
+            "/spaces/create/",
+            routing::any(|| async { crate::fallback_response("creating a space") }),
+        )
+        .route(
+            "/spaces/edit/",
+            routing::any(|| async { crate::fallback_response("creating a space") }),
+        )
         .route("/mail/detail/{id}/", read_only(mail::detail::<S>))
         .route("/mail/", read_only(mail::list::<S>))
         .route("/mail/query/{key}/", read_only(mail::query::<S>))
