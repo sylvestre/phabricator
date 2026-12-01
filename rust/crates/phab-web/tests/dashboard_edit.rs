@@ -738,6 +738,208 @@ async fn menu_items_are_hidden_pinned_and_reordered_from_the_web() {
     test_db.drop_databases().await;
 }
 
+/// The menu items of portal 1 from ID `from`: ID, item type, builtin
+/// key, order, custom PHID and properties.
+async fn stored_items(test_db: &TestDatabase, from: i64) -> Vec<String> {
+    lines(
+        test_db,
+        &format!(
+            "SELECT CONCAT_WS(' ', id, menuItemKey, IFNULL(builtinKey, '-'), \
+               IFNULL(menuItemOrder, '-'), IFNULL(customPHID, '-'), menuItemProperties) AS line \
+             FROM `{{ns}}_search`.search_profilepanelconfiguration \
+             WHERE profilePHID = 'PHID-PRTL-1' AND id >= {from} ORDER BY id"
+        ),
+    )
+    .await
+}
+
+/// The transactions of item `id`: type, values and metadata.
+async fn form_transactions(test_db: &TestDatabase, id: i64) -> Vec<String> {
+    lines(
+        test_db,
+        &format!(
+            "SELECT CONCAT_WS(' ', xaction.transactionType, xaction.oldValue, \
+               xaction.newValue, xaction.metadata) AS line \
+             FROM `{{ns}}_search`.search_profilepanelconfigurationtransaction xaction \
+             JOIN `{{ns}}_search`.search_profilepanelconfiguration item \
+               ON item.phid = xaction.objectPHID WHERE item.id = {id} ORDER BY xaction.id"
+        ),
+    )
+    .await
+    .into_iter()
+    // The group ID is random.
+    .map(|line| {
+        match line
+            .find(",\"core.groupID\"")
+            .or_else(|| line.find("\"core.groupID\""))
+        {
+            Some(at) => format!("{}}}", &line[..at]),
+            None => line,
+        }
+    })
+    .collect()
+}
+
+#[tokio::test]
+async fn menu_item_forms_create_and_edit_items() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let done = "http://phabricator.test/portal/view/1/configure/global/";
+    let link = |name: &'static str, uri: &'static str| {
+        vec![
+            ("editEngine", "true"),
+            ("name", name),
+            ("uri", uri),
+            ("tooltip", ""),
+            ("icon", "link"),
+        ]
+    };
+
+    // The forms.
+    let (status, body) = page(&test_db, "/portal/view/1/new/global/link/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Create Menu Item"), "{body}");
+    let (_, body) = page(&test_db, "/portal/view/1/edit/3/").await;
+    assert!(body.contains("Edit Menu Item: Docs"), "{body}");
+    let (_, body) = page(&test_db, "/portal/view/1/builtin/manage/").await;
+    assert!(body.contains("Edit Builtin Item"), "{body}");
+    for path in [
+        "/portal/view/1/new/global/home.dashboard/",
+        "/portal/view/1/new/custom/link/",
+        "/portal/view/1/new/other/link/",
+        "/portal/view/1/edit/0/",
+        "/portal/view/1/edit/99/",
+        "/portal/view/1/builtin/nothing/",
+    ] {
+        assert_eq!(
+            get(&test_db, path).await.status(),
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        fallback_reason(&get(&test_db, "/portal/view/1/new/global/editengine/").await),
+        "menu item types not ported"
+    );
+    assert_eq!(
+        fallback_reason(&get(&test_db, "/portal/view/1/new/global/link/?name=x").await),
+        "edit forms with parameters"
+    );
+    // Bob can't edit portal 2.
+    assert_eq!(
+        get(&test_db, "/portal/view/2/new/global/link/")
+            .await
+            .status(),
+        StatusCode::MISDIRECTED_REQUEST
+    );
+
+    // What PHP refuses, it explains on the form.
+    for form in [
+        link("", "/w/"),
+        link("Wiki", "javascript:x"),
+        link("Wiki", ""),
+    ] {
+        assert_eq!(
+            fallback_reason(&post(&test_db, "/portal/view/1/new/global/link/", &form).await),
+            "edits PHP refuses"
+        );
+    }
+    let unknown = [("editEngine", "true"), ("dashboardPHID", "PHID-DSHB-9")];
+    assert_eq!(
+        fallback_reason(&post(&test_db, "/portal/view/1/new/global/dashboard/", &unknown).await),
+        "edits PHP refuses"
+    );
+    assert_eq!(
+        fallback_reason(&post(&test_db, "/portal/view/1/new/global/link/", &[]).await),
+        "posts which aren't edit form posts"
+    );
+
+    // A new link: every field makes a transaction, after `core:create`.
+    let wiki = link("Wiki", "https://wiki.example/");
+    assert_eq!(
+        location(&post(&test_db, "/portal/view/1/new/global/link/", &wiki).await),
+        done
+    );
+    // A new dashboard item, whose name is left empty; a divider.
+    let dashboard = [
+        ("editEngine", "true"),
+        ("dashboardPHID[]", "PHID-DSHB-1"),
+        ("name", ""),
+    ];
+    assert_eq!(
+        location(&post(&test_db, "/portal/view/1/new/global/dashboard/", &dashboard).await),
+        done
+    );
+    let divider = [("editEngine", "true")];
+    assert_eq!(
+        location(&post(&test_db, "/portal/view/1/new/global/divider/", &divider).await),
+        done
+    );
+    // The builtin "Manage Portal" item, renamed: it is stored with its
+    // builtin order; its form then edits the stored item.
+    let rename = [("editEngine", "true"), ("name", "Admin")];
+    assert_eq!(
+        location(&post(&test_db, "/portal/view/1/builtin/manage/", &rename).await),
+        done
+    );
+    assert_eq!(
+        location(&get(&test_db, "/portal/view/1/builtin/manage/").await),
+        "http://phabricator.test/portal/view/1/edit/7/"
+    );
+    // Editing the docs link: the URI doesn't change.
+    let docs = link("Docs!", "/docs/");
+    assert_eq!(
+        location(&post(&test_db, "/portal/view/1/edit/3/", &docs).await),
+        done
+    );
+
+    assert_eq!(
+        stored_items(&test_db, 3).await,
+        [
+            r#"3 link - 3 - {"name":"Docs!","uri":"\/docs\/","tooltip":"","icon":"link"}"#,
+            r#"4 link - - - {"name":"Wiki","uri":"https:\/\/wiki.example\/","tooltip":"","icon":"link"}"#,
+            r#"5 dashboard - - - {"dashboardPHID":"PHID-DSHB-1","name":""}"#,
+            "6 divider - - - []",
+            r#"7 portal manage 3 - {"name":"Admin"}"#,
+        ]
+    );
+    let created = r#""core.create":true"#;
+    assert_eq!(
+        form_transactions(&test_db, 4).await,
+        [
+            format!("core:create null null {{{created}}}"),
+            format!(r#"profilepanel.property null "Wiki" {{"property.key":"name",{created}}}"#),
+            format!(
+                r#"profilepanel.property null "https:\/\/wiki.example\/" {{"property.key":"uri",{created}}}"#
+            ),
+            format!(r#"profilepanel.property null "" {{"property.key":"tooltip",{created}}}"#),
+            format!(r#"profilepanel.property null "link" {{"property.key":"icon",{created}}}"#),
+        ]
+    );
+    assert_eq!(
+        form_transactions(&test_db, 6).await,
+        [format!("core:create null null {{{created}}}")]
+    );
+    assert_eq!(
+        form_transactions(&test_db, 3).await,
+        [
+            r#"profilepanel.property "Docs" "Docs!" {"property.key":"name"}"#,
+            r#"profilepanel.property null "" {"property.key":"tooltip"}"#,
+            r#"profilepanel.property null "link" {"property.key":"icon"}"#,
+        ]
+    );
+    // One publish task per save.
+    let tasks = lines(
+        &test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_worker`.worker_activetask",
+    )
+    .await;
+    assert_eq!(tasks, ["5"]);
+
+    test_db.drop_databases().await;
+}
+
 async fn body_of(response: Response) -> String {
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await

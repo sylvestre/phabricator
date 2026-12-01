@@ -35,7 +35,7 @@ type Dialog = (&'static str, &'static str, Option<&'static str>);
 /// must exist (404), and its edit mode must be one the viewer may use
 /// when they may use any (404). Returns the engine, the combined items,
 /// the index of the item and the edit mode.
-async fn select<S: WebState>(
+pub(super) async fn select<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (menu, identifier): (MenuRef<'_>, &str),
@@ -64,7 +64,7 @@ async fn select<S: WebState>(
 }
 
 /// Writes are PHP's on read-only installs.
-fn require_writes<S: WebState>(state: &S) -> Result<(), PageError> {
+pub(super) fn require_writes<S: WebState>(state: &S) -> Result<(), PageError> {
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }

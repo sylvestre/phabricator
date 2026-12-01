@@ -255,6 +255,63 @@ fn profile_menu_writes<S: WebState>() -> Router<Arc<S>> {
             routing::get(profile_menu::reorder_favorites::<S>)
                 .post(profile_menu::reorder_favorites::<S>),
         )
+        .merge(profile_menu_forms::<S>())
+}
+
+/// The item forms of the profile menus: new items, builtin items saved
+/// for the first time and stored items.
+fn profile_menu_forms<S: WebState>() -> Router<Arc<S>> {
+    Router::new()
+        .route(
+            "/portal/view/{id}/new/{mode}/{key}/",
+            routing::get(profile_menu::new_portal::<S>).post(profile_menu::new_portal::<S>),
+        )
+        .route(
+            "/portal/view/{id}/builtin/{item}/",
+            routing::get(profile_menu::builtin_portal::<S>).post(profile_menu::builtin_portal::<S>),
+        )
+        .route(
+            "/portal/view/{id}/edit/{item}/",
+            routing::get(profile_menu::edit_portal::<S>).post(profile_menu::edit_portal::<S>),
+        )
+        .route(
+            "/project/{id}/item/new/{mode}/{key}/",
+            routing::get(profile_menu::new_project::<S>).post(profile_menu::new_project::<S>),
+        )
+        .route(
+            "/project/{id}/item/builtin/{item}/",
+            routing::get(profile_menu::builtin_project::<S>)
+                .post(profile_menu::builtin_project::<S>),
+        )
+        .route(
+            "/project/{id}/item/edit/{item}/",
+            routing::get(profile_menu::edit_project::<S>).post(profile_menu::edit_project::<S>),
+        )
+        .route(
+            "/home/menu/new/{mode}/{key}/",
+            routing::get(profile_menu::new_home::<S>).post(profile_menu::new_home::<S>),
+        )
+        .route(
+            "/home/menu/builtin/{item}/",
+            routing::get(profile_menu::builtin_home::<S>).post(profile_menu::builtin_home::<S>),
+        )
+        .route(
+            "/home/menu/edit/{item}/",
+            routing::get(profile_menu::edit_home::<S>).post(profile_menu::edit_home::<S>),
+        )
+        .route(
+            "/favorites/menu/new/{mode}/{key}/",
+            routing::get(profile_menu::new_favorites::<S>).post(profile_menu::new_favorites::<S>),
+        )
+        .route(
+            "/favorites/menu/builtin/{item}/",
+            routing::get(profile_menu::builtin_favorites::<S>)
+                .post(profile_menu::builtin_favorites::<S>),
+        )
+        .route(
+            "/favorites/menu/edit/{item}/",
+            routing::get(profile_menu::edit_favorites::<S>).post(profile_menu::edit_favorites::<S>),
+        )
 }
 
 /// Harbormaster: lists, builds, plans, steps and logs.

@@ -1,0 +1,33 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="settings-header">
+  <h1>{{ title }}</h1>
+</header>
+<form class="settings-form" method="post" action="{{ action }}">
+  {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+  <input type="hidden" name="__form__" value="1">
+  <input type="hidden" name="editEngine" value="true">
+  {%- if let Some(instructions) = instructions %}
+  <p class="muted">{{ instructions }}</p>
+  {%- endif %}
+  {%- for field in fields %}
+  <div class="settings-field">
+    <label for="item-{{ field.key }}">{{ field.label }}</label>
+    {%- if field.icons.is_empty() %}
+    <input type="text" id="item-{{ field.key }}" name="{{ field.key }}" value="{{ field.value }}"{% if let Some(placeholder) = field.placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if field.required %} required{% endif %}>
+    {%- else %}
+    <select id="item-{{ field.key }}" name="{{ field.key }}">
+      {%- for option in field.icons %}
+      <option value="{{ option.0 }}"{% if option.0 == field.value %} selected{% endif %}>{{ option.1 }}</option>
+      {%- endfor %}
+    </select>
+    {%- endif %}
+    {%- if let Some(hint) = field.hint %}
+    <p class="muted">{{ hint }}</p>
+    {%- endif %}
+  </div>
+  {%- endfor %}
+  <button type="submit">{{ submit }}</button>
+  <a href="{{ cancel }}">Cancel</a>
+</form>
+{% endblock %}

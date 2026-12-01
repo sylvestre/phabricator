@@ -166,6 +166,14 @@ and the tabs of tab panels (`/dashboard/panel/tabs/N/{add|move|remove|rename}/`)
 through the Rust dashboard editor (`crates/phab-web/src/dashboards/edit.rs`,
 `adjust.rs`, `tabs.rs`); they aren't routed yet, and installing dashboards
 and rendering panels go to PHP.
+So do the item forms of the profile menus (`new/{global|custom}/<type>/`,
+`builtin/<item>/` and `edit/<id>/` under `/home/menu/`, `/favorites/menu/`,
+`/portal/view/N/` and `/project/N/item/`: links, dividers, labels,
+dashboards, projects, applications and the builtin items' names), through
+the Rust menu item editor (`crates/apps/dashboard/src/menu.rs`,
+`profile_menu/forms.rs`); they aren't routed yet. Their scenarios are in
+`parity/web-writes/menu-item-forms.json` (admin's session) and
+`menu-item-forms-alice.json` (alice's).
 So do the posts editing and removing a revision comment
 (`/transactions/edit|remove/PHID-XACT-DREV-.../`, `comment_edit.rs`) and
 the inline comment editor's operations which don't render

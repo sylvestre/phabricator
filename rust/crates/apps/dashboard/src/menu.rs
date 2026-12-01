@@ -462,26 +462,17 @@ pub enum Change {
     Order(i64),
 }
 
-/// Saves a builtin item for the first time, with `change` applied: its
-/// ID, its new PHID and the old value of the change, which PHP keeps as
-/// it built it (an integer order).
-async fn insert_builtin(
+/// Inserts `item` as a new row, with `order`, `visibility` and
+/// `properties`: its ID and its new PHID.
+async fn insert_item(
     connection: &mut MySqlConnection,
     database: &Database,
     item: &MenuItem,
-    change: Change,
+    (order, visibility, properties): (Option<i64>, &str, &Map<String, Value>),
     now: i64,
-) -> Result<(i64, Phid, Value), phab_conduit::MethodError> {
-    let old = match change {
-        Change::Visibility(_) => json!(item.visibility),
-        Change::Order(_) => json!(item.order),
-    };
-    let (visibility, order) = match change {
-        Change::Visibility(value) => (value.to_owned(), item.order),
-        Change::Order(value) => (item.visibility.clone(), Some(value)),
-    };
+) -> Result<(i64, Phid), phab_conduit::MethodError> {
     let phid = Phid::generate(ITEM, None);
-    let properties = php::json_encode(&php::round_trip(&Value::Object(item.properties.clone())));
+    let properties = php::json_encode(&php::round_trip(&Value::Object(properties.clone())));
     let inserted = phab_db::sqlx::query(&format!(
         "INSERT INTO {} (phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, \
          visibility, menuItemProperties, dateCreated, dateModified, customPHID) \
@@ -502,22 +493,27 @@ async fn insert_builtin(
     .await?;
     let id =
         i64::try_from(inserted.last_insert_id()).map_err(phab_conduit::MethodError::internal)?;
-    Ok((id, phid, old))
+    Ok((id, phid))
 }
 
-/// Reloads the stored item `id` (Lisk reads integers as strings) and
-/// saves it with `change` applied: its PHID and the old value.
-async fn update_stored(
+/// A stored item, reloaded and locked as the editor does (Lisk reads
+/// integers as strings).
+struct Stored {
+    phid: Phid,
+    order: Option<String>,
+    visibility: String,
+    properties: Value,
+}
+
+async fn reload(
     connection: &mut MySqlConnection,
     database: &Database,
     id: i64,
-    change: Change,
-    now: i64,
-) -> Result<(i64, Phid, Value), phab_conduit::MethodError> {
-    let table = database.table("search", "search_profilepanelconfiguration");
+) -> Result<Stored, phab_conduit::MethodError> {
     let row = phab_db::sqlx::query(&format!(
         "SELECT phid, CAST(menuItemOrder AS CHAR) AS menuItemOrder, visibility, \
-         menuItemProperties FROM {table} WHERE id = ? FOR UPDATE"
+         menuItemProperties FROM {} WHERE id = ? FOR UPDATE",
+        database.table("search", "search_profilepanelconfiguration")
     ))
     .bind(id)
     .fetch_optional(&mut *connection)
@@ -525,31 +521,82 @@ async fn update_stored(
     .ok_or(phab_conduit::MethodError::Unsupported(
         "items deleted meanwhile",
     ))?;
-    let phid = Phid::new(rows::text(&row, "phid")?);
-    let stored_order = rows::opt_text(&row, "menuItemOrder")?;
-    let stored_visibility = rows::text(&row, "visibility")?;
-    let old = match change {
-        Change::Visibility(_) => json!(stored_visibility),
-        Change::Order(_) => json!(stored_order),
-    };
-    // Lisk saves every column: the properties are encoded again.
-    let properties = php::json_encode(&php::round_trip(&rows::json(&row, "menuItemProperties")?));
-    let (visibility, order) = match change {
-        Change::Visibility(value) => (value.to_owned(), stored_order),
-        Change::Order(value) => (stored_visibility, Some(value.to_string())),
-    };
+    Ok(Stored {
+        phid: Phid::new(rows::text(&row, "phid")?),
+        order: rows::opt_text(&row, "menuItemOrder")?,
+        visibility: rows::text(&row, "visibility")?,
+        properties: rows::json(&row, "menuItemProperties")?,
+    })
+}
+
+/// Saves every column of the stored item `id`, as Lisk does: the
+/// properties are encoded again.
+async fn update_item(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    id: i64,
+    (order, visibility, properties): (Option<String>, &str, &Value),
+    now: i64,
+) -> Result<(), phab_conduit::MethodError> {
     phab_db::sqlx::query(&format!(
-        "UPDATE {table} SET menuItemOrder = ?, visibility = ?, menuItemProperties = ?, \
-         dateModified = ? WHERE id = ?"
+        "UPDATE {} SET menuItemOrder = ?, visibility = ?, menuItemProperties = ?, \
+         dateModified = ? WHERE id = ?",
+        database.table("search", "search_profilepanelconfiguration")
     ))
     .bind(order)
     .bind(visibility)
-    .bind(properties)
+    .bind(php::json_encode(&php::round_trip(properties)))
     .bind(now)
     .bind(id)
     .execute(&mut *connection)
     .await?;
+    Ok(())
+}
+
+/// Saves a builtin item for the first time, with `change` applied: its
+/// ID, its new PHID and the old value of the change, which PHP keeps as
+/// it built it (an integer order).
+async fn insert_builtin(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    item: &MenuItem,
+    change: Change,
+    now: i64,
+) -> Result<(i64, Phid, Value), phab_conduit::MethodError> {
+    let old = match change {
+        Change::Visibility(_) => json!(item.visibility),
+        Change::Order(_) => json!(item.order),
+    };
+    let (visibility, order) = match change {
+        Change::Visibility(value) => (value.to_owned(), item.order),
+        Change::Order(value) => (item.visibility.clone(), Some(value)),
+    };
+    let values = (order, visibility.as_str(), &item.properties);
+    let (id, phid) = insert_item(connection, database, item, values, now).await?;
     Ok((id, phid, old))
+}
+
+/// Reloads the stored item `id` and saves it with `change` applied: its
+/// PHID and the old value.
+async fn update_stored(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    id: i64,
+    change: Change,
+    now: i64,
+) -> Result<(i64, Phid, Value), phab_conduit::MethodError> {
+    let stored = reload(connection, database, id).await?;
+    let old = match change {
+        Change::Visibility(_) => json!(stored.visibility),
+        Change::Order(_) => json!(stored.order),
+    };
+    let (visibility, order) = match change {
+        Change::Visibility(value) => (value.to_owned(), stored.order),
+        Change::Order(value) => (stored.visibility, Some(value.to_string())),
+    };
+    let values = (order, visibility.as_str(), &stored.properties);
+    update_item(connection, database, id, values, now).await?;
+    Ok((id, stored.phid, old))
 }
 
 /// Applies `change` to `item` as `PhabricatorProfileMenuEditor` does with
@@ -584,6 +631,112 @@ pub async fn apply(
         vec![planned]
     } else {
         Vec::new()
+    };
+    let mut publication = phab_conduit::edit::Publication::new(
+        database,
+        actor.to_owned(),
+        phid.as_str().to_owned(),
+        planned,
+    )
+    .await?;
+    publication.content_source = source;
+    publication.is_new_object = is_new;
+    let transactions = database.table("search", "search_profilepanelconfigurationtransaction");
+    publication
+        .write_transactions(&mut transaction, &transactions, now)
+        .await?;
+    publication
+        .schedule(&mut transaction, database, now)
+        .await?;
+    transaction.commit().await?;
+    Ok(id)
+}
+
+/// `PhabricatorProfileMenuItemConfigurationTransaction::TYPE_PROPERTY`.
+const TYPE_PROPERTY: &str = "profilepanel.property";
+
+/// Saves the item form of `item` (`PhabricatorProfileMenuEditEngine`) as
+/// `PhabricatorProfileMenuEditor` does with `setContinueOnNoEffect(true)`,
+/// acting as `actor` from `source`. `fields` are the posted values of the
+/// form's fields, by property key, in the order of the fields; each makes
+/// a `profilepanel.property` transaction (with the key as `property.key`
+/// metadata), dropped when the value doesn't change. An item without ID
+/// (a new item, or a builtin item saved for the first time) is inserted,
+/// after a `core:create` transaction and with `core.create` metadata on
+/// every transaction; a stored one is reloaded and saved again, even
+/// without effect. The publish task follows (it indexes the item, and
+/// writes the edges to the objects it points to). Returns the item's ID.
+///
+/// # Errors
+///
+/// Database failures.
+pub async fn save_form(
+    database: &Database,
+    item: &MenuItem,
+    fields: &[(String, Value)],
+    (actor, source): (&str, &'static str),
+    now: i64,
+) -> Result<i64, phab_conduit::MethodError> {
+    let mut transaction = database.pool().begin().await?;
+    let is_new = item.id.is_none();
+    let stored = match item.id {
+        Some(id) => Some(reload(&mut transaction, database, id).await?),
+        None => None,
+    };
+    let mut properties = match &stored {
+        Some(stored) => match &stored.properties {
+            Value::Object(map) => map.clone(),
+            _ => Map::new(),
+        },
+        None => item.properties.clone(),
+    };
+
+    let mut planned = Vec::new();
+    if is_new {
+        planned.push(phab_conduit::edit::Planned::new(
+            ITEM,
+            "core:create",
+            (Value::Null, Value::Null),
+        ));
+    }
+    // The old values are those of the object before any transaction
+    // applies (`adjustTransactionValues()`).
+    let mut effects = Vec::new();
+    for (key, value) in fields {
+        let old = properties.get(key).map_or(Value::Null, php::round_trip);
+        let mut xaction =
+            phab_conduit::edit::Planned::new(ITEM, TYPE_PROPERTY, (old, value.clone()));
+        if !xaction.has_effect() {
+            continue;
+        }
+        xaction
+            .metadata
+            .insert("property.key".to_owned(), json!(key));
+        planned.push(xaction);
+        effects.push((key.clone(), value.clone()));
+    }
+    for (key, value) in effects {
+        properties.insert(key, value);
+    }
+    if is_new {
+        for xaction in &mut planned {
+            xaction
+                .metadata
+                .insert("core.create".to_owned(), json!(true));
+        }
+    }
+
+    let (id, phid) = if let (Some(id), Some(stored)) = (item.id, stored) {
+        let values = (
+            stored.order,
+            stored.visibility.as_str(),
+            &Value::Object(properties),
+        );
+        update_item(&mut transaction, database, id, values, now).await?;
+        (id, stored.phid)
+    } else {
+        let values = (item.order, item.visibility.as_str(), &properties);
+        insert_item(&mut transaction, database, item, values, now).await?
     };
     let mut publication = phab_conduit::edit::Publication::new(
         database,

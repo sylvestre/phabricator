@@ -12,14 +12,17 @@
 //!   edit modes and the list of items of one;
 //! - `hide/<item>/`, `default/<item>/` and `reorder/{global|custom}/`
 //!   ([`writes`]): the dialogs and posts which change items, written as
-//!   `PhabricatorProfileMenuEditor` writes them.
+//!   `PhabricatorProfileMenuEditor` writes them;
+//! - `new/{global|custom}/<type>/`, `builtin/<item>/` and `edit/<id>/`
+//!   ([`forms`]): the item forms of the simple item types.
 //!
-//! Left to PHP: the item forms (`edit/`, `new/`, `builtin/`), items of
+//! Left to PHP: the forms of the other item types, items of
 //! types not ported (motivators, user profile items, forms other than
 //! the default project and repository ones, installs with configured
 //! forms), the "Manage Portal" page and workflow (Ajax) requests.
 
 mod configure;
+mod forms;
 mod view;
 mod writes;
 
@@ -37,6 +40,10 @@ pub(crate) use configure::{
     home as configure_home, home_mode as configure_home_mode, portal as configure_portal,
     portal_mode as configure_portal_mode, project as configure_project,
     project_mode as configure_project_mode,
+};
+pub(crate) use forms::{
+    builtin_favorites, builtin_home, builtin_portal, builtin_project, edit_favorites, edit_home,
+    edit_portal, edit_project, new_favorites, new_home, new_portal, new_project,
 };
 pub(crate) use view::{
     favorites_item, home_item, portal as portal_page, portal_item, project_item,
