@@ -1773,7 +1773,7 @@ pub const CONTRACT: &[TableContract] = &[
         table: "file_attachment",
         columns: &["objectPHID"],
     },
-    // The edit engine form lists.
+    // The edit engine form lists and their writes.
     TableContract {
         database: "search",
         table: "search_editengineconfiguration",
@@ -1784,11 +1784,21 @@ pub const CONTRACT: &[TableContract] = &[
             "builtinKey",
             "name",
             "viewPolicy",
+            "properties",
             "isDisabled",
             "isDefault",
             "isEdit",
+            "createOrder",
+            "editOrder",
             "subtype",
+            "dateCreated",
+            "dateModified",
         ],
+    },
+    TableContract {
+        database: "search",
+        table: "search_editengineconfigurationtransaction",
+        columns: &TRANSACTION_COLUMNS,
     },
     // The lint page of Diffusion.
     TableContract {

@@ -7,15 +7,28 @@
 //! `/transactions/editengine/<engineKey>/view/<key>/`, which build every
 //! field of an engine, saved queries, filters, query actions and forms
 //! with a subtype are PHP's.
+//!
+//! The writes of the forms ([`forms`]) go through the Rust
+//! `PhabricatorEditEngineConfigurationEditor` ([`editor`]).
+
+mod editor;
+mod forms;
+
+pub(crate) use forms::{
+    default_create, default_edit, defaults, disable, edit_create, edit_form, lock, reorder, save,
+    sort, subtype,
+};
 
 use std::sync::Arc;
 
 use axum::extract::{Path, RawQuery, State};
 use axum::http::Uri;
-use phab_core::Phid;
+use phab_core::{Config, Phid};
 use phab_db::rows;
+use phab_db::sqlx::mysql::MySqlRow;
 use phab_policy::loader::{self, NoExtendedObjects};
 use phab_policy::{Capability, ObjectKind, PolicySubject};
+use serde_json::{Map, Value, json};
 
 use crate::error::PageError;
 use crate::harbormaster;
@@ -28,21 +41,21 @@ use crate::viewer::WebUser;
 const APPLICATION: &str = "PhabricatorTransactionsApplication";
 
 /// A configurable `PhabricatorEditEngine` (`isEngineConfigurable()`).
-struct Engine {
-    key: &'static str,
+pub(crate) struct Engine {
+    pub(crate) key: &'static str,
     /// `getSummaryHeader()`.
     header: &'static str,
     /// `getSummaryText()`.
     text: &'static str,
     /// `getEngineApplicationClass()`.
-    application: &'static str,
+    pub(crate) application: &'static str,
     /// `getObjectCreateShortText()`, the name of the builtin form.
     create_text: &'static str,
 }
 
 /// The configurable engines, in the order of their class names
 /// (`PhutilClassMapQuery`).
-const ENGINES: [Engine; 5] = [
+pub(crate) const ENGINES: [Engine; 5] = [
     // DifferentialRevisionEditEngine
     Engine {
         key: "differential.revision",
@@ -208,17 +221,124 @@ pub(crate) async fn engines_query<S: WebState>(
     engines_page(state.as_ref(), &viewer, query.as_deref(), &uri).await
 }
 
-/// A `search_editengineconfiguration`, or the engine's builtin form.
-struct Form {
-    id: Option<i64>,
-    builtin_key: Option<String>,
-    name: String,
-    is_default: bool,
-    is_edit: bool,
-    is_disabled: bool,
+/// The columns of `search_editengineconfiguration` the forms read.
+const FORM_COLUMNS: &str = "id, phid, engineKey, builtinKey, name, viewPolicy, properties, \
+                            isDisabled, isDefault, isEdit, createOrder, editOrder, subtype";
+
+/// A `search_editengineconfiguration` (`PhabricatorEditEngineConfiguration`),
+/// or the engine's builtin form.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Form {
+    pub(crate) id: Option<i64>,
+    pub(crate) phid: Option<Phid>,
+    pub(crate) engine_key: String,
+    pub(crate) builtin_key: Option<String>,
+    pub(crate) name: String,
+    pub(crate) view_policy: String,
+    /// `properties`, decoded (`[]` when empty).
+    pub(crate) properties: Value,
+    pub(crate) is_disabled: bool,
+    pub(crate) is_default: bool,
+    pub(crate) is_edit: bool,
+    pub(crate) create_order: i64,
+    pub(crate) edit_order: i64,
+    pub(crate) subtype: String,
 }
 
 impl Form {
+    pub(crate) fn from_row(row: &MySqlRow) -> Result<Self, PageError> {
+        Ok(Self {
+            id: Some(rows::int(row, "id")?),
+            phid: Some(Phid::new(rows::text(row, "phid")?)),
+            engine_key: rows::text(row, "engineKey")?,
+            builtin_key: rows::opt_text(row, "builtinKey")?,
+            name: rows::opt_text(row, "name")?.unwrap_or_default(),
+            view_policy: rows::text(row, "viewPolicy")?,
+            properties: rows::json(row, "properties")?,
+            is_disabled: rows::flag(row, "isDisabled")?,
+            is_default: rows::flag(row, "isDefault")?,
+            is_edit: rows::flag(row, "isEdit")?,
+            create_order: rows::int(row, "createOrder")?,
+            edit_order: rows::int(row, "editOrder")?,
+            subtype: rows::text(row, "subtype")?,
+        })
+    }
+
+    /// `initializeNewConfiguration()`: a new form of `engine`, with the
+    /// most open view policy.
+    pub(crate) fn new(config: &Config, engine: &Engine) -> Self {
+        Self {
+            id: None,
+            phid: None,
+            engine_key: engine.key.to_owned(),
+            builtin_key: None,
+            name: String::new(),
+            view_policy: if config.allow_public() {
+                "public"
+            } else {
+                "users"
+            }
+            .to_owned(),
+            properties: Value::Array(Vec::new()),
+            is_disabled: false,
+            is_default: false,
+            is_edit: false,
+            create_order: 0,
+            edit_order: 0,
+            subtype: "default".to_owned(),
+        }
+    }
+
+    /// `getBuiltinEngineConfigurations()`: the engine's builtin form
+    /// (`newBuiltinEngineConfigurations()`), named after its create text.
+    fn builtin(config: &Config, engine: &Engine) -> Self {
+        let mut properties = Map::new();
+        if engine.key == "projects.project" {
+            // `PhabricatorProjectEditEngine::newBuiltinEngineConfigurations()`.
+            properties.insert(
+                "order".to_owned(),
+                json!([
+                    "parent",
+                    "milestone",
+                    "milestone.previous",
+                    "name",
+                    "std:project:internal:description",
+                    "icon",
+                    "color",
+                    "slugs"
+                ]),
+            );
+        }
+        Self {
+            builtin_key: Some("default".to_owned()),
+            name: engine.create_text.to_owned(),
+            properties: if properties.is_empty() {
+                Value::Array(Vec::new())
+            } else {
+                Value::Object(properties)
+            },
+            is_default: true,
+            is_edit: true,
+            ..Self::new(config, engine)
+        }
+    }
+
+    /// `getIdentifier()`: the ID, or the builtin key.
+    pub(crate) fn identifier(&self) -> String {
+        match self.id {
+            Some(id) => id.to_string(),
+            None => self.builtin_key.clone().unwrap_or_default(),
+        }
+    }
+
+    /// `getProperty()`.
+    pub(crate) fn property(&self, key: &str) -> Option<&Value> {
+        match &self.properties {
+            Value::Object(map) => map.get(key),
+            _ => None,
+        }
+    }
+
     /// `getDisplayName()`.
     fn display_name(&self) -> String {
         if !self.name.is_empty() {
@@ -229,13 +349,19 @@ impl Form {
             None => "Untitled Form".to_owned(),
         }
     }
+
+    /// `getSortKey()` of the create or edit order: forms never reordered
+    /// come last, then by name and ID.
+    pub(crate) fn sort_key(&self, order: i64) -> (bool, i64, String, i64) {
+        (order == 0, order, self.name.clone(), self.id.unwrap_or(0))
+    }
 }
 
 /// The forms of `engine` the viewer can see: the saved ones, newest
 /// first, then the builtin one unless it was saved
 /// (`PhabricatorEditEngineConfigurationQuery`). Forms follow their view
 /// policy, and the application's editors see them all.
-async fn load_forms<S: WebState>(
+pub(crate) async fn load_forms<S: WebState>(
     state: &S,
     viewer: &WebUser,
     engine: &Engine,
@@ -243,8 +369,7 @@ async fn load_forms<S: WebState>(
 ) -> Result<Vec<Form>, PageError> {
     let database = state.database();
     let sql = format!(
-        "SELECT id, phid, builtinKey, name, viewPolicy, isDefault, isEdit, isDisabled, subtype \
-         FROM {} WHERE engineKey = ? ORDER BY id DESC",
+        "SELECT {FORM_COLUMNS} FROM {} WHERE engineKey = ? ORDER BY id DESC",
         database.table("search", "search_editengineconfiguration")
     );
     let found = phab_db::sqlx::query(&sql)
@@ -255,21 +380,15 @@ async fn load_forms<S: WebState>(
     let mut subjects = Vec::new();
     let mut forms = Vec::new();
     for row in &found {
-        if rows::text(row, "subtype")? != "default" {
+        let form = Form::from_row(row)?;
+        if form.subtype != "default" {
             return Err(PageError::Fallback("a form with a subtype"));
         }
         subjects.push(
-            PolicySubject::new(Some(Phid::new(rows::text(row, "phid")?)), ObjectKind::Other)
-                .with_policy(Capability::VIEW, rows::text(row, "viewPolicy")?),
+            PolicySubject::new(form.phid.clone(), ObjectKind::Other)
+                .with_policy(Capability::VIEW, form.view_policy.clone()),
         );
-        forms.push(Form {
-            id: Some(rows::int(row, "id")?),
-            builtin_key: rows::opt_text(row, "builtinKey")?,
-            name: rows::opt_text(row, "name")?.unwrap_or_default(),
-            is_default: rows::flag(row, "isDefault")?,
-            is_edit: rows::flag(row, "isEdit")?,
-            is_disabled: rows::flag(row, "isDisabled")?,
-        });
+        forms.push(form);
     }
     let mut visible = vec![true; forms.len()];
     if !can_edit && !subjects.is_empty() {
@@ -299,16 +418,9 @@ async fn load_forms<S: WebState>(
         .zip(visible)
         .filter_map(|(form, visible)| visible.then_some(form))
         .collect();
-    // `getBuiltinEngineConfigurations()`: the most open view policy.
+    // The builtin form has the most open view policy.
     if !saved_default {
-        forms.push(Form {
-            id: None,
-            builtin_key: Some("default".to_owned()),
-            name: engine.create_text.to_owned(),
-            is_default: true,
-            is_edit: true,
-            is_disabled: false,
-        });
+        forms.push(Form::builtin(state.config(), engine));
     }
     Ok(forms)
 }

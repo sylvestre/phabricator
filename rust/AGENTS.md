@@ -174,6 +174,13 @@ the Rust menu item editor (`crates/apps/dashboard/src/menu.rs`,
 `profile_menu/forms.rs`); they aren't routed yet. Their scenarios are in
 `parity/web-writes/menu-item-forms.json` (admin's session) and
 `menu-item-forms-alice.json` (alice's).
+So do the pages which manage the forms of edit engines
+(`/transactions/editengine/<engine>/{edit|sort|save|reorder|lock|defaultcreate|defaultedit|disable}/...`),
+through the Rust `PhabricatorEditEngineConfigurationEditor`
+(`crates/phab-web/src/edit_engines/editor.rs`, `forms.rs`); the dialogs
+listing an engine's fields (`reorder/`, `lock/`, `defaults/`) stay PHP's,
+and the routes aren't routed yet. Their scenarios are in
+`parity/web-writes/editengine-forms.json` (admin's session).
 So do the posts editing and removing a revision comment
 (`/transactions/edit|remove/PHID-XACT-DREV-.../`, `comment_edit.rs`) and
 the inline comment editor's operations which don't render

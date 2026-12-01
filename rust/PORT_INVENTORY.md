@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 61 | – | 171 | 30 | 116 | 378 |
+| Web routes | 61 | – | 171 | 38 | 108 | 378 |
 
 All 3 methods not ported write.
 
@@ -763,17 +763,17 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/transactions/remarkuppreview/` | `PhabricatorApplicationTransactionRemarkupPreviewController` | not ported | Rust pages use `/rust-ui/preview` |
 | `/transactions/editengine/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorEditEngineListController` | partial | the builtin query (All Edit Engines, `edit_engines.rs`): the five configurable engines of the viewer's applications; saved queries, viewers with saved queries, parameters and query actions 421 |
 | `/transactions/editengine/{engineKey}/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorEditEngineConfigurationListController` | partial | the builtin queries (All, Create and Edit Forms, `edit_engines.rs`): the saved forms the viewer sees and the builtin form; engines not ported or the viewer can't use (PHP fails), forms with a subtype, saved queries, parameters and query actions 421 |
-| `/transactions/editengine/{engineKey}/edit/[{id}/][{editAction}/]` | `PhabricatorEditEngineConfigurationEditController` | not ported | write (form or action) |
-| `/transactions/editengine/{engineKey}/sort/{edit\|create}/` | `PhabricatorEditEngineConfigurationSortController` | not ported | write (form or action) |
+| `/transactions/editengine/{engineKey}/edit/[{id}/][{editAction}/]` | `PhabricatorEditEngineConfigurationEditController` | ported, not routed | write (`edit_engines/forms.rs`): the form of `PhabricatorEditEngineConfigurationEditEngine` for a new form or a saved one of the engines the lists show (revisions, Files, projects, the forms of forms), and its post through the Rust `PhabricatorEditEngineConfigurationEditor` (`core:create`, `editengine.config.name`, `editengine.config.preamble` with its `remarkup.control`, `core:view-policy` for new forms); scenarios in `parity/web-writes/editengine-forms.json` (admin). View policy changes, preambles which may mention objects or embed files, attached files, configured forms of forms, PHP's validation errors, edit actions, workflow requests and invalid CSRF tokens 421 |
+| `/transactions/editengine/{engineKey}/sort/{edit\|create}/` | `PhabricatorEditEngineConfigurationSortController` | ported, not routed | write: the dialog (the forms in order) and its post saving `formOrder` on every create or edit form, one edit each (`editengine.order.create\|edit`), the builtin form saved; scenarios in `parity/web-writes/editengine-forms.json` (admin). Engines whose create policy isn't the users' or the application's (Files, projects, Calendar), workflow requests and invalid CSRF tokens 421 |
 | `/transactions/editengine/{engineKey}/view/{key}/` | `PhabricatorEditEngineConfigurationViewController` | not ported | read-only, but its form preview renders every field of the engine (`getFieldsForConfig()`), not ported; left to PHP |
-| `/transactions/editengine/{engineKey}/save/{key}/` | `PhabricatorEditEngineConfigurationSaveController` | not ported | write (form or action) |
-| `/transactions/editengine/{engineKey}/reorder/{key}/` | `PhabricatorEditEngineConfigurationReorderController` | not ported | write (form or action) |
-| `/transactions/editengine/{engineKey}/defaults/{key}/` | `PhabricatorEditEngineConfigurationDefaultsController` | not ported | write (form or action) |
-| `/transactions/editengine/{engineKey}/lock/{key}/` | `PhabricatorEditEngineConfigurationLockController` | not ported | write (form or action) |
-| `/transactions/editengine/{engineKey}/subtype/{key}/` | `PhabricatorEditEngineConfigurationSubtypeController` | not ported | write (form or action) |
-| `/transactions/editengine/{engineKey}/defaultcreate/{key}/` | `PhabricatorEditEngineConfigurationDefaultCreateController` | not ported | write (form or action) |
-| `/transactions/editengine/{engineKey}/defaultedit/{key}/` | `PhabricatorEditEngineConfigurationIsEditController` | not ported | write (form or action) |
-| `/transactions/editengine/{engineKey}/disable/{key}/` | `PhabricatorEditEngineConfigurationDisableController` | not ported | write (form or action) |
+| `/transactions/editengine/{engineKey}/save/{key}/` | `PhabricatorEditEngineConfigurationSaveController` | ported, not routed | write: the dialogs and the post saving the builtin form without transactions; scenarios in `parity/web-writes/editengine-forms.json` (admin). Workflow requests and invalid CSRF tokens 421 |
+| `/transactions/editengine/{engineKey}/reorder/{key}/` | `PhabricatorEditEngineConfigurationReorderController` | ported, not routed | write: the post saving the field order (`keyOrder`, `editengine.config.order`); scenarios in `parity/web-writes/editengine-forms.json` (admin). The dialog, which lists every field of the engine, workflow requests and invalid CSRF tokens 421 |
+| `/transactions/editengine/{engineKey}/defaults/{key}/` | `PhabricatorEditEngineConfigurationDefaultsController` | not ported | write: reads every defaultable field of the engine; the Rust route answers 404 for unknown forms and 421 otherwise |
+| `/transactions/editengine/{engineKey}/lock/{key}/` | `PhabricatorEditEngineConfigurationLockController` | ported, not routed | write: the post saving the field locks (`locks[<field>]`, `editengine.config.locks`); scenarios in `parity/web-writes/editengine-forms.json` (admin). The dialog, which lists every field of the engine, numeric or nested keys, workflow requests and invalid CSRF tokens 421 |
+| `/transactions/editengine/{engineKey}/subtype/{key}/` | `PhabricatorEditEngineConfigurationSubtypeController` | not ported | write: only projects have subtypes among the engines ported; the Rust route answers 404 for the others and 421 for projects |
+| `/transactions/editengine/{engineKey}/defaultcreate/{key}/` | `PhabricatorEditEngineConfigurationDefaultCreateController` | ported, not routed | write: the dialog and its post (`editengine.config.default.create`), saving the builtin form; scenarios in `parity/web-writes/editengine-forms.json` (admin). Workflow requests and invalid CSRF tokens 421 |
+| `/transactions/editengine/{engineKey}/defaultedit/{key}/` | `PhabricatorEditEngineConfigurationIsEditController` | ported, not routed | write: the dialog and its post (`editengine.config.isedit`), saving the builtin form; scenarios in `parity/web-writes/editengine-forms.json` (admin). Workflow requests and invalid CSRF tokens 421 |
+| `/transactions/editengine/{engineKey}/disable/{key}/` | `PhabricatorEditEngineConfigurationDisableController` | ported, not routed | write: the dialog and its post (`editengine.config.disable`), saving the builtin form; scenarios in `parity/web-writes/editengine-forms.json` (admin). Workflow requests and invalid CSRF tokens 421 |
 
 ### Typeahead (`PhabricatorTypeaheadApplication`)
 

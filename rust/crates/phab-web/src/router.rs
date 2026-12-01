@@ -565,6 +565,56 @@ fn transaction_routes<S: WebState>() -> Router<Arc<S>> {
             "/transactions/new/{phid}/",
             crate::system::read_only(transactions::value::<S>),
         )
+        .merge(edit_engine_writes::<S>())
+}
+
+/// The pages which manage the forms of edit engines.
+fn edit_engine_writes<S: WebState>() -> Router<Arc<S>> {
+    Router::new()
+        .route(
+            "/transactions/editengine/{engine}/edit/",
+            routing::get(edit_engines::edit_create::<S>).post(edit_engines::edit_create::<S>),
+        )
+        .route(
+            "/transactions/editengine/{engine}/edit/{id}/",
+            routing::get(edit_engines::edit_form::<S>).post(edit_engines::edit_form::<S>),
+        )
+        .route(
+            "/transactions/editengine/{engine}/sort/{kind}/",
+            routing::get(edit_engines::sort::<S>).post(edit_engines::sort::<S>),
+        )
+        .route(
+            "/transactions/editengine/{engine}/save/{key}/",
+            routing::get(edit_engines::save::<S>).post(edit_engines::save::<S>),
+        )
+        .route(
+            "/transactions/editengine/{engine}/reorder/{key}/",
+            routing::get(edit_engines::reorder::<S>).post(edit_engines::reorder::<S>),
+        )
+        .route(
+            "/transactions/editengine/{engine}/lock/{key}/",
+            routing::get(edit_engines::lock::<S>).post(edit_engines::lock::<S>),
+        )
+        .route(
+            "/transactions/editengine/{engine}/defaultcreate/{key}/",
+            routing::get(edit_engines::default_create::<S>).post(edit_engines::default_create::<S>),
+        )
+        .route(
+            "/transactions/editengine/{engine}/defaultedit/{key}/",
+            routing::get(edit_engines::default_edit::<S>).post(edit_engines::default_edit::<S>),
+        )
+        .route(
+            "/transactions/editengine/{engine}/disable/{key}/",
+            routing::get(edit_engines::disable::<S>).post(edit_engines::disable::<S>),
+        )
+        .route(
+            "/transactions/editengine/{engine}/defaults/{key}/",
+            routing::get(edit_engines::defaults::<S>).post(edit_engines::defaults::<S>),
+        )
+        .route(
+            "/transactions/editengine/{engine}/subtype/{key}/",
+            routing::get(edit_engines::subtype::<S>).post(edit_engines::subtype::<S>),
+        )
 }
 
 /// Herald: rules, transcripts, the read side of its forms and webhooks.

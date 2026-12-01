@@ -1,0 +1,33 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="settings-header">
+  <h1>{{ title }}</h1>
+</header>
+<form class="settings-form" method="post" action="{{ action }}">
+  {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+  <input type="hidden" name="__form__" value="1">
+  <input type="hidden" name="editEngine" value="true">
+  <div class="settings-field">
+    <label for="form-name">Name</label>
+    <input type="text" id="form-name" name="name" value="{{ name }}" required>
+  </div>
+  <div class="settings-field">
+    <label for="form-preamble">Preamble</label>
+    <textarea id="form-preamble" name="preamble" rows="6">{{ preamble }}</textarea>
+    <input type="hidden" name="preamble_metadata" value="{}">
+    <p class="muted">Optional instructions, shown above the form.</p>
+  </div>
+  {%- for field in policies %}
+  <div class="settings-field">
+    <label for="form-{{ field.key }}">{{ field.label }}</label>
+    <select id="form-{{ field.key }}" name="{{ field.key }}">
+      {%- for option in field.options %}
+      <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+      {%- endfor %}
+    </select>
+  </div>
+  {%- endfor %}
+  <button type="submit">{{ submit }}</button>
+  <a href="{{ cancel }}">Cancel</a>
+</form>
+{% endblock %}
