@@ -1,0 +1,24 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="settings-header">
+  <h1>{{ heading }}</h1>
+</header>
+{%- if let Some(error) = error %}
+<div class="notice" role="alert">{{ error }}</div>
+{%- endif %}
+<form class="settings-form" method="post" action="{{ action }}">
+  {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+  <input type="hidden" name="__form__" value="1">
+  <input type="hidden" name="editEngine" value="true">
+  <fieldset class="settings-field">
+    <legend>Assigned To</legend>
+    {%- for choice in choices %}
+    <label><input type="radio" name="manuallySetUserPHID" value="{{ choice.value }}"{% if choice.checked %} checked{% endif %}> {{ choice.label }}</label>
+    {%- endfor %}
+    <label>Another user <input type="text" name="rust.add.manuallySetUserPHID" value="{{ adding }}" placeholder="alice" autocomplete="off" data-typeahead></label>
+  </fieldset>
+  <p class="muted">A user typed in "Another user" is chosen in the form first; save again to write it.</p>
+  <button type="submit">Save Changes</button>
+  <a href="{{ cancel }}">Cancel</a>
+</form>
+{% endblock %}

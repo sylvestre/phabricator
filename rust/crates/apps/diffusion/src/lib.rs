@@ -18,6 +18,7 @@ pub mod git;
 pub mod graph_cache;
 pub mod history;
 pub mod history_query;
+pub mod identity_edit;
 pub mod import;
 pub mod internal_ancestors;
 pub mod internal_commit_search;

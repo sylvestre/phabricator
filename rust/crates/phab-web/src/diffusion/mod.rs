@@ -29,6 +29,7 @@ mod graph;
 mod history;
 mod home;
 mod identity;
+mod identity_edit;
 mod list;
 mod logs;
 pub(crate) mod manage;
@@ -938,6 +939,22 @@ pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
         .route(
             "/diffusion/commit/edit/{id}/{*action}",
             routing::any(|| async { crate::fallback_response("commit edit actions") }),
+        )
+        .route(
+            "/diffusion/commit/edit/",
+            routing::any(|| async { crate::fallback_response("commit edit actions") }),
+        )
+        .route(
+            "/diffusion/identity/edit/{id}/",
+            routing::get(identity_edit::edit::<S>).post(identity_edit::edit::<S>),
+        )
+        .route(
+            "/diffusion/identity/edit/{id}/{*action}",
+            routing::any(|| async { crate::fallback_response("identity edit actions") }),
+        )
+        .route(
+            "/diffusion/identity/edit/",
+            routing::any(|| async { crate::fallback_response("new identities") }),
         )
 }
 

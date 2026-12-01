@@ -156,6 +156,10 @@ So does the edit form of Git commits (`/diffusion/commit/edit/N/`:
 auditors, tags and subscribers), through the Rust `diffusion.commit.edit`
 editor with a web content source (`crates/phab-web/src/diffusion/commit_edit.rs`);
 its comment form goes to PHP, and it isn't routed yet.
+So does the identity edit form (`/diffusion/identity/edit/N/`: the
+assignee), through the Rust identity editor
+(`crates/apps/diffusion/src/identity_edit.rs`, `diffusion/identity_edit.rs`);
+it isn't routed yet.
 So do the posts editing and removing a revision comment
 (`/transactions/edit|remove/PHID-XACT-DREV-.../`, `comment_edit.rs`) and
 the inline comment editor's operations which don't render

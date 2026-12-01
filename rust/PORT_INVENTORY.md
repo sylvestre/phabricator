@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 61 | – | 166 | 19 | 132 | 378 |
+| Web routes | 61 | – | 166 | 20 | 131 | 378 |
 
 All 3 methods not ported write.
 
@@ -461,7 +461,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/diffusion/synclog/[query/{queryKey}/[{queryAction}/]]` | `DiffusionSyncLogListController` | not ported | cluster sync logs (no cluster) |
 | `/diffusion/pulllog/[query/{queryKey}/[{queryAction}/]]` | `DiffusionPullLogListController` | partial | the builtin query while `repository_pullevent` is empty (`logs.rs`); logs, saved queries, filters and query actions 421 |
 | `/diffusion/identity/[query/{queryKey}/[{queryAction}/]]` | `DiffusionIdentityListController` | partial | the builtin query (All Identities, `identity.rs`) with its `?after=` pager; saved queries, viewers with saved queries, filters, names in other encodings and query actions 421 |
-| `/diffusion/identity/edit/[{id}/][{editAction}/]` | `DiffusionIdentityEditController` | not ported | write (form or action): `PhabricatorRepositoryIdentityEditEngine` needs an identity editor (`repository:identity:assign`, the effective user and e-mail address `save()` recomputes), which isn't ported |
+| `/diffusion/identity/edit/[{id}/][{editAction}/]` | `DiffusionIdentityEditController` | ported, not routed | write: `/diffusion/identity/edit/{id}/`, the form ("Assigned To") and its posts, through the Rust identity editor (`repository:identity:assign`, the effective user and email address recomputed as `save()` does, `crates/apps/diffusion/src/identity_edit.rs`) with a web content source; new identities, other edit actions, assignees named by username, edits without effect and assignees who are not users 421 before writing; `rust/parity/web-writes/identity-edit.json` |
 | `/diffusion/identity/view/{id}/` | `DiffusionIdentityViewController` | partial | the identity, its email address and users (`identity.rs`); identities with transactions (the timeline) or referenced files and names in other encodings 421 |
 | `/diffusion/inline/edit/{phid}/` | `DiffusionInlineCommentController` | not ported | write: commit inline comments |
 | `/diffusion/services/path/complete/` | `DiffusionPathCompleteController` | Rust | path typeahead of PHP forms (`services.rs`), byte for byte with the Diffusion stylesheet; requests without a repository, text `dirname()` reads differently (no slash, `//`, `..`), repositories the pages leave to PHP and other languages or postprocessors 421. `parity/ajax/diffusion-services.json` |

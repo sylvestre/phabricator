@@ -1,0 +1,292 @@
+//! The edit form of identities (`/diffusion/identity/edit/<id>/`,
+//! `DiffusionIdentityEditController`, the form of
+//! `PhabricatorRepositoryIdentityEditEngine`): who the identity is assigned
+//! to, written by the Rust identity editor
+//! ([`phab_app_diffusion::identity_edit`]) with a web content source.
+//!
+//! PHP's form has one field, the single-value tokenizer
+//! `manuallySetUserPHID` ("Assigned To"), whose first value is the
+//! assignee: a user, `unassigned()` ("Explicitly Unassigned"), or none.
+//! The Rust form posts the same field as a list (`getStrList()`), so the
+//! replay of a post Rust leaves to PHP is a PHP form post.
+//!
+//! Left to PHP (`421`, before writing): forms with parameters and the
+//! other edit actions, the form of new identities, workflow (Ajax)
+//! requests, invalid CSRF tokens, posts which aren't edit form posts,
+//! assignees named by username (PHP resolves them) or several assignees,
+//! names in other encodings, edits without effect, and assignees who are
+//! not users (PHP's validation error).
+//!
+//! The Rust form offers the current assignee, "Explicitly Unassigned" and
+//! none as choices, and a `rust.add.manuallySetUserPHID` input: a post with
+//! a name typed there shows the form again with that user chosen.
+
+use std::sync::Arc;
+
+use askama::Template;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, Method, Uri};
+use axum::response::{IntoResponse, Response};
+use phab_app_diffusion::identity_edit::{self, UNASSIGNED};
+use phab_core::Phid;
+use phab_db::editor::WEB_SOURCE;
+use phab_db::rows;
+use serde_json::Map;
+
+use super::APPLICATION;
+use crate::error::PageError;
+use crate::harbormaster::{self, Scope};
+use crate::login::request::LoginRequest;
+use crate::response::Page;
+use crate::shell::Shell;
+use crate::state::WebState;
+use crate::viewer::WebUser;
+use crate::{actions, project_edit, revision_edit, web_edit};
+
+/// `PhabricatorCookies::COOKIE_SUBMIT`.
+const SUBMIT_COOKIE: &str = "phfrm";
+/// `getEditEngineSubmitKey()`.
+const SUBMIT_KEY: &str = "edit-engine/repository.identity";
+/// The field's key.
+const FIELD: &str = "manuallySetUserPHID";
+
+/// A choice of the form: its value and label.
+pub(crate) struct Choice {
+    value: String,
+    label: String,
+    checked: bool,
+}
+
+#[derive(Template)]
+#[template(path = "diffusion_identity_edit.html")]
+pub(crate) struct EditPage {
+    shell: Shell,
+    heading: String,
+    action: String,
+    error: Option<String>,
+    choices: Vec<Choice>,
+    adding: String,
+    cancel: String,
+}
+
+/// The identity `id`: its name and assignee.
+async fn load<S: WebState>(state: &S, id: i64) -> Result<(String, Option<String>), PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT identityNameRaw, identityNameEncoding, manuallySetUserPHID FROM {} WHERE id = ?",
+        database.table("repository", "repository_identity")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(id)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .ok_or(PageError::NotFound)?;
+    let raw: Vec<u8> =
+        phab_db::sqlx::Row::try_get(&row, "identityNameRaw").map_err(phab_db::DbError::from)?;
+    let encoding = rows::opt_text(&row, "identityNameEncoding")?;
+    let (Ok(name), Some("utf8")) = (String::from_utf8(raw), encoding.as_deref()) else {
+        return Err(PageError::Fallback("an identity in another encoding"));
+    };
+    let manual = rows::opt_text(&row, "manuallySetUserPHID")?.filter(|phid| !phid.is_empty());
+    Ok((name, manual))
+}
+
+/// The assignee of a post: the first value of the field, which must be a
+/// PHID or `unassigned()`.
+fn posted_assignee(request: &LoginRequest) -> Result<Option<String>, PageError> {
+    let values = revision_edit::list(request, FIELD);
+    match values.as_slice() {
+        [] => Ok(None),
+        [value] if value == UNASSIGNED || value.starts_with("PHID-") => Ok(Some(value.clone())),
+        [_] => Err(PageError::Fallback("assignees named by username")),
+        _ => Err(PageError::Fallback("several assignees")),
+    }
+}
+
+async fn page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (id, name, uri): (i64, &str, &Uri),
+    (current, chosen): (Option<&str>, Option<&str>),
+    (error, adding): (Option<String>, String),
+) -> Result<EditPage, PageError> {
+    let users: Vec<Phid> = [current, chosen]
+        .into_iter()
+        .flatten()
+        .filter(|phid| *phid != UNASSIGNED)
+        .map(Phid::new)
+        .collect();
+    let handles = harbormaster::load_handles(state, &Scope::new(state, viewer), &users).await?;
+    let mut choices: Vec<Choice> = Vec::new();
+    for phid in [current, chosen].into_iter().flatten() {
+        if phid == UNASSIGNED || choices.iter().any(|choice| choice.value == phid) {
+            continue;
+        }
+        choices.push(Choice {
+            value: phid.to_owned(),
+            label: harbormaster::handle(&handles, &Phid::new(phid))
+                .full_name
+                .clone(),
+            checked: chosen == Some(phid),
+        });
+    }
+    choices.push(Choice {
+        value: UNASSIGNED.to_owned(),
+        label: "Explicitly Unassigned".to_owned(),
+        checked: chosen == Some(UNASSIGNED),
+    });
+    choices.push(Choice {
+        value: String::new(),
+        label: "None".to_owned(),
+        checked: chosen.is_none(),
+    });
+    // `getObjectEditTitleText()`.
+    let heading = format!("Edit Identity: {name}");
+    let path = uri.path_and_query().map_or("/", |path| path.as_str());
+    Ok(EditPage {
+        shell: Shell::for_user(state.config(), viewer, &heading, path),
+        heading,
+        action: format!("/diffusion/identity/edit/{id}/"),
+        error,
+        choices,
+        adding,
+        cancel: format!("/diffusion/identity/view/{id}/"),
+    })
+}
+
+/// The user named in the `rust.add.*` input.
+async fn typed_user<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    typed: &str,
+) -> Result<Option<String>, PageError> {
+    let names = actions::names(typed);
+    match names.as_slice() {
+        [] => Ok(None),
+        [name] if !name.is_project => Ok(actions::resolve(state, viewer, &names)
+            .await?
+            .first()
+            .map(|(phid, _)| phid.to_string())),
+        _ => Err(PageError::Invalid(
+            "An identity is assigned to one user.".to_owned(),
+        )),
+    }
+}
+
+/// `GET|POST /diffusion/identity/edit/{id}/`.
+pub(crate) async fn edit<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<String>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer.require_application(state, APPLICATION).await?;
+    if uri.query().is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("edit forms with parameters"));
+    }
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(PageError::NotFound);
+    }
+    let id: i64 = id
+        .parse()
+        .map_err(|_| PageError::Fallback("unusual identity IDs"))?;
+    let (name, current) = load(state, id).await?;
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if !request.is_post() {
+        let page = page(
+            state,
+            &viewer,
+            (id, &name, &uri),
+            (current.as_deref(), current.as_deref()),
+            (None, String::new()),
+        )
+        .await?;
+        return Ok(Page(page).into_response());
+    }
+    web_edit::check_form_post(state, &viewer, &request)?;
+    if !request.bool("editEngine") {
+        // PHP shows the form again.
+        return Err(PageError::Fallback("posts which aren't edit form posts"));
+    }
+    let typed = request
+        .str(&format!("rust.add.{FIELD}"))
+        .unwrap_or_default()
+        .to_owned();
+    if !typed.trim().is_empty() {
+        // The Rust form's choice of a user: shown, not written.
+        let posted = posted_assignee(&request).ok().flatten();
+        let (chosen, error, adding) = match typed_user(state, &viewer, &typed).await {
+            Ok(Some(user)) => (Some(user), None, String::new()),
+            Ok(None) => (posted, None, String::new()),
+            Err(PageError::Invalid(message)) => (posted, Some(message), typed),
+            Err(error) => return Err(error),
+        };
+        let page = page(
+            state,
+            &viewer,
+            (id, &name, &uri),
+            (current.as_deref(), chosen.as_deref()),
+            (error, adding),
+        )
+        .await?;
+        return Ok(Page(page).into_response());
+    }
+    let assignee = posted_assignee(&request)?;
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let context = web_edit::context(state);
+    let api = web_edit::request(state, &context, &viewer, Map::new());
+    identity_edit::assign(&api, id, assignee, WEB_SOURCE)
+        .await
+        .map_err(project_edit::method_error)?;
+    // `newEditResponse()`.
+    let mut request = request;
+    request.set_temporary_cookie(state.config(), SUBMIT_COOKIE, SUBMIT_KEY, state.now());
+    Ok(request.redirect(state.config(), &format!("/diffusion/identity/view/{id}/")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderMap;
+
+    fn post(body: &str) -> LoginRequest {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static("application/x-www-form-urlencoded"),
+        );
+        LoginRequest::new(
+            Method::POST,
+            Uri::from_static("/diffusion/identity/edit/1/"),
+            headers,
+            &Bytes::from(body.to_owned()),
+        )
+    }
+
+    #[test]
+    fn reads_the_assignee_like_php() {
+        assert_eq!(
+            posted_assignee(&post("manuallySetUserPHID=")).unwrap(),
+            None
+        );
+        assert_eq!(posted_assignee(&post("")).unwrap(), None);
+        assert_eq!(
+            posted_assignee(&post("manuallySetUserPHID%5B%5D=PHID-USER-a")).unwrap(),
+            Some("PHID-USER-a".to_owned())
+        );
+        assert_eq!(
+            posted_assignee(&post("manuallySetUserPHID=unassigned%28%29")).unwrap(),
+            Some(UNASSIGNED.to_owned())
+        );
+        assert!(posted_assignee(&post("manuallySetUserPHID=alice")).is_err());
+        assert!(posted_assignee(&post("manuallySetUserPHID=PHID-USER-a,PHID-USER-b")).is_err());
+    }
+}

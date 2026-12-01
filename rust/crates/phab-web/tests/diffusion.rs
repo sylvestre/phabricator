@@ -1665,6 +1665,147 @@ async fn commit_edits(fixture: &Fixture) {
     );
 }
 
+/// The identity edit form, as root: identities 1 (alice, guessed) and 2
+/// (explicitly unassigned) of [`identities()`].
+async fn identity_edits(fixture: &Fixture) {
+    let (status, _, form) = answer(
+        fixture,
+        root_request("/diffusion/identity/edit/2/", None, ""),
+    )
+    .await;
+    check_eq!(status, StatusCode::OK);
+    check!(
+        form.contains("Edit Identity: Someone &lt;someone@example.com&gt;")
+            || form.contains("Edit Identity: Someone &#60;someone@example.com&#62;"),
+        form
+    );
+    check!(
+        form.contains("value=\"unassigned()\" checked> Explicitly Unassigned"),
+        form
+    );
+    let marker = "name=\"__csrf__\" value=\"";
+    let start = form.find(marker).expect("a CSRF token") + marker.len();
+    let token = &form[start..start + form[start..].find('"').unwrap()];
+    for (path, status) in [
+        ("/diffusion/identity/edit/9/", StatusCode::NOT_FOUND),
+        ("/diffusion/identity/edit/", StatusCode::MISDIRECTED_REQUEST),
+        (
+            "/diffusion/identity/edit/2/?x=1",
+            StatusCode::MISDIRECTED_REQUEST,
+        ),
+    ] {
+        let (got, ..) = answer(fixture, root_request(path, None, token)).await;
+        check_eq!((path, got), (path, status));
+    }
+    let (status, _, again) = answer(
+        fixture,
+        root_request(
+            "/diffusion/identity/edit/2/",
+            Some(&[
+                ("editEngine", "true"),
+                ("rust.add.manuallySetUserPHID", "alice"),
+            ]),
+            token,
+        ),
+    )
+    .await;
+    check_eq!(status, StatusCode::OK);
+    check!(again.contains("value=\"PHID-USER-alice\" checked>"), again);
+    for (value, why) in [
+        ("unassigned()", "edits without effect"),
+        ("alice", "assignees named by username"),
+        ("PHID-USER-nobody", "assignees who are not users"),
+    ] {
+        let (status, reason, _) = answer(
+            fixture,
+            root_request(
+                "/diffusion/identity/edit/2/",
+                Some(&[("editEngine", "true"), ("manuallySetUserPHID", value)]),
+                token,
+            ),
+        )
+        .await;
+        check_eq!(
+            (value, status, reason),
+            (value, StatusCode::MISDIRECTED_REQUEST, why.to_owned())
+        );
+    }
+    let response = send_with_base(
+        fixture,
+        root_request(
+            "/diffusion/identity/edit/2/",
+            Some(&[
+                ("editEngine", "true"),
+                ("manuallySetUserPHID[]", "PHID-USER-root"),
+            ]),
+            token,
+        ),
+    )
+    .await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    check_eq!((response.status(), reason), (StatusCode::FOUND, None));
+    check_eq!(
+        response
+            .headers()
+            .get(header::LOCATION)
+            .map(|value| value.to_str().unwrap().to_owned())
+            .unwrap_or_default(),
+        "http://phabricator.test/diffusion/identity/view/2/"
+    );
+    // Identity 1 has no assignee: clearing it has no effect.
+    let response = send_with_base(
+        fixture,
+        root_request(
+            "/diffusion/identity/edit/1/",
+            Some(&[("editEngine", "true"), ("manuallySetUserPHID", "")]),
+            token,
+        ),
+    )
+    .await;
+    check_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    let response = send_with_base(
+        fixture,
+        root_request(
+            "/diffusion/identity/edit/1/",
+            Some(&[
+                ("editEngine", "true"),
+                ("manuallySetUserPHID", "unassigned()"),
+            ]),
+            token,
+        ),
+    )
+    .await;
+    check_eq!(response.status(), StatusCode::FOUND);
+    check_eq!(
+        lines(
+            fixture,
+            "SELECT CONCAT_WS(' ', id, IFNULL(manuallySetUserPHID, '-'), \
+               IFNULL(currentEffectiveUserPHID, '-'), emailAddress, dateModified) AS line \
+             FROM `{ns}_repository`.repository_identity ORDER BY id"
+        )
+        .await,
+        [
+            format!("1 unassigned() - alice@example.com {NOW}"),
+            format!("2 PHID-USER-root PHID-USER-root someone@example.com {NOW}"),
+        ]
+    );
+    check_eq!(
+        lines(
+            fixture,
+            "SELECT CONCAT_WS(' ', objectPHID, transactionType, oldValue, newValue, \
+               contentSource) AS line FROM `{ns}_repository`.repository_identitytransaction \
+             ORDER BY id"
+        )
+        .await,
+        [
+            "PHID-RIDT-else repository:identity:assign \"unassigned()\" \"PHID-USER-root\" \
+             {\"source\":\"web\",\"params\":[]}",
+            "PHID-RIDT-alice repository:identity:assign null \"unassigned()\" \
+             {\"source\":\"web\",\"params\":[]}",
+        ]
+    );
+}
+
 #[tokio::test]
 async fn diffusion_pages() {
     let Some(fixture) = setup().await else {
@@ -1685,6 +1826,7 @@ async fn diffusion_pages() {
     logs(&fixture).await;
     edits(&fixture).await;
     commit_edits(&fixture).await;
+    identity_edits(&fixture).await;
     let Fixture {
         test_db,
         _directory: directory,
