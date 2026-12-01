@@ -1294,3 +1294,20 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
   (alice) notifications 3/1, flags 4/3, Review Helper 3/1, saved queries 7/3, settings
   5/2, (admin) saved queries 3; pages match; routing 263 ok.
 - Inventory: web 57 Rust / 151 partial / 18 ported not routed / 152 not ported.
+
+## 2026-12-02: the trigger daemon and the garbage collectors
+
+- `phab-worker garbage collect --collector <key>` (PHP's 25 collectors, their SQL,
+  batches and `phd.garbage-collection` retentions), the destruction engine for files,
+  sent mail and external requests, `FileDeletionWorker` (MySQL and local disk storage,
+  files without transforms), and `phab-worker trigger-daemon` (triggers, garbage
+  collection, Calendar's reminder check) under PHP's global locks (`trigger()`,
+  `gc(collector=...)`, `calendar.notify()`), so PHP's and Rust's daemons never run the
+  same phase. Bulk jobs stay with PHP. rust/AGENTS.md "Replacing phd" and rust/DEPLOY.md
+  5c/5d say what each daemon becomes; never `phd start`/`restart` while phab-worker runs
+  (they free every task lease).
+- `worker-parity.py`: both sides' setups share one `UNIX_TIMESTAMP()` (`SET timestamp`)
+  and start from the snapshot of the databases they write (same auto-increment IDs);
+  garbage scenarios compare and restore the daemon log tables.
+- Verified against PHP: garbage collectors and file deletion 30 same / 4 to PHP;
+  workspace tests 1690 passed (the agent's run).

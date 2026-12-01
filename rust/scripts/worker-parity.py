@@ -358,12 +358,42 @@ def http_requests(container):
             for request in json.loads(done.stdout)}
 
 
+# The daemons' own tables, which write-parity.py ignores (PHP's daemons
+# write them all the time) and the garbage collectors of daemon logs clear:
+# compared, and always restored, for `"tool": "garbage"` scenarios (phd is
+# stopped meanwhile).
+DAEMON_TABLES = {"phabricator_daemon.daemon_log",
+                 "phabricator_daemon.daemon_logevent"}
+
+
 def run_side(side, scenario, saved, before, known, names, rust_worker,
              rust_repository, fake_http=None):
+    garbage = scenario.get("tool") == "garbage"
+    ignored = set(WP.IGNORED)
+    if garbage:
+        WP.IGNORED -= DAEMON_TABLES
+    try:
+        return run_side_compared(side, scenario, saved, before, known, names,
+                                 rust_worker, rust_repository, fake_http,
+                                 garbage)
+    finally:
+        WP.IGNORED.clear()
+        WP.IGNORED.update(ignored)
+
+
+def run_side_compared(side, scenario, saved, before, known, names,
+                      rust_worker, rust_repository, fake_http, garbage):
     http_requests(fake_http)
+    # Both sides start from the snapshot of the databases the setup writes,
+    # auto-increment counters included, so its rows get the same IDs.
+    written = {match.group(1) for statement in scenario.get("setup", [])
+               for match in re.finditer(r"\b(phabricator_\w+)\.", statement)}
+    WP.restore(saved, written & set(saved))
     started = int(time.time())
+    # Both sides' setups see the same UNIX_TIMESTAMP(): the scenario's.
+    epoch = scenario.get("_epoch")
     for statement in scenario.get("setup", []):
-        query(statement)
+        query(f"SET timestamp = {epoch};\n{statement}" if epoch else statement)
     for arguments in scenario.get("before", []):
         # The same starting point on both sides: PHP runs these.
         run_command("php", arguments, rust_repository)
@@ -381,6 +411,8 @@ def run_side(side, scenario, saved, before, known, names, rust_worker,
     moved = {row[0] for row in WP.counters() ^ initial}
     after = WP.rows(WP.dump())
     changed = WP.changed_databases(before, after) | WP.TOUCHED | moved
+    if garbage:
+        changed |= {"phabricator_daemon"}
     if status is None:
         wrote = (after ^ queued) | sent
         WP.restore(saved, changed)
@@ -1014,6 +1046,7 @@ def main():
     failures = 0
     try:
         for scenario in scenarios:
+            scenario["_epoch"] = int(time.time())
             results = []
             for side in sides:
                 result, wrote = run_side(side, scenario, saved, before, known,
