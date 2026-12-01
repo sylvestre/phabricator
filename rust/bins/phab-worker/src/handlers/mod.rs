@@ -3,6 +3,7 @@
 use crate::handler::Registry;
 
 pub mod feed_publisher;
+pub mod file_deletion;
 pub mod harbormaster;
 pub mod identity;
 pub mod merge_conflict;
@@ -19,6 +20,7 @@ pub mod webhook;
 pub fn registry() -> Registry {
     let mut registry = Registry::default();
     registry.register(feed_publisher::FeedPublisherWorker);
+    registry.register(file_deletion::FileDeletionWorker);
     registry.register(harbormaster::BuildWorker);
     registry.register(harbormaster::TargetWorker::default());
     registry.register(harbormaster::LogWorker);
