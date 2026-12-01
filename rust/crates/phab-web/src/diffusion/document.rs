@@ -58,6 +58,7 @@ pub(crate) async fn document<S: WebState>(
 /// `diff/?ref=<blob>`: the "View Standalone" and "View Raw File" links
 /// redirect to the change and the raw file.
 pub(crate) fn diff(
+    config: &phab_core::Config,
     context: &Context,
     parameters: &HashMap<String, String>,
 ) -> Result<Response, PageError> {
@@ -71,5 +72,5 @@ pub(crate) fn diff(
     } else {
         context.uri("change", Link::default())
     };
-    Ok(super::redirect(&uri))
+    Ok(super::redirect(config, &uri))
 }

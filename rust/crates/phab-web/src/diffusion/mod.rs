@@ -168,7 +168,7 @@ impl Context {
             if let Some(suffix) = after_prefix {
                 let canonical = format!("{}{suffix}", repository.uri());
                 if canonical != raw {
-                    return Err(Box::new(redirect(&canonical)));
+                    return Err(Box::new(redirect(state.config(), &canonical)));
                 }
             }
         }
@@ -560,10 +560,16 @@ fn truncate(text: &str, glyphs: usize) -> String {
     cut
 }
 
-/// A `302` to `location`.
-pub(crate) fn redirect(location: &str) -> Response {
+/// A `302` to `location`: local paths made absolute with the base URI, as
+/// `AphrontRedirectResponse` does.
+pub(crate) fn redirect(config: &phab_core::Config, location: &str) -> Response {
+    let location = if location.starts_with('/') {
+        config.uri(location).unwrap_or_else(|_| location.to_owned())
+    } else {
+        location.to_owned()
+    };
     let mut response = StatusCode::FOUND.into_response();
-    if let Ok(location) = HeaderValue::from_str(location) {
+    if let Ok(location) = HeaderValue::from_str(&location) {
         response.headers_mut().insert(header::LOCATION, location);
     }
     response
@@ -731,7 +737,10 @@ async fn dispatch<S: WebState>(
             Err(response) => return Ok(*response),
         };
         if prefix == Prefix::Source {
-            return Ok(redirect(&context.repository.commit_uri(hash)));
+            return Ok(redirect(
+                state.config(),
+                &context.repository.commit_uri(hash),
+            ));
         }
         return commit::page(&*state, &viewer, context, hash.to_owned()).await;
     }
@@ -818,7 +827,7 @@ async fn dispatch<S: WebState>(
             return if action == "document" {
                 document::document(&*state, &viewer, (&parameters, &request.headers)).await
             } else {
-                document::diff(&context, &parameters)
+                document::diff(state.config(), &context, &parameters)
             };
         }
         "lint" => {

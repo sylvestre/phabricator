@@ -131,7 +131,7 @@ pub(crate) async fn show<S: WebState>(
         };
     let canonical = context.repository.commit_uri(&hash);
     if canonical != uri.path() {
-        return Ok(super::redirect(&canonical));
+        return Ok(super::redirect(state.config(), &canonical));
     }
     page(&*state, &viewer, context, hash).await
 }

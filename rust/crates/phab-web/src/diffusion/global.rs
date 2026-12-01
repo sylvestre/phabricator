@@ -411,7 +411,7 @@ pub(crate) async fn external<S: WebState>(
                  exist in an untracked repository that Diffusion does not know about."
             )),
         )),
-        [(browse, ..)] => return Ok(super::redirect(browse)),
+        [(browse, ..)] => return Ok(super::redirect(state.config(), browse)),
         _ => page
             .section(Section::untitled(Body::Notice(
                 "This external reference matches multiple known commits.".to_owned(),

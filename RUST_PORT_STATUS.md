@@ -1311,3 +1311,19 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
   garbage scenarios compare and restore the daemon log tables.
 - Verified against PHP: garbage collectors and file deletion 30 same / 4 to PHP;
   workspace tests 1690 passed (the agent's run).
+
+## 2026-12-02 (later): Diffusion pages and repository management
+
+- Rust pages (opt-in users): the clone dialog, the refs table, repository lint, document
+  engines (hexdump, void, image Ajax), the inline diff's redirects, URI pages, push and
+  pull logs (while empty, as at Mozilla), the path typeahead and validation of PHP forms
+  (Ajax byte for byte); and, routed after parity, activating, publishing, updating,
+  the dangerous/enormous protections and delete instructions of observed repositories,
+  and disabling or editing their URIs. Left to PHP: hosted repositories, builtin URIs,
+  new URIs, credentials, the commit and identity edit forms, commit inline comments,
+  symbols.
+- Fix: Diffusion's redirects (canonical repository paths, commits, the inline diff, the
+  external commit page) are absolute, as `AphrontRedirectResponse` makes them.
+- Verified: `diffusion-services.json` 5 same / 4 to PHP; `diffusion-admin.json` (admin)
+  14 / 8; pages match (known search-form gap); routing 278 ok; web tests pass.
+- Inventory: web 61 Rust / 166 partial / 18 ported not routed / 133 not ported.
