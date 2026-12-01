@@ -66,7 +66,7 @@ struct Service {
 }
 
 impl Service {
-    fn from_config<S: WebState>(state: &S) -> Result<Self, PageError> {
+    async fn from_config<S: WebState>(state: &S) -> Result<Self, PageError> {
         let config = state.config();
         let url = match config.value("reviewhelper.url") {
             Some(Value::String(url)) if php::is_truthy_str(url) => Some(url.clone()),
@@ -80,6 +80,21 @@ impl Service {
             .map(php::string_cast)
             .unwrap_or_default()
             .into_owned();
+        // `PhabricatorInvalidConfigSetupCheck`: a value `validateOption()`
+        // refuses is repaired to the default ("") for web requests. The
+        // URL must be fetchable over https (`requireValidRemoteURIForFetch()`)
+        // and come with an authentication key.
+        let url = match url {
+            Some(url) if !state.check_service_uris() => Some(url),
+            Some(url) if auth_key.is_empty() || !url.starts_with("https://") => None,
+            Some(url) => {
+                let fetchable = phab_app_harbormaster::engine::safe_remote_uri(config, &url)
+                    .await
+                    .map_err(|_| PageError::Fallback("an unusual reviewhelper.url"))?;
+                fetchable.map(|_| url)
+            }
+            None => None,
+        };
         let timeout = match config.value("reviewhelper.timeout") {
             None => 30,
             Some(Value::Number(number)) => number
@@ -423,7 +438,7 @@ pub(crate) async fn request<S: WebState>(
             "acting_capacity": acting_capacity(state, &viewer, &revision).await?,
             "revision_created_at": iso_date(state, date_created)?,
         });
-        let service = Service::from_config(state)?;
+        let service = Service::from_config(state).await?;
         match service.send(state, "/request", &payload).await? {
             Ok(data) => match data.get("message").filter(|_| data.is_object()) {
                 Some(message) => Ok(php::string_cast(message).into_owned()),
@@ -553,7 +568,7 @@ pub(crate) async fn feedback<S: WebState>(
         "user_name": viewer.user.user_name,
         "acting_capacity": acting_capacity(state, &viewer, &revision).await?,
     });
-    let service = Service::from_config(state)?;
+    let service = Service::from_config(state).await?;
     let answer = service
         .send(state, "/feedback", &payload)
         .await?

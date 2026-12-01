@@ -99,8 +99,14 @@ impl NamedQuery {
         self.is_builtin || self.user_phid == SCOPE_GLOBAL
     }
 
-    /// `hasAutomaticCapability()` of `CAN_VIEW` and `CAN_EDIT`: the
-    /// policies are "no one" otherwise.
+    /// `hasAutomaticCapability()` of `CAN_VIEW`: the policy is "no one"
+    /// otherwise.
+    fn can_view(&self, viewer: &WebUser) -> bool {
+        self.user_phid == viewer.user.phid.as_str() || self.is_global()
+    }
+
+    /// `hasAutomaticCapability()` of `CAN_EDIT`: the policy is "no one"
+    /// otherwise.
     fn can_edit(&self, viewer: &WebUser) -> bool {
         self.user_phid == viewer.user.phid.as_str() || (self.is_global() && viewer.user.is_admin)
     }
@@ -138,7 +144,9 @@ async fn load_named_queries(
 }
 
 /// `PhabricatorNamedQueryQuery::withIDs()` requiring `CAN_VIEW` and
-/// `CAN_EDIT`: 404 for the others.
+/// `CAN_EDIT`: 404 for queries the viewer can't see; a query the viewer
+/// sees but can't edit (a global one, for others than administrators)
+/// raises PHP's policy exception, left to PHP.
 async fn editable_by_id<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -147,11 +155,15 @@ async fn editable_by_id<S: WebState>(
     if id.is_empty() || id.len() > 9 || !id.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(PageError::NotFound);
     }
-    load_named_queries(state.database(), "id = ?", &[id])
+    let query = load_named_queries(state.database(), "id = ?", &[id])
         .await?
         .pop()
-        .filter(|query| query.can_edit(viewer))
-        .ok_or(PageError::NotFound)
+        .filter(|query| query.can_view(viewer))
+        .ok_or(PageError::NotFound)?;
+    if !query.can_edit(viewer) {
+        return Err(PageError::Fallback("policy exceptions"));
+    }
+    Ok(query)
 }
 
 /// What every action needs: the Search application, and an install which

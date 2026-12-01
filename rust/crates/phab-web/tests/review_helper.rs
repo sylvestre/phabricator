@@ -34,6 +34,8 @@ struct State {
     database: Database,
     config: Config,
     remarkup: phab_remarkup::Engine,
+    /// `WebState::check_service_uris()`: off for the plain HTTP stand-in.
+    check_uris: bool,
 }
 
 impl WebState for State {
@@ -55,6 +57,10 @@ impl WebState for State {
 
     fn php(&self) -> Option<&phab_web::php::PhpConduit> {
         None
+    }
+
+    fn check_service_uris(&self) -> bool {
+        self.check_uris
     }
 }
 
@@ -180,12 +186,19 @@ async fn setup() -> Option<TestDatabase> {
     Some(test_db)
 }
 
+/// Sends `request` with `url` as `reviewhelper.url`; a `check:` prefix
+/// turns on the check of service URIs, which the plain HTTP stand-in fails.
 async fn send(test_db: &TestDatabase, url: &str, request: Request<Body>) -> Response {
+    let (url, check_uris) = match url.strip_prefix("check:") {
+        Some(url) => (url, true),
+        None => (url, false),
+    };
     let config = config(url);
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
         config,
+        check_uris,
     });
     phab_web::router::<State>()
         .with_state(state)
@@ -370,6 +383,31 @@ async fn feedback_is_sent_like_php() {
         taken(&recorded)[0].2,
         r#"{"comment_id":"7","feedback_type":"up","user_id":"11","user_name":"alice","acting_capacity":"author"}"#
     );
+
+    // PHP's web requests reset a URL its validator refuses (plain HTTP)
+    // to the default: the service isn't configured, and nothing is sent.
+    let checked = format!("check:{ok}");
+    let body = text(
+        post(
+            &test_db,
+            &checked,
+            "/reviewhelper/feedback/",
+            "alice",
+            &[
+                ("__ajax__", "1"),
+                ("__csrf__", token.as_str()),
+                ("commentID", "7"),
+                ("feedbackType", "up"),
+            ],
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        body,
+        r#"for (;;);{"error":"Review Helper service is not configured.","payload":null}"#
+    );
+    assert_eq!(taken(&recorded).len(), 0);
 
     let body = text(
         send(vec![

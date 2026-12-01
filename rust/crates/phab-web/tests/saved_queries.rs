@@ -309,9 +309,14 @@ async fn queries_are_saved_renamed_and_deleted() {
             "6 PHID-USER-alice aaaaaaaaaaaa Reviews 0 0 1700000000",
         ]
     );
-    // A global query: alice may not delete it.
+    // A global query: alice sees it but may not delete it, which raises
+    // PHP's policy exception; bob's query she can't see at all.
     assert_eq!(
-        get(&test_db, "/search/delete/id/5/", "alice")
+        fallback(&get(&test_db, "/search/delete/id/5/", "alice").await),
+        Some("policy exceptions")
+    );
+    assert_eq!(
+        get(&test_db, "/search/delete/id/3/", "alice")
             .await
             .status(),
         StatusCode::NOT_FOUND

@@ -371,10 +371,10 @@ async fn pages_linked_from_mail() {
 
     let subscribers = page(&test_db, "/subscriptions/list/PHID-DREV-1/", BOB).await;
     let bob = subscribers
-        .find("<a href=\"/p/bob/\">bob</a>")
+        .find("<a href=\"/p/bob/\">bob (Bob)</a>")
         .expect("bob");
     let alice = subscribers
-        .find("<a href=\"/p/alice/\">alice</a>")
+        .find("<a href=\"/p/alice/\">alice (Alice)</a>")
         .expect("alice");
     // The newest subscriber first.
     assert!(alice < bob, "{subscribers}");
@@ -415,7 +415,11 @@ async fn pages_linked_from_mail() {
         removed.contains("All 1 subscribers removed by"),
         "{removed}"
     );
-    assert!(removed.contains("<a href=\"/p/bob/\">bob</a>"), "{removed}");
+    // Subscribers under `getFullName()`.
+    assert!(
+        removed.contains("<a href=\"/p/bob/\">bob (Bob)</a>"),
+        "{removed}"
+    );
     let response = get(
         &test_db,
         "/subscriptions/transaction/other/PHID-XACT-DREV-sub/",

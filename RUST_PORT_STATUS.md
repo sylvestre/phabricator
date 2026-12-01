@@ -1273,3 +1273,24 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
 - Verified: `files.json` web writes (admin) 12 same / 7 to PHP; Ajax (files, hovercards,
   relationship sources) 17 same / 15 to PHP; pages match; routing 249 ok.
 - Inventory: web 57 Rust / 136 partial / 18 ported not routed / 167 not ported.
+
+## 2026-12-01 (night): notifications, flags, saved queries, settings, Review Helper
+
+- Rust (opt-in users, routed after parity): the notification menu's JSON (revision
+  stories rendered exactly; others 421) and marking notifications read; flagging and
+  removing flags; saving, renaming, deleting and pinning saved queries of Rust's search
+  engines; the settings calls PHP pages make (a preference, the time zone, setup
+  issues); Review Helper requests and feedback; the subscriber dialog of a transaction.
+  Left to PHP: muting, builtin query deletion and reordering, dashboard editing.
+- Fixes found by the comparison:
+  - a global saved query alice can see but not edit raises PHP's policy exception
+    (left to PHP), not a 404;
+  - PHP's web requests reset an option its validator refuses to the default
+    (`PhabricatorInvalidConfigSetupCheck`): a `reviewhelper.url` that isn't a
+    fetchable https URL, or set without an auth key, means "not configured"
+    (`WebState::check_service_uris()`, off only in tests);
+  - subscriber lists show users under `getFullName()`, "bob (Bob)".
+- Verified: Ajax (notifications, settings, Review Helper) 6 same / 6 to PHP; web writes
+  (alice) notifications 3/1, flags 4/3, Review Helper 3/1, saved queries 7/3, settings
+  5/2, (admin) saved queries 3; pages match; routing 263 ok.
+- Inventory: web 57 Rust / 151 partial / 18 ported not routed / 152 not ported.

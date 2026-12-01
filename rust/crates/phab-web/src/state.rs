@@ -44,4 +44,11 @@ pub trait WebState: Send + Sync + 'static {
             std::sync::LazyLock::new(reqwest::Client::new);
         &CLIENT
     }
+    /// Whether the URIs of other services are checked as PHP's
+    /// `requireValidRemoteURIForFetch()` checks them (https only, a domain
+    /// which resolves outside `security.outbound-blacklist`). Tests whose
+    /// stand-in services listen on plain HTTP turn it off.
+    fn check_service_uris(&self) -> bool {
+        true
+    }
 }

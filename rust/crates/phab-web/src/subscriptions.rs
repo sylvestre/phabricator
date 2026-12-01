@@ -17,7 +17,7 @@ use phab_db::edges;
 use serde_json::Value;
 
 use crate::error::PageError;
-use crate::harbormaster::{Scope, handle, load_handles};
+use crate::harbormaster::{Handle, Scope, handle, link_html, load_handles};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
@@ -86,11 +86,58 @@ pub(crate) async fn list<S: WebState>(
         heading_html: "Subscribers".to_owned(),
         object_uri: format!("/D{}", revision.id),
         object_name: format!("D{}: {}", revision.id, revision.title),
-        subscribers: subscribers
-            .iter()
-            .map(|subscriber| handle(&handles, subscriber).link_html())
-            .collect(),
+        subscribers: subscriber_links(state.as_ref(), &handles, &subscribers).await?,
     }))
+}
+
+/// The subscribers as `SubscriptionListDialogBuilder` lists them, under
+/// `getFullName()`: users as "username (Real Name)", or their username
+/// without a real name.
+async fn subscriber_links<S: WebState>(
+    state: &S,
+    handles: &std::collections::HashMap<Phid, Handle>,
+    subscribers: &[Phid],
+) -> Result<Vec<String>, PageError> {
+    let users: Vec<&Phid> = subscribers
+        .iter()
+        .filter(|phid| phid.as_str().starts_with("PHID-USER-"))
+        .collect();
+    let mut real_names = std::collections::HashMap::new();
+    if !users.is_empty() {
+        let database = state.database();
+        let sql = format!(
+            "SELECT phid, realName FROM {} WHERE phid IN ({})",
+            database.table("user", "user"),
+            phab_db::placeholders(users.len())
+        );
+        let found = phab_db::bind_all(
+            phab_db::sqlx::query(&sql),
+            users.iter().map(|phid| phid.as_str()),
+        )
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+        for row in &found {
+            real_names.insert(
+                phab_db::rows::text(row, "phid")?,
+                phab_db::rows::text(row, "realName")?,
+            );
+        }
+    }
+    Ok(subscribers
+        .iter()
+        .map(|subscriber| {
+            let handle = handle(handles, subscriber);
+            match real_names.get(subscriber.as_str()) {
+                Some(real_name) if !real_name.is_empty() => link_html(
+                    &format!("{} ({real_name})", handle.name),
+                    handle.uri.as_deref(),
+                    handle.closed,
+                ),
+                _ => handle.link_html(),
+            }
+        })
+        .collect())
 }
 
 /// The values of a list of PHIDs PHP's `array_diff()` reads: a list, or a
@@ -154,9 +201,6 @@ pub(crate) async fn transaction<S: WebState>(
         heading_html: format!("All {} subscribers {verb} by {author}", subscribers.len()),
         object_uri: format!("/D{}", revision.id),
         object_name: format!("D{}: {}", revision.id, revision.title),
-        subscribers: subscribers
-            .iter()
-            .map(|subscriber| handle(&handles, subscriber).link_html())
-            .collect(),
+        subscribers: subscriber_links(state.as_ref(), &handles, &subscribers).await?,
     }))
 }
