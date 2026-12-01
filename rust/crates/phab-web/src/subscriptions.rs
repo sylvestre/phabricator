@@ -1,7 +1,10 @@
 //! `/subscriptions/list/<phid>/` (`PhabricatorSubscriptionsListController`):
-//! the subscribers of a revision, as a page for direct links. PHP's pages
-//! open it as a dialog (an Ajax request), which stays with PHP, as do the
-//! subscribers of other objects.
+//! the subscribers of a revision, as a page for direct links; and
+//! `/subscriptions/transaction/{add|rem}/<phid>/`
+//! (`PhabricatorSubscriptionsTransactionController`), the subscribers a
+//! revision transaction added or removed. PHP's pages open them as dialogs
+//! (Ajax requests), which stay with PHP, as do the subscribers of other
+//! objects.
 
 use std::sync::Arc;
 
@@ -11,6 +14,7 @@ use axum::http::Uri;
 use phab_app_differential::storage;
 use phab_core::Phid;
 use phab_db::edges;
+use serde_json::Value;
 
 use crate::error::PageError;
 use crate::harbormaster::{Scope, handle, load_handles};
@@ -23,6 +27,8 @@ use crate::viewer::WebUser;
 #[template(path = "subscribers.html")]
 pub(crate) struct SubscriberList {
     shell: Shell,
+    /// The title, as HTML.
+    heading_html: String,
     object_uri: String,
     object_name: String,
     /// Each subscriber's link.
@@ -77,6 +83,75 @@ pub(crate) async fn list<S: WebState>(
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
     Ok(Page(SubscriberList {
         shell: Shell::for_user(state.config(), &viewer, "Subscribers", current),
+        heading_html: "Subscribers".to_owned(),
+        object_uri: format!("/D{}", revision.id),
+        object_name: format!("D{}: {}", revision.id, revision.title),
+        subscribers: subscribers
+            .iter()
+            .map(|subscriber| handle(&handles, subscriber).link_html())
+            .collect(),
+    }))
+}
+
+/// The values of a list of PHIDs PHP's `array_diff()` reads: a list, or a
+/// map's values.
+fn phid_values(value: &Value) -> Option<Vec<String>> {
+    let values: Vec<&Value> = match value {
+        Value::Array(list) => list.iter().collect(),
+        Value::Object(map) => map.values().collect(),
+        _ => return None,
+    };
+    values
+        .into_iter()
+        .map(|value| value.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// `GET /subscriptions/transaction/{add|rem}/<phid>/`: the subscribers a
+/// revision transaction added or removed.
+pub(crate) async fn transaction<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path((kind, phid)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+    uri: Uri,
+) -> Result<Page<SubscriberList>, PageError> {
+    if crate::transactions::is_ajax(query.as_deref()) {
+        return Err(PageError::Fallback("the subscribers dialog"));
+    }
+    let (transaction, revision) = crate::transactions::load(state.as_ref(), &viewer, &phid).await?;
+    let (Some(old), Some(new)) = (
+        phid_values(&transaction.old_value),
+        phid_values(&transaction.new_value),
+    ) else {
+        return Err(PageError::Fallback(
+            "transactions which aren't subscriber lists",
+        ));
+    };
+    let (changed, verb): (Vec<String>, &str) = match kind.as_str() {
+        "add" => (
+            new.into_iter().filter(|phid| !old.contains(phid)).collect(),
+            "added",
+        ),
+        "rem" => (
+            old.into_iter().filter(|phid| !new.contains(phid)).collect(),
+            "removed",
+        ),
+        _ => return Err(PageError::NotFound),
+    };
+    let subscribers: Vec<Phid> = changed
+        .iter()
+        .map(|phid| Phid::new(phid.as_str()))
+        .collect();
+    let mut phids = subscribers.clone();
+    phids.push(transaction.author_phid.clone());
+    let scope = Scope::new(state.as_ref(), &viewer);
+    let handles = load_handles(state.as_ref(), &scope, &phids).await?;
+    let author = handle(&handles, &transaction.author_phid).link_html();
+    let current = uri.path_and_query().map_or("/", |path| path.as_str());
+    Ok(Page(SubscriberList {
+        shell: Shell::for_user(state.config(), &viewer, "Subscribers", current),
+        heading_html: format!("All {} subscribers {verb} by {author}", subscribers.len()),
         object_uri: format!("/D{}", revision.id),
         object_name: format!("D{}: {}", revision.id, revision.title),
         subscribers: subscribers

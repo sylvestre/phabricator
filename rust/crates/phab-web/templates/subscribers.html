@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% block content %}
 <header class="profile-header">
-  <h1>Subscribers</h1>
+  <h1>{{ heading_html|safe }}</h1>
   <p class="muted"><a href="{{ object_uri }}">{{ object_name }}</a></p>
 </header>
 {%- if subscribers.is_empty() %}

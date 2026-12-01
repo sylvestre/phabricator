@@ -616,6 +616,10 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .merge(file_routes::<S>())
         .merge(flag_routes::<S>())
         .route(
+            "/subscriptions/transaction/{kind}/{phid}/",
+            routing::get(subscriptions::transaction::<S>),
+        )
+        .route(
             "/subscriptions/list/{phid}/",
             routing::get(subscriptions::list::<S>),
         )

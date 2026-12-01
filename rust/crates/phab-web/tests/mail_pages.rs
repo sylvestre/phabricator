@@ -383,6 +383,56 @@ async fn pages_linked_from_mail() {
         "subscribers of an object not ported"
     );
 
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+               dateModified) VALUES \
+             (6, 'PHID-XACT-DREV-sub', 'PHID-USER-alice', 'PHID-DREV-1', 'users', 'users', \
+               NULL, 0, 'core:subscribers', '[\"PHID-USER-bob\"]', \
+               '[\"PHID-USER-alice\",\"PHID-PROJ-team\"]', '{}', '{}', 60, 60)",
+        )
+        .await;
+    let added = page(
+        &test_db,
+        "/subscriptions/transaction/add/PHID-XACT-DREV-sub/",
+        BOB,
+    )
+    .await;
+    assert!(
+        added.contains("<h1>All 2 subscribers added by <a href=\"/p/alice/\">alice</a></h1>"),
+        "{added}"
+    );
+    assert!(added.contains("<a href=\"/tag/team/\">Team</a>"), "{added}");
+    let removed = page(
+        &test_db,
+        "/subscriptions/transaction/rem/PHID-XACT-DREV-sub/",
+        BOB,
+    )
+    .await;
+    assert!(
+        removed.contains("All 1 subscribers removed by"),
+        "{removed}"
+    );
+    assert!(removed.contains("<a href=\"/p/bob/\">bob</a>"), "{removed}");
+    let response = get(
+        &test_db,
+        "/subscriptions/transaction/other/PHID-XACT-DREV-sub/",
+        BOB,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        fallback(
+            &test_db,
+            "/subscriptions/transaction/add/PHID-XACT-DREV-sub/?__ajax__=1",
+            BOB
+        )
+        .await,
+        "the subscribers dialog"
+    );
+
     let flags = page(&test_db, "/flag/", ALICE).await;
     assert!(flags.contains("<a href=\"/D1\">D1: Open</a>"), "{flags}");
     assert!(flags.contains("Look again"), "{flags}");

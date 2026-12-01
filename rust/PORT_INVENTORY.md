@@ -723,9 +723,9 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | Route | Controller | Port | Note |
 |---|---|---|---|
 | `/subscriptions/{add\|delete}/{phid}/` | `PhabricatorSubscriptionsEditController` | partial | revisions only (`PHID-DREV-`), written by Rust; other objects stay with PHP |
-| `/subscriptions/mute/{phid}/` | `PhabricatorSubscriptionsMuteController` | not ported | write: mute notifications |
+| `/subscriptions/mute/{phid}/` | `PhabricatorSubscriptionsMuteController` | not ported | write: mute notifications; a `core:edge` transaction (`PhabricatorMutedByEdgeType`) through the object's full editor (Herald, feed and mail decisions), which the Rust revision editor doesn't write yet |
 | `/subscriptions/list/{phid}/` | `PhabricatorSubscriptionsListController` | partial | revisions, as a page; the dialog (Ajax) and other objects 421 |
-| `/subscriptions/transaction/{add\|rem}/{phid}/` | `PhabricatorSubscriptionsTransactionController` | not ported | subscriber change dialog; read-only |
+| `/subscriptions/transaction/{add\|rem}/{phid}/` | `PhabricatorSubscriptionsTransactionController` | partial | the subscribers a revision transaction added or removed, as a page (`subscriptions.rs`); the dialog (Ajax), transactions of other objects and values which aren't lists 421 |
 
 ### Support (`PhabricatorSupportApplication`)
 

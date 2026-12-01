@@ -34,6 +34,8 @@ PAGES = [
     "/harbormaster/log/download/1/",
     "/settings/user/alice/", "/settings/user/alice/page/datetime/",
     "/dashboard/", "/applications/", "/file/", "/flag/", "/flag/view/all/", "/conduit/",
+    "/subscriptions/transaction/add/PHID-XACT-DREV-pjbvxqe74uacnf3/",
+    "/subscriptions/transaction/rem/PHID-XACT-DREV-al7lztvfqzw55hx/",
     "/feed/query/all/", "/feed/7709175067316311499/", "/feed/7710881926747863418/",
     "/feed/6497289955581676552/", "/feed/6496549796884286502/", "/feed/6538772384585922754/",
     "/herald/test/", "/herald/disable/1/disable/", "/herald/webhook/",
