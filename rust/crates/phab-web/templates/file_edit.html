@@ -1,0 +1,39 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="settings-header">
+  <h1>{{ title }}</h1>
+</header>
+<form class="settings-form" method="post" action="{{ action }}">
+  {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+  <input type="hidden" name="__form__" value="1">
+  <input type="hidden" name="editEngine" value="true">
+  <div class="settings-field">
+    <label for="file-name">Name</label>
+    <input type="text" id="file-name" name="name" value="{{ name }}">
+  </div>
+  <div class="settings-field">
+    <label for="file-alt">Alt Text</label>
+    <input type="text" id="file-alt" name="alt" value="{{ alt }}">
+  </div>
+  {%- for field in policies %}
+  <div class="settings-field">
+    <label for="file-{{ field.key }}">{{ field.label }}</label>
+    <select id="file-{{ field.key }}" name="{{ field.key }}">
+      {%- for option in field.options %}
+      <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+      {%- endfor %}
+    </select>
+  </div>
+  {%- endfor %}
+  <div class="settings-field">
+    <p>Subscribers: {% if subscribers.is_empty() %}<span class="muted">None</span>{% else %}{{ subscribers.join(", ") }}{% endif %}</p>
+    {%- for phid in subscriber_phids %}
+    <input type="hidden" name="subscriberPHIDs[]" value="{{ phid }}">
+    <input type="hidden" name="subscriberPHIDs.initial[]" value="{{ phid }}">
+    {%- endfor %}
+    <p class="muted">Subscribers are changed in the old interface.</p>
+  </div>
+  <button type="submit">Save Changes</button>
+  <a href="{{ cancel }}">Cancel</a>
+</form>
+{% endblock %}

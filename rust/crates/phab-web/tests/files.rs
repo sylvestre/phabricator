@@ -1021,6 +1021,107 @@ async fn deletes(test_db: &TestDatabase) {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
+/// Editing F1, Alice's text file.
+async fn edits(test_db: &TestDatabase) {
+    // Attached to a user, F1 would need a policy Rust doesn't load.
+    test_db
+        .execute("DELETE FROM `{ns}_file`.file_attachment WHERE objectPHID = 'PHID-USER-alice'")
+        .await;
+    let form = page(test_db, "/file/edit/1/", ALICE).await;
+    assert!(form.contains("Edit File: notes &#34;v1&#34;.txt"), "{form}");
+    assert!(form.contains("name=\"policy.view\""), "{form}");
+    assert_eq!(
+        fallback(test_db, "/file/edit/2/", &[("cookie", ALICE)]).await,
+        "a file the viewer can't edit"
+    );
+    let token = csrf_token(test_db, "PHID-USER-alice", "alice-token").await;
+    let post = |pairs: Vec<(&'static str, String)>| {
+        let token = token.clone();
+        async move {
+            let mut all = vec![
+                ("__form__", "1".to_owned()),
+                ("__csrf__", token),
+                ("editEngine", "true".to_owned()),
+            ];
+            all.extend(pairs);
+            let pairs: Vec<(&str, &str)> = all
+                .iter()
+                .map(|(key, value)| (*key, value.as_str()))
+                .collect();
+            post_form(test_db, "/file/edit/1/", ALICE, &pairs).await
+        }
+    };
+    let fields = |name: &str, alt: &str, policy: &str| {
+        vec![
+            ("name", name.to_owned()),
+            ("alt", alt.to_owned()),
+            ("policy.view", policy.to_owned()),
+        ]
+    };
+
+    let response = post(fields("notes \"v1\".txt", "", "users")).await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("edits without effect")
+    );
+    let response = post(fields("renamed.txt", "", "public")).await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("view policy changes")
+    );
+    let mut with_subscriber = fields("renamed.txt", "", "users");
+    with_subscriber.push(("subscriberPHIDs[]", "PHID-USER-root".to_owned()));
+    let response = post(with_subscriber).await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("subscriber changes")
+    );
+    let response = post(fields("", "", "users")).await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("edits PHP refuses")
+    );
+
+    let response = post(fields("renamed.txt", "A note", "users")).await;
+    let reason = header_value(&response, FALLBACK_HEADER).map(str::to_owned);
+    assert_eq!(response.status(), StatusCode::FOUND, "{reason:?}");
+    assert_eq!(
+        header_value(&response, "location"),
+        Some("http://phab.test/F1")
+    );
+    assert_eq!(
+        rows_of(
+            test_db,
+            "SELECT CONCAT_WS('|', name, metadata) FROM `{ns}_file`.file WHERE id = 1"
+        )
+        .await,
+        ["renamed.txt|{\"alt\":\"A note\"}"]
+    );
+    assert_eq!(
+        rows_of(
+            test_db,
+            "SELECT CONCAT_WS('|', transactionType, oldValue, newValue) \
+             FROM `{ns}_file`.file_transaction WHERE objectPHID = 'PHID-FILE-1' ORDER BY id"
+        )
+        .await,
+        [
+            "file:name|\"notes \\\"v1\\\".txt\"|\"renamed.txt\"",
+            "file:alt|null|\"A note\""
+        ]
+    );
+    // Removing the alternate text removes the key.
+    let response = post(fields("renamed.txt", "", "users")).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        rows_of(
+            test_db,
+            "SELECT CONCAT_WS('|', name, metadata) FROM `{ns}_file`.file WHERE id = 1"
+        )
+        .await,
+        ["renamed.txt|[]"]
+    );
+}
+
 #[tokio::test]
 async fn files() {
     let Some(test_db) = setup().await else {
@@ -1033,5 +1134,6 @@ async fn files() {
     curtain_dialogs(&test_db).await;
     icon_sets(&test_db).await;
     deletes(&test_db).await;
+    edits(&test_db).await;
     test_db.drop_databases().await;
 }

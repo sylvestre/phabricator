@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 57 | – | 131 | 19 | 171 | 378 |
+| Web routes | 57 | – | 131 | 20 | 170 | 378 |
 
 All 3 methods not ported write.
 
@@ -509,7 +509,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/file/compose/` | `PhabricatorFileComposeController` | not ported | write (form or action) |
 | `/file/thread/{phid}/` | `PhabricatorFileLightboxController` | not ported | lightbox comments of PHP pages: always an Ajax answer with PHP's timeline markup (`PHUITimelineView` of the comments) and its `PhabricatorRemarkupControl` form, which Rust doesn't render; with `comment`, a write (a comment through `PhabricatorFileEditor`); left to PHP |
 | `/file/delete/{id}/` | `PhabricatorFileDeleteController` | ported, not routed | write (`files/delete.rs`): the dialog as a page, and the post, which Rust's `PhabricatorFileEditor` (`phab_app_files::editor`) writes with a web content source (`file:delete`, the `FileDeletionWorker` and publish tasks); scenarios in `parity/web-writes/files.json` (admin's session). Workflow requests, invalid CSRF tokens, read-only installs, files the viewer can't see or edit (PHP's policy page), files with a saved Herald header and metadata with floats 421 |
-| `/file/edit/[{id}/][{editAction}/]` | `PhabricatorFileEditController` | not ported | write (form or action) |
+| `/file/edit/[{id}/][{editAction}/]` | `PhabricatorFileEditController` | ported, not routed | write (`files/edit.rs`): the form of `/file/edit/{id}/` and its post with PHP's fields, the name and the alternate text written by Rust's `PhabricatorFileEditor` (`file:name`, `file:alt`); scenarios in `parity/web-writes/files.json` (admin's session). View policy and subscriber changes, edits without effect, PHP's validation errors, new files and edit actions, workflow requests, invalid CSRF tokens and files the viewer can't edit 421 |
 | `/file/imageproxy/` | `PhabricatorFileImageProxyController` | not ported | fetches external images (writes a file) |
 | `/file/transforms/{id}/` | `PhabricatorFileTransformListController` | partial | the file's sources and thumbnails (`crates/phab-web/src/files/transforms.rs`); files the viewer can't see 421 (PHP's policy page) |
 | `/file/uploaddialog/[{single}]` | `PhabricatorFileUploadDialogController` | not ported | write (form or action) |
