@@ -79,65 +79,7 @@ impl ProjectMenu {
         let selected = (0..items.len()).find(|&index| {
             resolved[index].view.is_some() && items[index].matches_identifier(selected)
         });
-        let mut list = Vec::new();
-        for (index, resolved) in resolved.into_iter().enumerate() {
-            let Some(view) = resolved.view else {
-                continue;
-            };
-            list.push(match view {
-                MenuView::Divider => ListItem {
-                    kind: "type-divider",
-                    view: TagView {
-                        classes: vec!["phui-divider".to_owned()],
-                        ..TagView::default()
-                    },
-                    ..ListItem::default()
-                },
-                MenuView::Label(name) => ListItem::label(name),
-                MenuView::Picture { disabled } => {
-                    let class = if disabled {
-                        "people-menu-image phui-image-disabled"
-                    } else {
-                        "people-menu-image"
-                    };
-                    ListItem {
-                        kind: "type-link",
-                        disabled,
-                        children: div(
-                            "people-menu-image-container",
-                            &phutil_tag(
-                                "img",
-                                &Attrs::new().with("src", &image).with("class", class),
-                                None,
-                            ),
-                        ),
-                        ..ListItem::default()
-                    }
-                }
-                MenuView::Link {
-                    name,
-                    uri,
-                    icon,
-                    tooltip,
-                    disabled,
-                    ..
-                } => {
-                    if tooltip.is_some() {
-                        return Err(PageError::Fallback("menu items with tooltips"));
-                    }
-                    let mut item = ListItem {
-                        icon: (!icon.is_empty()).then_some(icon),
-                        disabled,
-                        ..ListItem::link(name, uri)
-                    };
-                    // `selectFilter()` adds the class to the item.
-                    if selected == Some(index) {
-                        item.view.classes.push("phui-list-item-selected".to_owned());
-                    }
-                    item
-                }
-            });
-        }
+        let list = menu_list_items(resolved, selected, Some(&image))?;
         Ok(Self {
             engine,
             items: list,
@@ -183,6 +125,78 @@ impl ProjectMenu {
             classes: Vec::new(),
         }
     }
+}
+
+/// The navigation of a profile menu (`newNavigationView()`): the views
+/// of `resolved`, with the item `selected` selected and the picture item
+/// showing `image`.
+pub(crate) fn menu_list_items(
+    resolved: Vec<crate::profile_menu::Resolved>,
+    selected: Option<usize>,
+    image: Option<&str>,
+) -> Result<Vec<ListItem>, PageError> {
+    let mut list = Vec::new();
+    for (index, resolved) in resolved.into_iter().enumerate() {
+        let Some(view) = resolved.view else {
+            continue;
+        };
+        list.push(match view {
+            MenuView::Divider => ListItem {
+                kind: "type-divider",
+                view: TagView {
+                    classes: vec!["phui-divider".to_owned()],
+                    ..TagView::default()
+                },
+                ..ListItem::default()
+            },
+            MenuView::Label(name) => ListItem::label(name),
+            MenuView::Picture { disabled } => {
+                let image = image.ok_or(PageError::Fallback("a picture item without a picture"))?;
+                let class = if disabled {
+                    "people-menu-image phui-image-disabled"
+                } else {
+                    "people-menu-image"
+                };
+                ListItem {
+                    kind: "type-link",
+                    disabled,
+                    children: div(
+                        "people-menu-image-container",
+                        &phutil_tag(
+                            "img",
+                            &Attrs::new().with("src", image).with("class", class),
+                            None,
+                        ),
+                    ),
+                    ..ListItem::default()
+                }
+            }
+            MenuView::Link {
+                name,
+                uri,
+                icon,
+                tooltip,
+                external,
+                disabled,
+                ..
+            } => {
+                // Link items only take URIs PHP links (`isValidURIForLink()`).
+                let mut item = ListItem {
+                    icon: (!icon.is_empty()).then_some(icon),
+                    disabled,
+                    tooltip,
+                    rel: external.then_some("noreferrer"),
+                    ..ListItem::link(name, uri)
+                };
+                // `selectFilter()` adds the class to the item.
+                if selected == Some(index) {
+                    item.view.classes.push("phui-list-item-selected".to_owned());
+                }
+                item
+            }
+        });
+    }
+    Ok(list)
 }
 
 /// A user of a member or watcher list, as its handle shows it.

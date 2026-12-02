@@ -32,6 +32,7 @@ mod flags;
 mod harbormaster;
 mod herald;
 mod highlight;
+mod home_page;
 mod hovercard;
 mod inline_edit;
 mod local_commits;

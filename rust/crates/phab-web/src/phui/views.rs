@@ -403,6 +403,10 @@ pub(crate) struct ListItem {
     pub(crate) disabled: bool,
     /// `setRenderNameAsTooltip()`.
     pub(crate) name_as_tooltip: bool,
+    /// `setTooltip()`.
+    pub(crate) tooltip: Option<String>,
+    /// `setRel()`.
+    pub(crate) rel: Option<&'static str>,
     /// Children, rendered by the caller when PHP renders the item.
     pub(crate) children: String,
     pub(crate) view: TagView,
@@ -453,15 +457,27 @@ impl ListItem {
                     None,
                 )
             }
-            Some(name) => (
-                A::Null,
-                "",
-                Some(phutil_tag(
-                    "span",
-                    &Attrs::new().with("class", "phui-list-item-name"),
-                    Some(&escape(name)),
-                )),
-            ),
+            Some(name) => {
+                let (meta, sigil) = match &self.tooltip {
+                    Some(tooltip) => {
+                        resources.init_behavior("phabricator-tooltips");
+                        (
+                            A::Meta(json!({ "tip": tooltip, "align": "E", "size": 300 })),
+                            "has-tooltip",
+                        )
+                    }
+                    None => (A::Null, ""),
+                };
+                (
+                    meta,
+                    sigil,
+                    Some(phutil_tag(
+                        "span",
+                        &Attrs::new().with("class", "phui-list-item-name"),
+                        Some(&escape(name)),
+                    )),
+                )
+            }
             None => (A::Null, "", None),
         };
         let item_attributes = Attrs::new()
@@ -477,7 +493,7 @@ impl ListItem {
             .with("meta", meta)
             .with("sigil", sigil)
             .with("target", A::Null)
-            .with("rel", A::Null);
+            .with("rel", self.rel);
         let item = javelin_tag_lazy(
             resources,
             if self.href.is_some() { "a" } else { "div" },
@@ -1139,6 +1155,10 @@ pub(crate) struct ObjectList {
     pub(crate) no_data: Option<String>,
     /// `newTailButton()`s: text and URI.
     pub(crate) tail: Vec<(String, String)>,
+    /// `setHeader()`.
+    pub(crate) header: Option<String>,
+    /// `setAllowEmptyList()`: no "No data." item.
+    pub(crate) allow_empty: bool,
     pub(crate) view: TagView,
 }
 
@@ -1157,7 +1177,14 @@ impl ObjectList {
         resources.require("phui-oi-color-css");
         // `getTagContent()` renders the empty list and the tail buttons;
         // the items, views, render after it.
-        let empty = self.items.is_empty().then(|| {
+        let header = self.header.as_ref().map(|header| {
+            phutil_tag(
+                "h1",
+                &Attrs::new().with("class", "phui-oi-list-header"),
+                Some(&escape(header)),
+            )
+        });
+        let empty = (self.items.is_empty() && !self.allow_empty).then(|| {
             let string = self.no_data.as_deref().unwrap_or("No data.");
             let info = info_view(resources, "nodata", None, &escape(string));
             phutil_tag(
@@ -1187,12 +1214,13 @@ impl ObjectList {
                 Some(&buttons),
             );
         }
-        let mut items = empty.unwrap_or_else(|| {
+        let mut items = header.unwrap_or_default();
+        items.push_str(&empty.unwrap_or_else(|| {
             self.items
                 .iter()
                 .map(|item| item.render(resources, "phui-oi-standard"))
                 .collect()
-        });
+        }));
         items.push_str(&tail);
         self.view.render(
             resources,
@@ -1233,6 +1261,8 @@ pub(crate) struct ObjectBox<'a> {
     pub(crate) object_list: Option<ObjectList>,
     /// `setFlush()`.
     pub(crate) flush: bool,
+    /// `setID()`, `addSigil()` and `setMetadata()`.
+    pub(crate) view: TagView,
 }
 
 impl ObjectBox<'_> {
@@ -1248,9 +1278,14 @@ impl ObjectBox<'_> {
             children: Box::new(|_| String::new()),
             object_list: None,
             flush: false,
+            view: TagView::default(),
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PHP renders the box in one method, whose order the metadata follows"
+    )]
     pub(crate) fn render(self, resources: &mut Resources) -> String {
         let mut classes = vec![
             "phui-box",
@@ -1267,86 +1302,96 @@ impl ObjectBox<'_> {
         let attributes = Attrs::new().with("class", classes.join(" "));
         resources.require("phui-box-css");
         resources.require("phui-object-box-css");
-        let mut header = self.header;
-        if let Some(text) = &self.header_text {
-            header = Some(Header::new(text.clone()));
-        }
-        let mut show_hide_html = String::new();
-        let mut open = false;
-        if let Some((show_hide, content)) = self.show_hide {
-            let header = header.get_or_insert_with(Header::default);
-            resources.init_behavior("phabricator-reveal-content");
-            let hide_action_id = resources.unique_id();
-            let show_action_id = resources.unique_id();
-            let content_id = resources.unique_id();
-            open = show_hide.open;
-            let hide_style = show_hide.open.then(|| "display: none;".to_owned());
-            let show_style = (!show_hide.open).then(|| "display: none;".to_owned());
-            let mut hide_action = Button::link(show_hide.href.clone());
-            hide_action.view.sigils.push("reveal-content".to_owned());
-            hide_action.view.id = Some(hide_action_id.clone());
-            hide_action.view.style = hide_style;
-            hide_action.icon = Some(Icon::new("fa-search"));
-            hide_action.view.metadata = Some(json!({
-                "hideIDs": [hide_action_id],
-                "showIDs": [content_id, show_action_id],
-            }));
-            hide_action.text = Some(show_hide.show.clone());
-            let mut show_action = Button::link("#");
-            show_action.view.sigils.push("reveal-content".to_owned());
-            show_action.view.style.clone_from(&show_style);
-            show_action.icon = Some(Icon::new("fa-search"));
-            show_action.view.id = Some(show_action_id.clone());
-            show_action.view.metadata = Some(json!({
-                "hideIDs": [content_id, show_action_id],
-                "showIDs": [hide_action_id],
-            }));
-            show_action.text = Some(show_hide.hide.clone());
-            header.action_links.push(hide_action);
-            header.action_links.push(show_action);
-            let hidden = content(resources);
-            show_hide_html = phutil_tag(
-                "div",
-                &Attrs::new()
-                    .with("class", "phui-object-box-hidden-content")
-                    .with("id", content_id)
-                    .with("style", show_style),
-                Some(&hidden),
-            );
-        }
-        let anchor = self.anchor.as_ref().map(|name| {
-            phutil_tag(
-                "a",
-                &Attrs::new()
-                    .with("name", name)
-                    .with("id", name)
-                    .with("class", "phabricator-anchor-view"),
-                Some(""),
-            )
-        });
-        let mut content = String::new();
-        if !open && let Some(anchor) = &anchor {
-            content.push_str(anchor);
-        }
-        if let Some(header) = &header {
-            content.push_str(&header.render(resources));
-        }
-        if let Some((severity, text)) = &self.info {
-            content.push_str(&info_view(resources, severity, None, &escape(text)));
-        }
-        content.push_str(&show_hide_html);
-        if open && let Some(anchor) = &anchor {
-            content.push_str(anchor);
-        }
-        content.push_str(&(self.children)(resources));
-        if let Some(list) = &self.object_list {
-            content.push_str(&list.render(resources));
-        }
         let view = TagView {
             classes: self.classes,
-            ..TagView::default()
+            ..self.view
         };
-        view.render(resources, "div", attributes, Some(&content))
+        let header = self.header;
+        let header_text = self.header_text;
+        let show_hide = self.show_hide;
+        let anchor = self.anchor;
+        let info = self.info;
+        let children = self.children;
+        let object_list = self.object_list;
+        // The content renders after the view's metadata.
+        view.render_lazy(resources, "div", attributes, move |resources| {
+            let mut header = header;
+            if let Some(text) = &header_text {
+                header = Some(Header::new(text.clone()));
+            }
+            let mut show_hide_html = String::new();
+            let mut open = false;
+            if let Some((show_hide, content)) = show_hide {
+                let header = header.get_or_insert_with(Header::default);
+                resources.init_behavior("phabricator-reveal-content");
+                let hide_action_id = resources.unique_id();
+                let show_action_id = resources.unique_id();
+                let content_id = resources.unique_id();
+                open = show_hide.open;
+                let hide_style = show_hide.open.then(|| "display: none;".to_owned());
+                let show_style = (!show_hide.open).then(|| "display: none;".to_owned());
+                let mut hide_action = Button::link(show_hide.href.clone());
+                hide_action.view.sigils.push("reveal-content".to_owned());
+                hide_action.view.id = Some(hide_action_id.clone());
+                hide_action.view.style = hide_style;
+                hide_action.icon = Some(Icon::new("fa-search"));
+                hide_action.view.metadata = Some(json!({
+                    "hideIDs": [hide_action_id],
+                    "showIDs": [content_id, show_action_id],
+                }));
+                hide_action.text = Some(show_hide.show.clone());
+                let mut show_action = Button::link("#");
+                show_action.view.sigils.push("reveal-content".to_owned());
+                show_action.view.style.clone_from(&show_style);
+                show_action.icon = Some(Icon::new("fa-search"));
+                show_action.view.id = Some(show_action_id.clone());
+                show_action.view.metadata = Some(json!({
+                    "hideIDs": [content_id, show_action_id],
+                    "showIDs": [hide_action_id],
+                }));
+                show_action.text = Some(show_hide.hide.clone());
+                header.action_links.push(hide_action);
+                header.action_links.push(show_action);
+                let hidden = content(resources);
+                show_hide_html = phutil_tag(
+                    "div",
+                    &Attrs::new()
+                        .with("class", "phui-object-box-hidden-content")
+                        .with("id", content_id)
+                        .with("style", show_style),
+                    Some(&hidden),
+                );
+            }
+            let anchor = anchor.as_ref().map(|name| {
+                phutil_tag(
+                    "a",
+                    &Attrs::new()
+                        .with("name", name)
+                        .with("id", name)
+                        .with("class", "phabricator-anchor-view"),
+                    Some(""),
+                )
+            });
+            let mut content = String::new();
+            if !open && let Some(anchor) = &anchor {
+                content.push_str(anchor);
+            }
+            if let Some(header) = &header {
+                content.push_str(&header.render(resources));
+            }
+            if let Some((severity, text)) = &info {
+                content.push_str(&info_view(resources, severity, None, &escape(text)));
+            }
+            content.push_str(&show_hide_html);
+            if open && let Some(anchor) = &anchor {
+                content.push_str(anchor);
+            }
+            content.push_str(&(children)(resources));
+            if let Some(list) = &object_list {
+                content.push_str(&list.render(resources));
+            }
+            Some(content)
+        })
     }
 }
 

@@ -821,3 +821,44 @@ async fn user_profiles_render_in_both_styles() {
     assert_eq!(fallback_reason(&response), "a query string");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn the_home_page_renders_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    insert_revision_stories(&test_db).await;
+    assert_both_styles(
+        &test_db,
+        "/",
+        "Home",
+        &[
+            r#"<body class="device-desktop phui-theme-blindigo phabricator-home">"#,
+            r#"<div class="phabricator-nav has-local-nav" id="UQ0_"#,
+            r#"<li class="phui-list-item-view phui-list-item-type-link phui-list-item-has-icon phui-list-item-selected"><a href="/home/menu/view/home.dashboard/" class="phui-list-item-href" data-sigil="">"#,
+            r#"<div class="phui-box dashboard-view"><div class="aphront-multi-column-view" data-sigil="aphront-multi-column-view"><div class="aphront-multi-column-outer aphront-multi-column-fluid"><div class="aphront-multi-column-inner grouped aphront-multi-column-2-up"><div class="aphront-multi-column-column-outer thirds"><div class="aphront-multi-column-column mlr"><div class="homepage-panel"><div class="phui-box phui-box-border phui-object-box mlt mll mlr dashboard-box" id="UQ0_0" data-meta="0_"#,
+            r#"data-sigil="dashboard-panel"><div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">Active Revisions</span>"#,
+            r#"href="/differential/query/active/" role="button">"#,
+            r#"<h1 class="phui-oi-list-header">"#,
+            r#"<a href="/D1" class="phui-oi-link" title="One &lt;b&gt;">One &lt;b&gt;</a>"#,
+            r#"<span class="phui-header-header">Recent Activity</span>"#,
+            "updated the diff for",
+            r#"<div id="phabricator-global-drag-and-drop-upload-instructions" class="phabricator-global-upload-instructions" style="display: none;">"#,
+            "global-drag-and-drop",
+        ],
+    )
+    .await;
+    // `/home/` shows the content to mobile users.
+    let response = get(&test_db, "/home/", Some(ALICE)).await;
+    let status = response.status();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains(r#"<body class="device-desktop phui-theme-blindigo">"#),
+        "{page}"
+    );
+    let response = get(&test_db, "/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a query string");
+    test_db.drop_databases().await;
+}

@@ -15,7 +15,7 @@
       <li class="portal-label">{{ label }}</li>
       {%- when MenuView::Picture { disabled } %}
       <li class="portal-picture{% if *disabled %} hm-disabled{% endif %}"><span class="fa fa-image" aria-hidden="true"></span></li>
-      {%- when MenuView::Link { name, uri, icon, tooltip, disabled, selected } %}
+      {%- when MenuView::Link { name, uri, icon, tooltip, disabled, selected, .. } %}
       <li{% if *selected %} class="portal-selected"{% endif %}>{% if *disabled %}<span class="hm-disabled" aria-disabled="true"><span class="fa {{ icon }}" aria-hidden="true"></span> {{ name }}</span>{% else %}<a href="{{ uri }}"{% if let Some(tooltip) = tooltip %} title="{{ tooltip }}"{% endif %}{% if *selected %} aria-current="page"{% endif %}><span class="fa {{ icon }}" aria-hidden="true"></span> {{ name }}</a>{% endif %}</li>
       {%- endmatch %}
       {%- endfor %}

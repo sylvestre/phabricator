@@ -10,19 +10,20 @@
 use std::sync::Arc;
 
 use axum::extract::{Query, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_differential::buckets::Bucket;
 use phab_app_differential::repository;
 use phab_app_feed::listing::{Cursor, Query as FeedQuery};
 use phab_db::{DbError, rows};
 use phab_policy::{ApplicationPolicies, application};
 
-use super::{Body, Item, Link, List, PageBuilder, Section, SystemPage, catalog};
+use super::{Body, Item, Link, List, PageBuilder, Section, catalog};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::queue::{self, Params};
-use crate::response::Page;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::time;
 use crate::viewer::WebUser;
 
@@ -279,10 +280,15 @@ pub(crate) async fn sections<S: WebState>(
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Query(params): Query<Params>,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
     let state = state.as_ref();
+    if style == Style::Phabricator {
+        return crate::home_page::render(state, &viewer, &headers, uri.path(), uri.query()).await;
+    }
     viewer.require_application(state, application::HOME).await?;
     if uri.query().is_some_and(|query| !query.is_empty()) && params.bucket.is_none() {
         return Err(PageError::Fallback("a query string"));
@@ -303,5 +309,5 @@ pub(crate) async fn show<S: WebState>(
     for link in menu {
         page = page.side(link);
     }
-    Ok(page.build(state, &viewer, &uri))
+    Ok(page.build(state, &viewer, &uri).into_response())
 }

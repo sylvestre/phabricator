@@ -361,6 +361,8 @@ pub(crate) enum MenuView {
         uri: String,
         icon: String,
         tooltip: Option<String>,
+        /// `setIsExternalLink()`: links of link items.
+        external: bool,
         disabled: bool,
         selected: bool,
     },
@@ -373,6 +375,7 @@ impl MenuView {
             uri: uri.into(),
             icon: icon.into(),
             tooltip: None,
+            external: false,
             disabled: false,
             selected: false,
         }
@@ -642,6 +645,7 @@ fn resolve_item(
                     .property("tooltip")
                     .filter(|tooltip| !tooltip.is_empty())
                     .map(str::to_owned),
+                external: true,
                 disabled: false,
                 selected: false,
             };
@@ -698,6 +702,7 @@ fn resolve_item(
                     uri: view_uri,
                     icon,
                     tooltip: None,
+                    external: false,
                     disabled,
                     selected: false,
                 }),
@@ -734,6 +739,7 @@ fn resolve_item(
                 } else {
                     None
                 },
+                external: false,
                 disabled: false,
                 selected: false,
             });
@@ -884,7 +890,11 @@ pub(crate) fn select_edit_item(
 
 /// `getDefaultViews()`: of the items which may be the default and show
 /// an enabled view, the pinned ones if the menu pins, or else all.
-fn default_candidates(engine: &Engine, items: &[&MenuItem], resolved: &[Resolved]) -> Vec<usize> {
+pub(crate) fn default_candidates(
+    engine: &Engine,
+    items: &[&MenuItem],
+    resolved: &[Resolved],
+) -> Vec<usize> {
     let candidates: Vec<usize> = (0..items.len())
         .filter(|&index| {
             resolved[index].can_make_default

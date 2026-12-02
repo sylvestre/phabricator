@@ -172,6 +172,151 @@ async fn latest_commits<S: WebState>(
     Ok(commits)
 }
 
+/// The "Active Repositories" panel of the home page
+/// (`renderResultList()` of the `active` query): the first `limit`
+/// repositories as `PHUIObjectItemView`s, and whether there are more.
+/// Repositories with projects or a custom image, or still importing, go
+/// to PHP.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the query, then `renderResultList()`, in PHP's order"
+)]
+pub(crate) async fn panel_items<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    resources: &mut crate::phui::Resources,
+    chrome: &crate::phui::page::Chrome,
+    limit: usize,
+) -> Result<(Vec<crate::phui::views::ObjectItem>, bool), PageError> {
+    use crate::phui::views::{Attribute, ObjectItem};
+
+    let database = state.database();
+    let ordered = ordered(state).await?;
+    let ids: Vec<i64> = ordered.iter().map(|(id, _)| *id).collect();
+    let loaded = repository::load_by_ids(database, &ids).await?;
+    let visible = repository::visible(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        loaded,
+        state.now(),
+    )
+    .await
+    .map_err(internal)?;
+    let mut visible: HashMap<i64, Repository> = visible
+        .into_iter()
+        .map(|repository| (repository.id, repository))
+        .collect();
+    let mut shown: Vec<(Repository, Summary)> = ordered
+        .iter()
+        .filter_map(|(id, summary)| Some((visible.remove(id)?, *summary)))
+        .filter(|(repository, _)| repository.is_tracked())
+        .collect();
+    let has_more = shown.len() > limit;
+    shown.truncate(limit);
+    let phids: Vec<Phid> = shown
+        .iter()
+        .map(|(repository, _)| repository.phid.clone())
+        .collect();
+    if !edges::load_edges(database, &phids, &[edges::OBJECT_HAS_PROJECT], None)
+        .await?
+        .is_empty()
+    {
+        return Err(PageError::Fallback("repositories with projects"));
+    }
+    if shown.iter().any(|(repository, _)| {
+        repository
+            .detail("importing")
+            .is_some_and(phab_core::php::is_truthy)
+    }) {
+        return Err(PageError::Fallback("repositories still importing"));
+    }
+    if !phids.is_empty() {
+        let sql = format!(
+            "SELECT 1 FROM {} WHERE profileImagePHID IS NOT NULL AND id IN ({}) LIMIT 1",
+            database.table("repository", "repository"),
+            phab_db::placeholders(shown.len())
+        );
+        if phab_db::bind_all(
+            phab_db::sqlx::query(&sql),
+            shown.iter().map(|(repository, _)| repository.id),
+        )
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some()
+        {
+            return Err(PageError::Fallback("repository images"));
+        }
+    }
+    if shown.is_empty() {
+        return Ok((Vec::new(), has_more));
+    }
+    let key = phab_app_project::typeahead::builtin_file_key("repo/code.png").map_err(internal)?;
+    let image = phab_app_files::load_builtins(database, std::slice::from_ref(&key))
+        .await?
+        .get(&key)
+        .map(|file| file.best_uri(state.config()))
+        .ok_or(PageError::Fallback("a builtin image PHP would create"))?;
+    let commit_ids: Vec<i64> = shown
+        .iter()
+        .filter_map(|(_, summary)| summary.last_commit)
+        .collect();
+    let commits = latest_commits(state, &commit_ids).await?;
+    let mut items = Vec::new();
+    for (repository, summary) in &shown {
+        let mut item = ObjectItem {
+            header: repository.name.clone(),
+            object_name: Some(repository.monogram()),
+            href: Some(repository.uri()),
+            image_uri: Some(image.clone()),
+            ..ObjectItem::default()
+        };
+        let commit = summary
+            .last_commit
+            .and_then(|id| commits.get(&id))
+            .filter(|(repository_id, ..)| *repository_id == repository.id);
+        if let Some((_, identifier, summary_text)) = commit {
+            let epoch = summary
+                .epoch
+                .ok_or(PageError::Fallback("a commit without a date"))?;
+            item.subhead = Some(crate::phui::phutil_tag(
+                "a",
+                &crate::phui::Attrs::new().with("href", repository.commit_uri(identifier)),
+                Some(&crate::diff_html::escape(&format!(
+                    "{}: {summary_text}",
+                    super::local_name(repository, identifier)
+                ))),
+            ));
+            item.icons
+                .push(("none".to_owned(), chrome.dual_datetime(resources, epoch)));
+        }
+        item.icons
+            .push(("none".to_owned(), vcs_name(&repository.vcs).to_owned()));
+        if summary.size > 0 {
+            let label = if summary.size == 1 {
+                "1 Commit".to_owned()
+            } else {
+                format!("{} Commits", thousands(summary.size))
+            };
+            item.attributes
+                .push(Attribute::Html(crate::phui::phutil_tag(
+                    "a",
+                    &crate::phui::Attrs::new().with(
+                        "href",
+                        super::uri::generate(repository, "history", super::uri::Target::default()),
+                    ),
+                    Some(&label),
+                )));
+        } else {
+            item.attributes
+                .push(Attribute::Html("No Commits".to_owned()));
+        }
+        items.push(item);
+    }
+    Ok((items, has_more))
+}
+
 #[allow(clippy::too_many_lines)]
 async fn list_page<S: WebState>(
     state: &S,

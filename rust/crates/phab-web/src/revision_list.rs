@@ -691,6 +691,84 @@ pub(crate) async fn render<S: WebState>(
     )
 }
 
+/// The "Active Revisions" panel of the home page: the `active` query's
+/// groups which have revisions (`renderResultList()` in a panel context
+/// shows no empty group), with what their lists show.
+pub(crate) struct Panel {
+    groups: Vec<(&'static str, Vec<Revision>)>,
+    facts: Facts,
+}
+
+impl Panel {
+    /// Loads the panel, or a fallback for what Rust can't show like PHP.
+    pub(crate) async fn load<S: WebState>(state: &S, viewer: &WebUser) -> Result<Self, PageError> {
+        let groups: Vec<(&'static str, Vec<Revision>)> =
+            queue::bucket_groups(state, viewer, Bucket::RequiredAction)
+                .await?
+                .into_iter()
+                .filter(|(_, _, revisions)| !revisions.is_empty())
+                .map(|(name, _, revisions)| (name, revisions))
+                .collect();
+        let all: Vec<Revision> = groups
+            .iter()
+            .flat_map(|(_, revisions)| revisions.iter().cloned())
+            .collect();
+        // The pager's page.
+        if all.len() > 100 {
+            return Err(PageError::Fallback("more than a page of revisions"));
+        }
+        let facts = load_facts(state, viewer, &all).await?;
+        Ok(Self { groups, facts })
+    }
+
+    /// `renderResultList()`: a single list renders its revisions now (it
+    /// is reduced to a list view), several lists when the panel renders,
+    /// through the returned closure.
+    pub(crate) fn render_results<'a>(
+        self,
+        resources: &mut Resources,
+        chrome: &'a Chrome,
+    ) -> Box<dyn FnOnce(&mut Resources) -> String + 'a> {
+        let Self { groups, facts } = self;
+        if groups.is_empty() {
+            return Box::new(|resources: &mut Resources| {
+                resources.init_behavior("phabricator-tooltips");
+                resources.require("aphront-tooltip-css");
+                ObjectList {
+                    no_data: Some("No revisions found.".to_owned()),
+                    ..ObjectList::default()
+                }
+                .render(resources)
+            });
+        }
+        if groups.len() == 1 {
+            let (name, revisions) = &groups[0];
+            let items = build_items(resources, chrome, revisions, &facts);
+            let list = ObjectList {
+                items,
+                header: Some((*name).to_owned()),
+                ..ObjectList::default()
+            };
+            return Box::new(move |resources: &mut Resources| list.render(resources));
+        }
+        Box::new(move |resources: &mut Resources| {
+            let mut html = String::new();
+            for (name, revisions) in &groups {
+                let items = build_items(resources, chrome, revisions, &facts);
+                html.push_str(
+                    &ObjectList {
+                        items,
+                        header: Some((*name).to_owned()),
+                        ..ObjectList::default()
+                    }
+                    .render(resources),
+                );
+            }
+            html
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

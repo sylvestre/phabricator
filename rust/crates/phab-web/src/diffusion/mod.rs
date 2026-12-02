@@ -30,7 +30,7 @@ mod history;
 mod home;
 mod identity;
 mod identity_edit;
-mod list;
+pub(crate) mod list;
 mod logs;
 pub(crate) mod manage;
 mod ref_table;

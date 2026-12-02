@@ -1359,13 +1359,19 @@ impl Chrome {
                 Some(&menu),
             );
         }
-        let crumbs = super::views::crumbs(
-            resources,
-            &page.crumb_actions,
-            &page.crumbs,
-            page.crumbs_border,
-        );
-        classes.push("has-crumbs");
+        // `setShowContentCrumbs(false)`: no crumbs at all.
+        let has_crumbs = !page.crumbs.is_empty() || !page.crumb_actions.is_empty();
+        let crumbs = if has_crumbs {
+            classes.push("has-crumbs");
+            super::views::crumbs(
+                resources,
+                &page.crumb_actions,
+                &page.crumbs,
+                page.crumbs_border,
+            )
+        } else {
+            String::new()
+        };
         let menu = phutil_tag(
             "div",
             &Attrs::new()
