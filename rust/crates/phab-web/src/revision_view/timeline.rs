@@ -1,0 +1,1744 @@
+//! The revision's timeline: `buildTransactionTimeline()` with
+//! `DifferentialTransactionView` (`PhabricatorApplicationTransactionView`
+//! and `PHUITimelineView`/`PHUITimelineEventView`).
+//!
+//! Transactions are hidden (`shouldHide()`), inline comments grouped with
+//! the comment they came with (`groupRelatedTransactions()`), and events
+//! grouped for display (`groupDisplayTransactions()`), each group sorted by
+//! action strength. PHP builds the events (titles and content) before it
+//! renders them: titles render handle links as they are built, some of
+//! which they throw away (`DifferentialTransaction::getTitle()` renders the
+//! author before handing the title to the modular type), and the comments
+//! of every transaction render at once when the first event's content does
+//! (`getOrBuildEngine()`).
+//!
+//! Left to PHP: more than a page of transactions, timelines the viewer
+//! commented on (older events hidden), transaction types and titles not
+//! ported (custom fields, buildables, commits, edges other than projects,
+//! legacy actions), deleted or removed comments, silent, MFA and lock
+//! override transactions, inline comments on other diffs (moved forward by
+//! `PhabricatorInlineCommentAdjustmentEngine`), and transactions or
+//! comments with policies other than public or "All Users".
+
+use std::collections::HashMap;
+
+use phab_app_differential::storage::Revision;
+use phab_core::Phid;
+use phab_db::{DbError, rows};
+use serde_json::{Value, json};
+
+use super::{DiffRow, Handles};
+use crate::diff_html::escape;
+use crate::error::PageError;
+use crate::phui::page::Chrome;
+use crate::phui::views::{Action, Icon, dropdown_metadata};
+use crate::phui::{Attrs, Resources, div, javelin_tag, javelin_tag_lazy, phutil_tag};
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// The most transactions a page shows (`AphrontCursorPagerView`).
+const PAGE_SIZE: usize = 100;
+
+/// The metadata mark of a view a block rule renders as it marks text up.
+const EARLY_MARK: &str = "\x02early\x02";
+
+/// PHP's markup cache (`PhabricatorMarkupEngine::loadPreprocessorCaches()`)
+/// keeps a comment's marked up blocks, with the metadata IDs of the views
+/// block rules rendered when it filled the cache: a cached comment shows
+/// those IDs, and PHP numbers no metadata for them. Replaces the `early`
+/// marks of `output` with them, or leaves the marks for
+/// [`crate::remarkup::number_all_marks()`] when PHP hasn't cached the
+/// comment (it renders the blocks then).
+async fn cached_early_ids<S: WebState>(
+    state: &S,
+    comment: &str,
+    output: &mut String,
+) -> Result<(), PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT cacheData FROM {} WHERE cacheKey LIKE ?",
+        database.table("cache", "cache_markupcache")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(format!("XCMT:{comment}@%"))
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    let row = match found.as_slice() {
+        [] => return Ok(()),
+        [row] => row,
+        _ => return Err(PageError::Fallback("markup cached more than once")),
+    };
+    let data: Vec<u8> = phab_db::sqlx::Row::try_get(row, "cacheData")
+        .map_err(|error| PageError::from(DbError::from(error)))?;
+    let data = String::from_utf8_lossy(&data);
+    let mut ids = Vec::new();
+    let mut rest = data.as_ref();
+    while let Some(at) = rest.find("data-meta=\"") {
+        rest = &rest[at + "data-meta=\"".len()..];
+        let Some(end) = rest.find('"') else { break };
+        ids.push(rest[..end].to_owned());
+        rest = &rest[end..];
+    }
+    if ids.len() != output.matches(EARLY_MARK).count() {
+        return Err(PageError::Fallback("markup cache entries Rust can't read"));
+    }
+    for id in ids {
+        *output = output.replacen(EARLY_MARK, &id, 1);
+    }
+    Ok(())
+}
+
+/// A transaction, with its comment.
+#[derive(Debug, Clone)]
+struct Transaction {
+    id: i64,
+    phid: Phid,
+    author: Phid,
+    object: Phid,
+    kind: String,
+    old: Value,
+    new: Value,
+    metadata: Value,
+    source: String,
+    date: i64,
+    comment_version: i64,
+    comment: Option<Comment>,
+}
+
+/// A transaction's comment (`DifferentialTransactionComment`).
+#[derive(Debug, Clone)]
+struct Comment {
+    id: i64,
+    content: String,
+    changeset: Option<i64>,
+    is_new_file: bool,
+    line: i64,
+    length: i64,
+    /// The index of the rendered comment in [`Timeline::markup`].
+    markup: usize,
+}
+
+impl Transaction {
+    fn metadata(&self, key: &str) -> Option<&Value> {
+        self.metadata.get(key)
+    }
+
+    fn flag(&self, key: &str) -> bool {
+        self.metadata(key).is_some_and(phab_core::php::is_truthy)
+    }
+
+    /// `hasComment()`.
+    fn has_comment(&self) -> bool {
+        self.comment
+            .as_ref()
+            .is_some_and(|comment| !comment.content.trim().is_empty())
+    }
+
+    /// `isCommentTransaction()`.
+    fn is_comment(&self) -> bool {
+        self.has_comment() || self.kind == "core:comment"
+    }
+
+    /// `getActionStrength()`.
+    fn strength(&self) -> i64 {
+        match self.kind.as_str() {
+            "differential:inline" => 25,
+            "core:comment" => 50,
+            "core:subscribers" => {
+                let (added, removed) = list_changes(&self.old, &self.new);
+                if added.len() + removed.len() == 1
+                    && added.iter().chain(&removed).next() == Some(&self.author)
+                {
+                    25
+                } else {
+                    75
+                }
+            }
+            "differential:update" => 200,
+            kind if ACTIONS.contains(&kind) => 300,
+            _ => 100,
+        }
+    }
+
+    /// `getIcon()` and `getColor()`.
+    fn icon(&self) -> Result<(&'static str, Option<&'static str>), PageError> {
+        Ok(match self.kind.as_str() {
+            "differential:inline" | "core:comment" => ("fa-comment", None),
+            "core:view-policy" | "core:edit-policy" => ("fa-lock", None),
+            "core:edge" => ("fa-link", None),
+            "core:subscribers" => {
+                let (added, removed) = list_changes(&self.old, &self.new);
+                let icon = match (added.is_empty(), removed.is_empty()) {
+                    (false, true) => "fa-user-plus",
+                    (true, false) => "fa-user-times",
+                    _ => "fa-user",
+                };
+                (icon, None)
+            }
+            "differential:update" => ("fa-refresh", Some("sky")),
+            "differential.revision.request" => ("fa-pencil", Some("sky")),
+            "differential.revision.accept" => ("fa-check-circle-o", Some("green")),
+            "differential.revision.reject" => ("fa-times-circle-o", Some("red")),
+            "differential.revision.plan" => ("fa-headphones", Some("red")),
+            "differential.revision.abandon" => ("fa-plane", Some("indigo")),
+            "differential.revision.status" => match self.new.as_str() {
+                Some("needs-review") => ("fa-undo", Some("orange")),
+                Some("needs-revision") => ("fa-times", Some("red")),
+                Some("accepted") => ("fa-check", Some("green")),
+                _ => return Err(PageError::Fallback("status changes Rust can't show")),
+            },
+            _ => ("fa-pencil", None),
+        })
+    }
+}
+
+/// The review actions (`DifferentialRevisionActionTransaction`).
+const ACTIONS: [&str; 10] = [
+    "differential.revision.accept",
+    "differential.revision.reject",
+    "differential.revision.plan",
+    "differential.revision.abandon",
+    "differential.revision.reclaim",
+    "differential.revision.reopen",
+    "differential.revision.close",
+    "differential.revision.resign",
+    "differential.revision.commandeer",
+    "differential.revision.request",
+];
+
+/// The strings of a list value (`array_diff()` both ways).
+fn list_changes(old: &Value, new: &Value) -> (Vec<Phid>, Vec<Phid>) {
+    let list = |value: &Value| -> Vec<String> {
+        match value {
+            Value::Array(items) => items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect(),
+            Value::Object(items) => items
+                .values()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+    let old = list(old);
+    let new = list(new);
+    let added = new
+        .iter()
+        .filter(|phid| !old.contains(phid))
+        .map(Phid::new)
+        .collect();
+    let removed = old
+        .iter()
+        .filter(|phid| !new.contains(phid))
+        .map(Phid::new)
+        .collect();
+    (added, removed)
+}
+
+/// A piece of a title, in the order PHP renders it.
+#[derive(Debug, Clone)]
+enum Piece {
+    Text(String),
+    Html(String),
+    /// `renderHandleLink()`: a hovercard link.
+    Link(Phid),
+    /// A hovercard link PHP renders and throws away.
+    Discard(Phid),
+    /// `renderHandle()`: a link without hovercard.
+    Plain(Phid),
+    /// `renderHandleList()` of hovercard links, separated by commas.
+    Links(Vec<Phid>),
+}
+
+/// `renderPolicyName()` of the global policies.
+fn policy_display_name(policy: &Value) -> Option<&'static str> {
+    match policy.as_str()? {
+        "public" => Some("Public (No Login Required)"),
+        "users" => Some("All Users"),
+        _ => None,
+    }
+}
+
+/// `pht()` with the English plural of a count: `one` or `many`.
+fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
+    if count == 1 { one } else { many }
+}
+
+/// `getTitle()`: the pieces, or `None` for a title PHP doesn't show.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per transaction type, as getTitle() switches"
+)]
+fn title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
+    let unsupported = || PageError::Fallback("transaction titles Rust can't render");
+    let author = transaction.author.clone();
+    let text = |text: &str| Piece::Text(text.to_owned());
+    // `DifferentialTransaction::getTitle()` renders the author first.
+    let mut pieces = Vec::new();
+    match transaction.kind.as_str() {
+        "differential:inline" => {
+            return Ok(vec![Piece::Link(author), text(" added inline comments.")]);
+        }
+        "differential:action" | "core:customfield" | "harbormaster:buildable" => {
+            return Err(unsupported());
+        }
+        _ => pieces.push(Piece::Discard(author.clone())),
+    }
+    let simple = |pieces: &mut Vec<Piece>, rest: &str| {
+        pieces.push(Piece::Link(author.clone()));
+        pieces.push(text(rest));
+    };
+    match transaction.kind.as_str() {
+        "core:create" => {
+            pieces.push(Piece::Link(author.clone()));
+            pieces.push(Piece::Discard(transaction.object.clone()));
+            pieces.push(text(" created this revision."));
+        }
+        "core:comment" => simple(&mut pieces, " added a comment."),
+        "core:view-policy" | "core:edit-policy" => {
+            let name = policy_display_name(&transaction.new).ok_or_else(unsupported)?;
+            if !transaction.flag("core.create") {
+                return Err(unsupported());
+            }
+            let what = if transaction.kind == "core:view-policy" {
+                "visibility"
+            } else {
+                "edit policy"
+            };
+            pieces.push(Piece::Link(author.clone()));
+            pieces.push(text(&format!(
+                " created this object with {what} \"{name}\"."
+            )));
+        }
+        "core:subscribers" => {
+            let (added, removed) = list_changes(&transaction.old, &transaction.new);
+            if added.len() > 4 || removed.len() > 4 {
+                return Err(unsupported());
+            }
+            pieces.push(Piece::Link(author.clone()));
+            match (added.is_empty(), removed.is_empty()) {
+                (false, false) => {
+                    pieces.push(text(" edited subscribers, added: "));
+                    pieces.push(Piece::Links(added));
+                    pieces.push(text("; removed: "));
+                    pieces.push(Piece::Links(removed));
+                    pieces.push(text("."));
+                }
+                (false, true) => {
+                    pieces.push(text(plural(
+                        added.len(),
+                        " added a subscriber: ",
+                        " added subscribers: ",
+                    )));
+                    pieces.push(Piece::Links(added));
+                    pieces.push(text("."));
+                }
+                (true, false) => {
+                    pieces.push(text(plural(
+                        removed.len(),
+                        " removed a subscriber: ",
+                        " removed subscribers: ",
+                    )));
+                    pieces.push(Piece::Links(removed));
+                    pieces.push(text("."));
+                }
+                (true, true) => return Err(unsupported()),
+            }
+        }
+        "core:edge" => {
+            let edge_type = match transaction.metadata("edge:type") {
+                Some(Value::Number(number)) => number.as_i64(),
+                Some(Value::String(text)) => text.parse().ok(),
+                _ => None,
+            };
+            if edge_type != Some(phab_db::edges::OBJECT_HAS_PROJECT) {
+                return Err(unsupported());
+            }
+            let (added, removed) = edge_changes(transaction)?;
+            pieces.push(Piece::Link(author.clone()));
+            match (added.is_empty(), removed.is_empty()) {
+                (false, true) => {
+                    pieces.push(text(plural(
+                        added.len(),
+                        " added a project: ",
+                        " added projects: ",
+                    )));
+                    pieces.push(Piece::Links(added));
+                    pieces.push(text("."));
+                }
+                (true, false) => {
+                    pieces.push(text(plural(
+                        removed.len(),
+                        " removed a project: ",
+                        " removed projects: ",
+                    )));
+                    pieces.push(Piece::Links(removed));
+                    pieces.push(text("."));
+                }
+                _ => return Err(unsupported()),
+            }
+        }
+        "differential:update" => {
+            if transaction.flag("isCommitUpdate") {
+                return Err(unsupported());
+            }
+            let diff = transaction.new.as_str().ok_or_else(unsupported)?;
+            pieces.push(Piece::Link(author.clone()));
+            pieces.push(text(" updated this revision to "));
+            pieces.push(Piece::Plain(Phid::new(diff)));
+            pieces.push(text("."));
+        }
+        "differential.revision.request" => {
+            let source = transaction
+                .metadata("promotion.source")
+                .and_then(Value::as_str);
+            if matches!(source, Some("harbormaster" | "viewer" | "author")) {
+                simple(&mut pieces, " published this revision for review.");
+            } else {
+                simple(&mut pieces, " requested review of this revision.");
+            }
+        }
+        "differential.revision.accept" => {
+            if transaction
+                .new
+                .as_array()
+                .is_some_and(|reviewers| !reviewers.is_empty())
+                || transaction.new.is_object()
+            {
+                return Err(unsupported());
+            }
+            simple(&mut pieces, " accepted this revision.");
+        }
+        "differential.revision.reject" => {
+            simple(&mut pieces, " requested changes to this revision.");
+        }
+        "differential.revision.plan" => {
+            if transaction.flag("draft.demote") {
+                return Err(unsupported());
+            }
+            simple(&mut pieces, " planned changes to this revision.");
+        }
+        "differential.revision.abandon" => simple(&mut pieces, " abandoned this revision."),
+        "differential.revision.status" => {
+            let status = match transaction.new.as_str() {
+                Some("accepted") => "This revision is now accepted and ready to land.",
+                Some("needs-revision") => "This revision now requires changes to proceed.",
+                Some("needs-review") => "This revision now requires review to proceed.",
+                _ => return Err(unsupported()),
+            };
+            pieces.push(text(status));
+        }
+        "differential.revision.title" => {
+            let (Some(old), Some(new)) = (transaction.old.as_str(), transaction.new.as_str())
+            else {
+                return Err(unsupported());
+            };
+            pieces.push(Piece::Link(author.clone()));
+            pieces.push(text(" retitled this revision from "));
+            pieces.push(Piece::Html(value_span(old)));
+            pieces.push(text(" to "));
+            pieces.push(Piece::Html(value_span(new)));
+            pieces.push(text("."));
+        }
+        "differential.revision.summary" | "differential.revision.testplan" => {
+            let what = if transaction.kind == "differential.revision.summary" {
+                " edited the summary of this revision."
+            } else {
+                " edited the test plan for this revision."
+            };
+            simple(&mut pieces, what);
+            // `buildChangeDetailsLink()`.
+            pieces.push(text(" "));
+            pieces.push(Piece::Html(format!(
+                "<a href=\"/transactions/detail/{}/\" data-sigil=\"workflow\">(Show Details)</a>",
+                transaction.phid
+            )));
+        }
+        "differential.revision.reviewers" => reviewers_title(transaction, &mut pieces)?,
+        _ => return Err(unsupported()),
+    }
+    // `buildExtraInformationLink()`.
+    if let Some(transcript) = transaction.metadata("herald:transcriptID")
+        && phab_core::php::is_truthy(transcript)
+    {
+        let transcript = phab_core::php::string_cast(transcript);
+        pieces.push(text(" "));
+        pieces.push(Piece::Html(format!(
+            "<span class=\"phui-timeline-extra-information\"> \u{b7}  <a href=\"/herald/transcript/{}/\">View Herald Transcript</a></span>",
+            escape(&transcript)
+        )));
+    }
+    Ok(pieces)
+}
+
+/// `renderValue()`.
+fn value_span(value: &str) -> String {
+    phutil_tag(
+        "span",
+        &Attrs::new().with("class", "phui-timeline-value"),
+        Some(&escape(value)),
+    )
+}
+
+/// `PhabricatorEdgeChangeRecord` of a `core:edge` transaction.
+fn edge_changes(transaction: &Transaction) -> Result<(Vec<Phid>, Vec<Phid>), PageError> {
+    let destinations = |value: &Value| -> Result<Vec<String>, PageError> {
+        let items: Vec<&Value> = match value {
+            Value::Object(entries) => entries.values().collect(),
+            Value::Array(items) => items.iter().collect(),
+            Value::Null => Vec::new(),
+            _ => return Err(PageError::Fallback("edge values Rust can't read")),
+        };
+        let mut phids = Vec::new();
+        for item in items {
+            let phid = match item {
+                Value::String(phid) => phid.clone(),
+                Value::Object(edge) => edge
+                    .get("dst")
+                    .and_then(Value::as_str)
+                    .ok_or(PageError::Fallback("edge values Rust can't read"))?
+                    .to_owned(),
+                _ => return Err(PageError::Fallback("edge values Rust can't read")),
+            };
+            if !phids.contains(&phid) {
+                phids.push(phid);
+            }
+        }
+        Ok(phids)
+    };
+    let old = destinations(&transaction.old)?;
+    let new = destinations(&transaction.new)?;
+    Ok((
+        new.iter()
+            .filter(|phid| !old.contains(phid))
+            .map(Phid::new)
+            .collect(),
+        old.iter()
+            .filter(|phid| !new.contains(phid))
+            .map(Phid::new)
+            .collect(),
+    ))
+}
+
+/// `renderReviewerEditTitle()` of the timeline: each sentence renders the
+/// author again.
+fn reviewers_title(transaction: &Transaction, pieces: &mut Vec<Piece>) -> Result<(), PageError> {
+    let keys = |value: &Value| -> Result<Vec<(String, String)>, PageError> {
+        match value {
+            Value::Object(entries) => Ok(entries
+                .iter()
+                .map(|(key, status)| {
+                    (
+                        key.clone(),
+                        phab_core::php::string_cast(status).into_owned(),
+                    )
+                })
+                .collect()),
+            Value::Array(items) if items.is_empty() => Ok(Vec::new()),
+            Value::Null => Ok(Vec::new()),
+            _ => Err(PageError::Fallback("reviewer values Rust can't read")),
+        }
+    };
+    let old = keys(&transaction.old)?;
+    let new = keys(&transaction.new)?;
+    let added: Vec<Phid> = new
+        .iter()
+        .filter(|(phid, _)| !old.iter().any(|(known, _)| known == phid))
+        .map(|(phid, _)| Phid::new(phid))
+        .collect();
+    let removed: Vec<Phid> = old
+        .iter()
+        .filter(|(phid, _)| !new.iter().any(|(known, _)| known == phid))
+        .map(|(phid, _)| Phid::new(phid))
+        .collect();
+    let author = transaction.author.clone();
+    let mut sentences = 0;
+    let mut sentence = |pieces: &mut Vec<Piece>, parts: Vec<Piece>| {
+        if sentences > 0 {
+            pieces.push(Piece::Text(" ".to_owned()));
+        }
+        sentences += 1;
+        pieces.extend(parts);
+    };
+    match (added.is_empty(), removed.is_empty()) {
+        (false, false) => {
+            let count = added.len() + removed.len();
+            sentence(
+                pieces,
+                vec![
+                    Piece::Link(author.clone()),
+                    Piece::Text(format!(
+                        " edited {count} reviewer(s), added {}: ",
+                        added.len()
+                    )),
+                    Piece::Links(added),
+                    Piece::Text(format!("; removed {}: ", removed.len())),
+                    Piece::Links(removed),
+                    Piece::Text(".".to_owned()),
+                ],
+            );
+        }
+        (false, true) => sentence(
+            pieces,
+            vec![
+                Piece::Link(author.clone()),
+                Piece::Text(
+                    plural(added.len(), " added a reviewer: ", " added reviewers: ").to_owned(),
+                ),
+                Piece::Links(added),
+                Piece::Text(".".to_owned()),
+            ],
+        ),
+        (true, false) => sentence(
+            pieces,
+            vec![
+                Piece::Link(author.clone()),
+                Piece::Text(
+                    plural(
+                        removed.len(),
+                        " removed a reviewer: ",
+                        " removed reviewers: ",
+                    )
+                    .to_owned(),
+                ),
+                Piece::Links(removed),
+                Piece::Text(".".to_owned()),
+            ],
+        ),
+        (true, true) => {}
+    }
+    let mut blocks = Vec::new();
+    let mut unblocks = Vec::new();
+    for (phid, status) in &new {
+        let Some((_, old_status)) = old.iter().find(|(known, _)| known == phid) else {
+            continue;
+        };
+        if !phab_core::php::is_truthy_str(old_status) {
+            continue;
+        }
+        let was = old_status == "blocking";
+        let now = status == "blocking";
+        if now && !was {
+            blocks.push(Phid::new(phid));
+        }
+        if !now && was {
+            unblocks.push(Phid::new(phid));
+        }
+    }
+    match (blocks.is_empty(), unblocks.is_empty()) {
+        (true, true) => {}
+        (false, true) => sentence(
+            pieces,
+            vec![
+                Piece::Link(author),
+                Piece::Text(format!(" added {} blocking reviewer(s): ", blocks.len())),
+                Piece::Links(blocks),
+                Piece::Text(".".to_owned()),
+            ],
+        ),
+        (true, false) => sentence(
+            pieces,
+            vec![
+                Piece::Link(author),
+                Piece::Text(format!(
+                    " removed {} blocking reviewer(s): ",
+                    unblocks.len()
+                )),
+                Piece::Links(unblocks),
+                Piece::Text(".".to_owned()),
+            ],
+        ),
+        (false, false) => {
+            return Err(PageError::Fallback("transaction titles Rust can't render"));
+        }
+    }
+    if sentences == 0 {
+        return Err(PageError::Fallback("transaction titles Rust can't render"));
+    }
+    Ok(())
+}
+
+/// `shouldHide()`.
+fn should_hide(transaction: &Transaction) -> bool {
+    if transaction.has_comment() {
+        return false;
+    }
+    match transaction.kind.as_str() {
+        "differential.revision.request" => return false,
+        "differential.revision.void" => return true,
+        _ => {}
+    }
+    let is_create = transaction.flag("core.create");
+    if is_create {
+        match transaction.kind.as_str() {
+            "core:create"
+            | "core:view-policy"
+            | "core:edit-policy"
+            | "core:join-policy"
+            | "core:interact-policy"
+            | "core:space" => {}
+            _ => {
+                let empty = match &transaction.old {
+                    Value::Array(items) => items.is_empty(),
+                    Value::Object(items) => items.is_empty(),
+                    Value::Null => true,
+                    Value::String(text) => text.is_empty(),
+                    Value::Number(number) => number.as_i64() == Some(0),
+                    Value::Bool(_) => false,
+                };
+                if empty {
+                    return true;
+                }
+            }
+        }
+        if transaction.flag("core.default") {
+            return true;
+        }
+    }
+    match transaction.kind.as_str() {
+        "core:view-policy" | "core:edit-policy" if !is_create => transaction.old.is_null(),
+        "core:edge" => {
+            let edge_type = match transaction.metadata("edge:type") {
+                Some(Value::Number(number)) => number.as_i64(),
+                Some(Value::String(text)) => text.parse().ok(),
+                _ => None,
+            };
+            matches!(
+                edge_type,
+                Some(phab_db::edges::OBJECT_MENTIONS_OBJECT | 67 | 68)
+            )
+        }
+        _ => false,
+    }
+}
+
+/// An event of the timeline: a transaction with what PHP built for it.
+struct Event {
+    transaction: usize,
+    title: Option<Vec<Piece>>,
+    icon: &'static str,
+    color: Option<&'static str>,
+    /// The inline comments grouped with the transaction.
+    inlines: Vec<usize>,
+}
+
+/// The timeline of a revision, ready to render.
+pub(super) struct Timeline {
+    transactions: Vec<Transaction>,
+    /// The groups of events, in order.
+    groups: Vec<Vec<Event>>,
+    /// The rendered comments of every transaction, in order, with their
+    /// metadata marks.
+    markup: Vec<String>,
+    /// The paths of the inline comments' changesets, and their diffs, by
+    /// ID.
+    paths: HashMap<i64, (String, i64)>,
+    viewer: Phid,
+    revision_id: i64,
+    target_id: i64,
+}
+
+/// An inline comment of a summary: its ID, line and length, rendered
+/// comment, and the link and note of a comment on another diff.
+struct InlineItem {
+    id: i64,
+    line: i64,
+    length: i64,
+    content: String,
+    elsewhere: Option<(String, String)>,
+}
+
+/// The inline comments of a file, for `PhabricatorInlineSummaryView`.
+type InlineGroup = (String, Vec<InlineItem>);
+
+/// Loads the transactions, their comments and inline comments.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the query, the hiding and the grouping, in PHP's order"
+)]
+pub(super) async fn load<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Revision,
+    target: &DiffRow,
+    changesets: &[phab_diff::Changeset],
+) -> Result<Timeline, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT id, phid, authorPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+           transactionType, oldValue, newValue, contentSource, metadata, dateCreated \
+         FROM {} WHERE objectPHID = ? ORDER BY id",
+        database.table("differential", "differential_transaction")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(revision.phid.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    if found.len() > PAGE_SIZE {
+        return Err(PageError::Fallback("more than a page of transactions"));
+    }
+    let mut transactions = Vec::new();
+    let mut comment_phids = Vec::new();
+    for row in &found {
+        let view_policy = rows::text(row, "viewPolicy")?;
+        if !matches!(view_policy.as_str(), "public" | "users") {
+            return Err(PageError::Fallback("transactions with custom policies"));
+        }
+        let source = rows::json(row, "contentSource")?;
+        let source = match source.get("source").and_then(Value::as_str) {
+            Some("conduit") => "Conduit",
+            Some("web") => "Web",
+            Some("herald") => "Herald",
+            Some("daemon") => "Daemon",
+            Some("email") => "Email",
+            Some("console") => "Console",
+            _ => return Err(PageError::Fallback("unusual content sources")),
+        };
+        let comment = rows::opt_text(row, "commentPHID")?;
+        if let Some(comment) = &comment {
+            comment_phids.push(comment.clone());
+        }
+        transactions.push((
+            Transaction {
+                id: rows::int(row, "id")?,
+                phid: Phid::new(rows::text(row, "phid")?),
+                author: Phid::new(rows::text(row, "authorPHID")?),
+                object: revision.phid.clone(),
+                kind: rows::text(row, "transactionType")?,
+                old: rows::json(row, "oldValue")?,
+                new: rows::json(row, "newValue")?,
+                metadata: rows::json(row, "metadata")?,
+                source: source.to_owned(),
+                date: rows::int(row, "dateCreated")?,
+                comment_version: rows::int(row, "commentVersion")?,
+                comment: None,
+            },
+            comment,
+        ));
+    }
+    // The comments, by PHID.
+    let mut comments = HashMap::new();
+    if !comment_phids.is_empty() {
+        let sql = format!(
+            "SELECT id, phid, viewPolicy, content, isDeleted, changesetID, isNewFile, \
+               lineNumber, lineLength FROM {} WHERE phid IN ({})",
+            database.table("differential", "differential_transaction_comment"),
+            phab_db::placeholders(comment_phids.len())
+        );
+        let found = phab_db::bind_all(
+            phab_db::sqlx::query(&sql),
+            comment_phids.iter().map(String::as_str),
+        )
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+        for row in &found {
+            if rows::int(row, "isDeleted")? != 0 {
+                return Err(PageError::Fallback("deleted comments"));
+            }
+            let view_policy = rows::text(row, "viewPolicy")?;
+            if !matches!(view_policy.as_str(), "public" | "users") {
+                return Err(PageError::Fallback("comments with custom policies"));
+            }
+            comments.insert(
+                rows::text(row, "phid")?,
+                Comment {
+                    id: rows::int(row, "id")?,
+                    content: rows::text(row, "content")?,
+                    changeset: rows::opt_int(row, "changesetID")?,
+                    is_new_file: rows::int(row, "isNewFile")? != 0,
+                    line: rows::int(row, "lineNumber")?,
+                    length: rows::int(row, "lineLength")?,
+                    markup: 0,
+                },
+            );
+        }
+    }
+    let mut texts = Vec::new();
+    let mut text_phids = Vec::new();
+    let mut loaded = Vec::new();
+    for (mut transaction, comment) in transactions {
+        if let Some(phid) = comment {
+            let mut comment = comments
+                .get(&phid)
+                .cloned()
+                .ok_or(PageError::Fallback("comments Rust can't load"))?;
+            if !comment.content.trim().is_empty() {
+                comment.markup = texts.len();
+                texts.push(comment.content.clone());
+                text_phids.push(phid.clone());
+            }
+            transaction.comment = Some(comment);
+        }
+        if transaction.flag("core.silent")
+            || transaction.flag("core.mfa")
+            || transaction.flag("core.lock-override")
+        {
+            return Err(PageError::Fallback("silent, MFA and lock override edits"));
+        }
+        if transaction.kind == "core:comment" && !transaction.has_comment() {
+            return Err(PageError::Fallback("removed comments"));
+        }
+        loaded.push(transaction);
+    }
+    let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let mut markup: Vec<String> = if text_refs.is_empty() {
+        Vec::new()
+    } else {
+        crate::remarkup::render_phui_marked(state, &viewer.user.viewer(), &text_refs, true)
+            .await?
+            .into_iter()
+            .map(|output| div("phabricator-remarkup", &output))
+            .collect()
+    };
+    for (output, phid) in markup.iter_mut().zip(&text_phids) {
+        if output.contains(EARLY_MARK) {
+            cached_early_ids(state, phid, output).await?;
+        }
+    }
+
+    // The changesets of the inline comments: the diff shown's, and the
+    // others' (`DifferentialRevisionTimelineEngine`).
+    let mut paths: HashMap<i64, (String, i64)> = changesets
+        .iter()
+        .map(|changeset| (changeset.id, (changeset.filename.clone(), target.id)))
+        .collect();
+    let others: Vec<i64> = loaded
+        .iter()
+        .filter(|transaction| transaction.kind == "differential:inline")
+        .filter_map(|transaction| transaction.comment.as_ref()?.changeset)
+        .filter(|changeset| !paths.contains_key(changeset))
+        .collect();
+    if !others.is_empty() {
+        let sql = format!(
+            "SELECT id, diffID, filename, changeType FROM {} WHERE id IN ({})",
+            database.table("differential", "differential_changeset"),
+            phab_db::placeholders(others.len())
+        );
+        let found = phab_db::bind_all(phab_db::sqlx::query(&sql), others.iter().copied())
+            .fetch_all(database.pool())
+            .await
+            .map_err(DbError::from)?;
+        for row in &found {
+            if rows::int(row, "changeType")? == phab_diff::ChangeType::MoveHere.value() {
+                return Err(PageError::Fallback("inline comments on moved files"));
+            }
+            paths.insert(
+                rows::int(row, "id")?,
+                (rows::text(row, "filename")?, rows::int(row, "diffID")?),
+            );
+        }
+        let preferences = phab_app_settings::preferences::load(database, &viewer.user.phid)
+            .await
+            .map_err(super::internal)?;
+        let global = phab_app_settings::preferences::load_global(database)
+            .await
+            .map_err(super::internal)?;
+        if crate::hovercard::setting(&preferences, global.as_ref(), "diff-ghosts")
+            .is_some_and(|value| value.as_str() != Some("default"))
+        {
+            return Err(PageError::Fallback("inline comments without ghosts"));
+        }
+    }
+    // `PhabricatorInlineCommentAdjustmentEngine`: an inline comment on a
+    // file of another diff moves to the shown diff's file with that name
+    // (the first one), and its lines follow the changes between them.
+    let mut ghosts: Vec<(usize, i64, i64)> = Vec::new();
+    for (index, transaction) in loaded.iter_mut().enumerate() {
+        if transaction.kind != "differential:inline" {
+            continue;
+        }
+        let Some(comment) = transaction.comment.as_mut() else {
+            return Err(PageError::Fallback("inline comments without changesets"));
+        };
+        let source = comment
+            .changeset
+            .ok_or(PageError::Fallback("inline comments without changesets"))?;
+        let (filename, diff) = paths
+            .get(&source)
+            .cloned()
+            .ok_or(PageError::Fallback("inline comments Rust can't load"))?;
+        if diff == target.id {
+            continue;
+        }
+        if let Some(destination) = changesets
+            .iter()
+            .find(|changeset| changeset.filename == filename)
+        {
+            comment.changeset = Some(destination.id);
+            ghosts.push((index, source, destination.id));
+        }
+    }
+    if !ghosts.is_empty() {
+        let mut pairs = Vec::new();
+        let mut plans = Vec::new();
+        for (index, source, destination) in &ghosts {
+            let is_new = loaded[*index]
+                .comment
+                .as_ref()
+                .is_some_and(|comment| comment.is_new_file);
+            let mut steps = Vec::new();
+            if is_new {
+                steps.push((*source, *source, true));
+            }
+            steps.push((*source, *destination, false));
+            if is_new {
+                steps.push((*destination, *destination, false));
+            }
+            for (u, v, _) in &steps {
+                if !pairs.contains(&(*u, *v)) {
+                    pairs.push((*u, *v));
+                }
+            }
+            plans.push((*index, steps));
+        }
+        let maps = super::adjust::load_maps(state, &pairs).await?;
+        for (index, steps) in plans {
+            let mut chain: Option<super::adjust::LineMap> = None;
+            let mut complete = true;
+            for (u, v, inverse) in steps {
+                // A map PHP doesn't build leaves the lines as they are.
+                let Some(Some(map)) = maps.get(&(u, v)) else {
+                    complete = false;
+                    break;
+                };
+                let map = if inverse { map.inverse() } else { map.clone() };
+                match &mut chain {
+                    Some(chain) => chain.chain(map),
+                    None => chain = Some(map),
+                }
+            }
+            let (true, Some(chain)) = (complete, chain) else {
+                continue;
+            };
+            let Some(comment) = loaded[index].comment.as_mut() else {
+                continue;
+            };
+            let head = comment.line;
+            let tail = head + comment.length;
+            let (_, head_offset, head_line) = chain.map_line(head, false);
+            let (_, _, tail_line) = chain.map_line(tail, true);
+            if let Some(offset) = head_offset {
+                comment.line = head_line + offset;
+            } else {
+                comment.line = head_line;
+                comment.length = tail_line - head_line;
+            }
+        }
+    }
+
+    // `filterHiddenTransactions()`, `groupRelatedTransactions()`.
+    let visible: Vec<usize> = (0..loaded.len())
+        .filter(|index| !should_hide(&loaded[*index]))
+        .collect();
+    let mut related: Vec<(usize, Vec<usize>)> = Vec::new();
+    for index in visible {
+        let transaction = &loaded[index];
+        if let Some((last, group)) = related.last_mut() {
+            let last_transaction = &loaded[*last];
+            if last_transaction.author == transaction.author
+                && transaction.date - last_transaction.date <= 60
+                && matches!(
+                    last_transaction.kind.as_str(),
+                    "core:comment" | "differential:inline"
+                )
+                && transaction.kind == "differential:inline"
+            {
+                group.push(index);
+                continue;
+            }
+        }
+        related.push((index, Vec::new()));
+    }
+    // `groupDisplayTransactions()`.
+    let mut display: Vec<Vec<(usize, Vec<usize>)>> = Vec::new();
+    for entry in related {
+        let transaction = &loaded[entry.0];
+        let joins = display.last().is_some_and(|group| {
+            transaction.kind != "differential.revision.status"
+                && group.iter().all(|(other, _)| {
+                    let other = &loaded[*other];
+                    other.kind != "differential.revision.status"
+                        && other.author == transaction.author
+                        && !other.is_comment()
+                        && other.source == transaction.source
+                        && (other.date - transaction.date).abs() <= 120
+                })
+        });
+        if joins {
+            if let Some(group) = display.last_mut() {
+                group.push(entry);
+            }
+        } else {
+            display.push(vec![entry]);
+        }
+    }
+    // The viewer's comments hide what came before them.
+    let count = display.len();
+    for (index, group) in display.iter().enumerate() {
+        if index >= 2
+            && index + 2 < count
+            && group.iter().any(|(transaction, _)| {
+                let transaction = &loaded[*transaction];
+                transaction.author == viewer.user.phid && transaction.kind == "core:comment"
+            })
+        {
+            return Err(PageError::Fallback("timelines the viewer commented on"));
+        }
+    }
+    let mut groups = Vec::new();
+    for mut group in display {
+        group.sort_by_key(|(index, _)| {
+            let transaction = &loaded[*index];
+            (std::cmp::Reverse(transaction.strength()), transaction.id)
+        });
+        let size = group.len();
+        let mut events = Vec::new();
+        for (index, inlines) in group {
+            let transaction = &loaded[index];
+            // `shouldSuppressTitle()`.
+            let title = if size > 1 && transaction.kind == "core:comment" {
+                None
+            } else {
+                Some(title(transaction)?)
+            };
+            let (icon, color) = transaction.icon()?;
+            events.push(Event {
+                transaction: index,
+                title,
+                icon,
+                color,
+                inlines,
+            });
+        }
+        groups.push(events);
+    }
+    Ok(Timeline {
+        transactions: loaded,
+        groups,
+        markup,
+        paths,
+        viewer: viewer.user.phid.clone(),
+        revision_id: revision.id,
+        target_id: target.id,
+    })
+}
+
+impl Timeline {
+    /// The handles the timeline renders.
+    pub(super) fn handles(&self) -> Vec<Phid> {
+        let mut phids = Vec::new();
+        for group in &self.groups {
+            for event in group {
+                phids.push(self.transactions[event.transaction].author.clone());
+                for piece in event.title.iter().flatten() {
+                    match piece {
+                        Piece::Link(phid) | Piece::Discard(phid) | Piece::Plain(phid) => {
+                            phids.push(phid.clone());
+                        }
+                        Piece::Links(list) => phids.extend(list.iter().cloned()),
+                        Piece::Text(_) | Piece::Html(_) => {}
+                    }
+                }
+            }
+        }
+        phids
+    }
+
+    /// The content of a transaction (`renderTransactionContent()`): the
+    /// comment in its span, with the transaction's PHID.
+    fn comment_span(
+        resources: &mut Resources,
+        markup: &[String],
+        transaction: &Transaction,
+    ) -> Option<String> {
+        let comment = transaction.comment.as_ref()?;
+        if !transaction.has_comment() {
+            return None;
+        }
+        Some(javelin_tag(
+            resources,
+            "span",
+            Attrs::new()
+                .with("class", "transaction-comment")
+                .with("sigil", "transaction-comment")
+                .with("meta", json!({ "phid": transaction.phid.as_str() })),
+            Some(&markup[comment.markup]),
+        ))
+    }
+
+    /// `DifferentialTransactionView::renderTransactionContent()`: the
+    /// comment, then the inline comments of the group, by file and line,
+    /// whose summary renders with the event.
+    fn content(
+        &self,
+        resources: &mut Resources,
+        markup: &[String],
+        event: &Event,
+    ) -> Result<(Option<String>, Vec<InlineGroup>), PageError> {
+        let transaction = &self.transactions[event.transaction];
+        let mut inlines: Vec<usize> = Vec::new();
+        let comment = if transaction.kind == "differential:inline" {
+            inlines.push(event.transaction);
+            None
+        } else {
+            Self::comment_span(resources, markup, transaction)
+        };
+        inlines.extend(event.inlines.iter().copied());
+        // `sortAndGroupInlines()`: by changeset, in the order of their file
+        // names (the query's newest first among equal names), then by line,
+        // length and ID.
+        let mut groups: Vec<(i64, Vec<(String, usize)>)> = Vec::new();
+        for index in inlines {
+            let inline = &self.transactions[index];
+            let comment = inline
+                .comment
+                .as_ref()
+                .ok_or(PageError::Fallback("inline comments Rust can't load"))?;
+            let changeset = comment
+                .changeset
+                .ok_or(PageError::Fallback("inline comments Rust can't load"))?;
+            let sort = format!(
+                "~{:010}{:010}{:010}",
+                comment.line, comment.length, comment.id
+            );
+            match groups.iter_mut().find(|(known, _)| *known == changeset) {
+                Some((_, items)) => items.push((sort, index)),
+                None => groups.push((changeset, vec![(sort, index)])),
+            }
+        }
+        let path = |changeset: i64| -> Result<(String, i64), PageError> {
+            self.paths
+                .get(&changeset)
+                .cloned()
+                .ok_or(PageError::Fallback("inline comments Rust can't load"))
+        };
+        let mut keyed = Vec::new();
+        for (changeset, items) in groups {
+            let (filename, diff) = path(changeset)?;
+            keyed.push((filename, std::cmp::Reverse(changeset), diff, items));
+        }
+        keyed.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+        let mut rendered = Vec::new();
+        for (filename, _, diff, mut items) in keyed {
+            items.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut list = Vec::new();
+            for (_, index) in items {
+                let inline = &self.transactions[index];
+                let Some(comment) = inline.comment.as_ref() else {
+                    continue;
+                };
+                let content = Self::comment_span(resources, markup, inline).unwrap_or_default();
+                // An inline comment on another diff links there.
+                let elsewhere = (diff != self.target_id).then(|| {
+                    (
+                        format!("/D{}?id={diff}#inline-{}", self.revision_id, comment.id),
+                        format!("(On Diff #{diff})"),
+                    )
+                });
+                list.push(InlineItem {
+                    id: comment.id,
+                    line: comment.line,
+                    length: comment.length,
+                    content,
+                    elsewhere,
+                });
+            }
+            rendered.push((filename, list));
+        }
+        Ok((comment, rendered))
+    }
+
+    /// `PhabricatorApplicationTransactionView::render()`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the events' building, then their rendering, as PHP does"
+    )]
+    pub(super) fn render(
+        &self,
+        resources: &mut Resources,
+        handles: &Handles,
+        chrome: &Chrome,
+        quote_target: &str,
+        quote_ref: &str,
+        view_data: &Value,
+    ) -> Result<String, PageError> {
+        // `buildEvents()`: titles, then content, event by event; the
+        // comments render with the first content.
+        let mut built = Vec::new();
+        let mut engine_ready = false;
+        let mut markup = self.markup.clone();
+        for group in &self.groups {
+            let mut events = Vec::new();
+            for event in group {
+                let title = match &event.title {
+                    Some(pieces) => Some(render_title(resources, handles, pieces)?),
+                    None => None,
+                };
+                if !engine_ready {
+                    engine_ready = true;
+                    crate::remarkup::number_all_marks(
+                        resources,
+                        &mut markup,
+                        Some(&self.transactions[event.transaction].object),
+                    );
+                }
+                let content = self.content(resources, &markup, event)?;
+                events.push((event, title, content));
+            }
+            built.push(events);
+        }
+
+        resources.init_behavior("phabricator-transaction-list");
+        // `PHUITimelineView::render()`.
+        let timeline_id = resources.unique_id();
+        resources.init_behavior_with(
+            "phabricator-show-older-transactions",
+            json!({ "timelineID": timeline_id, "viewData": view_data }),
+        );
+        resources.require("phui-timeline-view-css");
+        let spacer = div("phui-timeline-event-view phui-timeline-spacer", "");
+        let mut rendered = Vec::new();
+        for events in built {
+            rendered.push(self.render_event(
+                resources,
+                handles,
+                chrome,
+                quote_target,
+                quote_ref,
+                events,
+            )?);
+        }
+        let mut body = phutil_tag(
+            "h3",
+            &Attrs::new().with("class", "aural-only"),
+            Some("Event Timeline"),
+        );
+        body.push_str(&spacer);
+        body.push_str(&rendered.join(&spacer));
+        body.push_str(&spacer);
+        Ok(phutil_tag(
+            "div",
+            &Attrs::new()
+                .with("class", "phui-timeline-view")
+                .with("id", timeline_id),
+            Some(&body),
+        ))
+    }
+
+    /// `PHUITimelineEventView::render()` of a group.
+    #[expect(clippy::too_many_lines, reason = "PHP renders an event in one method")]
+    fn render_event(
+        &self,
+        resources: &mut Resources,
+        handles: &Handles,
+        chrome: &Chrome,
+        quote_target: &str,
+        quote_ref: &str,
+        events: Vec<(&Event, Option<String>, (Option<String>, Vec<InlineGroup>))>,
+    ) -> Result<String, PageError> {
+        let first = &self.transactions[events[0].0.transaction];
+        let anchor = first.id.to_string();
+        // The menu: each event's items.
+        let mut items = Vec::new();
+        let mut edited = false;
+        for (event, _, _) in &events {
+            let transaction = &self.transactions[event.transaction];
+            if transaction.kind != "core:comment" {
+                continue;
+            }
+            if transaction.author == self.viewer {
+                return Err(PageError::Fallback("the viewer's own comments"));
+            }
+            let is_edited = transaction.comment_version > 1;
+            edited |= is_edited;
+            let phid = transaction.phid.as_str();
+            if transaction.has_comment() {
+                items.push(Action {
+                    icon: Some("fa-quote-left".to_owned()),
+                    sigils: vec!["transaction-quote"],
+                    metadata: Some(json!({
+                        "targetID": quote_target,
+                        "uri": format!("/transactions/quote/{phid}/"),
+                        "ref": format!("{quote_ref}#{anchor}"),
+                    })),
+                    ..Action::link("Quote Comment", "#")
+                });
+            }
+            items.push(Action {
+                icon: Some("fa-code".to_owned()),
+                sigils: vec!["transaction-raw"],
+                metadata: Some(json!({ "anchor": anchor })),
+                ..Action::link("View Raw Remarkup", format!("/transactions/raw/{phid}/"))
+            });
+            if is_edited {
+                items.push(Action {
+                    icon: Some("fa-list".to_owned()),
+                    workflow: true,
+                    ..Action::link(
+                        "View Edit History",
+                        format!("/transactions/history/{phid}/"),
+                    )
+                });
+            }
+        }
+        let has_menu = !items.is_empty();
+        let menu = has_menu.then(|| {
+            resources.init_behavior("phui-dropdown-menu");
+            let meta = dropdown_metadata(resources, &items);
+            javelin_tag_lazy(
+                resources,
+                "a",
+                Attrs::new()
+                    .with("href", "#")
+                    .with("class", "phui-timeline-menu")
+                    .with("sigil", "phui-dropdown-menu")
+                    .with("aria-haspopup", "true")
+                    .with("aria-expanded", "false")
+                    .with("meta", meta),
+                |resources| {
+                    let aural = phutil_tag(
+                        "span",
+                        &Attrs::new().with("class", "aural-only"),
+                        Some("Comment Actions"),
+                    );
+                    Some(format!(
+                        "{aural}{}",
+                        Icon::new("fa-caret-down").render(resources)
+                    ))
+                },
+            )
+        });
+
+        // `renderExtra()`.
+        let date = events
+            .iter()
+            .map(|(event, _, _)| self.transactions[event.transaction].date)
+            .min()
+            .unwrap_or_default();
+        let mut extra = Vec::new();
+        if edited {
+            extra.push("Edited".to_owned());
+        }
+        let dual = chrome.dual_datetime(resources, date);
+        resources.init_behavior("phabricator-watch-anchor");
+        resources.init_behavior("phabricator-tooltips");
+        extra.push(javelin_tag(
+            resources,
+            "a",
+            Attrs::new()
+                .with("href", format!("#{anchor}"))
+                .with("sigil", "has-tooltip")
+                .with("meta", json!({ "tip": format!("Via {}", first.source) })),
+            Some(&dual),
+        ));
+        let delimiter = javelin_tag(
+            resources,
+            "span",
+            Attrs::new().with("aural", false),
+            Some(" \u{b7} "),
+        );
+        let mut extra = Some(javelin_tag(
+            resources,
+            "span",
+            Attrs::new().with("class", "phui-timeline-extra"),
+            Some(&extra.join(&delimiter)),
+        ));
+
+        // The titles, then the children.
+        let mut titles = String::new();
+        let mut children = String::new();
+        let mut children_views = Vec::new();
+        for (event, title, (comment, inlines)) in &events {
+            if let Some(title) = title {
+                if extra.is_some() {
+                    titles.push_str(&crate::phui::layout::anchor(resources, &anchor, false));
+                }
+                let mut fill = vec!["phui-timeline-icon-fill".to_owned()];
+                if let Some(color) = event.color {
+                    fill.push("fill-has-color".to_owned());
+                    fill.push(format!("phui-timeline-icon-fill-{color}"));
+                }
+                let icon = Icon::new(event.icon)
+                    .class("phui-timeline-icon")
+                    .render(resources);
+                let icon = phutil_tag(
+                    "span",
+                    &Attrs::new().with("class", fill.join(" ")),
+                    Some(&icon),
+                );
+                let mut classes = vec!["phui-timeline-title", "phui-timeline-title-with-icon"];
+                if has_menu {
+                    classes.push("phui-timeline-title-with-menu");
+                }
+                titles.push_str(&phutil_tag(
+                    "div",
+                    &Attrs::new().with("class", classes.join(" ")),
+                    Some(&format!(
+                        "{icon}{title}{}",
+                        extra.take().unwrap_or_default()
+                    )),
+                ));
+            }
+            if comment.is_some() || !inlines.is_empty() {
+                children_views.push((comment, inlines));
+            }
+        }
+        // The children are views, which render with the event's content.
+        for (comment, inlines) in children_views {
+            children.push_str(comment.as_deref().unwrap_or_default());
+            if !inlines.is_empty() {
+                children.push_str(&inline_summary(resources, inlines));
+            }
+        }
+        let user = handles.users.get(&first.author);
+        let wedge = phutil_tag(
+            "div",
+            &Attrs::new()
+                .with("class", "phui-timeline-wedge")
+                .with("style", if user.is_some() { "" } else { "display: none;" }),
+            Some(""),
+        );
+        let image = match user {
+            Some(user) => javelin_tag(
+                resources,
+                "a",
+                Attrs::new()
+                    .with("style", format!("background-image: url({})", user.image))
+                    .with("class", "phui-timeline-image")
+                    .with("href", format!("/p/{}/", user.user_name))
+                    .with("aural", false),
+                Some(""),
+            ),
+            None => String::new(),
+        };
+        let (class, content) = if children.is_empty() {
+            ("phui-timeline-minor-event", titles)
+        } else {
+            (
+                "phui-timeline-major-event",
+                div(
+                    "phui-timeline-inner-content",
+                    &format!(
+                        "{titles}{}{}",
+                        menu.unwrap_or_default(),
+                        div("phui-timeline-core-content", &children)
+                    ),
+                ),
+            )
+        };
+        let content = div("phui-timeline-group", &content);
+        let content = div("phui-timeline-content", &format!("{image}{wedge}{content}"));
+        let mut outer = vec!["phui-timeline-shell".to_owned()];
+        if let Some(color) = events.iter().find_map(|(event, _, _)| event.color) {
+            outer.push(format!("phui-timeline-{color}"));
+        }
+        Ok(javelin_tag(
+            resources,
+            "div",
+            Attrs::new()
+                .with("class", outer.join(" "))
+                .with("sigil", "transaction anchor-container")
+                .with(
+                    "meta",
+                    json!({ "phid": first.phid.as_str(), "anchor": anchor }),
+                ),
+            Some(&div(&format!("phui-timeline-event-view {class}"), &content)),
+        ))
+    }
+}
+
+/// Renders a title's pieces: links render (and discarded ones number
+/// their metadata) in order.
+fn render_title(
+    resources: &mut Resources,
+    handles: &Handles,
+    pieces: &[Piece],
+) -> Result<String, PageError> {
+    let mut html = String::new();
+    for piece in pieces {
+        match piece {
+            // `pht()` leaves its format as it is: only its arguments are
+            // escaped.
+            Piece::Text(text) => html.push_str(text),
+            Piece::Html(raw) => html.push_str(raw),
+            Piece::Link(phid) => html.push_str(&handles.hovercard(resources, phid, None)?),
+            Piece::Discard(phid) => {
+                if phid.as_str().is_empty() {
+                    return Err(PageError::Fallback("handles Rust can't render"));
+                }
+                handles.hovercard(resources, phid, None)?;
+            }
+            Piece::Plain(phid) => html.push_str(&handles.plain(resources, phid)?),
+            Piece::Links(list) => {
+                let links = list
+                    .iter()
+                    .map(|phid| handles.hovercard(resources, phid, None))
+                    .collect::<Result<Vec<_>, _>>()?;
+                html.push_str(&links.join(", "));
+            }
+        }
+    }
+    Ok(html)
+}
+
+/// `PhabricatorInlineSummaryView` of the groups (file, then comments: ID,
+/// line, length and rendered content).
+fn inline_summary(resources: &mut Resources, groups: &[InlineGroup]) -> String {
+    resources.require("inline-comment-summary-css");
+    let mut rows = Vec::new();
+    for (path, items) in groups {
+        let icon = Icon::new("fa-file-code-o darkbluetext mmr").render(resources);
+        rows.push(phutil_tag(
+            "tr",
+            &Attrs::new(),
+            Some(&phutil_tag(
+                "th",
+                &Attrs::new()
+                    .with("colspan", "3")
+                    .with("class", "inline-comment-summary-table-header"),
+                Some(&format!("{icon}{}", escape(path))),
+            )),
+        ));
+        let has_where = items.iter().any(|item| item.elsewhere.is_some());
+        for item in items {
+            let (line, length) = (item.line, item.length);
+            let lines = if length == 0 {
+                line.to_string()
+            } else {
+                format!("{line}\u{2013}{}", line + length)
+            };
+            let (href, target, tail) = match &item.elsewhere {
+                Some((href, _)) => (href.clone(), Some("_blank"), " \u{2197}"),
+                None => (format!("#inline-{}", item.id), None, ""),
+            };
+            let icon = Icon::new("fa-share darkbluetext mmr").render(resources);
+            let link = phutil_tag(
+                "a",
+                &Attrs::new()
+                    .with("href", href)
+                    .with("target", target)
+                    .with("class", "num"),
+                Some(&format!("{icon}{lines}{tail}")),
+            );
+            let mut cells = phutil_tag(
+                "td",
+                &Attrs::new().with("class", "inline-line-number inline-table-dolumn"),
+                Some(&link),
+            );
+            if has_where {
+                cells.push_str(&phutil_tag(
+                    "td",
+                    &Attrs::new().with("class", "inline-which-diff inline-table-dolumn"),
+                    Some(&escape(
+                        item.elsewhere
+                            .as_ref()
+                            .map(|(_, note)| note.as_str())
+                            .unwrap_or_default(),
+                    )),
+                ));
+            }
+            cells.push_str(&phutil_tag(
+                "td",
+                &Attrs::new()
+                    .with("class", "inline-summary-content inline-table-dolumn")
+                    .with("colspan", (!has_where).then_some("2")),
+                Some(&div("phabricator-remarkup", &item.content)),
+            ));
+            rows.push(phutil_tag("tr", &Attrs::new(), Some(&cells)));
+        }
+    }
+    phutil_tag(
+        "table",
+        &Attrs::new().with("class", "phabricator-inline-summary-table"),
+        Some(&rows.join("\n")),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn transaction(kind: &str, old: Value, new: Value, metadata: Value) -> Transaction {
+        Transaction {
+            id: 1,
+            phid: Phid::new("PHID-XACT-DREV-1"),
+            author: Phid::new("PHID-USER-1"),
+            object: Phid::new("PHID-DREV-1"),
+            kind: kind.to_owned(),
+            old,
+            new,
+            metadata,
+            source: "Web".to_owned(),
+            date: 0,
+            comment_version: 0,
+            comment: None,
+        }
+    }
+
+    #[test]
+    fn creation_values_are_hidden() {
+        let create = json!({ "core.create": true });
+        assert!(should_hide(&transaction(
+            "differential.revision.title",
+            json!(""),
+            json!("x"),
+            create.clone()
+        )));
+        assert!(!should_hide(&transaction(
+            "core:view-policy",
+            json!(null),
+            json!("public"),
+            create.clone()
+        )));
+        assert!(!should_hide(&transaction(
+            "differential.revision.request",
+            json!(null),
+            json!(null),
+            create
+        )));
+        assert!(should_hide(&transaction(
+            "differential.revision.void",
+            json!(null),
+            json!(null),
+            json!({})
+        )));
+    }
+
+    #[test]
+    fn titles_discard_the_author_first() {
+        let pieces = title(&transaction(
+            "differential.revision.reject",
+            json!(null),
+            json!(null),
+            json!({}),
+        ))
+        .unwrap();
+        assert!(matches!(pieces[0], Piece::Discard(_)));
+        assert!(matches!(pieces[1], Piece::Link(_)));
+        let pieces = title(&transaction(
+            "differential:inline",
+            json!(null),
+            json!(null),
+            json!({}),
+        ))
+        .unwrap();
+        assert!(matches!(pieces[0], Piece::Link(_)));
+    }
+
+    #[test]
+    fn subscriber_strength_is_weaker_for_oneself() {
+        let mut own = transaction(
+            "core:subscribers",
+            json!([]),
+            json!(["PHID-USER-1"]),
+            json!({}),
+        );
+        assert_eq!(own.strength(), 25);
+        own.new = json!(["PHID-USER-2"]);
+        assert_eq!(own.strength(), 75);
+    }
+}

@@ -25,6 +25,7 @@ use crate::response::Page;
 use crate::searchfox::Tree;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{diff_html, remarkup, time};
 
@@ -312,7 +313,7 @@ async fn lando_uri(
 }
 
 /// The project marking secure revisions, if the viewer can see it.
-async fn secure_project<S: WebState>(
+pub(crate) async fn secure_project<S: WebState>(
     state: &S,
     viewer: &Viewer,
 ) -> Result<Option<Phid>, PageError> {
@@ -690,6 +691,7 @@ fn subscription(
 pub(crate) async fn by_monogram<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(monogram): Path<String>,
     uri: Uri,
     headers: HeaderMap,
@@ -732,7 +734,7 @@ pub(crate) async fn by_monogram<S: WebState>(
         state,
         viewer,
         (monogram, false),
-        uri,
+        (uri, style),
         &headers,
         query.0.as_deref(),
     )
@@ -850,7 +852,7 @@ pub(crate) async fn show<S: WebState>(
     state: Arc<S>,
     viewer: WebUser,
     (monogram, filter_new): (String, bool),
-    uri: Uri,
+    (uri, style): (Uri, Style),
     headers: &HeaderMap,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
@@ -921,6 +923,13 @@ pub(crate) async fn show<S: WebState>(
         )
         .await;
     }
+    if style == Style::Phabricator {
+        if filter_new {
+            return Err(PageError::Fallback("the new changes of a revision"));
+        }
+        return crate::revision_view::render(state.as_ref(), &viewer, headers, revision, query)
+            .await;
+    }
     let diff_phid = target.map(|diff| &diff.phid);
     let mut page = page(state.as_ref(), &viewer, revision, diff_phid, &uri).await?;
     if let Some((title, message_html)) = notice {
@@ -939,6 +948,7 @@ pub(crate) async fn show<S: WebState>(
 pub(crate) async fn show_new<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(monogram): Path<String>,
     uri: Uri,
     headers: HeaderMap,
@@ -948,7 +958,7 @@ pub(crate) async fn show_new<S: WebState>(
         state,
         viewer,
         (monogram, true),
-        uri,
+        (uri, style),
         &headers,
         query.as_deref(),
     )

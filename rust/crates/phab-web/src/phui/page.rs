@@ -1332,6 +1332,10 @@ impl Chrome {
         // `renderFooter()`: installs with footer items go to PHP.
         let footer = "";
         let Some(nav) = &page.nav else {
+            // A page which draws its crumbs itself (in a formation view).
+            if page.crumbs.is_empty() && page.crumb_actions.is_empty() {
+                return format!("{body}{footer}");
+            }
             let crumbs = super::views::crumbs(
                 resources,
                 &page.crumb_actions,

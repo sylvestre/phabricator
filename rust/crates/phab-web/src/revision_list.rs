@@ -23,7 +23,7 @@ use crate::hovercard::Handle;
 use crate::phui::form::{Control, Token};
 use crate::phui::page::{Chrome, DIFFERENTIAL};
 use crate::phui::views::{
-    Attribute, CrumbAction, DeferredPiece, Icon, ObjectBox, ObjectItem, ObjectList,
+    Attribute, CrumbAction, DeferredPiece, Icon, ListItem, ObjectBox, ObjectItem, ObjectList,
 };
 use crate::phui::{Attrs, Resources, javelin_tag_lazy, phutil_tag};
 use crate::queue;
@@ -55,6 +55,26 @@ const ENGINE: Engine = Engine {
     can_export: true,
     more_navigation: None,
 };
+
+/// `buildApplicationMenu()` of Differential's pages: the revision
+/// search engine's navigation, or a fallback when the viewer saved or
+/// pinned queries, which it lists.
+pub(crate) async fn application_menu<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<Vec<ListItem>, PageError> {
+    if phab_app_harbormaster::web::has_named_queries(
+        state.database(),
+        &viewer.user.phid,
+        ENGINE.class,
+    )
+    .await?
+        || ENGINE.has_pinned_queries(state, viewer).await?
+    {
+        return Err(PageError::Fallback("saved search queries"));
+    }
+    Ok(ENGINE.navigation(None))
+}
 
 /// The bucket of a builtin query.
 fn bucket(key: &str) -> Option<Bucket> {

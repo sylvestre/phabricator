@@ -164,18 +164,27 @@ impl BlockRule for ReviewHelperFrontmatter {
         ))];
         if let Some((category, icon)) = frontmatter.category {
             label.push(Some(Markup::text(" ")));
-            // Screen readers skip the icon and read the category name.
-            let icon = markup::tag(
-                "span",
-                &[
-                    (
-                        "class",
-                        Some(format!("visual-only phui-icon-view phui-font-fa {icon}").as_bytes()),
-                    ),
-                    ("aria-hidden", Some(b"true")),
-                ],
-                Content::One(&Markup::default()),
-            );
+            // Screen readers skip the icon and read the category name. PHP
+            // renders this `PHUIIconView` as it marks up the block, before
+            // any stored view: with `phui_tags`, its metadata is a mark
+            // (`early` between `META_MARK`s) the caller numbers first.
+            let class = format!("visual-only phui-icon-view phui-font-fa {icon}");
+            let early = [
+                crate::storage::META_MARK,
+                b'e',
+                b'a',
+                b'r',
+                b'l',
+                b'y',
+                crate::storage::META_MARK,
+            ];
+            let mut attributes: Vec<(&str, Option<&[u8]>)> =
+                vec![("class", Some(class.as_bytes()))];
+            if cx.config().phui_tags {
+                attributes.push(("data-meta", Some(&early)));
+            }
+            attributes.push(("aria-hidden", Some(b"true")));
+            let icon = markup::tag("span", &attributes, Content::One(&Markup::default()));
             let parts = vec![
                 Some(icon),
                 Some(Markup::text(" ")),

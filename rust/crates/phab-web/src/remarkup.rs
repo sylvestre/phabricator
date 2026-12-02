@@ -113,6 +113,19 @@ pub(crate) async fn render_phui<S: WebState>(
     viewer: &Viewer,
     texts: &[&str],
 ) -> Result<Vec<String>, PageError> {
+    render_phui_marked(state, viewer, texts, false).await
+}
+
+/// [`render_phui()`], keeping the `early` marks of the views block rules
+/// render as they mark text up when `early` (see [`number_all_marks()`]):
+/// the caller replaces them with the IDs PHP's markup cache holds, if it
+/// holds the text.
+pub(crate) async fn render_phui_marked<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    texts: &[&str],
+    early: bool,
+) -> Result<Vec<String>, PageError> {
     let unsupported = || PageError::Fallback("remarkup Rust can't render like PHP");
     if texts
         .iter()
@@ -155,7 +168,11 @@ pub(crate) async fn render_phui<S: WebState>(
         let output = engine.finish(prepared, resolved.clone()).output;
         let output = String::from_utf8(output.into_bytes()).map_err(|_| unsupported())?;
         let unported = [
-            "phui-icon-view",
+            // Views block and navigation rules render as they mark text up:
+            // PHP's markup cache keeps their metadata IDs from the render
+            // which filled it, so the page depends on the cache.
+            "\x02early\x02",
+            "remarkup-nav-sequence",
             "remarkup-code",
             "<img",
             "remarkup-embed",
@@ -166,12 +183,86 @@ pub(crate) async fn render_phui<S: WebState>(
             "<video",
             "<audio",
         ];
-        if unported.iter().any(|needle| output.contains(needle)) {
+        if unported
+            .iter()
+            .any(|needle| output.contains(needle) && !(early && *needle == "\x02early\x02"))
+        {
             return Err(unsupported());
         }
         outputs.push(output);
     }
     Ok(outputs)
+}
+
+/// Numbers the metadata marks of an output of [`render_phui()`] (see
+/// [`number_all_marks()`]).
+pub(crate) fn number_marks(resources: &mut crate::phui::Resources, output: &mut String) {
+    number_all_marks(resources, std::slice::from_mut(output), None);
+}
+
+/// Numbers the metadata marks of the outputs of [`render_phui()`] in the
+/// order PHP renders their views: the views block rules render as they
+/// mark up their block (`early` marks), text by text, then the views
+/// `restore()` renders, text by text. A mention's `PHUITagView` takes its
+/// hovercard (with the markup engine's context object, if any), an icon
+/// (`PHUIIconView`) empty metadata.
+pub(crate) fn number_all_marks(
+    resources: &mut crate::phui::Resources,
+    outputs: &mut [String],
+    context: Option<&Phid>,
+) {
+    const EARLY: &str = "\x02early\x02";
+    for output in outputs.iter_mut() {
+        while output.contains(EARLY) {
+            resources.require("phui-icon-view-css");
+            resources.require("phui-font-icon-base-css");
+            resources.require("font-fontawesome");
+            let id = resources.add_metadata(serde_json::json!([]));
+            *output = output.replacen(EARLY, &id, 1);
+        }
+    }
+    for output in outputs.iter_mut() {
+        if !output.contains('\x02') {
+            continue;
+        }
+        let mut marks: Vec<(usize, String, String)> = Vec::new();
+        let mut rest = output.as_str();
+        while let Some(start) = rest.find('\x02') {
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('\x02') else {
+                break;
+            };
+            let mark = &after[..end];
+            if let Some((number, target)) = mark.split_once(':')
+                && let Ok(number) = number.parse()
+            {
+                marks.push((number, target.to_owned(), format!("\x02{mark}\x02")));
+            }
+            rest = &after[end + 1..];
+        }
+        marks.sort_by_key(|(number, _, _)| *number);
+        for (_, target, mark) in marks {
+            let id = if target == "icon" {
+                resources.require("phui-icon-view-css");
+                resources.require("phui-font-icon-base-css");
+                resources.require("font-fontawesome");
+                resources.add_metadata(serde_json::json!([]))
+            } else {
+                // `PHUITagView::getTagAttributes()`.
+                resources.require("phui-tag-view-css");
+                resources.init_behavior("phui-hovercards");
+                let spec = match context {
+                    Some(context) => serde_json::json!({
+                        "objectPHID": target,
+                        "contextPHID": context.as_str(),
+                    }),
+                    None => serde_json::json!({ "objectPHID": target }),
+                };
+                resources.add_metadata(serde_json::json!({ "hovercardSpec": spec }))
+            };
+            *output = output.replacen(&mark, &id, 1);
+        }
+    }
 }
 
 fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError {

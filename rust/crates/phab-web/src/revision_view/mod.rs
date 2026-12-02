@@ -1,0 +1,1587 @@
+//! The revision page `/D<id>` in the Phabricator style
+//! (`DifferentialRevisionViewController`): the paths panel and the page
+//! around it (`DifferentialFileTreeEngine`, `PHUIFormationView`), the
+//! header with the status tag and policy, the author, the curtain
+//! (actions, tags, referenced files, subscribers), the details (reviewers,
+//! the Bugzilla bug, summary and test plan), the diff detail box, the
+//! timeline ([`timeline`]), the revision contents (the table of contents,
+//! the update history and the local commits, [`contents`]), the changeset
+//! list, whose changesets PHP loads later through
+//! `/differential/changeset/` ([`crate::changeset_ajax`]), and the comment
+//! form ([`comment`]).
+//!
+//! PHP renders the views in an order the metadata and node IDs follow:
+//! the controller builds the security warnings, the curtain's action list
+//! ID, the contents box ID and the comment box's textarea ID; then the
+//! formation renders the paths panel, the crumbs, the main column (details,
+//! diff detail, timeline), the curtain, the footer (contents, changesets,
+//! comment form), the header, and the chrome around the page.
+//!
+//! Left to PHP (`421`), on top of what the chrome leaves: query strings
+//! (other diffs, comparisons, `/new/`), revisions with a repository
+//! (symbols, Lando, similar revisions, path links), stacks, drafts and
+//! revisions not broadcasting, diffs with buildables or local commits,
+//! large diffs, moved and copied files, generated files, Mozilla's AI
+//! change box and uplift requests, flags, referenced files, subscribers
+//! other than users, viewers who are the author or a reviewer (their
+//! comment actions), drafts of comments, the paths panel shown, revisions
+//! whose view or edit policy isn't public or "All Users", and what
+//! [`timeline`] leaves.
+
+mod adjust;
+mod comment;
+mod contents;
+mod timeline;
+
+use std::collections::HashMap;
+
+use axum::http::HeaderMap;
+use axum::response::Response;
+use phab_app_differential::storage::Revision;
+use phab_core::{Phid, PhidType};
+use phab_db::{DbError, edges, rows};
+use serde_json::{Value, json};
+
+use crate::diff_html::escape;
+use crate::error::PageError;
+use crate::hovercard::Handle;
+use crate::phui::layout::{self, Formation, StatusItem};
+use crate::phui::page::{self, Chrome, DIFFERENTIAL, Page};
+use crate::phui::views::{
+    Action, Crumb, Header, Icon, ListItem, ObjectBox, Tag, action_list_with_id,
+};
+use crate::phui::{Attrs, Resources, TagView, div, javelin_tag, phutil_tag};
+use crate::search_form::int_cast;
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+pub(crate) fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError {
+    PageError::Internal(Box::new(error))
+}
+
+/// A diff of the revision, as the page shows it.
+#[derive(Debug, Clone)]
+pub(crate) struct DiffRow {
+    pub(crate) id: i64,
+    pub(crate) phid: Phid,
+    pub(crate) description: Option<String>,
+    pub(crate) date_created: i64,
+    pub(crate) lint_status: i64,
+    pub(crate) unit_status: i64,
+    pub(crate) source_control_system: Option<String>,
+    pub(crate) base_revision: Option<String>,
+    pub(crate) branch: Option<String>,
+    pub(crate) bookmark: Option<String>,
+    pub(crate) repository_phid: Option<String>,
+}
+
+/// The diffs of a revision, oldest first (`DifferentialDiffQuery` then
+/// `array_reverse()`).
+async fn load_diffs<S: WebState>(state: &S, revision: i64) -> Result<Vec<DiffRow>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT id, phid, description, dateCreated, lintStatus, unitStatus, \
+           sourceControlSystem, sourceControlBaseRevision, branch, bookmark, repositoryPHID \
+         FROM {} WHERE revisionID = ? ORDER BY id",
+        database.table("differential", "differential_diff")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(revision)
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    found
+        .iter()
+        .map(|row| {
+            Ok(DiffRow {
+                id: rows::int(row, "id")?,
+                phid: Phid::new(rows::text(row, "phid")?),
+                description: rows::opt_text(row, "description")?,
+                date_created: rows::int(row, "dateCreated")?,
+                lint_status: rows::int(row, "lintStatus")?,
+                unit_status: rows::int(row, "unitStatus")?,
+                source_control_system: rows::opt_text(row, "sourceControlSystem")?,
+                base_revision: rows::opt_text(row, "sourceControlBaseRevision")?,
+                branch: rows::opt_text(row, "branch")?,
+                bookmark: rows::opt_text(row, "bookmark")?,
+                repository_phid: rows::opt_text(row, "repositoryPHID")?,
+            })
+        })
+        .collect::<Result<_, DbError>>()
+        .map_err(PageError::from)
+}
+
+/// A reviewer of the revision (`DifferentialReviewer`).
+#[derive(Debug, Clone)]
+pub(crate) struct ReviewerRow {
+    pub(crate) phid: Phid,
+    pub(crate) status: String,
+    pub(crate) last_action_diff: Option<String>,
+    pub(crate) last_comment_diff: Option<String>,
+    pub(crate) last_actor: Option<String>,
+    pub(crate) voided: Option<String>,
+}
+
+/// The reviewers, in the order `needReviewers()` loads them.
+async fn load_reviewers<S: WebState>(
+    state: &S,
+    revision: &Phid,
+) -> Result<Vec<ReviewerRow>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT reviewerPHID, reviewerStatus, lastActionDiffPHID, lastCommentDiffPHID, \
+           lastActorPHID, voidedPHID FROM {} WHERE revisionPHID = ? ORDER BY id",
+        database.table("differential", "differential_reviewer")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(revision.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    found
+        .iter()
+        .map(|row| {
+            Ok(ReviewerRow {
+                phid: Phid::new(rows::text(row, "reviewerPHID")?),
+                status: rows::text(row, "reviewerStatus")?,
+                last_action_diff: rows::opt_text(row, "lastActionDiffPHID")?,
+                last_comment_diff: rows::opt_text(row, "lastCommentDiffPHID")?,
+                last_actor: rows::opt_text(row, "lastActorPHID")?,
+                voided: rows::opt_text(row, "voidedPHID")?,
+            })
+        })
+        .collect::<Result<_, DbError>>()
+        .map_err(PageError::from)
+}
+
+/// Whether a query finds a row.
+async fn exists<S: WebState>(
+    state: &S,
+    database_name: &str,
+    table: &str,
+    condition: &str,
+    values: &[&str],
+) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE {condition} LIMIT 1",
+        database.table(database_name, table)
+    );
+    let mut query = phab_db::sqlx::query(&sql);
+    for value in values {
+        query = query.bind(*value);
+    }
+    Ok(query
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .is_some())
+}
+
+/// A revision property (`differential_revision.properties`).
+async fn revision_properties<S: WebState>(state: &S, revision: &Phid) -> Result<Value, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT properties FROM {} WHERE phid = ?",
+        database.table("differential", "differential_revision")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(revision.as_str())
+        .fetch_one(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    Ok(rows::json(&row, "properties")?)
+}
+
+/// The custom field values of the revision, by field index.
+async fn custom_fields<S: WebState>(
+    state: &S,
+    revision: &Phid,
+) -> Result<HashMap<String, String>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT fieldIndex, fieldValue FROM {} WHERE objectPHID = ?",
+        database.table("differential", "differential_customfieldstorage")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(revision.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    let mut fields = HashMap::new();
+    for row in &found {
+        fields.insert(
+            rows::text(row, "fieldIndex")?,
+            rows::opt_text(row, "fieldValue")?.unwrap_or_default(),
+        );
+    }
+    Ok(fields)
+}
+
+/// `DifferentialRevisionStatus`: the name, icon and tag color of a status.
+pub(crate) fn status_tag(status: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match status {
+        "needs-review" => ("Needs Review", "fa-code", "bluegrey"),
+        "needs-revision" => ("Needs Revision", "fa-refresh", "red"),
+        "changes-planned" => ("Changes Planned", "fa-headphones", "red"),
+        "accepted" => ("Accepted", "fa-check", "green"),
+        "published" => ("Closed", "fa-check-square-o", "indigo"),
+        "abandoned" => ("Abandoned", "fa-plane", "indigo"),
+        "draft" => ("Draft", "fa-spinner", "pink"),
+        _ => return None,
+    })
+}
+
+/// The short name and icon of the policies the header shows
+/// (`PhabricatorPolicy::getShortName()`).
+fn policy_name(policy: &str) -> Option<(&'static str, &'static str)> {
+    match policy {
+        "public" => Some(("fa-globe", "Public")),
+        "users" => Some(("fa-users", "All Users")),
+        _ => None,
+    }
+}
+
+/// `markupHeader()`: titles starting with a bug number link to Bugzilla.
+fn markup_header(title: &str, bugzilla: &str) -> String {
+    let lower = title.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("bug") {
+        let bytes = rest.as_bytes();
+        let mut at = 0;
+        while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        if at < bytes.len() && bytes[at] == b'#' {
+            at += 1;
+        }
+        while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        let digits = bytes[at..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        if digits > 0 {
+            let end = 3 + at + digits;
+            let bug = &title[3 + at..end];
+            let uri = bugzilla_uri(bugzilla, bug);
+            return format!(
+                "<span><a href=\"{}\" class=\"bug-number\">{}</a>{}</span>",
+                escape(&uri),
+                escape(&title[..end]),
+                escape(&title[end..])
+            );
+        }
+    }
+    escape(title)
+}
+
+/// `PhutilURI(bugzilla.url)->setPath('/show_bug.cgi')->setQueryParam('id', ...)`.
+fn bugzilla_uri(bugzilla: &str, bug: &str) -> String {
+    let base = phab_remarkup::phabricator::bugzilla_origin(bugzilla);
+    format!("{base}/show_bug.cgi?id={bug}")
+}
+
+/// What a user handle shows: name, link and picture.
+#[derive(Debug, Clone)]
+pub(crate) struct UserFacts {
+    pub(crate) user_name: String,
+    pub(crate) real_name: String,
+    pub(crate) image: String,
+}
+
+/// The handles of the page: users with their pictures, projects with their
+/// icons and colors, and the other objects titles name.
+pub(crate) struct Handles {
+    pub(crate) links: HashMap<Phid, Handle>,
+    pub(crate) users: HashMap<Phid, UserFacts>,
+    /// Projects: icon and color.
+    pub(crate) projects: HashMap<Phid, (String, String)>,
+}
+
+impl Handles {
+    pub(crate) fn link(&self, phid: &Phid) -> Result<&Handle, PageError> {
+        self.links
+            .get(phid)
+            .ok_or(PageError::Fallback("handles Rust can't render"))
+    }
+
+    /// `renderHovercardLink()`, with a context.
+    pub(crate) fn hovercard(
+        &self,
+        resources: &mut Resources,
+        phid: &Phid,
+        context: Option<&Phid>,
+    ) -> Result<String, PageError> {
+        let handle = self.link(phid)?;
+        Ok(match context {
+            None => crate::hovercard::handle_link(resources, handle, true),
+            Some(context) => {
+                resources.init_behavior("phui-hovercards");
+                let mut classes = String::from("phui-handle");
+                if handle.closed {
+                    classes.push_str(" handle-status-closed");
+                }
+                if handle.is_user {
+                    classes.push_str(" phui-link-person");
+                }
+                let meta = resources.add_metadata(json!({"hovercardSpec": {
+                    "objectPHID": handle.phid.as_str(),
+                    "contextPHID": context.as_str(),
+                }}));
+                format!(
+                    r#"<a href="{}" class="{classes}" data-sigil="hovercard" data-meta="{meta}">{}</a>"#,
+                    escape(&handle.uri),
+                    escape(&handle.name)
+                )
+            }
+        })
+    }
+
+    /// `renderLink()`.
+    pub(crate) fn plain(
+        &self,
+        resources: &mut Resources,
+        phid: &Phid,
+    ) -> Result<String, PageError> {
+        Ok(crate::hovercard::handle_link(
+            resources,
+            self.link(phid)?,
+            false,
+        ))
+    }
+}
+
+/// Loads the handles of `phids`: users (with their cached pictures),
+/// projects, applications, diffs and revisions.
+pub(crate) async fn load_handles<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phids: &[Phid],
+) -> Result<Handles, PageError> {
+    let database = state.database();
+    let config = state.config();
+    let mut phids = phids.to_vec();
+    phids.sort();
+    phids.dedup();
+    let mut links = crate::hovercard::load_handles(state, viewer, &phids).await?;
+    let mut users = HashMap::new();
+    let user_phids: Vec<Phid> = phids
+        .iter()
+        .filter(|phid| phid.phid_type() == PhidType::USER)
+        .cloned()
+        .collect();
+    for user in phab_auth::user::load_users_by_phid(database, &user_phids).await? {
+        let image = phab_app_people::profile_image::cached_uri(database, config, &user)
+            .await?
+            .ok_or(PageError::Fallback("profile images PHP must cache"))?;
+        users.insert(
+            user.phid.clone(),
+            UserFacts {
+                user_name: user.user_name.clone(),
+                real_name: user.real_name.clone(),
+                image,
+            },
+        );
+    }
+    let project_phids: Vec<Phid> = phids
+        .iter()
+        .filter(|phid| phid.phid_type() == PhidType::PROJECT)
+        .cloned()
+        .collect();
+    let mut projects = HashMap::new();
+    let icons = phab_app_project::typeahead::Icons::load(config);
+    for project in phab_app_project::storage::load_by_phid(database, &project_phids).await? {
+        if project.parent_phid.is_some() || project.is_archived() {
+            return Err(PageError::Fallback(
+                "subprojects, milestones and archived projects",
+            ));
+        }
+        let Some(Value::String(icon)) = icons.display_icon(&project) else {
+            return Err(PageError::Fallback("unusual project icons"));
+        };
+        projects.insert(project.phid.clone(), (icon, project.color.clone()));
+    }
+    for phid in &phids {
+        if links.contains_key(phid) {
+            continue;
+        }
+        let handle = match phid.phid_type() {
+            PhidType::APPLICATION => {
+                let (name, uri) = match phid.as_str() {
+                    "PHID-APPS-PhabricatorHeraldApplication" => ("Herald", "/herald/"),
+                    "PHID-APPS-PhabricatorHarbormasterApplication" => {
+                        ("Harbormaster", "/harbormaster/")
+                    }
+                    _ => continue,
+                };
+                Handle {
+                    phid: phid.clone(),
+                    name: name.to_owned(),
+                    uri: uri.to_owned(),
+                    closed: false,
+                    is_user: false,
+                }
+            }
+            _ => continue,
+        };
+        links.insert(phid.clone(), handle);
+    }
+    let diffs: Vec<&Phid> = phids
+        .iter()
+        .filter(|phid| phid.phid_type() == PhidType::DIFF)
+        .collect();
+    if !diffs.is_empty() {
+        let sql = format!(
+            "SELECT id, phid FROM {} WHERE phid IN ({})",
+            database.table("differential", "differential_diff"),
+            phab_db::placeholders(diffs.len())
+        );
+        let found = phab_db::bind_all(
+            phab_db::sqlx::query(&sql),
+            diffs.iter().map(|phid| phid.as_str()),
+        )
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+        for row in &found {
+            let id = rows::int(row, "id")?;
+            let phid = Phid::new(rows::text(row, "phid")?);
+            links.insert(
+                phid.clone(),
+                Handle {
+                    phid,
+                    name: format!("Diff {id}"),
+                    uri: format!("/differential/diff/{id}/"),
+                    closed: false,
+                    is_user: false,
+                },
+            );
+        }
+    }
+    let revisions: Vec<Phid> = phids
+        .iter()
+        .filter(|phid| phid.phid_type() == PhidType::REVISION)
+        .cloned()
+        .collect();
+    if !revisions.is_empty() {
+        let found = phab_app_differential::storage::load_revisions(database, &revisions).await?;
+        let visible = phab_app_differential::storage::visible_revisions(
+            database,
+            config,
+            &viewer.user.viewer(),
+            found,
+            state.now(),
+        )
+        .await
+        .map_err(internal)?;
+        for revision in visible {
+            links.insert(
+                revision.phid.clone(),
+                Handle {
+                    phid: revision.phid.clone(),
+                    name: format!("D{}: {}", revision.id, revision.title),
+                    uri: format!("/D{}", revision.id),
+                    closed: revision.is_closed(),
+                    is_user: false,
+                },
+            );
+        }
+    }
+    Ok(Handles {
+        links,
+        users,
+        projects,
+    })
+}
+
+/// `GET /D<id>` in the Phabricator style, for a revision the viewer can
+/// see.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's steps, in the order PHP renders them"
+)]
+pub(crate) async fn render<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    revision: Revision,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("a query string"));
+    }
+    let database = state.database();
+    let config = state.config();
+    let user = &viewer.user;
+    if revision.repository_phid.is_some() {
+        return Err(PageError::Fallback("revisions with a repository"));
+    }
+    if revision.status == "draft" {
+        return Err(PageError::Fallback("draft revisions"));
+    }
+    let (Some(view_policy), Some(_)) = (
+        policy_name(&revision.view_policy),
+        policy_name(&revision.edit_policy),
+    ) else {
+        return Err(PageError::Fallback("custom policies"));
+    };
+    let author_phid = revision
+        .author_phid
+        .clone()
+        .ok_or(PageError::Fallback("revisions without an author"))?;
+    if author_phid == user.phid {
+        return Err(PageError::Fallback("the author's comment actions"));
+    }
+    let properties = revision_properties(state, &revision.phid).await?;
+    if properties
+        .get("wasBroadcast")
+        .is_some_and(|value| !phab_core::php::is_truthy(value))
+    {
+        return Err(PageError::Fallback("revisions not broadcasting"));
+    }
+    let details = phab_app_differential::details::load_details(database, &revision.phid)
+        .await?
+        .ok_or(PageError::NotFound)?;
+    let diffs = load_diffs(state, revision.id).await?;
+    let target = diffs
+        .last()
+        .cloned()
+        .ok_or(PageError::Fallback("revisions without diffs"))?;
+    if diffs.iter().any(|diff| {
+        diff.branch
+            .as_deref()
+            .is_some_and(|branch| !branch.is_empty())
+            || diff
+                .bookmark
+                .as_deref()
+                .is_some_and(|bookmark| !bookmark.is_empty())
+            || diff.repository_phid.is_some()
+    }) {
+        return Err(PageError::Fallback("diffs with a branch or a repository"));
+    }
+    let diff_phids: Vec<&str> = diffs.iter().map(|diff| diff.phid.as_str()).collect();
+    let mut placeholders = phab_db::placeholders(diff_phids.len());
+    placeholders.insert_str(0, "buildablePHID IN (");
+    placeholders.push(')');
+    if exists(
+        state,
+        "harbormaster",
+        "harbormaster_buildable",
+        &placeholders,
+        &diff_phids,
+    )
+    .await?
+    {
+        return Err(PageError::Fallback("diffs with buildables"));
+    }
+    if exists(
+        state,
+        "differential",
+        "differential_diffproperty",
+        "diffID = ? AND name = 'local:commits'",
+        &[&target.id.to_string()],
+    )
+    .await?
+    {
+        return Err(PageError::Fallback("local commits"));
+    }
+    let reviewers = load_reviewers(state, &revision.phid).await?;
+    if reviewers.iter().any(|reviewer| reviewer.phid == user.phid) {
+        return Err(PageError::Fallback("the reviewers' comment actions"));
+    }
+    if reviewers
+        .iter()
+        .any(|reviewer| reviewer.phid.phid_type() == PhidType::PROJECT)
+    {
+        // `hasAuthority()` and the accept action's options.
+        let projects: Vec<Phid> = reviewers
+            .iter()
+            .filter(|reviewer| reviewer.phid.phid_type() == PhidType::PROJECT)
+            .map(|reviewer| reviewer.phid.clone())
+            .collect();
+        let members = edges::load_destination_phids(
+            database,
+            &projects,
+            &[edges::PROJECT_HAS_MEMBER],
+            Some(std::slice::from_ref(&user.phid)),
+        )
+        .await?;
+        if !members.is_empty() {
+            return Err(PageError::Fallback(
+                "reviewers the viewer has authority over",
+            ));
+        }
+    }
+    if reviewers.iter().any(|reviewer| {
+        !matches!(
+            reviewer.phid.phid_type(),
+            PhidType::USER | PhidType::PROJECT
+        )
+    }) {
+        return Err(PageError::Fallback("package reviewers"));
+    }
+    if revision.status == "needs-review"
+        && reviewers
+            .iter()
+            .all(|reviewer| reviewer.status == "resigned")
+    {
+        return Err(PageError::Fallback("the reviewers' warnings"));
+    }
+    let (parents, children) =
+        phab_app_differential::details::load_stack_edges(database, &revision.phid).await?;
+    if !parents.is_empty() || !children.is_empty() {
+        return Err(PageError::Fallback("stacks"));
+    }
+    let custom = custom_fields(state, &revision.phid).await?;
+    // The bug's field index (`PhabricatorHash::digestForIndex()` of the
+    // field key) and the others Rust shows.
+    let bug_index = phab_core::hash::digest_for_index(b"differential:bugzilla-bug-id");
+    let uplift_index = phab_core::hash::digest_for_index(b"differential:uplift-request");
+    if custom
+        .get(&uplift_index)
+        .is_some_and(|value| !value.is_empty() && value != "[]" && value != "{}")
+    {
+        return Err(PageError::Fallback("uplift requests"));
+    }
+    let bug_id: i64 = custom.get(&bug_index).map_or(0, |value| int_cast(value));
+    let ai_change = crate::ai_change::load(database, &revision).await?;
+    if crate::ai_change::approvable_diff(&ai_change, &revision, user).is_some()
+        || crate::ai_change::render_box(state, viewer, &revision, &ai_change)
+            .await?
+            .is_some()
+    {
+        return Err(PageError::Fallback("Mozilla's AI change box"));
+    }
+    if exists(
+        state,
+        "file",
+        "file_attachment",
+        "objectPHID = ?",
+        &[revision.phid.as_str()],
+    )
+    .await?
+    {
+        return Err(PageError::Fallback("referenced files"));
+    }
+    if exists(
+        state,
+        "flag",
+        "flag",
+        "ownerPHID = ? AND objectPHID = ?",
+        &[user.phid.as_str(), revision.phid.as_str()],
+    )
+    .await?
+    {
+        return Err(PageError::Fallback("flagged revisions"));
+    }
+    if exists(
+        state,
+        "draft",
+        "draft_versioneddraft",
+        "objectPHID = ? AND authorPHID = ?",
+        &[revision.phid.as_str(), user.phid.as_str()],
+    )
+    .await?
+    {
+        return Err(PageError::Fallback("drafts of comments"));
+    }
+    let muted = !edges::load_destination_phids(
+        database,
+        std::slice::from_ref(&revision.phid),
+        &[edges::MUTED_BY],
+        Some(std::slice::from_ref(&user.phid)),
+    )
+    .await?
+    .is_empty();
+
+    // The settings of the paths panel.
+    let preferences = phab_app_settings::preferences::load(database, &user.phid)
+        .await
+        .map_err(internal)?;
+    let global = phab_app_settings::preferences::load_global(database)
+        .await
+        .map_err(internal)?;
+    let setting = |key| crate::hovercard::setting(&preferences, global.as_ref(), key);
+    if setting("nav-collapsed").is_some_and(|value| phab_core::php::is_truthy(&value)) {
+        return Err(PageError::Fallback("the paths panel shown"));
+    }
+    let width = match setting("filetree.width") {
+        None => 240,
+        Some(Value::Number(number)) => number.as_i64().unwrap_or(0),
+        Some(Value::String(text)) => int_cast(&text),
+        Some(_) => return Err(PageError::Fallback("unusual panel widths")),
+    };
+    let width = if width == 0 {
+        240
+    } else {
+        width.clamp(150, 512)
+    };
+
+    // The changesets of the diff shown.
+    let changesets = contents::load_changesets(state, target.id).await?;
+    if changesets.len() > 100 {
+        return Err(PageError::Fallback("large diffs"));
+    }
+
+    let subscribers = edges::load_destination_phids(
+        database,
+        std::slice::from_ref(&revision.phid),
+        &[edges::OBJECT_HAS_SUBSCRIBER],
+        None,
+    )
+    .await?;
+    if subscribers.len() > 8
+        || subscribers
+            .iter()
+            .any(|phid| phid.phid_type() != PhidType::USER)
+    {
+        return Err(PageError::Fallback("subscribers other than a few users"));
+    }
+    let projects = edges::load_destination_phids(
+        database,
+        std::slice::from_ref(&revision.phid),
+        &[edges::OBJECT_HAS_PROJECT],
+        None,
+    )
+    .await?;
+    let timeline = timeline::load(state, viewer, &revision, &target, &changesets).await?;
+    // `isRevisionPrivate()`: tagged with the "secure-revision" project.
+    let secure = if projects.is_empty() {
+        false
+    } else {
+        let secure = crate::revision::secure_project(state, &user.viewer()).await?;
+        secure.is_some_and(|secure| projects.contains(&secure))
+    };
+    let application_menu = crate::revision_list::application_menu(state, viewer).await?;
+    // The summary and the test plan (`PHUIRemarkupView`).
+    let mut blocks = Vec::new();
+    for text in [&details.summary, &details.test_plan] {
+        blocks.push(if text.is_empty() {
+            None
+        } else {
+            Some(div(
+                "phabricator-remarkup",
+                &crate::remarkup::render_phui(state, &user.viewer(), &[text.as_str()])
+                    .await?
+                    .remove(0),
+            ))
+        });
+    }
+    let test_plan = blocks.pop().flatten();
+    let summary = blocks.pop().flatten();
+
+    let mut phids: Vec<Phid> = reviewers
+        .iter()
+        .map(|reviewer| reviewer.phid.clone())
+        .collect();
+    phids.extend(subscribers.iter().cloned());
+    phids.extend(projects.iter().cloned());
+    phids.push(author_phid.clone());
+    phids.push(user.phid.clone());
+    phids.extend(timeline.handles());
+    let handles = load_handles(state, viewer, &phids).await?;
+    let storage = phab_app_files::storage::Engines::from_config(config)
+        .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    // The controller.
+    let mut resources = Resources::new(0);
+    let monogram = format!("D{}", revision.id);
+    let bugzilla = config.nonempty_string("bugzilla.url").unwrap_or("");
+    // `DifferentialRevisionWarning`: the security warning renders now.
+    let moz_warnings = secure.then(|| {
+        layout::info_view_icon(
+            &mut resources,
+            "warning",
+            Some("This is a secure revision."),
+            Some(
+                "Please use the CC list of the associated bug in Bugzilla to manage access and \
+                 subscribership of this revision. Changes made here may be overwritten.<br/>\
+                 Please do not land this revision using `arc land` to prevent data leakage.",
+            ),
+        )
+    });
+    // `buildSubheaderView()`.
+    let author = handles.plain(&mut resources, &author_phid)?;
+    let author_facts = handles
+        .users
+        .get(&author_phid)
+        .ok_or(PageError::Fallback("authors who aren't users"))?;
+    let subheader = format!(
+        "Authored by <strong>{author}</strong> on {}.",
+        escape(&chrome.datetime(details.date_created))
+    );
+    // `buildCurtain()`: the action list's ID.
+    let action_list_id = resources.unique_id();
+    let contents_box_id = resources.unique_id();
+    resources.require("differential-core-view-css");
+    resources.init_behavior_with(
+        "differential-revision-contents-float",
+        json!({
+            "boxID": contents_box_id,
+            "floatLabel": "Float",
+            "dockLabel": "Dock",
+            "shortcutLabel": "Float or dock the revision contents.",
+        }),
+    );
+    // `setTransactionTimeline()`: the comment's textarea ID.
+    let comment_id = resources.unique_id();
+
+    // The page: the formation and its content.
+    let changeset_ids: Vec<String> = changesets
+        .iter()
+        .map(|changeset| changeset.id.to_string())
+        .collect();
+    let view_data = json!({
+        "left": target.id.to_string(),
+        "right": target.id.to_string(),
+        "old": changeset_ids.join(","),
+        "new": changeset_ids.join(","),
+    });
+    let key_item = |name: &str, icon: &str, key: &'static str| ListItem {
+        icon: Some(icon.to_owned()),
+        key_command: Some(key),
+        ..ListItem::link(name, "#")
+    };
+    let formation = Formation {
+        header_text: "Paths",
+        width,
+        visible: false,
+        min_width: 150,
+        max_width: 512,
+        expander_tooltip: Some("Show Paths Panel"),
+        visible_key: Some("nav-collapsed"),
+        width_key: Some("filetree.width"),
+        head: vec![key_item("Table of Contents", "fa-list", "t")],
+        tail: vec![
+            key_item("Add Comment", "fa-comment-o", "x"),
+            key_item("Hide Panel", "fa-chevron-left", "f"),
+            key_item("Keyboard Reference", "fa-keyboard-o", "?"),
+        ],
+    };
+    let mut failure: Option<PageError> = None;
+    let body = formation.render(&mut resources, |resources, formation_id| {
+        let crumbs = crate::phui::views::crumbs(
+            resources,
+            &[],
+            &[
+                Crumb {
+                    name: DIFFERENTIAL.name.to_owned(),
+                    href: Some("/differential/".to_owned()),
+                    icon: Some(DIFFERENTIAL.icon.to_owned()),
+                },
+                Crumb {
+                    name: monogram.clone(),
+                    href: None,
+                    icon: None,
+                },
+            ],
+            true,
+        );
+
+        // The main column.
+        let mut main = moz_warnings.clone().unwrap_or_default();
+        match details_box(
+            resources,
+            &handles,
+            &DetailFacts {
+                reviewers: &reviewers,
+                target: &target,
+                bug_id,
+                bugzilla,
+                summary: summary.clone(),
+                test_plan: test_plan.clone(),
+                viewer: &user.phid,
+            },
+        ) {
+            Ok(html) => main.push_str(&html),
+            Err(error) => {
+                failure = Some(error);
+                return String::new();
+            }
+        }
+        main.push_str(&diff_detail_box(resources));
+        match timeline.render(
+            resources,
+            &handles,
+            &chrome,
+            &comment_id,
+            &monogram,
+            &view_data,
+        ) {
+            Ok(html) => main.push_str(&html),
+            Err(error) => {
+                failure = Some(error);
+                return String::new();
+            }
+        }
+
+        // The curtain.
+        let side = match curtain(
+            resources,
+            &handles,
+            &CurtainFacts {
+                revision: &revision,
+                action_list_id: &action_list_id,
+                csrf: &viewer.csrf_token,
+                subscribed: subscribers.contains(&user.phid),
+                muted,
+                projects: &projects,
+                subscribers: &subscribers,
+                viewer: &user.phid,
+            },
+        ) {
+            Ok(html) => html,
+            Err(error) => {
+                failure = Some(error);
+                return String::new();
+            }
+        };
+
+        // The footer.
+        let mut footer = layout::anchor(resources, "toc", true);
+        match contents::contents_box(
+            resources,
+            &contents_box_id,
+            &target,
+            &diffs,
+            &changesets,
+            &chrome,
+            revision.id,
+        ) {
+            Ok(html) => footer.push_str(&html),
+            Err(error) => {
+                failure = Some(error);
+                return String::new();
+            }
+        }
+        footer.push_str(&contents::changeset_list(
+            resources,
+            &target,
+            &changesets,
+            revision.id,
+            formation_id,
+        ));
+        match comment::render(
+            resources,
+            &comment::Facts {
+                revision: &revision,
+                reviewers: &reviewers,
+                projects: &projects,
+                subscribers: &subscribers,
+                handles: &handles,
+                comment_id: &comment_id,
+                csrf: &viewer.csrf_token,
+                viewer_image: &chrome_image(&handles, &user.phid),
+                view_data: &view_data,
+                chunk_threshold: storage.chunk_threshold(),
+            },
+        ) {
+            Ok(html) => footer.push_str(&html),
+            Err(error) => {
+                failure = Some(error);
+                return String::new();
+            }
+        }
+
+        // The header, then the two columns.
+        let (status_name, status_icon, status_color) =
+            status_tag(&revision.status).unwrap_or(("Unknown", "fa-question", "grey"));
+        let header = Header {
+            text_html: Some(markup_header(&revision.title, bugzilla)),
+            icon: Some("fa-cog".to_owned()),
+            action_list_id: Some(action_list_id.clone()),
+            status: Some(Tag {
+                name: status_name.to_owned(),
+                icon: Some(status_icon.to_owned()),
+                color: Some(status_color.to_owned()),
+                view: TagView::default(),
+            }),
+            policy: Some((
+                revision.phid.as_str().to_owned(),
+                view_policy.0.to_owned(),
+                view_policy.1.to_owned(),
+            )),
+            ..Header::default()
+        }
+        .render(resources);
+        let subheader = layout::head_thing(
+            resources,
+            Some((
+                &author_facts.image,
+                &format!("/p/{}/", author_facts.user_name),
+            )),
+            &subheader,
+        );
+        let column = two_column(resources, &header, &subheader, &main, &side, &footer);
+        format!("{crumbs}{column}")
+    });
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    let page = Page {
+        title: format!("{monogram} {}", revision.title),
+        application: &DIFFERENTIAL,
+        crumb_actions: Vec::new(),
+        crumbs: Vec::new(),
+        crumbs_border: true,
+        nav: None,
+        application_menu,
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(page::html_response(config, headers, state.now(), html))
+}
+
+/// The viewer's picture, for the comment form.
+fn chrome_image(handles: &Handles, viewer: &Phid) -> String {
+    handles
+        .users
+        .get(viewer)
+        .map(|user| user.image.clone())
+        .unwrap_or_default()
+}
+
+/// `PHUITwoColumnView` with a header, a subheader, a curtain and a footer,
+/// all rendered by the caller (main column, side column, footer, header:
+/// PHP's order).
+fn two_column(
+    resources: &mut Resources,
+    header: &str,
+    subheader: &str,
+    main: &str,
+    side: &str,
+    footer: &str,
+) -> String {
+    resources.require("phui-two-column-view-css");
+    let main = div("phui-main-column", main);
+    let side = div("phui-side-column", side);
+    let table = div(
+        "phui-two-column-content",
+        &div("phui-two-column-row grouped", &format!("{side}{main}")),
+    );
+    let footer = div("phui-two-column-content phui-two-column-footer", footer);
+    let container = div(
+        "phui-two-column-container",
+        &format!(
+            "{}{}{table}{footer}",
+            div("phui-two-column-header", header),
+            div("phui-two-column-subheader", subheader)
+        ),
+    );
+    TagView::default().render(
+        resources,
+        "div",
+        Attrs::new().with(
+            "class",
+            "phui-two-column-view phui-side-column-right with-subheader",
+        ),
+        Some(&container),
+    )
+}
+
+/// What the details box shows.
+struct DetailFacts<'a> {
+    reviewers: &'a [ReviewerRow],
+    target: &'a DiffRow,
+    bug_id: i64,
+    bugzilla: &'a str,
+    /// The rendered summary and test plan, with their metadata marks.
+    summary: Option<String>,
+    test_plan: Option<String>,
+    viewer: &'a Phid,
+}
+
+/// `DifferentialReviewersView`: the reviewers' links render first, then
+/// the list with their status icons.
+fn reviewers_view(
+    resources: &mut Resources,
+    handles: &Handles,
+    reviewers: &[&ReviewerRow],
+    target: &DiffRow,
+) -> Result<String, PageError> {
+    let (head, tail): (Vec<&&ReviewerRow>, Vec<&&ReviewerRow>) = reviewers
+        .iter()
+        .partition(|reviewer| reviewer.status != "resigned");
+    let mut items = Vec::new();
+    for reviewer in head.into_iter().chain(tail) {
+        let is_current = |diff: &Option<String>| {
+            diff.as_deref()
+                .is_none_or(|diff| diff == target.phid.as_str())
+        };
+        let by = reviewer
+            .last_actor
+            .as_deref()
+            .filter(|actor| *actor != reviewer.phid.as_str());
+        if by.is_some() && matches!(reviewer.status.as_str(), "accepted" | "rejected") {
+            return Err(PageError::Fallback("reviews by someone else"));
+        }
+        let (icon, color, label) = match reviewer.status.as_str() {
+            "added" => match &reviewer.last_comment_diff {
+                Some(_) if is_current(&reviewer.last_comment_diff) => {
+                    ("fa-comment", "blue", "Commented")
+                }
+                Some(_) => ("fa-comment-o", "bluegrey", "Commented Previously"),
+                None => ("fa-circle-o", "bluegrey", "Review Requested"),
+            },
+            "accepted" => {
+                let current = is_current(&reviewer.last_action_diff);
+                let voided = reviewer.voided.is_some();
+                if current && !voided {
+                    ("fa-check-circle", "green", "Accepted")
+                } else if !current && voided {
+                    ("fa-check-circle-o", "bluegrey", "Accepted Earlier")
+                } else {
+                    ("fa-check-circle-o", "bluegrey", "Accepted Prior Diff")
+                }
+            }
+            "rejected" => {
+                if is_current(&reviewer.last_action_diff) {
+                    ("fa-times-circle", "red", "Requested Changes")
+                } else {
+                    (
+                        "fa-times-circle-o",
+                        "red",
+                        "Requested Changes to Prior Diff",
+                    )
+                }
+            }
+            "blocking" => ("fa-minus-circle", "red", "Blocking Review"),
+            "resigned" => ("fa-times", "grey", "Resigned"),
+            _ => return Err(PageError::Fallback("unusual reviewer statuses")),
+        };
+        let target_html = handles.hovercard(resources, &reviewer.phid, Some(&target.phid))?;
+        items.push(StatusItem {
+            icon: Some((format!("{icon} {color}"), Some(label.to_owned()))),
+            target: target_html,
+            highlighted: false,
+        });
+    }
+    Ok(layout::status_list(resources, &items))
+}
+
+/// `buildDetails()`: the fields of the property view, properties first,
+/// then the blocks (`appendFieldsToPropertyList()`).
+fn details_box(
+    resources: &mut Resources,
+    handles: &Handles,
+    facts: &DetailFacts<'_>,
+) -> Result<String, PageError> {
+    let mut failure = None;
+    let mut properties: Vec<(&str, String)> = Vec::new();
+    let users: Vec<&ReviewerRow> = facts
+        .reviewers
+        .iter()
+        .filter(|reviewer| reviewer.phid.phid_type() == PhidType::USER)
+        .collect();
+    let projects: Vec<&ReviewerRow> = facts
+        .reviewers
+        .iter()
+        .filter(|reviewer| reviewer.phid.phid_type() != PhidType::USER)
+        .collect();
+    let _ = facts.viewer;
+    let users = users;
+    let projects = projects;
+    let summary = facts.summary.clone();
+    let test_plan = facts.test_plan.clone();
+    let bug_id = facts.bug_id;
+    let bugzilla = facts.bugzilla.to_owned();
+    let target = facts.target.clone();
+    let mut details = ObjectBox::new();
+    details.header = Some(Header::new("Details"));
+    details.background = Some("phui-box-blue-property".to_owned());
+    let failure_ref = &mut failure;
+    details.children = Box::new(move |resources: &mut Resources| {
+        let render = || -> Result<String, PageError> {
+            // The property view's values render with the list.
+            if users.is_empty() {
+                properties.push(("Reviewers", "<em>None</em>".to_owned()));
+            } else {
+                properties.push((
+                    "Reviewers",
+                    reviewers_view(resources, handles, &users, &target)?,
+                ));
+            }
+            if !projects.is_empty() {
+                properties.push((
+                    "Group Reviewers",
+                    reviewers_view(resources, handles, &projects, &target)?,
+                ));
+            }
+            let bug = if bug_id == 0 {
+                "Not provided".to_owned()
+            } else {
+                format!(
+                    "<a href=\"{}\">{bug_id}</a>",
+                    escape(&bugzilla_uri(&bugzilla, &bug_id.to_string()))
+                )
+            };
+            properties.push(("Bugzilla Bug ID", bug));
+            let mut html = crate::phui::views::property_list(resources, &properties);
+            // The list's sections: `property_list()` closes the section,
+            // the blocks go inside it.
+            let mut blocks = String::new();
+            for (label, icon, text) in [
+                ("Summary", "fa-align-left", summary),
+                ("Test Plan", "fa-file-text-o", test_plan),
+            ] {
+                let Some(mut text) = text else {
+                    continue;
+                };
+                let icon = Icon::new(format!("{icon} bluegrey")).render(resources);
+                blocks.push_str(&div(
+                    "phui-property-list-section-header",
+                    &phutil_tag(
+                        "span",
+                        &Attrs::new().with("class", "phui-property-list-section-header-icon"),
+                        Some(&format!("{icon}{}", escape(label))),
+                    ),
+                ));
+                crate::remarkup::number_marks(resources, &mut text);
+                blocks.push_str(&div("phui-property-list-text-content", &text));
+            }
+            if let Some(at) = html.rfind("</div>") {
+                html.insert_str(at, &blocks);
+            }
+            Ok(html)
+        };
+        match render() {
+            Ok(html) => html,
+            Err(error) => {
+                *failure_ref = Some(error);
+                String::new()
+            }
+        }
+    });
+    let html = details.render(resources);
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(html),
+    }
+}
+
+/// `buildDiffDetailView()`: the branch and repository fields have nothing
+/// to show, the box an empty property list.
+fn diff_detail_box(resources: &mut Resources) -> String {
+    let mut detail = ObjectBox::new();
+    detail.header_text = Some("Diff Detail".to_owned());
+    detail.background = Some("phui-box-blue-property".to_owned());
+    detail.children = Box::new(|resources: &mut Resources| {
+        layout::tab_group(
+            resources,
+            vec![layout::Tab {
+                key: "0".to_owned(),
+                name: "Diff".to_owned(),
+                content: Box::new(|resources: &mut Resources| {
+                    resources.require("phui-property-list-view-css");
+                    div("phui-property-list-section", "")
+                }),
+                color: None,
+            }],
+            "0",
+            true,
+        )
+    });
+    detail.render(resources)
+}
+
+/// What the curtain shows.
+struct CurtainFacts<'a> {
+    revision: &'a Revision,
+    action_list_id: &'a str,
+    csrf: &'a str,
+    subscribed: bool,
+    muted: bool,
+    projects: &'a [Phid],
+    subscribers: &'a [Phid],
+    viewer: &'a Phid,
+}
+
+/// `buildCurtain()` with the action list's extensions (Mozilla's "New
+/// Changes", subscriptions and flags) and the curtain extensions: tags,
+/// referenced files and subscribers.
+fn curtain(
+    resources: &mut Resources,
+    handles: &Handles,
+    facts: &CurtainFacts<'_>,
+) -> Result<String, PageError> {
+    let revision = facts.revision;
+    let id = revision.id;
+    let phid = revision.phid.as_str();
+    let actions = vec![
+        Action {
+            icon: Some("fa-pencil".to_owned()),
+            ..Action::link(
+                "Edit Revision",
+                format!("/differential/revision/edit/{id}/"),
+            )
+        },
+        Action {
+            icon: Some("fa-upload".to_owned()),
+            ..Action::link(
+                "Update Diff",
+                format!("/differential/revision/update/{id}/"),
+            )
+        },
+        Action {
+            icon: Some("fa-download".to_owned()),
+            ..Action::link("Download Raw Diff", format!("/D{id}?download=true"))
+        },
+        Action {
+            icon: Some("fa-cog".to_owned()),
+            submenu: vec![
+                Action {
+                    icon: Some("fa-chevron-circle-up".to_owned()),
+                    workflow: true,
+                    ..Action::link(
+                        "Edit Parent Revisions",
+                        format!("/search/rel/revision.has-parent/{phid}/"),
+                    )
+                },
+                Action {
+                    icon: Some("fa-chevron-circle-down".to_owned()),
+                    workflow: true,
+                    ..Action::link(
+                        "Edit Child Revisions",
+                        format!("/search/rel/revision.has-child/{phid}/"),
+                    )
+                },
+            ],
+            ..Action::link("Edit Related Revisions...", "#")
+        },
+        Action {
+            icon: Some("fa-link".to_owned()),
+            submenu: vec![Action {
+                icon: Some("fa-code".to_owned()),
+                workflow: true,
+                ..Action::link(
+                    "Edit Commits",
+                    format!("/search/rel/revision.has-commit/{phid}/"),
+                )
+            }],
+            ..Action::link("Edit Related Objects...", "#")
+        },
+        Action {
+            icon: Some("fa-history".to_owned()),
+            ..Action::link("New Changes", format!("/D{id}/new/"))
+        },
+        if facts.subscribed {
+            Action {
+                icon: Some("fa-minus-circle".to_owned()),
+                workflow: true,
+                form_csrf: Some(facts.csrf.to_owned()),
+                ..Action::link("Unsubscribe", format!("/subscriptions/delete/{phid}/"))
+            }
+        } else {
+            Action {
+                icon: Some("fa-plus-circle".to_owned()),
+                workflow: true,
+                form_csrf: Some(facts.csrf.to_owned()),
+                ..Action::link("Subscribe", format!("/subscriptions/add/{phid}/"))
+            }
+        },
+        if facts.muted {
+            Action {
+                icon: Some("fa-volume-off".to_owned()),
+                workflow: true,
+                color: Some("red"),
+                ..Action::link(
+                    "Unmute Notifications",
+                    format!("/subscriptions/mute/{phid}/"),
+                )
+            }
+        } else {
+            Action {
+                icon: Some("fa-volume-up".to_owned()),
+                workflow: true,
+                ..Action::link("Mute Notifications", format!("/subscriptions/mute/{phid}/"))
+            }
+        },
+        Action {
+            icon: Some("fa-flag".to_owned()),
+            workflow: true,
+            ..Action::link("Flag For Later", format!("/flag/edit/{phid}/"))
+        },
+    ];
+    resources.require("phui-curtain-view-css");
+    let list = action_list_with_id(resources, &actions, Some(facts.action_list_id));
+
+    // The panels: tags, referenced files, subscribers.
+    let mut panels = Vec::new();
+    let tags = if facts.projects.is_empty() {
+        "<em>None</em>".to_owned()
+    } else {
+        let mut items = String::new();
+        for project in facts.projects.iter().rev() {
+            let handle = handles.link(project)?;
+            let (icon, color) = handles
+                .projects
+                .get(project)
+                .ok_or(PageError::Fallback("projects Rust can't show"))?;
+            // `PHUITagView::getTagContent()` renders the icon first.
+            resources.require("phui-tag-view-css");
+            let icon = Icon::new(icon.clone()).render(resources);
+            let core = phutil_tag(
+                "span",
+                &Attrs::new().with("class", "phui-tag-core "),
+                Some(&format!("{icon}{}", escape(&handle.name))),
+            );
+            resources.init_behavior("phui-hovercards");
+            let tag = TagView::default().render(
+                resources,
+                "a",
+                Attrs::new()
+                    .with("href", &handle.uri)
+                    .with(
+                        "class",
+                        format!(
+                            "phui-tag-view phui-tag-type-shade phui-tag-{color} phui-tag-shade \
+                             phui-tag-icon-view"
+                        ),
+                    )
+                    .with("sigil", "hovercard")
+                    .with(
+                        "meta",
+                        json!({"hovercardSpec": {"objectPHID": project.as_str()}}),
+                    ),
+                Some(&core),
+            );
+            items.push_str(&phutil_tag(
+                "li",
+                &Attrs::new().with("class", "phabricator-handle-tag-list-item"),
+                Some(&tag),
+            ));
+        }
+        TagView::default().render(
+            resources,
+            "ul",
+            Attrs::new().with("class", "phabricator-handle-tag-list"),
+            Some(&items),
+        )
+    };
+    panels.push(("Tags", tags));
+    resources.require("phui-curtain-object-ref-view-css");
+    let empty = TagView::default().render(
+        resources,
+        "div",
+        Attrs::new().with("class", "phui-curtain-object-ref-list-view"),
+        Some(&div("phui-curtain-object-ref-list-view-empty", "None")),
+    );
+    panels.push(("Referenced Files", empty));
+    // `sortSubscriberPHIDs()`: the viewer first, then by name.
+    let mut subscribers: Vec<(bool, String, &Phid)> = Vec::new();
+    for subscriber in facts.subscribers {
+        let handle = handles.link(subscriber)?;
+        subscribers.push((
+            subscriber != facts.viewer,
+            handle.name.to_lowercase(),
+            subscriber,
+        ));
+    }
+    subscribers.sort();
+    let mut refs = String::new();
+    for (_, _, subscriber) in &subscribers {
+        let handle = handles.link(subscriber)?;
+        let user = handles
+            .users
+            .get(*subscriber)
+            .ok_or(PageError::Fallback("subscribers Rust can't show"))?;
+        let image = javelin_tag(
+            resources,
+            "a",
+            Attrs::new()
+                .with("style", format!("background-image: url({})", user.image))
+                .with("href", &handle.uri)
+                .with("aural", false),
+            None,
+        );
+        let title = crate::hovercard::handle_link(resources, handle, false);
+        let row = phutil_tag(
+            "tr",
+            &Attrs::new().with("class", "phui-curtain-object-ref-view-without-content"),
+            Some(&format!(
+                "{}{}",
+                phutil_tag(
+                    "td",
+                    &Attrs::new().with("class", "phui-curtain-object-ref-view-image-cell"),
+                    Some(&image),
+                ),
+                phutil_tag(
+                    "td",
+                    &Attrs::new().with("class", "phui-curtain-object-ref-view-title-cell"),
+                    Some(&title),
+                ),
+            )),
+        );
+        let table = phutil_tag(
+            "table",
+            &Attrs::new(),
+            Some(&phutil_tag("tbody", &Attrs::new(), Some(&row))),
+        );
+        let class = if *subscriber == facts.viewer {
+            "phui-curtain-object-ref-view phui-curtain-object-ref-view-highlighted"
+        } else {
+            "phui-curtain-object-ref-view"
+        };
+        refs.push_str(&TagView::default().render(
+            resources,
+            "div",
+            Attrs::new().with("class", class),
+            Some(&table),
+        ));
+    }
+    if refs.is_empty() {
+        refs = div("phui-curtain-object-ref-list-view-empty", "None");
+    }
+    let subscribers = TagView::default().render(
+        resources,
+        "div",
+        Attrs::new().with("class", "phui-curtain-object-ref-list-view"),
+        Some(&refs),
+    );
+    panels.push(("Subscribers", subscribers));
+    let mut panels_html = String::new();
+    for (header, body) in panels {
+        let content = format!(
+            "{}{}",
+            div("phui-curtain-panel-header", &escape(header)),
+            div("phui-curtain-panel-body", &body)
+        );
+        panels_html.push_str(&TagView::default().render(
+            resources,
+            "div",
+            Attrs::new().with("class", "phui-curtain-panel"),
+            Some(&content),
+        ));
+    }
+    let mut curtain_box = ObjectBox::new();
+    curtain_box
+        .classes
+        .push("phui-two-column-properties".to_owned());
+    curtain_box.children = Box::new(move |_| format!("{list}{panels_html}"));
+    let rendered = curtain_box.render(resources);
+    Ok(TagView::default().render(resources, "div", Attrs::new(), Some(&rendered)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bug_numbers_link_to_bugzilla() {
+        assert_eq!(
+            markup_header("Bug 123 - Fix <it>", "http://bmo.test"),
+            "<span><a href=\"http://bmo.test/show_bug.cgi?id=123\" class=\"bug-number\">\
+             Bug 123</a> - Fix &lt;it&gt;</span>"
+        );
+        assert_eq!(
+            markup_header("bug #7: x", "http://bmo.test/").len() > 0,
+            true
+        );
+        assert_eq!(markup_header("Fix bug 1", "http://bmo.test"), "Fix bug 1");
+    }
+}

@@ -1,0 +1,928 @@
+//! The footer of the revision page: the "Revision Contents" box with its
+//! tabs (the table of contents, `PHUIDiffTableOfContentsListView`; the
+//! update history, `DifferentialRevisionUpdateHistoryView`; the local
+//! commits, which have none here) and the changeset list
+//! (`DifferentialChangesetListView`), whose changesets the page loads
+//! later (`differential-populate`).
+
+use phab_diff::{ChangeType, Changeset, FileType};
+use serde_json::{Value, json};
+
+use super::{DiffRow, internal};
+use crate::diff_html::escape;
+use crate::error::PageError;
+use crate::phui::layout::{self, Tab, Table};
+use crate::phui::page::Chrome;
+use crate::phui::views::{Button, Header, Icon, ObjectBox};
+use crate::phui::{Attrs, Resources, div, javelin_tag, phutil_tag};
+use crate::state::WebState;
+
+/// The changesets of the diff shown, in display order (`msort()` by
+/// `getSortKey()` of the query's newest-first list), or a fallback for
+/// what the table of contents doesn't draw like PHP: moves, copies and
+/// generated files.
+pub(super) async fn load_changesets<S: WebState>(
+    state: &S,
+    diff: i64,
+) -> Result<Vec<Changeset>, PageError> {
+    let mut changesets = phab_diff::storage::load_changeset_list(state.database(), diff)
+        .await
+        .map_err(internal)?;
+    changesets.reverse();
+    changesets.sort_by_cached_key(Changeset::sort_key);
+    for changeset in &changesets {
+        let simple = matches!(
+            changeset.change_type,
+            ChangeType::Add | ChangeType::Change | ChangeType::Delete
+        );
+        if !simple
+            || changeset
+                .old_file
+                .as_deref()
+                .is_some_and(|old| !old.is_empty() && old != changeset.filename)
+        {
+            return Err(PageError::Fallback("moved and copied files"));
+        }
+        if changeset
+            .metadata
+            .as_object()
+            .is_some_and(|metadata| metadata.keys().any(|key| key.starts_with("attributes")))
+        {
+            return Err(PageError::Fallback("changesets with attributes"));
+        }
+        if changeset.filename.is_empty() || changeset.filename.starts_with('/') {
+            return Err(PageError::Fallback("unusual paths"));
+        }
+    }
+    Ok(changesets)
+}
+
+/// `getPathIconDetails()`.
+fn path_icon(changeset: &Changeset) -> (&'static str, &'static str) {
+    match changeset.change_type {
+        ChangeType::Delete => ("fa-times", "delete-color"),
+        ChangeType::Add => ("fa-plus", "create-color"),
+        _ => {
+            let icon = match changeset.file_type {
+                FileType::Text | FileType::Normal => "fa-file-text-o",
+                FileType::Image => "fa-file-image-o",
+                FileType::Directory => "fa-folder",
+                FileType::Symlink => "fa-link",
+                FileType::Submodule => "fa-folder-open-o",
+                _ => "fa-file",
+            };
+            (icon, "bluetext")
+        }
+    }
+}
+
+/// `getIsLowImportanceChangeset()`: deleted files.
+fn is_low_importance(changeset: &Changeset) -> bool {
+    !changeset.has_new_state()
+}
+
+/// `getAnchorName()`.
+fn anchor_name(changeset: &Changeset) -> String {
+    format!(
+        "change-{}",
+        phab_core::hash::digest_for_anchor(changeset.filename.as_bytes())
+    )
+}
+
+/// `ArcanistDiffVectorNode`, in an arena.
+#[derive(Default)]
+struct Node {
+    vector: Vec<String>,
+    children: Vec<(String, usize)>,
+    parent: Option<usize>,
+    display_node: Option<usize>,
+    display_vector: Option<Vec<String>>,
+    display_depth: i64,
+    value_node: Option<usize>,
+    important: bool,
+}
+
+/// `ArcanistDiffVectorTree::newDisplayList()`: the nodes to show, with
+/// their display vectors and depths.
+struct Tree {
+    nodes: Vec<Node>,
+}
+
+impl Tree {
+    fn new(vectors: &[Vec<String>]) -> Self {
+        let mut tree = Self {
+            nodes: vec![Node::default()],
+        };
+        for vector in vectors {
+            let mut at = 0;
+            for index in 0..vector.len() {
+                let element = &vector[index];
+                let child = match tree.nodes[at]
+                    .children
+                    .iter()
+                    .find(|(known, _)| known == element)
+                {
+                    Some((_, child)) => *child,
+                    None => {
+                        let child = tree.nodes.len();
+                        tree.nodes.push(Node {
+                            vector: vector[..=index].to_vec(),
+                            parent: Some(at),
+                            ..Node::default()
+                        });
+                        tree.nodes[at].children.push((element.clone(), child));
+                        child
+                    }
+                };
+                if index + 1 == vector.len() {
+                    tree.nodes[child].value_node = Some(child);
+                }
+                at = child;
+            }
+        }
+        let roots: Vec<usize> = tree.nodes[0].children.iter().map(|(_, id)| *id).collect();
+        for child in &roots {
+            tree.compress(*child);
+        }
+        tree.nodes[0].display_depth = -1;
+        for child in roots {
+            tree.update_depth(child);
+        }
+        tree
+    }
+
+    fn compress(&mut self, node: usize) {
+        let mut display = node;
+        let children: Vec<usize> = self.nodes[node]
+            .children
+            .iter()
+            .map(|(_, id)| *id)
+            .collect();
+        if !children.is_empty()
+            && let Some(parent) = self.nodes[node].parent
+            && self.nodes[parent].children.len() == 1
+            && self.nodes[parent].value_node.is_none()
+            && let Some(parent_display) = self.nodes[parent].display_node
+        {
+            display = parent_display;
+            if let Some(value) = self.nodes[node].value_node {
+                self.nodes[parent].value_node = Some(value);
+            }
+        }
+        self.nodes[node].display_node = Some(display);
+        let element = self.nodes[node].vector.last().cloned().unwrap_or_default();
+        self.nodes[display]
+            .display_vector
+            .get_or_insert_with(Vec::new)
+            .push(element);
+        for child in children {
+            self.compress(child);
+        }
+    }
+
+    fn update_depth(&mut self, node: usize) {
+        let parent = self.nodes[node].parent.unwrap_or(0);
+        let parent_depth = self.nodes[parent].display_depth;
+        self.nodes[node].display_depth = if self.nodes[node].display_vector.is_none() {
+            parent_depth
+        } else {
+            parent_depth + 1
+        };
+        let children: Vec<usize> = self.nodes[node]
+            .children
+            .iter()
+            .map(|(_, id)| *id)
+            .collect();
+        for child in children {
+            self.update_depth(child);
+        }
+    }
+
+    fn display_list(&self, node: usize, list: &mut Vec<usize>) {
+        for (_, child) in &self.nodes[node].children {
+            if self.nodes[*child].display_vector.is_some() {
+                list.push(*child);
+            }
+            self.display_list(*child, list);
+        }
+    }
+
+    fn set_important(&mut self, node: usize) {
+        let mut at = Some(node);
+        while let Some(node) = at {
+            self.nodes[node].important = true;
+            at = self.nodes[node].parent;
+        }
+    }
+}
+
+/// `PHUIDiffTableOfContentsListView` without its box.
+fn table_of_contents(resources: &mut Resources, changesets: &[Changeset]) -> String {
+    resources.require("differential-core-view-css");
+    resources.require("differential-table-of-contents-css");
+    resources.init_behavior("phabricator-tooltips");
+    let vectors: Vec<Vec<String>> = changesets
+        .iter()
+        .map(|changeset| {
+            changeset
+                .filename
+                .trim_matches('/')
+                .split('/')
+                .map(|part| format!("path({part})"))
+                .collect()
+        })
+        .collect();
+    let mut tree = Tree::new(&vectors);
+    let mut list = Vec::new();
+    tree.display_list(0, &mut list);
+    // The nodes of the changesets.
+    let item_of = |tree: &Tree, node: usize| -> Option<usize> {
+        vectors
+            .iter()
+            .position(|vector| *vector == tree.nodes[node].vector)
+    };
+    for node in list.clone() {
+        if let Some(item) = item_of(&tree, node)
+            && !is_low_importance(&changesets[item])
+        {
+            tree.set_important(node);
+        }
+    }
+    let mut rows = Vec::new();
+    let mut row_classes = Vec::new();
+    for node in list {
+        let item = item_of(&tree, node);
+        let display = tree.nodes[node].display_vector.clone().unwrap_or_default();
+        let is_dir = !tree.nodes[node].children.is_empty();
+        // `newComponentView()`: the move icon renders, then the row's.
+        Icon::new("fa-angle-double-right pink").render(resources);
+        let icon = match item {
+            Some(item) => {
+                let (icon, color) = path_icon(&changesets[item]);
+                Icon::new(format!("{icon} {color}")).render(resources)
+            }
+            None => Icon::new("fa-folder-open-o grey").render(resources),
+        };
+        let mut cells = phutil_tag("td", &Attrs::new(), Some(&icon));
+        let last = display.len().saturating_sub(1);
+        for (index, key) in display.iter().enumerate() {
+            let name = key
+                .strip_prefix("path(")
+                .and_then(|rest| rest.strip_suffix(')'))
+                .unwrap_or(key);
+            let content = match item {
+                Some(item) if index == last => {
+                    let anchor = anchor_name(&changesets[item]);
+                    let base = changesets[item]
+                        .display_filename()
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned();
+                    javelin_tag(
+                        resources,
+                        "a",
+                        Attrs::new()
+                            .with("href", format!("#{anchor}"))
+                            .with("sigil", "differential-load")
+                            .with("meta", json!({ "id": format!("diff-{anchor}") })),
+                        Some(&escape(&base)),
+                    )
+                }
+                _ if index == last && !is_dir => escape(name),
+                _ => escape(&format!("{name}/")),
+            };
+            cells.push_str(&phutil_tag("td", &Attrs::new(), Some(&div("", &content))));
+        }
+        let row = phutil_tag(
+            "tr",
+            &Attrs::new().with("class", "diff-path-new"),
+            Some(&cells),
+        );
+        let table = phutil_tag(
+            "table",
+            &Attrs::new(),
+            Some(&phutil_tag("tbody", &Attrs::new(), Some(&row))),
+        );
+        let depth = tree.nodes[node].display_depth;
+        let path = phutil_tag(
+            "div",
+            &Attrs::new().with("style", format!("padding-left: {}px;", depth * 16)),
+            Some(&table),
+        );
+        let lines = item.and_then(|item| {
+            let changeset = &changesets[item];
+            if is_low_importance(changeset) {
+                return None;
+            }
+            let count = changeset.affected_line_count();
+            (count != 0).then(|| {
+                if count == 1 {
+                    "1 line".to_owned()
+                } else {
+                    format!("{count} lines")
+                }
+            })
+        });
+        rows.push(vec![None, Some(path), lines, None, None]);
+        let mut classes = Vec::new();
+        if !tree.nodes[node].important {
+            classes.push("diff-toc-low-importance-row");
+        }
+        classes.push(if item.is_some() {
+            "diff-toc-changeset-row"
+        } else {
+            "diff-toc-no-changeset-row"
+        });
+        row_classes.push(Some(classes.join(" ")));
+    }
+    Table {
+        headers: vec![
+            String::new(),
+            "Path".to_owned(),
+            "Size".to_owned(),
+            "Coverage (All)".to_owned(),
+            "Coverage (Touched)".to_owned(),
+        ],
+        column_classes: vec![
+            "",
+            "diff-toc-path wide",
+            "right",
+            "differential-toc-cov",
+            "differential-toc-cov",
+        ],
+        visible: vec![false, true, true, false, false],
+        device_visible: vec![true, true, false, false, false],
+        rows,
+        row_classes,
+        class_name: Some("aphront-table-view-compact"),
+        zebra: true,
+    }
+    .render(resources)
+}
+
+/// `DifferentialLintStatus` and `DifferentialUnitStatus`: icon, color and
+/// name.
+fn check_status(value: i64, lint: bool) -> Result<(&'static str, &'static str, String), PageError> {
+    let (lint_name, unit_name, icon, color) = match value {
+        0 => ("No Lint Coverage", "No Test Coverage", "fa-ban", "grey"),
+        1 => ("Lint Passed", "Tests Passed", "fa-check", "green"),
+        2 => (
+            "Lint Warnings",
+            "Test Warnings",
+            "fa-exclamation-triangle",
+            "yellow",
+        ),
+        3 => ("Lint Errors", "Test Failures", "fa-times", "red"),
+        4 => ("Lint Skipped", "Tests Skipped", "fa-fast-forward", "blue"),
+        6 => (
+            "Lint Not Applicable",
+            "Tests Not Applicable",
+            "fa-code",
+            "grey",
+        ),
+        _ => return Err(PageError::Fallback("unusual lint and unit statuses")),
+    };
+    Ok((
+        icon,
+        color,
+        if lint { lint_name } else { unit_name }.to_owned(),
+    ))
+}
+
+/// `DifferentialRevisionUpdateHistoryView`.
+fn history(
+    resources: &mut Resources,
+    diffs: &[DiffRow],
+    chrome: &Chrome,
+    revision_id: i64,
+    csrf_free_form: impl FnOnce(&mut Resources, String) -> String,
+) -> Result<String, PageError> {
+    resources.require("differential-core-view-css");
+    resources.require("differential-revision-history-css");
+    let selected = diffs.last().map(|diff| diff.id);
+    let max_id = selected.unwrap_or_default();
+    let mut rows = Vec::new();
+    let mut row_classes = Vec::new();
+    let mut radios = Vec::new();
+    let mut disable = false;
+    let entries: Vec<Option<&DiffRow>> = std::iter::once(None)
+        .chain(diffs.iter().map(Some))
+        .collect();
+    for (seq, diff) in entries.into_iter().enumerate() {
+        let id = diff.map(|diff| diff.id);
+        let name = match diff {
+            None => "Base".to_owned(),
+            Some(_) => format!("Diff {seq}"),
+        };
+        let mut new_class = false;
+        let mut old_class = false;
+        let new = id.map(|id| {
+            let checked = selected == Some(id);
+            if checked {
+                new_class = true;
+                disable = true;
+            }
+            let input = javelin_tag(
+                resources,
+                "input",
+                Attrs::new()
+                    .with("type", "radio")
+                    .with("name", "id")
+                    .with("value", id.to_string())
+                    .with("checked", checked.then_some("checked"))
+                    .with("sigil", "differential-new-radio"),
+                None,
+            );
+            div("differential-update-history-radio", &input)
+        });
+        let old = (id != Some(max_id)).then(|| {
+            let unique = resources.unique_id();
+            let checked = id.is_none();
+            let input = phutil_tag(
+                "input",
+                &Attrs::new()
+                    .with("type", "radio")
+                    .with("name", "vs")
+                    .with("value", id.map(|id| id.to_string()))
+                    .with("id", &unique)
+                    .with("checked", checked.then_some("checked"))
+                    .with("disabled", disable.then_some("disabled")),
+                None,
+            );
+            radios.push(unique);
+            if checked {
+                old_class = true;
+            }
+            div("differential-update-history-radio", &input)
+        });
+        let (lint, unit, base, description, age) = match diff {
+            Some(diff) => {
+                if diff.source_control_system.as_deref() == Some("git")
+                    || diff.source_control_system.as_deref() == Some("svn")
+                {
+                    return Err(PageError::Fallback("diffs with a base revision"));
+                }
+                let (icon, color, name) = check_status(diff.lint_status, true)?;
+                resources.init_behavior("phabricator-tooltips");
+                let lint = Icon::new(format!("{icon} {color}"))
+                    .sigil("has-tooltip")
+                    .metadata(json!({ "tip": name }))
+                    .render(resources);
+                let (icon, color, name) = check_status(diff.unit_status, false)?;
+                let unit = Icon::new(format!("{icon} {color}"))
+                    .sigil("has-tooltip")
+                    .metadata(json!({ "tip": name }))
+                    .render(resources);
+                (
+                    Some(lint),
+                    Some(unit),
+                    None,
+                    diff.description.as_deref().map(escape),
+                    Some(escape(&chrome.datetime(diff.date_created))),
+                )
+            }
+            None => (None, None, None, Some("Base".to_owned()), None),
+        };
+        let id_link = phutil_tag(
+            "a",
+            &Attrs::new().with(
+                "href",
+                format!(
+                    "/D{revision_id}?id={}",
+                    id.map(|id| id.to_string()).unwrap_or_default()
+                ),
+            ),
+            Some(&id.map(|id| id.to_string()).unwrap_or_default()),
+        );
+        rows.push(vec![
+            Some(escape(&name)),
+            Some(id_link),
+            base,
+            description,
+            age,
+            lint,
+            unit,
+            old,
+            new,
+        ]);
+        let mut classes = Vec::new();
+        if old_class {
+            classes.push("differential-update-history-old-now");
+        }
+        if new_class {
+            classes.push("differential-update-history-new-now");
+        }
+        row_classes.push((!classes.is_empty()).then(|| classes.join(" ")));
+    }
+    resources.init_behavior_with("differential-diff-radios", json!({ "radios": radios }));
+    let table = Table {
+        headers: [
+            "Diff",
+            "ID",
+            "Base",
+            "Description",
+            "Created",
+            "Lint",
+            "Unit",
+            "",
+            "",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        column_classes: vec![
+            "pri",
+            "",
+            "",
+            "wide",
+            "date",
+            "center",
+            "center",
+            "center differential-update-history-old",
+            "center differential-update-history-new",
+        ],
+        visible: Vec::new(),
+        device_visible: vec![true, true, false, true, false, false, false, true, true],
+        rows,
+        row_classes,
+        class_name: None,
+        zebra: true,
+    }
+    .render(resources);
+    let footer = div(
+        "differential-update-history-footer",
+        &phutil_tag("button", &Attrs::new(), Some("Show Diff")),
+    );
+    Ok(csrf_free_form(resources, format!("{table}{footer}")))
+}
+
+/// The "Revision Contents" box: its header buttons, then its tabs.
+pub(super) fn contents_box(
+    resources: &mut Resources,
+    box_id: &str,
+    target: &DiffRow,
+    diffs: &[DiffRow],
+    changesets: &[Changeset],
+    chrome: &Chrome,
+    revision_id: i64,
+) -> Result<String, PageError> {
+    let mut failure = None;
+    let failure_ref = &mut failure;
+    let header = Header {
+        action_links: vec![
+            Button {
+                text: Some("Changeset List".to_owned()),
+                icon: Some(Icon::new("fa-align-left")),
+                ..Button::link(format!("/differential/diff/{}/changesets/", target.id))
+            },
+            {
+                let mut float = Button {
+                    text: Some("Float".to_owned()),
+                    icon: Some(Icon::new("fa-window-restore")),
+                    ..Button::link("#")
+                };
+                float
+                    .view
+                    .sigils
+                    .push("differential-revision-contents-float".to_owned());
+                float
+            },
+        ],
+        ..Header::new("Revision Contents")
+    };
+    let mut contents = ObjectBox::new();
+    contents.header = Some(header);
+    contents.background = Some("phui-box-blue-property".to_owned());
+    contents.view.id = Some(box_id.to_owned());
+    contents.children = Box::new(move |resources: &mut Resources| {
+        let tabs = vec![
+            Tab {
+                key: "files".to_owned(),
+                name: "Files".to_owned(),
+                content: Box::new(move |resources: &mut Resources| {
+                    table_of_contents(resources, changesets)
+                }),
+                color: None,
+            },
+            Tab {
+                key: "history".to_owned(),
+                name: "History".to_owned(),
+                content: Box::new(move |resources: &mut Resources| {
+                    let form = |resources: &mut Resources, content: String| {
+                        crate::phui::page::form(
+                            resources,
+                            "",
+                            Attrs::new().with("action", format!("/D{revision_id}#toc")),
+                            &content,
+                        )
+                    };
+                    match history(resources, diffs, chrome, revision_id, form) {
+                        Ok(html) => html,
+                        Err(error) => {
+                            *failure_ref = Some(error);
+                            String::new()
+                        }
+                    }
+                }),
+                color: None,
+            },
+            Tab {
+                key: "commits".to_owned(),
+                name: "Commits".to_owned(),
+                content: Box::new(|_| String::new()),
+                color: None,
+            },
+        ];
+        layout::tab_group(resources, tabs, "files", false)
+    });
+    let html = contents.render(resources);
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(html),
+    }
+}
+
+/// The strings `differential-populate` passes to the page's scripts.
+const POPULATE_STRINGS: &[&str] = &[
+    "Open in Editor",
+    "Show All Context",
+    "All Context Shown",
+    "Expand File",
+    "Hide Changeset",
+    "Show Path in Repository",
+    "Show Directory in Repository",
+    "View Standalone",
+    "Show Raw File (Left)",
+    "Show Raw File (Right)",
+    "Configure Editor",
+    "Load Changes",
+    "View Side-by-Side Diff",
+    "View Unified Diff",
+    "Change Text Encoding...",
+    "Highlight As...",
+    "View As Document Type...",
+    "Loading...",
+    "Editing Comment",
+    "Jump to next change.",
+    "Jump to previous change.",
+    "Jump to next file.",
+    "Jump to previous file.",
+    "Jump to next inline comment.",
+    "Jump to previous inline comment.",
+    "Jump to the table of contents.",
+    "Edit selected inline comment.",
+    "You must select a comment to edit.",
+    "Reply to selected inline comment or change.",
+    "You must select a comment or change to reply to.",
+    "Reply and quote selected inline comment.",
+    "Mark or unmark selected inline comment as done.",
+    "You must select a comment to mark done.",
+    "Collapse or expand inline comment.",
+    "You must select a comment to hide.",
+    "Jump to next inline comment, including collapsed comments.",
+    "Jump to previous inline comment, including collapsed comments.",
+    "Hide or show the current changeset.",
+    "You must select a file to hide or show.",
+    "Unsaved",
+    "Unsubmitted",
+    "Comments",
+    "Hide \"Done\" Inlines",
+    "Hide Collapsed Inlines",
+    "Hide Older Inlines",
+    "Hide All Inlines",
+    "Show All Inlines",
+    "List Inline Comments",
+    "Display Options",
+    "Hide or show all inline comments.",
+    "Finish editing inline comments before changing display modes.",
+    "Open file in external editor.",
+    "You must select a file to edit.",
+    "You must select a file to open.",
+    "No external editor is configured.",
+    "Hide or show the paths panel.",
+    "Show path in repository.",
+    "Show directory in repository.",
+    "Jump to the comment area.",
+    "Show Changeset",
+    "You must select source text to create a new inline comment.",
+    "New Inline Comment",
+    "Add new inline comment on selected source text.",
+    "Suggest Edit",
+    "Discard Edit",
+];
+
+/// `DifferentialChangesetListView`: each changeset's placeholder
+/// (`DifferentialChangesetDetailView`), then the box.
+pub(super) fn changeset_list(
+    resources: &mut Resources,
+    target: &DiffRow,
+    changesets: &[Changeset],
+    revision_id: i64,
+    formation_id: &mut Option<String>,
+) -> String {
+    resources.require("differential-changeset-view-css");
+    let mut output = String::new();
+    let mut ids = Vec::new();
+    for changeset in changesets {
+        let anchor = anchor_name(changeset);
+        let id = format!("diff-{anchor}");
+        let reference = changeset.id.to_string();
+        // `renderViewOptionsDropdown()`.
+        let mut meta = serde_json::Map::new();
+        meta.insert(
+            "standaloneURI".to_owned(),
+            json!(format!("/differential/changeset/?ref={reference}")),
+        );
+        if changeset.change_type != ChangeType::Add {
+            meta.insert(
+                "leftURI".to_owned(),
+                json!(format!("/differential/changeset/?view=old&ref={reference}")),
+            );
+        }
+        if !matches!(
+            changeset.change_type,
+            ChangeType::Delete | ChangeType::Multicopy
+        ) {
+            meta.insert(
+                "rightURI".to_owned(),
+                json!(format!("/differential/changeset/?view=new&ref={reference}")),
+            );
+        }
+        meta.insert("containerID".to_owned(), json!(id));
+        let mut view_options = Button {
+            text: Some("View Options".to_owned()),
+            icon: Some(Icon::new("fa-bars")),
+            color: Some("grey"),
+            ..Button::link("#")
+        };
+        view_options.view.metadata = Some(Value::Object(meta));
+        view_options
+            .view
+            .sigils
+            .push("differential-view-options".to_owned());
+
+        // `DifferentialChangesetDetailView::render()`.
+        resources.require("differential-changeset-view-css");
+        resources.require("syntax-highlighting-css");
+        resources.init_behavior("phabricator-oncopy");
+        let buttons = div(
+            "differential-changeset-buttons",
+            &view_options.render(resources),
+        );
+        let display = changeset.display_filename();
+        let (path_part, file_part) = match display.rfind('/') {
+            Some(at) => (Some(&display[..=at]), &display[at + 1..]),
+            None => (None, display.as_str()),
+        };
+        let mut display_parts = String::new();
+        if let Some(path) = path_part {
+            display_parts.push_str(&phutil_tag(
+                "span",
+                &Attrs::new().with("class", "diff-banner-path"),
+                Some(&escape(path)),
+            ));
+        }
+        display_parts.push_str(&phutil_tag(
+            "span",
+            &Attrs::new().with("class", "diff-banner-file"),
+            Some(&escape(file_part)),
+        ));
+        let path_parts: Vec<&str> = display.trim_matches('/').split('/').collect();
+        resources.init_behavior("phabricator-clipboard-copy");
+        let mut copy = Button {
+            color: Some("grey"),
+            icon: Some(Icon::new("fa-clipboard")),
+            ..Button::link("#")
+        };
+        copy.view.sigils.push("clipboard-copy".to_owned());
+        copy.view.sigils.push("has-tooltip".to_owned());
+        copy.view.metadata = Some(json!({
+            "tip": "Copy file path",
+            "text": display,
+            "successMessage": "File path copied.",
+            "errorMessage": "Copy of file path failed.",
+        }));
+        let anchor_html = layout::anchor(resources, &anchor, true);
+        let copy_span = crate::phui::javelin_tag_lazy(
+            resources,
+            "span",
+            Attrs::new()
+                .with("class", "differential-changeset-path-copy-button")
+                .with("meta", json!({ "selectID": display, "once": true })),
+            |resources| Some(copy.render(resources)),
+        );
+        let name = javelin_tag(
+            resources,
+            "span",
+            Attrs::new()
+                .with("class", "differential-changeset-path-name")
+                .with("sigil", "changeset-header-path-name"),
+            Some(&escape(&display)),
+        );
+        let header = javelin_tag(
+            resources,
+            "h1",
+            Attrs::new()
+                .with("class", "differential-file-icon-header")
+                .with("sigil", "changeset-header"),
+            Some(&format!("{copy_span}{name}")),
+        );
+        let loading = phutil_tag(
+            "div",
+            &Attrs::new().with("id", &id),
+            Some(&div("differential-loading", "Loading...")),
+        );
+        let content = javelin_tag(
+            resources,
+            "div",
+            Attrs::new()
+                .with("class", "changeset-view-content")
+                .with("sigil", "changeset-view-content"),
+            Some(&loading),
+        );
+        let (icon, color) = path_icon(changeset);
+        let file_icon = match file_part.rsplit_once('.') {
+            Some((_, extension)) => match extension {
+                "psd" | "ai" => "fa-file-image-o",
+                "conf" => "fa-wrench",
+                "wav" | "mp3" | "aiff" => "fa-file-sound-o",
+                "m4v" | "mov" => "fa-file-movie-o",
+                "sql" | "db" => "fa-database",
+                "xls" | "csv" => "fa-file-excel-o",
+                "ics" => "fa-calendar",
+                "zip" | "tar" | "bz" | "tgz" | "gz" => "fa-file-archive-o",
+                "png" | "jpg" | "bmp" | "gif" => "fa-file-picture-o",
+                "doc" | "docx" => "fa-file-word-o",
+                "pdf" => "fa-file-pdf-o",
+                _ => "fa-file-text-o",
+            },
+            None => "fa-file-text-o",
+        };
+        let detail = javelin_tag(
+            resources,
+            "div",
+            Attrs::new()
+                .with("sigil", "differential-changeset")
+                .with(
+                    "meta",
+                    json!({
+                        "left": reference,
+                        "right": reference,
+                        "renderURI": "/differential/changeset/",
+                        "ref": reference,
+                        "autoload": true,
+                        "displayPath": display_parts,
+                        "icon": file_icon,
+                        "pathParts": path_parts,
+                        "symbolPath": display,
+                        "pathIconIcon": icon,
+                        "pathIconColor": color,
+                        "isLowImportance": is_low_importance(changeset),
+                        "editorURITemplate": null,
+                        "editorConfigureURI": "/settings/panel/editor/",
+                        "loaded": false,
+                        "changesetState": null,
+                        "showPathURI": null,
+                        "showDirectoryURI": null,
+                    }),
+                )
+                .with("class", "differential-changeset")
+                .with("id", &id),
+            Some(&format!("{anchor_html}{buttons}{header}{content}")),
+        );
+        output.push_str(&detail);
+        ids.push(id);
+    }
+    resources.require("aphront-tooltip-css");
+    let formation = formation_id
+        .get_or_insert_with(|| resources.unique_id())
+        .clone();
+    let strings: serde_json::Map<String, Value> = POPULATE_STRINGS
+        .iter()
+        .map(|text| ((*text).to_owned(), Value::from(*text)))
+        .collect();
+    resources.init_behavior_with(
+        "differential-populate",
+        json!({
+            "changesetViewIDs": ids,
+            "formationViewID": formation,
+            "inlineURI": format!("/differential/comment/inline/edit/{revision_id}/"),
+            "inlineListURI": format!("/differential/revision/inlines/{revision_id}/"),
+            "isStandalone": null,
+            "pht": strings,
+        }),
+    );
+    let content = phutil_tag(
+        "div",
+        &Attrs::new()
+            .with("class", "differential-review-stage")
+            .with("id", "differential-review-stage"),
+        Some(&output),
+    );
+    let mut list = ObjectBox::new();
+    list.header = Some(Header::new(format!("Diff {}", target.id)));
+    list.background = Some("phui-box-blue-property".to_owned());
+    list.collapsed = true;
+    list.children = Box::new(move |_| content);
+    list.render(resources)
+}

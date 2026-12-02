@@ -67,6 +67,7 @@ mod revision;
 mod revision_edit;
 mod revision_list;
 mod revision_pages;
+mod revision_view;
 mod router;
 mod saved_queries;
 mod search_form;

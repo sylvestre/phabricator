@@ -56,7 +56,7 @@ impl Engine {
 
     /// The side navigation (`addNavigationItems()`), with `selected`
     /// selected.
-    fn navigation(&self, selected: Option<&str>) -> Vec<ListItem> {
+    pub(crate) fn navigation(&self, selected: Option<&str>) -> Vec<ListItem> {
         let mut items = vec![ListItem::label("Queries")];
         for (key, name) in self.builtins {
             let mut item = ListItem::link(*name, format!("{}query/{key}/", self.base));
@@ -84,7 +84,7 @@ impl Engine {
     }
 
     /// Whether the viewer, or everyone, pinned a query of the engine.
-    async fn has_pinned_queries<S: WebState>(
+    pub(crate) async fn has_pinned_queries<S: WebState>(
         &self,
         state: &S,
         viewer: &WebUser,

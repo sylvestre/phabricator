@@ -12,6 +12,7 @@
 //! behaviors and the resources the views require.
 
 pub(crate) mod form;
+pub(crate) mod layout;
 pub(crate) mod page;
 pub(crate) mod views;
 

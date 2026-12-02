@@ -12,11 +12,12 @@ pub const MAGIC_BYTE: u8 = 0x01;
 /// `phui_tags` mentions. PHP numbers the metadata of a tag when
 /// `restore()` renders it, in the order the tags were stored: `restore()`
 /// numbers each mark in that order (`\x02<n>:PHID-...\x02`), for the
-/// caller to replace with the metadata IDs.
+/// caller to replace with the metadata IDs. Icons (`PHUIIconView`) are
+/// marked `\x02icon\x02`: their metadata is empty.
 pub const META_MARK: u8 = 0x02;
 
 static TOKEN: Pattern = Pattern::new(r"\x01\d+Z");
-static META: Pattern = Pattern::new(r"\x02(PHID-[^\x02:]*)\x02");
+static META: Pattern = Pattern::new(r"\x02((?:PHID-|icon)[^\x02:]*)\x02");
 
 /// The stored values, in the order they were stored.
 #[derive(Debug, Default, Clone)]

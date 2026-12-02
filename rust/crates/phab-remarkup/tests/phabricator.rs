@@ -237,6 +237,27 @@ fn review_helper_frontmatter() {
 }
 
 #[test]
+fn phui_views_carry_metadata_marks() {
+    let engine = phabricator::engine(phab_remarkup::Config {
+        phui_tags: true,
+        ..config()
+    });
+    let text = "---\nreviewhelper:\n  severity: nit\n  category: style\n---\nUse {icon thumbs-up}.";
+    let output = engine.markup(text.as_bytes(), Mode::Html).output;
+    let output = String::from_utf8(output.into_bytes()).unwrap();
+    // The block's icon renders as PHP marks it up, the stored icon when
+    // PHP restores it.
+    assert!(
+        output.contains("fa-paint-brush\" data-meta=\"\x02early\x02\""),
+        "{output}"
+    );
+    assert!(
+        output.contains("<span class=\"visual-only phui-icon-view phui-font-fa fa-thumbs-up\" data-meta=\"\x021:icon\x02\" aria-hidden=\"true\"></span>"),
+        "{output}"
+    );
+}
+
+#[test]
 fn markup_is_safe_html() {
     let engine = phabricator::engine(config());
     let output = engine.markup(b"<script>", Mode::Html).output;

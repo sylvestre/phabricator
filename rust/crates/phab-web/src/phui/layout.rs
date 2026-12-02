@@ -1,0 +1,573 @@
+//! More of PHP's views, for the revision page: anchors, info views with
+//! icons, status lists, tab groups, tables, the head thing and the
+//! formation view with its flank (`src/view/phui/`, `src/view/control/`,
+//! `src/view/formation/`, `src/view/layout/`).
+
+use serde_json::{Value, json};
+
+use super::views::{Icon, ListItem, list_view};
+use super::{A, Attrs, Resources, TagView, div, javelin_tag, javelin_tag_lazy, phutil_tag};
+use crate::diff_html::escape;
+
+/// `PhabricatorAnchorView`, with its navigation marker when `marker`.
+pub(crate) fn anchor(resources: &mut Resources, name: &str, marker: bool) -> String {
+    let mut html = String::new();
+    if marker {
+        html.push_str(&javelin_tag(
+            resources,
+            "legend",
+            Attrs::new()
+                .with("class", "phabricator-anchor-navigation-marker")
+                .with("sigil", "marker")
+                .with("meta", json!({ "anchor": name })),
+            Some(""),
+        ));
+    }
+    html.push_str(&phutil_tag(
+        "a",
+        &Attrs::new()
+            .with("name", name)
+            .with("id", name)
+            .with("class", "phabricator-anchor-view"),
+        Some(""),
+    ));
+    html
+}
+
+/// `PHUIInfoView` with its severity's icon (warnings, notices and errors):
+/// a title, and a body of HTML.
+pub(crate) fn info_view_icon(
+    resources: &mut Resources,
+    severity: &str,
+    title: Option<&str>,
+    body: Option<&str>,
+) -> String {
+    let icon = match severity {
+        "error" => Some("fa-exclamation-circle"),
+        "warning" => Some("fa-exclamation-triangle"),
+        "notice" => Some("fa-info-circle"),
+        "success" => Some("fa-check-circle"),
+        "mfa" => Some("fa-lock"),
+        _ => None,
+    };
+    let mut class = format!("phui-info-view phui-info-severity-{severity} grouped");
+    if icon.is_some() {
+        class.push_str(" phui-info-has-icon");
+    }
+    TagView::default().render_lazy(
+        resources,
+        "div",
+        Attrs::new()
+            .with("id", A::Null)
+            .with("class", class)
+            .with("style", A::Null),
+        |resources| {
+            resources.require("phui-info-view-css");
+            let title = title.map(|title| {
+                phutil_tag(
+                    "h1",
+                    &Attrs::new().with("class", "phui-info-view-head"),
+                    Some(&escape(title)),
+                )
+            });
+            let body = body.map(|body| div("phui-info-view-body", body));
+            let icon = icon.map(|icon| {
+                div(
+                    "phui-info-view-icon",
+                    &Icon::new(icon).class("phui-info-icon").render(resources),
+                )
+            });
+            Some(format!(
+                "{}{}{}",
+                icon.unwrap_or_default(),
+                title.unwrap_or_default(),
+                body.unwrap_or_default()
+            ))
+        },
+    )
+}
+
+/// A row of `PHUIStatusListView`: `PHUIStatusItemView`.
+pub(crate) struct StatusItem {
+    /// The icon with its color, and its tooltip.
+    pub(crate) icon: Option<(String, Option<String>)>,
+    /// The target, rendered by the caller.
+    pub(crate) target: String,
+    pub(crate) highlighted: bool,
+}
+
+/// `PHUIStatusListView` of `items`.
+pub(crate) fn status_list(resources: &mut Resources, items: &[StatusItem]) -> String {
+    let mut rows = String::new();
+    for item in items {
+        let classes = if item.highlighted {
+            vec!["phui-status-item-highlighted".to_owned()]
+        } else {
+            Vec::new()
+        };
+        let icon = item.icon.as_ref().map(|(icon, tip)| {
+            let mut icon = Icon::new(icon.clone());
+            if let Some(tip) = tip {
+                resources.init_behavior("phabricator-tooltips");
+                icon = icon
+                    .sigil("has-tooltip")
+                    .metadata(json!({ "tip": tip, "size": 240 }));
+            }
+            icon
+        });
+        let target = item.target.clone();
+        rows.push_str(&TagView::default().render_lazy(
+            resources,
+            "tr",
+            Attrs::new().with("class", classes.join(" ")),
+            move |resources| {
+                let icon = icon.map(|icon| icon.render(resources));
+                let target_cell = phutil_tag(
+                    "td",
+                    &Attrs::new().with("class", "phui-status-item-target"),
+                    Some(&format!("{}{target}", icon.unwrap_or_default())),
+                );
+                let note_cell = phutil_tag(
+                    "td",
+                    &Attrs::new().with("class", "phui-status-item-note"),
+                    Some(""),
+                );
+                Some(format!("{target_cell}{note_cell}"))
+            },
+        ));
+    }
+    resources.require("phui-status-list-view-css");
+    TagView::default().render(
+        resources,
+        "table",
+        Attrs::new().with("class", "phui-status-list-view"),
+        Some(&rows),
+    )
+}
+
+/// A tab of `PHUITabGroupView`: its key, its name and its content, which
+/// renders when the group does.
+pub(crate) struct Tab<'a> {
+    pub(crate) key: String,
+    pub(crate) name: String,
+    pub(crate) content: super::views::Render<'a>,
+    /// `setColor()`: the status color of its menu item.
+    pub(crate) color: Option<&'static str>,
+}
+
+/// `PHUITabGroupView`: the tabs' content IDs come from `ids` (PHP
+/// generates them when the group's attributes are built), the selected
+/// tab is shown, and a single tab hides its menu when `hide_single`.
+pub(crate) fn tab_group(
+    resources: &mut Resources,
+    tabs: Vec<Tab<'_>>,
+    selected: &str,
+    hide_single: bool,
+) -> String {
+    // `getTagAttributes()`: the tabs' content IDs.
+    let ids: Vec<String> = tabs.iter().map(|_| resources.unique_id()).collect();
+    let tab_map: Value = if tabs
+        .iter()
+        .enumerate()
+        .all(|(index, tab)| tab.key == index.to_string())
+    {
+        Value::Array(ids.iter().map(|id| Value::from(id.clone())).collect())
+    } else {
+        Value::Object(
+            tabs.iter()
+                .zip(&ids)
+                .map(|(tab, id)| (tab.key.clone(), Value::from(id.clone())))
+                .collect(),
+        )
+    };
+    // `getTagContent()`: the contents render now, the menu with the tag.
+    resources.init_behavior("phui-tab-group");
+    let count = tabs.len();
+    let mut items = Vec::new();
+    let mut content = String::new();
+    for (tab, id) in tabs.into_iter().zip(ids) {
+        let mut item = ListItem::link(tab.name.clone(), "#");
+        item.view.sigils.push("phui-tab-view".to_owned());
+        item.view.metadata = Some(json!({ "tabKey": tab.key }));
+        if let Some(color) = tab.color {
+            item.view
+                .classes
+                .push(format!("phui-list-item-status-{color}"));
+        }
+        let style = if tab.key == selected {
+            item.selected = true;
+            None
+        } else {
+            Some("display: none;")
+        };
+        items.push(item);
+        let inner = (tab.content)(resources);
+        let inner = TagView::default().render(resources, "div", Attrs::new(), Some(&inner));
+        content.push_str(&javelin_tag(
+            resources,
+            "div",
+            Attrs::new().with("style", style).with("id", id),
+            Some(&inner),
+        ));
+    }
+    let show_menu = !(hide_single && count == 1);
+    TagView::default().render_lazy(
+        resources,
+        "div",
+        Attrs::new()
+            .with("class", "")
+            .with("sigil", "phui-tab-group-view")
+            .with("meta", json!({ "tabMap": tab_map })),
+        move |resources| {
+            let menu = show_menu.then(|| {
+                list_view(
+                    resources,
+                    &items,
+                    &TagView::default(),
+                    Some("phui-list-navbar phui-list-navbar-horizontal"),
+                )
+            });
+            Some(format!("{}{content}", menu.unwrap_or_default()))
+        },
+    )
+}
+
+/// `AphrontTableView`: cells are HTML rendered by the caller; columns
+/// carry a class, whether they show at all, and whether they show on
+/// devices.
+pub(crate) struct Table {
+    pub(crate) headers: Vec<String>,
+    pub(crate) column_classes: Vec<&'static str>,
+    pub(crate) visible: Vec<bool>,
+    pub(crate) device_visible: Vec<bool>,
+    pub(crate) rows: Vec<Vec<Option<String>>>,
+    pub(crate) row_classes: Vec<Option<String>>,
+    pub(crate) class_name: Option<&'static str>,
+    pub(crate) zebra: bool,
+}
+
+impl Table {
+    pub(crate) fn render(&self, resources: &mut Resources) -> String {
+        resources.require("aphront-table-view-css");
+        let column = |index: usize| {
+            let visible = self.visible.get(index).copied().unwrap_or(true);
+            let device = self.device_visible.get(index).copied().unwrap_or(true);
+            let class = self.column_classes.get(index).copied().unwrap_or("");
+            (visible, device, class)
+        };
+        let mut table = String::new();
+        if !self.headers.is_empty() {
+            let mut cells = String::new();
+            for (index, header) in self.headers.iter().enumerate() {
+                let (visible, device, class) = column(index);
+                if !visible {
+                    continue;
+                }
+                let mut classes = Vec::new();
+                if !class.is_empty() {
+                    classes.push(class);
+                }
+                if !device {
+                    classes.push("aphront-table-view-nodevice");
+                }
+                let class = (!classes.is_empty()).then(|| classes.join(" "));
+                cells.push_str(&phutil_tag(
+                    "th",
+                    &Attrs::new().with("class", class),
+                    Some(header),
+                ));
+            }
+            table.push_str(&phutil_tag("tr", &Attrs::new(), Some(&cells)));
+        }
+        for (row_index, row) in self.rows.iter().enumerate() {
+            let mut cells = String::new();
+            for (index, value) in row.iter().enumerate() {
+                let (visible, device, class) = column(index);
+                if !visible {
+                    continue;
+                }
+                let mut class = class.to_owned();
+                if !device {
+                    class = format!("{class} aphront-table-view-nodevice")
+                        .trim()
+                        .to_owned();
+                }
+                let class = (!class.is_empty()).then_some(class);
+                cells.push_str(&phutil_tag(
+                    "td",
+                    &Attrs::new().with("class", class),
+                    Some(value.as_deref().unwrap_or_default()),
+                ));
+            }
+            let mut class = self.row_classes.get(row_index).cloned().flatten();
+            if self.zebra && row_index % 2 == 1 {
+                class = Some(match class {
+                    Some(class) => format!("alt alt-{class}"),
+                    None => "alt".to_owned(),
+                });
+            }
+            table.push_str(&phutil_tag(
+                "tr",
+                &Attrs::new().with("class", class),
+                Some(&cells),
+            ));
+        }
+        let mut classes = vec!["aphront-table-view"];
+        if let Some(class) = self.class_name {
+            classes.push(class);
+        }
+        let html = phutil_tag(
+            "table",
+            &Attrs::new().with("class", classes.join(" ")),
+            Some(&table),
+        );
+        div("aphront-table-wrap", &html)
+    }
+}
+
+/// `PHUIHeadThingView` of the small size: an image linking to `href`, and
+/// HTML content.
+pub(crate) fn head_thing(
+    resources: &mut Resources,
+    image: Option<(&str, &str)>,
+    content: &str,
+) -> String {
+    resources.require("phui-head-thing-view-css");
+    let mut classes = vec!["phui-head-thing-view".to_owned()];
+    if image.is_some() {
+        classes.push("phui-head-has-image".to_owned());
+    }
+    classes.push("head-thing-small".to_owned());
+    let image = image.map(|(uri, href)| {
+        javelin_tag(
+            resources,
+            "a",
+            Attrs::new()
+                .with("class", "phui-head-thing-image")
+                .with("style", format!("background-image: url({uri});"))
+                .with("href", href)
+                .with("aural", false),
+            Some(""),
+        )
+    });
+    TagView::default().render(
+        resources,
+        "div",
+        Attrs::new().with("class", classes.join(" ")),
+        Some(&format!("{}{content}", image.unwrap_or_default())),
+    )
+}
+
+/// `PHUIFormationView` with a flank column (the paths panel of
+/// `DifferentialFileTreeEngine`), its resizer, and a content column.
+pub(crate) struct Formation {
+    pub(crate) header_text: &'static str,
+    pub(crate) width: i64,
+    pub(crate) visible: bool,
+    pub(crate) min_width: i64,
+    pub(crate) max_width: i64,
+    /// The expander's tooltip and the settings keys, for logged-in viewers.
+    pub(crate) expander_tooltip: Option<&'static str>,
+    pub(crate) visible_key: Option<&'static str>,
+    pub(crate) width_key: Option<&'static str>,
+    pub(crate) head: Vec<ListItem>,
+    pub(crate) tail: Vec<ListItem>,
+}
+
+impl Formation {
+    /// Renders the formation; `content` renders the content column and
+    /// returns its HTML, and `formation_id` gives the formation's ID when
+    /// the content asked for it first (`getID()` is lazy).
+    pub(crate) fn render(
+        &self,
+        resources: &mut Resources,
+        content: impl FnOnce(&mut Resources, &mut Option<String>) -> String,
+    ) -> String {
+        resources.require("phui-formation-view-css");
+        // The flank's cell.
+        let flank_item_id = resources.unique_id();
+        let mut style = vec![format!("width: {}px;", self.width)];
+        if !self.visible {
+            style.push("display: none;".to_owned());
+        }
+        let head_id = resources.unique_id();
+        let body_id = resources.unique_id();
+        let tail_id = resources.unique_id();
+        let hide_icon = Icon::new("fa-chevron-left grey").render(resources);
+        let hide = javelin_tag(
+            resources,
+            "div",
+            Attrs::new().with("sigil", "phui-flank-header-hide").with(
+                "class",
+                "phui-flank-header-hide phui-flank-header-hide-left",
+            ),
+            Some(&hide_icon),
+        );
+        let header = div(
+            "phui-flank-header",
+            &format!(
+                "{}{hide}",
+                div("phui-flank-header-text", &escape(self.header_text))
+            ),
+        );
+        let flank_id = resources.unique_id();
+        let head = list_view(resources, &self.head, &TagView::default(), None);
+        let tail = list_view(resources, &self.tail, &TagView::default(), None);
+        let flank = phutil_tag(
+            "div",
+            &Attrs::new()
+                .with("id", &flank_id)
+                .with("class", "phui-flank-view phui-flank-view-fixed")
+                .with("style", format!("width: {}px;", self.width)),
+            Some(&format!(
+                "{}{}{}",
+                phutil_tag(
+                    "div",
+                    &Attrs::new()
+                        .with("id", &head_id)
+                        .with("class", "phui-flank-view-head"),
+                    Some(&format!("{header}{head}")),
+                ),
+                phutil_tag(
+                    "div",
+                    &Attrs::new()
+                        .with("id", &body_id)
+                        .with("class", "phui-flank-view-body"),
+                    Some(""),
+                ),
+                phutil_tag(
+                    "div",
+                    &Attrs::new()
+                        .with("id", &tail_id)
+                        .with("class", "phui-flank-view-tail"),
+                    Some(&tail),
+                ),
+            )),
+        );
+        let mut cells = phutil_tag(
+            "td",
+            &Attrs::new()
+                .with("id", &flank_item_id)
+                .with("style", style.join(" "))
+                .with("class", "phui-formation-desktop-only"),
+            Some(&flank),
+        );
+        // The resizer's cell.
+        let resizer_item_id = resources.unique_id();
+        let resizer_id = resources.unique_id();
+        let mut style = vec!["width: 8px;".to_owned()];
+        if !self.visible {
+            style.push("display: none;".to_owned());
+        }
+        let resizer = phutil_tag(
+            "div",
+            &Attrs::new()
+                .with("id", &resizer_id)
+                .with("class", "phui-formation-resizer")
+                .with("style", "width: 8px;"),
+            Some(""),
+        );
+        cells.push_str(&phutil_tag(
+            "td",
+            &Attrs::new()
+                .with("id", &resizer_item_id)
+                .with("style", style.join(" "))
+                .with("class", "phui-formation-desktop-only"),
+            Some(&resizer),
+        ));
+        // The content's cell, with the flank's expander.
+        let content_item_id = resources.unique_id();
+        let mut formation_id = None;
+        let content = div(
+            "phui-formation-view-content",
+            &content(resources, &mut formation_id),
+        );
+        let expander_id = resources.unique_id();
+        let expander_icon = Icon::new("fa-chevron-right grey").render(resources);
+        let expander = javelin_tag(
+            resources,
+            "div",
+            Attrs::new()
+                .with("id", &expander_id)
+                .with(
+                    "class",
+                    "phui-formation-view-expander phui-formation-view-expander-left",
+                )
+                .with("sigil", "has-tooltip")
+                .with("style", "display: none")
+                .with(
+                    "meta",
+                    json!({ "tip": self.expander_tooltip, "align": "E" }),
+                ),
+            Some(&div("phui-formation-view-expander-icon", &expander_icon)),
+        );
+        cells.push_str(&phutil_tag(
+            "td",
+            &Attrs::new()
+                .with("id", &content_item_id)
+                .with("style", "")
+                .with("class", ""),
+            Some(&format!("{content}{expander}")),
+        ));
+        let resizer_details = json!({
+            "itemID": resizer_item_id,
+            "controlID": resizer_id,
+            "widthKey": self.width_key,
+            "visibleKey": self.visible_key,
+            "minimumWidth": self.min_width,
+            "maximumWidth": self.max_width,
+        });
+        let items = json!([
+            {
+                "itemID": flank_item_id,
+                "width": self.width,
+                "isVisible": self.visible,
+                "isRightAligned": false,
+                "expanderID": expander_id,
+                "resizer": resizer_details,
+                "column": {
+                    "type": "flank",
+                    "nodeID": flank_id,
+                    "isFixed": true,
+                    "headID": head_id,
+                    "bodyID": body_id,
+                    "tailID": tail_id,
+                },
+            },
+            {
+                "itemID": resizer_item_id,
+                "width": 8,
+                "isVisible": self.visible,
+                "isRightAligned": null,
+                "expanderID": null,
+                "resizer": null,
+                "column": null,
+            },
+            {
+                "itemID": content_item_id,
+                "width": null,
+                "isVisible": true,
+                "isRightAligned": null,
+                "expanderID": null,
+                "resizer": null,
+                "column": null,
+            },
+        ]);
+        let formation_id = formation_id.unwrap_or_else(|| resources.unique_id());
+        let body = phutil_tag(
+            "tbody",
+            &Attrs::new(),
+            Some(&phutil_tag("tr", &Attrs::new(), Some(&cells))),
+        );
+        javelin_tag_lazy(
+            resources,
+            "table",
+            Attrs::new()
+                .with("id", formation_id)
+                .with("class", "phui-formation-view")
+                .with("sigil", "phuix-formation-view")
+                .with("meta", json!({ "items": items })),
+            |_| Some(body),
+        )
+    }
+}

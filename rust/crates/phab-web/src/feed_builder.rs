@@ -25,7 +25,6 @@ use std::collections::HashMap;
 use phab_app_differential::title::Part;
 use phab_app_feed::story::{self, Column, Order, Page, StoryError, Unported, VisibleStory};
 use phab_core::{Phid, PhidType};
-use serde_json::json;
 
 use crate::error::PageError;
 use crate::hovercard::Handle;
@@ -504,34 +503,7 @@ impl Feed {
     /// What `loadAllFromRows()` renders as it loads the stories: the
     /// mentions of their comments, each a `PHUITagView` with a hovercard.
     pub(crate) fn render_markup(&mut self, resources: &mut Resources) {
-        for output in &mut self.markup {
-            if !output.contains('\x02') {
-                continue;
-            }
-            let mut marks: Vec<(usize, String, String)> = Vec::new();
-            let mut rest = output.as_str();
-            while let Some(start) = rest.find('\x02') {
-                let after = &rest[start + 1..];
-                let Some(end) = after.find('\x02') else {
-                    break;
-                };
-                let mark = &after[..end];
-                if let Some((number, phid)) = mark.split_once(':')
-                    && let Ok(number) = number.parse()
-                {
-                    marks.push((number, phid.to_owned(), format!("\x02{mark}\x02")));
-                }
-                rest = &after[end + 1..];
-            }
-            marks.sort_by_key(|(number, _, _)| *number);
-            for (_, phid, mark) in marks {
-                // `PHUITagView::getTagAttributes()`.
-                resources.require("phui-tag-view-css");
-                resources.init_behavior("phui-hovercards");
-                let id = resources.add_metadata(json!({"hovercardSpec": {"objectPHID": phid}}));
-                *output = output.replacen(&mark, &id, 1);
-            }
-        }
+        crate::remarkup::number_all_marks(resources, &mut self.markup, None);
     }
 
     /// `buildView()`: the stories render now; the box with the headers of

@@ -39,6 +39,42 @@ pub fn render(name: &[u8], color: Option<&[u8]>, spin: bool) -> Markup {
     )
 }
 
+/// `PHUIIconView`, as Phabricator's `PhabricatorIconRemarkupRule` stores
+/// it: its metadata is a mark ([`crate::storage::META_MARK`] around
+/// `icon`) the caller numbers.
+pub fn render_phui(name: &[u8], color: Option<&[u8]>, spin: bool) -> Markup {
+    let mut class = [b"visual-only phui-icon-view phui-font-fa fa-", name].concat();
+    let mut extra: Vec<&[u8]> = Vec::new();
+    if let Some(color) = color {
+        extra.push(color);
+    }
+    if spin {
+        extra.push(b"ph-spin");
+    }
+    let extra = extra.join(&b' ');
+    if !extra.is_empty() {
+        class.push(b' ');
+        class.extend_from_slice(&extra);
+    }
+    let meta = [
+        crate::storage::META_MARK,
+        b'i',
+        b'c',
+        b'o',
+        b'n',
+        crate::storage::META_MARK,
+    ];
+    markup::tag(
+        "span",
+        &[
+            ("class", Some(&class)),
+            ("data-meta", Some(&meta)),
+            ("aria-hidden", Some(b"true")),
+        ],
+        Content::One(&Markup::default()),
+    )
+}
+
 fn is_color(name: &[u8]) -> bool {
     std::str::from_utf8(name).is_ok_and(|name| COLORS.binary_search(&name).is_ok())
 }
@@ -67,6 +103,9 @@ impl InlineRule for Icon {
                 _ => None,
             };
             let spin = parsed.get(&b"spin"[..]).is_some_and(OptionValue::is_truthy);
+            if cx.config().phui_tags {
+                return cx.store_text(render_phui(icon, color, spin));
+            }
             cx.store_text(render(icon, color, spin))
         }))
     }

@@ -264,6 +264,15 @@ pub(crate) struct Action {
     /// Children, rendered by the caller (views without metadata or IDs).
     pub(crate) children: Option<String>,
     pub(crate) disabled: bool,
+    /// `setMetadata()`.
+    pub(crate) metadata: Option<Value>,
+    /// `setColor()`: a class (`red`).
+    pub(crate) color: Option<&'static str>,
+    /// `setSubmenu()`: actions shown under this one, hidden at first.
+    pub(crate) submenu: Vec<Action>,
+    /// `setRenderAsForm()`: a form posting to the link, with the page's
+    /// CSRF token.
+    pub(crate) form_csrf: Option<String>,
 }
 
 impl Action {
@@ -282,15 +291,18 @@ impl Action {
         }
     }
 
-    fn render(&self, resources: &mut Resources) -> String {
+    /// `getItems()` then `render()` of each: this action, then the actions
+    /// of its submenu, hidden and indented.
+    fn render_items(&self, resources: &mut Resources, depth: usize, id: Option<String>) -> String {
         let caret_id = resources.unique_id();
-        let _ = caret_id;
-        let sigils: Vec<&str> = self
-            .workflow
-            .then_some("workflow")
-            .into_iter()
-            .chain(self.sigils.iter().copied())
-            .collect();
+        let mut sigils: Vec<&str> = Vec::new();
+        if self.workflow {
+            sigils.push("workflow");
+        }
+        if !self.submenu.is_empty() {
+            sigils.push("keep-open");
+        }
+        sigils.extend(self.sigils.iter().copied());
         let sigils = (!sigils.is_empty()).then(|| sigils.join(" "));
         let icon = |resources: &mut Resources| {
             self.icon.as_ref().map(|icon| {
@@ -305,35 +317,74 @@ impl Action {
             })
         };
         let name = escape(&self.name);
+        let meta = self.metadata.clone().map_or(A::Null, A::Meta);
         let item = if let Some(href) = &self.href {
-            let (target, rel) = if self.open_in_new_window {
-                (Some("_blank"), Some("noreferrer"))
+            if let Some(csrf) = &self.form_csrf {
+                let content = format!("{}{name}", icon(resources).unwrap_or_default());
+                let button = javelin_tag(
+                    resources,
+                    "button",
+                    Attrs::new().with("class", "phabricator-action-view-item"),
+                    Some(&content),
+                );
+                super::page::form(
+                    resources,
+                    csrf,
+                    Attrs::new()
+                        .with("action", href)
+                        .with("method", "POST")
+                        .with("sigil", sigils)
+                        .with("meta", meta),
+                    &button,
+                )
             } else {
-                (None, None)
-            };
-            let attributes = Attrs::new()
-                .with("href", href)
-                .with("class", "phabricator-action-view-item")
-                .with("target", target)
-                .with("rel", rel)
-                .with("sigil", sigils)
-                .with("meta", A::Null);
-            let content = format!("{}{name}", icon(resources).unwrap_or_default());
-            javelin_tag(resources, "a", attributes, Some(&content))
+                let (target, rel) = if self.open_in_new_window {
+                    (Some("_blank"), Some("noreferrer"))
+                } else {
+                    (None, None)
+                };
+                let attributes = Attrs::new()
+                    .with("href", href)
+                    .with("class", "phabricator-action-view-item")
+                    .with("target", target)
+                    .with("rel", rel)
+                    .with("sigil", sigils)
+                    .with("meta", meta);
+                javelin_tag_lazy(resources, "a", attributes, |resources| {
+                    let caret = (!self.submenu.is_empty()).then(|| {
+                        phutil_tag(
+                            "span",
+                            &Attrs::new()
+                                .with("class", "caret-right")
+                                .with("id", &caret_id),
+                            Some(""),
+                        )
+                    });
+                    Some(format!(
+                        "{}{name}{}",
+                        icon(resources).unwrap_or_default(),
+                        caret.unwrap_or_default()
+                    ))
+                })
+            }
         } else {
             let attributes = Attrs::new()
                 .with("class", "phabricator-action-view-item")
                 .with("sigil", sigils);
-            let content = format!(
-                "{}{name}{}",
-                icon(resources).unwrap_or_default(),
-                self.children.clone().unwrap_or_default()
-            );
-            javelin_tag(resources, "span", attributes, Some(&content))
+            javelin_tag_lazy(resources, "span", attributes, |resources| {
+                Some(format!(
+                    "{}{name}{}",
+                    icon(resources).unwrap_or_default(),
+                    self.children.clone().unwrap_or_default()
+                ))
+            })
         };
         let mut classes = vec!["phabricator-action-view".to_owned()];
         if self.disabled {
             classes.push("phabricator-action-view-disabled".to_owned());
+        }
+        if !self.submenu.is_empty() {
+            classes.push("phabricator-action-view-submenu".to_owned());
         }
         if self.href.is_some() {
             classes.push("phabricator-action-view-href".to_owned());
@@ -341,17 +392,40 @@ impl Action {
         if self.icon.is_some() {
             classes.push("action-has-icon".to_owned());
         }
+        if let Some(color) = self.color {
+            classes.push(color.to_owned());
+        }
         if let Some(kind) = self.kind {
             classes.push(format!("phabricator-action-view-{kind}"));
         }
-        let id = resources.unique_id();
+        let mut style = Vec::new();
+        if depth > 0 {
+            style.push("display: none;".to_owned());
+            style.push(format!("margin-left: {}px;", depth * 16));
+        }
+        let mut child_ids = Vec::new();
+        let (sigil, meta) = if self.submenu.is_empty() {
+            (A::Null, A::Null)
+        } else {
+            resources.init_behavior("phui-submenu");
+            child_ids = self.submenu.iter().map(|_| resources.unique_id()).collect();
+            (
+                A::from("phui-submenu"),
+                A::Meta(json!({ "itemIDs": child_ids, "caretID": caret_id })),
+            )
+        };
+        let id = id.unwrap_or_else(|| resources.unique_id());
         let attributes = Attrs::new()
             .with("id", id)
             .with("class", classes.join(" "))
-            .with("style", "")
-            .with("sigil", A::Null)
-            .with("meta", A::Null);
-        javelin_tag(resources, "li", attributes, Some(&item))
+            .with("style", style.join(" "))
+            .with("sigil", sigil)
+            .with("meta", meta);
+        let mut html = javelin_tag(resources, "li", attributes, Some(&item));
+        for (child, id) in self.submenu.iter().zip(child_ids) {
+            html.push_str(&child.render_items(resources, depth + 1, Some(id)));
+        }
+        html
     }
 }
 
@@ -372,7 +446,7 @@ pub(crate) fn action_list_with_id(
     resources.require("phabricator-action-list-view-css");
     let items: String = actions
         .iter()
-        .map(|action| action.render(resources))
+        .map(|action| action.render_items(resources, 0, None))
         .collect();
     TagView {
         id: id.map(str::to_owned),
@@ -409,6 +483,8 @@ pub(crate) struct ListItem {
     pub(crate) rel: Option<&'static str>,
     /// Children, rendered by the caller when PHP renders the item.
     pub(crate) children: String,
+    /// `setKeyCommand()`: the key shown after the name.
+    pub(crate) key_command: Option<&'static str>,
     pub(crate) view: TagView,
 }
 
@@ -480,6 +556,29 @@ impl ListItem {
             }
             None => (A::Null, "", None),
         };
+        let (meta, sigil) = match self.key_command {
+            Some(key) => {
+                let mut meta = match meta {
+                    A::Meta(Value::Object(map)) => map,
+                    _ => serde_json::Map::new(),
+                };
+                meta.insert("keyCommand".to_owned(), Value::from(key));
+                let sigil = if sigil.is_empty() {
+                    "has-key-command".to_owned()
+                } else {
+                    format!("{sigil} has-key-command")
+                };
+                (A::Meta(Value::Object(meta)), sigil)
+            }
+            None => (meta, sigil.to_owned()),
+        };
+        let key_command = self.key_command.map(|key| {
+            phutil_tag(
+                "span",
+                &Attrs::new().with("class", "keyboard-shortcut-key"),
+                Some(&escape(key)),
+            )
+        });
         let item_attributes = Attrs::new()
             .with("href", self.href.clone())
             .with(
@@ -510,10 +609,11 @@ impl ListItem {
                         .render(resources)
                 });
                 Some(format!(
-                    "{}{}{}",
+                    "{}{}{}{}",
                     icon.unwrap_or_default(),
                     self.children,
-                    name.unwrap_or_default()
+                    name.unwrap_or_default(),
+                    key_command.unwrap_or_default()
                 ))
             },
         );
@@ -645,6 +745,8 @@ pub(crate) fn crumbs(
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Header {
     pub(crate) text: String,
+    /// `setHeader()` with HTML instead of text.
+    pub(crate) text_html: Option<String>,
     /// `setProfileHeader()`.
     pub(crate) profile: bool,
     pub(crate) action_links: Vec<Button>,
@@ -722,7 +824,8 @@ impl Header {
                 .render(resources)
         });
         let text_tag = self.text_tag.as_ref().map(|tag| tag.render(resources));
-        let mut text = format!("{}{}", escape(&self.text), text_tag.unwrap_or_default());
+        let text = self.text_html.clone().unwrap_or_else(|| escape(&self.text));
+        let mut text = format!("{text}{}", text_tag.unwrap_or_default());
         if let Some(href) = &self.href {
             text = phutil_tag("a", &Attrs::new().with("href", href), Some(&text));
         }
@@ -1261,6 +1364,8 @@ pub(crate) struct ObjectBox<'a> {
     pub(crate) object_list: Option<ObjectList>,
     /// `setFlush()`.
     pub(crate) flush: bool,
+    /// `setCollapsed()`.
+    pub(crate) collapsed: bool,
     /// `setID()`, `addSigil()` and `setMetadata()`.
     pub(crate) view: TagView,
 }
@@ -1278,6 +1383,7 @@ impl ObjectBox<'_> {
             children: Box::new(|_| String::new()),
             object_list: None,
             flush: false,
+            collapsed: false,
             view: TagView::default(),
         }
     }
@@ -1295,6 +1401,9 @@ impl ObjectBox<'_> {
         ];
         if self.flush {
             classes.push("phui-object-box-flush");
+        }
+        if self.collapsed {
+            classes.push("phui-object-box-collapsed");
         }
         if let Some(background) = &self.background {
             classes.push(background);

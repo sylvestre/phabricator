@@ -179,7 +179,7 @@ impl SavedQuery {
 }
 
 /// `(int)` of a string: its leading digits, after whitespace and a sign.
-fn int_cast(text: &str) -> i64 {
+pub(crate) fn int_cast(text: &str) -> i64 {
     let text = text.trim_start();
     let (sign, digits) = match text.strip_prefix('-') {
         Some(rest) => (-1, rest),
