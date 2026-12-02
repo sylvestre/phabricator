@@ -1579,7 +1579,7 @@ mod tests {
             "<span><a href=\"http://bmo.test/show_bug.cgi?id=123\" class=\"bug-number\">\
              Bug 123</a> - Fix &lt;it&gt;</span>"
         );
-        assert!(markup_header("bug #7: x", "http://bmo.test/").contains("Bug #7"));
+        assert!(markup_header("bug #7: x", "http://bmo.test/").contains(">bug #7</a>: x"));
         assert_eq!(markup_header("Fix bug 1", "http://bmo.test"), "Fix bug 1");
     }
 }
