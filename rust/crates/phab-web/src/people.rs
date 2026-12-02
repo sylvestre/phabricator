@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use askama::Template;
-use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_differential::storage::{self, Revision};
 use phab_app_people::profile;
 use phab_app_project as project;
@@ -17,6 +18,7 @@ use crate::feed::{self, StoryItem};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{remarkup, time};
 
@@ -108,9 +110,22 @@ async fn projects<S: WebState>(
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(username): Path<String>,
+    RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<Profile>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return crate::people_profile::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            &username,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, application::PEOPLE)
         .await?;
@@ -173,7 +188,8 @@ pub(crate) async fn show<S: WebState>(
         user_id: user.id,
         user_name: user.user_name,
         real_name: user.real_name,
-    }))
+    })
+    .into_response())
 }
 
 /// `buildRevisionsView()` shows this many revisions.

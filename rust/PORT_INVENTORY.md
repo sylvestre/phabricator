@@ -639,7 +639,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/people/revisions/{id}/` | `PhabricatorPeopleProfileRevisionsController` | Rust | new: recent revisions of a user |
 | `/people/picture/{id}/` | `PhabricatorPeopleProfilePictureController` | not ported | write (form or action) |
 | `/people/manage/{id}/` | `PhabricatorPeopleProfileManageController` | partial | details, timeline and the actions, which link to PHP; timelines with custom field changes or comments 421 |
-| `/p/{username}/` | `PhabricatorPeopleProfileViewController` | Rust | profile |
+| `/p/{username}/` | `PhabricatorPeopleProfileViewController` | Rust | profile. Phabricator style (`people_profile.rs`, `feed_builder.rs`): PHP's page byte for byte, CSRF tokens and the brand aside, with the people profile menu's builtin items, the details (since, roles, availability, Mozilla's review queue), the recent activity the feed builder draws, the projects and the calendar's three empty days; users who don't exist, administrators, bots, mailing lists, unapproved or unverified accounts (header tags), blurbs, users who are away or invited to events, custom menu items, stories the feed builder doesn't draw and the chrome's fallbacks go to PHP |
 
 ### Policy (`PhabricatorPolicyApplication`)
 

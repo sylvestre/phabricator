@@ -1,0 +1,495 @@
+//! A user's profile in the Phabricator style
+//! (`PhabricatorPeopleProfileViewController`): the people profile menu,
+//! the header, the user's details, recent activity
+//! ([`crate::feed_builder`]), projects and calendar.
+//!
+//! Left to PHP (`421`), on top of what the page's chrome and the feed
+//! builder can't draw: users who don't exist, users with header tags
+//! (administrators, bots, mailing lists, unapproved accounts, unverified
+//! addresses), a blurb, an away status, calendar invitations, profile
+//! menus with custom items, and project images or icons Rust can't find.
+
+use axum::http::HeaderMap;
+use axum::response::Response;
+use phab_app_people::profile;
+use phab_app_project::typeahead::Icons;
+use phab_core::Phid;
+use phab_db::DbError;
+use serde_json::Value;
+
+use crate::diff_html::escape;
+use crate::error::PageError;
+use crate::people_search::PEOPLE;
+use crate::phui::page::{self, Chrome, Page, SideNav};
+use crate::phui::views::{
+    Attribute, Button, Crumb, DeferredPiece, Header, Icon, ListItem, ObjectBox, ObjectItem,
+    ObjectList, Tag, info_view, property_list,
+};
+use crate::phui::{Attrs, Resources, TagView, div, phutil_tag};
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// `buildProjectsView()` lists this many projects.
+const PROJECT_LIMIT: usize = 5;
+/// `buildPeopleFeed()` shows this many stories.
+const ACTIVITY_LIMIT: usize = 100;
+
+/// Whether the user is invited to calendar events, whose days the profile
+/// lists.
+async fn has_invitations<S: WebState>(state: &S, user: &Phid) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE inviteePHID = ? LIMIT 1",
+        database.table("calendar", "calendar_eventinvitee")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(user.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .is_some())
+}
+
+/// Whether the people profile menu of `user` has configured items.
+async fn has_menu_items<S: WebState>(state: &S, user: &Phid) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE profilePHID = ? LIMIT 1",
+        database.table("search", "search_profilepanelconfiguration")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(user.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .is_some())
+}
+
+/// `PHUICalendarWeekView` of three days without events, in a box
+/// (`buildCalendarDayView()`).
+fn calendar_box(resources: &mut Resources, chrome: &Chrome, user_name: &str) -> String {
+    let mut days = String::new();
+    for (offset, title) in chrome.next_days(3).into_iter().enumerate() {
+        let title = match offset {
+            0 => "Today".to_owned(),
+            1 => "Tomorrow".to_owned(),
+            _ => title,
+        };
+        // `PHUICalendarWidgetView` around a `PHUICalendarListView` in its
+        // blank state.
+        resources.require("phui-calendar-list-css");
+        let mut day_box = ObjectBox::new();
+        day_box.header = Some(Header::new(title));
+        day_box.flush = true;
+        day_box.children = Box::new(|resources: &mut Resources| {
+            resources.require("phui-calendar-css");
+            resources.require("phui-calendar-list-css");
+            resources.init_behavior("phabricator-tooltips");
+            let empty = phutil_tag(
+                "li",
+                &Attrs::new().with("class", "phui-calendar-list-item-empty"),
+                Some("Clear sailing ahead."),
+            );
+            let list = phutil_tag(
+                "ul",
+                &Attrs::new().with("class", "phui-calendar-list"),
+                Some(&empty),
+            );
+            TagView::default().render(
+                resources,
+                "div",
+                Attrs::new()
+                    .with("sigil", "calendar-event-list")
+                    .with("class", "phui-calendar-event-list"),
+                Some(&list),
+            )
+        });
+        let day_box = day_box.render(resources);
+        days.push_str(
+            &TagView {
+                classes: vec!["calendar-day-view-sidebar".to_owned()],
+                ..TagView::default()
+            }
+            .render(
+                resources,
+                "div",
+                Attrs::new().with("class", "phui-calendar-list-container"),
+                Some(&day_box),
+            ),
+        );
+    }
+    let user: String = form_urlencoded::byte_serialize(user_name.as_bytes()).collect();
+    let mut calendar = ObjectBox::new();
+    calendar.header = Some(Header {
+        href: Some(format!("/calendar/?invited={user}#R")),
+        ..Header::new("Calendar")
+    });
+    calendar.classes.push("calendar-profile-box".to_owned());
+    calendar.background = Some("phui-box-blue-property".to_owned());
+    calendar.children = Box::new(move |_| days);
+    calendar.render(resources)
+}
+
+/// `GET /p/<username>/` in the Phabricator style.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's steps, in the order PHP renders them"
+)]
+pub(crate) async fn render<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    username: &str,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("a query string"));
+    }
+    viewer.require_application(state, PEOPLE.class).await?;
+    let database = state.database();
+    let config = state.config();
+    let user = phab_auth::user::load_users_by_username(database, &[username])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(PageError::Fallback("a user who doesn't exist"))?;
+    // `buildProfileHeader()`'s tags.
+    if user.is_admin
+        || !user.is_approved
+        || user.is_system_agent
+        || user.is_mailing_list
+        || !user.is_email_verified
+    {
+        return Err(PageError::Fallback("the header tags of a profile"));
+    }
+    let user_profile = profile::load_profile(database, &user.phid).await?;
+    if !user_profile.blurb.is_empty() {
+        return Err(PageError::Fallback("a blurb"));
+    }
+    if phab_auth::user::any_away(database, std::slice::from_ref(&user.phid), state.now()).await?
+        != Some(false)
+    {
+        return Err(PageError::Fallback("a user who is away"));
+    }
+    if has_menu_items(state, &user.phid).await? {
+        return Err(PageError::Fallback("a profile menu with custom items"));
+    }
+    // The availability needs Calendar installed, its box a viewer who can
+    // use it.
+    let (installed, usable) = match viewer
+        .require_application(state, "PhabricatorCalendarApplication")
+        .await
+    {
+        Ok(()) => (true, true),
+        Err(PageError::NotFound) => (false, false),
+        Err(PageError::PolicyDenied) => (true, false),
+        Err(other) => return Err(other),
+    };
+    let calendar = usable && !user.is_disabled;
+    if calendar && has_invitations(state, &user.phid).await? {
+        return Err(PageError::Fallback("calendar invitations"));
+    }
+    let picture = phab_app_people::profile_image::cached_uri(database, config, &user)
+        .await?
+        .ok_or(PageError::Fallback("profile images PHP must cache"))?;
+    let date_created = profile::date_created(database, &user.phid)
+        .await?
+        .ok_or(PageError::Fallback("a user Rust can't load"))?;
+    let reviewed =
+        phab_app_differential::storage::load_open_revisions_reviewed_by(database, &user.phid)
+            .await?;
+    let reviewed = phab_app_differential::storage::visible_revisions(
+        database,
+        config,
+        &viewer.user.viewer(),
+        reviewed,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let review_queue = crate::people::review_queue_length(&reviewed, &user.phid);
+
+    // `buildProjectsView()`: the active projects, by name.
+    let mut projects: Vec<phab_app_project::Project> =
+        phab_app_project::storage::load_member_projects(database, &user.phid)
+            .await?
+            .into_iter()
+            .filter(|project| !project.is_archived())
+            .collect();
+    let (mut projects, _) = phab_app_project::policy::visible_projects(
+        database,
+        config,
+        &viewer.user.viewer(),
+        std::mem::take(&mut projects),
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    if projects.iter().any(|project| project.parent_phid.is_some()) {
+        return Err(PageError::Fallback("subprojects and milestones"));
+    }
+    projects.sort_by_cached_key(|project| project.name.to_lowercase());
+    let project_count = projects.len();
+    projects.truncate(PROJECT_LIMIT);
+    let images = crate::datasource::project_images(state, viewer, &projects).await?;
+    let icons = Icons::load(config);
+    let mut project_items = Vec::new();
+    for project in &projects {
+        let (Some(Value::String(icon)), Some(Value::String(icon_name))) =
+            (icons.display_icon(project), icons.display_name(project))
+        else {
+            return Err(PageError::Fallback("unusual project icons"));
+        };
+        let image = images
+            .get(&project.phid)
+            .ok_or(PageError::Fallback("a project image Rust can't find"))?;
+        let mut item = ObjectItem {
+            header: project.name.clone(),
+            href: Some(format!("/project/view/{}/", project.id)),
+            image_uri: Some(image.clone()),
+            ..ObjectItem::default()
+        };
+        item.attributes.push(Attribute::Deferred(vec![
+            DeferredPiece::Icon(Box::new(Icon::new(icon))),
+            DeferredPiece::Html(format!(" {}", escape(&icon_name))),
+        ]));
+        project_items.push(item);
+    }
+
+    let mut feed = crate::feed_builder::load(
+        state,
+        viewer,
+        crate::feed_builder::Query {
+            references: Some(std::slice::from_ref(&user.phid)),
+            after: None,
+            limit: ACTIVITY_LIMIT,
+            pager: false,
+        },
+    )
+    .await?;
+    let has_revisions =
+        crate::harbormaster::can_use(state, viewer, "PhabricatorDifferentialApplication").await?;
+    let has_commits =
+        crate::harbormaster::can_use(state, viewer, "PhabricatorDiffusionApplication").await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    // `buildProfileHeader()`.
+    resources.require("project-view-css");
+    // `buildPeopleFeed()`: the query renders the comments, the builder
+    // its box.
+    feed.render_markup(&mut resources);
+    let feed = feed
+        .build_view(
+            &mut resources,
+            &chrome,
+            "To begin on such a grand journey, requires but just a single step.",
+        )
+        .render(&mut resources);
+    // `newNavigation()`: the picture item.
+    resources.require("people-picture-menu-item-css");
+
+    // The main column: the details, then the activity.
+    let user_phid = user.phid.as_str().to_owned();
+    let mut properties = vec![(
+        "User Since",
+        escape(&format!(
+            "{} ({})",
+            chrome.datetime(date_created),
+            profile::relative_time(state.now() - date_created, 2)
+        )),
+    )];
+    let roles = profile::roles(&user);
+    if !roles.is_empty() {
+        properties.push(("Roles", escape(&roles.join(", "))));
+    }
+    // `PhabricatorUserStatusField`, with Calendar installed.
+    if installed && !user.is_disabled {
+        properties.push((
+            "Availability",
+            r#"<div class="">Available</div>"#.to_owned(),
+        ));
+    }
+    properties.push((
+        "Review Queue",
+        format!(
+            "<a href=\"/differential/?responsiblePHIDs%5B0%5D={user_phid}\
+             &statuses%5B0%5D=open()&order=newest&bucket=action\">{review_queue}</a>"
+        ),
+    ));
+    let mut details = ObjectBox::new();
+    details.header = Some(Header::new("User Details"));
+    details.background = Some("phui-box-blue-property".to_owned());
+    details.classes.push("project-view-properties".to_owned());
+    details.children =
+        Box::new(move |resources: &mut Resources| property_list(resources, &properties));
+    let mut activity = ObjectBox::new();
+    activity.header = Some(Header {
+        action_links: vec![Button {
+            text: Some("View All".to_owned()),
+            icon: Some(Icon::new("fa-list-ul")),
+            ..Button::link(format!("/feed/?userPHIDs={user_phid}"))
+        }],
+        ..Header::new("Recent Activity")
+    });
+    activity.classes.push("project-view-feed".to_owned());
+    activity.children = Box::new(move |_| feed);
+    let main = format!(
+        "{}{}",
+        details.render(&mut resources),
+        activity.render(&mut resources)
+    );
+
+    // The side column: the projects, then the calendar.
+    let mut projects_box = ObjectBox::new();
+    let mut projects_header = Header::new("Projects");
+    if project_count > PROJECT_LIMIT {
+        projects_header = Header {
+            action_links: vec![Button {
+                text: Some("View All".to_owned()),
+                icon: Some(Icon::new("fa-list-ul")),
+                ..Button::link(format!("/project/?member={user_phid}"))
+            }],
+            ..Header::new(format!("Projects ({project_count})"))
+        };
+    }
+    projects_box.header = Some(projects_header);
+    projects_box.background = Some("phui-box-blue-property".to_owned());
+    if project_items.is_empty() {
+        projects_box.children = Box::new(|resources: &mut Resources| {
+            info_view(
+                resources,
+                "nodata",
+                None,
+                "User does not belong to any projects.",
+            )
+        });
+    } else {
+        projects_box.children = Box::new(move |resources: &mut Resources| {
+            ObjectList {
+                items: project_items,
+                no_data: Some("No projects found.".to_owned()),
+                ..ObjectList::default()
+            }
+            .render(resources)
+        });
+    }
+    let mut side = projects_box.render(&mut resources);
+    if calendar {
+        side.push_str(&calendar_box(&mut resources, &chrome, &user.user_name));
+    }
+
+    // The header.
+    let (status_icon, status_color, status_name) = if user.is_disabled {
+        ("fa-ban".to_owned(), "red", "Disabled".to_owned())
+    } else {
+        (
+            user_profile
+                .icon_class()
+                .ok_or(PageError::Fallback("unusual profile icons"))?
+                .to_owned(),
+            "bluegrey",
+            user_profile.display_title().to_owned(),
+        )
+    };
+    let can_edit = viewer.user.phid == user.phid;
+    let full_name = if user.real_name.is_empty() {
+        user.user_name.clone()
+    } else {
+        format!("{} ({})", user.user_name, user.real_name)
+    };
+    let header = Header {
+        profile: true,
+        image: Some((
+            picture.clone(),
+            can_edit.then(|| format!("/people/picture/{}/", user.id)),
+        )),
+        classes: vec!["people-profile-header".to_owned()],
+        status: Some(Tag {
+            name: status_name,
+            icon: Some(status_icon),
+            color: Some(status_color.to_owned()),
+            view: TagView::default(),
+        }),
+        ..Header::new(full_name)
+    }
+    .render(&mut resources);
+    let body = crate::phui::views::two_column(
+        &mut resources,
+        &["project-view-home", "project-view-people-home"],
+        &main,
+        &side,
+        &header,
+    );
+
+    // `PhabricatorPeopleProfileMenuEngine`'s builtin items.
+    let class = if user.is_disabled {
+        "people-menu-image phui-image-disabled"
+    } else {
+        "people-menu-image"
+    };
+    let mut items = vec![ListItem {
+        kind: "type-link",
+        children: div(
+            "people-menu-image-container",
+            &phutil_tag(
+                "img",
+                &Attrs::new().with("src", &picture).with("class", class),
+                None,
+            ),
+        ),
+        ..ListItem::default()
+    }];
+    let id = user.id;
+    let mut links = vec![("Profile", "fa-user", format!("/p/{}/", user.user_name))];
+    if has_revisions {
+        links.push(("Revisions", "fa-gear", format!("/people/revisions/{id}/")));
+    }
+    if has_commits {
+        links.push(("Commits", "fa-code", format!("/people/commits/{id}/")));
+    }
+    links.push(("Manage", "fa-gears", format!("/people/manage/{id}/")));
+    for (index, (name, icon, uri)) in links.into_iter().enumerate() {
+        let mut item = ListItem {
+            icon: Some(icon.to_owned()),
+            ..ListItem::link(name, uri)
+        };
+        if index == 0 {
+            item.view.classes.push("phui-list-item-selected".to_owned());
+        }
+        items.push(item);
+    }
+    let page = Page {
+        title: user.user_name.clone(),
+        application: &PEOPLE,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: PEOPLE.name.to_owned(),
+                href: Some("/people/".to_owned()),
+                icon: Some(PEOPLE.icon.to_owned()),
+            },
+            Crumb {
+                name: user.user_name.clone(),
+                href: Some(format!("/p/{}/", user.user_name)),
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: Some(SideNav {
+            items,
+            profile_menu: true,
+        }),
+        // `buildSideNavView(true)`, with the name as the URI has it.
+        application_menu: vec![
+            ListItem::link(username, format!("/p/{username}/")),
+            ListItem::link("Calendar", format!("/p/{username}/calendar/")),
+        ],
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(page::html_response(config, headers, state.now(), html))
+}

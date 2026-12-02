@@ -753,3 +753,71 @@ async fn the_feed_renders_in_both_styles() {
     assert_eq!(fallback_reason(&response), "feed stories Rust can't render");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn user_profiles_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    insert_revision_stories(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_feed`.feed_storyreference (objectPHID, chronologicalKey) \
+             SELECT '{BOB_PHID}', chronologicalKey FROM `{{ns}}_feed`.feed_storydata; \
+             INSERT INTO `{{ns}}_user`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('{BOB_PHID}', 14, 'PHID-PROJ-alpha', 1, 0)"
+        ))
+        .await;
+    assert_both_styles(
+        &test_db,
+        "/p/bob/",
+        "\u{265f} bob",
+        &[
+            r#"<div class="people-menu-image-container"><img src="http://phab-rust-1.tail153c3.ts.net/file/data/bob/profile.png" class="people-menu-image" /></div>"#,
+            r#"<a href="/people/revisions/5/" class="phui-list-item-href" data-sigil="">"#,
+            r#"<div class="phui-header-shell phui-profile-header phui-header-tall people-profile-header"><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col1"><span class="phui-header-image" style="background-image: url(http://phab-rust-1.tail153c3.ts.net/file/data/bob/profile.png)"></span></div><div class="phui-header-col2"><span class="phui-header-header">bob (Bob Builder)</span>"#,
+            r#"<dt class="phui-property-list-key">User Since </dt><dd class="phui-property-list-value">Jan 1 1970, 12:00 AM (2810 w, 5 d) </dd>"#,
+            r#"<a href="/differential/?responsiblePHIDs%5B0%5D=PHID-USER-gjsswwcaxvzc2p3qhkkk&statuses%5B0%5D=open()&order=newest&bucket=action">1</a>"#,
+            "added a comment to",
+            r#"href="/feed/?userPHIDs=PHID-USER-gjsswwcaxvzc2p3qhkkk" role="button">"#,
+            r#"<a href="/project/view/1/" class="phui-oi-link" title="Alpha &lt;i&gt;">Alpha &lt;i&gt;</a>"#,
+            r#"<a href="/p/bob/" class="phui-crumb-view phabricator-last-crumb">"#,
+        ],
+    )
+    .await;
+    // Alice may edit her picture. Without Calendar (a prototype), there is
+    // no availability and no calendar.
+    let response = get(&test_db, "/p/alice/", Some(ALICE)).await;
+    let status = response.status();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(!page.contains("Availability"), "{page}");
+    assert!(!page.contains("calendar-profile-box"), "{page}");
+    assert!(
+        page.contains(
+            r#"<a href="/people/picture/4/" class="phui-header-image-href"><span class="phui-header-image" style="background-image: url(http://phab-rust-1.tail153c3.ts.net/file/data/alice/profile.png)"></span><span class="phui-header-image-edit">Edit</span></a>"#
+        ),
+        "{page}"
+    );
+    assert!(
+        page.contains("To begin on such a grand journey, requires but just a single step."),
+        "{page}"
+    );
+
+    // What the page can't draw like PHP goes to PHP.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user_profile (userPHID, title, blurb, \
+               profileImagePHID, dateCreated, dateModified, icon) VALUES \
+             ('{BOB_PHID}', '', 'About me', NULL, 1, 1, 'user')"
+        ))
+        .await;
+    let response = get(&test_db, "/p/bob/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a blurb");
+    let response = get(&test_db, "/p/nobody/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a user who doesn't exist");
+    let response = get(&test_db, "/p/alice/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a query string");
+    test_db.drop_databases().await;
+}

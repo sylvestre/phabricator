@@ -527,6 +527,19 @@ impl Chrome {
         }
     }
 
+    /// The names of the weekdays of today and the `count - 1` days after it
+    /// in the viewer's zone (`format('l')`).
+    pub(crate) fn next_days(&self, count: i64) -> Vec<String> {
+        let Ok(now) = jiff::Timestamp::from_second(self.now) else {
+            return Vec::new();
+        };
+        let today = now.to_zoned(self.zone.clone()).date();
+        (0..count)
+            .filter_map(|offset| today.checked_add(jiff::Span::new().days(offset)).ok())
+            .map(|day| day.strftime("%A").to_string())
+            .collect()
+    }
+
     /// `phabricator_relative_date()`: "today", "yesterday" or the date.
     pub(crate) fn relative_date(&self, epoch: i64) -> String {
         let date = self.date(epoch);

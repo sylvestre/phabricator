@@ -651,7 +651,7 @@ pub(crate) async fn profile<S: WebState>(
     let mut resources = Resources::new(0);
     resources.require("people-picture-menu-item-css");
     feed.render_markup(&mut resources);
-    let feed = feed.build_view(&mut resources, &chrome);
+    let feed = feed.build_view(&mut resources, &chrome, "No Stories.");
     resources.require("project-view-css");
     let id = project.id;
     let phid = project.phid.as_str().to_owned();

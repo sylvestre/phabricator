@@ -123,7 +123,7 @@ pub(crate) async fn render<S: WebState>(
     let mut resources = Resources::new(0);
     feed.render_markup(&mut resources);
     // `renderResultList()`: the builder's box, in a frame.
-    let feed_box = feed.build_view(&mut resources, &frame.chrome);
+    let feed_box = feed.build_view(&mut resources, &frame.chrome, "No Stories.");
     let list = div("phabricator-feed-frame", &feed_box.render(&mut resources));
     // `AphrontCursorPagerView`: back to the first page and to the
     // previous one from a next page, and on to the next one.

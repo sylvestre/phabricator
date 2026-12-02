@@ -540,6 +540,7 @@ impl Feed {
         &self,
         resources: &mut Resources,
         chrome: &'a Chrome,
+        no_data: &'static str,
     ) -> ObjectBox<'a> {
         resources.require("phabricator-feed-css");
         let mut pieces: Vec<(Option<String>, String)> = Vec::new();
@@ -584,7 +585,7 @@ impl Feed {
                         resources,
                         "div",
                         Attrs::new().with("class", "phui-box"),
-                        Some("No Stories."),
+                        Some(&crate::diff_html::escape(no_data)),
                     ),
                 );
             }

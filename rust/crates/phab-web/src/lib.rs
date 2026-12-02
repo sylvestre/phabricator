@@ -43,6 +43,7 @@ mod people;
 mod people_admin;
 mod people_lists;
 mod people_logs;
+mod people_profile;
 mod people_search;
 pub mod php;
 mod php_headers;

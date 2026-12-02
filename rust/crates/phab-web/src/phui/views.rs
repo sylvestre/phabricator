@@ -644,6 +644,12 @@ pub(crate) struct Header {
     /// `setPolicyObject()`: the object's PHID, and the icon and short name
     /// of its view policy.
     pub(crate) policy: Option<(String, String, String)>,
+    /// `setImage()`, and `setImageEditURL()`.
+    pub(crate) image: Option<(String, Option<String>)>,
+    /// `setHref()`: the header's text links there.
+    pub(crate) href: Option<String>,
+    /// `addClass()`.
+    pub(crate) classes: Vec<String>,
 }
 
 impl Header {
@@ -654,6 +660,10 @@ impl Header {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PHP renders the header in one method, whose order the metadata follows"
+    )]
     pub(crate) fn render(&self, resources: &mut Resources) -> String {
         resources.require("phui-header-view-css");
         let mut classes = vec!["phui-header-shell"];
@@ -696,15 +706,14 @@ impl Header {
                 .render(resources)
         });
         let text_tag = self.text_tag.as_ref().map(|tag| tag.render(resources));
+        let mut text = format!("{}{}", escape(&self.text), text_tag.unwrap_or_default());
+        if let Some(href) = &self.href {
+            text = phutil_tag("a", &Attrs::new().with("href", href), Some(&text));
+        }
         let mut left = phutil_tag(
             "span",
             &Attrs::new().with("class", "phui-header-header"),
-            Some(&format!(
-                "{}{}{}",
-                icon.unwrap_or_default(),
-                escape(&self.text),
-                text_tag.unwrap_or_default()
-            )),
+            Some(&format!("{}{text}", icon.unwrap_or_default())),
         );
         if self.status.is_some() || self.policy.is_some() {
             // `renderPolicyProperty()` renders now; the status renders with
@@ -741,10 +750,35 @@ impl Header {
                 ),
             ));
         }
+        let image = self.image.as_ref().map(|(image, edit)| {
+            let mut image = phutil_tag(
+                "span",
+                &Attrs::new()
+                    .with("class", "phui-header-image")
+                    .with("style", format!("background-image: url({image})")),
+                Some(""),
+            );
+            if let Some(edit) = edit {
+                image.push_str(&phutil_tag(
+                    "span",
+                    &Attrs::new().with("class", "phui-header-image-edit"),
+                    Some("Edit"),
+                ));
+                image = phutil_tag(
+                    "a",
+                    &Attrs::new()
+                        .with("href", edit)
+                        .with("class", "phui-header-image-href"),
+                    Some(&image),
+                );
+            }
+            div("phui-header-col1", &image)
+        });
         let row = div(
             "phui-header-row",
             &format!(
-                "{}{}",
+                "{}{}{}",
+                image.unwrap_or_default(),
                 div("phui-header-col2", &left),
                 div("phui-header-col3", &right)
             ),
@@ -754,13 +788,45 @@ impl Header {
             &Attrs::new().with("class", "phui-header-view"),
             Some(&row),
         );
-        TagView::default().render(
+        TagView {
+            classes: self.classes.clone(),
+            ..TagView::default()
+        }
+        .render(
             resources,
             "div",
             Attrs::new().with("class", classes.join(" ")),
             Some(&content),
         )
     }
+}
+
+/// `PHUIPropertyListView` of properties: labels and values, as HTML.
+pub(crate) fn property_list(resources: &mut Resources, properties: &[(&str, String)]) -> String {
+    resources.require("phui-property-list-view-css");
+    let mut items = String::new();
+    for (key, value) in properties {
+        items.push_str(&phutil_tag(
+            "dt",
+            &Attrs::new().with("class", "phui-property-list-key"),
+            Some(&format!("{} ", escape(key))),
+        ));
+        items.push_str(&phutil_tag(
+            "dd",
+            &Attrs::new().with("class", "phui-property-list-value"),
+            Some(&format!("{value} ")),
+        ));
+    }
+    let list = phutil_tag(
+        "dl",
+        &Attrs::new().with("class", "phui-property-list-properties"),
+        Some(&items),
+    );
+    let wrap = div("phui-property-list-properties-wrap ", &list);
+    div(
+        "phui-property-list-section",
+        &div("phui-property-list-container grouped", &wrap),
+    )
 }
 
 /// `PHUIInfoView` with one severity and children.
@@ -1165,6 +1231,8 @@ pub(crate) struct ObjectBox<'a> {
     pub(crate) info: Option<(&'static str, String)>,
     pub(crate) children: Render<'a>,
     pub(crate) object_list: Option<ObjectList>,
+    /// `setFlush()`.
+    pub(crate) flush: bool,
 }
 
 impl ObjectBox<'_> {
@@ -1179,6 +1247,7 @@ impl ObjectBox<'_> {
             info: None,
             children: Box::new(|_| String::new()),
             object_list: None,
+            flush: false,
         }
     }
 
@@ -1189,6 +1258,9 @@ impl ObjectBox<'_> {
             "phui-object-box",
             "mlt mll mlr",
         ];
+        if self.flush {
+            classes.push("phui-object-box-flush");
+        }
         if let Some(background) = &self.background {
             classes.push(background);
         }
