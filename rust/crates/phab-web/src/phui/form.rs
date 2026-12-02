@@ -82,9 +82,58 @@ pub(crate) enum Control {
         value: Option<String>,
         options: Vec<(String, String)>,
     },
+    /// `AphrontFormCheckboxControl`: value, label and whether it is
+    /// checked, for each box.
+    Checkboxes {
+        label: String,
+        name: String,
+        boxes: Vec<(String, CheckboxLabel, bool)>,
+    },
     Submit {
         value: String,
     },
+}
+
+/// The label of a checkbox, which renders with its row.
+#[derive(Debug, Clone)]
+pub(crate) enum CheckboxLabel {
+    /// An icon, a space and a text.
+    Icon { icon: String, text: String },
+    /// A shaded `PHUITagView` of a color.
+    Shade { color: String, name: String },
+}
+
+impl CheckboxLabel {
+    fn render(&self, resources: &mut Resources) -> String {
+        match self {
+            Self::Icon { icon, text } => {
+                format!(
+                    "{} {}",
+                    Icon::new(icon.clone()).render(resources),
+                    escape(text)
+                )
+            }
+            Self::Shade { color, name } => {
+                resources.require("phui-tag-view-css");
+                let core = phutil_tag(
+                    "span",
+                    &Attrs::new().with("class", "phui-tag-core "),
+                    Some(&escape(name)),
+                );
+                TagView::default().render(
+                    resources,
+                    "span",
+                    Attrs::new().with("href", A::Null).with(
+                        "class",
+                        format!(
+                            "phui-tag-view phui-tag-type-shade phui-tag-{color} phui-tag-shade"
+                        ),
+                    ),
+                    Some(&core),
+                )
+            }
+        }
+    }
 }
 
 impl Control {
@@ -92,7 +141,8 @@ impl Control {
         match self {
             Self::Text { label, .. }
             | Self::Tokenizer { label, .. }
-            | Self::Select { label, .. } => Some(label),
+            | Self::Select { label, .. }
+            | Self::Checkboxes { label, .. } => Some(label),
             Self::Submit { .. } => None,
         }
     }
@@ -102,6 +152,7 @@ impl Control {
             Self::Text { .. } => "aphront-form-control-text",
             Self::Tokenizer { .. } => "aphront-form-control-tokenizer",
             Self::Select { .. } => "aphront-form-control-select",
+            Self::Checkboxes { .. } => "aphront-form-control-checkbox",
             Self::Submit { .. } => "aphront-form-control-submit",
         }
     }
@@ -254,6 +305,42 @@ impl Control {
                         .with("disabled", A::Null)
                         .with("id", id),
                     Some(&rendered),
+                )
+            }
+            Self::Checkboxes { name, boxes, .. } => {
+                let mut rows = String::new();
+                for (value, label, checked) in boxes {
+                    let id = resources.unique_id();
+                    let checkbox = phutil_tag(
+                        "input",
+                        &Attrs::new()
+                            .with("id", &id)
+                            .with("type", "checkbox")
+                            .with("name", format!("{name}[]"))
+                            .with("value", value)
+                            .with("checked", checked.then_some("checked"))
+                            .with("disabled", A::Null),
+                        None,
+                    );
+                    let label = phutil_tag(
+                        "label",
+                        &Attrs::new().with("for", &id),
+                        Some(&label.render(resources)),
+                    );
+                    rows.push_str(&phutil_tag(
+                        "tr",
+                        &Attrs::new(),
+                        Some(&format!(
+                            "{}{}",
+                            phutil_tag("td", &Attrs::new(), Some(&checkbox)),
+                            phutil_tag("th", &Attrs::new(), Some(&label))
+                        )),
+                    ));
+                }
+                phutil_tag(
+                    "table",
+                    &Attrs::new().with("class", "aphront-form-control-checkbox-layout"),
+                    Some(&rows),
                 )
             }
             Self::Submit { value } => javelin_tag(

@@ -450,8 +450,9 @@ pub(crate) fn form(
 }
 
 impl Chrome {
-    /// `phabricator_dual_datetime()`: the date for screens and for print.
-    pub(crate) fn dual_datetime(&self, resources: &mut Resources, epoch: i64) -> String {
+    /// `phabricator_datetime()`: the date and time in the viewer's zone,
+    /// as text.
+    pub(crate) fn datetime(&self, epoch: i64) -> String {
         let Ok(timestamp) = jiff::Timestamp::from_second(epoch) else {
             return String::new();
         };
@@ -463,7 +464,16 @@ impl Chrome {
             "%b %-d %Y"
         };
         let time = if self.time_24h { "%H:%M" } else { "%-I:%M %p" };
-        let screen = zoned.strftime(&format!("{date}, {time}")).to_string();
+        zoned.strftime(&format!("{date}, {time}")).to_string()
+    }
+
+    /// `phabricator_dual_datetime()`: the date for screens and for print.
+    pub(crate) fn dual_datetime(&self, resources: &mut Resources, epoch: i64) -> String {
+        let Ok(timestamp) = jiff::Timestamp::from_second(epoch) else {
+            return String::new();
+        };
+        let zoned = timestamp.to_zoned(self.zone.clone());
+        let screen = self.datetime(epoch);
         let offset = zoned.offset().seconds();
         let sign = if offset < 0 { '-' } else { '+' };
         let (hours, minutes) = (offset.abs() / 3600, offset.abs() % 3600 / 60);
@@ -1184,10 +1194,15 @@ impl Chrome {
             .ok_or_else(missing)?;
         tail.push_str(&resources.render_html_footer());
 
-        let title = if self.title_glyphs {
-            format!("{} {}", page.application.glyph, page.title)
+        let prefix = if self.title_glyphs {
+            page.application.glyph.to_owned()
         } else {
-            format!("[{}] {}", page.application.name, page.title)
+            format!("[{}]", page.application.name)
+        };
+        let title = if prefix.is_empty() {
+            page.title.clone()
+        } else {
+            format!("{prefix} {}", page.title)
         };
         let mut classes = vec![device_class(headers)];
         if let Some(platform) = platform_class(headers) {

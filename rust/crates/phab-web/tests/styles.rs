@@ -341,6 +341,134 @@ async fn the_revision_list_renders_in_both_styles() {
     test_db.drop_databases().await;
 }
 
+/// Asserts that `path` is PHP's page in the Phabricator style, with
+/// `expected` in it, and the modern page in the modern style.
+async fn assert_both_styles(test_db: &TestDatabase, path: &str, title: &str, expected: &[&str]) {
+    let response = get(test_db, path, Some(ALICE)).await;
+    let status = response.status();
+    let headers = response.headers().clone();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {headers:?} {page}");
+    assert_eq!(headers["x-phab-style"], "phabricator");
+    assert!(
+        page.starts_with(&format!(
+            "<!DOCTYPE html><html><head><meta charset=\"UTF-8\" /><title>{title}</title>"
+        )),
+        "{path}: {page}"
+    );
+    for expected in expected {
+        assert!(page.contains(expected), "{path}: {expected}: {page}");
+    }
+    assert!(!page.contains("site-header"), "{path}");
+
+    let response = get(test_db, path, Some(ALICE_MODERN)).await;
+    assert_eq!(response.status(), StatusCode::OK, "{path}");
+    assert!(response.headers().get("x-phab-style").is_none());
+    assert!(text(response).await.contains("site-header"), "{path}");
+}
+
+#[tokio::test]
+async fn the_people_and_project_lists_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let briefcase =
+        phab_app_project::typeahead::builtin_file_key("projects/v3/briefcase.png").unwrap();
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user_cache (userPHID, cacheIndex, cacheKey, cacheData, \
+               cacheType) VALUES \
+             ('{BOB_PHID}', 'y_FPXujT93U3', 'user.profile.image.uri.v1', \
+               'WjGBis3NO3aU,{BASE}file/data/bob/profile.png', 'user.profile'); \
+             INSERT INTO `{{ns}}_user`.user_email (phid, userPHID, address, isVerified, \
+               isPrimary, dateCreated, dateModified) VALUES \
+             ('PHID-EADR-alice', '{ALICE_PHID}', 'alice@example.com', 1, 1, 1, 1); \
+             INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (1, 'Alpha <i>', 'PHID-PROJ-alpha', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'project', 'blue', 'k', 0, 0, 0, 'a', 0, 'k001', '{{}}', 'default', 'alpha'), \
+             (2, 'Beta', 'PHID-PROJ-beta', 'x', 1, 1, '100', 'users', 'users', 'users', \
+               'project', 'red', 'k', 0, 0, 0, 'b', 0, 'k002', '{{}}', 'default', 'beta'); \
+             INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-PROJ-alpha', 60, '{ALICE_PHID}', 1, 0), \
+             ('PHID-PROJ-beta', 47, '{ALICE_PHID}', 1, 0); \
+             INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, secretKey, metadata, \
+               mailKey, viewPolicy, builtinKey) VALUES \
+             (1, 'PHID-FILE-brief', 'briefcase.png', 'image/png', 1, 'blob', 'raw', '1', 1, 1, \
+               'keybxxxxxxxxxxxxxxxx', '{{\"builtin\":\"{briefcase}\",\"canCDN\":true}}', 'k', \
+               'public', '{briefcase}')"
+        ))
+        .await;
+    for (path, title) in [
+        ("/people/", "\u{265f} Query: Active"),
+        ("/people/query/active/", "\u{265f} Query: Active"),
+        ("/people/query/all/", "\u{265f} Query: All"),
+    ] {
+        let mut expected = vec![
+            r#"<a href="/p/alice/"><div class="phui-oi-image" style="background-image: url(http://phab-rust-1.tail153c3.ts.net/file/data/alice/profile.png)"></div></a>"#,
+            r#"<a href="/p/bob/" class="phui-oi-link" title="bob (Bob Builder)">bob (Bob Builder)</a>"#,
+            r#"<li class="phui-oi-attribute">Jan 1 1970, 12:00 AM</li>"#,
+            r#"<span class="phui-oi-attribute-spacer">·</span>Verified</li>"#,
+            r#"<span class="phui-oi-attribute-spacer">·</span>Unverified</li>"#,
+        ];
+        if path != "/people/query/all/" {
+            expected
+                .push(r#"<option selected="selected" value="false">Hide Disabled Users</option>"#);
+        }
+        assert_both_styles(&test_db, path, title, &expected).await;
+    }
+    for (path, title) in [
+        ("/project/", "Query: Joined"),
+        ("/project/query/watching/", "Query: Watching"),
+        ("/project/query/all/", "Query: All"),
+    ] {
+        let mut expected = vec![
+            r#"<a href="/project/edit/form/default/" class="phui-crumbs-action" data-sigil="">"#,
+            r#"<input id="UQ0_13" type="checkbox" name="icons[]" value="project" />"#,
+            r#"<span class="phui-tag-view phui-tag-type-shade phui-tag-red phui-tag-shade "><span class="phui-tag-core ">Red</span></span>"#,
+        ];
+        match path {
+            "/project/" => expected.extend([
+                r#"<a href="/project/view/1/" class="phui-oi-link" title="Alpha &lt;i&gt;">Alpha &lt;i&gt;</a>"#,
+                r#"<span class="phui-oi-icon-label">Member</span>"#,
+            ]),
+            "/project/query/watching/" => expected.push("No projects found."),
+            _ => expected.extend([
+                r#"<span class="phui-oi-icon-label">Archived</span>"#,
+                r#"<span class="phui-oi-icon-label">Watching</span>"#,
+                "phui-oi-disabled",
+            ]),
+        }
+        assert_both_styles(&test_db, path, title, &expected).await;
+    }
+
+    // What the list can't draw like PHP goes to PHP.
+    test_db
+        .execute("DELETE FROM `{ns}_user`.user_cache WHERE cacheData LIKE '%bob%'")
+        .await;
+    let response = get(&test_db, "/people/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "profile images PHP must cache");
+    let response = get(&test_db, "/people/query/approval/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a saved search query");
+    let response = get(&test_db, "/project/?status=all", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a search query");
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
+               builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, \
+               dateModified, isEdit, createOrder, editOrder, subtype) VALUES \
+             (1, 'PHID-FORM-1', 'projects.project', 'default', 'Create Team', 'users', '{}', \
+               0, 1, 1, 1, 0, 0, 0, 'default')",
+        )
+        .await;
+    let response = get(&test_db, "/project/query/all/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "configured project forms");
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn rust_pages_carry_the_fabrique_brand_in_both_styles() {
     let Some(test_db) = setup().await else {

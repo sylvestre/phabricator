@@ -366,7 +366,7 @@ impl<S: WebState> Run<'_, S> {
         }
         let phids: Vec<Phid> = visible.iter().map(|project| project.phid.clone()).collect();
         let slugs = projects::load_slugs(database, &phids).await?;
-        let images = self.project_images(&visible).await?;
+        let images = project_images(self.state, self.viewer, &visible).await?;
         let icons = projects::Icons::load(config);
         let mut items = Vec::new();
         for project in &visible {
@@ -405,53 +405,54 @@ impl<S: WebState> Run<'_, S> {
         }
         Ok(items)
     }
+}
 
-    /// `needImages()`: a visible custom image, or the icon's builtin one.
-    async fn project_images(
-        &self,
-        visible: &[Project],
-    ) -> Result<HashMap<Phid, String>, PageError> {
-        let state = self.state;
-        let database = state.database();
-        let config = state.config();
-        let phids: Vec<Phid> = visible.iter().map(|project| project.phid.clone()).collect();
-        let custom = projects::load_profile_images(database, &phids).await?;
-        let mut images = HashMap::new();
-        if !custom.is_empty() {
-            let files: Vec<Phid> = custom.values().cloned().collect();
-            let candidates = phab_app_files::load_by_phids(database, &files).await?;
-            let scope = crate::harbormaster::Scope::new(state, self.viewer);
-            let files = phab_app_files::search::visible_files(&scope.request(), candidates)
-                .await
-                .map_err(crate::harbormaster::method_error)?;
-            for (project, image) in &custom {
-                if let Some(file) = files.iter().find(|file| file.phid == *image) {
-                    images.insert(project.clone(), file.best_uri(config));
-                }
+/// `needImages()` of projects the viewer sees: a visible custom image, or
+/// the icon's builtin one.
+pub(crate) async fn project_images<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    visible: &[Project],
+) -> Result<HashMap<Phid, String>, PageError> {
+    let database = state.database();
+    let config = state.config();
+    let phids: Vec<Phid> = visible.iter().map(|project| project.phid.clone()).collect();
+    let custom = projects::load_profile_images(database, &phids).await?;
+    let mut images = HashMap::new();
+    if !custom.is_empty() {
+        let files: Vec<Phid> = custom.values().cloned().collect();
+        let candidates = phab_app_files::load_by_phids(database, &files).await?;
+        let scope = crate::harbormaster::Scope::new(state, viewer);
+        let files = phab_app_files::search::visible_files(&scope.request(), candidates)
+            .await
+            .map_err(crate::harbormaster::method_error)?;
+        for (project, image) in &custom {
+            if let Some(file) = files.iter().find(|file| file.phid == *image) {
+                images.insert(project.clone(), file.best_uri(config));
             }
         }
-        let icons = projects::Icons::load(config);
-        let mut keys = HashMap::new();
-        for project in visible
-            .iter()
-            .filter(|project| !images.contains_key(&project.phid))
-        {
-            let name = icons.builtin_image(project).ok_or(PageError::Fallback(
-                "a project icon image which is not a string",
-            ))?;
-            keys.insert(project.phid.clone(), projects::builtin_file_key(&name)?);
-        }
-        let wanted: Vec<String> = keys.values().cloned().collect();
-        let builtins = phab_app_files::load_builtins(database, &wanted).await?;
-        for (project, key) in keys {
-            // PHP writes a builtin file which doesn't exist yet.
-            let file = builtins
-                .get(&key)
-                .ok_or(PageError::Fallback("a builtin image PHP would create"))?;
-            images.insert(project, file.best_uri(config));
-        }
-        Ok(images)
     }
+    let icons = projects::Icons::load(config);
+    let mut keys = HashMap::new();
+    for project in visible
+        .iter()
+        .filter(|project| !images.contains_key(&project.phid))
+    {
+        let name = icons.builtin_image(project).ok_or(PageError::Fallback(
+            "a project icon image which is not a string",
+        ))?;
+        keys.insert(project.phid.clone(), projects::builtin_file_key(&name)?);
+    }
+    let wanted: Vec<String> = keys.values().cloned().collect();
+    let builtins = phab_app_files::load_builtins(database, &wanted).await?;
+    for (project, key) in keys {
+        // PHP writes a builtin file which doesn't exist yet.
+        let file = builtins
+            .get(&key)
+            .ok_or(PageError::Fallback("a builtin image PHP would create"))?;
+        images.insert(project, file.best_uri(config));
+    }
+    Ok(images)
 }
 
 /// A user's result (`PhabricatorPeopleDatasource`).

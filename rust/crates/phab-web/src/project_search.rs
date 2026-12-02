@@ -1,0 +1,336 @@
+//! `/project/` and its builtin queries in the Phabricator style:
+//! `PhabricatorProjectSearchEngine` on [`crate::search_page`], with the
+//! projects listed by `PhabricatorProjectListView`.
+//!
+//! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it:
+//! lists with more than a page of projects, projects in spaces,
+//! configured subtypes or project forms, viewers who can't create
+//! projects (whose crumb action is disabled), and icon or color
+//! specifications Rust can't read.
+
+use std::collections::HashSet;
+
+use axum::http::HeaderMap;
+use axum::response::Response;
+use phab_app_project::typeahead::Icons;
+use phab_core::Phid;
+use serde_json::Value;
+
+use crate::diff_html::escape;
+use crate::error::PageError;
+use crate::phui::Resources;
+use crate::phui::form::{CheckboxLabel, Control, Token};
+use crate::phui::page::Application;
+use crate::phui::views::{Attribute, CrumbAction, DeferredPiece, Icon, ObjectItem, ObjectList};
+use crate::search_page::{self, Engine};
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// `PhabricatorProjectApplication`.
+pub(crate) const PROJECTS: Application = Application {
+    class: "PhabricatorProjectApplication",
+    name: "Projects",
+    icon: "fa-briefcase",
+    glyph: "",
+    searchable: true,
+    help: &[(
+        "Projects User Guide",
+        "https://secure.phabricator.com/diviner/find/?name=Projects%20User%20Guide&type=article&jump=1",
+    )],
+};
+
+/// `PhabricatorProjectSearchEngine`.
+const ENGINE: Engine = Engine {
+    class: "PhabricatorProjectSearchEngine",
+    base: "/project/",
+    application: &PROJECTS,
+    builtins: &[
+        ("joined", "Joined"),
+        ("watching", "Watching"),
+        ("active", "Active"),
+        ("all", "All"),
+    ],
+    can_export: false,
+};
+
+/// `PhabricatorProjectMaterializedMemberEdgeType::EDGECONST`.
+const MATERIALIZED_MEMBER: i64 = phab_db::edges::PROJECT_MATERIALIZED_MEMBER;
+
+/// The controls of the search form (`buildSearchForm()`) of a builtin
+/// query.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fields of `buildSearchForm()`, in order"
+)]
+fn controls(viewer: &WebUser, key: &str, icons: &Icons) -> Result<Vec<Control>, PageError> {
+    let user = &viewer.user;
+    let viewer_token = || Token {
+        key: user.phid.as_str().to_owned(),
+        value: if user.real_name.is_empty() {
+            user.user_name.clone()
+        } else {
+            format!("{} ({})", user.user_name, user.real_name)
+        },
+        icon: Some("fa-user".to_owned()),
+        color: Some("blue".to_owned()),
+        kind: "object",
+    };
+    let users = |label: &str, name: &str, tokens: Vec<Token>| Control::Tokenizer {
+        label: label.to_owned(),
+        name: name.to_owned(),
+        datasource: "PhabricatorPeopleUserFunctionDatasource".to_owned(),
+        placeholder: "Type a username or function...".to_owned(),
+        tokens,
+    };
+    let text = |label: &str, name: &str| Control::Text {
+        label: label.to_owned(),
+        name: name.to_owned(),
+        value: Some(String::new()),
+        placeholder: None,
+    };
+    let options = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+        list.iter()
+            .map(|(key, label)| ((*key).to_owned(), (*label).to_owned()))
+            .collect()
+    };
+    let three_state = |label: &str, name: &str, value: &str, labels: [&str; 3]| Control::Select {
+        label: label.to_owned(),
+        name: name.to_owned(),
+        value: Some(value.to_owned()),
+        options: options(&[("", labels[0]), ("true", labels[1]), ("false", labels[2])]),
+    };
+    let icon_boxes = icons
+        .search_icons()
+        .ok_or(PageError::Fallback("unusual project icons"))?
+        .into_iter()
+        .map(|(key, icon, text)| (key, CheckboxLabel::Icon { icon, text }, false))
+        .collect();
+    let color_boxes = icons
+        .color_map()
+        .ok_or(PageError::Fallback("unusual project colors"))?
+        .into_iter()
+        .map(|(color, name)| (color.clone(), CheckboxLabel::Shade { color, name }, false))
+        .collect();
+    Ok(vec![
+        text("Query", "query"),
+        text("Name", "name"),
+        users(
+            "Members",
+            "memberPHIDs",
+            if key == "joined" {
+                vec![viewer_token()]
+            } else {
+                Vec::new()
+            },
+        ),
+        users(
+            "Watchers",
+            "watcherPHIDs",
+            if key == "watching" {
+                vec![viewer_token()]
+            } else {
+                Vec::new()
+            },
+        ),
+        Control::Select {
+            label: "Status".to_owned(),
+            name: "status".to_owned(),
+            value: Some(if key == "all" { "" } else { "active" }.to_owned()),
+            options: options(&[
+                ("active", "Show Only Active Projects"),
+                ("archived", "Show Only Archived Projects"),
+                ("all", "Show All Projects"),
+            ]),
+        },
+        three_state(
+            "Milestones",
+            "isMilestone",
+            "false",
+            ["(Show All)", "Show Only Milestones", "Hide Milestones"],
+        ),
+        three_state(
+            "Root Projects",
+            "isRoot",
+            "",
+            [
+                "(Show All)",
+                "Show Only Root Projects",
+                "Hide Root Projects",
+            ],
+        ),
+        Control::Checkboxes {
+            label: "Icons".to_owned(),
+            name: "icons".to_owned(),
+            boxes: icon_boxes,
+        },
+        Control::Checkboxes {
+            label: "Colors".to_owned(),
+            name: "colors".to_owned(),
+            boxes: color_boxes,
+        },
+        Control::Select {
+            label: "Order By".to_owned(),
+            name: "order".to_owned(),
+            value: None,
+            options: options(&[
+                ("name", "Name"),
+                ("newest", "Creation (Newest First)"),
+                ("oldest", "Creation (Oldest First)"),
+                ("relevance", "Relevance"),
+            ]),
+        },
+        Control::Submit {
+            value: "Search".to_owned(),
+        },
+    ])
+}
+
+/// `/project/` (`key` is `None`) or `/project/query/<key>/` in the
+/// Phabricator style.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the query, then `PhabricatorProjectListView`, in PHP's order"
+)]
+pub(crate) async fn render<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    key: Option<&str>,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    let config = state.config();
+    if config
+        .value("projects.subtypes")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(PageError::Fallback("project subtypes"));
+    }
+    if crate::favorites::has_configured_forms(state).await? {
+        return Err(PageError::Fallback("configured project forms"));
+    }
+    let form = &crate::favorites::QUICK_CREATE[0];
+    if !crate::favorites::has_application_capability(
+        state,
+        &viewer.user.viewer(),
+        form.application,
+        form.capability,
+    )
+    .await?
+    {
+        return Err(PageError::Fallback("a viewer who can't create projects"));
+    }
+    let scope = crate::harbormaster::Scope::new(state, viewer);
+    let viewer_phid = viewer.user.phid.as_str().to_owned();
+    let list_query = phab_app_project::web::ListQuery {
+        member: (key == "joined").then(|| viewer_phid.clone()),
+        watcher: (key == "watching").then(|| viewer_phid.clone()),
+        active_only: key != "all",
+    };
+    let (projects, more) = phab_app_project::web::list(
+        &scope.request(),
+        &list_query,
+        None,
+        crate::search_form::PAGE_SIZE,
+    )
+    .await
+    .map_err(crate::harbormaster::method_error)?;
+    if more {
+        return Err(PageError::Fallback("more than a page of projects"));
+    }
+    if projects.iter().any(|project| project.space_phid.is_some()) {
+        return Err(PageError::Fallback("projects in spaces"));
+    }
+    let database = state.database();
+    let phids: Vec<Phid> = projects
+        .iter()
+        .map(|project| project.phid.clone())
+        .collect();
+    let edges = phab_db::edges::load_edges(
+        database,
+        &phids,
+        &[
+            MATERIALIZED_MEMBER,
+            phab_app_project::storage::OBJECT_HAS_WATCHER,
+        ],
+        Some(std::slice::from_ref(&viewer.user.phid)),
+    )
+    .await?;
+    let member: HashSet<&Phid> = edges
+        .iter()
+        .filter(|edge| edge.edge_type == MATERIALIZED_MEMBER)
+        .map(|edge| &edge.src)
+        .collect();
+    let watching: HashSet<&Phid> = edges
+        .iter()
+        .filter(|edge| edge.edge_type == phab_app_project::storage::OBJECT_HAS_WATCHER)
+        .map(|edge| &edge.src)
+        .collect();
+    let images = crate::datasource::project_images(state, viewer, &projects).await?;
+    let icons = Icons::load(config);
+    // The viewer's own token, which PHP renders from their handle.
+    crate::hovercard::load_handles(state, viewer, std::slice::from_ref(&viewer.user.phid)).await?;
+    let controls = controls(viewer, key, &icons)?;
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+
+    // `PhabricatorProjectListView::renderList()`.
+    let mut items = Vec::new();
+    for project in &projects {
+        let (Some(Value::String(icon)), Some(Value::String(icon_name))) =
+            (icons.display_icon(project), icons.display_name(project))
+        else {
+            return Err(PageError::Fallback("unusual project icons"));
+        };
+        let image = images
+            .get(&project.phid)
+            .ok_or(PageError::Fallback("a project image Rust can't find"))?;
+        let mut item = ObjectItem {
+            header: project.name.clone(),
+            href: Some(format!("/project/view/{}/", project.id)),
+            image_uri: Some(image.clone()),
+            ..ObjectItem::default()
+        };
+        item.attributes.push(Attribute::Deferred(vec![
+            DeferredPiece::Icon(Icon::new(icon)),
+            DeferredPiece::Html(format!(" {}", escape(&icon_name))),
+        ]));
+        if project.is_archived() {
+            item.icons
+                .push(("fa-ban".to_owned(), "Archived".to_owned()));
+            item.disabled = true;
+        }
+        if member.contains(&project.phid) {
+            item.icons.push(("fa-user".to_owned(), "Member".to_owned()));
+        }
+        if watching.contains(&project.phid) {
+            item.icons
+                .push(("fa-eye".to_owned(), "Watching".to_owned()));
+        }
+        items.push(item);
+    }
+
+    let resources = Resources::new(0);
+    let query = search_page::Query {
+        key,
+        title,
+        controls,
+        crumb_actions: vec![CrumbAction {
+            name: form.name.to_owned(),
+            href: form.uri.to_owned(),
+            icon: Some("fa-plus".to_owned()),
+            workflow: false,
+        }],
+        results: Box::new(move |resources: &mut Resources| {
+            ObjectList {
+                items,
+                no_data: Some("No projects found.".to_owned()),
+                ..ObjectList::default()
+            }
+            .render(resources)
+        }),
+    };
+    search_page::render(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query,
+    )
+}

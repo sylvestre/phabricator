@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_dashboard::storage::{self as dashboard, Transaction};
 use phab_app_differential::storage as differential;
@@ -29,6 +29,7 @@ use crate::response::Page;
 use crate::search_form::{self, Control, Field, SavedQuery};
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::timeline::Entry;
 use crate::viewer::WebUser;
 use crate::{remarkup, time};
@@ -163,9 +164,22 @@ async fn people_list<S: WebState>(
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<PeopleList>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return crate::people_search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, application::PEOPLE)
         .await?;
@@ -174,7 +188,11 @@ pub(crate) async fn list<S: WebState>(
     {
         return Err(PageError::Fallback("saved search queries"));
     }
-    people_list(state.as_ref(), &viewer, "active", query.as_deref(), &uri).await
+    Ok(
+        people_list(state.as_ref(), &viewer, "active", query.as_deref(), &uri)
+            .await?
+            .into_response(),
+    )
 }
 
 /// The three-state fields of the engine: their keys, labels and options.
@@ -349,10 +367,23 @@ async fn advanced<S: WebState>(
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    if style == Style::Phabricator && key != "advanced" {
+        return crate::people_search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, application::PEOPLE)
         .await?;

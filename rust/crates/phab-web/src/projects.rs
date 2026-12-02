@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use phab_app_differential::storage as differential;
 use phab_app_project::{Project, policy, storage, web};
@@ -24,6 +24,7 @@ use crate::response::Page;
 use crate::search_form::{self, Control, Field, SavedQuery};
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// How many members, watchers and revisions the page lists.
@@ -734,9 +735,22 @@ async fn advanced<S: WebState>(
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<ProjectList>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return crate::project_search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, application::PROJECT)
         .await?;
@@ -745,7 +759,11 @@ pub(crate) async fn list<S: WebState>(
     {
         return Err(PageError::Fallback("saved search queries"));
     }
-    project_list(state.as_ref(), &viewer, "joined", query.as_deref(), &uri).await
+    Ok(
+        project_list(state.as_ref(), &viewer, "joined", query.as_deref(), &uri)
+            .await?
+            .into_response(),
+    )
 }
 
 /// `GET /project/query/{key}/`: a builtin or saved query, or the search
@@ -753,10 +771,23 @@ pub(crate) async fn list<S: WebState>(
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    if style == Style::Phabricator && key != "advanced" {
+        return crate::project_search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, application::PROJECT)
         .await?;
@@ -786,9 +817,11 @@ pub(crate) async fn by_id<S: WebState>(
 pub(crate) async fn filter<S: WebState>(
     state: State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(_): Path<String>,
     query: RawQuery,
     uri: Uri,
-) -> Result<Page<ProjectList>, PageError> {
-    list(state, viewer, query, uri).await
+) -> Result<Response, PageError> {
+    list(state, viewer, style, headers, query, uri).await
 }

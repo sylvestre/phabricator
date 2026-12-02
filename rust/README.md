@@ -48,11 +48,14 @@ path). The Phabricator style draws no switch link, so that its pages stay
 PHP's: users go to `/rust-ui/style/modern` by hand.
 
 Pages with a Phabricator-style rendering so far (`crates/phab-web/src/phui/`
-holds PHP's views and the page chrome, `revision_list.rs` the page):
+holds PHP's views and the page chrome, `search_page.rs` the search pages
+of the applications, and one module per page):
 
 | Route | Page |
 |---|---|
-| `/differential/`, `/differential/query/<key>/` | The revision list and its builtin queries (`active`, `action-with-needs-changes`, `action-not-accepted`, `authored`, `all`) |
+| `/differential/`, `/differential/query/<key>/` | The revision list and its builtin queries (`active`, `action-with-needs-changes`, `action-not-accepted`, `authored`, `all`; `revision_list.rs`) |
+| `/people/`, `/people/query/<key>/` | The people list and its builtin queries (`active`, `all`; `people_search.rs`) |
+| `/project/`, `/project/query/<key>/`, `/project/filter/<filter>/` | The project list and its builtin queries (`joined`, `watching`, `active`, `all`; `project_search.rs`) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and
 installs the chrome supports: administrators (whose menu counts setup

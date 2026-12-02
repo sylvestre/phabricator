@@ -804,13 +804,19 @@ impl ObjectItem {
             &format!("{}{attrs}", subhead.unwrap_or_default()),
         );
         let image = self.image_uri.as_ref().map(|uri| {
-            phutil_tag(
+            let image = phutil_tag(
                 "div",
                 &Attrs::new()
                     .with("class", "phui-oi-image")
                     .with("style", format!("background-image: url({uri})")),
                 Some(""),
-            )
+            );
+            match &self.href {
+                Some(href) if !href.is_empty() => {
+                    phutil_tag("a", &Attrs::new().with("href", href), Some(&image))
+                }
+                _ => image,
+            }
         });
         let column0 = status.map(|status| div("phui-oi-col0", &status));
         let column1 = div("phui-oi-col1", &format!("{header}{content}"));

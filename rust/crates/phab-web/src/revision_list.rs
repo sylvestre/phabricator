@@ -1,16 +1,12 @@
 //! `/differential/` and its builtin queries in the Phabricator style:
-//! `PhabricatorApplicationSearchController` with
-//! `DifferentialRevisionSearchEngine`, rendered as PHP renders it (the
-//! hidden "Edit Query" form, the results grouped by bucket or listed by
-//! `DifferentialRevisionListView`, the side navigation and the crumbs).
+//! `DifferentialRevisionSearchEngine` on [`crate::search_page`], with the
+//! results grouped by bucket or listed by `DifferentialRevisionListView`.
 //!
-//! Left to PHP (`421`), on top of what [`crate::queue`] leaves it and what
-//! the page's chrome can't draw ([`crate::phui::page::Chrome`]): any query
-//! string (PHP saves a query from it, or pages), the new user view of
-//! `/differential/` without results, lists with more than a page of
-//! results, pinned queries, and handles Rust can't render like PHP
-//! (reviewers who aren't users or visible projects, disabled or away
-//! users).
+//! Left to PHP (`421`), on top of what [`crate::queue`] and
+//! [`crate::search_page`] leave it: the new user view of `/differential/`
+//! without results, lists with more than a page of results, and handles
+//! Rust can't render like PHP (reviewers who aren't users or visible
+//! projects, disabled or away users).
 
 use std::collections::{HashMap, HashSet};
 
@@ -25,13 +21,13 @@ use serde_json::{Value, json};
 use crate::error::PageError;
 use crate::hovercard::Handle;
 use crate::phui::form::{Control, Token};
-use crate::phui::page::{self, Chrome, DIFFERENTIAL, Page, SideNav};
+use crate::phui::page::{Chrome, DIFFERENTIAL};
 use crate::phui::views::{
-    Action, Attribute, Button, Crumb, CrumbAction, DeferredPiece, Header, Icon, ListItem,
-    ObjectBox, ObjectItem, ObjectList, ShowHide,
+    Attribute, CrumbAction, DeferredPiece, Icon, ObjectBox, ObjectItem, ObjectList,
 };
 use crate::phui::{Attrs, Resources, javelin_tag_lazy, phutil_tag};
 use crate::queue;
+use crate::search_page::{self, Engine};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -44,22 +40,30 @@ fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError 
     PageError::Internal(Box::new(error))
 }
 
-/// The builtin queries: key, name and bucket.
-const BUILTINS: [(&str, &str, Option<Bucket>); 5] = [
-    ("active", "Active Revisions", Some(Bucket::RequiredAction)),
-    (
-        "action-with-needs-changes",
-        "Active With Needs Changes",
-        Some(Bucket::WithNeedsChanges),
-    ),
-    (
-        "action-not-accepted",
-        "Active Not Yet Accepted",
-        Some(Bucket::NotAccepted),
-    ),
-    ("authored", "Authored", None),
-    ("all", "All Revisions", None),
-];
+/// `DifferentialRevisionSearchEngine`.
+const ENGINE: Engine = Engine {
+    class: "DifferentialRevisionSearchEngine",
+    base: "/differential/",
+    application: &DIFFERENTIAL,
+    builtins: &[
+        ("active", "Active Revisions"),
+        ("action-with-needs-changes", "Active With Needs Changes"),
+        ("action-not-accepted", "Active Not Yet Accepted"),
+        ("authored", "Authored"),
+        ("all", "All Revisions"),
+    ],
+    can_export: true,
+};
+
+/// The bucket of a builtin query.
+fn bucket(key: &str) -> Option<Bucket> {
+    match key {
+        "active" => Some(Bucket::RequiredAction),
+        "action-with-needs-changes" => Some(Bucket::WithNeedsChanges),
+        "action-not-accepted" => Some(Bucket::NotAccepted),
+        _ => None,
+    }
+}
 
 /// `DifferentialRevisionStatus`: icon, color and name.
 fn status(status: &str) -> (&'static str, &'static str, &'static str) {
@@ -583,44 +587,6 @@ fn controls(viewer: &WebUser, key: &str, bucket: Option<Bucket>) -> Vec<Control>
     ]
 }
 
-/// The side navigation (`addNavigationItems()`), with `selected` selected.
-fn navigation(selected: Option<&str>) -> Vec<ListItem> {
-    let mut items = vec![ListItem::label("Queries")];
-    for (key, name, _) in BUILTINS {
-        let mut item = ListItem::link(name, format!("/differential/query/{key}/"));
-        if selected == Some(key) {
-            item.view.classes.push("phui-list-item-selected".to_owned());
-        }
-        items.push(item);
-    }
-    items.push(ListItem::link(
-        "Edit Queries...",
-        "/differential/query/edit/",
-    ));
-    items.push(ListItem::label("Search"));
-    items.push(ListItem::link(
-        "Advanced Search",
-        "/differential/query/advanced/",
-    ));
-    items
-}
-
-/// Whether the viewer, or everyone, pinned a query of the engine.
-async fn has_pinned_queries<S: WebState>(state: &S, viewer: &WebUser) -> Result<bool, PageError> {
-    let database = state.database();
-    let sql = format!(
-        "SELECT 1 FROM {} WHERE engineClassName = ? AND scopePHID IN (?, 'scope.global') LIMIT 1",
-        database.table("search", "search_namedqueryconfig")
-    );
-    Ok(phab_db::sqlx::query(&sql)
-        .bind("DifferentialRevisionSearchEngine")
-        .bind(viewer.user.phid.as_str())
-        .fetch_optional(database.pool())
-        .await
-        .map_err(DbError::from)?
-        .is_some())
-}
-
 /// The results of a query: the groups of a bucket, or a list.
 enum Results {
     Groups(Vec<(&'static str, Option<&'static str>, Vec<Revision>)>),
@@ -629,10 +595,6 @@ enum Results {
 
 /// `/differential/` (`key` is `None`) or `/differential/query/<key>/` in
 /// the Phabricator style.
-#[expect(
-    clippy::too_many_lines,
-    reason = "PHP renders it in one method, whose order the metadata follows"
-)]
 pub(crate) async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -641,30 +603,8 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    if let Some(reason) = page::unsupported_request(query) {
-        return Err(PageError::Fallback(reason));
-    }
-    if query.is_some_and(|query| !query.is_empty()) {
-        return Err(PageError::Fallback("a search query"));
-    }
-    viewer
-        .require_application(state, phab_policy::application::DIFFERENTIAL)
-        .await?;
-    let database = state.database();
-    let &(key, title, bucket) = BUILTINS
-        .iter()
-        .find(|(builtin, ..)| *builtin == key.unwrap_or("active"))
-        .ok_or(PageError::Fallback("a saved revision query"))?;
-    if phab_app_harbormaster::web::has_named_queries(
-        database,
-        &viewer.user.phid,
-        "DifferentialRevisionSearchEngine",
-    )
-    .await?
-        || has_pinned_queries(state, viewer).await?
-    {
-        return Err(PageError::Fallback("saved search queries"));
-    }
+    let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    let bucket = bucket(key);
     let results = if let Some(bucket) = bucket {
         Results::Groups(queue::bucket_groups(state, viewer, bucket).await?)
     } else {
@@ -692,69 +632,19 @@ pub(crate) async fn render<S: WebState>(
     let facts = load_facts(state, viewer, &all).await?;
     // The viewer's own token, which PHP renders from their handle.
     crate::hovercard::load_handles(state, viewer, std::slice::from_ref(&viewer.user.phid)).await?;
-    let chrome = Chrome::load(state, viewer, headers).await?;
-    let can_use_dashboards =
-        crate::harbormaster::can_use(state, viewer, "PhabricatorDashboardApplication").await?;
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let chrome = &frame.chrome;
 
     let mut resources = Resources::new(0);
     // `renderResultList()`: a list without buckets renders its sizes now.
     let mut list_items = None;
     if let Results::List(revisions) = &results {
-        list_items = Some(build_items(&mut resources, &chrome, revisions, &facts));
+        list_items = Some(build_items(&mut resources, chrome, revisions, &facts));
     }
-    // "Use Results".
-    let mut use_actions = Vec::new();
-    if can_use_dashboards {
-        use_actions.push(Action {
-            icon: Some("fa-dashboard".to_owned()),
-            workflow: true,
-            ..Action::link(
-                "Add to Dashboard",
-                format!("/dashboard/panel/install/DifferentialRevisionSearchEngine/{key}/"),
-            )
-        });
-    }
-    use_actions.push(Action {
-        icon: Some("fa-download".to_owned()),
-        workflow: true,
-        ..Action::link("Export Data", format!("/differential/query/{key}/export/"))
-    });
-    let use_results = Button {
-        text: Some("Use Results".to_owned()),
-        icon: Some(Icon::new("fa-bars")),
-        ..Button::link("#")
-    }
-    .dropdown_menu(&mut resources, &use_actions)
-    .class("dropdown");
-    let header = Header {
-        text: title.to_owned(),
-        profile: true,
-        action_links: vec![use_results],
-    };
     let controls = controls(viewer, key, bucket);
-    let mut search_box = ObjectBox::new();
-    search_box.header = Some(header);
-    search_box
-        .classes
-        .push("application-search-results".to_owned());
-    search_box.anchor = Some("R".to_owned());
-    let csrf_token = viewer.csrf_token.clone();
-    let user_name = viewer.user.user_name.clone();
-    search_box.show_hide = Some((
-        ShowHide {
-            show: "Edit Query".to_owned(),
-            hide: "Hide Query".to_owned(),
-            href: format!("/differential/query/advanced/?query={key}"),
-            open: false,
-        },
-        Box::new(move |resources: &mut Resources| {
-            crate::phui::form::form_view(resources, &csrf_token, &user_name, path, &controls)
-        }),
-    ));
-    let chrome_ref = &chrome;
     let facts_ref = &facts;
     let results_ref = &results;
-    search_box.children = Box::new(move |resources: &mut Resources| {
+    let children = Box::new(move |resources: &mut Resources| {
         match results_ref {
             Results::List(_) => ObjectList {
                 items: list_items.unwrap_or_default(),
@@ -765,7 +655,7 @@ pub(crate) async fn render<S: WebState>(
                 let mut html = String::new();
                 for (name, no_data, revisions) in groups {
                     // A list view with a header, in its own box.
-                    let items = build_items(resources, chrome_ref, revisions, facts_ref);
+                    let items = build_items(resources, chrome, revisions, facts_ref);
                     let mut group_box = ObjectBox::new();
                     group_box.header_text = Some((*name).to_owned());
                     group_box.object_list = Some(ObjectList {
@@ -780,44 +670,21 @@ pub(crate) async fn render<S: WebState>(
             }
         }
     });
-    let body = search_box.render(&mut resources);
-    resources.require("application-search-view-css");
-
-    let page = Page {
-        title: format!("Query: {title}"),
-        application: &DIFFERENTIAL,
+    let query = search_page::Query {
+        key,
+        title,
+        controls,
         crumb_actions: vec![CrumbAction {
             name: "Create Diff".to_owned(),
             href: "/differential/diff/create/".to_owned(),
             icon: Some("fa-plus-square".to_owned()),
             workflow: false,
         }],
-        crumbs: vec![
-            Crumb {
-                name: "Differential".to_owned(),
-                href: Some("/differential/".to_owned()),
-                icon: Some("fa-cog".to_owned()),
-            },
-            Crumb {
-                name: title.to_owned(),
-                href: None,
-                icon: None,
-            },
-        ],
-        crumbs_border: true,
-        nav: Some(SideNav {
-            items: navigation(Some(key)),
-        }),
-        application_menu: navigation(None),
-        classes: vec!["application-search-view".to_owned()],
+        results: children,
     };
-    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
-    Ok(page::html_response(
-        state.config(),
-        headers,
-        state.now(),
-        html,
-    ))
+    search_page::render(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query,
+    )
 }
 
 #[cfg(test)]

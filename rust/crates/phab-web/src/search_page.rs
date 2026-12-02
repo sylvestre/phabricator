@@ -1,0 +1,291 @@
+//! `PhabricatorApplicationSearchController` in the Phabricator style: the
+//! page of a builtin query, as `processSearchRequest()` renders it (the
+//! hidden "Edit Query" form, the "Use Results" menu, the side navigation
+//! of the engine's queries and the crumbs), around the results an
+//! engine's list renders.
+//!
+//! Left to PHP (`421`): any query string (PHP saves a query from it, or
+//! pages), viewers who saved, reordered or pinned queries of the engine
+//! (whose navigation differs), and what the page's chrome can't draw
+//! ([`crate::phui::page::Chrome`]).
+
+use axum::http::HeaderMap;
+use axum::response::Response;
+use phab_db::DbError;
+
+use crate::error::PageError;
+use crate::phui::form::Control;
+use crate::phui::page::{self, Application, Chrome, Page, SideNav};
+use crate::phui::views::{
+    Action, Button, Crumb, CrumbAction, Header, Icon, ListItem, ObjectBox, Render, ShowHide,
+};
+use crate::phui::{Resources, form};
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// A search engine, as its pages show it.
+#[derive(Debug)]
+pub(crate) struct Engine {
+    /// The engine's class.
+    pub(crate) class: &'static str,
+    /// `getQueryBaseURI()`'s application URI: `/differential/`.
+    pub(crate) base: &'static str,
+    pub(crate) application: &'static Application,
+    /// `getBuiltinQueryNames()`, for a logged-in viewer who isn't an
+    /// administrator: key and name.
+    pub(crate) builtins: &'static [(&'static str, &'static str)],
+    /// `canExport()`.
+    pub(crate) can_export: bool,
+}
+
+impl Engine {
+    /// The builtin query `key`, or the default (the first) one.
+    pub(crate) fn builtin(&self, key: Option<&str>) -> Option<(&'static str, &'static str)> {
+        match key {
+            None => self.builtins.first().copied(),
+            Some(key) => self
+                .builtins
+                .iter()
+                .find(|(builtin, _)| *builtin == key)
+                .copied(),
+        }
+    }
+
+    /// The side navigation (`addNavigationItems()`), with `selected`
+    /// selected.
+    fn navigation(&self, selected: Option<&str>) -> Vec<ListItem> {
+        let mut items = vec![ListItem::label("Queries")];
+        for (key, name) in self.builtins {
+            let mut item = ListItem::link(*name, format!("{}query/{key}/", self.base));
+            if selected == Some(*key) {
+                item.view.classes.push("phui-list-item-selected".to_owned());
+            }
+            items.push(item);
+        }
+        items.push(ListItem::link(
+            "Edit Queries...",
+            format!("{}query/edit/", self.base),
+        ));
+        items.push(ListItem::label("Search"));
+        items.push(ListItem::link(
+            "Advanced Search",
+            format!("{}query/advanced/", self.base),
+        ));
+        items
+    }
+
+    /// Whether the viewer, or everyone, pinned a query of the engine.
+    async fn has_pinned_queries<S: WebState>(
+        &self,
+        state: &S,
+        viewer: &WebUser,
+    ) -> Result<bool, PageError> {
+        let database = state.database();
+        let sql = format!(
+            "SELECT 1 FROM {} WHERE engineClassName = ? AND scopePHID IN (?, 'scope.global') \
+             LIMIT 1",
+            database.table("search", "search_namedqueryconfig")
+        );
+        Ok(phab_db::sqlx::query(&sql)
+            .bind(self.class)
+            .bind(viewer.user.phid.as_str())
+            .fetch_optional(database.pool())
+            .await
+            .map_err(DbError::from)?
+            .is_some())
+    }
+
+    /// The builtin query of a request for `key` (`None` for the
+    /// application's page, the default query): its key and name, or a
+    /// fallback for what PHP answers.
+    pub(crate) async fn check<S: WebState>(
+        &self,
+        state: &S,
+        viewer: &WebUser,
+        key: Option<&str>,
+        query: Option<&str>,
+    ) -> Result<(&'static str, &'static str), PageError> {
+        if let Some(reason) = page::unsupported_request(query) {
+            return Err(PageError::Fallback(reason));
+        }
+        if query.is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("a search query"));
+        }
+        viewer
+            .require_application(state, self.application.class)
+            .await?;
+        if viewer.user.is_admin {
+            // Their builtin queries and fields differ, and their menu
+            // counts setup issues.
+            return Err(PageError::Fallback("the setup issues of administrators"));
+        }
+        let builtin = self
+            .builtin(key)
+            .ok_or(PageError::Fallback("a saved search query"))?;
+        if phab_app_harbormaster::web::has_named_queries(
+            state.database(),
+            &viewer.user.phid,
+            self.class,
+        )
+        .await?
+            || self.has_pinned_queries(state, viewer).await?
+        {
+            return Err(PageError::Fallback("saved search queries"));
+        }
+        Ok(builtin)
+    }
+}
+
+/// The page of a builtin query: what the engine renders of it.
+pub(crate) struct Query<'a> {
+    pub(crate) key: &'static str,
+    pub(crate) title: &'static str,
+    /// The fields of `buildSearchForm()`, filled for the query.
+    pub(crate) controls: Vec<Control>,
+    /// The crumb actions of `buildApplicationCrumbs()`.
+    pub(crate) crumb_actions: Vec<CrumbAction>,
+    /// The results, which render in the box after its header.
+    pub(crate) results: Render<'a>,
+}
+
+/// The chrome of a search page, and whether it offers to add the results
+/// to a dashboard.
+pub(crate) struct Frame {
+    pub(crate) chrome: Chrome,
+    can_use_dashboards: bool,
+}
+
+impl Frame {
+    pub(crate) async fn load<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        headers: &HeaderMap,
+    ) -> Result<Self, PageError> {
+        Ok(Self {
+            chrome: Chrome::load(state, viewer, headers).await?,
+            can_use_dashboards: crate::harbormaster::can_use(
+                state,
+                viewer,
+                "PhabricatorDashboardApplication",
+            )
+            .await?,
+        })
+    }
+}
+
+/// Renders the page of `query` with `resources`, in which the engine
+/// rendered what PHP renders before the page (`renderResultList()`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request, the engine and what it rendered"
+)]
+pub(crate) fn render<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    engine: &Engine,
+    frame: &Frame,
+    mut resources: Resources,
+    query: Query<'_>,
+) -> Result<Response, PageError> {
+    let Query {
+        key,
+        title,
+        controls,
+        crumb_actions,
+        results,
+    } = query;
+    // "Use Results" (`newBuiltinUseActions()`).
+    let mut use_actions = Vec::new();
+    if frame.can_use_dashboards {
+        use_actions.push(Action {
+            icon: Some("fa-dashboard".to_owned()),
+            workflow: true,
+            ..Action::link(
+                "Add to Dashboard",
+                format!("/dashboard/panel/install/{}/{key}/", engine.class),
+            )
+        });
+    }
+    if engine.can_export {
+        use_actions.push(Action {
+            icon: Some("fa-download".to_owned()),
+            workflow: true,
+            ..Action::link("Export Data", format!("{}query/{key}/export/", engine.base))
+        });
+    }
+    let mut action_links = Vec::new();
+    if !use_actions.is_empty() {
+        action_links.push(
+            Button {
+                text: Some("Use Results".to_owned()),
+                icon: Some(Icon::new("fa-bars")),
+                ..Button::link("#")
+            }
+            .dropdown_menu(&mut resources, &use_actions)
+            .class("dropdown"),
+        );
+    }
+    let header = Header {
+        text: title.to_owned(),
+        profile: true,
+        action_links,
+    };
+    let mut search_box = ObjectBox::new();
+    search_box.header = Some(header);
+    search_box
+        .classes
+        .push("application-search-results".to_owned());
+    search_box.anchor = Some("R".to_owned());
+    let csrf_token = viewer.csrf_token.clone();
+    let user_name = viewer.user.user_name.clone();
+    search_box.show_hide = Some((
+        ShowHide {
+            show: "Edit Query".to_owned(),
+            hide: "Hide Query".to_owned(),
+            href: format!("{}query/advanced/?query={key}", engine.base),
+            open: false,
+        },
+        Box::new(move |resources: &mut Resources| {
+            form::form_view(resources, &csrf_token, &user_name, path, &controls)
+        }),
+    ));
+    search_box.children = results;
+    let body = search_box.render(&mut resources);
+    resources.require("application-search-view-css");
+
+    let application = engine.application;
+    let page = Page {
+        title: format!("Query: {title}"),
+        application,
+        crumb_actions,
+        crumbs: vec![
+            Crumb {
+                name: application.name.to_owned(),
+                href: Some(engine.base.to_owned()),
+                icon: Some(application.icon.to_owned()),
+            },
+            Crumb {
+                name: title.to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: Some(SideNav {
+            items: engine.navigation(Some(key)),
+        }),
+        application_menu: engine.navigation(None),
+        classes: vec!["application-search-view".to_owned()],
+    };
+    let html = frame
+        .chrome
+        .render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}

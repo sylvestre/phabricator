@@ -155,6 +155,38 @@ impl Icons {
         self.display_field(project, "name")
     }
 
+    /// The icons of the search form (`newIcons()` without the disabled
+    /// ones): key, icon and label; `None` when a specification isn't
+    /// made of strings.
+    pub fn search_icons(&self) -> Option<Vec<(String, String, String)>> {
+        let mut icons = Vec::new();
+        for icon in self.0.icons() {
+            if icon["special"] == "milestone" || phab_core::php::is_truthy(&icon["disabled"]) {
+                continue;
+            }
+            icons.push((
+                icon["key"].as_str()?.to_owned(),
+                icon["icon"].as_str()?.to_owned(),
+                icon["name"].as_str()?.to_owned(),
+            ));
+        }
+        Some(icons)
+    }
+
+    /// `getColorMap()`: key and name of each color; `None` when a
+    /// specification isn't made of strings or repeats a key.
+    pub fn color_map(&self) -> Option<Vec<(String, String)>> {
+        let mut colors: Vec<(String, String)> = Vec::new();
+        for color in self.0.colors() {
+            let key = color["key"].as_str()?.to_owned();
+            if colors.iter().any(|(known, _)| *known == key) {
+                return None;
+            }
+            colors.push((key, color["name"].as_str()?.to_owned()));
+        }
+        Some(colors)
+    }
+
     /// The builtin image of a project without its own
     /// (`'projects/'.getIconImage($project->getIcon())`), or `None` when
     /// the configured image isn't a string.
