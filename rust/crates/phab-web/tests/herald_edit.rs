@@ -908,7 +908,7 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
         "policy changes"
     );
     assert_eq!(
-        fallback_reason(&edit(&[("projects[0]", "PHID-PROJ-1")]).await),
+        fallback_reason(&edit(&[("projectPHIDs[0]", "PHID-PROJ-1")]).await),
         "tags"
     );
     let response = edit(&[

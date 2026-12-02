@@ -8,7 +8,9 @@
 //! - `/harbormaster/plan/disable/<id>/` (`HarbormasterPlanDisableController`)
 //!   and `/harbormaster/plan/behavior/<id>/<key>/`
 //!   (`HarbormasterPlanBehaviorController`), through the plan editor of
-//!   `harbormaster.buildplan.edit`;
+//!   `harbormaster.buildplan.edit`, and the edit form of plans
+//!   (`/harbormaster/plan/edit/<id>/`, `HarbormasterPlanEditController`:
+//!   the name);
 //! - `/harbormaster/plan/run/<id>/` (`HarbormasterPlanRunController`): the
 //!   dialog, and a post without a buildable, which shows it again with
 //!   PHP's error;
@@ -340,6 +342,77 @@ pub(crate) async fn plan_disable<S: WebState>(
         done,
     ))
     .into_response())
+}
+
+#[derive(Template)]
+#[template(path = "hm_plan_edit.html")]
+pub(crate) struct PlanEditPage {
+    shell: Shell,
+    id: i64,
+    plan_name: String,
+    name: String,
+}
+
+/// The fields of an edit engine form Rust doesn't edit: the policies must
+/// keep their values, and tags and subscribers must not be posted.
+fn check_unported_fields(
+    request: &LoginRequest,
+    (view_policy, edit_policy): (&str, &str),
+) -> Result<(), PageError> {
+    for (key, value) in [("policy.view", view_policy), ("policy.edit", edit_policy)] {
+        if request.str(key).is_some_and(|posted| posted != value) {
+            return Err(PageError::Fallback("policy changes"));
+        }
+    }
+    if web_edit::posts_field(request, "projectPHIDs")
+        || web_edit::posts_field(request, "subscriberPHIDs")
+    {
+        return Err(PageError::Fallback("tags and subscribers"));
+    }
+    Ok(())
+}
+
+/// `GET|POST /harbormaster/plan/edit/{id}/` (`HarbormasterPlanEditController`,
+/// the `HarbormasterBuildPlanEditEngine` form): the name, saved through
+/// the plan editor. The behaviors aren't fields of the web form; policy,
+/// tag and subscriber changes, creations and edit actions go to PHP.
+pub(crate) async fn plan_edit<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<String>,
+    method: Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let id = digits(&id)?;
+    let plan = editable_plan(state, &viewer, id).await?;
+    let form = LoginRequest::new(method, uri.clone(), headers, &body);
+    if form.exists("__ajax__") || form.exists("__wflow__") {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    if !form.is_post() {
+        return Ok(Page(PlanEditPage {
+            shell: Shell::for_user(state.config(), &viewer, "Edit Build Plan", current(&uri)),
+            id,
+            plan_name: plan.name.clone(),
+            name: plan.name.clone(),
+        })
+        .into_response());
+    }
+    if !form.bool("editEngine") {
+        // PHP shows the form again.
+        return Err(PageError::Fallback("posts which aren't the edit form's"));
+    }
+    web_edit::check_form_post(state, &viewer, &form)?;
+    check_unported_fields(&form, (&plan.view_policy, &plan.edit_policy))?;
+    // A field missing from the post keeps its value.
+    let name = form.str("name").unwrap_or(&plan.name).to_owned();
+    if name.contains('\r') {
+        return Err(PageError::Fallback("values with carriage returns"));
+    }
+    edit_plan(state, &viewer, id, PlanChange::Name(name)).await?;
+    Ok(form.redirect(state.config(), &format!("/harbormaster/plan/{id}/")))
 }
 
 #[derive(Template)]

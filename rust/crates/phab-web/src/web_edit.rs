@@ -561,6 +561,17 @@ pub(crate) fn check_form_post<S: WebState>(
     Ok(())
 }
 
+/// Whether the request posts the edit field `key`, as a value or as an
+/// array (`key[...]`).
+pub(crate) fn posts_field(request: &LoginRequest, key: &str) -> bool {
+    request.passthrough_parameters().iter().any(|(name, _)| {
+        name == key
+            || name
+                .strip_prefix(key)
+                .is_some_and(|rest| rest.starts_with('['))
+    })
+}
+
 /// The redirect PHP answers a saved form with (`AphrontRedirectResponse`
 /// to the revision).
 fn back<S: WebState>(state: &S, request: LoginRequest, id: i64) -> Response {

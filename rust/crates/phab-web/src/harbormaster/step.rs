@@ -1,5 +1,6 @@
 //! `/harbormaster/step/view/<id>/` (`HarbormasterStepViewController`): a
-//! build step, its settings and description. Its edits link to PHP. Steps
+//! build step, its settings and description. Its edit form is in
+//! `step_forms.rs`. Steps
 //! whose settings name a credential (Passphrase isn't ported) and
 //! timeline entries other than the creation go to PHP.
 

@@ -1,0 +1,40 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="settings-header">
+  <h1>Edit Step: {{ implementation }}</h1>
+</header>
+<form class="settings-form" method="post" action="/harbormaster/step/edit/{{ id }}/">
+  {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+  <input type="hidden" name="__form__" value="1">
+  <div class="settings-field">
+    <label for="step-name">Name</label>
+    <input type="text" id="step-name" name="name" value="{{ name }}">
+  </div>
+  {%- for field in fields %}
+  <div class="settings-field">
+    <label for="step-{{ field.key }}">{{ field.label }}</label>
+    {%- if field.options.is_empty() %}
+    <input type="text" id="step-{{ field.key }}" name="std:harbormaster:core:{{ field.key }}" value="{{ field.value }}">
+    {%- else %}
+    <select id="step-{{ field.key }}" name="std:harbormaster:core:{{ field.key }}">
+      {%- for (value, label) in field.options %}
+      <option value="{{ value }}"{% if *value == field.value %} selected{% endif %}>{{ label }}</option>
+      {%- endfor %}
+    </select>
+    {%- endif %}
+  </div>
+  {%- endfor %}
+  {%- for phid in depends_on %}
+  <input type="hidden" name="dependsOn[]" value="{{ phid }}">
+  {%- endfor %}
+  <div class="settings-field">
+    <label for="step-description">Description</label>
+    <textarea id="step-description" name="description" rows="8">{{ description }}</textarea>
+  </div>
+  {%- if let Some(uri) = shell.old_ui_uri %}
+  <p class="muted">Dependencies and credentials are edited in the <a href="{{ uri }}">old interface</a>.</p>
+  {%- endif %}
+  <button type="submit">Save Build Step</button>
+  <a href="/harbormaster/step/view/{{ id }}/">Cancel</a>
+</form>
+{% endblock %}

@@ -315,8 +315,37 @@ fn profile_menu_forms<S: WebState>() -> Router<Arc<S>> {
 }
 
 /// Harbormaster: lists, builds, plans, steps and logs.
-fn harbormaster_routes<S: WebState>() -> Router<Arc<S>> {
+/// The edit forms of build plans and steps.
+fn harbormaster_edit_routes<S: WebState>() -> Router<Arc<S>> {
     Router::new()
+        .route(
+            "/harbormaster/plan/edit/{id}/",
+            routing::get(harbormaster::plan_edit::<S>).post(harbormaster::plan_edit::<S>),
+        )
+        .route(
+            "/harbormaster/plan/edit/",
+            routing::any(|| async { crate::fallback_response("creating a build plan") }),
+        )
+        .route(
+            "/harbormaster/plan/edit/{id}/{action}/",
+            routing::any(|| async { crate::fallback_response("an edit action") }),
+        )
+        .route(
+            "/harbormaster/step/add/{id}/",
+            routing::get(harbormaster::step_add::<S>),
+        )
+        .route(
+            "/harbormaster/step/new/{plan}/{class}/",
+            routing::any(|| async { crate::fallback_response("creating a build step") }),
+        )
+        .route(
+            "/harbormaster/step/edit/{id}/",
+            routing::get(harbormaster::step_edit::<S>).post(harbormaster::step_edit::<S>),
+        )
+}
+
+fn harbormaster_routes<S: WebState>() -> Router<Arc<S>> {
+    harbormaster_edit_routes::<S>()
         .route(
             "/harbormaster/",
             routing::get(harbormaster::buildable_list::<S>),

@@ -115,11 +115,7 @@ pub(crate) async fn edit<S: WebState>(
             return Err(PageError::Fallback("policy changes"));
         }
     }
-    let posts_tags = request
-        .passthrough_parameters()
-        .iter()
-        .any(|(key, _)| key == "projects" || key.starts_with("projects["));
-    if posts_tags {
+    if web_edit::posts_field(&request, "projectPHIDs") {
         return Err(PageError::Fallback("tags"));
     }
 

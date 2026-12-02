@@ -192,7 +192,16 @@ session). So does the edit form of Herald webhooks
 `HeraldWebhookEditor` (`crates/phab-web/src/herald/webhook_edit.rs`);
 creations, policy and tag changes go to PHP, and it isn't routed yet.
 Its scenarios are in `parity/web-writes/herald-webhook-forms.json` (any
-user's session).
+user's session). So do the edit forms of build plans
+(`/harbormaster/plan/edit/N/`: the name, through the editor of
+`harbormaster.buildplan.edit`) and of build steps
+(`/harbormaster/step/edit/N/`: name, settings and description, through
+the editor of `harbormaster.step.edit`), with the page listing the step
+implementations (`/harbormaster/step/add/N/`,
+`crates/phab-web/src/harbormaster/step_forms.rs`); creating plans and
+steps, credentials, dependency, policy, tag and subscriber changes go to
+PHP, and they aren't routed yet. Their scenarios are in
+`parity/web-writes/harbormaster-edit-forms.json` (admin's session).
 So do the posts editing and removing a revision comment
 (`/transactions/edit|remove/PHID-XACT-DREV-.../`, `comment_edit.rs`) and
 the inline comment editor's operations which don't render

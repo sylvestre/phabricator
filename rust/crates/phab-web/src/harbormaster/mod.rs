@@ -24,6 +24,7 @@ mod results;
 mod revision;
 pub(crate) mod status;
 mod step;
+mod step_forms;
 mod unit;
 
 use std::collections::{HashMap, HashSet};
@@ -43,7 +44,9 @@ pub(crate) use buildable::{parse_monogram as parse_buildable_monogram, show as b
 pub(crate) use command::{
     command_via as build_command_via, run_or_command as build_run_or_command,
 };
-pub(crate) use forms::{buildable_command, plan_behavior, plan_disable, plan_run, step_delete};
+pub(crate) use forms::{
+    buildable_command, plan_behavior, plan_disable, plan_edit, plan_run, step_delete,
+};
 pub(crate) use lists::{
     build_query, buildables as buildable_list, builds as build_list, plan_query, plans as plan_list,
 };
@@ -55,6 +58,7 @@ pub(crate) use results::{
 };
 pub(crate) use revision::{DiffChecks, diff_checks};
 pub(crate) use step::show as step;
+pub(crate) use step_forms::{add as step_add, edit as step_edit};
 
 use crate::error::PageError;
 use crate::state::WebState;

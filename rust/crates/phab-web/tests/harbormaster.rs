@@ -1284,6 +1284,155 @@ async fn forms(test_db: &TestDatabase) {
         status(test_db, "/harbormaster/step/view/2/", ROOT).await,
         StatusCode::NOT_FOUND
     );
+
+    // The edit form of a plan: its name.
+    let page = page_as(test_db, "/harbormaster/plan/edit/1/", ROOT).await;
+    assert!(page.contains("Edit Build Plan: Try</h1>"), "{page}");
+    assert_eq!(
+        fallback(test_db, "/harbormaster/plan/edit/1/", Some(ALICE)).await,
+        "policy exceptions"
+    );
+    let response = post_as_root(
+        test_db,
+        "/harbormaster/plan/edit/1/",
+        &[
+            ("editEngine", "true"),
+            ("name", "Try builds"),
+            ("policy.edit", "admin"),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    for (pairs, reason) in [
+        (
+            &[("editEngine", "true"), ("name", "Try builds")][..],
+            "edits without effect",
+        ),
+        (
+            &[
+                ("editEngine", "true"),
+                ("name", "x"),
+                ("policy.view", "admin"),
+            ][..],
+            "policy changes",
+        ),
+        (
+            &[
+                ("editEngine", "true"),
+                ("name", "x"),
+                ("projectPHIDs[0]", "PHID-PROJ-ci"),
+            ][..],
+            "tags and subscribers",
+        ),
+        (&[("name", "x")][..], "posts which aren't the edit form's"),
+    ] {
+        let response = post_as_root(test_db, "/harbormaster/plan/edit/1/", pairs).await;
+        assert_eq!(
+            response.headers()[phab_web::FALLBACK_HEADER],
+            reason,
+            "{pairs:?}"
+        );
+    }
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, contentSource) AS line \
+             FROM `{ns}_harbormaster`.harbormaster_buildplantransaction \
+             WHERE transactionType = 'harbormaster:name' AND id > 4"
+        )
+        .await,
+        ["harbormaster:name \"Try\" \"Try builds\" {\"source\":\"web\",\"params\":[]}"]
+    );
+
+    // Adding a step: the implementations by group.
+    let page = page_as(test_db, "/harbormaster/step/add/1/", ROOT).await;
+    assert!(
+        page.contains("<h2>Interacting with External Build Systems</h2>"),
+        "{page}"
+    );
+    assert!(page.contains(
+        "<a href=\"/harbormaster/step/new/1/HarbormasterHTTPRequestBuildStepImplementation/\">"
+    ));
+    assert!(!page.contains("Arcanist Lint Results"));
+    assert_eq!(
+        fallback(
+            test_db,
+            "/harbormaster/step/new/1/HarbormasterHTTPRequestBuildStepImplementation/",
+            Some(ROOT)
+        )
+        .await,
+        "creating a build step"
+    );
+
+    // The edit form of a step, whose details are stored as PHP encodes
+    // them.
+    test_db
+        .execute(
+            "UPDATE `{ns}_harbormaster`.harbormaster_buildstep SET details = \
+             '{\"uri\":\"https:\\\\/\\\\/ci.example\\\\/run\",\"method\":\"GET\"}' WHERE id = 1",
+        )
+        .await;
+    let page = page_as(test_db, "/harbormaster/step/edit/1/", ROOT).await;
+    assert!(page.contains("Edit Step: Make HTTP Request</h1>"), "{page}");
+    assert!(page.contains("value=\"https://ci.example/run\""), "{page}");
+    assert!(page.contains("<option value=\"GET\" selected>GET</option>"));
+    let fields: &[(&str, &str)] = &[
+        ("name", "Ping CI builds"),
+        ("description", "Pings **CI**."),
+        ("std:harbormaster:core:uri", "https://ci.example/run"),
+        ("std:harbormaster:core:method", "POST"),
+        ("std:harbormaster:core:content_type", ""),
+        ("std:harbormaster:core:http_body", ""),
+        ("std:harbormaster:core:builtin.wait-for-message", "continue"),
+    ];
+    let response = post_as_root(test_db, "/harbormaster/step/edit/1/", fields).await;
+    assert_eq!(response.status(), StatusCode::FOUND, "{response:?}");
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, metadata LIKE \
+               '%customfield:key%') AS line \
+             FROM `{ns}_harbormaster`.harbormaster_buildsteptransaction \
+             WHERE objectPHID = 'PHID-HMCS-1' ORDER BY id"
+        )
+        .await,
+        [
+            "harbormaster:step:name \"Ping CI\" \"Ping CI builds\" 0",
+            "core:customfield null \"https:\\/\\/ci.example\\/run\" 1",
+            "core:customfield null \"POST\" 1",
+            "core:customfield null \"continue\" 1",
+        ]
+    );
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', name, details) AS line \
+             FROM `{ns}_harbormaster`.harbormaster_buildstep WHERE id = 1"
+        )
+        .await,
+        [
+            "Ping CI builds {\"uri\":\"https:\\/\\/ci.example\\/run\",\"method\":\"POST\",\
+          \"builtin.wait-for-message\":\"continue\"}"
+        ]
+    );
+    let mut without_uri = fields.to_vec();
+    without_uri[2].1 = "";
+    let response = post_as_root(test_db, "/harbormaster/step/edit/1/", &without_uri).await;
+    assert_eq!(
+        response.headers()[phab_web::FALLBACK_HEADER],
+        "required fields left empty"
+    );
+    let mut with_dependency = fields.to_vec();
+    with_dependency.push(("dependsOn[]", "PHID-HMCS-9"));
+    let response = post_as_root(test_db, "/harbormaster/step/edit/1/", &with_dependency).await;
+    assert_eq!(
+        response.headers()[phab_web::FALLBACK_HEADER],
+        "dependency changes"
+    );
+    assert_eq!(
+        fallback(test_db, "/harbormaster/step/edit/1/", Some(ALICE)).await,
+        "policy exceptions"
+    );
 }
 
 /// Log fragments (`/harbormaster/log/render/`) and log downloads: log 3

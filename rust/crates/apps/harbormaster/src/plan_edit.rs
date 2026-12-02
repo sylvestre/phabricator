@@ -11,8 +11,9 @@
 //!
 //! The web pages of plans apply their transactions with the same editor
 //! and a web content source ([`edit_plan()`]): enabling or disabling a
-//! plan (`HarbormasterPlanDisableController`) and one behavior
-//! (`HarbormasterPlanBehaviorController`).
+//! plan (`HarbormasterPlanDisableController`), one behavior
+//! (`HarbormasterPlanBehaviorController`) and the name, from the edit
+//! form (`HarbormasterPlanEditController`).
 
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
@@ -53,6 +54,8 @@ pub enum PlanChange {
     Status(&'static str),
     /// `behavior`, of the behavior with this key, to this option.
     Behavior(String, String),
+    /// `harbormaster:name`, which the edit form sends.
+    Name(String),
 }
 
 /// The transactions of the request, as the edit types build them.
@@ -195,6 +198,7 @@ pub async fn edit_plan(
     let plan = load_plan(request, Identifier::Id(id)).await?;
     let change = match change {
         PlanChange::Status(status) => Change::Status(status.to_owned()),
+        PlanChange::Name(name) => Change::Name(name),
         PlanChange::Behavior(key, option) => {
             let index = BEHAVIORS
                 .iter()

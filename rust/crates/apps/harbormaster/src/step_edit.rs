@@ -138,6 +138,138 @@ pub async fn delete_step(request: &ApiRequest<'_>, step: &Step) -> Result<(), Me
     Ok(())
 }
 
+/// What the edit form of a step posts (`HarbormasterStepEditController`),
+/// as PHP's request reads it.
+#[derive(Debug, Clone, Default)]
+pub struct StepForm {
+    /// `getStr('name')`.
+    pub name: Option<String>,
+    /// `getStr('description')`.
+    pub description: Option<String>,
+    /// `getArr('dependsOn')`.
+    pub depends_on: Vec<String>,
+    /// `getStr()` of each custom field (`std:harbormaster:core:<key>`),
+    /// by raw key; empty values are `None` (`readValueFromRequest()`).
+    pub fields: Map<String, Value>,
+}
+
+/// The fields of the implementations whose specification marks them
+/// required (`'required' => true`).
+fn is_required(class: &str, key: &str) -> bool {
+    class == "HarbormasterHTTPRequestBuildStepImplementation" && key == "uri"
+}
+
+/// The transactions of the edit form of step `id`: the description, the
+/// dependencies, the name (`TYPE_DESCRIPTION`, `TYPE_DEPENDS_ON`,
+/// `TYPE_NAME`, in the controller's order), then a field transaction for
+/// each custom field, whose old value is always null. Applied with
+/// `setContinueOnNoEffect(true)` and a web content source.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`], before anything is written, for what is
+/// left to PHP: steps the viewer can't see or edit, unknown
+/// implementations, credentials, dependency changes, required fields
+/// left empty (PHP's error on the form), a missing name or description,
+/// and edits without effect.
+pub async fn edit_step_from_web(
+    request: &ApiRequest<'_>,
+    id: i64,
+    form: StepForm,
+) -> Result<(), MethodError> {
+    edit::require_writes(request)?;
+    let step: Step = object_edit::load_object(request, &edit::Identifier::Id(id)).await?;
+    if !can_edit(request, &step).await? {
+        return Err(unsupported("steps the viewer can't edit"));
+    }
+    let fields =
+        fields(&step.class_name).ok_or_else(|| unsupported("unknown step implementations"))?;
+    let (Some(name), Some(description)) = (form.name, form.description) else {
+        return Err(unsupported("posts without a name or a description"));
+    };
+    let current: Vec<String> = match step.details.get("dependsOn") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(|phid| phid.as_str().map(str::to_owned))
+            .collect::<Option<_>>()
+            .ok_or_else(|| unsupported("unusual step dependencies"))?,
+        Some(_) => return Err(unsupported("unusual step dependencies")),
+    };
+    if current != form.depends_on {
+        return Err(unsupported("dependency changes"));
+    }
+
+    let mut transactions = vec![
+        Planned::new(
+            STEP,
+            "harbormaster:step:description",
+            (json!(step.description), json!(description)),
+        ),
+        Planned::new(
+            STEP,
+            "harbormaster:step:name",
+            (json!(step.name), json!(name)),
+        ),
+    ];
+    let mut details = step.details.clone();
+    for (key, kind) in fields {
+        let value = form.fields.get(*key).cloned().unwrap_or(Value::Null);
+        if *kind == Kind::Credential && !value.is_null() {
+            return Err(unsupported("credentials of build steps"));
+        }
+        if value.is_null() && is_required(&step.class_name, key) {
+            return Err(unsupported("required fields left empty"));
+        }
+        let mut planned = Planned::new(STEP, CUSTOM_FIELD, (Value::Null, value.clone()));
+        planned.metadata.insert(
+            "customfield:key".to_owned(),
+            json!(format!("std:{NAMESPACE}:{key}")),
+        );
+        if planned.has_effect() {
+            details.insert((*key).to_owned(), value);
+        }
+        transactions.push(planned);
+    }
+    let transactions: Vec<Planned> = transactions
+        .into_iter()
+        .filter(Planned::has_effect)
+        .collect();
+    if transactions.is_empty() {
+        return Err(unsupported("edits without effect"));
+    }
+
+    let actor = crate::writes::actor(request)?;
+    let database = &request.context.database;
+    let mut publication =
+        Publication::new(database, actor, step.phid.as_str().to_owned(), transactions).await?;
+    publication.content_source = phab_db::editor::WEB_SOURCE;
+    let now = request.now;
+    let table = database.table("harbormaster", "harbormaster_buildstep");
+    let mut transaction = database.pool().begin().await?;
+    object_edit::lock_row(&mut transaction, &table, step.id, &["details"]).await?;
+    phab_db::sqlx::query(&format!(
+        "UPDATE {table} SET name = ?, description = ?, details = ?, dateModified = ? \
+         WHERE id = ?"
+    ))
+    .bind(&name)
+    .bind(&description)
+    .bind(php::json_encode(&php::round_trip(&Value::Object(details))))
+    .bind(now)
+    .bind(step.id)
+    .execute(&mut *transaction)
+    .await?;
+    let table = database.table("harbormaster", "harbormaster_buildsteptransaction");
+    publication
+        .write_transactions(&mut transaction, &table, now)
+        .await?;
+    publication
+        .schedule(&mut transaction, database, now)
+        .await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
 /// `harbormaster.step.edit`.
 pub struct StepEdit;
 
