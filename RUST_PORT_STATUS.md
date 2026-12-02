@@ -1445,10 +1445,20 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
 - Fix found by the comparison: `PHUIObjectItemListView` renders its tail buttons before
   its items, which matters for the metadata of the items' icons.
 - Checked byte for byte against PHP as alice on a copy of the development database: the
-  first four pages of `/feed/` and its two builtin queries, the 30 project profiles that
+  first four pages of `/feed/` and its two builtin queries, the 33 project profiles that
   render, and 86 of the 92 user profiles (the others go to PHP: commit stories of the
   seeded users, the administrator).
 - Left to PHP in that style: commit, buildable, application and other stories, `?before=`
   pages and other query strings, overheated queries, profiles of administrators, bots,
   mailing lists and unverified users, blurbs, users who are away or invited to events,
-  custom people menu items, the home page and the revision page.
+  custom people menu items and the revision page.
+- `/` and `/home/` (`home_page.rs`): the home menu (stored and builtin items, with the
+  tooltips of applications and links and the `rel` of external links, now also on project
+  menus) and the builtin home page, `PHUIHomeView`: its three dashboard panels rendered as
+  `PhabricatorDashboardPanelRenderingEngine` does (the `active` revision groups that have
+  revisions as headed lists, rendered at once when there is only one; the five newest active
+  repositories; the 40 newest stories with a "View All Results" tail), in PHP's order (the
+  panels' queries and result lists first, their boxes, whose metadata renders before their
+  content, then), and the global upload target (`global-drag-and-drop`, with the Files
+  application's default view policy and the chunk threshold of the storage engines).
+- Not ported: the revision page (`/D<id>`) still goes to PHP in the Phabricator style.
