@@ -1416,3 +1416,39 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
   commit stories need each transaction's title, whose discarded handle renders number
   the metadata), `/project/view/<id>/` and `/tag/<slug>/` (the menu's default item,
   "Manage" on the stack), user profiles, the feed, the home page and the revision page.
+
+## 2026-12-02 (evening): the feed and user profiles in the Phabricator style
+
+- Revision stories in `feed_builder.rs`: the story's primary transaction is a new diff,
+  a comment, inline comments, a review action (accept, request changes, plan changes,
+  abandon, close, commandeer, reclaim, reopen, resign), a status change, the creation, a
+  subscriber change or the Bugzilla bug field. `DifferentialTransaction::getTitleForFeed()`
+  renders the author and the revision before it hands the title to the modular type (or
+  `PhabricatorApplicationTransaction`), so those discarded links take metadata IDs too;
+  inline comments use its own title and render them once. Stories show the revision's
+  projects as tags and their comments as bodies.
+- Comments in feed: `PhabricatorMarkupEngine::summarize()`, then Rust's Remarkup engine
+  with a new `phui_tags` option: mentions render as PHP's `PHUITagView` (with a grey dot
+  for disabled users), and `restore()` numbers their hovercards in the order PHP renders
+  them (storage order: a nested reply's mention comes first). PHP renders the comments of
+  every story the query loads (the pager's extra row, stories hidden from feed) before
+  anything else, so their mentions take the first metadata IDs. Comments naming objects
+  that exist (PHP draws tags with hovercards), code blocks (Pygments), images, icons,
+  embeds, `B`/`E`/`K`/`W` objects (rules Rust lacks), or users who are away or
+  unverified go to PHP.
+- `/feed/`, `/feed/query/all/`, `/feed/query/projects/` (`feed_search.rs`), with their
+  `?after=` pages: the search form's date controls (`AphrontFormDateControl`) and the
+  cursor pager are in `phui`. `/project/profile/<id>/` shows the same stories.
+- `/p/<user>/` (`people_profile.rs`): the people profile menu's builtin items, the header
+  (image, edit link for the user, status tag), the details (since, roles, availability,
+  Mozilla's review queue), recent activity, projects and the calendar's three days.
+- Fix found by the comparison: `PHUIObjectItemListView` renders its tail buttons before
+  its items, which matters for the metadata of the items' icons.
+- Checked byte for byte against PHP as alice on a copy of the development database: the
+  first four pages of `/feed/` and its two builtin queries, the 30 project profiles that
+  render, and 86 of the 92 user profiles (the others go to PHP: commit stories of the
+  seeded users, the administrator).
+- Left to PHP in that style: commit, buildable, application and other stories, `?before=`
+  pages and other query strings, overheated queries, profiles of administrators, bots,
+  mailing lists and unverified users, blurbs, users who are away or invited to events,
+  custom people menu items, the home page and the revision page.
