@@ -187,7 +187,12 @@ the Rust `PhabricatorSpacesNamespaceEditor`
 (`crates/phab-web/src/system/spaces_edit.rs`); creating spaces,
 description and policy changes go to PHP, and the routes aren't routed
 yet. Their scenarios are in `parity/web-writes/spaces.json` (any user's
-session).
+session). So does the edit form of Herald webhooks
+(`/herald/webhook/edit/N/`: name, URI and status), through a Rust
+`HeraldWebhookEditor` (`crates/phab-web/src/herald/webhook_edit.rs`);
+creations, policy and tag changes go to PHP, and it isn't routed yet.
+Its scenarios are in `parity/web-writes/herald-webhook-forms.json` (any
+user's session).
 So do the posts editing and removing a revision comment
 (`/transactions/edit|remove/PHID-XACT-DREV-.../`, `comment_edit.rs`) and
 the inline comment editor's operations which don't render

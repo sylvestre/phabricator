@@ -3,7 +3,7 @@
 //! (`/herald/webhook/test/<id>/`, `HeraldWebhookTestController`) and its
 //! HMAC key (`/herald/webhook/key/{view,cycle}/<id>/`,
 //! `HeraldWebhookKeyController`). The webhook's timeline links to PHP;
-//! the edit form is PHP's.
+//! the edit form is in `webhook_edit.rs`.
 
 use std::sync::Arc;
 
@@ -107,7 +107,7 @@ fn parse_id(id: &str) -> Result<i64, PageError> {
 
 /// The webhook the viewer sees; with `edit`, also edits
 /// (`requireCapabilities()` raises the policy exception).
-async fn load_hook<S: WebState>(
+pub(super) async fn load_hook<S: WebState>(
     state: &S,
     viewer: &WebUser,
     id: &str,

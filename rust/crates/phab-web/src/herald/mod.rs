@@ -16,6 +16,7 @@ mod rule;
 mod rule_edit;
 mod test_console;
 mod transcript;
+mod webhook_edit;
 mod webhook_view;
 mod webhooks;
 
@@ -35,6 +36,7 @@ pub(crate) use rule::show as rule;
 pub(crate) use rule_edit::{create as rule_create, edit as rule_edit};
 pub(crate) use test_console::test_console;
 pub(crate) use transcript::{show as transcript, show_view as transcript_view};
+pub(crate) use webhook_edit::edit as webhook_edit;
 pub(crate) use webhook_view::{
     key as webhook_key, test as webhook_test, view as webhook_view, view_request as webhook_request,
 };

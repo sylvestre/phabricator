@@ -1,0 +1,32 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="settings-header">
+  <h1>Edit Webhook: {{ hook_name }}</h1>
+</header>
+<form class="settings-form" method="post" action="/herald/webhook/edit/{{ id }}/">
+  {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+  <input type="hidden" name="__form__" value="1">
+  <input type="hidden" name="editEngine" value="true">
+  <div class="settings-field">
+    <label for="webhook-name">Name</label>
+    <input type="text" id="webhook-name" name="name" value="{{ name }}" required>
+  </div>
+  <div class="settings-field">
+    <label for="webhook-uri">URI</label>
+    <input type="text" id="webhook-uri" name="uri" value="{{ webhook_uri }}" required>
+  </div>
+  <div class="settings-field">
+    <label for="webhook-status">Status</label>
+    <select id="webhook-status" name="status">
+      {%- for (value, label) in statuses %}
+      <option value="{{ value }}"{% if *value == status %} selected{% endif %}>{{ label }}</option>
+      {%- endfor %}
+    </select>
+  </div>
+  {%- if let Some(uri) = shell.old_ui_uri %}
+  <p class="muted">Policies and tags are edited in the <a href="{{ uri }}">old interface</a>.</p>
+  {%- endif %}
+  <button type="submit">Save Changes</button>
+  <a href="/herald/webhook/view/{{ id }}/">Cancel</a>
+</form>
+{% endblock %}

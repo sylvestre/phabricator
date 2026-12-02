@@ -686,6 +686,18 @@ fn herald_routes<S: WebState>() -> Router<Arc<S>> {
             "/herald/webhook/key/{action}/{id}/",
             routing::get(herald::webhook_key::<S>).post(herald::webhook_key::<S>),
         )
+        .route(
+            "/herald/webhook/edit/{id}/",
+            routing::get(herald::webhook_edit::<S>).post(herald::webhook_edit::<S>),
+        )
+        .route(
+            "/herald/webhook/edit/",
+            routing::any(|| async { crate::fallback_response("creating a webhook") }),
+        )
+        .route(
+            "/herald/webhook/edit/{id}/{action}/",
+            routing::any(|| async { crate::fallback_response("an edit action") }),
+        )
 }
 
 /// What PHP's menus and search pages call: the notification menu, Review

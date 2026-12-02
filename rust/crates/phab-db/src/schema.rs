@@ -2236,6 +2236,12 @@ pub const CONTRACT: &[TableContract] = &[
         table: "spaces_namespacetransaction",
         columns: &TRANSACTION_COLUMNS,
     },
+    // The edit form of webhooks.
+    TableContract {
+        database: "herald",
+        table: "herald_webhooktransaction",
+        columns: &TRANSACTION_COLUMNS,
+    },
 ];
 
 /// The columns `phab_db::editor::insert_transaction()` writes.

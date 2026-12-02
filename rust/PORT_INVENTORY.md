@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 63 | – | 205 | 20 | 90 | 378 |
+| Web routes | 63 | – | 205 | 21 | 89 | 378 |
 
 All 3 methods not ported write.
 
@@ -581,7 +581,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/herald/transcript/{id}/[{view}/]` | `HeraldTranscriptController` | partial | transcripts of revisions, every view; transaction titles not ported 421 |
 | `/herald/webhook/[query/{queryKey}/[{queryAction}/]]` | `HeraldWebhookListController` | partial | the builtin queries `active` (default) and `all`; saved queries and filters 421 |
 | `/herald/webhook/view/{id}/[request/{requestID}/]` | `HeraldWebhookViewController` | partial | the webhook, its error backoff and silent mode warnings, the rules calling it and its recent requests (the timeline is left out); webhooks called by object rules 421 |
-| `/herald/webhook/edit/[{id}/][{editAction}/]` | `HeraldWebhookEditController` | not ported | write: the `HeraldWebhookEditEngine` form (name, URI, status, policies) |
+| `/herald/webhook/edit/[{id}/][{editAction}/]` | `HeraldWebhookEditController` | ported, not routed | write: the `HeraldWebhookEditEngine` form of an existing webhook (name, URI, status) and its post through a Rust `HeraldWebhookEditor` with a web content source (`herald/webhook_edit.rs`); scenarios in `parity/web-writes/herald-webhook-forms.json` (any session). Creations, edit actions, policy changes, tags, values PHP refuses (URIs `requireValidRemoteURIForFetch()` refuses included), edits without effect, posts without `editEngine`, workflow requests and invalid CSRF tokens 421 |
 | `/herald/webhook/test/{id}/` | `HeraldWebhookTestController` | partial | the dialog and the test request about the webhook itself (the request row and its `HeraldWebhookWorker` task); requests about other objects 421 |
 | `/herald/webhook/key/{view\|cycle}/{id}/` | `HeraldWebhookKeyController` | partial | the key, and `cycle`'s confirmation and new key (saved without a transaction) |
 

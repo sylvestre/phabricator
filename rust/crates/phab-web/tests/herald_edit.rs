@@ -876,5 +876,104 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
     assert!(key.ends_with(&format!(" {NOW}")), "{key}");
     let (status, _) = page(&test_db, "root", "/herald/webhook/key/other/1/").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // The edit form.
+    let (status, body) = page(&test_db, "root", "/herald/webhook/edit/1/").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Edit Webhook: CI"), "{body}");
+    assert!(body.contains("<option value=\"enabled\" selected>Enabled</option>"));
+    let edit = |pairs: &'static [(&'static str, &'static str)]| {
+        let test_db = &test_db;
+        async move {
+            let mut all = vec![("editEngine", "true")];
+            all.extend_from_slice(pairs);
+            post(test_db, "root", "/herald/webhook/edit/1/", &all).await
+        }
+    };
+    // `ci.example` doesn't resolve: PHP refuses the URI, changed or not.
+    assert_eq!(
+        fallback_reason(&edit(&[("name", "CI builds")]).await),
+        "URIs PHP refuses"
+    );
+    assert_eq!(
+        fallback_reason(&edit(&[("name", "")]).await),
+        "values PHP refuses"
+    );
+    assert_eq!(
+        fallback_reason(&edit(&[("status", "sometimes")]).await),
+        "values PHP refuses"
+    );
+    assert_eq!(
+        fallback_reason(&edit(&[("policy.edit", "users")]).await),
+        "policy changes"
+    );
+    assert_eq!(
+        fallback_reason(&edit(&[("projects[0]", "PHID-PROJ-1")]).await),
+        "tags"
+    );
+    let response = edit(&[
+        ("name", "CI builds"),
+        ("uri", "http://93.184.215.14/hook"),
+        ("status", "firehose"),
+        ("policy.view", "users"),
+        ("policy.edit", "admin"),
+    ])
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/herald/webhook/view/1/"
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', name, webhookURI, status, dateModified) AS line \
+             FROM `{ns}_herald`.herald_webhook WHERE id = 1",
+        )
+        .await,
+        [format!(
+            "CI builds http://93.184.215.14/hook firehose {NOW}"
+        )]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, contentSource) AS line \
+             FROM `{ns}_herald`.herald_webhooktransaction WHERE id > 1 ORDER BY id",
+        )
+        .await,
+        [
+            "name \"CI\" \"CI builds\" {\"source\":\"web\",\"params\":[]}",
+            "uri \"https:\\/\\/ci.example\\/\" \"http:\\/\\/93.184.215.14\\/hook\" {\"source\":\"web\",\"params\":[]}",
+            "status \"enabled\" \"firehose\" {\"source\":\"web\",\"params\":[]}",
+        ]
+    );
+    assert_eq!(
+        last_task(&test_db).await["objectPHID"],
+        serde_json::json!("PHID-HWBH-1")
+    );
+    assert_eq!(
+        fallback_reason(&edit(&[("name", "CI builds")]).await),
+        "edits without effect"
+    );
+    assert_eq!(
+        fallback_reason(
+            &post(
+                &test_db,
+                "root",
+                "/herald/webhook/edit/1/",
+                &[("name", "x")]
+            )
+            .await
+        ),
+        "posts which aren't the edit form's"
+    );
+    assert_eq!(
+        fallback_reason(&post(&test_db, "alice", "/herald/webhook/edit/1/", &[]).await),
+        "policy exceptions"
+    );
+    assert_eq!(
+        fallback_reason(&post(&test_db, "root", "/herald/webhook/edit/", &[]).await),
+        "creating a webhook"
+    );
     test_db.drop_databases().await;
 }
