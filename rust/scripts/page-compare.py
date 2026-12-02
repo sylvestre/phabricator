@@ -104,6 +104,12 @@ PHABRICATOR_PAGES = [
     "/project/profile/30/", "/project/profile/38/", "/project/profile/6/",
     "/project/profile/7/", "/feed/", "/feed/query/all/", "/feed/query/projects/",
     "/p/florian/", "/p/emilio/", "/p/tmarble/", "/p/reviewbot/", "/", "/home/",
+    # Revision pages, once PHP rendered them (its markup and line map caches).
+    "/D9112", "/D9113", "/D9114", "/D9116", "/D9117", "/D9118", "/D9120", "/D9123",
+    "/D9124", "/D9125", "/D9126", "/D9127", "/D9128", "/D9129", "/D9130", "/D9131",
+    "/D9132", "/D9133", "/D9137", "/D9139", "/D9140", "/D9141", "/D9142", "/D9143",
+    "/D9144", "/D9146", "/D9147", "/D9149", "/D9150", "/D9152", "/D9153", "/D9154",
+    "/D9156", "/D9157", "/D9158", "/D9159", "/D9160",
 ]
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

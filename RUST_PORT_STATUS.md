@@ -1462,3 +1462,49 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
   content, then), and the global upload target (`global-drag-and-drop`, with the Files
   application's default view policy and the chunk threshold of the storage engines).
 - Not ported: the revision page (`/D<id>`) still goes to PHP in the Phabricator style.
+
+## 2026-12-02 (night): the revision page in the Phabricator style
+
+- `/D<id>` (`crates/phab-web/src/revision_view/`): `DifferentialRevisionViewController`
+  as PHP renders it, in its order (the security warning, the curtain's action list, the
+  contents box and the comment textarea IDs first; then the paths panel, crumbs, main
+  column, curtain, footer, header and chrome): the formation view with the paths panel
+  (`DifferentialFileTreeEngine`), the header (bug link, status tag, policy), the author,
+  the curtain (actions with their submenus, Mozilla's "New Changes", subscriptions, mute,
+  flag; tags, referenced files and subscribers), the details (reviewers with their status
+  icons, group reviewers, the Bugzilla bug, summary, test plan), the diff detail box, the
+  timeline, the revision contents (table of contents with `ArcanistDiffVectorTree`, the
+  update history), the changesets' placeholders (`DifferentialChangesetListView`: PHP
+  loads their content through `/differential/changeset/`, which `changeset_ajax.rs`
+  answers) and the comment form with its actions (accept, request changes, commandeer;
+  reviewers, tags and subscribers with their tokens) and remarkup control.
+- The timeline (`timeline.rs`): hidden transactions, inline comments grouped with their
+  comment, display groups by action strength, titles which render (and discard) handle
+  links as PHP's `getTitle()` does, Herald transcript links, change details links,
+  comment menus, inline comment summaries. Inline comments on older diffs move to the
+  shown diff's file (`PhabricatorInlineCommentAdjustmentEngine`, `adjust.rs`), their lines
+  through `DifferentialLineAdjustmentMap`: maps come from PHP's cache (`diffadjust.v1`),
+  or are known without it (same old file: empty; several hunks: none); the others go to
+  PHP, which builds and caches them.
+- Remarkup in the Phabricator style: `{icon}` renders as `PHUIIconView` (its metadata
+  numbered when PHP restores it), mentions in the timeline carry the revision as context.
+  Review Helper's frontmatter labels render their icon as PHP marks the block up: PHP's
+  markup cache keeps the metadata IDs of that first render, so the page shows the cached
+  IDs (`cache_markupcache`) and numbers none, or numbers them when PHP hasn't cached the
+  comment. Navigation sequences (same caching, and a rendering Rust doesn't share) and
+  Pygments code blocks go to PHP.
+- Checked byte for byte against PHP as alice on a copy of the development database, after
+  PHP rendered the pages (its markup and line map caches): 37 of the 50 Mozilla revisions
+  (D9112–D9161). The others go to PHP: 12 with code blocks (Pygments) or navigation
+  sequences in comments, 1 with a draft comment of alice's. The older dev revisions go to
+  PHP: repositories (D1, D54, D9101–D9111), custom policies (D2, D3, D6, D7, D51–D53),
+  policy exceptions of the visibility check (D4, D5), the reviewers' warning (D50).
+- Left to PHP in that style: query strings (other diffs, `?vs=`), `/D<id>/new/`, viewers
+  who are the author or a reviewer (or member of a reviewing project), revisions with a
+  repository, stacks, drafts and revisions not broadcasting, buildables, local commits,
+  large diffs, moved, copied and generated files, AI changes and uplift requests, flags,
+  referenced files, subscribers other than a few users, the paths panel shown, comments the
+  viewer wrote earlier in a long timeline (hidden events), more than 100 transactions,
+  deleted comments, and transaction types whose titles aren't ported (custom fields,
+  buildables, legacy actions, commits, edges other than projects).
+- `page-compare.py --style phabricator` lists the 37 revisions.

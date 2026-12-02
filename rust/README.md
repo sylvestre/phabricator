@@ -61,6 +61,7 @@ of the applications, and one module per page):
 | `/p/<user>/` | A user's profile, with their recent activity (`people_profile.rs`) |
 | `/feed/`, `/feed/query/<key>/` | The feed and its builtin queries (`all`, `projects`), with their next pages (`?after=`), when every story is one Rust draws like PHP: project creations, and revision stories with their comments (`feed_search.rs`, `feed_builder.rs`) |
 | `/project/members/<id>/` | A project's members and watchers, with its profile menu (`project_profile.rs`) |
+| `/D<id>` | A revision, for viewers who are neither its author nor a reviewer: the paths panel, header, curtain, details, timeline (with inline comments moved from older diffs), revision contents and comment form; the changesets load later from `/differential/changeset/` (`revision_view/`) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and
 installs the chrome supports: administrators (whose menu counts setup

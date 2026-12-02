@@ -106,6 +106,7 @@ async fn setup() -> Option<TestDatabase> {
         "cache",
         "calendar",
         "dashboard",
+        "draft",
     ])
     .await?;
     let favicons = FAVICONS
@@ -860,5 +861,118 @@ async fn the_home_page_renders_in_both_styles() {
     );
     let response = get(&test_db, "/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a query string");
+    test_db.drop_databases().await;
+}
+
+/// Bob's revision D2, with a diff of two files, its creation and a comment
+/// by bob; bob's profile image.
+async fn insert_bobs_revision(test_db: &TestDatabase) {
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user_cache (userPHID, cacheIndex, cacheKey, cacheData, \
+               cacheType) VALUES \
+             ('{BOB_PHID}', 'y_FPXujT93U3', 'user.profile.image.uri.v1', \
+               'WjGBis3NO3aU,{BASE}file/data/bob/profile.png', 'user.profile'); \
+             INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
+             (2, 'Bug 123 - Two', 'PHID-DREV-two', 'accepted', 'The **summary**.', '', \
+               '{BOB_PHID}', 1, 1, '{{}}', 'k', 'public', 'users', '{{}}', 'PHID-DIFF-twenty'); \
+             INSERT INTO `{{ns}}_differential`.differential_reviewer (id, revisionPHID, \
+               reviewerPHID, reviewerStatus, dateCreated, dateModified, options) VALUES \
+             (2, 'PHID-DREV-two', '{ALICE_PHID}', 'added', 1, 1, '{{}}'); \
+             INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, lintStatus, unitStatus, lineCount, dateCreated, dateModified, \
+               viewPolicy) VALUES \
+             (20, 'PHID-DIFF-twenty', 2, '{BOB_PHID}', 4, 4, 3, 1, 1, 'users'); \
+             INSERT INTO `{{ns}}_differential`.differential_changeset (id, phid, diffID, oldFile, \
+               filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, \
+               addLines, delLines, dateCreated, dateModified) VALUES \
+             (21, 'PHID-DCHG-a', 20, 'src/a.c', 'src/a.c', '[]', 2, 1, '{{}}', '[]', '[]', 1, 1, \
+               1, 1), \
+             (22, 'PHID-DCHG-b', 20, NULL, 'src/a.h', '[]', 1, 1, '{{}}', '[]', '[]', 1, 0, 1, 1); \
+             INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (30, 'PHID-XACT-DREV-create001', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:create', 'null', 'null', '{{\"source\":\"web\"}}', \
+               '{{\"core.create\":true}}', 1, 1), \
+             (31, 'PHID-XACT-DREV-comment02', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', 'PHID-XCMT-comment02', 1, 'core:comment', 'null', 'null', \
+               '{{\"source\":\"conduit\"}}', '{{}}', 1000, 1000); \
+             INSERT INTO `{{ns}}_differential`.differential_transaction_comment (phid, \
+               transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+               contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, \
+               isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, \
+               attributes) VALUES \
+             ('PHID-XCMT-comment02', 'PHID-XACT-DREV-comment02', '{BOB_PHID}', 'public', \
+               '{BOB_PHID}', 1, 'Looks {{icon thumbs-up}} to me.', '{{}}', 0, 1000, 1000, \
+               'PHID-DREV-two', NULL, 0, 0, 0, NULL, 0, NULL, '{{}}')"
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn the_revision_page_renders_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // Alice reviews D2: her actions are PHP's.
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the reviewers' comment actions"
+    );
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_reviewer WHERE id = 2")
+        .await;
+    assert_both_styles(
+        &test_db,
+        "/D2",
+        "\u{2699} D2 Bug 123 - Two",
+        &[
+            r#"class="phui-formation-view" data-sigil="phuix-formation-view" data-meta="0_"#,
+            r#"<span class="phui-list-item-name">Table of Contents</span><span class="keyboard-shortcut-key">t</span>"#,
+            r#"<span class="phui-crumb-name"> D2</span>"#,
+            r#"class="bug-number">Bug 123</a> - Two</span>"#,
+            r#"Authored by <strong><a href="/p/bob/" class="phui-handle phui-link-person">bob</a></strong>"#,
+            r#"<a class="policy-link" href="/policy/explain/PHID-DREV-two/view/" data-sigil="workflow">Public</a>"#,
+            "Edit Related Revisions...",
+            r#"<button class="phabricator-action-view-item"><span class="visual-only phui-icon-view phui-font-fa fa-plus-circle phabricator-action-view-icon" data-meta="0_"#,
+            r#"<dt class="phui-property-list-key">Reviewers </dt><dd class="phui-property-list-value"><em>None</em> </dd>"#,
+            "<p>The <strong>summary</strong>.</p>",
+            "created this revision.",
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-thumbs-up" data-meta="0_"#,
+            r#"<span class="aural-only">Comment Actions</span>"#,
+            r#"<span class="phui-header-header">Revision Contents</span>"#,
+            r#"<td class="right aphront-table-view-nodevice">2 lines</td>"#,
+            r#"<div class="differential-loading">Loading...</div>"#,
+            r#"<option value="accept">Accept Revision</option>"#,
+            r#"<textarea name="comment" class="remarkup-assist-textarea" id="UQ0_2"></textarea>"#,
+            "differential-populate",
+        ],
+    )
+    .await;
+    // Other diffs, comparisons and `/new/` are PHP's.
+    let response = get(&test_db, "/D2?id=20", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a query string");
+    let response = get(&test_db, "/D2/new/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the new changes of a revision"
+    );
+    // So are the author's page and flagged revisions.
+    let response = get(&test_db, "/D1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "the author's comment actions");
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_flag`.flag (ownerPHID, type, objectPHID, reasonPHID, color, \
+               note, dateCreated, dateModified) VALUES \
+             ('{ALICE_PHID}', 'DREV', 'PHID-DREV-two', '{ALICE_PHID}', 0, '', 1, 1)"
+        ))
+        .await;
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "flagged revisions");
     test_db.drop_databases().await;
 }
