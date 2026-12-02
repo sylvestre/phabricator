@@ -295,9 +295,22 @@ pub(crate) struct MembersPage {
 pub(crate) async fn members<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(id): Path<i64>,
+    RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<MembersPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return crate::project_profile::members(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            id,
+            query.as_deref(),
+        )
+        .await;
+    }
     let (project, graph) = visible_by_id(state.as_ref(), &viewer, id).await?;
     let database = state.database();
     let member_phids =
@@ -336,7 +349,8 @@ pub(crate) async fn members<S: WebState>(
         is_silenced: silenced.contains(&viewer.user.phid),
         can_edit_members: can_edit && supports_edit,
         can_edit,
-    }))
+    })
+    .into_response())
 }
 
 #[derive(Template)]

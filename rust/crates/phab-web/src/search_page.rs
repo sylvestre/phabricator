@@ -231,6 +231,7 @@ pub(crate) fn render<S: WebState>(
         text: title.to_owned(),
         profile: true,
         action_links,
+        ..Header::default()
     };
     let mut search_box = ObjectBox::new();
     search_box.header = Some(header);
@@ -275,6 +276,7 @@ pub(crate) fn render<S: WebState>(
         crumbs_border: true,
         nav: Some(SideNav {
             items: engine.navigation(Some(key)),
+            profile_menu: false,
         }),
         application_menu: engine.navigation(None),
         classes: vec!["application-search-view".to_owned()],

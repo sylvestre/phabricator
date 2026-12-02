@@ -50,6 +50,7 @@ mod profile_menu;
 mod project_edit;
 mod project_manage;
 mod project_members;
+mod project_profile;
 mod project_search;
 mod projects;
 mod queue;

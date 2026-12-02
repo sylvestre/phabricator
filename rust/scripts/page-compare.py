@@ -98,7 +98,8 @@ PHABRICATOR_PAGES = [
     "/differential/query/action-not-accepted/", "/differential/query/authored/",
     "/differential/query/all/", "/people/", "/people/query/active/", "/people/query/all/",
     "/project/", "/project/query/joined/", "/project/query/watching/",
-    "/project/query/active/", "/project/query/all/",
+    "/project/query/active/", "/project/query/all/", "/project/members/1/",
+    "/project/members/2/", "/project/members/6/", "/project/members/7/",
 ]
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

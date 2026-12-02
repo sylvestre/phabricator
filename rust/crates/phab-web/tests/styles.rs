@@ -341,6 +341,62 @@ async fn the_revision_list_renders_in_both_styles() {
     test_db.drop_databases().await;
 }
 
+#[tokio::test]
+async fn project_members_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-PROJ-alpha', 60, '{BOB_PHID}', 2, 0), \
+             ('PHID-PROJ-alpha', 61, '{ALICE_PHID}', 1, 0); \
+             INSERT INTO `{{ns}}_user`.user_profile (userPHID, title, blurb, \
+               profileImagePHID, dateCreated, dateModified, icon) VALUES \
+             ('{BOB_PHID}', 'Builder <b>', '', NULL, 1, 1, 'engineering')"
+        ))
+        .await;
+    assert_both_styles(
+        &test_db,
+        "/project/members/1/",
+        "Alpha &lt;i&gt; \u{b7} Members and Watchers",
+        &[
+            r#"<div class="phui-navigation-shell phui-profile-menu phui-basic-nav">"#,
+            r#"<div class="people-menu-image-container"><img src="http://phab-rust-1.tail153c3.ts.net/file/data/keybxxxxxxxxxxxxxxxx/PHID-FILE-brief/briefcase.png" class="people-menu-image" /></div>"#,
+            r#"<li class="phui-list-item-view phui-list-item-type-link phui-list-item-has-icon phui-list-item-selected"><a href="/project/members/1/" class="phui-list-item-href" data-sigil="">"#,
+            r#"<span class="phui-header-header">Members (2)</span>"#,
+            "You have disabled mail. When mail is sent to project members, you will not receive a copy.",
+            // The viewer first.
+            r#"title="alice (Alice Liddell)">alice (Alice Liddell)</a></div><div class="phui-oi-content"><ul class="phui-oi-attributes"><li class="phui-oi-attribute"><span class="visual-only phui-icon-view phui-font-fa fa-user" data-meta="0_0" aria-hidden="true"></span> User</li>"#,
+            r#"fa-code" data-meta="0_3" aria-hidden="true"></span> Builder &lt;b&gt;</li>"#,
+            r#"<a href="/project/members/1/remove/?phid=PHID-USER-gjsswwcaxvzc2p3qhkkk" class="phui-list-item-href" data-meta="0_4" data-sigil="has-tooltip">"#,
+            "This project does not have any watchers.",
+            r#"<ul class="phabricator-action-list-view " id="UQ0_0">"#,
+            ">Leave Project</a>",
+            ">Enable Mail</a>",
+            r#"<li id="UQ0_10" class="phabricator-action-view phabricator-action-view-disabled phabricator-action-view-href action-has-icon" style="">"#,
+            r#"<a href="/policy/explain/PHID-PROJ-alpha/join/" data-sigil="workflow">All Users</a>"#,
+            r#"data-sigil="phui-dropdown-menu" data-meta="0_11">"#,
+            r#"<span class="phui-crumb-name"> Members</span>"#,
+        ],
+    )
+    .await;
+
+    // What the page can't draw like PHP goes to PHP.
+    test_db
+        .execute("UPDATE `{ns}_project`.project SET joinPolicy = 'admin' WHERE id = 1")
+        .await;
+    let response = get(&test_db, "/project/members/1/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "join policies Rust can't describe"
+    );
+    let response = get(&test_db, "/project/members/1/?__quicksand__=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "Quicksand and Ajax requests");
+    test_db.drop_databases().await;
+}
+
 /// Asserts that `path` is PHP's page in the Phabricator style, with
 /// `expected` in it, and the modern page in the modern style.
 async fn assert_both_styles(test_db: &TestDatabase, path: &str, title: &str, expected: &[&str]) {
@@ -367,11 +423,10 @@ async fn assert_both_styles(test_db: &TestDatabase, path: &str, title: &str, exp
     assert!(text(response).await.contains("site-header"), "{path}");
 }
 
-#[tokio::test]
-async fn the_people_and_project_lists_render_in_both_styles() {
-    let Some(test_db) = setup().await else {
-        return;
-    };
+/// Bob's profile image, alice's address, the projects Alpha (alice is a
+/// member; bob too, with a disabled account's handle) and Beta (archived,
+/// alice watches it), and the builtin image of their icon.
+async fn insert_people_and_projects(test_db: &TestDatabase) {
     let briefcase =
         phab_app_project::typeahead::builtin_file_key("projects/v3/briefcase.png").unwrap();
     test_db
@@ -402,6 +457,14 @@ async fn the_people_and_project_lists_render_in_both_styles() {
                'public', '{briefcase}')"
         ))
         .await;
+}
+
+#[tokio::test]
+async fn the_people_and_project_lists_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
     for (path, title) in [
         ("/people/", "\u{265f} Query: Active"),
         ("/people/query/active/", "\u{265f} Query: Active"),

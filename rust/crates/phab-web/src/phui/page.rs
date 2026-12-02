@@ -400,6 +400,8 @@ impl Chrome {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SideNav {
     pub(crate) items: Vec<ListItem>,
+    /// `setIsProfileMenu()`.
+    pub(crate) profile_menu: bool,
 }
 
 /// A page of the Phabricator style: what the controller sets on
@@ -1280,7 +1282,14 @@ impl Chrome {
                 )
             )),
         );
-        div("phui-navigation-shell phui-basic-nav", &menu)
+        if nav.profile_menu {
+            div(
+                "phui-navigation-shell phui-profile-menu phui-basic-nav",
+                &menu,
+            )
+        } else {
+            div("phui-navigation-shell phui-basic-nav", &menu)
+        }
     }
 }
 
