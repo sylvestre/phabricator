@@ -180,6 +180,7 @@ async fn send(test_db: &TestDatabase, fields: &[(&str, &str)]) -> Response {
         ))
         .unwrap();
     phab_web::router::<State>()
+        .layer(axum::middleware::map_request(modern_style))
         .with_state(state)
         .oneshot(request)
         .await
@@ -289,4 +290,14 @@ async fn hovercards_are_php_answers() {
         .await;
     let response = send(&test_db, &[("__ajax__", "1")]).await;
     assert_eq!(fallback_reason(&response), "viewers with another language");
+}
+
+/// Asks for the modern style, which these tests check: the Phabricator
+/// style hands the modern pages to PHP.
+async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Request {
+    request.headers_mut().append(
+        axum::http::header::COOKIE,
+        axum::http::HeaderValue::from_static("phab_style=modern"),
+    );
+    request
 }

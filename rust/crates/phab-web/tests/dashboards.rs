@@ -206,6 +206,7 @@ async fn get(test_db: &TestDatabase, path: &str, cookie: Option<&str>) -> Respon
         request = request.header(header::COOKIE, cookie);
     }
     phab_web::router::<State>()
+        .layer(axum::middleware::map_request(modern_style))
         .with_state(state)
         .oneshot(request.body(Body::empty()).unwrap())
         .await
@@ -579,4 +580,14 @@ async fn dashboard_pages_show_what_the_viewer_may_see() {
     portal_configuration(&test_db).await;
     menus(&test_db).await;
     test_db.drop_databases().await;
+}
+
+/// Asks for the modern style, which these tests check: the Phabricator
+/// style hands the modern pages to PHP.
+async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Request {
+    request.headers_mut().append(
+        axum::http::header::COOKIE,
+        axum::http::HeaderValue::from_static("phab_style=modern"),
+    );
+    request
 }

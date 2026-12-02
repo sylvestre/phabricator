@@ -18,14 +18,44 @@ decides per route which stack answers.
 
 ## Web pages
 
-The Rust service renders its own interface (`crates/phab-web`), not PHP's
-HTML. Users opt in: `/rust-ui/on?next=/` sets the `phab_ui=rust` cookie and
+Users opt in: `/rust-ui/on?next=/` sets the `phab_ui=rust` cookie and
 `/rust-ui/off` clears it, and `rust/nginx/rust-web.conf` sends the ported
-pages to Rust only when the cookie is set. Every page links back to the old
-interface. Viewers Rust can't serve yet (logged out, multi-factor prompt
-pending, account not activated) get a `421` and see the PHP page.
+pages to Rust only when the cookie is set. Viewers Rust can't serve yet
+(logged out, multi-factor prompt pending, account not activated) get a
+`421` and see the PHP page.
 
-Pages ported so far:
+The pages come in two styles (`crates/phab-web/src/style.rs`), chosen with
+the `phab_style` cookie:
+
+- **Phabricator** (the default, no cookie): the page as PHP draws it, with
+  PHP's markup, classes, CSS and JavaScript (`core.pkg.css`, Javelin) and
+  its chrome: main menu, crumbs, navigation. A page without such a
+  rendering yet answers `421`, so users in this style see PHP's page: the
+  default always looks like Phabricator.
+- **Modern** (`phab_style=modern`): the Rust interface's own look
+  (`templates/*.html`, `phab.css`), for every ported page. Each page links
+  back to the old interface and to the Phabricator style.
+
+To switch, open `/rust-ui/style/modern?next=/` or
+`/rust-ui/style/phabricator?next=/` (both go back to `next`, a local
+path). The Phabricator style draws no switch link, so that its pages stay
+PHP's: users go to `/rust-ui/style/modern` by hand.
+
+Pages with a Phabricator-style rendering so far (`crates/phab-web/src/phui/`
+holds PHP's views and the page chrome, `revision_list.rs` the page):
+
+| Route | Page |
+|---|---|
+| `/differential/`, `/differential/query/<key>/` | The revision list and its builtin queries (`active`, `action-with-needs-changes`, `action-not-accepted`, `authored`, `all`) |
+
+They are PHP's page byte for byte, CSRF tokens aside, for the viewers and
+installs the chrome supports: administrators (whose menu counts setup
+issues), unverified addresses, read-only mode, custom logos, favicons,
+fonts and footers, and favicons, notification counts or profile images
+PHP hasn't cached yet go to PHP. Every other page is modern-only: in the
+Phabricator style it is PHP's.
+
+Pages ported so far (modern style):
 
 | Route | Page |
 |---|---|

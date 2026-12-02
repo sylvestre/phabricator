@@ -137,6 +137,7 @@ async fn send(
         config,
     });
     phab_web::router::<State>()
+        .layer(axum::middleware::map_request(modern_style))
         .with_state(state)
         .oneshot(request.body(body).unwrap())
         .await
@@ -836,4 +837,14 @@ async fn the_external_editor_panel_saves_valid_patterns() {
     let response = post(&test_db, path, ALICE, &pairs).await;
     assert_eq!(fallback_reason(&response), "settings PHP refuses");
     test_db.drop_databases().await;
+}
+
+/// Asks for the modern style, which these tests check: the Phabricator
+/// style hands the modern pages to PHP.
+async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Request {
+    request.headers_mut().append(
+        axum::http::header::COOKIE,
+        axum::http::HeaderValue::from_static("phab_style=modern"),
+    );
+    request
 }

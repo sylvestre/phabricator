@@ -259,7 +259,9 @@ fn app(test_db: &TestDatabase, config: Config, login: bool) -> Router {
         login: login.then(|| LoginSettings::new(reqwest::Client::new(), "web-1")),
         config,
     });
-    phab_web::router::<State>().with_state(state)
+    phab_web::router::<State>()
+        .layer(axum::middleware::map_request(modern_style))
+        .with_state(state)
 }
 
 async fn send(app: &Router, request: axum::http::request::Builder, body: Body) -> Response {
@@ -1905,4 +1907,14 @@ async fn logged_in_users_link_and_refresh_bmo_accounts() {
 /// The router with Rust login off.
 fn super_app_off(test_db: &TestDatabase, bugzilla_url: &str) -> Router {
     app(test_db, config(bugzilla_url), false)
+}
+
+/// Asks for the modern style, which these tests check: the Phabricator
+/// style hands the modern pages to PHP.
+async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Request {
+    request.headers_mut().append(
+        axum::http::header::COOKIE,
+        axum::http::HeaderValue::from_static("phab_style=modern"),
+    );
+    request
 }

@@ -4,7 +4,7 @@
 use phab_core::Config;
 
 use crate::viewer::WebUser;
-use crate::{assets, opt_in};
+use crate::{assets, opt_in, style};
 
 /// The message of the day of moz-extensions `MozillaMOTD`, shown above
 /// every page while `moz-motd.title` is set.
@@ -54,6 +54,9 @@ pub struct Shell {
     pub script: String,
     /// Where the "old interface" link goes.
     pub old_ui_uri: Option<String>,
+    /// Where the link to the Phabricator style goes
+    /// ([`crate::style::phabricator_uri()`]).
+    pub style_uri: Option<String>,
 }
 
 impl Shell {
@@ -71,6 +74,7 @@ impl Shell {
             stylesheet: assets::uri("phab.css"),
             script: assets::uri("phab.js"),
             old_ui_uri: Some(opt_in::off_uri(current_uri)),
+            style_uri: Some(style::phabricator_uri(current_uri)),
         }
     }
 
@@ -85,6 +89,7 @@ impl Shell {
             stylesheet: assets::uri("phab.css"),
             script: assets::uri("phab.js"),
             old_ui_uri: None,
+            style_uri: None,
         }
     }
 }

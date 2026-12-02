@@ -1,0 +1,835 @@
+//! `/differential/` and its builtin queries in the Phabricator style:
+//! `PhabricatorApplicationSearchController` with
+//! `DifferentialRevisionSearchEngine`, rendered as PHP renders it (the
+//! hidden "Edit Query" form, the results grouped by bucket or listed by
+//! `DifferentialRevisionListView`, the side navigation and the crumbs).
+//!
+//! Left to PHP (`421`), on top of what [`crate::queue`] leaves it and what
+//! the page's chrome can't draw ([`crate::phui::page::Chrome`]): any query
+//! string (PHP saves a query from it, or pages), the new user view of
+//! `/differential/` without results, lists with more than a page of
+//! results, pinned queries, and handles Rust can't render like PHP
+//! (reviewers who aren't users or visible projects, disabled or away
+//! users).
+
+use std::collections::{HashMap, HashSet};
+
+use axum::http::HeaderMap;
+use axum::response::Response;
+use phab_app_differential::buckets::Bucket;
+use phab_app_differential::storage::{self, Revision};
+use phab_core::Phid;
+use phab_db::{DbError, rows};
+use serde_json::{Value, json};
+
+use crate::error::PageError;
+use crate::hovercard::Handle;
+use crate::phui::form::{Control, Token};
+use crate::phui::page::{self, Chrome, DIFFERENTIAL, Page, SideNav};
+use crate::phui::views::{
+    Action, Attribute, Button, Crumb, CrumbAction, DeferredPiece, Header, Icon, ListItem,
+    ObjectBox, ObjectItem, ObjectList, ShowHide,
+};
+use crate::phui::{Attrs, Resources, javelin_tag_lazy, phutil_tag};
+use crate::queue;
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// `PhabricatorObjectHasDraftEdgeType::EDGECONST`.
+const HAS_DRAFT: i64 = 64;
+/// `DifferentialRevisionDependsOnRevisionEdgeType::EDGECONST`.
+const DEPENDS_ON: i64 = 5;
+
+fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError {
+    PageError::Internal(Box::new(error))
+}
+
+/// The builtin queries: key, name and bucket.
+const BUILTINS: [(&str, &str, Option<Bucket>); 5] = [
+    ("active", "Active Revisions", Some(Bucket::RequiredAction)),
+    (
+        "action-with-needs-changes",
+        "Active With Needs Changes",
+        Some(Bucket::WithNeedsChanges),
+    ),
+    (
+        "action-not-accepted",
+        "Active Not Yet Accepted",
+        Some(Bucket::NotAccepted),
+    ),
+    ("authored", "Authored", None),
+    ("all", "All Revisions", None),
+];
+
+/// `DifferentialRevisionStatus`: icon, color and name.
+fn status(status: &str) -> (&'static str, &'static str, &'static str) {
+    match status {
+        "needs-review" => ("fa-code", "grey", "Needs Review"),
+        "needs-revision" => ("fa-refresh", "red", "Needs Revision"),
+        "changes-planned" => ("fa-headphones", "red", "Changes Planned"),
+        "accepted" => ("fa-check", "green", "Accepted"),
+        "published" => ("fa-check-square-o", "black", "Closed"),
+        "abandoned" => ("fa-plane", "black", "Abandoned"),
+        _ => ("fa-spinner", "pink", "Draft"),
+    }
+}
+
+/// What a list shows of a revision, beyond the revision.
+struct Facts {
+    /// `lines.added` and `lines.removed`, when the revision has them.
+    lines: HashMap<Phid, (i64, i64)>,
+    drafts: HashSet<Phid>,
+    /// The viewer's flags: their color.
+    flags: HashMap<Phid, i64>,
+    unlanded: HashSet<Phid>,
+    conflicts: HashSet<Phid>,
+    handles: HashMap<Phid, Handle>,
+}
+
+/// `getRevisionScaleGlyphs()`.
+fn scale_glyphs(added: i64, removed: i64) -> String {
+    let all = added + removed;
+    if all == 0 {
+        return " ".repeat(7);
+    }
+    let mut n = 1;
+    for (size, count) in [(20, 2), (50, 3), (150, 4), (375, 5), (1000, 6), (2500, 7)] {
+        if size <= all {
+            n = count;
+        } else {
+            break;
+        }
+    }
+    let ratio = |count: i64| {
+        #[expect(clippy::cast_precision_loss, reason = "line counts")]
+        let value = (count as f64 / all as f64 * f64::from(n)).ceil();
+        #[expect(clippy::cast_possible_truncation, reason = "at most 7")]
+        let value = value as i64;
+        value
+    };
+    let mut add_n = ratio(added);
+    let mut rem_n = ratio(removed);
+    let n = i64::from(n);
+    while add_n + rem_n > n {
+        if add_n > 1 {
+            add_n -= 1;
+        } else {
+            rem_n -= 1;
+        }
+    }
+    let repeat = |text: &str, count: i64| text.repeat(usize::try_from(count).unwrap_or(0));
+    format!(
+        "{}{}{}",
+        repeat("+", add_n),
+        repeat("-", rem_n),
+        repeat(" ", 7 - n)
+    )
+}
+
+/// `renderRevisionSize()`.
+fn revision_size(resources: &mut Resources, added: i64, removed: i64) -> String {
+    let glyphs = scale_glyphs(added, removed);
+    let plus_count = glyphs.matches('+').count();
+    let total = added + removed;
+    let mut classes = vec!["differential-revision-size"];
+    let mut tip = vec![format!("{} Lines", crate::system::thousands(total))];
+    if plus_count <= 1 {
+        classes.push("differential-revision-small");
+        tip.push("Smaller Change".to_owned());
+    }
+    if plus_count >= 4 {
+        classes.push("differential-revision-large");
+        tip.push("Larger Change".to_owned());
+    }
+    javelin_tag_lazy(
+        resources,
+        "span",
+        Attrs::new()
+            .with("class", classes.join(" "))
+            .with("sigil", "has-tooltip")
+            .with(
+                "meta",
+                json!({ "tip": tip.join(" \u{b7} "), "align": "E", "size": 400 }),
+            ),
+        |resources| {
+            Some(
+                glyphs
+                    .chars()
+                    .map(|glyph| {
+                        Icon::new(match glyph {
+                            '+' => "fa-plus",
+                            '-' => "fa-minus",
+                            _ => "fa-square-o invisible",
+                        })
+                        .render(resources)
+                    })
+                    .collect(),
+            )
+        },
+    )
+}
+
+/// `DifferentialRevisionListView::render()` up to the items, which render
+/// with their list: the sizes and dates render now.
+fn build_items(
+    resources: &mut Resources,
+    chrome: &Chrome,
+    revisions: &[Revision],
+    facts: &Facts,
+) -> Vec<ObjectItem> {
+    resources.init_behavior("phabricator-tooltips");
+    resources.require("aphront-tooltip-css");
+    let mut items = Vec::new();
+    for revision in revisions {
+        let mut item = ObjectItem::default();
+        if let Some(color) = facts.flags.get(&revision.phid) {
+            item.head_icons = phutil_tag(
+                "div",
+                &Attrs::new().with(
+                    "class",
+                    format!("phabricator-flag-icon phabricator-flag-color-{color}"),
+                ),
+                Some(""),
+            );
+        }
+        item.object_name = Some(format!("D{}", revision.id));
+        item.header.clone_from(&revision.title);
+        item.href = Some(format!("/D{}", revision.id));
+        if let Some((added, removed)) = facts.lines.get(&revision.phid) {
+            item.attributes
+                .push(Attribute::Html(revision_size(resources, *added, *removed)));
+        }
+        if facts.drafts.contains(&revision.phid) {
+            let icon = Icon::new("fa-comment yellow")
+                .sigil("has-tooltip")
+                .metadata(json!({ "tip": "Unsubmitted Comments" }));
+            item.attributes
+                .push(Attribute::Deferred(vec![DeferredPiece::Icon(icon)]));
+        }
+        // `load_facts()` checked every handle is there.
+        if let Some(author) = revision
+            .author_phid
+            .as_ref()
+            .and_then(|author| facts.handles.get(author))
+        {
+            item.bylines.push(format!(
+                "Author: {}",
+                crate::hovercard::handle_link(resources, author, false)
+            ));
+        }
+        if facts.unlanded.contains(&revision.phid) {
+            item.attributes.push(Attribute::Deferred(vec![
+                DeferredPiece::Icon(Icon::new("fa-chain-broken red")),
+                DeferredPiece::Html(" Open Dependencies".to_owned()),
+            ]));
+        }
+        if facts.conflicts.contains(&revision.phid) {
+            item.attributes.push(Attribute::Deferred(vec![
+                DeferredPiece::Icon(Icon::new("fa-code-fork red")),
+                DeferredPiece::Html(" Merge Conflict".to_owned()),
+            ]));
+        }
+        let reviewers: Vec<&Phid> = revision
+            .reviewers
+            .iter()
+            .filter(|reviewer| reviewer.status != "resigned")
+            .map(|reviewer| &reviewer.phid)
+            .collect();
+        if reviewers.is_empty() {
+            item.attributes
+                .push(Attribute::Html("<em>No Reviewers</em>".to_owned()));
+        } else {
+            let more = reviewers.len() > 7;
+            let mut pieces = vec![DeferredPiece::Html(
+                "Reviewers: <span class=\"\">".to_owned(),
+            )];
+            for (index, phid) in reviewers.iter().take(7).enumerate() {
+                if index > 0 {
+                    pieces.push(DeferredPiece::Html(", ".to_owned()));
+                }
+                if let Some(handle) = facts.handles.get(*phid) {
+                    pieces.push(DeferredPiece::Handle(handle.clone()));
+                }
+            }
+            pieces.push(DeferredPiece::Html("</span>".to_owned()));
+            if more {
+                pieces.push(DeferredPiece::Html(", ...".to_owned()));
+            }
+            item.attributes.push(Attribute::Deferred(pieces));
+        }
+        item.icons.push((
+            "none".to_owned(),
+            chrome.dual_datetime(resources, revision.date_modified),
+        ));
+        item.disabled = revision.is_closed();
+        let (icon, color, name) = status(&revision.status);
+        item.status_icon = Some((format!("{icon} {color}"), name.to_owned()));
+        items.push(item);
+    }
+    items
+}
+
+/// The facts of the revisions of a page.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one query per fact, as `DifferentialRevisionQuery` attaches them"
+)]
+async fn load_facts<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revisions: &[Revision],
+) -> Result<Facts, PageError> {
+    let database = state.database();
+    let phids: Vec<Phid> = revisions
+        .iter()
+        .map(|revision| revision.phid.clone())
+        .collect();
+    let mut lines = HashMap::new();
+    let mut flags = HashMap::new();
+    if !phids.is_empty() {
+        let sql = format!(
+            "SELECT phid, properties FROM {} WHERE phid IN ({})",
+            database.table("differential", "differential_revision"),
+            phab_db::placeholders(phids.len())
+        );
+        let found = phab_db::bind_all(phab_db::sqlx::query(&sql), phids.iter().map(Phid::as_str))
+            .fetch_all(database.pool())
+            .await
+            .map_err(DbError::from)?;
+        for row in found {
+            let properties: Value =
+                serde_json::from_str(&rows::text(&row, "properties")?).unwrap_or(Value::Null);
+            let count = |key: &str| match properties.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::Number(number)) => number
+                    .as_i64()
+                    .map(Some)
+                    .ok_or(PageError::Fallback("unusual line counts")),
+                Some(_) => Err(PageError::Fallback("unusual line counts")),
+            };
+            if let Some(added) = count("lines.added")? {
+                lines.insert(
+                    Phid::new(rows::text(&row, "phid")?),
+                    (added, count("lines.removed")?.unwrap_or(0)),
+                );
+            }
+        }
+        let sql = format!(
+            "SELECT objectPHID, color FROM {} WHERE ownerPHID = ? AND objectPHID IN ({})",
+            database.table("flag", "flag"),
+            phab_db::placeholders(phids.len())
+        );
+        let found = phab_db::bind_all(
+            phab_db::sqlx::query(&sql).bind(viewer.user.phid.as_str()),
+            phids.iter().map(Phid::as_str),
+        )
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+        for row in found {
+            flags.insert(
+                Phid::new(rows::text(&row, "objectPHID")?),
+                rows::int(&row, "color")?,
+            );
+        }
+    }
+    let drafts: HashSet<Phid> = phab_db::edges::load_edges(
+        database,
+        &phids,
+        &[HAS_DRAFT],
+        Some(std::slice::from_ref(&viewer.user.phid)),
+    )
+    .await?
+    .into_iter()
+    .map(|edge| edge.src)
+    .collect();
+    // `loadUnlandedDependencies()`: accepted revisions with open parents
+    // the viewer can see.
+    let accepted: Vec<Phid> = revisions
+        .iter()
+        .filter(|revision| revision.status == "accepted")
+        .map(|revision| revision.phid.clone())
+        .collect();
+    let mut unlanded = HashSet::new();
+    let edges = phab_db::edges::load_edges(database, &accepted, &[DEPENDS_ON], None).await?;
+    if !edges.is_empty() {
+        let parents: Vec<Phid> = edges.iter().map(|edge| edge.dst.clone()).collect();
+        let loaded = storage::load_revisions(database, &parents).await?;
+        let visible = storage::visible_revisions(
+            database,
+            state.config(),
+            &viewer.user.viewer(),
+            loaded,
+            state.now(),
+        )
+        .await
+        .map_err(internal)?;
+        let open: HashSet<&Phid> = visible
+            .iter()
+            .filter(|revision| !revision.is_closed())
+            .map(|revision| &revision.phid)
+            .collect();
+        for edge in &edges {
+            if open.contains(&edge.dst) {
+                unlanded.insert(edge.src.clone());
+            }
+        }
+    }
+    let scope = crate::harbormaster::Scope::new(state, viewer);
+    let conflicts: HashSet<Phid> =
+        phab_app_differential::merge_conflict::conflicted_revision_phids(
+            &scope.request(),
+            revisions,
+        )
+        .await
+        .map_err(crate::harbormaster::method_error)?
+        .into_iter()
+        .collect();
+    let mut handle_phids: Vec<Phid> = Vec::new();
+    for revision in revisions {
+        handle_phids.extend(revision.author_phid.iter().cloned());
+        handle_phids.extend(
+            revision
+                .reviewers
+                .iter()
+                .filter(|reviewer| reviewer.status != "resigned")
+                .map(|reviewer| reviewer.phid.clone()),
+        );
+    }
+    let handles = crate::hovercard::load_handles(state, viewer, &handle_phids).await?;
+    if handle_phids.iter().any(|phid| !handles.contains_key(phid))
+        || revisions
+            .iter()
+            .any(|revision| revision.author_phid.is_none())
+    {
+        return Err(PageError::Fallback("handles Rust can't render"));
+    }
+    Ok(Facts {
+        lines,
+        drafts,
+        flags,
+        unlanded,
+        conflicts,
+        handles,
+    })
+}
+
+/// The controls of the search form (`buildSearchForm()`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fields of `buildSearchForm()`, in order"
+)]
+fn controls(viewer: &WebUser, key: &str, bucket: Option<Bucket>) -> Vec<Control> {
+    let user = &viewer.user;
+    let viewer_token = || Token {
+        key: user.phid.as_str().to_owned(),
+        value: if user.real_name.is_empty() {
+            user.user_name.clone()
+        } else {
+            format!("{} ({})", user.user_name, user.real_name)
+        },
+        icon: Some("fa-user".to_owned()),
+        color: Some("blue".to_owned()),
+        kind: "object",
+    };
+    let tokenizer =
+        |label: &str, name: &str, datasource: &str, placeholder: &str| Control::Tokenizer {
+            label: label.to_owned(),
+            name: name.to_owned(),
+            datasource: datasource.to_owned(),
+            placeholder: placeholder.to_owned(),
+            tokens: Vec::new(),
+        };
+    let with_tokens = |control: Control, tokens: Vec<Token>| match control {
+        Control::Tokenizer {
+            label,
+            name,
+            datasource,
+            placeholder,
+            ..
+        } => Control::Tokenizer {
+            label,
+            name,
+            datasource,
+            placeholder,
+            tokens,
+        },
+        other => other,
+    };
+    let bucketed = bucket.is_some();
+    let open_token = Token {
+        key: "open()".to_owned(),
+        value: "Any Open Status".to_owned(),
+        icon: Some("fa-asterisk".to_owned()),
+        color: None,
+        kind: "function",
+    };
+    let date = |label: &str, name: &str| Control::Text {
+        label: label.to_owned(),
+        name: name.to_owned(),
+        value: None,
+        placeholder: Some("\"2022-12-25\" or \"7 days ago\"...".to_owned()),
+    };
+    vec![
+        Control::Text {
+            label: "Query".to_owned(),
+            name: "query".to_owned(),
+            value: Some(String::new()),
+            placeholder: None,
+        },
+        with_tokens(
+            tokenizer(
+                "Responsible Users",
+                "responsiblePHIDs",
+                "DifferentialResponsibleDatasource",
+                "Type a user or project name, or function...",
+            ),
+            if bucketed {
+                vec![viewer_token()]
+            } else {
+                Vec::new()
+            },
+        ),
+        with_tokens(
+            tokenizer(
+                "Authors",
+                "authorPHIDs",
+                "PhabricatorPeopleUserFunctionDatasource",
+                "Type a username or function...",
+            ),
+            if key == "authored" {
+                vec![viewer_token()]
+            } else {
+                Vec::new()
+            },
+        ),
+        tokenizer(
+            "Reviewers",
+            "reviewerPHIDs",
+            "DifferentialReviewerFunctionDatasource",
+            "Type a user, project, package name or function...",
+        ),
+        tokenizer(
+            "Repositories",
+            "repositoryPHIDs",
+            "DiffusionRepositoryFunctionDatasource",
+            "Type a repository name or function...",
+        ),
+        with_tokens(
+            tokenizer(
+                "Statuses",
+                "statuses",
+                "DifferentialRevisionStatusFunctionDatasource",
+                "Type a revision status name or function...",
+            ),
+            if bucketed {
+                vec![open_token]
+            } else {
+                Vec::new()
+            },
+        ),
+        date("Created After", "createdStart"),
+        date("Created Before", "createdEnd"),
+        tokenizer(
+            "Subscribers",
+            "subscriberPHIDs",
+            "PhabricatorMetaMTAMailableFunctionDatasource",
+            "Type a username, project, mailing list, package, or function...",
+        ),
+        tokenizer(
+            "Tags",
+            "projectPHIDs",
+            "PhabricatorProjectLogicalDatasource",
+            "Type a project name or function...",
+        ),
+        Control::Select {
+            label: "Order By".to_owned(),
+            name: "order".to_owned(),
+            value: None,
+            options: [
+                ("newest", "Creation (Newest First)"),
+                ("oldest", "Creation (Oldest First)"),
+                ("relevance", "Relevance"),
+                ("updated", "Date Updated (Latest First)"),
+                ("outdated", "Date Updated (Oldest First)"),
+            ]
+            .iter()
+            .map(|(key, label)| ((*key).to_owned(), (*label).to_owned()))
+            .collect(),
+        },
+        Control::Select {
+            label: "Bucket".to_owned(),
+            name: "bucket".to_owned(),
+            value: bucket.map(|bucket| bucket.key().to_owned()),
+            options: [
+                ("none", "No Bucketing"),
+                ("action", "Bucket by Required Action"),
+                (
+                    "action-with-needs-changes",
+                    "Bucket by Required Action (Include Needs Changes)",
+                ),
+                (
+                    "action-not-accepted",
+                    "Bucket by Required Action (Exclude Accepted)",
+                ),
+            ]
+            .iter()
+            .map(|(key, label)| ((*key).to_owned(), (*label).to_owned()))
+            .collect(),
+        },
+        Control::Submit {
+            value: "Search".to_owned(),
+        },
+    ]
+}
+
+/// The side navigation (`addNavigationItems()`), with `selected` selected.
+fn navigation(selected: Option<&str>) -> Vec<ListItem> {
+    let mut items = vec![ListItem::label("Queries")];
+    for (key, name, _) in BUILTINS {
+        let mut item = ListItem::link(name, format!("/differential/query/{key}/"));
+        if selected == Some(key) {
+            item.view.classes.push("phui-list-item-selected".to_owned());
+        }
+        items.push(item);
+    }
+    items.push(ListItem::link(
+        "Edit Queries...",
+        "/differential/query/edit/",
+    ));
+    items.push(ListItem::label("Search"));
+    items.push(ListItem::link(
+        "Advanced Search",
+        "/differential/query/advanced/",
+    ));
+    items
+}
+
+/// Whether the viewer, or everyone, pinned a query of the engine.
+async fn has_pinned_queries<S: WebState>(state: &S, viewer: &WebUser) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE engineClassName = ? AND scopePHID IN (?, 'scope.global') LIMIT 1",
+        database.table("search", "search_namedqueryconfig")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind("DifferentialRevisionSearchEngine")
+        .bind(viewer.user.phid.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .is_some())
+}
+
+/// The results of a query: the groups of a bucket, or a list.
+enum Results {
+    Groups(Vec<(&'static str, Option<&'static str>, Vec<Revision>)>),
+    List(Vec<Revision>),
+}
+
+/// `/differential/` (`key` is `None`) or `/differential/query/<key>/` in
+/// the Phabricator style.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP renders it in one method, whose order the metadata follows"
+)]
+pub(crate) async fn render<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    key: Option<&str>,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("a search query"));
+    }
+    viewer
+        .require_application(state, phab_policy::application::DIFFERENTIAL)
+        .await?;
+    let database = state.database();
+    let &(key, title, bucket) = BUILTINS
+        .iter()
+        .find(|(builtin, ..)| *builtin == key.unwrap_or("active"))
+        .ok_or(PageError::Fallback("a saved revision query"))?;
+    if phab_app_harbormaster::web::has_named_queries(
+        database,
+        &viewer.user.phid,
+        "DifferentialRevisionSearchEngine",
+    )
+    .await?
+        || has_pinned_queries(state, viewer).await?
+    {
+        return Err(PageError::Fallback("saved search queries"));
+    }
+    let results = if let Some(bucket) = bucket {
+        Results::Groups(queue::bucket_groups(state, viewer, bucket).await?)
+    } else {
+        let scope = crate::harbormaster::Scope::new(state, viewer);
+        let author = (key == "authored").then_some(&viewer.user.phid);
+        let (revisions, next) =
+            phab_app_differential::search::list_page(&scope.request(), author, 100, None)
+                .await
+                .map_err(crate::harbormaster::method_error)?;
+        if next.is_some() {
+            return Err(PageError::Fallback("more than a page of revisions"));
+        }
+        Results::List(revisions)
+    };
+    let all: Vec<Revision> = match &results {
+        Results::Groups(groups) => groups
+            .iter()
+            .flat_map(|(_, _, revisions)| revisions.iter().cloned())
+            .collect(),
+        Results::List(revisions) => revisions.clone(),
+    };
+    if all.is_empty() && path == "/differential/" {
+        return Err(PageError::Fallback("the new user view"));
+    }
+    let facts = load_facts(state, viewer, &all).await?;
+    // The viewer's own token, which PHP renders from their handle.
+    crate::hovercard::load_handles(state, viewer, std::slice::from_ref(&viewer.user.phid)).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let can_use_dashboards =
+        crate::harbormaster::can_use(state, viewer, "PhabricatorDashboardApplication").await?;
+
+    let mut resources = Resources::new(0);
+    // `renderResultList()`: a list without buckets renders its sizes now.
+    let mut list_items = None;
+    if let Results::List(revisions) = &results {
+        list_items = Some(build_items(&mut resources, &chrome, revisions, &facts));
+    }
+    // "Use Results".
+    let mut use_actions = Vec::new();
+    if can_use_dashboards {
+        use_actions.push(Action {
+            icon: Some("fa-dashboard".to_owned()),
+            workflow: true,
+            ..Action::link(
+                "Add to Dashboard",
+                format!("/dashboard/panel/install/DifferentialRevisionSearchEngine/{key}/"),
+            )
+        });
+    }
+    use_actions.push(Action {
+        icon: Some("fa-download".to_owned()),
+        workflow: true,
+        ..Action::link("Export Data", format!("/differential/query/{key}/export/"))
+    });
+    let use_results = Button {
+        text: Some("Use Results".to_owned()),
+        icon: Some(Icon::new("fa-bars")),
+        ..Button::link("#")
+    }
+    .dropdown_menu(&mut resources, &use_actions)
+    .class("dropdown");
+    let header = Header {
+        text: title.to_owned(),
+        profile: true,
+        action_links: vec![use_results],
+    };
+    let controls = controls(viewer, key, bucket);
+    let mut search_box = ObjectBox::new();
+    search_box.header = Some(header);
+    search_box
+        .classes
+        .push("application-search-results".to_owned());
+    search_box.anchor = Some("R".to_owned());
+    let csrf_token = viewer.csrf_token.clone();
+    let user_name = viewer.user.user_name.clone();
+    search_box.show_hide = Some((
+        ShowHide {
+            show: "Edit Query".to_owned(),
+            hide: "Hide Query".to_owned(),
+            href: format!("/differential/query/advanced/?query={key}"),
+            open: false,
+        },
+        Box::new(move |resources: &mut Resources| {
+            crate::phui::form::form_view(resources, &csrf_token, &user_name, path, &controls)
+        }),
+    ));
+    let chrome_ref = &chrome;
+    let facts_ref = &facts;
+    let results_ref = &results;
+    search_box.children = Box::new(move |resources: &mut Resources| {
+        match results_ref {
+            Results::List(_) => ObjectList {
+                items: list_items.unwrap_or_default(),
+                ..ObjectList::default()
+            }
+            .render(resources),
+            Results::Groups(groups) => {
+                let mut html = String::new();
+                for (name, no_data, revisions) in groups {
+                    // A list view with a header, in its own box.
+                    let items = build_items(resources, chrome_ref, revisions, facts_ref);
+                    let mut group_box = ObjectBox::new();
+                    group_box.header_text = Some((*name).to_owned());
+                    group_box.object_list = Some(ObjectList {
+                        items,
+                        flush: true,
+                        no_data: no_data.map(str::to_owned),
+                        ..ObjectList::default()
+                    });
+                    html.push_str(&group_box.render(resources));
+                }
+                html
+            }
+        }
+    });
+    let body = search_box.render(&mut resources);
+    resources.require("application-search-view-css");
+
+    let page = Page {
+        title: format!("Query: {title}"),
+        application: &DIFFERENTIAL,
+        crumb_actions: vec![CrumbAction {
+            name: "Create Diff".to_owned(),
+            href: "/differential/diff/create/".to_owned(),
+            icon: Some("fa-plus-square".to_owned()),
+            workflow: false,
+        }],
+        crumbs: vec![
+            Crumb {
+                name: "Differential".to_owned(),
+                href: Some("/differential/".to_owned()),
+                icon: Some("fa-cog".to_owned()),
+            },
+            Crumb {
+                name: title.to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: Some(SideNav {
+            items: navigation(Some(key)),
+        }),
+        application_menu: navigation(None),
+        classes: vec!["application-search-view".to_owned()],
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scale_glyphs_are_php_s() {
+        assert_eq!(scale_glyphs(0, 0), "       ");
+        assert_eq!(scale_glyphs(2, 0), "+      ");
+        assert_eq!(scale_glyphs(30, 30), "+--    ");
+        assert_eq!(scale_glyphs(10, 0), "+      ");
+        assert_eq!(scale_glyphs(3000, 1), "++++++-");
+    }
+}

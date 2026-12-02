@@ -1,0 +1,342 @@
+//! The two styles of the pages (`phab_web::style`): the switch, the
+//! fallback of the pages without a Phabricator-style rendering, and both
+//! renderings of the converted pages.
+
+use std::sync::Arc;
+
+use axum::body::{self, Body};
+use axum::http::{Request, StatusCode, header};
+use axum::response::Response;
+use phab_core::{Config, hash};
+use phab_db::Database;
+use phab_db::testing::TestDatabase;
+use phab_web::searchfox::Trees;
+use phab_web::{FALLBACK_HEADER, WebState};
+use tower::ServiceExt;
+
+const NOW: i64 = 1_700_000_000;
+const DIGEST_KEY_HEX: &str = "00112233445566778899aabbccddeeff";
+const ALICE: &str = "phsid=alice-token; phab_ui=rust";
+const ALICE_MODERN: &str = "phsid=alice-token; phab_ui=rust; phab_style=modern";
+/// The stack's base URI, which the favicon cache keys depend on.
+const BASE: &str = "http://phab-rust-1.tail153c3.ts.net/";
+const ALICE_PHID: &str = "PHID-USER-smtgbo5evsea6efnaz7m";
+const BOB_PHID: &str = "PHID-USER-gjsswwcaxvzc2p3qhkkk";
+
+struct State {
+    database: Database,
+    config: Config,
+    remarkup: phab_remarkup::Engine,
+}
+
+impl WebState for State {
+    fn database(&self) -> &Database {
+        &self.database
+    }
+
+    fn config(&self) -> &Config {
+        &self.config
+    }
+
+    fn now(&self) -> i64 {
+        NOW
+    }
+
+    fn remarkup(&self) -> &phab_remarkup::Engine {
+        &self.remarkup
+    }
+
+    fn php(&self) -> Option<&phab_web::php::PhpConduit> {
+        None
+    }
+
+    fn searchfox_trees(&self) -> &Trees {
+        static TREES: std::sync::OnceLock<Trees> = std::sync::OnceLock::new();
+        TREES.get_or_init(|| Trees::parse(""))
+    }
+}
+
+fn session_key(token: &str) -> String {
+    hash::hmac_sha256(token.as_bytes(), &hex::decode(DIGEST_KEY_HEX).unwrap()).unwrap()
+}
+
+/// The favicons PHP cached on the development stack, whose base URI the
+/// tests use: the digest of each size and its file.
+const FAVICONS: [(&str, &str); 5] = [
+    (
+        "rlz5Kl3aNWTG",
+        "aarjkklqvchw7j3fmdon/PHID-FILE-ukuptf7mu2d7ojvfle53",
+    ),
+    (
+        "4YJAagoVgHnE",
+        "65kh2v6u2hhwx7dbdljs/PHID-FILE-ngpu4n5ecsrgqt7bthn7",
+    ),
+    (
+        "HOwbjDXUTk8Z",
+        "vqrfn3sb3hrxsnm4g22h/PHID-FILE-zdqkg6q7k62kvc4favop",
+    ),
+    (
+        "wAK4LaieqDA3",
+        "q2glasthlaewivizfmzz/PHID-FILE-4t2j45ojvgpjlhvg2qvf",
+    ),
+    (
+        "oQN1m8g4aPca",
+        "ujylftwqntenhqjwru4c/PHID-FILE-4namtmkuazl6ee44a4ws",
+    ),
+];
+
+/// User `alice`, with the session `alice-token`, the caches PHP fills for
+/// her pages (profile image, notification count, favicons), and D1 of
+/// hers, which bob reviews.
+async fn setup() -> Option<TestDatabase> {
+    let test_db = TestDatabase::create(&[
+        "user",
+        "auth",
+        "feed",
+        "differential",
+        "project",
+        "policy",
+        "spaces",
+        "repository",
+        "file",
+        "harbormaster",
+        "search",
+        "flag",
+        "application",
+        "cache",
+        "calendar",
+        "dashboard",
+    ])
+    .await?;
+    let favicons = FAVICONS
+        .iter()
+        .map(|(digest, file)| {
+            let key = format!("phabricator:favicon(oHV60zx87RP0,{digest},8)");
+            format!(
+                "('{}', '{key}', 'raw', '{BASE}file/data/{file}/favicon', 1, NULL)",
+                hash::digest_for_index(key.as_bytes())
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user (id, phid, userName, realName, dateCreated, \
+               dateModified, conduitCertificate, isSystemAgent, isDisabled, isAdmin, \
+               isEmailVerified, isApproved, accountSecret, isEnrolledInMultiFactor, \
+               isMailingList, availabilityCache, availabilityCacheTTL) VALUES \
+             (4, '{ALICE_PHID}', 'alice', 'Alice Liddell', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0, \
+               '{{\"until\":null}}', {ttl}), \
+             (5, '{BOB_PHID}', 'bob', 'Bob Builder', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0, \
+               '{{\"until\":null}}', {ttl}); \
+             INSERT INTO `{{ns}}_user`.user_cache (userPHID, cacheIndex, cacheKey, cacheData, \
+               cacheType) VALUES \
+             ('{ALICE_PHID}', 'y_FPXujT93U3', 'user.profile.image.uri.v1', \
+               'WjGBis3NO3aU,{BASE}file/data/alice/profile.png', 'user.profile'), \
+             ('{ALICE_PHID}', '{count_index}', 'user.notification.count.v1', '0', \
+               'user.notification.count'); \
+             INSERT INTO `{{ns}}_cache`.cache_general (cacheKeyHash, cacheKey, cacheFormat, \
+               cacheData, cacheCreated, cacheExpires) VALUES {favicons}; \
+             INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, dateModified) \
+             VALUES ('session.digest', '{DIGEST_KEY_HEX}', 1, 1), ('csrf', '6b3379', 1, 1); \
+             INSERT INTO `{{ns}}_user`.phabricator_session \
+               (userPHID, type, sessionKey, sessionStart, sessionExpires, phid, isPartial) VALUES \
+             ('{ALICE_PHID}', 'web', '{alice}', 1, {expires}, 'PHID-SSSN-1', 0); \
+             INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
+             (1, 'One <b>', 'PHID-DREV-one', 'needs-review', '', '', '{ALICE_PHID}', 1, \
+               {modified}, '{{}}', 'k', 'users', 'users', \
+               '{{\"lines.added\":3,\"lines.removed\":1}}', ''); \
+             INSERT INTO `{{ns}}_differential`.differential_reviewer (id, revisionPHID, \
+               reviewerPHID, reviewerStatus, dateCreated, dateModified, options) VALUES \
+             (1, 'PHID-DREV-one', '{BOB_PHID}', 'added', 1, 1, '{{}}')",
+            alice = session_key("alice-token"),
+            expires = NOW + 29 * 86_400,
+            modified = NOW - 3_600,
+            ttl = NOW + 86_400,
+            count_index = hash::digest_for_index(b"user.notification.count.v1"),
+        ))
+        .await;
+    Some(test_db)
+}
+
+async fn get(test_db: &TestDatabase, path: &str, cookie: Option<&str>) -> Response {
+    let mut config = Config::default();
+    config.push_layer(
+        "test",
+        serde_json::Map::from_iter([
+            ("phabricator.base-uri".to_owned(), serde_json::json!(BASE)),
+            (
+                "security.alternate-file-domain".to_owned(),
+                serde_json::json!(BASE),
+            ),
+            ("phabricator.timezone".to_owned(), serde_json::json!("UTC")),
+        ]),
+    );
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    let mut request = Request::get(path);
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    phab_web::router::<State>()
+        .with_state(state)
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+async fn text(response: Response) -> String {
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+fn fallback_reason(response: &Response) -> &str {
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    response.headers()[FALLBACK_HEADER].to_str().unwrap()
+}
+
+#[tokio::test]
+async fn the_switch_sets_the_cookie_and_stays_on_the_site() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let response = get(
+        &test_db,
+        "/rust-ui/style/modern?next=%2Fflag%2F",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[header::LOCATION], "/flag/");
+    assert_eq!(
+        response.headers()[header::SET_COOKIE],
+        "phab_style=modern; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly"
+    );
+    let response = get(
+        &test_db,
+        "/rust-ui/style/phabricator?next=https%3A%2F%2Fevil.example",
+        Some(ALICE_MODERN),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[header::LOCATION], "/");
+    assert_eq!(
+        response.headers()[header::SET_COOKIE],
+        "phab_style=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly"
+    );
+    // Not a page: the same in both styles.
+    let response = get(&test_db, "/rust-ui/on?next=%2Fflag%2F", None).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    for cookie in [ALICE, "phsid=alice-token; phab_style=phabricator"] {
+        let response = get(&test_db, "/flag/", Some(cookie)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "a page without its Phabricator style"
+        );
+    }
+    // Error pages are modern pages too: PHP shows its own.
+    let response = get(&test_db, "/D99", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a page without its Phabricator style"
+    );
+    // Other fallbacks keep their reason.
+    let response = get(&test_db, "/flag/", None).await;
+    assert_eq!(fallback_reason(&response), "logged out");
+
+    let response = get(&test_db, "/flag/", Some(ALICE_MODERN)).await;
+    let status = response.status();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains(
+            r#"<a href="/rust-ui/style/phabricator?next=%2Fflag%2F">Switch to the Phabricator style</a>"#
+        ),
+        "{page}"
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn the_revision_list_renders_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // PHP's page: its markup, resources and chrome.
+    let response = get(&test_db, "/differential/", Some(ALICE)).await;
+    let status = response.status();
+    let headers = response.headers().clone();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{headers:?} {page}");
+    assert_eq!(headers["x-phab-style"], "phabricator");
+    assert!(
+        headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .starts_with(&format!("default-src {}", BASE.trim_end_matches('/')))
+    );
+    assert!(
+        page.starts_with(
+            "<!DOCTYPE html><html><head><meta charset=\"UTF-8\" />\
+             <title>\u{2699} Query: Active Revisions</title>"
+        ),
+        "{page}"
+    );
+    for expected in [
+        "/res/defaultX/phabricator/",
+        "core.pkg.css\" />",
+        r#"<body class="device-desktop phui-theme-blindigo application-search-view">"#,
+        r#"<div class="phabricator-main-menu phabricator-main-menu-background" id="UQ0_"#,
+        r#"<span class="phui-header-header">Active Revisions</span>"#,
+        r#"<span class="phui-oi-objname" data-sigil="ungrabbable">D1</span> <a href="/D1" class="phui-oi-link" title="One &lt;b&gt;">One &lt;b&gt;</a>"#,
+        r#"<a href="/p/bob/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_"#,
+        r#"<span class="differential-revision-size differential-revision-small" data-sigil="has-tooltip" data-meta="0_"#,
+        r#"<span class="phui-crumb-name"> Active Revisions</span>"#,
+        r#"<data data-javelin-init-kind="merge""#,
+        "Create Repository",
+        "Log Out alice",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    assert!(!page.contains("site-header"));
+    assert!(!page.contains("rust-ui"));
+
+    // The Rust templates.
+    let response = get(&test_db, "/differential/", Some(ALICE_MODERN)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers().get("x-phab-style").is_none());
+    let page = text(response).await;
+    assert!(page.contains("site-header"), "{page}");
+    assert!(page.contains("Switch to the Phabricator style"), "{page}");
+
+    // A query string is a search PHP saves; Quicksand is PHP's.
+    for path in [
+        "/differential/?bucket=action",
+        "/differential/query/all/?__quicksand__=1",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    }
+    // What the chrome can't draw goes to PHP too.
+    test_db
+        .execute("DELETE FROM `{ns}_cache`.cache_general")
+        .await;
+    let response = get(&test_db, "/differential/query/active/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "favicons PHP must cache");
+    test_db.drop_databases().await;
+}

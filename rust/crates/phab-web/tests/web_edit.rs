@@ -160,6 +160,7 @@ async fn post(
         .extend_pairs(pairs)
         .finish();
     phab_web::router::<State>()
+        .layer(axum::middleware::map_request(modern_style))
         .with_state(state)
         .oneshot(
             Request::post(path)
@@ -486,4 +487,14 @@ async fn drafts_go_to_php() {
     )
     .await;
     assert_eq!(fallback_reason(&response), "comments on drafts");
+}
+
+/// Asks for the modern style, which these tests check: the Phabricator
+/// style hands the modern pages to PHP.
+async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Request {
+    request.headers_mut().append(
+        axum::http::header::COOKIE,
+        axum::http::HeaderValue::from_static("phab_style=modern"),
+    );
+    request
 }

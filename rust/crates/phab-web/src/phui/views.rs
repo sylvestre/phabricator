@@ -1,0 +1,1032 @@
+//! The `PHUI*` views the pages of the Phabricator style use, rendered as
+//! PHP renders them (`src/view/phui/`, `src/view/layout/`).
+
+use serde_json::{Value, json};
+
+use super::{A, Attrs, Resources, TagView, div, javelin_tag, javelin_tag_lazy, phutil_tag};
+
+/// `PHUIIconView`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Icon {
+    /// The Font Awesome icon, with its color classes (`fa-code grey`).
+    pub(crate) name: String,
+    /// An image instead of a font icon, and its size class.
+    pub(crate) image: Option<(String, Option<&'static str>)>,
+    pub(crate) tooltip: Option<String>,
+    pub(crate) view: TagView,
+}
+
+impl Icon {
+    pub(crate) fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            ..Self::default()
+        }
+    }
+
+    /// `setImage()` with `setHeadSize()`.
+    pub(crate) fn image(uri: impl Into<String>, head_size: Option<&'static str>) -> Self {
+        Self {
+            image: Some((uri.into(), head_size)),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn class(mut self, class: &str) -> Self {
+        self.view.classes.push(class.to_owned());
+        self
+    }
+
+    pub(crate) fn sigil(mut self, sigil: &str) -> Self {
+        self.view.sigils.push(sigil.to_owned());
+        self
+    }
+
+    pub(crate) fn metadata(mut self, metadata: Value) -> Self {
+        self.view.metadata = Some(metadata);
+        self
+    }
+
+    pub(crate) fn render(&self, resources: &mut Resources) -> String {
+        resources.require("phui-icon-view-css");
+        let mut classes = vec!["phui-icon-view".to_owned()];
+        let mut style = None;
+        match &self.image {
+            None => {
+                resources.require("phui-font-icon-base-css");
+                resources.require("font-fontawesome");
+                classes.push("phui-font-fa".to_owned());
+                classes.push(self.name.clone());
+            }
+            Some((uri, head_size)) => {
+                if let Some(size) = head_size {
+                    classes.push((*size).to_owned());
+                }
+                style = Some(format!("background-image: url({uri});"));
+            }
+        }
+        let (sigil, meta) = match &self.tooltip {
+            Some(tip) => {
+                resources.init_behavior("phabricator-tooltips");
+                resources.require("aphront-tooltip-css");
+                (Some("has-tooltip"), json!({ "tip": tip }))
+            }
+            None => (None, json!([])),
+        };
+        let attributes = Attrs::new()
+            .with("href", A::Null)
+            .with("style", style)
+            .with("aural", false)
+            .with("class", classes.join(" "))
+            .with("sigil", sigil)
+            .with("meta", meta);
+        self.view.render(resources, "span", attributes, Some(""))
+    }
+}
+
+/// `PHUIButtonView`.
+#[derive(Debug, Clone)]
+pub(crate) struct Button {
+    pub(crate) tag: &'static str,
+    pub(crate) text: Option<String>,
+    pub(crate) href: Option<String>,
+    pub(crate) color: Option<&'static str>,
+    pub(crate) icon: Option<Icon>,
+    pub(crate) dropdown: bool,
+    pub(crate) has_caret: bool,
+    pub(crate) no_css: bool,
+    pub(crate) aural_label: Option<String>,
+    pub(crate) view: TagView,
+}
+
+impl Default for Button {
+    fn default() -> Self {
+        Self {
+            tag: "button",
+            text: None,
+            href: None,
+            color: None,
+            icon: None,
+            dropdown: false,
+            has_caret: false,
+            no_css: false,
+            aural_label: None,
+            view: TagView::default(),
+        }
+    }
+}
+
+impl Button {
+    /// A link button (`setTag('a')`).
+    pub(crate) fn link(href: impl Into<String>) -> Self {
+        Self {
+            tag: "a",
+            href: Some(href.into()),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn class(mut self, class: &str) -> Self {
+        self.view.classes.push(class.to_owned());
+        self
+    }
+
+    /// `setDropdownMenu()`: the menu renders now, into the metadata.
+    pub(crate) fn dropdown_menu(mut self, resources: &mut Resources, actions: &[Action]) -> Self {
+        resources.init_behavior("phui-dropdown-menu");
+        self.view.sigils.push("phui-dropdown-menu".to_owned());
+        self.dropdown = true;
+        self.view.metadata = Some(dropdown_metadata(resources, actions));
+        self
+    }
+
+    pub(crate) fn render(&self, resources: &mut Resources) -> String {
+        resources.require("phui-button-css");
+        resources.require("phui-button-simple-css");
+        let mut classes = vec!["button".to_owned()];
+        if let Some(color) = self.color {
+            classes.push(format!("button-{color}"));
+        }
+        if self.dropdown {
+            classes.push("dropdown".to_owned());
+        }
+        if self.icon.is_some() {
+            classes.push("has-icon".to_owned());
+        }
+        if self.text.is_some() {
+            classes.push("has-text".to_owned());
+        }
+        classes.push("phui-button-default".to_owned());
+        if self.no_css {
+            classes.clear();
+        }
+        let role = (self.tag != "button" && self.tag != "input").then_some("button");
+        let attributes = Attrs::new()
+            .with("class", classes.join(" "))
+            .with("href", self.href.clone())
+            .with("name", A::Null)
+            .with("title", A::Null)
+            .with("sigil", A::Null)
+            .with("meta", A::Null)
+            .with("role", role)
+            .with("tabindex", A::Null);
+        self.view
+            .render_lazy(resources, self.tag, attributes, |resources| {
+                let aural = self.aural_label.as_ref().map(|label| {
+                    phutil_tag(
+                        "span",
+                        &Attrs::new().with("class", "aural-only"),
+                        Some(&escape(label)),
+                    )
+                });
+                let icon = self.icon.as_ref().map(|icon| icon.render(resources));
+                let text = self
+                    .text
+                    .as_ref()
+                    .map(|text| div("phui-button-text", &escape(text)));
+                let caret = (self.dropdown || self.has_caret)
+                    .then(|| phutil_tag("span", &Attrs::new().with("class", "caret"), Some("")));
+                Some([aural, icon, text, caret].into_iter().flatten().collect())
+            })
+    }
+}
+
+/// `PhabricatorActionView`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Action {
+    pub(crate) name: String,
+    pub(crate) href: Option<String>,
+    pub(crate) icon: Option<String>,
+    pub(crate) workflow: bool,
+    /// `setType()`: `type-link`, `type-label`, `type-divider`.
+    pub(crate) kind: Option<&'static str>,
+    pub(crate) sigils: Vec<&'static str>,
+    pub(crate) open_in_new_window: bool,
+    /// Children, rendered by the caller (views without metadata or IDs).
+    pub(crate) children: Option<String>,
+}
+
+impl Action {
+    pub(crate) fn link(name: impl Into<String>, href: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            href: Some(href.into()),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn divider() -> Self {
+        Self {
+            kind: Some("type-divider"),
+            ..Self::default()
+        }
+    }
+
+    fn render(&self, resources: &mut Resources) -> String {
+        let caret_id = resources.unique_id();
+        let _ = caret_id;
+        let sigils: Vec<&str> = self
+            .workflow
+            .then_some("workflow")
+            .into_iter()
+            .chain(self.sigils.iter().copied())
+            .collect();
+        let sigils = (!sigils.is_empty()).then(|| sigils.join(" "));
+        let icon = |resources: &mut Resources| {
+            self.icon.as_ref().map(|icon| {
+                Icon::new(icon.clone())
+                    .class("phabricator-action-view-icon")
+                    .render(resources)
+            })
+        };
+        let name = escape(&self.name);
+        let item = if let Some(href) = &self.href {
+            let (target, rel) = if self.open_in_new_window {
+                (Some("_blank"), Some("noreferrer"))
+            } else {
+                (None, None)
+            };
+            let attributes = Attrs::new()
+                .with("href", href)
+                .with("class", "phabricator-action-view-item")
+                .with("target", target)
+                .with("rel", rel)
+                .with("sigil", sigils)
+                .with("meta", A::Null);
+            let content = format!("{}{name}", icon(resources).unwrap_or_default());
+            javelin_tag(resources, "a", attributes, Some(&content))
+        } else {
+            let attributes = Attrs::new()
+                .with("class", "phabricator-action-view-item")
+                .with("sigil", sigils);
+            let content = format!(
+                "{}{name}{}",
+                icon(resources).unwrap_or_default(),
+                self.children.clone().unwrap_or_default()
+            );
+            javelin_tag(resources, "span", attributes, Some(&content))
+        };
+        let mut classes = vec!["phabricator-action-view".to_owned()];
+        if self.href.is_some() {
+            classes.push("phabricator-action-view-href".to_owned());
+        }
+        if self.icon.is_some() {
+            classes.push("action-has-icon".to_owned());
+        }
+        if let Some(kind) = self.kind {
+            classes.push(format!("phabricator-action-view-{kind}"));
+        }
+        let id = resources.unique_id();
+        let attributes = Attrs::new()
+            .with("id", id)
+            .with("class", classes.join(" "))
+            .with("style", "")
+            .with("sigil", A::Null)
+            .with("meta", A::Null);
+        javelin_tag(resources, "li", attributes, Some(&item))
+    }
+}
+
+/// `PhabricatorActionListView`, or nothing without actions.
+pub(crate) fn action_list(resources: &mut Resources, actions: &[Action]) -> String {
+    if actions.is_empty() {
+        return String::new();
+    }
+    resources.require("phabricator-action-list-view-css");
+    let items: String = actions
+        .iter()
+        .map(|action| action.render(resources))
+        .collect();
+    TagView::default().render(
+        resources,
+        "ul",
+        Attrs::new().with("class", "phabricator-action-list-view"),
+        Some(&items),
+    )
+}
+
+/// `getDropdownMenuMetadata()`: the list, rendered now.
+pub(crate) fn dropdown_metadata(resources: &mut Resources, actions: &[Action]) -> Value {
+    json!({ "items": action_list(resources, actions) })
+}
+
+/// `PHUIListItemView`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ListItem {
+    /// `type-link`, `type-label`, ...
+    pub(crate) kind: &'static str,
+    pub(crate) name: Option<String>,
+    pub(crate) href: Option<String>,
+    pub(crate) icon: Option<String>,
+    pub(crate) selected: bool,
+    /// Children, rendered by the caller when PHP renders the item.
+    pub(crate) children: String,
+    pub(crate) view: TagView,
+}
+
+impl ListItem {
+    pub(crate) fn label(name: impl Into<String>) -> Self {
+        Self {
+            kind: "type-label",
+            name: Some(name.into()),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn link(name: impl Into<String>, href: impl Into<String>) -> Self {
+        Self {
+            kind: "type-link",
+            name: Some(name.into()),
+            href: Some(href.into()),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn render(&self, resources: &mut Resources) -> String {
+        let mut classes = vec![
+            "phui-list-item-view".to_owned(),
+            format!("phui-list-item-{}", self.kind),
+        ];
+        if self.icon.is_some() {
+            classes.push("phui-list-item-has-icon".to_owned());
+        }
+        if self.selected {
+            classes.push("phui-list-item-selected".to_owned());
+        }
+        let attributes = Attrs::new()
+            .with("class", classes.join(" "))
+            .with("sigil", A::Null)
+            .with("meta", A::Null);
+        let name = self.name.as_ref().map(|name| {
+            phutil_tag(
+                "span",
+                &Attrs::new().with("class", "phui-list-item-name"),
+                Some(&escape(name)),
+            )
+        });
+        let icon = self.icon.as_ref().map(|icon| {
+            Icon::new(icon.clone())
+                .class("phui-list-item-icon")
+                .render(resources)
+        });
+        let item_attributes = Attrs::new()
+            .with("href", self.href.clone())
+            .with(
+                "class",
+                if self.href.is_some() {
+                    "phui-list-item-href"
+                } else {
+                    ""
+                },
+            )
+            .with("meta", A::Null)
+            .with("sigil", "")
+            .with("target", A::Null)
+            .with("rel", A::Null);
+        let content = format!(
+            "{}{}{}",
+            icon.unwrap_or_default(),
+            self.children,
+            name.unwrap_or_default()
+        );
+        let item = javelin_tag(
+            resources,
+            if self.href.is_some() { "a" } else { "div" },
+            item_attributes,
+            Some(&content),
+        );
+        self.view.render(resources, "li", attributes, Some(&item))
+    }
+}
+
+/// `PHUIListView`.
+pub(crate) fn list_view(
+    resources: &mut Resources,
+    items: &[ListItem],
+    view: &TagView,
+    kind: Option<&str>,
+) -> String {
+    resources.require("phui-list-view-css");
+    let mut classes = vec!["phui-list-view"];
+    if let Some(kind) = kind {
+        classes.push(kind);
+    }
+    let content: String = items.iter().map(|item| item.render(resources)).collect();
+    view.render(
+        resources,
+        "ul",
+        Attrs::new().with("class", classes.join(" ")),
+        Some(&content),
+    )
+}
+
+/// `PHUICrumbView`.
+#[derive(Debug, Clone)]
+pub(crate) struct Crumb {
+    pub(crate) name: String,
+    pub(crate) href: Option<String>,
+    pub(crate) icon: Option<String>,
+}
+
+/// An action of `PHUICrumbsView`, from a `PHUIListItemView`.
+#[derive(Debug, Clone)]
+pub(crate) struct CrumbAction {
+    pub(crate) name: String,
+    pub(crate) href: String,
+    pub(crate) icon: Option<String>,
+    pub(crate) workflow: bool,
+}
+
+/// `PHUICrumbsView`.
+pub(crate) fn crumbs(
+    resources: &mut Resources,
+    actions: &[CrumbAction],
+    crumbs: &[Crumb],
+    border: bool,
+) -> String {
+    resources.require("phui-crumbs-view-css");
+    let mut action_view = String::new();
+    if !actions.is_empty() {
+        let mut rendered = String::new();
+        for action in actions {
+            let icon = action
+                .icon
+                .as_ref()
+                .map(|icon| Icon::new(icon.clone()).render(resources));
+            let name = phutil_tag(
+                "span",
+                &Attrs::new().with("class", "phui-crumbs-action-name"),
+                Some(&escape(&action.name)),
+            );
+            let attributes = Attrs::new()
+                .with("href", &action.href)
+                .with("class", "phui-crumbs-action")
+                .with("sigil", if action.workflow { "workflow" } else { "" })
+                .with("style", A::Null)
+                .with("meta", A::Null);
+            rendered.push_str(&javelin_tag(
+                resources,
+                "a",
+                attributes,
+                Some(&format!("{}{name}", icon.unwrap_or_default())),
+            ));
+        }
+        action_view = div("phui-crumbs-actions", &rendered);
+    }
+    let mut rendered = String::new();
+    for (index, crumb) in crumbs.iter().enumerate() {
+        let last = index + 1 == crumbs.len();
+        let mut classes = vec!["phui-crumb-view"];
+        let icon = crumb.icon.as_ref().map(|icon| {
+            classes.push("phui-crumb-has-icon");
+            Icon::new(icon.clone()).render(resources)
+        });
+        let name = format!(
+            "{} ",
+            phutil_tag(
+                "span",
+                &Attrs::new().with("class", "phui-crumb-name"),
+                Some(&format!(" {}", escape(&crumb.name))),
+            )
+        );
+        if last {
+            classes.push("phabricator-last-crumb");
+        }
+        let attributes = Attrs::new()
+            .with("sigil", A::Null)
+            .with("href", crumb.href.clone())
+            .with("class", classes.join(" "));
+        rendered.push_str(&javelin_tag(
+            resources,
+            if crumb.href.is_some() { "a" } else { "span" },
+            attributes,
+            Some(&format!("{}{name}", icon.unwrap_or_default())),
+        ));
+        if !last {
+            rendered.push_str(
+                &Icon::new("fa-angle-right")
+                    .class("phui-crumb-divider")
+                    .class("phui-crumb-view")
+                    .render(resources),
+            );
+        }
+    }
+    let class = if border {
+        "phui-crumbs-view phui-crumbs-border"
+    } else {
+        "phui-crumbs-view"
+    };
+    div(class, &format!("{action_view}{rendered}"))
+}
+
+/// `PHUIHeaderView`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Header {
+    pub(crate) text: String,
+    /// `setProfileHeader()`.
+    pub(crate) profile: bool,
+    pub(crate) action_links: Vec<Button>,
+}
+
+impl Header {
+    pub(crate) fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn render(&self, resources: &mut Resources) -> String {
+        resources.require("phui-header-view-css");
+        let mut classes = vec!["phui-header-shell"];
+        if self.profile {
+            classes.push("phui-profile-header");
+        }
+        let mut right = String::new();
+        if !self.action_links.is_empty() {
+            let mut actions = String::new();
+            for button in &self.action_links {
+                let mut button = button.clone();
+                if button.color.is_none() {
+                    button.color = Some("grey");
+                }
+                button = button.class("msl").class("phui-header-action-link");
+                actions.push_str(&button.render(resources));
+            }
+            right = div("phui-header-action-links", &actions);
+        }
+        let left = phutil_tag(
+            "span",
+            &Attrs::new().with("class", "phui-header-header"),
+            Some(&escape(&self.text)),
+        );
+        let row = div(
+            "phui-header-row",
+            &format!(
+                "{}{}",
+                div("phui-header-col2", &left),
+                div("phui-header-col3", &right)
+            ),
+        );
+        let content = phutil_tag(
+            "h1",
+            &Attrs::new().with("class", "phui-header-view"),
+            Some(&row),
+        );
+        TagView::default().render(
+            resources,
+            "div",
+            Attrs::new().with("class", classes.join(" ")),
+            Some(&content),
+        )
+    }
+}
+
+/// `PHUIInfoView` with one severity and children.
+pub(crate) fn info_view(
+    resources: &mut Resources,
+    severity: &str,
+    title: Option<&str>,
+    body: &str,
+) -> String {
+    resources.require("phui-info-view-css");
+    let title = title.map(|title| {
+        phutil_tag(
+            "h1",
+            &Attrs::new().with("class", "phui-info-view-head"),
+            Some(&escape(title)),
+        )
+    });
+    let content = format!(
+        "{}{}",
+        title.unwrap_or_default(),
+        div("phui-info-view-body", body)
+    );
+    TagView::default().render(
+        resources,
+        "div",
+        Attrs::new()
+            .with("id", A::Null)
+            .with(
+                "class",
+                format!("phui-info-view phui-info-severity-{severity} grouped"),
+            )
+            .with("style", A::Null),
+        Some(&content),
+    )
+}
+
+/// `PHUIObjectItemView`, for lists of revisions.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ObjectItem {
+    pub(crate) object_name: Option<String>,
+    pub(crate) header: String,
+    pub(crate) href: Option<String>,
+    pub(crate) disabled: bool,
+    /// Head icons, rendered by the caller.
+    pub(crate) head_icons: String,
+    /// The attributes, rendered by the caller at the time PHP renders
+    /// them (see [`ObjectItem::render`]).
+    pub(crate) attributes: Vec<Attribute>,
+    /// Icons: the icon, and its label as HTML.
+    pub(crate) icons: Vec<(String, String)>,
+    /// Bylines, as HTML.
+    pub(crate) bylines: Vec<String>,
+    /// `setStatusIcon()`: icon and label.
+    pub(crate) status_icon: Option<(String, String)>,
+    pub(crate) image_uri: Option<String>,
+    pub(crate) subhead: Option<String>,
+}
+
+/// An attribute of an object item: HTML rendered before the item
+/// renders, or a function rendering it with the item.
+#[derive(Debug, Clone)]
+pub(crate) enum Attribute {
+    Html(String),
+    /// Handles of a list, rendered when the attribute is: the
+    /// handles' links come from [`crate::hovercard::handle_link`].
+    Deferred(Vec<DeferredPiece>),
+}
+
+/// A piece of a deferred attribute.
+#[derive(Debug, Clone)]
+pub(crate) enum DeferredPiece {
+    Html(String),
+    Icon(Icon),
+    /// A hovercard link of a handle.
+    Handle(crate::hovercard::Handle),
+}
+
+impl ObjectItem {
+    /// `render()` of the item, with the class its list adds.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PHP renders it in one method, whose order the metadata follows"
+    )]
+    pub(crate) fn render(&self, resources: &mut Resources, item_class: &str) -> String {
+        let mut classes = vec!["phui-oi"];
+        if !self.icons.is_empty() {
+            classes.push("phui-oi-with-icons");
+        }
+        if !self.attributes.is_empty() {
+            classes.push("phui-oi-with-attrs");
+        }
+        classes.push("phui-oi-no-bar");
+        classes.push(if self.disabled {
+            "phui-oi-disabled"
+        } else {
+            "phui-oi-enabled"
+        });
+        if self.image_uri.is_some() {
+            classes.push("phui-oi-with-image");
+        }
+        let tag_attributes = Attrs::new()
+            .with("class", classes.join(" "))
+            .with("sigil", "");
+
+        let mut header_name = String::new();
+        if let Some(name) = &self.object_name {
+            header_name = format!(
+                "{} ",
+                javelin_tag(
+                    resources,
+                    "span",
+                    Attrs::new()
+                        .with("class", "phui-oi-objname")
+                        .with("sigil", "ungrabbable"),
+                    Some(&escape(name)),
+                )
+            );
+        }
+        let header_link = phutil_tag(
+            if self.href.is_some() { "a" } else { "div" },
+            &Attrs::new()
+                .with("href", self.href.clone())
+                .with("class", "phui-oi-link")
+                .with("title", self.href.as_ref().map(|_| self.header.clone())),
+            Some(&escape(&self.header)),
+        );
+        let header = div(
+            "phui-oi-name",
+            &format!("{}{header_name}{header_link}", self.head_icons),
+        );
+
+        let mut icons = String::new();
+        if !self.icons.is_empty() {
+            let mut list = String::new();
+            for (icon, label) in &self.icons {
+                let icon = Icon::new(icon.clone())
+                    .class("phui-oi-icon-image")
+                    .render(resources);
+                let label = phutil_tag(
+                    "span",
+                    &Attrs::new().with("class", "phui-oi-icon-label"),
+                    Some(label),
+                );
+                list.push_str(&javelin_tag(
+                    resources,
+                    "li",
+                    Attrs::new().with("class", "phui-oi-icon"),
+                    Some(&format!("{icon}{label}")),
+                ));
+            }
+            icons = phutil_tag(
+                "ul",
+                &Attrs::new().with("class", "phui-oi-icons"),
+                Some(&list),
+            );
+        }
+        let bylines = (!self.bylines.is_empty()).then(|| {
+            let lines: String = self
+                .bylines
+                .iter()
+                .map(|line| div("phui-oi-byline", line))
+                .collect();
+            div("phui-oi-bylines", &lines)
+        });
+        let subhead = self
+            .subhead
+            .as_ref()
+            .map(|subhead| div("phui-oi-subhead", subhead));
+        if !icons.is_empty() {
+            icons = div("phui-object-icon-pane", &icons);
+        }
+        let mut attrs = String::new();
+        if !self.attributes.is_empty() {
+            let spacer = phutil_tag(
+                "span",
+                &Attrs::new().with("class", "phui-oi-attribute-spacer"),
+                Some("\u{b7}"),
+            );
+            let mut list = String::new();
+            for (index, attribute) in self.attributes.iter().enumerate() {
+                let html = match attribute {
+                    Attribute::Html(html) => html.clone(),
+                    Attribute::Deferred(pieces) => pieces
+                        .iter()
+                        .map(|piece| match piece {
+                            DeferredPiece::Html(html) => html.clone(),
+                            DeferredPiece::Icon(icon) => icon.render(resources),
+                            DeferredPiece::Handle(handle) => {
+                                crate::hovercard::handle_link(resources, handle, true)
+                            }
+                        })
+                        .collect(),
+                };
+                list.push_str(&phutil_tag(
+                    "li",
+                    &Attrs::new().with("class", "phui-oi-attribute"),
+                    Some(&format!(
+                        "{}{html}",
+                        if index == 0 { "" } else { spacer.as_str() }
+                    )),
+                ));
+            }
+            attrs = phutil_tag(
+                "ul",
+                &Attrs::new().with("class", "phui-oi-attributes"),
+                Some(&list),
+            );
+        }
+        let status = self.status_icon.as_ref().map(|(icon, label)| {
+            resources.init_behavior("phabricator-tooltips");
+            let mut attributes = Attrs::new().with("class", "phui-oi-status-icon");
+            if !label.is_empty() {
+                attributes.set("sigil", "has-tooltip");
+                attributes.set("meta", json!({ "tip": label, "size": 300 }));
+            }
+            javelin_tag_lazy(resources, "div", attributes, |resources| {
+                Some(Icon::new(icon.clone()).render(resources))
+            })
+        });
+        let content = div(
+            "phui-oi-content",
+            &format!("{}{attrs}", subhead.unwrap_or_default()),
+        );
+        let image = self.image_uri.as_ref().map(|uri| {
+            phutil_tag(
+                "div",
+                &Attrs::new()
+                    .with("class", "phui-oi-image")
+                    .with("style", format!("background-image: url({uri})")),
+                Some(""),
+            )
+        });
+        let column0 = status.map(|status| div("phui-oi-col0", &status));
+        let column1 = div("phui-oi-col1", &format!("{header}{content}"));
+        let column2 = (!icons.is_empty() || bylines.is_some()).then(|| {
+            div(
+                "phui-oi-col2",
+                &format!("{icons}{}", bylines.unwrap_or_default()),
+            )
+        });
+        let table = div(
+            "phui-oi-table",
+            &div(
+                "phui-oi-table-row",
+                &format!(
+                    "{}{column1}{}",
+                    column0.unwrap_or_default(),
+                    column2.unwrap_or_default()
+                ),
+            ),
+        );
+        let frame_content = div(
+            "phui-oi-frame-content",
+            &format!(
+                "{}{}",
+                image.unwrap_or_default(),
+                div("phui-oi-content-box", &table)
+            ),
+        );
+        let frame = div("phui-oi-frame", &frame_content);
+        let view = TagView {
+            classes: vec![item_class.to_owned()],
+            ..TagView::default()
+        };
+        view.render(resources, "li", tag_attributes, Some(&frame))
+    }
+}
+
+/// `PHUIObjectItemListView`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ObjectList {
+    pub(crate) items: Vec<ObjectItem>,
+    pub(crate) flush: bool,
+    pub(crate) simple: bool,
+    pub(crate) no_data: Option<String>,
+    pub(crate) view: TagView,
+}
+
+impl ObjectList {
+    pub(crate) fn render(&self, resources: &mut Resources) -> String {
+        let mut classes = vec!["phui-oi-list-view"];
+        if self.flush {
+            classes.push("phui-oi-list-flush");
+            resources.require("phui-oi-flush-ui-css");
+        }
+        if self.simple {
+            classes.push("phui-oi-list-simple");
+            resources.require("phui-oi-simple-ui-css");
+        }
+        resources.require("phui-oi-list-view-css");
+        resources.require("phui-oi-color-css");
+        let items = if self.items.is_empty() {
+            let string = self.no_data.as_deref().unwrap_or("No data.");
+            let info = info_view(resources, "nodata", None, &escape(string));
+            phutil_tag(
+                "li",
+                &Attrs::new().with("class", "phui-oi-empty"),
+                Some(&info),
+            )
+        } else {
+            self.items
+                .iter()
+                .map(|item| item.render(resources, "phui-oi-standard"))
+                .collect()
+        };
+        self.view.render(
+            resources,
+            "ul",
+            Attrs::new().with("class", classes.join(" ")),
+            Some(&items),
+        )
+    }
+}
+
+/// `PHUIObjectBoxView`'s show/hide content: the buttons and the hidden
+/// content.
+#[derive(Debug, Clone)]
+pub(crate) struct ShowHide {
+    pub(crate) show: String,
+    pub(crate) hide: String,
+    /// The hidden content, rendered when the box renders it.
+    pub(crate) href: String,
+    pub(crate) open: bool,
+}
+
+/// Content which renders when PHP renders it.
+pub(crate) type Render<'a> = Box<dyn FnOnce(&mut Resources) -> String + 'a>;
+
+/// `PHUIObjectBoxView`. `content` renders the hidden content of
+/// `show_hide` (when PHP renders it) and returns it; `children` render
+/// after the header.
+pub(crate) struct ObjectBox<'a> {
+    pub(crate) header: Option<Header>,
+    pub(crate) header_text: Option<String>,
+    pub(crate) classes: Vec<String>,
+    pub(crate) anchor: Option<String>,
+    pub(crate) show_hide: Option<(ShowHide, Render<'a>)>,
+    pub(crate) background: Option<String>,
+    pub(crate) children: Render<'a>,
+    pub(crate) object_list: Option<ObjectList>,
+}
+
+impl ObjectBox<'_> {
+    pub(crate) fn new() -> Self {
+        Self {
+            header: None,
+            header_text: None,
+            classes: Vec::new(),
+            anchor: None,
+            show_hide: None,
+            background: None,
+            children: Box::new(|_| String::new()),
+            object_list: None,
+        }
+    }
+
+    pub(crate) fn render(self, resources: &mut Resources) -> String {
+        let mut classes = vec![
+            "phui-box",
+            "phui-box-border",
+            "phui-object-box",
+            "mlt mll mlr",
+        ];
+        if let Some(background) = &self.background {
+            classes.push(background);
+        }
+        let attributes = Attrs::new().with("class", classes.join(" "));
+        resources.require("phui-box-css");
+        resources.require("phui-object-box-css");
+        let mut header = self.header;
+        if let Some(text) = &self.header_text {
+            header = Some(Header::new(text.clone()));
+        }
+        let mut show_hide_html = String::new();
+        let mut open = false;
+        if let Some((show_hide, content)) = self.show_hide {
+            let header = header.get_or_insert_with(Header::default);
+            resources.init_behavior("phabricator-reveal-content");
+            let hide_action_id = resources.unique_id();
+            let show_action_id = resources.unique_id();
+            let content_id = resources.unique_id();
+            open = show_hide.open;
+            let hide_style = show_hide.open.then(|| "display: none;".to_owned());
+            let show_style = (!show_hide.open).then(|| "display: none;".to_owned());
+            let mut hide_action = Button::link(show_hide.href.clone());
+            hide_action.view.sigils.push("reveal-content".to_owned());
+            hide_action.view.id = Some(hide_action_id.clone());
+            hide_action.view.style = hide_style;
+            hide_action.icon = Some(Icon::new("fa-search"));
+            hide_action.view.metadata = Some(json!({
+                "hideIDs": [hide_action_id],
+                "showIDs": [content_id, show_action_id],
+            }));
+            hide_action.text = Some(show_hide.show.clone());
+            let mut show_action = Button::link("#");
+            show_action.view.sigils.push("reveal-content".to_owned());
+            show_action.view.style.clone_from(&show_style);
+            show_action.icon = Some(Icon::new("fa-search"));
+            show_action.view.id = Some(show_action_id.clone());
+            show_action.view.metadata = Some(json!({
+                "hideIDs": [content_id, show_action_id],
+                "showIDs": [hide_action_id],
+            }));
+            show_action.text = Some(show_hide.hide.clone());
+            header.action_links.push(hide_action);
+            header.action_links.push(show_action);
+            let hidden = content(resources);
+            show_hide_html = phutil_tag(
+                "div",
+                &Attrs::new()
+                    .with("class", "phui-object-box-hidden-content")
+                    .with("id", content_id)
+                    .with("style", show_style),
+                Some(&hidden),
+            );
+        }
+        let anchor = self.anchor.as_ref().map(|name| {
+            phutil_tag(
+                "a",
+                &Attrs::new()
+                    .with("name", name)
+                    .with("id", name)
+                    .with("class", "phabricator-anchor-view"),
+                Some(""),
+            )
+        });
+        let mut content = String::new();
+        if !open && let Some(anchor) = &anchor {
+            content.push_str(anchor);
+        }
+        if let Some(header) = &header {
+            content.push_str(&header.render(resources));
+        }
+        content.push_str(&show_hide_html);
+        if open && let Some(anchor) = &anchor {
+            content.push_str(anchor);
+        }
+        content.push_str(&(self.children)(resources));
+        if let Some(list) = &self.object_list {
+            content.push_str(&list.render(resources));
+        }
+        let view = TagView {
+            classes: self.classes,
+            ..TagView::default()
+        };
+        view.render(resources, "div", attributes, Some(&content))
+    }
+}
+
+use crate::diff_html::escape;

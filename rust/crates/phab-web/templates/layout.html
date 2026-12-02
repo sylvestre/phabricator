@@ -42,6 +42,9 @@
 {%- if let Some(uri) = shell.old_ui_uri %}
 <footer class="site-footer">
   This is the new interface. <a href="{{ uri }}">Open this page in the old interface</a>.
+  {%- if let Some(style_uri) = shell.style_uri %}
+  <a href="{{ style_uri }}">Switch to the Phabricator style</a>.
+  {%- endif %}
 </footer>
 {%- endif %}
 </body>

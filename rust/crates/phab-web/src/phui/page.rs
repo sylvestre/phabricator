@@ -1,0 +1,1439 @@
+//! `PhabricatorStandardPageView`: the document around a page of the
+//! Phabricator style, with its head (favicons, Celerity resources), the
+//! main menu (`PhabricatorMainMenuView` and its bar extensions: the
+//! notification bubble, the search, the favorites and account menus),
+//! the message of the day, the side navigation and crumbs, and the
+//! Javelin initializers at the end.
+//!
+//! What it loads ([`Chrome::load()`]) falls back to PHP for the viewers
+//! and installs it doesn't draw like PHP: administrators (whose menu
+//! counts setup issues), unverified addresses, read-only mode, custom
+//! logos and favicons, uncached favicons, notification counts and profile
+//! images, and the settings [`crate::hovercard::viewer_time_zone()`]
+//! leaves to PHP.
+
+use axum::http::HeaderMap;
+use phab_core::Config;
+use serde_json::{Value, json};
+
+use super::views::{Action, Button, Crumb, CrumbAction, Icon, ListItem, ObjectItem, ObjectList};
+use super::{A, Attrs, Resources, TagView, div, javelin_tag, phutil_tag};
+use crate::celerity::{self, ResourceMap};
+use crate::diff_html::escape;
+use crate::error::PageError;
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// `PhabricatorMainMenuSearchView::DEFAULT_APPLICATION_ICON`.
+const DEFAULT_APPLICATION_ICON: &str = "fa-dot-circle-o";
+
+/// The application of a page, as its chrome shows it.
+#[derive(Debug, Clone)]
+pub(crate) struct Application {
+    pub(crate) class: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) icon: &'static str,
+    /// `getTitleGlyph()`.
+    pub(crate) glyph: &'static str,
+    /// Whether `getApplicationSearchDocumentTypes()` isn't empty.
+    pub(crate) searchable: bool,
+    /// `getHelpDocumentationArticles()`: name and URI.
+    pub(crate) help: &'static [(&'static str, &'static str)],
+}
+
+/// `PhabricatorDifferentialApplication`.
+pub(crate) const DIFFERENTIAL: Application = Application {
+    class: "PhabricatorDifferentialApplication",
+    name: "Differential",
+    icon: "fa-cog",
+    glyph: "\u{2699}",
+    searchable: true,
+    help: &[(
+        "Differential User Guide",
+        "https://secure.phabricator.com/diviner/find/?name=Differential%20User%20Guide&type=article&jump=1",
+    )],
+};
+
+/// A favorites menu entry, as `newNavigationView()` lists it.
+#[derive(Debug, Clone)]
+pub(crate) enum Favorite {
+    Link {
+        name: String,
+        icon: String,
+        uri: String,
+    },
+    Label(String),
+    Divider,
+}
+
+/// What the chrome of a page shows of the viewer and the install.
+#[derive(Debug, Clone)]
+pub(crate) struct Chrome {
+    user_name: String,
+    real_name: String,
+    user_id: i64,
+    csrf_token: String,
+    profile_image: String,
+    /// The unread notification count, when Notifications is installed
+    /// for the viewer.
+    notifications: Option<i64>,
+    /// 76, 120 and 152 pixel icons, the 64 pixel favicon and the one
+    /// with the unread dot.
+    favicons: [String; 5],
+    favorites: Option<Vec<Favorite>>,
+    /// `getTimeZoneOffset()`, in JavaScript's minutes.
+    time_zone_offset: i64,
+    ignore_offset: Value,
+    hisec: bool,
+    search_scope: String,
+    monospaced: Option<String>,
+    title_glyphs: bool,
+    zone: jiff::tz::TimeZone,
+    /// `time-format`: `g:i A` (false) or `H:i` (true).
+    time_24h: bool,
+    now: i64,
+    theme: String,
+    wordmark: String,
+    motd: Option<(String, String)>,
+    map: std::sync::Arc<ResourceMap>,
+}
+
+/// The favicons of `newFavicons()` and the menu: width and emblem.
+const FAVICONS: [(u32, Option<&str>); 5] = [
+    (76, None),
+    (120, None),
+    (152, None),
+    (64, None),
+    (64, Some("dot-pink")),
+];
+
+/// `PhabricatorFaviconRef::getBuiltinResources()`.
+const FAVICON_RESOURCES: [(&str, u32, Option<&str>); 6] = [
+    ("favicon/default-76x76.png", 76, None),
+    ("favicon/default-120x120.png", 120, None),
+    ("favicon/default-128x128.png", 128, None),
+    ("favicon/default-152x152.png", 152, None),
+    ("favicon/dot-pink-64x64.png", 64, Some("dot-pink")),
+    ("favicon/dot-red-64x64.png", 64, Some("dot-red")),
+];
+
+fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError {
+    PageError::Internal(Box::new(error))
+}
+
+/// `serialize()` of the arrays of the favicon cache keys.
+mod ser {
+    use phab_db::phpser::{Key, Value};
+
+    pub(super) fn s(text: &str) -> Value {
+        Value::Str(text.as_bytes().to_vec())
+    }
+
+    pub(super) fn k(text: &str) -> Key {
+        Key::Str(text.as_bytes().to_vec())
+    }
+
+    pub(super) fn digest(value: &Value) -> String {
+        phab_core::hash::digest_for_index(&phab_db::phpser::serialize(value))
+    }
+}
+
+/// The immutable cache keys of the favicons (`PhabricatorFaviconRefQuery`),
+/// without the cache namespace.
+fn favicon_keys(config: &Config) -> Result<Vec<String>, PageError> {
+    use phab_db::phpser::{Key, Value};
+    use ser::{digest, k, s};
+
+    let resources: Vec<(Key, Value)> = (0_i64..)
+        .zip(FAVICON_RESOURCES.iter())
+        .map(|(index, (source, size, emblem))| {
+            let mut entry = vec![
+                (k("source-type"), s("builtin")),
+                (k("source"), s(source)),
+                (k("version"), Value::Int(1)),
+                (k("width"), Value::Int(i64::from(*size))),
+                (k("height"), Value::Int(i64::from(*size))),
+            ];
+            if let Some(emblem) = emblem {
+                entry.push((k("emblem"), s(emblem)));
+            }
+            entry.push((k("default"), Value::Bool(true)));
+            (Key::Int(index), Value::Array(entry))
+        })
+        .collect();
+    let production = config.uri("/").map_err(internal)?;
+    let cdn = match config.value("security.alternate-file-domain") {
+        None | Some(serde_json::Value::Null) => Value::Null,
+        Some(serde_json::Value::String(domain)) => s(domain),
+        Some(_) => return Err(PageError::Fallback("an unusual file domain")),
+    };
+    let inputs = Value::Array(vec![
+        (k("resources"), Value::Array(resources)),
+        (k("prod"), s(&production)),
+        (k("cdn"), cdn),
+        (k("havepng"), Value::Bool(true)),
+    ]);
+    let config_digest = digest(&inputs);
+    Ok(FAVICONS
+        .iter()
+        .map(|(size, emblem)| {
+            let emblems = (0..4)
+                .map(|index| {
+                    let emblem = if index == 0 { *emblem } else { None };
+                    (Key::Int(index), emblem.map_or(Value::Null, s))
+                })
+                .collect();
+            let reference = Value::Array(vec![
+                (k("width"), Value::Int(i64::from(*size))),
+                (k("height"), Value::Int(i64::from(*size))),
+                (k("emblems"), Value::Array(emblems)),
+            ]);
+            format!("favicon({config_digest},{},8)", digest(&reference))
+        })
+        .collect())
+}
+
+/// The cache namespace, `phabricator:` by default.
+fn cache_namespace(config: &Config) -> Result<String, PageError> {
+    match config.value("phabricator.cache-namespace") {
+        None => Ok("phabricator:".to_owned()),
+        Some(serde_json::Value::String(namespace)) if !namespace.is_empty() => {
+            Ok(format!("{namespace}:"))
+        }
+        Some(_) => Err(PageError::Fallback("an unusual cache namespace")),
+    }
+}
+
+/// The favicons PHP cached; PHP builds and caches missing ones.
+async fn favicons<S: WebState>(state: &S) -> Result<[String; 5], PageError> {
+    let config = state.config();
+    if config
+        .value("ui.favicons")
+        .is_some_and(|value| !matches!(value, serde_json::Value::Array(list) if list.is_empty()))
+    {
+        return Err(PageError::Fallback("custom favicons"));
+    }
+    let namespace = cache_namespace(config)?;
+    let database = state.database();
+    let sql = format!(
+        "SELECT cacheData, cacheFormat, cacheExpires FROM {} WHERE cacheKeyHash = ? AND cacheKey = ?",
+        database.table("cache", "cache_general")
+    );
+    let mut found = Vec::new();
+    for key in favicon_keys(config)? {
+        let key = format!("{namespace}{key}");
+        let row = phab_db::sqlx::query(&sql)
+            .bind(phab_core::hash::digest_for_index(key.as_bytes()))
+            .bind(&key)
+            .fetch_optional(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?
+            .ok_or(PageError::Fallback("favicons PHP must cache"))?;
+        if phab_db::rows::text(&row, "cacheFormat")? != "raw"
+            || phab_db::rows::opt_int(&row, "cacheExpires")?.is_some_and(|expires| expires != 0)
+        {
+            return Err(PageError::Fallback("favicons PHP must cache"));
+        }
+        found.push(
+            phab_db::rows::opt_text(&row, "cacheData")?
+                .ok_or(PageError::Fallback("favicons PHP must cache"))?,
+        );
+    }
+    found
+        .try_into()
+        .map_err(|_| PageError::Fallback("favicons PHP must cache"))
+}
+
+impl Chrome {
+    /// What the page needs, or a fallback for what Rust doesn't draw.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PHP renders it in one method, whose order the metadata follows"
+    )]
+    pub(crate) async fn load<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        headers: &HeaderMap,
+    ) -> Result<Self, PageError> {
+        let config = state.config();
+        let database = state.database();
+        let user = &viewer.user;
+        if user.is_admin {
+            return Err(PageError::Fallback("the setup issues of administrators"));
+        }
+        if !user.is_email_verified {
+            return Err(PageError::Fallback("unverified addresses"));
+        }
+        if config.is_read_only() {
+            return Err(PageError::Fallback("read-only mode"));
+        }
+        if headers.contains_key("x-phabricator-via") {
+            return Err(PageError::Fallback("proxied requests"));
+        }
+        let logo = config.value("ui.logo");
+        let wordmark = match logo {
+            None | Some(Value::Null) => "Phabricator".to_owned(),
+            Some(Value::Object(logo)) => {
+                if logo
+                    .get("logoImagePHID")
+                    .is_some_and(phab_core::php::is_truthy)
+                {
+                    return Err(PageError::Fallback("custom logos"));
+                }
+                match logo.get("wordmarkText") {
+                    Some(Value::String(text)) if !text.is_empty() => text.clone(),
+                    _ => "Phabricator".to_owned(),
+                }
+            }
+            Some(_) => return Err(PageError::Fallback("custom logos")),
+        };
+        let zone = crate::hovercard::viewer_time_zone(state, viewer).await?;
+        let preferences = phab_app_settings::preferences::load(database, &user.phid)
+            .await
+            .map_err(internal)?;
+        let global = phab_app_settings::preferences::load_global(database)
+            .await
+            .map_err(internal)?;
+        let setting = |key| crate::hovercard::setting(&preferences, global.as_ref(), key);
+        let search_scope = match setting("search-scope") {
+            None => "all".to_owned(),
+            Some(Value::String(scope)) => scope,
+            Some(_) => return Err(PageError::Fallback("unusual search scopes")),
+        };
+        if search_scope != "all" && search_scope != "application" {
+            return Err(PageError::Fallback("saved global search scopes"));
+        }
+        if phab_app_harbormaster::web::has_named_queries(
+            database,
+            &user.phid,
+            "PhabricatorSearchApplicationSearchEngine",
+        )
+        .await?
+        {
+            return Err(PageError::Fallback("saved global searches"));
+        }
+        let monospaced = match setting("monospaced") {
+            None => None,
+            Some(Value::String(font)) if font.is_empty() => None,
+            Some(_) => return Err(PageError::Fallback("custom monospaced fonts")),
+        };
+        let title_glyphs = match setting("titles") {
+            None => true,
+            Some(Value::String(value)) => value == "glyph",
+            Some(_) => return Err(PageError::Fallback("unusual title settings")),
+        };
+        let ignore_offset = setting("time.offset.ignore").unwrap_or(Value::Null);
+        let time_24h = match setting("time-format") {
+            None => false,
+            Some(Value::String(format)) if format == "g:i A" => false,
+            Some(Value::String(format)) if format == "H:i" => true,
+            Some(_) => return Err(PageError::Fallback("unusual time formats")),
+        };
+        let now = jiff::Timestamp::from_second(state.now()).map_err(internal)?;
+        let offset = i64::from(zone.to_offset(now).seconds());
+        let time_zone_offset = -(offset / 60);
+
+        let profile_image = phab_app_people::profile_image::cached_uri(database, config, user)
+            .await?
+            .ok_or(PageError::Fallback("profile images PHP must cache"))?;
+        let notifications =
+            if crate::harbormaster::can_use(state, viewer, "PhabricatorNotificationsApplication")
+                .await?
+            {
+                Some(
+                    crate::notification_panel::cached_unread_count(database, &user.phid)
+                        .await?
+                        .ok_or(PageError::Fallback("notification counts PHP must cache"))?,
+                )
+            } else {
+                None
+            };
+        let favorites =
+            if crate::harbormaster::can_use(state, viewer, "PhabricatorFavoritesApplication")
+                .await?
+            {
+                Some(crate::favorites::menu_entries(state, viewer).await?)
+            } else {
+                None
+            };
+        let theme = match config.value("ui.header-color") {
+            None => "blindigo".to_owned(),
+            Some(Value::String(color)) => color.clone(),
+            Some(_) => return Err(PageError::Fallback("unusual themes")),
+        };
+        let motd =
+            crate::shell::Motd::from_config(config).map(|motd| (motd.title, motd.message_html));
+        match config.value("ui.footer-items") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(items)) if items.is_empty() => {}
+            Some(_) => return Err(PageError::Fallback("footer items")),
+        }
+        let hisec = viewer
+            .session
+            .high_security_until
+            .is_some_and(|until| until > state.now());
+        Ok(Self {
+            user_name: user.user_name.clone(),
+            real_name: user.real_name.clone(),
+            user_id: user.id,
+            csrf_token: viewer.csrf_token.clone(),
+            profile_image,
+            notifications,
+            favicons: favicons(state).await?,
+            favorites,
+            time_zone_offset,
+            ignore_offset,
+            hisec,
+            search_scope,
+            monospaced,
+            title_glyphs,
+            zone,
+            time_24h,
+            now: state.now(),
+            theme,
+            wordmark,
+            motd,
+            map: celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?,
+        })
+    }
+}
+
+/// `AphrontSideNavFilterView`: the menu, the selected item's key.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SideNav {
+    pub(crate) items: Vec<ListItem>,
+}
+
+/// A page of the Phabricator style: what the controller sets on
+/// `newPage()`.
+#[derive(Debug, Clone)]
+pub(crate) struct Page {
+    pub(crate) title: String,
+    pub(crate) application: &'static Application,
+    pub(crate) crumb_actions: Vec<CrumbAction>,
+    pub(crate) crumbs: Vec<Crumb>,
+    pub(crate) crumbs_border: bool,
+    pub(crate) nav: Option<SideNav>,
+    /// `buildApplicationMenu()`, for the mobile menu.
+    pub(crate) application_menu: Vec<ListItem>,
+    pub(crate) classes: Vec<String>,
+}
+
+/// `PhabricatorFormView`'s `phabricator_form()`: the CSRF inputs of a
+/// local form posted to Rust's or PHP's page.
+pub(crate) fn form(
+    resources: &mut Resources,
+    csrf_token: &str,
+    attributes: Attrs,
+    content: &str,
+) -> String {
+    let post = matches!(attributes.get("method"), Some(A::Text(method)) if method.eq_ignore_ascii_case("POST"));
+    let mut body = String::new();
+    if post {
+        body.push_str(&phutil_tag(
+            "input",
+            &Attrs::new()
+                .with("type", "hidden")
+                .with("name", "__csrf__")
+                .with("value", csrf_token),
+            None,
+        ));
+        body.push_str(&phutil_tag(
+            "input",
+            &Attrs::new()
+                .with("type", "hidden")
+                .with("name", "__form__")
+                .with("value", true),
+            None,
+        ));
+    }
+    body.push_str(content);
+    javelin_tag(resources, "form", attributes, Some(&body))
+}
+
+impl Chrome {
+    /// `phabricator_dual_datetime()`: the date for screens and for print.
+    pub(crate) fn dual_datetime(&self, resources: &mut Resources, epoch: i64) -> String {
+        let Ok(timestamp) = jiff::Timestamp::from_second(epoch) else {
+            return String::new();
+        };
+        let zoned = timestamp.to_zoned(self.zone.clone());
+        let recent = 30 * 24 * 60 * 60;
+        let date = if epoch < self.now + recent && epoch > self.now - recent {
+            "%a, %b %-d"
+        } else {
+            "%b %-d %Y"
+        };
+        let time = if self.time_24h { "%H:%M" } else { "%-I:%M %p" };
+        let screen = zoned.strftime(&format!("{date}, {time}")).to_string();
+        let offset = zoned.offset().seconds();
+        let sign = if offset < 0 { '-' } else { '+' };
+        let (hours, minutes) = (offset.abs() / 3600, offset.abs() % 3600 / 60);
+        let zone = if minutes == 0 {
+            format!("UTC{sign}{hours}")
+        } else {
+            format!("UTC{sign}{hours}:{minutes:02}")
+        };
+        let print = format!("{} ({zone})", zoned.strftime("%Y-%m-%d %H:%M:%S"));
+        let screen = javelin_tag(
+            resources,
+            "span",
+            Attrs::new().with("print", false),
+            Some(&escape(&screen)),
+        );
+        let print = javelin_tag(
+            resources,
+            "span",
+            Attrs::new().with("print", true),
+            Some(&escape(&print)),
+        );
+        format!("{screen}{print}")
+    }
+
+    /// `renderNotificationMenu()`: the bubble, its dropdown and the aural
+    /// text.
+    fn notification_menu(&self, resources: &mut Resources) -> (String, String, String) {
+        resources.require("phabricator-notification-css");
+        resources.require("phabricator-notification-menu-css");
+        let Some(count) = self.notifications else {
+            return (String::new(), String::new(), String::new());
+        };
+        let count_id = resources.unique_id();
+        let dropdown_id = resources.unique_id();
+        let bubble_id = resources.unique_id();
+        let aural = if count > 0 {
+            phutil_tag(
+                "a",
+                &Attrs::new().with("href", "/notification/"),
+                Some(&format!(
+                    "{} unread notifications.",
+                    crate::system::thousands(count)
+                )),
+            )
+        } else {
+            "No notifications.".to_owned()
+        };
+        let shown = if count > 999 {
+            "\u{221e}".to_owned()
+        } else {
+            count.to_string()
+        };
+        let count_tag = phutil_tag(
+            "span",
+            &Attrs::new()
+                .with("id", &count_id)
+                .with("class", "phabricator-main-menu-alert-count"),
+            Some(&shown),
+        );
+        let icon_tag = javelin_tag(
+            resources,
+            "span",
+            Attrs::new()
+                .with(
+                    "class",
+                    "phabricator-main-menu-alert-icon phui-icon-view phui-font-fa fa-bell",
+                )
+                .with("sigil", "menu-icon"),
+            Some(""),
+        );
+        let mut classes = "alert-notifications".to_owned();
+        if count > 0 {
+            classes.push_str(" alert-unread");
+        }
+        let bubble = phutil_tag(
+            "a",
+            &Attrs::new()
+                .with("href", "/notification/")
+                .with("class", classes)
+                .with("id", &bubble_id),
+            Some(&format!("{icon_tag}{count_tag}")),
+        );
+        resources.init_behavior_with(
+            "notification-dropdown",
+            json!({
+                "bubbleID": bubble_id,
+                "countID": count_id,
+                "dropdownID": dropdown_id,
+                "loadingText": "Loading...",
+                "uri": "/notification/panel/",
+                "countType": "notifications",
+                "countNumber": count,
+                "unreadClass": "alert-unread",
+                "favicon": self.favicons[3],
+                "message_favicon": self.favicons[4],
+            }),
+        );
+        let dropdown = javelin_tag(
+            resources,
+            "div",
+            Attrs::new()
+                .with("id", dropdown_id)
+                .with("class", "phabricator-notification-menu")
+                .with("sigil", "phabricator-notification-menu")
+                .with("style", "display: none;"),
+            Some(""),
+        );
+        (bubble, dropdown, aural)
+    }
+
+    /// `getGlobalSearchScopeItems()`.
+    fn search_scope_items(application: &Application) -> Value {
+        let icon = if application.searchable {
+            application.icon
+        } else {
+            DEFAULT_APPLICATION_ICON
+        };
+        json!([
+            {"name": "Search"},
+            {"icon": "fa-globe", "name": "All Documents", "value": "all"},
+            {"icon": icon, "name": "Current Application", "value": "application"},
+            {"name": "Saved Queries"},
+            {"icon": "fa-certificate", "name": "Open Documents", "value": "open"},
+            {"name": "More Options"},
+            {"icon": "fa-search-plus", "name": "Advanced Search", "href": "/search/query/advanced/"},
+            {
+                "icon": "fa-book",
+                "name": "User Guide: Search",
+                "href": "https://secure.phabricator.com/diviner/find/?name=Search%20User%20Guide&type=article&jump=1"
+            },
+        ])
+    }
+
+    /// `PhabricatorMainMenuSearchView::render()`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PHP renders it in one method, whose order the metadata follows"
+    )]
+    fn search_view(
+        &self,
+        resources: &mut Resources,
+        application: &Application,
+        search_id: &str,
+    ) -> String {
+        let target_id = resources.unique_id();
+        let button_id = resources.unique_id();
+        let selector_id = resources.unique_id();
+        let application_id = resources.unique_id();
+        let input = phutil_tag(
+            "input",
+            &Attrs::new()
+                .with("type", "text")
+                .with("name", "query")
+                .with("id", search_id)
+                .with("autocomplete", "off")
+                .with("autocorrect", "off")
+                .with("autocapitalize", "off")
+                .with("spellcheck", "false"),
+            None,
+        );
+        let target = javelin_tag(
+            resources,
+            "div",
+            Attrs::new()
+                .with("id", &target_id)
+                .with("class", "phabricator-main-menu-search-target"),
+            Some(""),
+        );
+        resources.init_behavior_with(
+            "phabricator-search-typeahead",
+            json!({
+                "id": target_id,
+                "input": search_id,
+                "button": button_id,
+                "selectorID": selector_id,
+                "applicationID": application_id,
+                "defaultApplicationIcon": DEFAULT_APPLICATION_ICON,
+                "appScope": "application",
+                "src": "/typeahead/class/PhabricatorSearchDatasource/",
+                "limit": 10,
+                "placeholder": "Search",
+                "scopeUpdateURI": "/settings/adjust/?key=search-scope",
+            }),
+        );
+        let primary_input = phutil_tag(
+            "input",
+            &Attrs::new()
+                .with("type", "hidden")
+                .with("name", "search:primary")
+                .with("value", "true"),
+            None,
+        );
+        let search_text = javelin_tag(
+            resources,
+            "span",
+            Attrs::new().with("aural", true),
+            Some("Search"),
+        );
+        // `buildModeSelector()`.
+        let items = Self::search_scope_items(application);
+        let current_icon = items
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|item| item.get("value").and_then(Value::as_str) == Some(&self.search_scope))
+            .and_then(|item| item.get("icon"))
+            .and_then(Value::as_str)
+            .unwrap_or("fa-globe")
+            .to_owned();
+        let mut selector = Button {
+            icon: Some(Icon::new(current_icon.clone()).sigil("global-search-dropdown-icon")),
+            aural_label: Some("Configure Global Search".to_owned()),
+            dropdown: true,
+            ..Button::default()
+        };
+        selector.view.id = Some(selector_id);
+        selector
+            .view
+            .classes
+            .push("phabricator-main-menu-search-dropdown".to_owned());
+        selector
+            .view
+            .sigils
+            .push("global-search-dropdown".to_owned());
+        selector.view.metadata = Some(json!({
+            "items": items,
+            "icon": current_icon,
+            "value": self.search_scope,
+        }));
+        let scope_input = javelin_tag(
+            resources,
+            "input",
+            Attrs::new()
+                .with("type", "hidden")
+                .with("sigil", "global-search-dropdown-input")
+                .with("name", "search:scope")
+                .with("value", &self.search_scope),
+            None,
+        );
+        let application_input = javelin_tag(
+            resources,
+            "input",
+            Attrs::new()
+                .with("type", "hidden")
+                .with("id", application_id)
+                .with("sigil", "global-search-dropdown-app")
+                .with("name", "search:application")
+                .with("value", application.class),
+            None,
+        );
+        let button = phutil_tag(
+            "button",
+            &Attrs::new()
+                .with("id", button_id)
+                .with("class", "phui-icon-view phui-font-fa fa-search"),
+            Some(&search_text),
+        );
+        let selector = selector.render(resources);
+        let container = div(
+            "phabricator-main-menu-search-container",
+            &format!(
+                "{input}{button}{selector}{scope_input}{application_input}{primary_input}{target}"
+            ),
+        );
+        form(
+            resources,
+            &self.csrf_token,
+            Attrs::new()
+                .with("action", "/search/")
+                .with("method", "POST"),
+            &container,
+        )
+    }
+
+    /// The account menu's dropdown (`PeopleMainMenuBarExtension`).
+    fn account_actions(&self, resources: &mut Resources, application: &Application) -> Vec<Action> {
+        let item = ObjectItem {
+            object_name: Some(self.real_name.clone()),
+            subhead: Some(escape(&self.user_name)),
+            image_uri: Some(self.profile_image.clone()),
+            ..ObjectItem::default()
+        };
+        let list = ObjectList {
+            items: vec![item],
+            flush: true,
+            simple: true,
+            view: TagView {
+                classes: vec!["phabricator-core-user-profile-object".to_owned()],
+                ..TagView::default()
+            },
+            ..ObjectList::default()
+        };
+        let profile = list.render(resources);
+        let mut actions = vec![
+            Action {
+                children: Some(profile),
+                ..Action::default()
+            },
+            Action::divider(),
+            Action::link("Profile", format!("/p/{}/", self.user_name)),
+            Action::link("Settings", format!("/settings/user/{}/", self.user_name)),
+            Action::link("Manage", format!("/people/manage/{}/", self.user_id)),
+        ];
+        if !application.help.is_empty() {
+            actions.push(Action {
+                sigils: vec!["help-item"],
+                ..Action::divider()
+            });
+            for (name, href) in application.help {
+                actions.push(Action {
+                    sigils: vec!["help-item"],
+                    open_in_new_window: true,
+                    ..Action::link(*name, *href)
+                });
+            }
+        }
+        actions.push(Action {
+            sigils: vec!["logout-item"],
+            ..Action::divider()
+        });
+        actions.push(Action {
+            sigils: vec!["logout-item"],
+            workflow: true,
+            ..Action::link(format!("Log Out {}", self.user_name), "/logout/")
+        });
+        actions
+    }
+
+    /// `PhabricatorMainMenuView::render()`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PHP renders it in one method, whose order the metadata follows"
+    )]
+    fn main_menu(
+        &self,
+        resources: &mut Resources,
+        application: &Application,
+        application_menu: &[ListItem],
+    ) -> String {
+        resources.require("phabricator-main-menu-view");
+        let header_id = resources.unique_id();
+        let (bubble, dropdown, aural) = self.notification_menu(resources);
+
+        // `renderApplicationMenuButton()`.
+        let app_button = (!application_menu.is_empty()).then(|| {
+            let actions: Vec<Action> = application_menu
+                .iter()
+                .map(|item| Action {
+                    name: item.name.clone().unwrap_or_default(),
+                    href: item.href.clone(),
+                    kind: Some(item.kind),
+                    ..Action::default()
+                })
+                .collect();
+            Button {
+                icon: Some(Icon::new("fa-bars")),
+                no_css: true,
+                aural_label: Some("Page Menu".to_owned()),
+                ..Button::link("#")
+            }
+            .class("phabricator-core-user-menu")
+            .class("phabricator-core-user-mobile-menu")
+            .dropdown_menu(resources, &actions)
+        });
+
+        // `renderSearchMenuButton()`.
+        let button_id = resources.unique_id();
+        let search_button = javelin_tag(
+            resources,
+            "a",
+            Attrs::new()
+                .with(
+                    "class",
+                    "phabricator-main-menu-search-button phabricator-expand-application-menu",
+                )
+                .with("sigil", "jx-toggle-class")
+                .with(
+                    "meta",
+                    json!({"map": {
+                        header_id.clone(): "phabricator-search-menu-expanded",
+                        button_id.clone(): "menu-icon-selected",
+                    }}),
+                ),
+            Some(&phutil_tag(
+                "span",
+                &Attrs::new()
+                    .with(
+                        "class",
+                        "phabricator-menu-button-icon phui-icon-view phui-font-fa fa-search",
+                    )
+                    .with("id", button_id),
+                Some(""),
+            )),
+        );
+
+        // `renderSearch()`.
+        let search_id = resources.unique_id();
+        resources.init_behavior_with(
+            "phabricator-keyboard-shortcuts",
+            json!({
+                "helpURI": "/help/keyboardshortcut/",
+                "searchID": search_id,
+                "pht": {
+                    "/": "Give keyboard focus to the search box.",
+                    "?": "Show keyboard shortcut help for the current page.",
+                },
+            }),
+        );
+        let alerts = if bubble.is_empty() {
+            String::new()
+        } else {
+            javelin_tag(
+                resources,
+                "div",
+                Attrs::new()
+                    .with("class", "phabricator-main-menu-alerts")
+                    .with("aural", false),
+                Some(&bubble),
+            )
+        };
+        let aural = if aural.is_empty() {
+            String::new()
+        } else {
+            javelin_tag(
+                resources,
+                "span",
+                Attrs::new().with("aural", true),
+                Some(&aural),
+            )
+        };
+
+        // The bar extensions, by order: favorites, then the account menu.
+        let favorites = self.favorites.as_ref().map(|entries| {
+            let actions: Vec<Action> = entries
+                .iter()
+                .map(|entry| match entry {
+                    Favorite::Link { name, icon, uri } => Action {
+                        icon: Some(icon.clone()),
+                        kind: Some("type-link"),
+                        ..Action::link(name.clone(), uri.clone())
+                    },
+                    Favorite::Label(name) => Action {
+                        name: name.clone(),
+                        kind: Some("type-label"),
+                        ..Action::default()
+                    },
+                    Favorite::Divider => Action::divider(),
+                })
+                .collect();
+            Button {
+                icon: Some(Icon::new("fa-bookmark")),
+                no_css: true,
+                dropdown: true,
+                aural_label: Some("Favorites Menu".to_owned()),
+                ..Button::link("#")
+            }
+            .class("phabricator-core-user-menu")
+            .dropdown_menu(resources, &actions)
+        });
+        let menu_id = resources.unique_id();
+        let account_actions = self.account_actions(resources, application);
+        let account_menu = super::views::dropdown_metadata(resources, &account_actions);
+        resources.init_behavior_with(
+            "user-menu",
+            json!({ "menuID": menu_id, "menu": account_menu }),
+        );
+        let mut account = Button {
+            icon: Some(Icon::image(
+                self.profile_image.clone(),
+                Some("phuihead-small"),
+            )),
+            has_caret: true,
+            no_css: true,
+            aural_label: Some("Account Menu".to_owned()),
+            ..Button::link(format!("/p/{}/", self.user_name))
+        }
+        .class("phabricator-core-user-menu");
+        account.view.id = Some(menu_id);
+
+        // The rendering, in the order of the tag's content.
+        let app_button = app_button.map(|button| button.render(resources));
+        let logo = phutil_tag(
+            "a",
+            &Attrs::new()
+                .with("class", "phabricator-main-menu-brand")
+                .with("href", "/"),
+            Some(&format!(
+                "{}{}{}",
+                javelin_tag(
+                    resources,
+                    "span",
+                    Attrs::new().with("aural", true),
+                    Some("Home")
+                ),
+                phutil_tag(
+                    "span",
+                    &Attrs::new()
+                        .with("class", "phabricator-main-menu-eye")
+                        .with("style", ""),
+                    Some("")
+                ),
+                phutil_tag(
+                    "span",
+                    &Attrs::new().with("class", "phabricator-wordmark"),
+                    Some(&escape(&self.wordmark))
+                ),
+            )),
+        );
+        let search = self.search_view(resources, application, &search_id);
+        let search_item = ListItem {
+            kind: "type-link",
+            children: search,
+            view: TagView {
+                classes: vec!["phabricator-main-menu-search".to_owned()],
+                ..TagView::default()
+            },
+            ..ListItem::default()
+        };
+        let search_menu = super::views::list_view(
+            resources,
+            &[search_item],
+            &TagView {
+                classes: vec!["phabricator-search-menu".to_owned()],
+                ..TagView::default()
+            },
+            None,
+        );
+        let account = account.render(resources);
+        let favorites = favorites.map(|button| button.render(resources));
+        phutil_tag(
+            "div",
+            &Attrs::new()
+                .with(
+                    "class",
+                    "phabricator-main-menu phabricator-main-menu-background",
+                )
+                .with("id", header_id),
+            Some(&format!(
+                "{}{search_button}{logo}{alerts}{aural}{search_menu}{dropdown}{account}{}",
+                app_button.unwrap_or_default(),
+                favorites.unwrap_or_default()
+            )),
+        )
+    }
+
+    /// `PhabricatorStandardPageView::render()` of a page whose content
+    /// `body` already rendered (`willRenderPage()` renders it first).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PHP renders it in one method, whose order the metadata follows"
+    )]
+    pub(crate) fn render(
+        &self,
+        resources: &mut Resources,
+        config: &Config,
+        page: &Page,
+        body: &str,
+        headers: &HeaderMap,
+    ) -> Result<String, PageError> {
+        let missing = || PageError::Fallback("resources missing from the Celerity map");
+        for symbol in [
+            "phabricator-core-css",
+            "phabricator-zindex-css",
+            "phui-button-css",
+            "phui-spacing-css",
+            "phui-form-css",
+            "phabricator-standard-page-view",
+            "font-lato",
+            "mozilla-motd-css",
+        ] {
+            resources.require(symbol);
+        }
+        resources.init_behavior("workflow");
+        resources.init_behavior_with(
+            "detect-timezone",
+            json!({
+                "offset": self.time_zone_offset,
+                "uri": "/settings/timezone/",
+                "message": "Your browser timezone setting differs from the timezone setting in your profile, click to reconcile.",
+                "ignoreKey": "time.offset.ignore",
+                "ignore": self.ignore_offset,
+            }),
+        );
+        resources.init_behavior("lightbox-attachments");
+        resources.init_behavior("aphront-form-disable-on-submit");
+        resources.init_behavior("toggle-class");
+        resources.init_behavior("history-install");
+        resources.init_behavior("phabricator-gesture");
+        resources.init_behavior_with(
+            "refresh-csrf",
+            json!({
+                "tokenName": "__csrf__",
+                "header": "X-Phabricator-Csrf",
+                "viaHeader": "X-Phabricator-Via",
+                "current": self.csrf_token,
+            }),
+        );
+        resources.init_behavior("device");
+        resources.init_behavior_with(
+            "high-security-warning",
+            json!({
+                "show": self.hisec,
+                "uri": "/auth/session/downgrade/",
+                "message": "Your session is in high security mode. When you finish using it, click here to leave.",
+            }),
+        );
+        let menu = self.main_menu(resources, page.application, &page.application_menu);
+
+        // `getHead()`.
+        let map = std::sync::Arc::clone(&self.map);
+        let mask = map
+            .uri_for_name("rsrc/favicons/mask-icon.svg")
+            .ok_or_else(missing)?;
+        let mask = config.cdn_uri(&mask).map_err(internal)?;
+        let mut head = String::new();
+        head.push_str(&phutil_tag(
+            "meta",
+            &Attrs::new().with("name", "viewport").with(
+                "content",
+                "width=device-width, initial-scale=1, user-scalable=no",
+            ),
+            None,
+        ));
+        head.push_str(&phutil_tag(
+            "link",
+            &Attrs::new()
+                .with("rel", "mask-icon")
+                .with("color", "#3D4B67")
+                .with("href", mask),
+            None,
+        ));
+        for (index, (rel, sizes, id)) in [
+            ("apple-touch-icon", Some("76x76"), None),
+            ("apple-touch-icon", Some("120x120"), None),
+            ("apple-touch-icon", Some("152x152"), None),
+            ("icon", None, Some("favicon")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            head.push_str(&phutil_tag(
+                "link",
+                &Attrs::new()
+                    .with("rel", rel)
+                    .with("sizes", sizes)
+                    .with("id", id)
+                    .with("href", &self.favicons[index]),
+                None,
+            ));
+        }
+        head.push_str(&phutil_tag(
+            "meta",
+            &Attrs::new()
+                .with("name", "referrer")
+                .with("content", "no-referrer"),
+            None,
+        ));
+        let postprocessor = Some("default");
+        head.push_str(
+            &resources
+                .render_resources_of_type(&map, config, postprocessor, "css")
+                .ok_or_else(missing)?,
+        );
+        if self.monospaced.is_some() {
+            return Err(PageError::Fallback("custom monospaced fonts"));
+        }
+        head.push_str(
+            &resources
+                .render_single_resource(&map, config, postprocessor, "javelin-magical-init")
+                .ok_or_else(missing)?,
+        );
+
+        // `getBody()`.
+        let motd = self.motd.as_ref().map(|(title, message)| {
+            super::views::info_view(resources, "warning", Some(title), message)
+        });
+        let content = Self::page_body(resources, page, body);
+        let main_page = phutil_tag(
+            "div",
+            &Attrs::new()
+                .with("id", "phabricator-standard-page")
+                .with("class", "phabricator-standard-page"),
+            Some(&format!(
+                "{menu}{}{}",
+                motd.unwrap_or_default(),
+                phutil_tag(
+                    "div",
+                    &Attrs::new()
+                        .with("id", "phabricator-standard-page-body")
+                        .with("class", "phabricator-standard-page-body"),
+                    Some(&content),
+                )
+            )),
+        );
+        resources.init_behavior_with(
+            "quicksand-blacklist",
+            json!({ "patterns": ["/file/(data|download)/.*", "/auth/.*"] }),
+        );
+        let body_html = phutil_tag(
+            "div",
+            &Attrs::new()
+                .with("class", "main-page-frame")
+                .with("id", "main-page-frame"),
+            Some(&main_page),
+        );
+
+        // `getTail()`.
+        let mut tail = resources
+            .render_resources_of_type(&map, config, postprocessor, "js")
+            .ok_or_else(missing)?;
+        tail.push_str(&resources.render_html_footer());
+
+        let title = if self.title_glyphs {
+            format!("{} {}", page.application.glyph, page.title)
+        } else {
+            format!("[{}] {}", page.application.name, page.title)
+        };
+        let mut classes = vec![device_class(headers)];
+        if let Some(platform) = platform_class(headers) {
+            classes.push(platform);
+        }
+        let theme = format!("phui-theme-{}", self.theme);
+        classes.push(&theme);
+        for class in &page.classes {
+            classes.push(class);
+        }
+        Ok(format!(
+            "<!DOCTYPE html><html><head><meta charset=\"UTF-8\" /><title>{}</title>{head}</head>{}</html>",
+            escape(&title),
+            phutil_tag(
+                "body",
+                &Attrs::new().with("class", classes.join(" ")),
+                Some(&format!("{body_html}{tail}")),
+            )
+        ))
+    }
+
+    /// `renderPageBodyContent()`: the navigation with the crumbs and the
+    /// content, or the crumbs and the content.
+    fn page_body(resources: &mut Resources, page: &Page, body: &str) -> String {
+        // `renderFooter()`: installs with footer items go to PHP.
+        let footer = "";
+        let Some(nav) = &page.nav else {
+            let crumbs = super::views::crumbs(
+                resources,
+                &page.crumb_actions,
+                &page.crumbs,
+                page.crumbs_border,
+            );
+            return format!("{crumbs}{body}{footer}");
+        };
+        resources.require("phui-basic-nav-view-css");
+        resources.require("phabricator-nav-view-css");
+        let content_id = resources.unique_id();
+        let main_id = resources.unique_id();
+        let mut local_menu = String::new();
+        let mut classes = vec!["phabricator-nav"];
+        if !nav.items.is_empty() {
+            let local_id = resources.unique_id();
+            let _background_id = resources.unique_id();
+            classes.push("has-local-nav");
+            let menu = super::views::list_view(resources, &nav.items, &TagView::default(), None);
+            local_menu = phutil_tag(
+                "div",
+                &Attrs::new()
+                    .with("class", "phabricator-nav-local phabricator-side-menu")
+                    .with("id", local_id),
+                Some(&menu),
+            );
+        }
+        let crumbs = super::views::crumbs(
+            resources,
+            &page.crumb_actions,
+            &page.crumbs,
+            page.crumbs_border,
+        );
+        classes.push("has-crumbs");
+        let menu = phutil_tag(
+            "div",
+            &Attrs::new()
+                .with("class", classes.join(" "))
+                .with("id", main_id),
+            Some(&format!(
+                "{local_menu}{}",
+                phutil_tag(
+                    "div",
+                    &Attrs::new()
+                        .with("class", "phabricator-nav-content plb")
+                        .with("id", content_id),
+                    Some(&format!("{crumbs}{body}{footer}")),
+                )
+            )),
+        );
+        div("phui-navigation-shell phui-basic-nav", &menu)
+    }
+}
+
+/// `AphrontWebpageResponse`: the page with PHP's headers.
+pub(crate) fn html_response(
+    config: &Config,
+    request: &HeaderMap,
+    now: i64,
+    html: String,
+) -> axum::response::Response {
+    use axum::http::{HeaderValue, header};
+
+    let mut response = axum::response::Response::new(axum::body::Body::empty());
+    let headers = response.headers_mut();
+    crate::php_headers::base_headers(headers, config, request);
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=UTF-8"),
+    );
+    crate::php_headers::cache_headers(headers, &crate::php_headers::Options::default(), now);
+    headers.insert(
+        axum::http::HeaderName::from_static("x-phab-style"),
+        HeaderValue::from_static("phabricator"),
+    );
+    let body = crate::php_headers::compress_output(headers, request, html.into_bytes());
+    *response.body_mut() = axum::body::Body::from(body);
+    response
+}
+
+/// The device class `getBodyClasses()` guesses from the user agent.
+fn device_class(headers: &HeaderMap) -> &'static str {
+    let agent = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let android_chrome_mobile =
+        agent.contains("Android") && agent.split("Android").skip(1).any(is_chrome_mobile);
+    if agent.contains("iPhone") || agent.contains("iPod") || android_chrome_mobile {
+        "device-phone device"
+    } else if agent.contains("iPad")
+        || agent
+            .split("Android")
+            .skip(1)
+            .any(|rest| rest.contains("Chrome/"))
+    {
+        "device-tablet device"
+    } else {
+        "device-desktop"
+    }
+}
+
+/// `Chrome/[.0-9]* Mobile` after "Android".
+fn is_chrome_mobile(text: &str) -> bool {
+    text.match_indices("Chrome/").any(|(index, found)| {
+        let rest = &text[index + found.len()..];
+        let version = rest.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+        version.starts_with(" Mobile")
+    })
+}
+
+/// The platform class of the user agent.
+fn platform_class(headers: &HeaderMap) -> Option<&'static str> {
+    let agent = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    if agent.contains("Windows") {
+        Some("platform-windows")
+    } else if agent.contains("Macintosh") {
+        Some("platform-mac")
+    } else if agent.contains("X11") {
+        Some("platform-linux")
+    } else {
+        None
+    }
+}
+
+/// Whether a request asks for what the Phabricator style of a page
+/// can't answer: Quicksand's content, Ajax or a workflow, a printable or
+/// aural page, which PHP answers.
+pub(crate) fn unsupported_request(query: Option<&str>) -> Option<&'static str> {
+    for (key, _) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        match key.as_ref() {
+            "__quicksand__" | "__ajax__" | "__wflow__" | "__metablock__" => {
+                return Some("Quicksand and Ajax requests");
+            }
+            "__print__" | "__aural__" => return Some("printable and aural pages"),
+            _ => {}
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderValue;
+
+    use super::*;
+
+    #[test]
+    fn devices_are_guessed_like_php() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(device_class(&headers), "device-desktop");
+        for (agent, device, platform) in [
+            (
+                "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0",
+                "device-desktop",
+                Some("platform-linux"),
+            ),
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
+                "device-phone device",
+                None,
+            ),
+            (
+                "Mozilla/5.0 (Linux; Android 14) Chrome/120.0.1 Mobile Safari/537.36",
+                "device-phone device",
+                None,
+            ),
+            (
+                "Mozilla/5.0 (Linux; Android 14) Chrome/120.0.1 Safari/537.36",
+                "device-tablet device",
+                None,
+            ),
+            (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)",
+                "device-desktop",
+                Some("platform-mac"),
+            ),
+        ] {
+            headers.insert(
+                axum::http::header::USER_AGENT,
+                HeaderValue::from_static(agent),
+            );
+            assert_eq!(device_class(&headers), device, "{agent}");
+            assert_eq!(platform_class(&headers), platform, "{agent}");
+        }
+    }
+
+    #[test]
+    fn favicon_keys_are_php_s() {
+        // The keys PHP cached on the development stack.
+        let mut config = Config::default();
+        config.push_layer(
+            "test",
+            serde_json::Map::from_iter([
+                (
+                    "phabricator.base-uri".to_owned(),
+                    json!("http://phab-rust-1.tail153c3.ts.net/"),
+                ),
+                (
+                    "security.alternate-file-domain".to_owned(),
+                    json!("http://phab-rust-1.tail153c3.ts.net/"),
+                ),
+            ]),
+        );
+        let keys = favicon_keys(&config).unwrap();
+        assert_eq!(
+            keys,
+            [
+                "favicon(oHV60zx87RP0,rlz5Kl3aNWTG,8)",
+                "favicon(oHV60zx87RP0,4YJAagoVgHnE,8)",
+                "favicon(oHV60zx87RP0,HOwbjDXUTk8Z,8)",
+                "favicon(oHV60zx87RP0,wAK4LaieqDA3,8)",
+                "favicon(oHV60zx87RP0,oQN1m8g4aPca,8)",
+            ]
+        );
+    }
+
+    #[test]
+    fn workflows_go_to_php() {
+        assert!(unsupported_request(Some("__quicksand__=1")).is_some());
+        assert!(unsupported_request(Some("__print__=1")).is_some());
+        assert!(unsupported_request(Some("after=10")).is_none());
+        assert!(unsupported_request(None).is_none());
+    }
+}

@@ -1,0 +1,331 @@
+//! `AphrontFormView` and the controls of search forms
+//! (`src/view/form/`), rendered as PHP renders them.
+
+use serde_json::{Map, Value, json};
+
+use super::views::{Button, Icon};
+use super::{A, Attrs, Resources, TagView, div, javelin_tag, phutil_tag};
+use crate::diff_html::escape;
+
+/// A token of a tokenizer (`PhabricatorTypeaheadTokenView`).
+#[derive(Debug, Clone)]
+pub(crate) struct Token {
+    pub(crate) key: String,
+    pub(crate) value: String,
+    pub(crate) icon: Option<String>,
+    pub(crate) color: Option<String>,
+    /// `object` or `function`.
+    pub(crate) kind: &'static str,
+}
+
+impl Token {
+    fn render(&self, resources: &mut Resources, input_name: &str) -> String {
+        let mut classes = vec!["jx-tokenizer-token".to_owned()];
+        if self.kind == "function" {
+            classes.push("jx-tokenizer-token-function".to_owned());
+        }
+        classes.push(self.color.clone().unwrap_or_default());
+        let icon = self.icon.as_ref().map(|icon| {
+            phutil_tag(
+                "span",
+                &Attrs::new().with("class", format!("phui-icon-view phui-font-fa {icon}")),
+                Some(""),
+            )
+        });
+        let content = format!(
+            "{}{}{}{}",
+            icon.unwrap_or_default(),
+            escape(&self.value),
+            phutil_tag(
+                "input",
+                &Attrs::new()
+                    .with("type", "hidden")
+                    .with("name", format!("{input_name}[]"))
+                    .with("value", &self.key),
+                None,
+            ),
+            phutil_tag(
+                "span",
+                &Attrs::new().with("class", "jx-tokenizer-x-placeholder"),
+                Some(""),
+            ),
+        );
+        TagView::default().render(
+            resources,
+            "a",
+            Attrs::new().with("class", classes.join(" ")),
+            Some(&content),
+        )
+    }
+}
+
+/// A form control.
+#[derive(Debug, Clone)]
+pub(crate) enum Control {
+    Text {
+        label: String,
+        name: String,
+        value: Option<String>,
+        placeholder: Option<String>,
+    },
+    Tokenizer {
+        label: String,
+        name: String,
+        /// The datasource's class.
+        datasource: String,
+        placeholder: String,
+        tokens: Vec<Token>,
+    },
+    Select {
+        label: String,
+        name: String,
+        value: Option<String>,
+        options: Vec<(String, String)>,
+    },
+    Submit {
+        value: String,
+    },
+}
+
+impl Control {
+    fn label(&self) -> Option<&str> {
+        match self {
+            Self::Text { label, .. }
+            | Self::Tokenizer { label, .. }
+            | Self::Select { label, .. } => Some(label),
+            Self::Submit { .. } => None,
+        }
+    }
+
+    fn custom_class(&self) -> &'static str {
+        match self {
+            Self::Text { .. } => "aphront-form-control-text",
+            Self::Tokenizer { .. } => "aphront-form-control-tokenizer",
+            Self::Select { .. } => "aphront-form-control-select",
+            Self::Submit { .. } => "aphront-form-control-submit",
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PHP renders it in one method, whose order the metadata follows"
+    )]
+    fn input(&self, resources: &mut Resources, id: &str, user_name: &str) -> String {
+        match self {
+            Self::Text {
+                name,
+                value,
+                placeholder,
+                ..
+            } => javelin_tag(
+                resources,
+                "input",
+                Attrs::new()
+                    .with("type", "text")
+                    .with("name", name)
+                    .with("value", value.clone())
+                    .with("disabled", A::Null)
+                    .with("autocomplete", A::Null)
+                    .with("id", id)
+                    .with("sigil", A::Null)
+                    .with("placeholder", placeholder.clone())
+                    .with("autofocus", A::Null),
+                None,
+            ),
+            Self::Tokenizer {
+                name,
+                datasource,
+                placeholder,
+                tokens,
+                ..
+            } => {
+                let browse = format!("/typeahead/browse/{datasource}/");
+                let map = |field: &dyn Fn(&Token) -> Value| -> Value {
+                    if tokens.is_empty() {
+                        return json!([]);
+                    }
+                    Value::Object(
+                        tokens
+                            .iter()
+                            .map(|token| (token.key.clone(), field(token)))
+                            .collect::<Map<String, Value>>(),
+                    )
+                };
+                resources.init_behavior_with(
+                    "aphront-basic-tokenizer",
+                    json!({
+                        "id": id,
+                        "src": format!("/typeahead/class/{datasource}/"),
+                        "value": map(&|token| json!(token.value)),
+                        "icons": map(&|token| json!(token.icon)),
+                        "types": map(&|token| json!(token.kind)),
+                        "colors": map(&|token| json!(token.color)),
+                        "availabilityColors": map(&|_| Value::Null),
+                        "limit": null,
+                        "username": user_name,
+                        "placeholder": placeholder,
+                        "browseURI": browse,
+                        "disabled": null,
+                    }),
+                );
+                // `AphrontTokenizerTemplateView`.
+                resources.require("aphront-tokenizer-control-css");
+                let mut content: String = tokens
+                    .iter()
+                    .map(|token| token.render(resources, name))
+                    .collect();
+                content.push_str(&javelin_tag(
+                    resources,
+                    "input",
+                    Attrs::new()
+                        .with("mustcapture", true)
+                        .with("name", name)
+                        .with("class", "jx-tokenizer-input")
+                        .with("sigil", "tokenizer-input")
+                        .with("style", "width: 0px;")
+                        .with("disabled", "disabled")
+                        .with("type", "text"),
+                    None,
+                ));
+                content.push_str(&phutil_tag(
+                    "div",
+                    &Attrs::new().with("style", "clear: both;"),
+                    Some(""),
+                ));
+                let container = javelin_tag(
+                    resources,
+                    "div",
+                    Attrs::new()
+                        .with("id", id)
+                        .with("class", "jx-tokenizer-container")
+                        .with("sigil", "tokenizer-container"),
+                    Some(&content),
+                );
+                let mut button = Button {
+                    icon: Some(Icon::new("fa-search")),
+                    color: Some("grey"),
+                    ..Button::default()
+                };
+                button.tag = "a";
+                button
+                    .view
+                    .classes
+                    .push("tokenizer-browse-button".to_owned());
+                button.view.sigils.push("tokenizer-browse".to_owned());
+                let browse_button = button.render(resources);
+                javelin_tag(
+                    resources,
+                    "div",
+                    Attrs::new()
+                        .with("class", "jx-tokenizer-frame has-browse")
+                        .with("sigil", "tokenizer-frame"),
+                    Some(&format!("{container}{browse_button}")),
+                )
+            }
+            Self::Select {
+                name,
+                value,
+                options,
+                ..
+            } => {
+                let mut selected_already = false;
+                let mut rendered = String::new();
+                for (key, label) in options {
+                    let selected = if !selected_already && value.as_deref() == Some(key.as_str()) {
+                        selected_already = true;
+                        Some("selected")
+                    } else {
+                        None
+                    };
+                    rendered.push_str(&phutil_tag(
+                        "option",
+                        &Attrs::new()
+                            .with("selected", selected)
+                            .with("value", key)
+                            .with("disabled", A::Null),
+                        Some(&escape(label)),
+                    ));
+                }
+                javelin_tag(
+                    resources,
+                    "select",
+                    Attrs::new()
+                        .with("name", name)
+                        .with("disabled", A::Null)
+                        .with("id", id),
+                    Some(&rendered),
+                )
+            }
+            Self::Submit { value } => javelin_tag(
+                resources,
+                "button",
+                Attrs::new()
+                    .with("type", "submit")
+                    .with("name", "__submit__")
+                    .with("sigil", A::Null)
+                    .with("disabled", A::Null),
+                Some(&escape(value)),
+            ),
+        }
+    }
+
+    /// `AphrontFormControl::render()`.
+    fn render(&self, resources: &mut Resources, user_name: &str) -> String {
+        let id = resources.unique_id();
+        let input = div("aphront-form-input", &self.input(resources, &id, user_name));
+        let mut custom_class = self.custom_class().to_owned();
+        let label = match self.label() {
+            Some(label) if !label.is_empty() => phutil_tag(
+                "label",
+                &Attrs::new()
+                    .with("class", "aphront-form-label")
+                    .with("for", &id),
+                Some(&escape(label)),
+            ),
+            _ => {
+                custom_class.push_str(" aphront-form-control-nolabel");
+                String::new()
+            }
+        };
+        phutil_tag(
+            "div",
+            &Attrs::new()
+                .with(
+                    "class",
+                    format!("aphront-form-control grouped {custom_class}"),
+                )
+                .with("id", A::Null)
+                .with("style", A::Null),
+            Some(&format!("{label}{input}")),
+        )
+    }
+}
+
+/// `AphrontFormView::render()`: a form posted to `action`.
+pub(crate) fn form_view(
+    resources: &mut Resources,
+    csrf_token: &str,
+    user_name: &str,
+    action: &str,
+    controls: &[Control],
+) -> String {
+    resources.require("phui-form-view-css");
+    let rendered: String = controls
+        .iter()
+        .map(|control| control.render(resources, user_name))
+        .collect();
+    let layout = div("phui-form-view", &rendered);
+    super::page::form(
+        resources,
+        csrf_token,
+        Attrs::new()
+            .with("class", "")
+            .with("action", action)
+            .with("method", "POST")
+            .with("enctype", A::Null)
+            .with("sigil", A::Null)
+            .with("meta", A::Null)
+            .with("id", A::Null),
+        &layout,
+    )
+}
