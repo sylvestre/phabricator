@@ -41,8 +41,19 @@ To switch, open `/rust-ui/style/modern?next=/` or
 path). The Phabricator style draws no switch link, so that its pages stay
 PHP's: users go to `/rust-ui/style/modern` by hand.
 
-Pages with a Phabricator-style rendering so far: none yet; every page is
-modern-only and the Phabricator style shows PHP's.
+Pages with a Phabricator-style rendering so far (`crates/phab-web/src/phui/`
+holds PHP's views and the page chrome, `revision_list.rs` the page):
+
+| Route | Page |
+|---|---|
+| `/differential/`, `/differential/query/<key>/` | The revision list and its builtin queries (`active`, `action-with-needs-changes`, `action-not-accepted`, `authored`, `all`) |
+
+They are PHP's page byte for byte, CSRF tokens aside, for the viewers and
+installs the chrome supports: administrators (whose menu counts setup
+issues), unverified addresses, read-only mode, custom logos, favicons,
+fonts and footers, and favicons, notification counts or profile images
+PHP hasn't cached yet go to PHP. Every other page is modern-only: in the
+Phabricator style it is PHP's.
 
 Pages ported so far (modern style):
 

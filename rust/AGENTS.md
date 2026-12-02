@@ -115,7 +115,10 @@ service times out or is down, which would apply a write twice.
 ## Rolling out a web page
 
 Pages go to Rust only for users with the `phab_ui=rust` cookie
-(`/rust-ui/on`, `/rust-ui/off`); everyone else gets PHP. Add a `location`
+(`/rust-ui/on`, `/rust-ui/off`); everyone else gets PHP. Rust renders them
+in the user's style (`phab_style` cookie): the modern templates, or by
+default PHP's markup for the pages that have it, the others answering 421
+so that PHP shows them. Add a `location`
 with `include /app/nginx/rust/page.inc;` to `rust/nginx/rust-web.conf` and
 reload nginx. Writes from Rust pages go through PHP (`PHAB_PHP_URL`) and
 must answer failures with 503, which nginx doesn't replay. The settings

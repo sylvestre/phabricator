@@ -1370,3 +1370,24 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
   follow a write and keep the modern look).
 - Tests: the cookie, the switch (redirect, cookie attributes, open redirects), the
   fallback; the existing page tests ask for the modern style.
+- `crates/phab-web/src/phui/`: PHP's views for the Phabricator style, rendered in
+  PHP's order so the Javelin metadata and node IDs match (`phutil_tag()`,
+  `javelin_tag()`, `AphrontTagView`, icons, buttons, action lists, crumbs, headers,
+  object boxes and lists, search forms with tokenizers) and the page chrome
+  (`PhabricatorStandardPageView`: favicons from PHP's immutable cache, Celerity
+  resources, the main menu with notifications, search, favorites and account menus,
+  the side navigation, the Javelin initializers, PHP's response headers).
+- Converted: `/differential/` and its five builtin queries (`revision_list.rs`),
+  byte-identical to PHP (CSRF tokens aside) for alice on a copy of the development
+  database. Left to PHP in that style: query strings, more than a page of results,
+  pinned queries, the new user view, administrators (setup issues in the menu),
+  unverified addresses, read-only mode, custom logos/favicons/fonts/footers, and
+  favicons, notification counts or profile images PHP hasn't cached.
+- Fixes found by the comparison, in both styles: the revision lists sort newest
+  first (the search engine's first builtin order), not by update; the favorites menu
+  shows every builtin quick-create form whose application the viewer can use (PHP
+  doesn't check the create capability there).
+- Still falling back in the default style (modern-only): every other page, including
+  the revision page, people, projects, feed, the home page and the system pages.
+- `scripts/page-compare.py --style phabricator <phsid>` compares the converted pages
+  byte for byte.

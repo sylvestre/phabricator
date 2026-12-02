@@ -3,6 +3,7 @@
 development stack.
 
     rust/scripts/page-compare.py <phsid> [urls.txt]
+    rust/scripts/page-compare.py --style phabricator <phsid> [urls.txt]
 
 Each page is fetched twice through the stack's proxy: with the `phab_ui=rust`
 and `phab_style=modern` cookies (Rust's modern style, when it serves the
@@ -12,6 +13,11 @@ sees: how many of the words of PHP's page are on Rust's page, and the reverse,
 ignoring the chrome both draw around the content: words found on most of
 PHP's pages (menus, the search form's filters, footers). A page Rust doesn't
 serve (no "old interface" link) is reported as PHP's.
+
+With `--style phabricator`, the pages of the default style are compared
+instead: Rust draws them with PHP's own markup (`X-Phab-Style: phabricator`),
+so they must be PHP's page byte for byte, CSRF tokens aside; a page Rust hands
+to PHP (421) is reported as PHP's.
 """
 
 import html
@@ -46,7 +52,8 @@ PAGES = [
     "/transactions/new/PHID-XACT-APPS-cxtyouf3bdhuewp/",
     "/differential/revision/inlines/1/", "/differential/revision/paths/1/",
     "/differential/revision/paths/2/", "/differential/query/active/",
-    "/differential/query/action-not-accepted/", "/differential/query/authored/",
+    "/differential/query/action-not-accepted/",
+    "/differential/query/action-with-needs-changes/", "/differential/query/authored/",
     "/differential/query/all/", "/diffusion/commit/", "/diffusion/commit/query/authored/",
     "/diffusion/commit/query/audited/", "/diffusion/commit/query/all/",
     "/diffusion/identity/", "/diffusion/identity/query/all/", "/diffusion/identity/view/1/",
@@ -81,6 +88,14 @@ PAGES = [
     "/conduit/log/query/deprecated/", "/mail/", "/mail/query/outbox/",
 ]
 
+# The pages Rust draws in the Phabricator style.
+PHABRICATOR_PAGES = [
+    "/differential/", "/differential/query/active/",
+    "/differential/query/action-with-needs-changes/",
+    "/differential/query/action-not-accepted/", "/differential/query/authored/",
+    "/differential/query/all/",
+]
+
 # Words of the page chrome (menus, footers) that differ by design.
 CHROME = re.compile(r"\b(old interface|new interface|phabricator|log out|"
                     r"search|settings|notifications|help)\b", re.I)
@@ -97,6 +112,41 @@ def fetch(path, phsid, rust):
     return status, body
 
 
+def fetch_phabricator(path, phsid, rust):
+    """The page and whether Rust drew it, in the default style."""
+    headers = ["-b", f"phsid={phsid}" + ("; phab_ui=rust" if rust else "")]
+    if not rust:
+        headers += ["-H", "X-Phab-Skip-Rust: 1"]
+    done = subprocess.run(
+        ["curl", "-s", "-D", "-", "-x", PROXY] + headers + [STACK + path],
+        capture_output=True, text=True, errors="replace")
+    head, _, body = done.stdout.partition("\r\n\r\n")
+    while body.startswith("HTTP/"):
+        head, _, body = body.partition("\r\n\r\n")
+    status = head.split(" ")[1] if " " in head else "?"
+    served = "x-phab-style: phabricator" in head.lower()
+    return status, re.sub(r"B@[a-z0-9]+", "CSRF", body), served
+
+
+def compare_phabricator(phsid, pages):
+    print(f"{'page':48} {'php':>4} {'rust':>4}  verdict")
+    for path in pages:
+        php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
+        rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
+        if not served:
+            verdict = "(PHP serves it)"
+        elif php == rust and php_status == rust_status:
+            verdict = "same"
+        else:
+            verdict = "DIFFERENT"
+        print(f"{path:48} {php_status:>4} {rust_status:>4}  {verdict}")
+        if verdict == "DIFFERENT":
+            at = next((i for i, (a, b) in enumerate(zip(php, rust)) if a != b),
+                      min(len(php), len(rust)))
+            print(f"    PHP:  {php[max(at - 80, 0):at + 120]!r}")
+            print(f"    Rust: {rust[max(at - 80, 0):at + 120]!r}")
+
+
 def words(page):
     page = re.sub(r"(?is)<(script|style|head)\b.*?</\1>", " ", page)
     text = html.unescape(re.sub(r"(?s)<[^>]+>", " ", page))
@@ -105,10 +155,17 @@ def words(page):
 
 
 def main():
-    phsid = sys.argv[1]
+    args = sys.argv[1:]
+    if args[:2] == ["--style", "phabricator"]:
+        pages = PHABRICATOR_PAGES
+        if len(args) > 3:
+            pages = [line.strip() for line in open(args[3]) if line.strip()]
+        compare_phabricator(args[2], pages)
+        return
+    phsid = args[0]
     pages = PAGES
-    if len(sys.argv) > 2:
-        pages = [line.strip() for line in open(sys.argv[2]) if line.strip()]
+    if len(args) > 1:
+        pages = [line.strip() for line in open(args[1]) if line.strip()]
     fetched = []
     for path in pages:
         php_status, php = fetch(path, phsid, rust=False)
