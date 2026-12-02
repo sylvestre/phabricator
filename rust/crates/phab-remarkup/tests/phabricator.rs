@@ -474,3 +474,48 @@ fn code_blocks_use_the_highlighter() {
         "{console:?}"
     );
 }
+
+/// PHP's `PHUITagView` mentions number their hovercards as `restore()`
+/// renders them: in the order the tags were stored, inner quotes first.
+#[test]
+fn phui_tag_mentions_number_their_hovercards_in_storage_order() {
+    let engine = phabricator::engine(Config {
+        phui_tags: true,
+        ..config()
+    });
+    let mut resolved = Resolved::default();
+    for (name, phid, is_disabled) in [
+        ("alice", "PHID-USER-alice", false),
+        ("bob", "PHID-USER-bob", true),
+    ] {
+        resolved.users.insert(
+            name.as_bytes().to_vec(),
+            MentionedUser {
+                phid: phid.to_owned(),
+                user_name: name.as_bytes().to_vec(),
+                is_disabled,
+                can_view_context: true,
+            },
+        );
+    }
+    let text =
+        ">>! In D1#1, @alice wrote:\n> >>! In D1#2, @bob wrote:\n> > Inner.\n>\n> Outer @alice.";
+    let prepared = engine.prepare(text.as_bytes(), Mode::Html);
+    let output = engine.finish(prepared, resolved).output;
+    let output = String::from_utf8(output.into_bytes()).unwrap();
+    assert!(
+        output.contains(
+            "<a href=\"/p/bob/\" class=\"phui-tag-view phui-tag-type-person \" \
+             data-sigil=\"hovercard\" data-meta=\"\x021:PHID-USER-bob\x02\">\
+             <span class=\"phui-tag-core phui-tag-color-person\">\
+             <span class=\"phui-tag-dot phui-tag-color-grey\"></span>@bob</span></a>"
+        ),
+        "{output:?}"
+    );
+    let marks: Vec<&str> = output.split('\x02').skip(1).step_by(2).collect();
+    assert_eq!(
+        marks,
+        ["3:PHID-USER-alice", "1:PHID-USER-bob", "2:PHID-USER-alice"],
+        "{output:?}"
+    );
+}

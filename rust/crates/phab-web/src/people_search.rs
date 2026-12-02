@@ -42,6 +42,7 @@ const ENGINE: Engine = Engine {
     application: &PEOPLE,
     builtins: &[("active", "Active"), ("all", "All")],
     can_export: true,
+    more_navigation: None,
 };
 
 /// The three-state fields of the engine: key, label and options.
@@ -285,6 +286,7 @@ pub(crate) async fn render<S: WebState>(
         title,
         controls: controls(key),
         crumb_actions: Vec::new(),
+        pager: None,
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {
                 items,

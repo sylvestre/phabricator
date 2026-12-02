@@ -26,6 +26,7 @@ mod error;
 mod favorites;
 mod feed;
 mod feed_builder;
+mod feed_search;
 mod files;
 mod flags;
 mod harbormaster;

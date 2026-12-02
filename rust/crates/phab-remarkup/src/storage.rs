@@ -8,7 +8,15 @@ use crate::preg::{self, Pattern};
 /// The byte which starts a token.
 pub const MAGIC_BYTE: u8 = 0x01;
 
+/// The byte around the PHID in the `data-meta` of the hovercards of
+/// `phui_tags` mentions. PHP numbers the metadata of a tag when
+/// `restore()` renders it, in the order the tags were stored: `restore()`
+/// numbers each mark in that order (`\x02<n>:PHID-...\x02`), for the
+/// caller to replace with the metadata IDs.
+pub const META_MARK: u8 = 0x02;
+
 static TOKEN: Pattern = Pattern::new(r"\x01\d+Z");
+static META: Pattern = Pattern::new(r"\x02(PHID-[^\x02:]*)\x02");
 
 /// The stored values, in the order they were stored.
 #[derive(Debug, Default, Clone)]
@@ -46,11 +54,26 @@ impl BlockStorage {
                 value.escape()
             }
         };
+        let mut metas = 0;
+        let mut number = |content: Vec<u8>| {
+            if !content.contains(&META_MARK) {
+                return content;
+            }
+            preg::replace_callback(&META, &content, |groups| {
+                metas += 1;
+                [
+                    format!("\x02{metas}:").as_bytes(),
+                    groups.get(1),
+                    &[META_MARK],
+                ]
+                .concat()
+            })
+        };
         for value in &self.entries {
-            let content = expand(&prepare(value), &expanded);
+            let content = expand(&number(prepare(value)), &expanded);
             expanded.push(content);
         }
-        let output = expand(&prepare(corpus), &expanded);
+        let output = expand(&number(prepare(corpus)), &expanded);
         if text_mode {
             Markup::Text(output)
         } else {

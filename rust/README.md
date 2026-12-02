@@ -57,6 +57,7 @@ of the applications, and one module per page):
 | `/people/`, `/people/query/<key>/` | The people list and its builtin queries (`active`, `all`; `people_search.rs`) |
 | `/project/`, `/project/query/<key>/`, `/project/filter/<filter>/` | The project list and its builtin queries (`joined`, `watching`, `active`, `all`; `project_search.rs`) |
 | `/project/profile/<id>/` | A project's profile, when its recent activity holds only stories Rust draws like PHP (`project_profile.rs`, `feed_builder.rs`) |
+| `/feed/`, `/feed/query/<key>/` | The feed and its builtin queries (`all`, `projects`), with their next pages (`?after=`), when every story is one Rust draws like PHP: project creations, and revision stories with their comments (`feed_search.rs`, `feed_builder.rs`) |
 | `/project/members/<id>/` | A project's members and watchers, with its profile menu (`project_profile.rs`) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and

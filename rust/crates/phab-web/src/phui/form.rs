@@ -89,6 +89,21 @@ pub(crate) enum Control {
         name: String,
         boxes: Vec<(String, CheckboxLabel, bool)>,
     },
+    /// `AphrontFormDateControl` of an optional date which is off: the
+    /// day and time it starts at (today, `12:00 AM`) in the viewer's
+    /// formats.
+    Date {
+        label: String,
+        name: String,
+        date: String,
+        time: String,
+        /// `getTimeTypeaheadValues()`.
+        time_values: Vec<String>,
+        /// The `time-format`, `date-format` and `weekstart` settings.
+        time_format: String,
+        date_format: String,
+        week_start: Value,
+    },
     Submit {
         value: String,
     },
@@ -101,6 +116,8 @@ pub(crate) enum CheckboxLabel {
     Icon { icon: String, text: String },
     /// A shaded `PHUITagView` of a color.
     Shade { color: String, name: String },
+    /// Text.
+    Text(String),
 }
 
 impl CheckboxLabel {
@@ -113,6 +130,7 @@ impl CheckboxLabel {
                     escape(text)
                 )
             }
+            Self::Text(text) => escape(text),
             Self::Shade { color, name } => {
                 resources.require("phui-tag-view-css");
                 let core = phutil_tag(
@@ -142,7 +160,8 @@ impl Control {
             Self::Text { label, .. }
             | Self::Tokenizer { label, .. }
             | Self::Select { label, .. }
-            | Self::Checkboxes { label, .. } => Some(label),
+            | Self::Checkboxes { label, .. }
+            | Self::Date { label, .. } => Some(label),
             Self::Submit { .. } => None,
         }
     }
@@ -153,6 +172,7 @@ impl Control {
             Self::Tokenizer { .. } => "aphront-form-control-tokenizer",
             Self::Select { .. } => "aphront-form-control-select",
             Self::Checkboxes { .. } => "aphront-form-control-checkbox",
+            Self::Date { .. } => "aphront-form-control-date",
             Self::Submit { .. } => "aphront-form-control-submit",
         }
     }
@@ -341,6 +361,106 @@ impl Control {
                     "table",
                     &Attrs::new().with("class", "aphront-form-control-checkbox-layout"),
                     Some(&rows),
+                )
+            }
+            Self::Date {
+                name,
+                date,
+                time,
+                time_values,
+                time_format,
+                date_format,
+                week_start,
+                ..
+            } => {
+                let checkbox = javelin_tag(
+                    resources,
+                    "input",
+                    Attrs::new()
+                        .with("type", "checkbox")
+                        .with("name", format!("{name}_e"))
+                        .with("sigil", "calendar-enable")
+                        .with("class", "aphront-form-date-enabled-input")
+                        .with("value", "1")
+                        .with("checked", A::Null),
+                    None,
+                );
+                let date_input = javelin_tag(
+                    resources,
+                    "input",
+                    Attrs::new()
+                        .with("autocomplete", "off")
+                        .with("name", format!("{name}_d"))
+                        .with("sigil", "date-input")
+                        .with("value", date)
+                        .with("type", "text")
+                        .with("class", "aphront-form-date-input"),
+                    Some(""),
+                );
+                let date_div = javelin_tag(
+                    resources,
+                    "div",
+                    Attrs::new().with("class", "aphront-form-date-input-container"),
+                    Some(&date_input),
+                );
+                let icon = Icon::new("fa-calendar").render(resources);
+                let calendar = javelin_tag(
+                    resources,
+                    "a",
+                    Attrs::new()
+                        .with("href", "#")
+                        .with("class", "calendar-button")
+                        .with("sigil", "calendar-button"),
+                    Some(&icon),
+                );
+                let time_id = resources.unique_id();
+                let values: Vec<Value> = time_values
+                    .iter()
+                    .enumerate()
+                    .map(|(key, time)| json!([key, time]))
+                    .collect();
+                resources.init_behavior_with(
+                    "time-typeahead",
+                    json!({
+                        "startTimeID": time_id,
+                        "endTimeID": null,
+                        "timeValues": values,
+                        "format": time_format,
+                    }),
+                );
+                let time_input = javelin_tag(
+                    resources,
+                    "input",
+                    Attrs::new()
+                        .with("autocomplete", "off")
+                        .with("name", format!("{name}_t"))
+                        .with("sigil", "time-input")
+                        .with("value", time)
+                        .with("type", "text")
+                        .with("class", "aphront-form-time-input"),
+                    Some(""),
+                );
+                let time_div = javelin_tag(
+                    resources,
+                    "div",
+                    Attrs::new()
+                        .with("id", &time_id)
+                        .with("class", "aphront-form-time-input-container"),
+                    Some(&time_input),
+                );
+                resources.init_behavior_with(
+                    "fancy-datepicker",
+                    json!({"format": date_format, "weekStart": week_start}),
+                );
+                javelin_tag(
+                    resources,
+                    "div",
+                    Attrs::new()
+                        .with("class", "aphront-form-date-container datepicker-disabled")
+                        .with("sigil", "phabricator-date-control")
+                        .with("meta", json!({"disabled": true}))
+                        .with("id", id),
+                    Some(&format!("{checkbox}{date_div}{calendar}{time_div}")),
                 )
             }
             Self::Submit { value } => javelin_tag(

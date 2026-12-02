@@ -140,6 +140,8 @@ pub(crate) struct Button {
     pub(crate) href: Option<String>,
     pub(crate) color: Option<&'static str>,
     pub(crate) icon: Option<Icon>,
+    /// `setIcon($icon, false)`: the icon after the text.
+    pub(crate) icon_last: bool,
     pub(crate) dropdown: bool,
     pub(crate) has_caret: bool,
     pub(crate) no_css: bool,
@@ -155,6 +157,7 @@ impl Default for Button {
             href: None,
             color: None,
             icon: None,
+            icon_last: false,
             dropdown: false,
             has_caret: false,
             no_css: false,
@@ -204,6 +207,9 @@ impl Button {
         if self.text.is_some() {
             classes.push("has-text".to_owned());
         }
+        if self.icon_last {
+            classes.push("icon-last".to_owned());
+        }
         classes.push("phui-button-default".to_owned());
         if self.no_css {
             classes.clear();
@@ -234,7 +240,12 @@ impl Button {
                     .map(|text| div("phui-button-text", &escape(text)));
                 let caret = (self.dropdown || self.has_caret)
                     .then(|| phutil_tag("span", &Attrs::new().with("class", "caret"), Some("")));
-                Some([aural, icon, text, caret].into_iter().flatten().collect())
+                let pieces = if self.icon_last {
+                    [aural, text, icon, caret]
+                } else {
+                    [aural, icon, text, caret]
+                };
+                Some(pieces.into_iter().flatten().collect())
             })
     }
 }
@@ -1078,7 +1089,9 @@ impl ObjectList {
         }
         resources.require("phui-oi-list-view-css");
         resources.require("phui-oi-color-css");
-        let items = if self.items.is_empty() {
+        // `getTagContent()` renders the empty list and the tail buttons;
+        // the items, views, render after it.
+        let empty = self.items.is_empty().then(|| {
             let string = self.no_data.as_deref().unwrap_or("No data.");
             let info = info_view(resources, "nodata", None, &escape(string));
             phutil_tag(
@@ -1086,13 +1099,8 @@ impl ObjectList {
                 &Attrs::new().with("class", "phui-oi-empty"),
                 Some(&info),
             )
-        } else {
-            self.items
-                .iter()
-                .map(|item| item.render(resources, "phui-oi-standard"))
-                .collect()
-        };
-        let mut items = items;
+        });
+        let mut tail = String::new();
         if !self.tail.is_empty() {
             let buttons: String = self
                 .tail
@@ -1107,12 +1115,19 @@ impl ObjectList {
                     .render(resources)
                 })
                 .collect();
-            items.push_str(&phutil_tag(
+            tail = phutil_tag(
                 "li",
                 &Attrs::new().with("class", "phui-oi-tail"),
                 Some(&buttons),
-            ));
+            );
         }
+        let mut items = empty.unwrap_or_else(|| {
+            self.items
+                .iter()
+                .map(|item| item.render(resources, "phui-oi-standard"))
+                .collect()
+        });
+        items.push_str(&tail);
         self.view.render(
             resources,
             "ul",

@@ -81,6 +81,9 @@ pub struct Config {
     pub youtube: bool,
     /// The highlighter of code blocks.
     pub highlighter: Option<Highlighter>,
+    /// Mentions render as PHP's `PHUITagView`, with a hovercard whose
+    /// metadata the caller numbers: see [`crate::storage::META_MARK`].
+    pub phui_tags: bool,
 }
 
 impl Config {

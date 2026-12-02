@@ -76,6 +76,104 @@ pub async fn render_all<S: WebState>(
         .collect())
 }
 
+/// Whether `text` may name an object whose rule Rust's engine lacks
+/// (buildables, calendar events, credentials and dashboards: `B1`, `E1`,
+/// `K1`, `W1`), which PHP links when it exists.
+fn names_unported_objects(text: &str) -> bool {
+    // `PhabricatorObjectRemarkupRule`'s pattern, without its anchor:
+    // `(?<![#@-])\b<prefix>([1-9]\d*)(?!\w)`, with `/u`.
+    let is_word = |character: char| character.is_alphanumeric() || character == '_';
+    let chars: Vec<char> = text.chars().collect();
+    (0..chars.len()).any(|at| {
+        if !matches!(chars[at], 'B' | 'E' | 'K' | 'W')
+            || at > 0 && (is_word(chars[at - 1]) || matches!(chars[at - 1], '#' | '@' | '-'))
+            || !matches!(chars.get(at + 1), Some('1'..='9'))
+        {
+            return false;
+        }
+        let end = (at + 1..chars.len())
+            .find(|&next| !chars[next].is_ascii_digit())
+            .unwrap_or(chars.len());
+        // `(?:#([-\w\d]+))?` may follow; the name can't run into a word.
+        chars
+            .get(end)
+            .is_none_or(|&next| next == '#' || !is_word(next))
+    })
+}
+
+/// Renders `texts` for `viewer` as PHP's `PhabricatorMarkupEngine` does
+/// for the Phabricator style, or a fallback for what Rust's engine draws
+/// otherwise: references to objects that exist (PHP draws tags with
+/// hovercards), code blocks (Pygments), images, icons and embeds, and
+/// mentions of users PHP marks with a dot. Mentions render as PHP's tags;
+/// their hovercards are numbered marks ([`phab_remarkup::storage::META_MARK`])
+/// for the caller to replace with the metadata IDs.
+pub(crate) async fn render_phui<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    texts: &[&str],
+) -> Result<Vec<String>, PageError> {
+    let unsupported = || PageError::Fallback("remarkup Rust can't render like PHP");
+    if texts
+        .iter()
+        .any(|text| text.contains('\x02') || names_unported_objects(text))
+    {
+        return Err(unsupported());
+    }
+    let engine = phab_remarkup::phabricator::engine(phab_remarkup::Config {
+        phui_tags: true,
+        ..phab_app_differential::markup::engine_config(state.config())
+    });
+    let prepared: Vec<Prepared<'_>> = texts
+        .iter()
+        .map(|text| engine.prepare(text.as_bytes(), Mode::Html))
+        .collect();
+    let resolved = resolve(state, viewer, &prepared).await?;
+    if !resolved.objects.is_empty()
+        || !resolved.handles.is_empty()
+        || !resolved.files.is_empty()
+        || !resolved.repositories.is_empty()
+    {
+        return Err(unsupported());
+    }
+    let mentioned: Vec<Phid> = resolved
+        .users
+        .values()
+        .map(|user| Phid::new(user.phid.as_str()))
+        .collect();
+    let users = phab_auth::user::load_users_by_phid(state.database(), &mentioned).await?;
+    if users
+        .iter()
+        .any(|user| !user.is_disabled && (!user.is_approved || !user.is_email_verified))
+        || phab_auth::user::any_away(state.database(), &mentioned, state.now()).await?
+            != Some(false)
+    {
+        return Err(PageError::Fallback("mentions of users PHP marks"));
+    }
+    let mut outputs = Vec::with_capacity(texts.len());
+    for prepared in prepared {
+        let output = engine.finish(prepared, resolved.clone()).output;
+        let output = String::from_utf8(output.into_bytes()).map_err(|_| unsupported())?;
+        let unported = [
+            "phui-icon-view",
+            "remarkup-code",
+            "<img",
+            "remarkup-embed",
+            "class=\"remarkup-object",
+            "class=\"remarkup-project",
+            "class=\"remarkup-mention",
+            "<iframe",
+            "<video",
+            "<audio",
+        ];
+        if unported.iter().any(|needle| output.contains(needle)) {
+            return Err(unsupported());
+        }
+        outputs.push(output);
+    }
+    Ok(outputs)
+}
+
 fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError {
     PageError::Internal(Box::new(error))
 }

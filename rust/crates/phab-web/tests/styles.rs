@@ -645,3 +645,111 @@ async fn rust_pages_carry_the_fabrique_brand_in_both_styles() {
     assert!(text(response).await.contains("<title>Fabrique</title>"));
     test_db.drop_databases().await;
 }
+
+/// Revision stories of D1: bob's comment, which mentions alice, and his
+/// new diff, with D1 tagged with Alpha.
+async fn insert_revision_stories(test_db: &TestDatabase) {
+    let story = |id: u64, offset: u64, transactions: &[&str]| {
+        let key = ((NOW as u64 - offset) << 32) + id;
+        let phids: serde_json::Map<String, serde_json::Value> = transactions
+            .iter()
+            .map(|phid| ((*phid).to_owned(), serde_json::json!(phid)))
+            .collect();
+        let data = serde_json::json!({"objectPHID": "PHID-DREV-one", "transactionPHIDs": phids});
+        format!(
+            "INSERT INTO `{{ns}}_feed`.feed_storydata (id, phid, chronologicalKey, storyType, \
+               storyData, authorPHID, dateCreated, dateModified) VALUES \
+             ({id}, 'PHID-STRY-{id}', {key}, 'PhabricatorApplicationTransactionFeedStory', \
+               '{data}', '{BOB_PHID}', 1, 1); \
+             INSERT INTO `{{ns}}_feed`.feed_storyreference (objectPHID, chronologicalKey) \
+             VALUES ('PHID-DREV-one', {key}), ('PHID-PROJ-alpha', {key});"
+        )
+    };
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_transaction (phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-DREV-comment01', '{BOB_PHID}', 'PHID-DREV-one', 'public', \
+               '{BOB_PHID}', 'PHID-XCMT-comment01', 1, 'core:comment', 'null', 'null', '{{}}', \
+               '{{}}', 1, 1), \
+             ('PHID-XACT-DREV-update001', '{BOB_PHID}', 'PHID-DREV-one', 'public', \
+               '{BOB_PHID}', NULL, 0, 'differential:update', 'null', '\"PHID-DIFF-1\"', \
+               '{{}}', '{{}}', 1, 1); \
+             INSERT INTO `{{ns}}_differential`.differential_transaction_comment (phid, \
+               transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+               contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, \
+               isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, \
+               attributes) VALUES \
+             ('PHID-XCMT-comment01', 'PHID-XACT-DREV-comment01', '{BOB_PHID}', 'public', \
+               '{BOB_PHID}', 1, 'Thanks @alice for this, see `x <y>`.\n\nA second paragraph.', '{{}}', \
+               0, 1, 1, 'PHID-DREV-one', NULL, 0, 0, 0, NULL, 0, NULL, '{{}}'); \
+             INSERT INTO `{{ns}}_differential`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-DREV-one', 41, 'PHID-PROJ-alpha', 1, 0); \
+             {} {}",
+            story(2, 7_200, &["PHID-XACT-DREV-update001"]),
+            story(3, 3_600, &["PHID-XACT-DREV-comment01"]),
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn the_feed_renders_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    insert_revision_stories(&test_db).await;
+    assert_both_styles(
+        &test_db,
+        "/feed/",
+        "Query: All Stories",
+        &[
+            // The mention renders first, as PHP renders the comments as it
+            // loads the stories.
+            r#"<p>Thanks <a href="/p/alice/" class="phui-tag-view phui-tag-type-person " data-sigil="hovercard" data-meta="0_0"><span class="phui-tag-core phui-tag-color-person">@alice</span></a> for this, see <tt class="remarkup-monospaced">x &lt;y&gt;</tt>.</p>"#,
+            // `DifferentialTransaction` renders the author and the revision
+            // before it hands the title to the comment's type.
+            r#"<a href="/p/bob/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_3">bob</a> added a comment to <a href="/D1" class="phui-handle" data-sigil="hovercard" data-meta="0_4">D1: One &lt;b&gt;</a>.</div><div class="phui-feed-story-body phabricator-remarkup"><p>Thanks"#,
+            r#"fa-cog" data-meta="0_6" aria-hidden="true"></span><a href="/feed/7301428941317734403/">Tue, Nov 14, 9:13 PM</a> · <a href="/tag/alpha/" class="phui-handle">Alpha &lt;i&gt;</a></div>"#,
+            r#"data-meta="0_9">bob</a> updated the diff for <a href="/D1" class="phui-handle" data-sigil="hovercard" data-meta="0_10">D1: One &lt;b&gt;</a>.</div><div class="phui-feed-story-foot">"#,
+            r#"<div class="phabricator-feed-frame"><div class="phui-box phui-box-border phui-object-box mlt mll mlr ">"#,
+            r#"<label class="aphront-form-label" for="UQ0_7">Occurs After</label>"#,
+            r#"<input autocomplete="off" name="rangeStart_d" value="2023-11-14" type="text" class="aphront-form-date-input" data-sigil="date-input"></input>"#,
+            r#"<span class="phui-list-item-name">Transaction Logs</span>"#,
+        ],
+    )
+    .await;
+    // The project's profile shows the same stories.
+    let response = get(&test_db, "/project/profile/1/", Some(ALICE)).await;
+    let status = response.status();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("updated the diff for"), "{page}");
+
+    // Code blocks are Pygments' in PHP.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction_comment \
+             SET content = '```lang=rust\nfn main() {}\n```'",
+        )
+        .await;
+    let response = get(&test_db, "/feed/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "remarkup Rust can't render like PHP"
+    );
+    // A story whose title Rust doesn't render like PHP.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction_comment \
+             SET content = 'Plain words.'; \
+             UPDATE `{ns}_differential`.differential_transaction \
+             SET transactionType = 'differential.revision.reviewers' \
+             WHERE phid = 'PHID-XACT-DREV-update001'",
+        )
+        .await;
+    let response = get(&test_db, "/project/profile/1/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "feed stories Rust can't render");
+    test_db.drop_databases().await;
+}

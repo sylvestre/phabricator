@@ -53,6 +53,7 @@ const ENGINE: Engine = Engine {
         ("all", "All Revisions"),
     ],
     can_export: true,
+    more_navigation: None,
 };
 
 /// The bucket of a builtin query.
@@ -682,6 +683,7 @@ pub(crate) async fn render<S: WebState>(
             icon: Some("fa-plus-square".to_owned()),
             workflow: false,
         }],
+        pager: None,
         results: children,
     };
     search_page::render(

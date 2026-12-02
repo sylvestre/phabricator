@@ -5,6 +5,7 @@ use crate::markup::{self, Content, Markup};
 use crate::objects::MentionedUser;
 use crate::preg::{self, Pattern};
 use crate::rule::InlineRule;
+use crate::storage::META_MARK;
 
 static MENTION: Pattern = Pattern::new(r"(?<!\w|@)@([a-zA-Z0-9._-]*[a-zA-Z0-9_-])");
 
@@ -91,6 +92,9 @@ fn user_tag(cx: &Context<'_>, user: &MentionedUser) -> Markup {
     } else {
         path
     };
+    if config.phui_tags {
+        return phui_tag(&href, user, name);
+    }
     let mut class = b"remarkup-mention".to_vec();
     if user.is_disabled {
         class.extend_from_slice(b" remarkup-mention-disabled");
@@ -106,5 +110,35 @@ fn user_tag(cx: &Context<'_>, user: &MentionedUser) -> Markup {
             ("data-phid", Some(user.phid.as_bytes())),
         ],
         Content::One(&name),
+    )
+}
+
+/// `PHUITagView` of type `person`, as PHP renders it without a context
+/// object (users who can't see the context are the caller's to refuse):
+/// a disabled user has a grey dot. The hovercard's metadata is the PHID
+/// between [`META_MARK`]s, which the caller numbers.
+fn phui_tag(href: &[u8], user: &MentionedUser, name: Markup) -> Markup {
+    let dot = user.is_disabled.then(|| {
+        markup::tag(
+            "span",
+            &[("class", Some(b"phui-tag-dot phui-tag-color-grey"))],
+            Content::One(&Markup::default()),
+        )
+    });
+    let core = markup::tag(
+        "span",
+        &[("class", Some(b"phui-tag-core phui-tag-color-person"))],
+        Content::List(&[dot, Some(name)]),
+    );
+    let meta = [&[META_MARK], user.phid.as_bytes(), &[META_MARK]].concat();
+    markup::tag(
+        "a",
+        &[
+            ("href", Some(href)),
+            ("class", Some(b"phui-tag-view phui-tag-type-person ")),
+            ("data-sigil", Some(b"hovercard")),
+            ("data-meta", Some(&meta)),
+        ],
+        Content::One(&core),
     )
 }

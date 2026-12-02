@@ -635,22 +635,23 @@ pub(crate) async fn profile<S: WebState>(
     };
     let member_rows = user_rows(state, viewer, &members, true).await?;
     let watcher_rows = user_rows(state, viewer, &watchers, true).await?;
-    let (listing, _) = crate::feed::load(
+    let mut feed = crate::feed_builder::load(
         state,
         viewer,
-        phab_app_feed::listing::Query {
-            cursor: phab_app_feed::listing::Cursor::Newest,
-            limit: 50,
+        crate::feed_builder::Query {
             references: Some(std::slice::from_ref(&project.phid)),
+            after: None,
+            limit: 50,
+            pager: false,
         },
     )
     .await?;
-    let (stories, handles) = crate::feed_builder::stories(state, viewer, &listing).await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
 
     let mut resources = Resources::new(0);
     resources.require("people-picture-menu-item-css");
-    let feed = crate::feed_builder::build_view(&mut resources, &chrome, &handles, &stories);
+    feed.render_markup(&mut resources);
+    let feed = feed.build_view(&mut resources, &chrome);
     resources.require("project-view-css");
     let id = project.id;
     let phid = project.phid.as_str().to_owned();

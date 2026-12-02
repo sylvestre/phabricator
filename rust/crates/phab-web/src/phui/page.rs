@@ -91,6 +91,10 @@ pub(crate) struct Chrome {
     zone: jiff::tz::TimeZone,
     /// `time-format`: `g:i A` (false) or `H:i` (true).
     time_24h: bool,
+    /// `date-format`, as PHP's `date()` takes it.
+    date_format: &'static str,
+    /// `week-start-day`, as the date picker gets it.
+    week_start: Value,
     now: i64,
     theme: String,
     /// The Fabrique logo, from the file domain the page's policy allows.
@@ -327,6 +331,17 @@ impl Chrome {
             Some(Value::String(format)) if format == "H:i" => true,
             Some(_) => return Err(PageError::Fallback("unusual time formats")),
         };
+        let date_format = match setting("date-format") {
+            None => "Y-m-d",
+            Some(Value::String(format)) => match format.as_str() {
+                "Y-m-d" => "Y-m-d",
+                "n/j/Y" => "n/j/Y",
+                "d-m-Y" => "d-m-Y",
+                _ => return Err(PageError::Fallback("unusual date formats")),
+            },
+            Some(_) => return Err(PageError::Fallback("unusual date formats")),
+        };
+        let week_start = setting("week-start-day").unwrap_or_else(|| Value::from(0));
         let now = jiff::Timestamp::from_second(state.now()).map_err(internal)?;
         let offset = i64::from(zone.to_offset(now).seconds());
         let time_zone_offset = -(offset / 60);
@@ -387,6 +402,8 @@ impl Chrome {
             title_glyphs,
             zone,
             time_24h,
+            date_format,
+            week_start,
             now: state.now(),
             theme,
             brand_image,
@@ -465,6 +482,49 @@ impl Chrome {
             "%b %-d %Y"
         };
         zoned.strftime(date).to_string()
+    }
+
+    /// `AphrontFormDateControl` for an optional date which is off: today
+    /// at midnight, in the viewer's zone and formats.
+    pub(crate) fn date_control(&self, label: &str, name: &str) -> super::form::Control {
+        let today = jiff::Timestamp::from_second(self.now)
+            .map(|now| now.to_zoned(self.zone.clone()))
+            .ok();
+        let date = today.map_or_else(String::new, |today| {
+            let format = match self.date_format {
+                "n/j/Y" => "%-m/%-d/%Y",
+                "d-m-Y" => "%d-%m-%Y",
+                _ => "%Y-%m-%d",
+            };
+            today.strftime(format).to_string()
+        });
+        let (time_format, time, time_values) = if self.time_24h {
+            let values = (0..24)
+                .flat_map(|hour| [format!("{hour:02}:00"), format!("{hour:02}:30")])
+                .collect();
+            ("H:i", "00:00", values)
+        } else {
+            let values = ["AM", "PM"]
+                .into_iter()
+                .flat_map(|half| {
+                    (0..12).flat_map(move |hour| {
+                        let hour = if hour == 0 { 12 } else { hour };
+                        [format!("{hour}:00 {half}"), format!("{hour}:30 {half}")]
+                    })
+                })
+                .collect();
+            ("g:i A", "12:00 AM", values)
+        };
+        super::form::Control::Date {
+            label: label.to_owned(),
+            name: name.to_owned(),
+            date,
+            time: time.to_owned(),
+            time_values,
+            time_format: time_format.to_owned(),
+            date_format: self.date_format.to_owned(),
+            week_start: self.week_start.clone(),
+        }
     }
 
     /// `phabricator_relative_date()`: "today", "yesterday" or the date.

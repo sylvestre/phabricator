@@ -101,7 +101,8 @@ PHABRICATOR_PAGES = [
     "/project/query/active/", "/project/query/all/", "/project/members/1/",
     "/project/members/2/", "/project/members/6/", "/project/members/7/",
     "/project/members/20/", "/project/profile/8/", "/project/profile/20/",
-    "/project/profile/30/", "/project/profile/38/",
+    "/project/profile/30/", "/project/profile/38/", "/project/profile/6/",
+    "/project/profile/7/", "/feed/", "/feed/query/all/", "/feed/query/projects/",
 ]
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

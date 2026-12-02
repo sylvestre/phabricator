@@ -51,6 +51,7 @@ const ENGINE: Engine = Engine {
         ("all", "All"),
     ],
     can_export: false,
+    more_navigation: None,
 };
 
 /// `PhabricatorProjectMaterializedMemberEdgeType::EDGECONST`.
@@ -321,6 +322,7 @@ pub(crate) async fn render<S: WebState>(
             icon: Some("fa-plus".to_owned()),
             workflow: false,
         }],
+        pager: None,
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {
                 items,

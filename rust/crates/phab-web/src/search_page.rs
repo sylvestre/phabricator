@@ -36,6 +36,9 @@ pub(crate) struct Engine {
     pub(crate) builtins: &'static [(&'static str, &'static str)],
     /// `canExport()`.
     pub(crate) can_export: bool,
+    /// The navigation items the application adds after the engine's
+    /// (`buildSideNavView()`): a label and its links.
+    pub(crate) more_navigation: Option<(&'static str, &'static [(&'static str, &'static str)])>,
 }
 
 impl Engine {
@@ -71,6 +74,12 @@ impl Engine {
             "Advanced Search",
             format!("{}query/advanced/", self.base),
         ));
+        if let Some((label, links)) = self.more_navigation {
+            items.push(ListItem::label(label));
+            for (name, href) in links {
+                items.push(ListItem::link(*name, *href));
+            }
+        }
         items
     }
 
@@ -146,6 +155,17 @@ pub(crate) struct Query<'a> {
     pub(crate) crumb_actions: Vec<CrumbAction>,
     /// The results, which render in the box after its header.
     pub(crate) results: Render<'a>,
+    /// The links of the cursor pager, when it shows.
+    pub(crate) pager: Option<Pager>,
+}
+
+/// `AphrontCursorPagerView`: the links to the first, previous and next
+/// pages it shows.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Pager {
+    pub(crate) first: Option<String>,
+    pub(crate) prev: Option<String>,
+    pub(crate) next: Option<String>,
 }
 
 /// The chrome of a search page, and whether it offers to add the results
@@ -177,7 +197,8 @@ impl Frame {
 /// rendered what PHP renders before the page (`renderResultList()`).
 #[expect(
     clippy::too_many_arguments,
-    reason = "the request, the engine and what it rendered"
+    clippy::too_many_lines,
+    reason = "the request, the engine and what it rendered, in PHP's order"
 )]
 pub(crate) fn render<S: WebState>(
     state: &S,
@@ -195,6 +216,7 @@ pub(crate) fn render<S: WebState>(
         controls,
         crumb_actions,
         results,
+        pager,
     } = query;
     // "Use Results" (`newBuiltinUseActions()`).
     let mut use_actions = Vec::new();
@@ -253,7 +275,38 @@ pub(crate) fn render<S: WebState>(
         }),
     ));
     search_box.children = results;
-    let body = search_box.render(&mut resources);
+    let mut body = search_box.render(&mut resources);
+    if let Some(pager) = pager {
+        // `AphrontCursorPagerView` in a grey `PHUIBoxView`.
+        resources.require("phui-box-css");
+        let links = [
+            ("First", "fa-fast-backward", false, pager.first),
+            ("Prev", "fa-backward", false, pager.prev),
+            ("Next", "fa-forward", true, pager.next),
+        ];
+        let mut buttons = String::new();
+        for (text, icon, icon_last, href) in links {
+            let Some(href) = href else {
+                continue;
+            };
+            buttons.push_str(
+                &Button {
+                    text: Some(text.to_owned()),
+                    icon: Some(Icon::new(icon)),
+                    icon_last,
+                    color: Some("grey"),
+                    ..Button::link(href)
+                }
+                .class("mml")
+                .render(&mut resources),
+            );
+        }
+        let pager = crate::phui::div("phui-pager-view", &buttons);
+        body.push_str(&crate::phui::div(
+            "phui-box phui-box-grey application-search-pager",
+            &pager,
+        ));
+    }
     resources.require("application-search-view-css");
 
     let application = engine.application;

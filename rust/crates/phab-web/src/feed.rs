@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_differential::title::{Part, Title};
 use phab_app_feed::listing::{self, Cursor, Listing, Query};
 use phab_app_feed::story::{StoryError, VisibleStory};
@@ -20,6 +21,7 @@ use crate::harbormaster::{self, Handle};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::system::catalog;
 use crate::time;
 use crate::viewer::WebUser;
@@ -385,7 +387,10 @@ impl Builtin {
 
 /// The projects the viewer is a member of and may see
 /// (`withMemberPHIDs()`), for the `projects` query.
-async fn viewer_projects<S: WebState>(state: &S, viewer: &WebUser) -> Result<Vec<Phid>, PageError> {
+pub(crate) async fn viewer_projects<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<Vec<Phid>, PageError> {
     let projects =
         phab_app_project::storage::load_member_projects(state.database(), &viewer.user.phid)
             .await?;
@@ -454,14 +459,27 @@ async fn render<S: WebState>(
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<Feed>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return crate::feed_search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, application::FEED)
         .await?;
     let parameters = parameters(query.as_deref());
-    render(
+    Ok(render(
         state.as_ref(),
         &viewer,
         ("/feed/", None),
@@ -469,17 +487,31 @@ pub(crate) async fn show<S: WebState>(
         &parameters.users,
         &uri,
     )
-    .await
+    .await?
+    .into_response())
 }
 
 /// `GET /feed/query/{key}/`: the builtin queries. Saved queries go to PHP.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<Feed>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator && key != "advanced" {
+        return crate::feed_search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, application::FEED)
         .await?;
@@ -490,7 +522,7 @@ pub(crate) async fn query<S: WebState>(
     };
     // A saved query ignores the query string, but for the pager.
     let cursor = parameters(query.as_deref()).cursor;
-    render(
+    Ok(render(
         state.as_ref(),
         &viewer,
         (builtin.uri(), Some(builtin)),
@@ -498,7 +530,8 @@ pub(crate) async fn query<S: WebState>(
         &references,
         &uri,
     )
-    .await
+    .await?
+    .into_response())
 }
 
 #[derive(Template)]
