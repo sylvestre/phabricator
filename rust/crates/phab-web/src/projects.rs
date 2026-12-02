@@ -819,11 +819,28 @@ pub(crate) async fn query<S: WebState>(
 pub(crate) async fn by_id<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(id): Path<i64>,
+    RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<ProjectPage>, PageError> {
+) -> Result<Response, PageError> {
+    // `/project/view/` shows the menu's default item, which may not be
+    // the profile.
+    if style == Style::Phabricator && uri.path().starts_with("/project/profile/") {
+        return crate::project_profile::profile(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            id,
+            query.as_deref(),
+        )
+        .await;
+    }
     let visible = visible_by_id(state.as_ref(), &viewer, id).await?;
-    render(state.as_ref(), &viewer, visible, current(&uri)).await
+    Ok(render(state.as_ref(), &viewer, visible, current(&uri))
+        .await?
+        .into_response())
 }
 
 /// `GET /project/filter/{filter}/`: the list controller without a query

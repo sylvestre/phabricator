@@ -292,7 +292,7 @@ pub(crate) async fn render<S: WebState>(
             ..ObjectItem::default()
         };
         item.attributes.push(Attribute::Deferred(vec![
-            DeferredPiece::Icon(Icon::new(icon)),
+            DeferredPiece::Icon(Box::new(Icon::new(icon))),
             DeferredPiece::Html(format!(" {}", escape(&icon_name))),
         ]));
         if project.is_archived() {

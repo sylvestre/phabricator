@@ -208,7 +208,9 @@ fn build_items(
                 .sigil("has-tooltip")
                 .metadata(json!({ "tip": "Unsubmitted Comments" }));
             item.attributes
-                .push(Attribute::Deferred(vec![DeferredPiece::Icon(icon)]));
+                .push(Attribute::Deferred(vec![DeferredPiece::Icon(Box::new(
+                    icon,
+                ))]));
         }
         // `load_facts()` checked every handle is there.
         if let Some(author) = revision
@@ -223,13 +225,13 @@ fn build_items(
         }
         if facts.unlanded.contains(&revision.phid) {
             item.attributes.push(Attribute::Deferred(vec![
-                DeferredPiece::Icon(Icon::new("fa-chain-broken red")),
+                DeferredPiece::Icon(Box::new(Icon::new("fa-chain-broken red"))),
                 DeferredPiece::Html(" Open Dependencies".to_owned()),
             ]));
         }
         if facts.conflicts.contains(&revision.phid) {
             item.attributes.push(Attribute::Deferred(vec![
-                DeferredPiece::Icon(Icon::new("fa-code-fork red")),
+                DeferredPiece::Icon(Box::new(Icon::new("fa-code-fork red"))),
                 DeferredPiece::Html(" Merge Conflict".to_owned()),
             ]));
         }

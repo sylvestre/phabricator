@@ -342,6 +342,78 @@ async fn the_revision_list_renders_in_both_styles() {
 }
 
 #[tokio::test]
+async fn project_profiles_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    // Alpha's creation story: `core:create` and `project:name`, by bob.
+    let key = (NOW as u64 - 7_200) << 32;
+    let data = serde_json::json!({
+        "objectPHID": "PHID-PROJ-alpha",
+        "transactionPHIDs": {
+            "PHID-XACT-PROJ-create1": "PHID-XACT-PROJ-create1",
+            "PHID-XACT-PROJ-name0001": "PHID-XACT-PROJ-name0001",
+        },
+    })
+    .to_string();
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-PROJ-create1', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:create', 'null', 'true', '{{}}', '{{}}', 1, 1), \
+             ('PHID-XACT-PROJ-name0001', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'project:name', 'null', '\"Alpha <i>\"', '{{}}', '{{}}', \
+               1, 1); \
+             INSERT INTO `{{ns}}_feed`.feed_storydata (id, phid, chronologicalKey, storyType, \
+               storyData, authorPHID, dateCreated, dateModified) VALUES \
+             (1, 'PHID-STRY-1', {key}, 'PhabricatorApplicationTransactionFeedStory', \
+               '{data}', '{BOB_PHID}', 1, 1); \
+             INSERT INTO `{{ns}}_feed`.feed_storyreference (objectPHID, chronologicalKey) \
+             VALUES ('PHID-PROJ-alpha', {key}), ('{BOB_PHID}', {key})"
+        ))
+        .await;
+    assert_both_styles(
+        &test_db,
+        "/project/profile/1/",
+        "Alpha &lt;i&gt;",
+        &[
+            r#"<span class="phui-header-header">Alpha &lt;i&gt;<span class="phui-tag-view phui-tag-type-shade phui-tag-shade phui-tag-icon-view project-view-header-tag"><span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-briefcase""#,
+            r#"<a class="policy-link" href="/policy/explain/PHID-PROJ-alpha/view/" data-sigil="workflow">All Users</a>"#,
+            r#"href="/project/watch/1/?via=profile" role="button" data-sigil="workflow">"#,
+            r#"<span class="phui-header-header">Members (1)</span>"#,
+            r#"<li class="phui-oi-tail"><a class="button button-grey has-icon has-text phui-button-default " href="/project/members/1/" role="button">"#,
+            r#"href="/feed/?projectPHIDs=PHID-PROJ-alpha" role="button">"#,
+            "</span>Today</span>",
+            r#"<a href="/p/bob/" style="background-image: url(http://phab-rust-1.tail153c3.ts.net/file/data/bob/profile.png);" class="visual-only phui-icon-view phui-feed-story-actor phui-feed-story-actor-image" data-meta="0_2" aria-hidden="true"></a>"#,
+            r#"<a href="/p/bob/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_0">bob</a> created <a href="/tag/alpha/" class="phui-handle" data-sigil="hovercard" data-meta="0_1">Alpha &lt;i&gt;</a>.</div>"#,
+            r#"<a href="/feed/"#,
+            "Tue, Nov 14, 8:13 PM</a></div>",
+        ],
+    )
+    .await;
+
+    // A story Rust doesn't draw like PHP sends the page to PHP.
+    test_db
+        .execute(
+            "UPDATE `{ns}_project`.project_transaction SET transactionType = 'core:edge' \
+             WHERE phid = 'PHID-XACT-PROJ-name0001'",
+        )
+        .await;
+    let response = get(&test_db, "/project/profile/1/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "feed stories Rust can't render");
+    // `/project/view/` shows the menu's default item: PHP's.
+    let response = get(&test_db, "/project/view/1/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a page without its Phabricator style"
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn project_members_render_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;

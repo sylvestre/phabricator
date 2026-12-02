@@ -25,6 +25,7 @@ mod edit_engines;
 mod error;
 mod favorites;
 mod feed;
+mod feed_builder;
 mod files;
 mod flags;
 mod harbormaster;

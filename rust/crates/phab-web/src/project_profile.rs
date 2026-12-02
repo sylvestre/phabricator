@@ -22,8 +22,8 @@ use phab_db::edges;
 use crate::error::PageError;
 use crate::phui::page::{self, Chrome, Page, SideNav};
 use crate::phui::views::{
-    Action, Attribute, Crumb, DeferredPiece, Header, Icon, ListItem, ObjectBox, ObjectItem,
-    ObjectList,
+    Action, Attribute, Button, Crumb, DeferredPiece, Header, Icon, ListItem, ObjectBox, ObjectItem,
+    ObjectList, Tag,
 };
 use crate::phui::{Attrs, Resources, TagView, div, phutil_tag};
 use crate::profile_menu::{self, Engine, MenuRef, MenuView, Owner};
@@ -202,6 +202,7 @@ async fn user_rows<S: WebState>(
     state: &S,
     viewer: &WebUser,
     phids: &[Phid],
+    panel: bool,
 ) -> Result<Vec<UserRow>, PageError> {
     let database = state.database();
     let users: HashMap<Phid, phab_auth::User> =
@@ -243,11 +244,16 @@ async fn user_rows<S: WebState>(
     }
     // `msortv()` of (viewer, enabled, -position): stable.
     let mut keyed: Vec<(usize, UserRow)> = rows.into_iter().enumerate().collect();
+    // The main list shows the oldest first, a panel the newest.
     keyed.sort_by_key(|(position, row)| {
         (
             row.phid != viewer.user.phid,
             row.disabled,
-            std::cmp::Reverse(*position),
+            if panel {
+                i64::try_from(*position).unwrap_or(i64::MAX)
+            } else {
+                -i64::try_from(*position).unwrap_or(i64::MAX)
+            },
         )
     });
     Ok(keyed.into_iter().map(|(_, row)| row).collect())
@@ -263,12 +269,22 @@ struct UserList {
     supports_edit: bool,
     can_edit: bool,
     rows: Vec<UserRow>,
+    /// `setLimit()`: a panel of the profile, with its "View All" link.
+    panel: Option<String>,
 }
 
 impl UserList {
     fn render(self, resources: &mut Resources) -> String {
         let mut items = Vec::new();
-        for row in &self.rows {
+        let shown = if self.panel.is_some() {
+            &self.rows[..self.rows.len().min(10)]
+        } else {
+            &self.rows[..]
+        };
+        for row in shown {
+            if row.disabled && self.panel.is_some() {
+                continue;
+            }
             let mut item = ObjectItem {
                 header: row.full_name.clone(),
                 href: Some(row.uri.clone()),
@@ -280,11 +296,11 @@ impl UserList {
                 item.attributes.push(Attribute::Html("Disabled".to_owned()));
             } else {
                 item.attributes.push(Attribute::Deferred(vec![
-                    DeferredPiece::Icon(Icon::new(row.icon.clone())),
+                    DeferredPiece::Icon(Box::new(Icon::new(row.icon.clone()))),
                     DeferredPiece::Html(format!(" {}", escape(&row.subtitle))),
                 ]));
             }
-            if self.supports_edit {
+            if self.supports_edit && self.panel.is_none() {
                 let mut action = ListItem {
                     icon: Some("fa-times".to_owned()),
                     disabled: !self.can_edit,
@@ -310,6 +326,11 @@ impl UserList {
         list_box.object_list = Some(ObjectList {
             items,
             no_data: Some(self.no_data.to_owned()),
+            tail: self
+                .panel
+                .iter()
+                .map(|uri| ("View All".to_owned(), uri.clone()))
+                .collect(),
             ..ObjectList::default()
         });
         list_box.render(resources)
@@ -388,8 +409,8 @@ pub(crate) async fn members<S: WebState>(
         "users" => "All Users",
         _ => return Err(PageError::Fallback("join policies Rust can't describe")),
     };
-    let member_rows = user_rows(state, viewer, &members).await?;
-    let watcher_rows = user_rows(state, viewer, &watchers).await?;
+    let member_rows = user_rows(state, viewer, &members, false).await?;
+    let watcher_rows = user_rows(state, viewer, &watchers, false).await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
 
     let mut resources = Resources::new(0);
@@ -504,6 +525,7 @@ pub(crate) async fn members<S: WebState>(
             supports_edit,
             can_edit: can_edit && supports_edit,
             rows: member_rows,
+            panel: None,
         }
         .render(&mut resources),
         UserList {
@@ -516,6 +538,7 @@ pub(crate) async fn members<S: WebState>(
             supports_edit,
             can_edit,
             rows: watcher_rows,
+            panel: None,
         }
         .render(&mut resources),
     );
@@ -541,6 +564,212 @@ pub(crate) async fn members<S: WebState>(
         state.now(),
         html,
     ))
+}
+
+/// `GET /project/profile/<id>/` in the Phabricator style
+/// (`PhabricatorProjectProfileController`), for projects without custom
+/// fields, milestones or subprojects.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP renders it in one method, whose order the metadata follows"
+)]
+pub(crate) async fn profile<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: i64,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    let menu = ProjectMenu::load(state, viewer, id, "project.profile").await?;
+    let project = menu.project();
+    let database = state.database();
+    let config = state.config();
+    let (_, has_subprojects) = phab_app_project::web::membership_flags(database, project).await?;
+    if has_subprojects || project.is_milestone() || has_milestones(state, project).await? {
+        return Err(PageError::Fallback("subprojects and milestones"));
+    }
+    if config
+        .value("projects.subtypes")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(PageError::Fallback("project subtypes"));
+    }
+    if config
+        .value("projects.custom-field-definitions")
+        .is_some_and(|value| !matches!(value, serde_json::Value::Object(map) if map.is_empty()))
+        || !phab_app_project::storage::load_description(database, &project.phid)
+            .await?
+            .is_empty()
+    {
+        return Err(PageError::Fallback("project details"));
+    }
+    let policy_name = match project.view_policy.as_str() {
+        "users" => "All Users",
+        _ => return Err(PageError::Fallback("view policies Rust can't describe")),
+    };
+    let viewer_phid = &viewer.user.phid;
+    let members = phab_app_project::storage::load_edge_destinations(
+        database,
+        &project.phid,
+        edges::PROJECT_MATERIALIZED_MEMBER,
+    )
+    .await?;
+    let watchers = phab_app_project::storage::load_edge_destinations(
+        database,
+        &project.phid,
+        phab_app_project::storage::OBJECT_HAS_WATCHER,
+    )
+    .await?;
+    let is_watcher = watchers.contains(viewer_phid);
+    let icons = phab_app_project::typeahead::Icons::load(config);
+    let (Some(serde_json::Value::String(icon)), Some(serde_json::Value::String(icon_name))) =
+        (icons.display_icon(project), icons.display_name(project))
+    else {
+        return Err(PageError::Fallback("unusual project icons"));
+    };
+    let member_rows = user_rows(state, viewer, &members, true).await?;
+    let watcher_rows = user_rows(state, viewer, &watchers, true).await?;
+    let (listing, _) = crate::feed::load(
+        state,
+        viewer,
+        phab_app_feed::listing::Query {
+            cursor: phab_app_feed::listing::Cursor::Newest,
+            limit: 50,
+            references: Some(std::slice::from_ref(&project.phid)),
+        },
+    )
+    .await?;
+    let (stories, handles) = crate::feed_builder::stories(state, viewer, &listing).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    resources.require("people-picture-menu-item-css");
+    let feed = crate::feed_builder::build_view(&mut resources, &chrome, &handles, &stories);
+    resources.require("project-view-css");
+    let id = project.id;
+    let phid = project.phid.as_str().to_owned();
+
+    // `PHUITwoColumnView`: the main column, the side column, the header.
+    let mut feed_box = ObjectBox::new();
+    feed_box.header = Some(Header {
+        action_links: vec![Button {
+            text: Some("View All".to_owned()),
+            icon: Some(Icon::new("fa-list-ul")),
+            ..Button::link(format!("/feed/?projectPHIDs={phid}"))
+        }],
+        ..Header::new("Recent Activity")
+    });
+    feed_box.classes.push("project-view-feed".to_owned());
+    feed_box.children = Box::new(move |resources: &mut Resources| feed.render(resources));
+    let main = feed_box.render(&mut resources);
+    let panel_uri = format!("/project/members/{id}/");
+    let side = format!(
+        "{}{}",
+        UserList {
+            header: "Members",
+            no_data: "This project does not have any members.",
+            remove_uri: String::new(),
+            note: None,
+            supports_edit: false,
+            can_edit: false,
+            rows: member_rows,
+            panel: Some(panel_uri.clone()),
+        }
+        .render(&mut resources),
+        UserList {
+            header: "Watchers",
+            no_data: "This project does not have any watchers.",
+            remove_uri: String::new(),
+            note: None,
+            supports_edit: false,
+            can_edit: false,
+            rows: watcher_rows,
+            panel: Some(panel_uri),
+        }
+        .render(&mut resources),
+    );
+    let (watch_icon, watch_text, watch_href) = if is_watcher {
+        (
+            "fa-eye-slash",
+            "Unwatch Project",
+            format!("/project/unwatch/{id}/?via=profile"),
+        )
+    } else {
+        (
+            "fa-eye",
+            "Watch Project",
+            format!("/project/watch/{id}/?via=profile"),
+        )
+    };
+    let mut watch = Button {
+        text: Some(watch_text.to_owned()),
+        icon: Some(Icon::new(watch_icon)),
+        ..Button::link(watch_href)
+    };
+    watch.view.workflow = true;
+    let (status_icon, status_color, status_name) = if project.is_archived() {
+        ("fa-ban", "red", "Archived")
+    } else {
+        ("fa-check", "bluegrey", "Active")
+    };
+    let header = Header {
+        profile: true,
+        action_links: vec![watch],
+        text_tag: Some(Tag {
+            name: icon_name,
+            icon: Some(icon),
+            color: None,
+            view: TagView {
+                classes: vec!["project-view-header-tag".to_owned()],
+                ..TagView::default()
+            },
+        }),
+        status: Some(Tag {
+            name: status_name.to_owned(),
+            icon: Some(status_icon.to_owned()),
+            color: Some(status_color.to_owned()),
+            view: TagView::default(),
+        }),
+        policy: Some((phid.clone(), "fa-users".to_owned(), policy_name.to_owned())),
+        ..Header::new(project.name.clone())
+    }
+    .render(&mut resources);
+    let body = crate::phui::views::two_column(
+        &mut resources,
+        &["project-view-home", "project-view-people-home"],
+        &main,
+        &side,
+        &header,
+    );
+    let mut crumbs = menu.crumbs("");
+    crumbs.pop();
+    let page = Page {
+        title: project.name.clone(),
+        ..menu.page("", crumbs)
+    };
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(page::html_response(config, headers, state.now(), html))
+}
+
+/// `getHasMilestones()`.
+async fn has_milestones<S: WebState>(state: &S, project: &Project) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT hasMilestones FROM {} WHERE id = ?",
+        database.table("project", "project")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(project.id)
+        .fetch_one(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    Ok(phab_db::rows::flag(&row, "hasMilestones")?)
 }
 
 use crate::diff_html::escape;

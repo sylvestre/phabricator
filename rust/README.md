@@ -56,6 +56,7 @@ of the applications, and one module per page):
 | `/differential/`, `/differential/query/<key>/` | The revision list and its builtin queries (`active`, `action-with-needs-changes`, `action-not-accepted`, `authored`, `all`; `revision_list.rs`) |
 | `/people/`, `/people/query/<key>/` | The people list and its builtin queries (`active`, `all`; `people_search.rs`) |
 | `/project/`, `/project/query/<key>/`, `/project/filter/<filter>/` | The project list and its builtin queries (`joined`, `watching`, `active`, `all`; `project_search.rs`) |
+| `/project/profile/<id>/` | A project's profile, when its recent activity holds only stories Rust draws like PHP (`project_profile.rs`, `feed_builder.rs`) |
 | `/project/members/<id>/` | A project's members and watchers, with its profile menu (`project_profile.rs`) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and

@@ -452,6 +452,33 @@ pub(crate) fn form(
 }
 
 impl Chrome {
+    /// `phabricator_date()`: the date in the viewer's zone, as text.
+    pub(crate) fn date(&self, epoch: i64) -> String {
+        let Ok(timestamp) = jiff::Timestamp::from_second(epoch) else {
+            return String::new();
+        };
+        let zoned = timestamp.to_zoned(self.zone.clone());
+        let recent = 30 * 24 * 60 * 60;
+        let date = if epoch < self.now + recent && epoch > self.now - recent {
+            "%a, %b %-d"
+        } else {
+            "%b %-d %Y"
+        };
+        zoned.strftime(date).to_string()
+    }
+
+    /// `phabricator_relative_date()`: "today", "yesterday" or the date.
+    pub(crate) fn relative_date(&self, epoch: i64) -> String {
+        let date = self.date(epoch);
+        if date == self.date(self.now) {
+            "today".to_owned()
+        } else if date == self.date(self.now - 86_400) {
+            "yesterday".to_owned()
+        } else {
+            date
+        }
+    }
+
     /// `phabricator_datetime()`: the date and time in the viewer's zone,
     /// as text.
     pub(crate) fn datetime(&self, epoch: i64) -> String {

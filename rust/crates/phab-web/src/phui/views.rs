@@ -13,6 +13,8 @@ pub(crate) struct Icon {
     /// An image instead of a font icon, and its size class.
     pub(crate) image: Option<(String, Option<&'static str>)>,
     pub(crate) tooltip: Option<String>,
+    /// `setHref()`: the icon is a link.
+    pub(crate) href: Option<String>,
     pub(crate) view: TagView,
 }
 
@@ -74,13 +76,59 @@ impl Icon {
             None => (None, json!([])),
         };
         let attributes = Attrs::new()
-            .with("href", A::Null)
+            .with("href", self.href.clone())
             .with("style", style)
             .with("aural", false)
             .with("class", classes.join(" "))
             .with("sigil", sigil)
             .with("meta", meta);
-        self.view.render(resources, "span", attributes, Some(""))
+        let tag = if self.href.is_some() { "a" } else { "span" };
+        self.view.render(resources, tag, attributes, Some(""))
+    }
+}
+
+/// `PHUITagView` of the shade type: a name, with an icon and a color.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Tag {
+    pub(crate) name: String,
+    pub(crate) icon: Option<String>,
+    pub(crate) color: Option<String>,
+    pub(crate) view: TagView,
+}
+
+impl Tag {
+    pub(crate) fn render(&self, resources: &mut Resources) -> String {
+        resources.require("phui-tag-view-css");
+        let mut classes = vec!["phui-tag-view".to_owned(), "phui-tag-type-shade".to_owned()];
+        if let Some(color) = &self.color {
+            classes.push(format!("phui-tag-{color}"));
+        }
+        classes.push("phui-tag-shade".to_owned());
+        if self.icon.is_some() {
+            classes.push("phui-tag-icon-view".to_owned());
+        }
+        self.view.render_lazy(
+            resources,
+            "span",
+            Attrs::new()
+                .with("href", A::Null)
+                .with("class", classes.join(" ")),
+            |resources| {
+                let icon = self
+                    .icon
+                    .as_ref()
+                    .map(|icon| Icon::new(icon.clone()).render(resources));
+                Some(phutil_tag(
+                    "span",
+                    &Attrs::new().with("class", "phui-tag-core "),
+                    Some(&format!(
+                        "{}{}",
+                        icon.unwrap_or_default(),
+                        escape(&self.name)
+                    )),
+                ))
+            },
+        )
     }
 }
 
@@ -578,6 +626,13 @@ pub(crate) struct Header {
     /// `setActionListID()`: the curtain's actions, which the "Actions"
     /// button shows on small screens.
     pub(crate) action_list_id: Option<String>,
+    /// A tag after the text (`setHeader(array($text, $tag))`).
+    pub(crate) text_tag: Option<Tag>,
+    /// `setStatus()`.
+    pub(crate) status: Option<Tag>,
+    /// `setPolicyObject()`: the object's PHID, and the icon and short name
+    /// of its view policy.
+    pub(crate) policy: Option<(String, String, String)>,
 }
 
 impl Header {
@@ -593,6 +648,9 @@ impl Header {
         let mut classes = vec!["phui-header-shell"];
         if self.profile {
             classes.push("phui-profile-header");
+        }
+        if self.status.is_some() || self.policy.is_some() {
+            classes.push("phui-header-tall");
         }
         let mut right = String::new();
         let mut action_links = self.action_links.clone();
@@ -626,15 +684,52 @@ impl Header {
                 .class("phui-header-icon")
                 .render(resources)
         });
-        let left = phutil_tag(
+        let text_tag = self.text_tag.as_ref().map(|tag| tag.render(resources));
+        let mut left = phutil_tag(
             "span",
             &Attrs::new().with("class", "phui-header-header"),
             Some(&format!(
-                "{}{}",
+                "{}{}{}",
                 icon.unwrap_or_default(),
-                escape(&self.text)
+                escape(&self.text),
+                text_tag.unwrap_or_default()
             )),
         );
+        if self.status.is_some() || self.policy.is_some() {
+            // `renderPolicyProperty()` renders now; the status renders with
+            // the subheader.
+            let policy = self.policy.as_ref().map(|(phid, icon, name)| {
+                // The separator of the policy's tiers, which one tier
+                // doesn't show.
+                Icon::new("fa-angle-right")
+                    .class("policy-tier-separator")
+                    .render(resources);
+                let icon = Icon::new(format!("{icon} bluegrey")).render(resources);
+                let link = javelin_tag(
+                    resources,
+                    "a",
+                    Attrs::new()
+                        .with("class", "policy-link")
+                        .with("href", format!("/policy/explain/{phid}/view/"))
+                        .with("sigil", "workflow"),
+                    Some(&escape(name)),
+                );
+                phutil_tag(
+                    "span",
+                    &Attrs::new().with("class", "policy-header-callout"),
+                    Some(&format!("{icon}{link}")),
+                )
+            });
+            let status = self.status.as_ref().map(|tag| tag.render(resources));
+            left.push_str(&div(
+                "phui-header-subheader",
+                &format!(
+                    "{}{}",
+                    status.unwrap_or_default(),
+                    policy.unwrap_or_default()
+                ),
+            ));
+        }
         let row = div(
             "phui-header-row",
             &format!(
@@ -730,7 +825,7 @@ pub(crate) enum Attribute {
 #[derive(Debug, Clone)]
 pub(crate) enum DeferredPiece {
     Html(String),
-    Icon(Icon),
+    Icon(Box<Icon>),
     /// A hovercard link of a handle.
     Handle(crate::hovercard::Handle),
 }
@@ -965,6 +1060,8 @@ pub(crate) struct ObjectList {
     pub(crate) flush: bool,
     pub(crate) simple: bool,
     pub(crate) no_data: Option<String>,
+    /// `newTailButton()`s: text and URI.
+    pub(crate) tail: Vec<(String, String)>,
     pub(crate) view: TagView,
 }
 
@@ -995,6 +1092,27 @@ impl ObjectList {
                 .map(|item| item.render(resources, "phui-oi-standard"))
                 .collect()
         };
+        let mut items = items;
+        if !self.tail.is_empty() {
+            let buttons: String = self
+                .tail
+                .iter()
+                .map(|(text, href)| {
+                    Button {
+                        text: Some(text.clone()),
+                        icon: Some(Icon::new("fa-chevron-down")),
+                        color: Some("grey"),
+                        ..Button::link(href.clone())
+                    }
+                    .render(resources)
+                })
+                .collect();
+            items.push_str(&phutil_tag(
+                "li",
+                &Attrs::new().with("class", "phui-oi-tail"),
+                Some(&buttons),
+            ));
+        }
         self.view.render(
             resources,
             "ul",
