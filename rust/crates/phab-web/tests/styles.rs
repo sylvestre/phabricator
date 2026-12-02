@@ -340,3 +340,45 @@ async fn the_revision_list_renders_in_both_styles() {
     assert_eq!(fallback_reason(&response), "favicons PHP must cache");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn rust_pages_carry_the_fabrique_brand_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let logo = phab_web::assets::uri(phab_web::assets::BRAND);
+    // PHP's markup for a custom logo, with Fabrique's, from the file
+    // domain.
+    let response = get(&test_db, "/differential/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    let brand = format!(
+        "<a class=\"phabricator-main-menu-brand\" href=\"/\">\
+         <span class=\"aural-only\">Home</span>\
+         <span class=\"phabricator-main-menu-eye\" style=\"background-size: 40px auto; \
+         background-image: url({}{logo});\" title=\"Fabrique\"></span>\
+         <span class=\"phabricator-wordmark\">Fabrique</span></a>",
+        BASE.trim_end_matches('/')
+    );
+    assert!(page.contains(&brand), "{page}");
+    assert!(!page.contains(">Phabricator</span>"), "{page}");
+
+    let response = get(&test_db, "/differential/", Some(ALICE_MODERN)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains(&format!(
+            "<a class=\"site-home\" href=\"/\"><img class=\"site-logo\" src=\"{logo}\" \
+             width=\"28\" height=\"28\" alt=\"Fabrique\" title=\"Fabrique\">\
+             <span aria-hidden=\"true\">Fabrique</span></a>"
+        )),
+        "{page}"
+    );
+
+    // The logo itself, under its content hash.
+    let response = get(&test_db, &logo, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/svg+xml");
+    assert!(text(response).await.contains("<title>Fabrique</title>"));
+    test_db.drop_databases().await;
+}

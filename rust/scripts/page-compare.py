@@ -17,7 +17,10 @@ serve (no "old interface" link) is reported as PHP's.
 With `--style phabricator`, the pages of the default style are compared
 instead: Rust draws them with PHP's own markup (`X-Phab-Style: phabricator`),
 so they must be PHP's page byte for byte, CSRF tokens aside; a page Rust hands
-to PHP (421) is reported as PHP's.
+to PHP (421) is reported as PHP's. The brand of the main menu differs by
+design (Rust's pages show Fabrique's logo and name, so users can tell which
+side drew a page): the `phabricator-main-menu-brand` link is replaced by the
+same placeholder on both sides before comparing, and only it.
 """
 
 import html
@@ -96,6 +99,10 @@ PHABRICATOR_PAGES = [
     "/differential/query/all/",
 ]
 
+# The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,
+# Fabrique's on Rust's.
+BRAND = re.compile(r'<a class="phabricator-main-menu-brand" href="/">.*?</a>')
+
 # Words of the page chrome (menus, footers) that differ by design.
 CHROME = re.compile(r"\b(old interface|new interface|phabricator|log out|"
                     r"search|settings|notifications|help)\b", re.I)
@@ -125,7 +132,8 @@ def fetch_phabricator(path, phsid, rust):
         head, _, body = body.partition("\r\n\r\n")
     status = head.split(" ")[1] if " " in head else "?"
     served = "x-phab-style: phabricator" in head.lower()
-    return status, re.sub(r"B@[a-z0-9]+", "CSRF", body), served
+    body = BRAND.sub("BRAND", re.sub(r"B@[a-z0-9]+", "CSRF", body), count=1)
+    return status, body, served
 
 
 def compare_phabricator(phsid, pages):

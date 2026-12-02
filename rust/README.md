@@ -36,6 +36,12 @@ the `phab_style` cookie:
   (`templates/*.html`, `phab.css`), for every ported page. Each page links
   back to the old interface and to the Phabricator style.
 
+In both styles, the pages Rust draws show Fabrique's logo and name
+(`assets/fabrique.svg`, served under `/rsrc-rust/`) in the main menu or
+header, where PHP's pages show Phabricator's: users can tell which side drew
+a page. In the Phabricator style it takes the markup PHP gives a custom logo,
+so the menu keeps its layout.
+
 To switch, open `/rust-ui/style/modern?next=/` or
 `/rust-ui/style/phabricator?next=/` (both go back to `next`, a local
 path). The Phabricator style draws no switch link, so that its pages stay
@@ -48,7 +54,7 @@ holds PHP's views and the page chrome, `revision_list.rs` the page):
 |---|---|
 | `/differential/`, `/differential/query/<key>/` | The revision list and its builtin queries (`active`, `action-with-needs-changes`, `action-not-accepted`, `authored`, `all`) |
 
-They are PHP's page byte for byte, CSRF tokens aside, for the viewers and
+They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and
 installs the chrome supports: administrators (whose menu counts setup
 issues), unverified addresses, read-only mode, custom logos, favicons,
 fonts and footers, and favicons, notification counts or profile images

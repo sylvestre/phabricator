@@ -93,7 +93,8 @@ pub(crate) struct Chrome {
     time_24h: bool,
     now: i64,
     theme: String,
-    wordmark: String,
+    /// The Fabrique logo, from the file domain the page's policy allows.
+    brand_image: String,
     motd: Option<(String, String)>,
     map: std::sync::Arc<ResourceMap>,
 }
@@ -270,23 +271,20 @@ impl Chrome {
         if headers.contains_key("x-phabricator-via") {
             return Err(PageError::Fallback("proxied requests"));
         }
-        let logo = config.value("ui.logo");
-        let wordmark = match logo {
-            None | Some(Value::Null) => "Phabricator".to_owned(),
-            Some(Value::Object(logo)) => {
-                if logo
+        // The brand is Fabrique's, whatever wordmark the install chose:
+        // users can tell which side drew the page. Custom logo images stay
+        // with PHP.
+        match config.value("ui.logo") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(logo))
+                if !logo
                     .get("logoImagePHID")
-                    .is_some_and(phab_core::php::is_truthy)
-                {
-                    return Err(PageError::Fallback("custom logos"));
-                }
-                match logo.get("wordmarkText") {
-                    Some(Value::String(text)) if !text.is_empty() => text.clone(),
-                    _ => "Phabricator".to_owned(),
-                }
-            }
+                    .is_some_and(phab_core::php::is_truthy) => {}
             Some(_) => return Err(PageError::Fallback("custom logos")),
-        };
+        }
+        let brand_image = config
+            .cdn_uri(&crate::assets::uri(crate::assets::BRAND))
+            .map_err(internal)?;
         let zone = crate::hovercard::viewer_time_zone(state, viewer).await?;
         let preferences = phab_app_settings::preferences::load(database, &user.phid)
             .await
@@ -391,7 +389,7 @@ impl Chrome {
             time_24h,
             now: state.now(),
             theme,
-            wordmark,
+            brand_image,
             motd,
             map: celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?,
         })
@@ -960,17 +958,25 @@ impl Chrome {
                     Attrs::new().with("aural", true),
                     Some("Home")
                 ),
+                // PHP's markup for a custom logo, with Fabrique's.
                 phutil_tag(
                     "span",
                     &Attrs::new()
                         .with("class", "phabricator-main-menu-eye")
-                        .with("style", ""),
+                        .with(
+                            "style",
+                            format!(
+                                "background-size: 40px auto; background-image: url({});",
+                                self.brand_image
+                            )
+                        )
+                        .with("title", crate::assets::BRAND_NAME),
                     Some("")
                 ),
                 phutil_tag(
                     "span",
                     &Attrs::new().with("class", "phabricator-wordmark"),
-                    Some(&escape(&self.wordmark))
+                    Some(crate::assets::BRAND_NAME)
                 ),
             )),
         );

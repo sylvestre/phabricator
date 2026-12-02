@@ -49,10 +49,15 @@ a { color: var(--accent); }
 }
 
 .site-home {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--header-text);
   font-weight: 600;
   text-decoration: none;
 }
+
+.site-logo { display: block; }
 
 .site-search { flex: 1; max-width: 420px; }
 

@@ -52,6 +52,8 @@ pub struct Shell {
     pub stylesheet: String,
     /// Where the script is served.
     pub script: String,
+    /// Where the Fabrique logo of the header is served.
+    pub logo: String,
     /// Where the "old interface" link goes.
     pub old_ui_uri: Option<String>,
     /// Where the link to the Phabricator style goes
@@ -73,6 +75,7 @@ impl Shell {
             motd: Motd::from_config(config),
             stylesheet: assets::uri("phab.css"),
             script: assets::uri("phab.js"),
+            logo: assets::uri(assets::BRAND),
             old_ui_uri: Some(opt_in::off_uri(current_uri)),
             style_uri: Some(style::phabricator_uri(current_uri)),
         }
@@ -88,6 +91,7 @@ impl Shell {
             motd: None,
             stylesheet: assets::uri("phab.css"),
             script: assets::uri("phab.js"),
+            logo: assets::uri(assets::BRAND),
             old_ui_uri: None,
             style_uri: None,
         }

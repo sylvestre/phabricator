@@ -38,6 +38,11 @@ impl Asset {
 }
 
 const FONT: &str = "fontawesome-webfont.woff2";
+/// The Fabrique logo, which the main menu of every Rust page shows instead
+/// of Phabricator's, so that users can tell which side drew a page.
+pub const BRAND: &str = "fabrique.svg";
+/// The name next to the logo.
+pub const BRAND_NAME: &str = "Fabrique";
 
 static ASSETS: LazyLock<Vec<Asset>> = LazyLock::new(|| {
     let font = Asset::new(
@@ -66,6 +71,11 @@ static ASSETS: LazyLock<Vec<Asset>> = LazyLock::new(|| {
             include_bytes!("../assets/phab.js").as_slice(),
         ),
         font,
+        Asset::new(
+            BRAND,
+            "image/svg+xml",
+            include_bytes!("../assets/fabrique.svg").as_slice(),
+        ),
     ]
 });
 

@@ -72,7 +72,10 @@ method is really ported.
 
 Pages in the Phabricator style ([`README.md`](README.md)) are PHP's HTML:
 `scripts/page-compare.py --style phabricator` compares them byte for byte,
-CSRF tokens aside. The modern pages don't reproduce PHP's HTML, so they are
+except for CSRF tokens and the main menu's brand: Rust's pages show Fabrique's
+logo and name where PHP shows Phabricator's eye and wordmark, so the script
+replaces the `phabricator-main-menu-brand` link of both pages with the same
+placeholder, and nothing else. The modern pages don't reproduce PHP's HTML, so they are
 compared on data, not markup: for the same viewer and object, both interfaces must show the
 same objects, hide the same ones and offer the same actions. Playwright
 flows on the seeded dev stack, logged in as each seeded user, cover:
