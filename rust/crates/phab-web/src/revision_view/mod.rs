@@ -69,7 +69,6 @@ pub(crate) struct DiffRow {
     pub(crate) lint_status: i64,
     pub(crate) unit_status: i64,
     pub(crate) source_control_system: Option<String>,
-    pub(crate) base_revision: Option<String>,
     pub(crate) branch: Option<String>,
     pub(crate) bookmark: Option<String>,
     pub(crate) repository_phid: Option<String>,
@@ -101,7 +100,6 @@ async fn load_diffs<S: WebState>(state: &S, revision: i64) -> Result<Vec<DiffRow
                 lint_status: rows::int(row, "lintStatus")?,
                 unit_status: rows::int(row, "unitStatus")?,
                 source_control_system: rows::opt_text(row, "sourceControlSystem")?,
-                base_revision: rows::opt_text(row, "sourceControlBaseRevision")?,
                 branch: rows::opt_text(row, "branch")?,
                 bookmark: rows::opt_text(row, "bookmark")?,
                 repository_phid: rows::opt_text(row, "repositoryPHID")?,
@@ -354,6 +352,7 @@ impl Handles {
 
 /// Loads the handles of `phids`: users (with their cached pictures),
 /// projects, applications, diffs and revisions.
+#[expect(clippy::too_many_lines, reason = "one query per kind of handle")]
 pub(crate) async fn load_handles<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -1184,8 +1183,6 @@ fn details_box(
         .filter(|reviewer| reviewer.phid.phid_type() != PhidType::USER)
         .collect();
     let _ = facts.viewer;
-    let users = users;
-    let projects = projects;
     let summary = facts.summary.clone();
     let test_plan = facts.test_plan.clone();
     let bug_id = facts.bug_id;
@@ -1304,6 +1301,10 @@ struct CurtainFacts<'a> {
 /// `buildCurtain()` with the action list's extensions (Mozilla's "New
 /// Changes", subscriptions and flags) and the curtain extensions: tags,
 /// referenced files and subscribers.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the actions, then the panels, in the order PHP renders them"
+)]
 fn curtain(
     resources: &mut Resources,
     handles: &Handles,
@@ -1578,10 +1579,7 @@ mod tests {
             "<span><a href=\"http://bmo.test/show_bug.cgi?id=123\" class=\"bug-number\">\
              Bug 123</a> - Fix &lt;it&gt;</span>"
         );
-        assert_eq!(
-            markup_header("bug #7: x", "http://bmo.test/").len() > 0,
-            true
-        );
+        assert!(markup_header("bug #7: x", "http://bmo.test/").contains("Bug #7"));
         assert_eq!(markup_header("Fix bug 1", "http://bmo.test"), "Fix bug 1");
     }
 }

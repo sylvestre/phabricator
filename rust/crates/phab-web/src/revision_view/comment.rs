@@ -123,7 +123,7 @@ fn tokenizer_action(
     label: &str,
     datasource: &str,
     placeholder: &str,
-    values: Vec<(String, Value)>,
+    values: &[(String, Value)],
 ) -> Value {
     let markup = tokenizer_markup(resources);
     let initial: Vec<&String> = values.iter().map(|(key, _)| key).collect();
@@ -151,7 +151,7 @@ fn tokenizer_action(
 }
 
 /// A comment action of a review or revision action.
-fn static_action(key: &str, label: &str, group: &str, value: Value, description: &str) -> Value {
+fn static_action(key: &str, label: &str, group: &str, value: &Value, description: &str) -> Value {
     json!({
         "key": key,
         "label": label,
@@ -184,6 +184,10 @@ const ASSIST: [(&str, &str, &str); 14] = [
 ];
 
 /// `PhabricatorRemarkupControl::renderInput()`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP renders the control in one method, whose order the IDs follow"
+)]
 fn remarkup_input(resources: &mut Resources, facts: &Facts<'_>) -> String {
     let metadata_id = resources.unique_id();
     let metadata_input = phutil_tag(
@@ -404,7 +408,7 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
             "Change Reviewers",
             "DifferentialReviewerDatasource",
             "Type a user, project, or package name...",
-            reviewer_values,
+            &reviewer_values,
         ),
     ));
     let closed = revision.is_closed();
@@ -415,7 +419,7 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
                 "accept",
                 "Accept Revision",
                 "review",
-                json!(true),
+                &json!(true),
                 "These changes will be approved.",
             ),
         ));
@@ -425,7 +429,7 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
                 "reject",
                 "Request Changes",
                 "review",
-                json!([]),
+                &json!([]),
                 "This revision will be returned to the author for updates.",
             ),
         ));
@@ -437,7 +441,7 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
                 "commandeer",
                 "Commandeer Revision",
                 "revision",
-                json!([]),
+                &json!([]),
                 "You will take control of this revision and become its author.",
             ),
         ));
@@ -454,7 +458,7 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
             "Change Project Tags",
             "PhabricatorProjectDatasource",
             "Type a project name...",
-            project_values,
+            &project_values,
         ),
     ));
     let mut subscriber_values = Vec::new();
@@ -472,7 +476,7 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
             "Change Subscribers",
             "PhabricatorMetaMTAMailableDatasource",
             "Type a user, project, package, or mailing list name...",
-            subscriber_values,
+            &subscriber_values,
         ),
     ));
 

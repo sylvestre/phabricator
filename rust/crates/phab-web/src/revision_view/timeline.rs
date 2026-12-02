@@ -524,6 +524,10 @@ fn edge_changes(transaction: &Transaction) -> Result<(Vec<Phid>, Vec<Phid>), Pag
 
 /// `renderReviewerEditTitle()` of the timeline: each sentence renders the
 /// author again.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the reviewer and blocking sentences, as PHP builds them"
+)]
 fn reviewers_title(transaction: &Transaction, pieces: &mut Vec<Piece>) -> Result<(), PageError> {
     let keys = |value: &Value| -> Result<Vec<(String, String)>, PageError> {
         match value {
@@ -752,6 +756,14 @@ struct InlineItem {
 
 /// The inline comments of a file, for `PhabricatorInlineSummaryView`.
 type InlineGroup = (String, Vec<InlineItem>);
+
+/// An event as `buildEvents()` built it: its title and its content (the
+/// comment and the inline comments).
+type BuiltEvent<'a> = (
+    &'a Event,
+    Option<String>,
+    (Option<String>, Vec<InlineGroup>),
+);
 
 /// Loads the transactions, their comments and inline comments.
 #[expect(
@@ -1253,10 +1265,6 @@ impl Timeline {
     }
 
     /// `PhabricatorApplicationTransactionView::render()`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the events' building, then their rendering, as PHP does"
-    )]
     pub(super) fn render(
         &self,
         resources: &mut Resources,
@@ -1309,7 +1317,7 @@ impl Timeline {
                 chrome,
                 quote_target,
                 quote_ref,
-                events,
+                &events,
             )?);
         }
         let mut body = phutil_tag(
@@ -1338,14 +1346,14 @@ impl Timeline {
         chrome: &Chrome,
         quote_target: &str,
         quote_ref: &str,
-        events: Vec<(&Event, Option<String>, (Option<String>, Vec<InlineGroup>))>,
+        events: &[BuiltEvent<'_>],
     ) -> Result<String, PageError> {
         let first = &self.transactions[events[0].0.transaction];
         let anchor = first.id.to_string();
         // The menu: each event's items.
         let mut items = Vec::new();
         let mut edited = false;
-        for (event, _, _) in &events {
+        for (event, _, _) in events {
             let transaction = &self.transactions[event.transaction];
             if transaction.kind != "core:comment" {
                 continue;
@@ -1452,7 +1460,7 @@ impl Timeline {
         let mut titles = String::new();
         let mut children = String::new();
         let mut children_views = Vec::new();
-        for (event, title, (comment, inlines)) in &events {
+        for (event, title, (comment, inlines)) in events {
             if let Some(title) = title {
                 if extra.is_some() {
                     titles.push_str(&crate::phui::layout::anchor(resources, &anchor, false));
@@ -1616,7 +1624,7 @@ fn inline_summary(resources: &mut Resources, groups: &[InlineGroup]) -> String {
                 None => (format!("#inline-{}", item.id), None, ""),
             };
             let icon = Icon::new("fa-share darkbluetext mmr").render(resources);
-            let link = phutil_tag(
+            let number = phutil_tag(
                 "a",
                 &Attrs::new()
                     .with("href", href)
@@ -1627,7 +1635,7 @@ fn inline_summary(resources: &mut Resources, groups: &[InlineGroup]) -> String {
             let mut cells = phutil_tag(
                 "td",
                 &Attrs::new().with("class", "inline-line-number inline-table-dolumn"),
-                Some(&link),
+                Some(&number),
             );
             if has_where {
                 cells.push_str(&phutil_tag(

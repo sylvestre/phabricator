@@ -269,7 +269,7 @@ pub(crate) struct Action {
     /// `setColor()`: a class (`red`).
     pub(crate) color: Option<&'static str>,
     /// `setSubmenu()`: actions shown under this one, hidden at first.
-    pub(crate) submenu: Vec<Action>,
+    pub(crate) submenu: Vec<Self>,
     /// `setRenderAsForm()`: a form posting to the link, with the page's
     /// CSRF token.
     pub(crate) form_csrf: Option<String>,
@@ -293,6 +293,10 @@ impl Action {
 
     /// `getItems()` then `render()` of each: this action, then the actions
     /// of its submenu, hidden and indented.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PHP renders an action in one method, whose order the metadata follows"
+    )]
     fn render_items(&self, resources: &mut Resources, depth: usize, id: Option<String>) -> String {
         let caret_id = resources.unique_id();
         let mut sigils: Vec<&str> = Vec::new();
@@ -506,6 +510,10 @@ impl ListItem {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PHP renders the item in one method, whose order the metadata follows"
+    )]
     pub(crate) fn render(&self, resources: &mut Resources) -> String {
         let mut classes = vec![
             "phui-list-item-view".to_owned(),

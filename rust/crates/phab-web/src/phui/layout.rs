@@ -286,12 +286,13 @@ impl Table {
                 if !visible {
                     continue;
                 }
-                let mut class = class.to_owned();
-                if !device {
-                    class = format!("{class} aphront-table-view-nodevice")
+                let class = if device {
+                    class.to_owned()
+                } else {
+                    format!("{class} aphront-table-view-nodevice")
                         .trim()
-                        .to_owned();
-                }
+                        .to_owned()
+                };
                 let class = (!class.is_empty()).then_some(class);
                 cells.push_str(&phutil_tag(
                     "td",
@@ -378,6 +379,10 @@ impl Formation {
     /// Renders the formation; `content` renders the content column and
     /// returns its HTML, and `formation_id` gives the formation's ID when
     /// the content asked for it first (`getID()` is lazy).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PHP renders the formation in one method, whose order the IDs follow"
+    )]
     pub(crate) fn render(
         &self,
         resources: &mut Resources,

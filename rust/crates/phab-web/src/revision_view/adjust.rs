@@ -24,17 +24,17 @@ pub(super) struct OrderedMap {
 
 impl OrderedMap {
     fn entry(&mut self, key: i64) -> &mut Vec<i64> {
-        let at = match self.index.get(&key) {
-            Some(at) => *at,
-            None => {
-                self.entries.push((key, Vec::new()));
-                self.index.insert(key, self.entries.len() - 1);
-                self.entries.len() - 1
-            }
+        let at = if let Some(at) = self.index.get(&key) {
+            *at
+        } else {
+            self.entries.push((key, Vec::new()));
+            self.index.insert(key, self.entries.len() - 1);
+            self.entries.len() - 1
         };
         &mut self.entries[at].1
     }
 
+    #[cfg(test)]
     fn get(&self, key: i64) -> Option<&Vec<i64>> {
         self.index.get(&key).map(|at| &self.entries[*at].1)
     }
@@ -75,7 +75,7 @@ fn lines(value: &Value) -> Option<Vec<i64>> {
 pub(super) struct LineMap {
     map: OrderedMap,
     inverse: bool,
-    next: Option<Box<LineMap>>,
+    next: Option<Box<Self>>,
 }
 
 /// A line of the nearest map: what `$nmap[$line]` holds, keyed `0` and `1`

@@ -920,10 +920,7 @@ async fn the_revision_page_renders_in_both_styles() {
     insert_bobs_revision(&test_db).await;
     // Alice reviews D2: her actions are PHP's.
     let response = get(&test_db, "/D2", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "the reviewers' comment actions"
-    );
+    assert_eq!(fallback_reason(&response), "the reviewers' comment actions");
     test_db
         .execute("DELETE FROM `{ns}_differential`.differential_reviewer WHERE id = 2")
         .await;
@@ -958,10 +955,7 @@ async fn the_revision_page_renders_in_both_styles() {
     let response = get(&test_db, "/D2?id=20", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a query string");
     let response = get(&test_db, "/D2/new/", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "the new changes of a revision"
-    );
+    assert_eq!(fallback_reason(&response), "the new changes of a revision");
     // So are the author's page and flagged revisions.
     let response = get(&test_db, "/D1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "the author's comment actions");

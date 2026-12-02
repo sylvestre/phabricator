@@ -95,10 +95,10 @@ struct Node {
     vector: Vec<String>,
     children: Vec<(String, usize)>,
     parent: Option<usize>,
-    display_node: Option<usize>,
+    display_at: Option<usize>,
     display_vector: Option<Vec<String>>,
     display_depth: i64,
-    value_node: Option<usize>,
+    value_at: Option<usize>,
     important: bool,
 }
 
@@ -117,25 +117,25 @@ impl Tree {
             let mut at = 0;
             for index in 0..vector.len() {
                 let element = &vector[index];
-                let child = match tree.nodes[at]
+                let found = tree.nodes[at]
                     .children
                     .iter()
                     .find(|(known, _)| known == element)
-                {
-                    Some((_, child)) => *child,
-                    None => {
-                        let child = tree.nodes.len();
-                        tree.nodes.push(Node {
-                            vector: vector[..=index].to_vec(),
-                            parent: Some(at),
-                            ..Node::default()
-                        });
-                        tree.nodes[at].children.push((element.clone(), child));
-                        child
-                    }
+                    .map(|(_, child)| *child);
+                let child = if let Some(child) = found {
+                    child
+                } else {
+                    let child = tree.nodes.len();
+                    tree.nodes.push(Node {
+                        vector: vector[..=index].to_vec(),
+                        parent: Some(at),
+                        ..Node::default()
+                    });
+                    tree.nodes[at].children.push((element.clone(), child));
+                    child
                 };
                 if index + 1 == vector.len() {
-                    tree.nodes[child].value_node = Some(child);
+                    tree.nodes[child].value_at = Some(child);
                 }
                 at = child;
             }
@@ -161,15 +161,15 @@ impl Tree {
         if !children.is_empty()
             && let Some(parent) = self.nodes[node].parent
             && self.nodes[parent].children.len() == 1
-            && self.nodes[parent].value_node.is_none()
-            && let Some(parent_display) = self.nodes[parent].display_node
+            && self.nodes[parent].value_at.is_none()
+            && let Some(parent_display) = self.nodes[parent].display_at
         {
             display = parent_display;
-            if let Some(value) = self.nodes[node].value_node {
-                self.nodes[parent].value_node = Some(value);
+            if let Some(value) = self.nodes[node].value_at {
+                self.nodes[parent].value_at = Some(value);
             }
         }
-        self.nodes[node].display_node = Some(display);
+        self.nodes[node].display_at = Some(display);
         let element = self.nodes[node].vector.last().cloned().unwrap_or_default();
         self.nodes[display]
             .display_vector
@@ -217,6 +217,10 @@ impl Tree {
 }
 
 /// `PHUIDiffTableOfContentsListView` without its box.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP renders the list in one method, whose order the metadata follows"
+)]
 fn table_of_contents(resources: &mut Resources, changesets: &[Changeset]) -> String {
     resources.require("differential-core-view-css");
     resources.require("differential-table-of-contents-css");
@@ -264,14 +268,14 @@ fn table_of_contents(resources: &mut Resources, changesets: &[Changeset]) -> Str
             None => Icon::new("fa-folder-open-o grey").render(resources),
         };
         let mut cells = phutil_tag("td", &Attrs::new(), Some(&icon));
-        let last = display.len().saturating_sub(1);
+        let final_index = display.len().saturating_sub(1);
         for (index, key) in display.iter().enumerate() {
             let name = key
                 .strip_prefix("path(")
                 .and_then(|rest| rest.strip_suffix(')'))
                 .unwrap_or(key);
             let content = match item {
-                Some(item) if index == last => {
+                Some(item) if index == final_index => {
                     let anchor = anchor_name(&changesets[item]);
                     let base = changesets[item]
                         .display_filename()
@@ -289,7 +293,7 @@ fn table_of_contents(resources: &mut Resources, changesets: &[Changeset]) -> Str
                         Some(&escape(&base)),
                     )
                 }
-                _ if index == last && !is_dir => escape(name),
+                _ if index == final_index && !is_dir => escape(name),
                 _ => escape(&format!("{name}/")),
             };
             cells.push_str(&phutil_tag("td", &Attrs::new(), Some(&div("", &content))));
@@ -391,6 +395,10 @@ fn check_status(value: i64, lint: bool) -> Result<(&'static str, &'static str, S
 }
 
 /// `DifferentialRevisionUpdateHistoryView`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP renders the history in one method, whose order the IDs follow"
+)]
 fn history(
     resources: &mut Resources,
     diffs: &[DiffRow],
@@ -713,6 +721,10 @@ const POPULATE_STRINGS: &[&str] = &[
 
 /// `DifferentialChangesetListView`: each changeset's placeholder
 /// (`DifferentialChangesetDetailView`), then the box.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the list and each changeset, in the order PHP renders them"
+)]
 pub(super) fn changeset_list(
     resources: &mut Resources,
     target: &DiffRow,
