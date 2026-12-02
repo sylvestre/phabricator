@@ -1,8 +1,9 @@
 //! The web interface of the Rust service (`RUST_PORT_PLAN.md` §9).
 //!
-//! Rust renders its own pages instead of reproducing PHP's HTML. nginx sends
-//! the ported pages here for users who opted in (the `phab_ui=rust` cookie,
-//! see [`opt_in`]). A page which needs something the Rust code doesn't do
+//! nginx sends the ported pages here for users who opted in (the
+//! `phab_ui=rust` cookie, see [`opt_in`]). Each page comes in the style the
+//! user picked ([`style`]): PHP's own look by default, or the Rust
+//! interface's modern templates. A page which needs something the Rust code doesn't do
 //! (a logged-out viewer, a pending multi-factor prompt, a missing HMAC key)
 //! answers `421` through [`PageError::Fallback`] and nginx replays the
 //! request against PHP, so the user sees the PHP page instead.
@@ -64,6 +65,7 @@ pub mod searchfox;
 mod settings;
 mod shell;
 mod state;
+pub mod style;
 mod subscriptions;
 mod system;
 mod time;

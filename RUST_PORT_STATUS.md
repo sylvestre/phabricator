@@ -1356,3 +1356,17 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
 - Verified: menu item forms (admin) 16 same / 5 to PHP, (alice) 6 same; form
   configurations (admin) 19 / 6; routing 286 ok; web tests pass.
 - Inventory: web 61 Rust / 191 partial / 18 ported not routed / 108 not ported.
+
+## 2026-12-02: two page styles
+
+- The Rust pages come in two styles, per user (`phab_style` cookie,
+  `crates/phab-web/src/style.rs`): **Phabricator**, the default, draws a page as PHP
+  does (PHP's markup, classes, `core.pkg.css`, Javelin, main menu and crumbs), and
+  **modern** keeps the Rust templates. `/rust-ui/style/modern` and
+  `/rust-ui/style/phabricator` switch (303 back to a local `next=`).
+- A page without a Phabricator-style rendering answers 421 in the default style, so
+  users see PHP's page: the middleware hands over every page built on the modern
+  layout, for `GET`/`HEAD` and for forms refused with a 4xx (other form answers may
+  follow a write and keep the modern look).
+- Tests: the cookie, the switch (redirect, cookie attributes, open redirects), the
+  fallback; the existing page tests ask for the modern style.

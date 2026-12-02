@@ -11,7 +11,8 @@ use crate::{
     inline_edit, login, notification_panel, notifications, opt_in, people, people_admin,
     people_lists, people_logs, preview, profile_menu, project_edit, project_manage,
     project_members, projects, queue, relationships, review_helper, revision, revision_edit,
-    revision_pages, saved_queries, settings, subscriptions, transactions, typeahead, web_edit,
+    revision_pages, saved_queries, settings, style, subscriptions, transactions, typeahead,
+    web_edit,
 };
 
 /// The login, registration and account linking pages (W7).
@@ -754,6 +755,21 @@ fn flag_routes<S: WebState>() -> Router<Arc<S>> {
         )
 }
 
+/// The routes of the Rust interface itself: the switches of the interface
+/// and of the style, and the helpers of its pages.
+fn rust_ui_routes<S: WebState>() -> Router<Arc<S>> {
+    Router::new()
+        .route("/rust-ui/on", routing::get(opt_in::on))
+        .route("/rust-ui/off", routing::get(opt_in::off))
+        .route("/rust-ui/style/modern", routing::get(style::modern))
+        .route(
+            "/rust-ui/style/phabricator",
+            routing::get(style::phabricator),
+        )
+        .route("/rust-ui/preview", routing::post(preview::render::<S>))
+        .route("/rust-ui/typeahead", routing::get(typeahead::suggest::<S>))
+}
+
 /// The pages, the static files and the interface switch. nginx decides
 /// which of them reach the service (`rust/nginx/rust-web.conf`).
 pub fn router<S: WebState>() -> Router<Arc<S>> {
@@ -838,10 +854,7 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         )
         .merge(settings::routes::<S>())
         .merge(login_routes::<S>())
-        .route("/rust-ui/on", routing::get(opt_in::on))
-        .route("/rust-ui/off", routing::get(opt_in::off))
-        .route("/rust-ui/preview", routing::post(preview::render::<S>))
-        .route("/rust-ui/typeahead", routing::get(typeahead::suggest::<S>))
+        .merge(rust_ui_routes::<S>())
         .route(
             "/search/hovercard/",
             routing::get(hovercard::hovercards::<S>).post(hovercard::hovercards::<S>),
@@ -858,4 +871,5 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .method_not_allowed_fallback(|| async {
             crate::fallback_response("a request method not ported")
         })
+        .layer(axum::middleware::from_fn(style::resolve))
 }

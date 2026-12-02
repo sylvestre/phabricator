@@ -165,6 +165,7 @@ async fn send(test_db: &TestDatabase, request: Request<Body>) -> Response {
         config,
     });
     phab_web::router::<State>()
+        .layer(axum::middleware::map_request(modern_style))
         .with_state(state)
         .oneshot(request)
         .await
@@ -471,4 +472,14 @@ async fn the_source_lists_revisions_like_php() {
     let hidden = "/search/source/revision.has-parent/PHID-DREV-4/";
     let response = post(&test_db, hidden, &[]).await;
     assert_eq!(fallback_reason(&response), "relationships which don't load");
+}
+
+/// Asks for the modern style, which these tests check: the Phabricator
+/// style hands the modern pages to PHP.
+async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Request {
+    request.headers_mut().append(
+        axum::http::header::COOKIE,
+        axum::http::HeaderValue::from_static("phab_style=modern"),
+    );
+    request
 }

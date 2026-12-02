@@ -39,7 +39,8 @@ fn next_from_query(query: Option<&str>) -> String {
     local_path(next.as_deref()).to_owned()
 }
 
-fn switch(query: Option<&str>, cookie: &str) -> Response {
+/// Sets `cookie` and goes back to the local page `next` of `query`.
+pub(crate) fn switch(query: Option<&str>, cookie: &str) -> Response {
     let next = next_from_query(query);
     let mut response = StatusCode::SEE_OTHER.into_response();
     let headers = response.headers_mut();

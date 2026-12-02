@@ -279,6 +279,7 @@ async fn get_with(
         request = request.header(header::USER_AGENT, agent);
     }
     phab_web::router::<State>()
+        .layer(axum::middleware::map_request(modern_style))
         .with_state(state)
         .oneshot(request.body(Body::empty()).unwrap())
         .await
@@ -302,6 +303,7 @@ async fn post(fixture: &Fixture, path: &str, body: &str) -> Response {
         .body(Body::from(body.to_owned()))
         .unwrap();
     phab_web::router::<State>()
+        .layer(axum::middleware::map_request(modern_style))
         .with_state(state)
         .oneshot(request)
         .await
@@ -1036,6 +1038,7 @@ async fn send_with_base(fixture: &Fixture, request: Request<Body>) -> Response {
         config,
     });
     phab_web::router::<State>()
+        .layer(axum::middleware::map_request(modern_style))
         .with_state(state)
         .oneshot(request)
         .await
@@ -1835,4 +1838,14 @@ async fn diffusion_pages() {
     drop(directory);
     let failures = FAILURES.lock().unwrap();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Asks for the modern style, which these tests check: the Phabricator
+/// style hands the modern pages to PHP.
+async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Request {
+    request.headers_mut().append(
+        axum::http::header::COOKIE,
+        axum::http::HeaderValue::from_static("phab_style=modern"),
+    );
+    request
 }

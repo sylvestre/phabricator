@@ -165,6 +165,7 @@ async fn post(test_db: &TestDatabase, cookie: &str, pairs: &[(&str, &str)]) -> R
         .extend_pairs(pairs)
         .finish();
     phab_web::router::<State>()
+        .layer(axum::middleware::map_request(modern_style))
         .with_state(state)
         .oneshot(
             Request::post("/differential/comment/inline/edit/1/")
@@ -444,4 +445,14 @@ async fn inline_comment_editor() {
     )
     .await;
     assert!(comment(&test_db, 32).await.starts_with(" | 1 | "));
+}
+
+/// Asks for the modern style, which these tests check: the Phabricator
+/// style hands the modern pages to PHP.
+async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Request {
+    request.headers_mut().append(
+        axum::http::header::COOKIE,
+        axum::http::HeaderValue::from_static("phab_style=modern"),
+    );
+    request
 }

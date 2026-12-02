@@ -5,7 +5,8 @@ development stack.
     rust/scripts/page-compare.py <phsid> [urls.txt]
 
 Each page is fetched twice through the stack's proxy: with the `phab_ui=rust`
-cookie (Rust, when it serves the route) and with `X-Phab-Skip-Rust` (PHP).
+and `phab_style=modern` cookies (Rust's modern style, when it serves the
+route) and with `X-Phab-Skip-Rust` (PHP).
 The two pages don't share markup, so the comparison is of the words a reader
 sees: how many of the words of PHP's page are on Rust's page, and the reverse,
 ignoring the chrome both draw around the content: words found on most of
@@ -86,7 +87,7 @@ CHROME = re.compile(r"\b(old interface|new interface|phabricator|log out|"
 
 
 def fetch(path, phsid, rust):
-    headers = ["-b", f"phsid={phsid}" + ("; phab_ui=rust" if rust else "")]
+    headers = ["-b", f"phsid={phsid}" + ("; phab_ui=rust; phab_style=modern" if rust else "")]
     if not rust:
         headers += ["-H", "X-Phab-Skip-Rust: 1"]
     done = subprocess.run(
