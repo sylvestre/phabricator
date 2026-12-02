@@ -408,7 +408,7 @@ fn revision_card(
 
 /// The handles of authors and reviewers which render as PHP's links: users
 /// who can be reached and aren't away, and projects the viewer sees.
-async fn load_handles<S: WebState>(
+pub(crate) async fn load_handles<S: WebState>(
     state: &S,
     viewer: &WebUser,
     phids: &[Phid],

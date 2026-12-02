@@ -1271,8 +1271,9 @@ impl<'a> PageData<'a> {
 
 /// A page of the revision list of `DifferentialRevisionSearchEngine`'s
 /// "Authored" (by `author`) and "All Revisions" queries, `size` at a time
-/// after the revision `after` (the pager's cursor), most recently updated
-/// first: the revisions and the ID of the last one when there are more
+/// after the revision `after` (the pager's cursor), newest first (the
+/// engine's first builtin order, which `buildQueryFromSavedQuery()` uses
+/// when the query names none): the revisions and the ID of the last one when there are more
 /// (`AphrontCursorPagerView`). A cursor which isn't a revision the viewer
 /// sees and an overheated query (whose partial results PHP shows) are left
 /// to PHP.
@@ -1288,7 +1289,7 @@ pub async fn list_page(
             authors: author.map(|author| vec![author.as_str().to_owned()]),
             ..Constraints::default()
         },
-        order: Order::Updated,
+        order: Order::Newest,
         memory: std::sync::Mutex::default(),
     };
     let cursor = after.map(|id| pager::Cursor {

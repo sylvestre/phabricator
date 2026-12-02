@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, Query, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_differential::buckets::{self, Bucket};
 use phab_app_differential::merge_conflict;
 use phab_app_differential::storage::{self, Revision};
@@ -20,6 +21,7 @@ use crate::error::PageError;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::time;
 use crate::viewer::WebUser;
 
@@ -129,7 +131,9 @@ pub(crate) async fn active_groups<S: WebState>(
     bucket: Bucket,
 ) -> Result<Vec<GroupView>, PageError> {
     let phids: Vec<Phid> = responsible(state, viewer).await?.into_iter().collect();
-    let revisions = storage::load_responsible_revisions(state.database(), &phids).await?;
+    let mut revisions = storage::load_responsible_revisions(state.database(), &phids).await?;
+    // The search engine's first builtin order, "newest" (`buildQueryFromSavedQuery()`).
+    revisions.sort_by_key(|revision| std::cmp::Reverse(revision.id));
     let revisions = storage::visible_revisions(
         state.database(),
         state.config(),
@@ -162,6 +166,41 @@ pub(crate) async fn active_groups<S: WebState>(
         });
     }
     Ok(groups)
+}
+
+/// A group of a bucket: its name, what it says without revisions, and
+/// its revisions.
+pub(crate) type BucketGroup = (&'static str, Option<&'static str>, Vec<Revision>);
+
+/// The "active" query's revisions for the viewer, grouped by `bucket`.
+pub(crate) async fn bucket_groups<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    bucket: Bucket,
+) -> Result<Vec<BucketGroup>, PageError> {
+    let phids: Vec<Phid> = responsible(state, viewer).await?.into_iter().collect();
+    let mut revisions = storage::load_responsible_revisions(state.database(), &phids).await?;
+    // The search engine's first builtin order, "newest" (`buildQueryFromSavedQuery()`).
+    revisions.sort_by_key(|revision| std::cmp::Reverse(revision.id));
+    let revisions = storage::visible_revisions(
+        state.database(),
+        state.config(),
+        &viewer.user.viewer(),
+        revisions,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let sticky_accept = state
+        .config()
+        .value("differential.sticky-accept")
+        .is_none_or(phab_core::php::is_truthy);
+    Ok(
+        buckets::group(revisions, &phids, &viewer.user.phid, bucket, sticky_accept)
+            .into_iter()
+            .map(|group| (group.name, group.no_data, group.revisions))
+            .collect(),
+    )
 }
 
 /// The builtin queries of `DifferentialRevisionSearchEngine` for a
@@ -224,10 +263,23 @@ fn cursor(query: Option<&str>, paged: bool) -> Result<Option<i64>, PageError> {
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<QueryPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return crate::revision_list::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, application::DIFFERENTIAL)
         .await?;
@@ -273,16 +325,30 @@ pub(crate) async fn query<S: WebState>(
         queries: BUILTIN_QUERIES,
         groups,
         list,
-    }))
+    })
+    .into_response())
 }
 
 /// `GET /` and `GET /differential/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Query(params): Query<Params>,
     uri: Uri,
-) -> Result<Page<QueuePage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return crate::revision_list::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            uri.query(),
+        )
+        .await;
+    }
     viewer
         .require_application(
             &*state,
@@ -305,5 +371,6 @@ pub(crate) async fn show<S: WebState>(
         groups,
         bucket,
         buckets: BUCKETS,
-    }))
+    })
+    .into_response())
 }

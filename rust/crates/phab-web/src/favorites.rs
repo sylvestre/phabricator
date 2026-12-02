@@ -209,14 +209,10 @@ async fn entries<S: WebState>(
                 else {
                     return Err(PageError::Fallback("favorites with other forms"));
                 };
-                let usable = harbormaster::can_use(state, viewer, form.application).await?
-                    && has_application_capability(
-                        state,
-                        &as_viewer,
-                        form.application,
-                        form.capability,
-                    )
-                    .await?;
+                // The builtin forms are visible to everyone who can use
+                // their application (`initializeNewConfiguration()`), whether
+                // or not they may create objects.
+                let usable = harbormaster::can_use(state, viewer, form.application).await?;
                 usable.then(|| Entry::Link {
                     name: named(item, form.name),
                     icon: form.icon.to_owned(),
@@ -249,6 +245,37 @@ pub(crate) fn builtins() -> Vec<Builtin> {
     builtins.push(Builtin::divider("tail"));
     builtins.push(Builtin::manage().property("name", Value::String("Edit Favorites".to_owned())));
     builtins
+}
+
+/// The viewer's favorites menu, as the main menu's dropdown lists it
+/// (`PhabricatorFavoritesMainMenuBarExtension`).
+pub(crate) async fn menu_entries<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<Vec<crate::phui::page::Favorite>, PageError> {
+    use crate::phui::page::Favorite;
+
+    if has_configured_forms(state).await? {
+        return Err(PageError::Fallback("configured quick-create forms"));
+    }
+    let profile = Phid::new(format!("PHID-APPS-{APPLICATION}"));
+    let items = menu::load_items(
+        state.database(),
+        &profile,
+        builtins(),
+        (menu::Mode::Combined, Some(&viewer.user.phid)),
+        &[],
+    )
+    .await?;
+    Ok(entries(state, viewer, &items)
+        .await?
+        .into_iter()
+        .map(|entry| match entry {
+            Entry::Link { name, icon, uri } => Favorite::Link { name, icon, uri },
+            Entry::Label(name) => Favorite::Label(name),
+            Entry::Divider => Favorite::Divider,
+        })
+        .collect())
 }
 
 /// `GET /favorites/`.

@@ -81,7 +81,10 @@ fn story_error(error: StoryError) -> PageError {
 
 /// `getUnreadNotificationCount()`: the cached count, `None` when the
 /// cache holds none (PHP counts and writes it).
-async fn cached_unread_count(database: &Database, user: &Phid) -> Result<Option<i64>, PageError> {
+pub(crate) async fn cached_unread_count(
+    database: &Database,
+    user: &Phid,
+) -> Result<Option<i64>, PageError> {
     let sql = format!(
         "SELECT cacheData FROM {} WHERE cacheIndex = ? AND userPHID = ?",
         database.table("user", "user_cache")

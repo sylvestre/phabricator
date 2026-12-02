@@ -598,7 +598,9 @@ async fn lists_show_the_builtin_queries() {
     let (status, body) = get(&test_db, "/favorites/").await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("/project/edit/form/default/"), "{body}");
-    assert!(!body.contains("/diffusion/edit/form/default/"), "{body}");
+    // The builtin forms show to everyone who can use their application,
+    // whether or not they may create repositories.
+    assert!(body.contains("/diffusion/edit/form/default/"), "{body}");
     assert!(body.contains("Edit Favorites"), "{body}");
 }
 

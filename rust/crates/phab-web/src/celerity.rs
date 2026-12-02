@@ -9,6 +9,7 @@
 //! the pages using it leave to PHP.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -215,6 +216,14 @@ impl ResourceMap {
     }
 }
 
+/// `AphrontResponse::encodeJSONForHTTPResponse()`: `json_encode()` with
+/// `<` and `>` escaped.
+pub(crate) fn encode_json_for_http(value: &Value) -> String {
+    phab_core::php::json_encode(value)
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+}
+
 /// Where PHP's map is.
 fn map_path() -> PathBuf {
     if let Some(path) = std::env::var_os("PHAB_CELERITY_MAP") {
@@ -264,6 +273,10 @@ pub(crate) struct Resources {
     metadata: Vec<Value>,
     /// The behaviors, in order, with their configurations.
     behaviors: Vec<(String, Vec<Value>)>,
+    /// The next `celerity_generate_unique_node_id()`.
+    next_id: usize,
+    /// `hasRendered`: the resources a page already linked.
+    rendered: Vec<String>,
 }
 
 impl Resources {
@@ -273,7 +286,150 @@ impl Resources {
             symbols: Vec::new(),
             metadata: Vec::new(),
             behaviors: Vec::new(),
+            next_id: 0,
+            rendered: Vec::new(),
         }
+    }
+
+    /// `celerity_generate_unique_node_id()`: `UQ<block>_<n>`.
+    pub(crate) fn unique_id(&mut self) -> String {
+        let id = format!("UQ{}_{}", self.block, self.next_id);
+        self.next_id += 1;
+        id
+    }
+
+    /// `Javelin::initBehavior()` with a configuration, which runs once
+    /// per configuration.
+    pub(crate) fn init_behavior_with(&mut self, behavior: &str, config: Value) {
+        self.init_behavior(behavior);
+        if let Some((_, configs)) = self
+            .behaviors
+            .iter_mut()
+            .find(|(known, _)| known == behavior)
+        {
+            configs.push(config);
+        }
+    }
+
+    /// The URI of a resource of the map (`getURI()`): with the viewer's
+    /// postprocessor when there is one, on the CDN.
+    fn uri(
+        map: &ResourceMap,
+        config: &Config,
+        postprocessor: Option<&str>,
+        name: &str,
+    ) -> Option<String> {
+        let uri = map.uri_for_name(name)?;
+        let uri = match (uri.strip_prefix("/res/"), postprocessor) {
+            (Some(rest), Some(key)) if !key.is_empty() => format!("/res/{key}X/{rest}"),
+            _ => uri,
+        };
+        config.cdn_uri(&uri).ok()
+    }
+
+    /// `<link>` or `<script>` of a resource.
+    fn resource_tag(uri: &str, name: &str) -> String {
+        let uri = crate::diff_html::escape(uri);
+        if std::path::Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("css"))
+        {
+            format!(r#"<link rel="stylesheet" type="text/css" href="{uri}" />"#)
+        } else {
+            format!(r#"<script type="text/javascript" src="{uri}"></script>"#)
+        }
+    }
+
+    /// `renderResourcesOfType()`: the tags of the required resources of a
+    /// type (`css` or `js`) not linked yet; `None` when one isn't in the
+    /// map.
+    pub(crate) fn render_resources_of_type(
+        &mut self,
+        map: &ResourceMap,
+        config: &Config,
+        postprocessor: Option<&str>,
+        extension: &str,
+    ) -> Option<String> {
+        let mut html = String::new();
+        for name in map.packaged_names(&self.symbols)? {
+            if !name.ends_with(&format!(".{extension}")) || self.rendered.contains(&name) {
+                continue;
+            }
+            html.push_str(&Self::resource_tag(
+                &Self::uri(map, config, postprocessor, &name)?,
+                &name,
+            ));
+            self.rendered.push(name);
+        }
+        Some(html)
+    }
+
+    /// `renderSingleResource()`.
+    pub(crate) fn render_single_resource(
+        &mut self,
+        map: &ResourceMap,
+        config: &Config,
+        postprocessor: Option<&str>,
+        symbol: &str,
+    ) -> Option<String> {
+        let mut html = String::new();
+        for name in map.packaged_names(&[symbol.to_owned()])? {
+            if self.rendered.contains(&name) {
+                continue;
+            }
+            html.push_str(&Self::resource_tag(
+                &Self::uri(map, config, postprocessor, &name)?,
+                &name,
+            ));
+            self.rendered.push(name);
+        }
+        Some(html)
+    }
+
+    /// `renderHTMLFooter()` of a page which can't be framed: the metadata
+    /// and the behaviors, those which must run first in their own group.
+    pub(crate) fn render_html_footer(&mut self) -> String {
+        const FIRST: [&str; 3] = ["refresh-csrf", "aphront-basic-tokenizer", "history-install"];
+        let behaviors = std::mem::take(&mut self.behaviors);
+        let group = |first: bool| -> Map<String, Value> {
+            let mut group = Map::new();
+            if first {
+                for name in FIRST {
+                    if let Some((_, configs)) = behaviors.iter().find(|(known, _)| known == name) {
+                        group.insert(name.to_owned(), Value::Array(configs.clone()));
+                    }
+                }
+            } else {
+                for (name, configs) in &behaviors {
+                    if !FIRST.contains(&name.as_str()) {
+                        group.insert(name.clone(), Value::Array(configs.clone()));
+                    }
+                }
+            }
+            group
+        };
+        let mut merge = Map::new();
+        merge.insert("block".to_owned(), Value::from(self.block));
+        merge.insert(
+            "data".to_owned(),
+            Value::Array(std::mem::take(&mut self.metadata)),
+        );
+        let mut initializers = vec![("merge", Value::Object(merge))];
+        for first in [true, false] {
+            let group = group(first);
+            if !group.is_empty() {
+                initializers.push(("behaviors", Value::Object(group)));
+            }
+        }
+        let mut html = String::new();
+        for (kind, data) in initializers {
+            let _ = write!(
+                html,
+                r#"<data data-javelin-init-kind="{kind}" data-javelin-init-data="{}"></data>"#,
+                crate::diff_html::escape(&encode_json_for_http(&data))
+            );
+        }
+        html
     }
 
     /// `require_celerity_resource()`.
