@@ -1391,3 +1391,28 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
   the revision page, people, projects, feed, the home page and the system pages.
 - `scripts/page-compare.py --style phabricator <phsid>` compares the converted pages
   byte for byte.
+
+## 2026-12-02 (later): more pages in the Phabricator style, and the Fabrique brand
+
+- Every page Rust draws shows a Fabrique logo and name (`assets/fabrique.svg`, served
+  under `/rsrc-rust/`) instead of Phabricator's: in the Phabricator style with PHP's
+  markup for a custom logo (the menu keeps its layout), in the modern header too. PHP's
+  pages keep Phabricator's, so users can tell which side drew a page.
+  `page-compare.py --style phabricator` replaces the `phabricator-main-menu-brand` link
+  of both pages with the same placeholder before comparing.
+- Converted (PHP's page byte for byte for alice on a copy of the development database,
+  CSRF tokens and the brand aside): the people list and its builtin queries
+  (`/people/`, `active`, `all`), the project list and its builtin queries (`/project/`,
+  `joined`, `watching`, `active`, `all`), on a search page now shared with the revision
+  list (`search_page.rs`); a project's members and watchers (`/project/members/<id>/`,
+  with the project's profile menu, curtain and policy panel); the project profile
+  (`/project/profile/<id>/`) when its recent activity holds only project creation
+  stories (`feed_builder.rs`, PHP's `PhabricatorFeedBuilder`), which is the case of the
+  31 imported reviewer projects.
+- Left to PHP in that style: query strings, more than a page of results, pinned or
+  saved queries, administrators, profile images PHP hasn't cached, subprojects,
+  milestones, projects in spaces or with details or subtypes, join or view policies
+  other than "All Users", feed stories other than project creations (revision and
+  commit stories need each transaction's title, whose discarded handle renders number
+  the metadata), `/project/view/<id>/` and `/tag/<slug>/` (the menu's default item,
+  "Manage" on the stack), user profiles, the feed, the home page and the revision page.
