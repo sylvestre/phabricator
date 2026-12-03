@@ -4,6 +4,7 @@ development stack.
 
     rust/scripts/page-compare.py <phsid> [urls.txt]
     rust/scripts/page-compare.py --style phabricator <phsid> [urls.txt]
+    rust/scripts/page-compare.py --style phabricator --viewer-pages <name> <phsid>
 
 Each page is fetched twice through the stack's proxy: with the `phab_ui=rust`
 and `phab_style=modern` cookies (Rust's modern style, when it serves the
@@ -21,6 +22,11 @@ to PHP (421) is reported as PHP's. The brand of the main menu differs by
 design (Rust's pages show Fabrique's logo and name, so users can tell which
 side drew a page): the `phabricator-main-menu-brand` link is replaced by the
 same placeholder on both sides before comparing, and only it.
+
+The default list is checked as alice. `--viewer-pages <name>` compares the
+pages listed for another viewer instead (`VIEWER_PAGES`): the revision pages
+as their author, a reviewer or someone who commented, with `<phsid>` that
+viewer's session.
 """
 
 import html
@@ -91,6 +97,16 @@ PAGES = [
     "/conduit/log/query/deprecated/", "/mail/", "/mail/query/outbox/",
 ]
 
+# Revision pages, once PHP rendered them (its markup and line map caches):
+# the imported Mozilla revisions Rust draws for every viewer.
+REVISION_PAGES = [
+    "/D9112", "/D9113", "/D9114", "/D9116", "/D9117", "/D9118", "/D9120", "/D9123",
+    "/D9124", "/D9125", "/D9126", "/D9127", "/D9128", "/D9129", "/D9130", "/D9131",
+    "/D9132", "/D9133", "/D9137", "/D9139", "/D9140", "/D9141", "/D9142", "/D9143",
+    "/D9144", "/D9146", "/D9147", "/D9149", "/D9150", "/D9152", "/D9153", "/D9154",
+    "/D9156", "/D9157", "/D9158", "/D9159", "/D9160",
+]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -104,13 +120,18 @@ PHABRICATOR_PAGES = [
     "/project/profile/30/", "/project/profile/38/", "/project/profile/6/",
     "/project/profile/7/", "/feed/", "/feed/query/all/", "/feed/query/projects/",
     "/p/florian/", "/p/emilio/", "/p/tmarble/", "/p/reviewbot/", "/", "/home/",
-    # Revision pages, once PHP rendered them (its markup and line map caches).
-    "/D9112", "/D9113", "/D9114", "/D9116", "/D9117", "/D9118", "/D9120", "/D9123",
-    "/D9124", "/D9125", "/D9126", "/D9127", "/D9128", "/D9129", "/D9130", "/D9131",
-    "/D9132", "/D9133", "/D9137", "/D9139", "/D9140", "/D9141", "/D9142", "/D9143",
-    "/D9144", "/D9146", "/D9147", "/D9149", "/D9150", "/D9152", "/D9153", "/D9154",
-    "/D9156", "/D9157", "/D9158", "/D9159", "/D9160",
-]
+] + REVISION_PAGES
+
+# The pages to check per viewer, with `--viewer-pages`: the imported
+# Mozilla users author, review or commented on some of the revisions.
+VIEWER_PAGES = {
+    "alice": PHABRICATOR_PAGES,
+    "emilio": REVISION_PAGES,
+    "valentin": REVISION_PAGES,
+    "mayankleoboy1": REVISION_PAGES,
+    "gsvelto": REVISION_PAGES,
+    "florian": REVISION_PAGES,
+}
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,
 # Fabrique's on Rust's.
@@ -175,13 +196,23 @@ def words(page):
     return set(re.findall(r"[\w#@.-]{3,}", text.lower()))
 
 
+def phabricator_pages(args):
+    """The session and pages of `--style phabricator <args>`."""
+    pages = PHABRICATOR_PAGES
+    if args[:1] == ["--viewer-pages"]:
+        if len(args) < 3 or args[1] not in VIEWER_PAGES:
+            raise SystemExit(f"--viewer-pages takes one of {', '.join(VIEWER_PAGES)} "
+                             "and a session")
+        return args[2], VIEWER_PAGES[args[1]]
+    if len(args) > 1:
+        pages = [line.strip() for line in open(args[1]) if line.strip()]
+    return args[0], pages
+
+
 def main():
     args = sys.argv[1:]
     if args[:2] == ["--style", "phabricator"]:
-        pages = PHABRICATOR_PAGES
-        if len(args) > 3:
-            pages = [line.strip() for line in open(args[3]) if line.strip()]
-        compare_phabricator(args[2], pages)
+        compare_phabricator(*phabricator_pages(args[2:]))
         return
     phsid = args[0]
     pages = PAGES

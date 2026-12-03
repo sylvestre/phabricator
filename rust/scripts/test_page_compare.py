@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Tests of page-compare.py's arguments and normalisation:
+
+    python3 rust/scripts/test_page_compare.py
+"""
+
+import importlib.util
+import os
+import tempfile
+import unittest
+
+SPEC = importlib.util.spec_from_file_location(
+    "page_compare", os.path.join(os.path.dirname(os.path.abspath(__file__)), "page-compare.py"))
+page_compare = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(page_compare)
+
+
+class PhabricatorPagesTest(unittest.TestCase):
+    def test_the_default_list_is_alices(self):
+        session, pages = page_compare.phabricator_pages(["phsid"])
+        self.assertEqual(session, "phsid")
+        self.assertIs(pages, page_compare.PHABRICATOR_PAGES)
+        self.assertIn("/D9112", pages)
+        self.assertIn("/differential/", pages)
+
+    def test_a_file_lists_the_pages(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as urls:
+            urls.write("/D1\n\n/D2\n")
+        try:
+            _, pages = page_compare.phabricator_pages(["phsid", urls.name])
+        finally:
+            os.unlink(urls.name)
+        self.assertEqual(pages, ["/D1", "/D2"])
+
+    def test_other_viewers_check_the_revision_pages(self):
+        session, pages = page_compare.phabricator_pages(["--viewer-pages", "emilio", "s"])
+        self.assertEqual(session, "s")
+        self.assertIs(pages, page_compare.REVISION_PAGES)
+        self.assertNotIn("/differential/", pages)
+        _, pages = page_compare.phabricator_pages(["--viewer-pages", "alice", "s"])
+        self.assertIs(pages, page_compare.PHABRICATOR_PAGES)
+
+    def test_unknown_viewers_are_refused(self):
+        with self.assertRaises(SystemExit):
+            page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])
+        with self.assertRaises(SystemExit):
+            page_compare.phabricator_pages(["--viewer-pages", "emilio"])
+
+    def test_every_viewer_list_holds_pages(self):
+        for name, pages in page_compare.VIEWER_PAGES.items():
+            self.assertTrue(pages, name)
+            self.assertTrue(all(page.startswith("/") for page in pages), name)
+            self.assertEqual(len(pages), len(set(pages)), name)
+
+    def test_the_brand_is_replaced(self):
+        page = ('<a class="phabricator-main-menu-brand" href="/"><span>Fabrique</span></a>'
+                '<a href="/">x</a>')
+        self.assertEqual(page_compare.BRAND.sub("BRAND", page, count=1),
+                         'BRAND<a href="/">x</a>')
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,10 +2,15 @@
 //! (`PhabricatorApplicationTransactionCommentView` from
 //! `DifferentialRevisionEditEngine::buildEditEngineCommentView()`): the
 //! comment actions (`comment-actions`), the remarkup control and the
-//! preview panel, for a viewer who is neither the author nor a reviewer.
+//! preview panel. The revision actions are the ones
+//! `DifferentialRevisionActionTransaction::isActionAvailable()` offers the
+//! viewer: the author's (plan changes, request review, close, abandon,
+//! reclaim, "Foist Upon"), a reviewer's (accept, request changes, resign)
+//! and everyone else's (accept, request changes, commandeer).
 
 use phab_app_differential::storage::Revision;
 use phab_core::{Phid, PhidType};
+use phab_db::{DbError, rows};
 use serde_json::{Map, Value, json};
 
 use super::{Handles, ReviewerRow};
@@ -13,11 +18,20 @@ use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::phui::views::{Button, Icon, ObjectBox};
 use crate::phui::{A, Attrs, Resources, div, javelin_tag, phutil_tag};
+use crate::state::WebState;
 
 /// What the form needs.
 pub(super) struct Facts<'a> {
     pub(super) revision: &'a Revision,
     pub(super) reviewers: &'a [ReviewerRow],
+    /// The viewer, and the reviewers they have authority over
+    /// (`needReviewerAuthority()`).
+    pub(super) viewer: &'a Phid,
+    pub(super) authority: &'a [Phid],
+    /// The diff shown, the revision's active diff.
+    pub(super) active_diff: &'a Phid,
+    pub(super) settings: Settings,
+    pub(super) draft: &'a Draft,
     /// The revision's projects and subscribers, as the edges list them
     /// (newest first).
     pub(super) projects: &'a [Phid],
@@ -28,6 +42,270 @@ pub(super) struct Facts<'a> {
     pub(super) viewer_image: &'a str,
     pub(super) view_data: &'a Value,
     pub(super) chunk_threshold: Option<i64>,
+}
+
+/// The viewer's draft of a comment (`PhabricatorVersionedDraft`) and the
+/// form's version (`loadDraftVersion()`).
+#[derive(Debug, Clone, Default)]
+pub(super) struct Draft {
+    /// The ID of the viewer's latest transaction on the revision.
+    pub(super) version: Option<i64>,
+    /// The draft's comment.
+    pub(super) comment: String,
+}
+
+/// Loads the viewer's draft: one with remarkup metadata or actions goes to
+/// PHP.
+pub(super) async fn load_draft<S: WebState>(
+    state: &S,
+    revision: &Phid,
+    viewer: &Phid,
+) -> Result<Draft, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT id AS version FROM {} WHERE objectPHID = ? AND authorPHID = ? \
+         ORDER BY id DESC LIMIT 1",
+        database.table("differential", "differential_transaction")
+    );
+    let version = phab_db::sqlx::query(&sql)
+        .bind(revision.as_str())
+        .bind(viewer.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .map(|row| rows::int(&row, "version"))
+        .transpose()?;
+    let sql = format!(
+        "SELECT properties FROM {} WHERE objectPHID = ? AND authorPHID = ? \
+         ORDER BY version DESC LIMIT 1",
+        database.table("draft", "draft_versioneddraft")
+    );
+    let properties = phab_db::sqlx::query(&sql)
+        .bind(revision.as_str())
+        .bind(viewer.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .map(|row| rows::json(&row, "properties"))
+        .transpose()?;
+    let mut comment = String::new();
+    if let Some(properties) = properties {
+        let empty = |key: &str| match properties.get(key) {
+            None | Some(Value::Null) => true,
+            Some(Value::Array(items)) => items.is_empty(),
+            Some(Value::Object(items)) => items.is_empty(),
+            Some(_) => false,
+        };
+        if !empty("metadata") || !empty("actions") {
+            return Err(PageError::Fallback("drafts with actions or attachments"));
+        }
+        match properties.get("comment") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(text)) => text.clone_into(&mut comment),
+            Some(_) => return Err(PageError::Fallback("drafts Rust can't read")),
+        }
+    }
+    Ok(Draft { version, comment })
+}
+
+/// The configuration the revision actions read.
+#[derive(Debug, Clone, Copy, Default)]
+#[expect(clippy::struct_excessive_bools, reason = "PHP's configuration flags")]
+pub(super) struct Settings {
+    /// `differential.allow-self-accept`.
+    pub(super) allow_self_accept: bool,
+    /// `differential.always-allow-abandon`.
+    pub(super) always_allow_abandon: bool,
+    /// `differential.always-allow-close`.
+    pub(super) always_allow_close: bool,
+    /// `differential.allow-reopen`.
+    pub(super) allow_reopen: bool,
+    /// `differential.sticky-accept`.
+    pub(super) sticky_accept: bool,
+}
+
+impl Settings {
+    pub(super) fn load(config: &phab_core::config::Config) -> Self {
+        let flag = |key: &str| config.value(key).is_some_and(phab_core::php::is_truthy);
+        Self {
+            allow_self_accept: flag("differential.allow-self-accept"),
+            always_allow_abandon: flag("differential.always-allow-abandon"),
+            always_allow_close: flag("differential.always-allow-close"),
+            allow_reopen: flag("differential.allow-reopen"),
+            sticky_accept: config
+                .value("differential.sticky-accept")
+                .is_none_or(phab_core::php::is_truthy),
+        }
+    }
+}
+
+/// `DifferentialReviewer::isCurrentAction()`.
+fn is_current_action(reviewer: &ReviewerRow, diff: &Phid) -> bool {
+    reviewer
+        .last_action_diff
+        .as_deref()
+        .is_none_or(|action| action == diff.as_str())
+}
+
+/// `DifferentialReviewer::isAccepted()` and `isRejected()`.
+fn has_status(reviewer: &ReviewerRow, status: &str, diff: &Phid, sticky_accept: bool) -> bool {
+    reviewer.status == status
+        && reviewer.voided.is_none()
+        && (is_current_action(reviewer, diff) || (status == "accepted" && sticky_accept))
+}
+
+/// `isViewerReviewerStatusFully()`: the viewer is a reviewer, and every
+/// reviewer they have authority over is in `status` on the active diff.
+fn is_viewer_fully(facts: &Facts<'_>, status: &str) -> bool {
+    if !facts
+        .reviewers
+        .iter()
+        .any(|reviewer| reviewer.phid == *facts.viewer)
+    {
+        return false;
+    }
+    let diff = facts.active_diff;
+    facts
+        .reviewers
+        .iter()
+        .filter(|reviewer| facts.authority.contains(&reviewer.phid))
+        .all(|reviewer| {
+            has_status(reviewer, status, diff, facts.settings.sticky_accept)
+                && reviewer.last_action_diff.as_deref() == Some(diff.as_str())
+        })
+}
+
+/// A revision action: key, label, group and description.
+type RevisionAction = (&'static str, &'static str, &'static str, &'static str);
+
+/// The revision actions the viewer may take, in the edit engine's order
+/// (`getRevisionActionOrderVector()`, then the class names), for a
+/// revision which isn't a draft and broadcasts.
+fn revision_actions(facts: &Facts<'_>) -> Vec<RevisionAction> {
+    let revision = facts.revision;
+    let status = revision.status.as_str();
+    let closed = revision.is_closed();
+    let author = revision.author_phid.as_ref() == Some(facts.viewer);
+    let settings = facts.settings;
+    let viewer_status = facts
+        .reviewers
+        .iter()
+        .find(|reviewer| reviewer.phid == *facts.viewer)
+        .map(|reviewer| reviewer.status.as_str());
+    let mut actions = Vec::new();
+    if author && status != "changes-planned" && !closed {
+        actions.push((
+            "plan-changes",
+            "Plan Changes",
+            "revision",
+            "This revision will be removed from review queues until it is revised.",
+        ));
+    }
+    // Others may request review of drafts only.
+    if author && status != "needs-review" && !closed {
+        actions.push((
+            "request-review",
+            "Request Review",
+            "revision",
+            "This revision will be returned to reviewers for feedback.",
+        ));
+    }
+    if !closed && status == "accepted" && (settings.always_allow_close || author) {
+        actions.push((
+            "close",
+            "Close Revision",
+            "revision",
+            "This revision will be closed.",
+        ));
+    }
+    if status == "published" && settings.allow_reopen {
+        actions.push((
+            "reopen",
+            "Reopen Revision",
+            "revision",
+            "This revision will be reopened for review.",
+        ));
+    }
+    if !closed && (settings.always_allow_abandon || author) {
+        actions.push((
+            "abandon",
+            "Abandon Revision",
+            "revision",
+            "This revision will be abandoned and closed.",
+        ));
+    }
+    if !closed && (settings.allow_self_accept || !author) && !is_viewer_fully(facts, "accepted") {
+        actions.push((
+            "accept",
+            "Accept Revision",
+            "review",
+            "These changes will be approved.",
+        ));
+    }
+    if status == "abandoned" && author {
+        actions.push((
+            "reclaim",
+            "Reclaim Revision",
+            "revision",
+            "This revision will be reclaimed and reopened.",
+        ));
+    }
+    if !closed && !author && !is_viewer_fully(facts, "rejected") {
+        actions.push((
+            "reject",
+            "Request Changes",
+            "review",
+            "This revision will be returned to the author for updates.",
+        ));
+    }
+    if (!closed || status == "abandoned") && !author {
+        actions.push((
+            "commandeer",
+            "Commandeer Revision",
+            "revision",
+            "You will take control of this revision and become its author.",
+        ));
+    }
+    if !closed && viewer_status != Some("resigned") && !facts.authority.is_empty() {
+        actions.push((
+            "resign",
+            "Resign as Reviewer",
+            "review",
+            "You will resign as a reviewer for this change.",
+        ));
+    }
+    actions
+}
+
+/// `DifferentialRevisionAcceptTransaction::getActionOptions()`: whether
+/// "Accept" offers checkboxes (the viewer may accept for a reviewer other
+/// than themselves, or for several).
+fn accept_has_options(facts: &Facts<'_>) -> bool {
+    let mut options: Vec<&Phid> = Vec::new();
+    if !facts
+        .reviewers
+        .iter()
+        .any(|reviewer| reviewer.phid == *facts.viewer)
+    {
+        options.push(facts.viewer);
+    }
+    let (users, others): (Vec<&ReviewerRow>, Vec<&ReviewerRow>) = facts
+        .reviewers
+        .iter()
+        .partition(|reviewer| reviewer.phid.phid_type() == PhidType::USER);
+    for reviewer in users.into_iter().chain(others) {
+        if facts.authority.contains(&reviewer.phid)
+            && !has_status(
+                reviewer,
+                "accepted",
+                facts.active_diff,
+                facts.settings.sticky_accept,
+            )
+        {
+            options.push(&reviewer.phid);
+        }
+    }
+    options.len() > 1 || options.first().is_some_and(|first| *first != facts.viewer)
 }
 
 /// `PhabricatorTypeaheadTokenView::getWireFormat()` of an object's token
@@ -123,6 +401,7 @@ fn tokenizer_action(
     label: &str,
     datasource: &str,
     placeholder: &str,
+    limit: Option<i64>,
     values: &[(String, Value)],
 ) -> Value {
     let markup = tokenizer_markup(resources);
@@ -138,7 +417,7 @@ fn tokenizer_action(
                 "src": format!("/typeahead/class/{datasource}/"),
                 "browseURI": format!("/typeahead/browse/{datasource}/"),
                 "placeholder": placeholder,
-                "limit": null,
+                "limit": limit,
             },
             "value": if value.is_empty() { json!([]) } else { Value::Object(value) },
         },
@@ -328,7 +607,9 @@ fn remarkup_input(resources: &mut Resources, facts: &Facts<'_>) -> String {
             .with("name", "comment")
             .with("class", "remarkup-assist-textarea")
             .with("id", facts.comment_id),
-        Some(""),
+        // `AphrontFormTextAreaControl` starts the value with a newline,
+        // which browsers drop.
+        Some(&format!("\n{}", escape(&facts.draft.comment))),
     );
     javelin_tag(
         resources,
@@ -400,6 +681,25 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
             ));
         }
     }
+    // "Foist Upon", the author field's comment action, is the author's.
+    if let Some(author) = revision
+        .author_phid
+        .as_ref()
+        .filter(|author| *author == facts.viewer)
+    {
+        actions.push((
+            "author".to_owned(),
+            tokenizer_action(
+                resources,
+                "author",
+                "Foist Upon",
+                "PhabricatorPeopleDatasource",
+                "Type a username...",
+                Some(1),
+                &[(author.as_str().to_owned(), token(facts.handles, author)?)],
+            ),
+        ));
+    }
     actions.push((
         "reviewers".to_owned(),
         tokenizer_action(
@@ -408,42 +708,24 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
             "Change Reviewers",
             "DifferentialReviewerDatasource",
             "Type a user, project, or package name...",
+            None,
             &reviewer_values,
         ),
     ));
-    let closed = revision.is_closed();
-    if !closed {
+    for (key, label, group, description) in revision_actions(facts) {
+        if key == "accept" && accept_has_options(facts) {
+            return Err(PageError::Fallback("accepting for other reviewers"));
+        }
+        // Only "Accept" keeps its value: `newEditField()` gives the others
+        // their empty options (`head_key()` of none isn't the viewer).
+        let value = if key == "accept" {
+            json!(true)
+        } else {
+            json!([])
+        };
         actions.push((
-            "accept".to_owned(),
-            static_action(
-                "accept",
-                "Accept Revision",
-                "review",
-                &json!(true),
-                "These changes will be approved.",
-            ),
-        ));
-        actions.push((
-            "reject".to_owned(),
-            static_action(
-                "reject",
-                "Request Changes",
-                "review",
-                &json!([]),
-                "This revision will be returned to the author for updates.",
-            ),
-        ));
-    }
-    if !closed || revision.status == "abandoned" {
-        actions.push((
-            "commandeer".to_owned(),
-            static_action(
-                "commandeer",
-                "Commandeer Revision",
-                "revision",
-                &json!([]),
-                "You will take control of this revision and become its author.",
-            ),
+            key.to_owned(),
+            static_action(key, label, group, &value, description),
         ));
     }
     let mut project_values = Vec::new();
@@ -458,6 +740,7 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
             "Change Project Tags",
             "PhabricatorProjectDatasource",
             "Type a project name...",
+            None,
             &project_values,
         ),
     ));
@@ -476,6 +759,7 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
             "Change Subscribers",
             "PhabricatorMetaMTAMailableDatasource",
             "Type a user, project, package, or mailing list name...",
+            None,
             &subscriber_values,
         ),
     ));
@@ -521,14 +805,30 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
     let action_id = resources.unique_id();
     let input_id = resources.unique_id();
     let place_id = resources.unique_id();
-    let hidden = phutil_tag(
+    // `AphrontFormView`'s hidden inputs (`draft.version`, when the viewer
+    // acted on the revision), then the actions' input.
+    let mut hidden = facts
+        .draft
+        .version
+        .map(|version| {
+            phutil_tag(
+                "input",
+                &Attrs::new()
+                    .with("type", "hidden")
+                    .with("name", "draft.version")
+                    .with("value", version.to_string()),
+                None,
+            )
+        })
+        .unwrap_or_default();
+    hidden.push_str(&phutil_tag(
         "input",
         &Attrs::new()
             .with("type", "hidden")
             .with("name", "editengine.actions")
             .with("id", &input_id),
         None,
-    );
+    ));
     let invisi_bar = phutil_tag(
         "div",
         &Attrs::new()

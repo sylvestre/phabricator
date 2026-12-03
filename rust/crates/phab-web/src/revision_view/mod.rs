@@ -23,10 +23,10 @@
 //! revisions not broadcasting, diffs with buildables or local commits,
 //! large diffs, moved and copied files, generated files, Mozilla's AI
 //! change box and uplift requests, flags, referenced files, subscribers
-//! other than users, viewers who are the author or a reviewer (their
-//! comment actions), drafts of comments, the paths panel shown, revisions
-//! whose view or edit policy isn't public or "All Users", and what
-//! [`timeline`] leaves.
+//! other than users, accepting for other reviewers (the accept action's
+//! checkboxes), drafts of comments with actions or attachments, the paths
+//! panel shown, revisions whose view or edit policy isn't public or "All
+//! Users", and what [`timeline`] leaves.
 
 mod adjust;
 mod comment;
@@ -150,6 +150,45 @@ async fn load_reviewers<S: WebState>(
         })
         .collect::<Result<_, DbError>>()
         .map_err(PageError::from)
+}
+
+/// `loadReviewerAuthority()`: the reviewers the viewer acts as, themselves
+/// and the projects they are a member of; none for the author, unless
+/// `differential.allow-self-accept`.
+async fn reviewer_authority<S: WebState>(
+    state: &S,
+    revision: &Revision,
+    reviewers: &[ReviewerRow],
+    viewer: &Phid,
+    settings: comment::Settings,
+) -> Result<Vec<Phid>, PageError> {
+    if !settings.allow_self_accept && revision.author_phid.as_ref() == Some(viewer) {
+        return Ok(Vec::new());
+    }
+    let projects: Vec<Phid> = reviewers
+        .iter()
+        .filter(|reviewer| reviewer.phid.phid_type() == PhidType::PROJECT)
+        .map(|reviewer| reviewer.phid.clone())
+        .collect();
+    let member_of = if projects.is_empty() {
+        Vec::new()
+    } else {
+        edges::load_edges(
+            state.database(),
+            &projects,
+            &[edges::PROJECT_MATERIALIZED_MEMBER],
+            Some(std::slice::from_ref(viewer)),
+        )
+        .await?
+        .into_iter()
+        .map(|edge| edge.src)
+        .collect()
+    };
+    Ok(reviewers
+        .iter()
+        .filter(|reviewer| reviewer.phid == *viewer || member_of.contains(&reviewer.phid))
+        .map(|reviewer| reviewer.phid.clone())
+        .collect())
 }
 
 /// Whether a query finds a row.
@@ -532,9 +571,6 @@ pub(crate) async fn render<S: WebState>(
         .author_phid
         .clone()
         .ok_or(PageError::Fallback("revisions without an author"))?;
-    if author_phid == user.phid {
-        return Err(PageError::Fallback("the author's comment actions"));
-    }
     let properties = revision_properties(state, &revision.phid).await?;
     if properties
         .get("wasBroadcast")
@@ -589,32 +625,8 @@ pub(crate) async fn render<S: WebState>(
         return Err(PageError::Fallback("local commits"));
     }
     let reviewers = load_reviewers(state, &revision.phid).await?;
-    if reviewers.iter().any(|reviewer| reviewer.phid == user.phid) {
-        return Err(PageError::Fallback("the reviewers' comment actions"));
-    }
-    if reviewers
-        .iter()
-        .any(|reviewer| reviewer.phid.phid_type() == PhidType::PROJECT)
-    {
-        // `hasAuthority()` and the accept action's options.
-        let projects: Vec<Phid> = reviewers
-            .iter()
-            .filter(|reviewer| reviewer.phid.phid_type() == PhidType::PROJECT)
-            .map(|reviewer| reviewer.phid.clone())
-            .collect();
-        let members = edges::load_destination_phids(
-            database,
-            &projects,
-            &[edges::PROJECT_HAS_MEMBER],
-            Some(std::slice::from_ref(&user.phid)),
-        )
-        .await?;
-        if !members.is_empty() {
-            return Err(PageError::Fallback(
-                "reviewers the viewer has authority over",
-            ));
-        }
-    }
+    let settings = comment::Settings::load(config);
+    let authority = reviewer_authority(state, &revision, &reviewers, &user.phid, settings).await?;
     if reviewers.iter().any(|reviewer| {
         !matches!(
             reviewer.phid.phid_type(),
@@ -677,17 +689,7 @@ pub(crate) async fn render<S: WebState>(
     {
         return Err(PageError::Fallback("flagged revisions"));
     }
-    if exists(
-        state,
-        "draft",
-        "draft_versioneddraft",
-        "objectPHID = ? AND authorPHID = ?",
-        &[revision.phid.as_str(), user.phid.as_str()],
-    )
-    .await?
-    {
-        return Err(PageError::Fallback("drafts of comments"));
-    }
+    let draft = comment::load_draft(state, &revision.phid, &user.phid).await?;
     let muted = !edges::load_destination_phids(
         database,
         std::slice::from_ref(&revision.phid),
@@ -894,7 +896,7 @@ pub(crate) async fn render<S: WebState>(
                 bugzilla,
                 summary: summary.clone(),
                 test_plan: test_plan.clone(),
-                viewer: &user.phid,
+                authority: &authority,
             },
         ) {
             Ok(html) => main.push_str(&html),
@@ -928,6 +930,10 @@ pub(crate) async fn render<S: WebState>(
                 action_list_id: &action_list_id,
                 csrf: &viewer.csrf_token,
                 subscribed: subscribers.contains(&user.phid),
+                auto_subscribed: author_phid == user.phid
+                    || reviewers.iter().any(|reviewer| {
+                        reviewer.phid == user.phid && reviewer.status != "resigned"
+                    }),
                 muted,
                 projects: &projects,
                 subscribers: &subscribers,
@@ -970,6 +976,11 @@ pub(crate) async fn render<S: WebState>(
             &comment::Facts {
                 revision: &revision,
                 reviewers: &reviewers,
+                viewer: &user.phid,
+                authority: &authority,
+                active_diff: &target.phid,
+                settings,
+                draft: &draft,
                 projects: &projects,
                 subscribers: &subscribers,
                 handles: &handles,
@@ -1092,7 +1103,8 @@ struct DetailFacts<'a> {
     /// The rendered summary and test plan, with their metadata marks.
     summary: Option<String>,
     test_plan: Option<String>,
-    viewer: &'a Phid,
+    /// The reviewers the viewer has authority over, highlighted.
+    authority: &'a [Phid],
 }
 
 /// `DifferentialReviewersView`: the reviewers' links render first, then
@@ -1102,6 +1114,7 @@ fn reviewers_view(
     handles: &Handles,
     reviewers: &[&ReviewerRow],
     target: &DiffRow,
+    authority: &[Phid],
 ) -> Result<String, PageError> {
     let (head, tail): (Vec<&&ReviewerRow>, Vec<&&ReviewerRow>) = reviewers
         .iter()
@@ -1157,7 +1170,7 @@ fn reviewers_view(
         items.push(StatusItem {
             icon: Some((format!("{icon} {color}"), Some(label.to_owned()))),
             target: target_html,
-            highlighted: false,
+            highlighted: authority.contains(&reviewer.phid),
         });
     }
     Ok(layout::status_list(resources, &items))
@@ -1182,7 +1195,7 @@ fn details_box(
         .iter()
         .filter(|reviewer| reviewer.phid.phid_type() != PhidType::USER)
         .collect();
-    let _ = facts.viewer;
+    let authority = facts.authority;
     let summary = facts.summary.clone();
     let test_plan = facts.test_plan.clone();
     let bug_id = facts.bug_id;
@@ -1200,13 +1213,13 @@ fn details_box(
             } else {
                 properties.push((
                     "Reviewers",
-                    reviewers_view(resources, handles, &users, &target)?,
+                    reviewers_view(resources, handles, &users, &target, authority)?,
                 ));
             }
             if !projects.is_empty() {
                 properties.push((
                     "Group Reviewers",
-                    reviewers_view(resources, handles, &projects, &target)?,
+                    reviewers_view(resources, handles, &projects, &target, authority)?,
                 ));
             }
             let bug = if bug_id == 0 {
@@ -1292,6 +1305,7 @@ struct CurtainFacts<'a> {
     action_list_id: &'a str,
     csrf: &'a str,
     subscribed: bool,
+    auto_subscribed: bool,
     muted: bool,
     projects: &'a [Phid],
     subscribers: &'a [Phid],
@@ -1370,7 +1384,20 @@ fn curtain(
             icon: Some("fa-history".to_owned()),
             ..Action::link("New Changes", format!("/D{id}/new/"))
         },
-        if facts.subscribed {
+        if facts.auto_subscribed {
+            // `isAutomaticallySubscribed()`: the author and the reviewers
+            // who haven't resigned.
+            Action {
+                icon: Some("fa-check-circle lightgreytext".to_owned()),
+                workflow: true,
+                disabled: true,
+                form_csrf: Some(facts.csrf.to_owned()),
+                ..Action::link(
+                    "Automatically Subscribed",
+                    format!("/subscriptions/add/{phid}/"),
+                )
+            }
+        } else if facts.subscribed {
             Action {
                 icon: Some("fa-minus-circle".to_owned()),
                 workflow: true,
@@ -1389,7 +1416,7 @@ fn curtain(
             Action {
                 icon: Some("fa-volume-off".to_owned()),
                 workflow: true,
-                color: Some("red"),
+                color: Some("action-item-red"),
                 ..Action::link(
                     "Unmute Notifications",
                     format!("/subscriptions/mute/{phid}/"),

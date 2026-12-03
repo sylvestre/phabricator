@@ -10,10 +10,11 @@
 //! which they throw away (`DifferentialTransaction::getTitle()` renders the
 //! author before handing the title to the modular type), and the comments
 //! of every transaction render at once when the first event's content does
-//! (`getOrBuildEngine()`).
+//! (`getOrBuildEngine()`). The viewer's comments hide the events before
+//! the latest of them, which PHP builds but doesn't render, behind a "Show
+//! Older Changes" link; the viewer may edit and remove their comments.
 //!
-//! Left to PHP: more than a page of transactions, timelines the viewer
-//! commented on (older events hidden), transaction types and titles not
+//! Left to PHP: more than a page of transactions, transaction types and titles not
 //! ported (custom fields, buildables, commits, edges other than projects,
 //! legacy actions), deleted or removed comments, silent, MFA and lock
 //! override transactions, inline comments on other diffs (moved forward by
@@ -733,6 +734,9 @@ pub(super) struct Timeline {
     transactions: Vec<Transaction>,
     /// The groups of events, in order.
     groups: Vec<Vec<Event>>,
+    /// When the viewer commented: the first group shown, and the ID of
+    /// its first transaction (the pager's next page).
+    hidden: Option<(usize, i64)>,
     /// The rendered comments of every transaction, in order, with their
     /// metadata marks.
     markup: Vec<String>,
@@ -799,6 +803,13 @@ pub(super) async fn load<S: WebState>(
         if !matches!(view_policy.as_str(), "public" | "users") {
             return Err(PageError::Fallback("transactions with custom policies"));
         }
+        // Only the author edits a comment: `hasAutomaticCapability()`, and
+        // the edit policy is the author or no one.
+        let author = rows::text(row, "authorPHID")?;
+        let edit_policy = rows::text(row, "editPolicy")?;
+        if edit_policy != author && edit_policy != "no-one" {
+            return Err(PageError::Fallback("transactions with custom policies"));
+        }
         let source = rows::json(row, "contentSource")?;
         let source = match source.get("source").and_then(Value::as_str) {
             Some("conduit") => "Conduit",
@@ -817,7 +828,7 @@ pub(super) async fn load<S: WebState>(
             Transaction {
                 id: rows::int(row, "id")?,
                 phid: Phid::new(rows::text(row, "phid")?),
-                author: Phid::new(rows::text(row, "authorPHID")?),
+                author: Phid::new(author),
                 object: revision.phid.clone(),
                 kind: rows::text(row, "transactionType")?,
                 old: rows::json(row, "oldValue")?,
@@ -1088,19 +1099,16 @@ pub(super) async fn load<S: WebState>(
             display.push(vec![entry]);
         }
     }
-    // The viewer's comments hide what came before them.
+    // `buildEvents()` with hiding: the groups before the viewer's latest
+    // comment are hidden, unless that would hide only a few (the two
+    // groups at each end are never examined).
     let count = display.len();
-    for (index, group) in display.iter().enumerate() {
-        if index >= 2
-            && index + 2 < count
-            && group.iter().any(|(transaction, _)| {
-                let transaction = &loaded[*transaction];
-                transaction.author == viewer.user.phid && transaction.kind == "core:comment"
-            })
-        {
-            return Err(PageError::Fallback("timelines the viewer commented on"));
-        }
-    }
+    let shown_from = (2..count.saturating_sub(2)).rev().find(|index| {
+        display[*index].iter().any(|(transaction, _)| {
+            let transaction = &loaded[*transaction];
+            transaction.author == viewer.user.phid && transaction.kind == "core:comment"
+        })
+    });
     let mut groups = Vec::new();
     for mut group in display {
         group.sort_by_key(|(index, _)| {
@@ -1128,9 +1136,15 @@ pub(super) async fn load<S: WebState>(
         }
         groups.push(events);
     }
+    // The pager's next page starts at the first transaction shown.
+    let hidden = shown_from.map(|index| {
+        let first: &Event = &groups[index][0];
+        (index, loaded[first.transaction].id)
+    });
     Ok(Timeline {
         transactions: loaded,
         groups,
+        hidden,
         markup,
         paths,
         viewer: viewer.user.phid.clone(),
@@ -1310,7 +1324,8 @@ impl Timeline {
         resources.require("phui-timeline-view-css");
         let spacer = div("phui-timeline-event-view phui-timeline-spacer", "");
         let mut rendered = Vec::new();
-        for events in built {
+        let shown_from = self.hidden.map_or(0, |(index, _)| index);
+        for events in built.into_iter().skip(shown_from) {
             rendered.push(self.render_event(
                 resources,
                 handles,
@@ -1318,7 +1333,7 @@ impl Timeline {
                 quote_target,
                 quote_ref,
                 &events,
-            )?);
+            ));
         }
         let mut body = phutil_tag(
             "h3",
@@ -1326,6 +1341,46 @@ impl Timeline {
             Some("Event Timeline"),
         );
         body.push_str(&spacer);
+        if let Some((_, after)) = self.hidden {
+            // `PHUITimelineView::buildEvents()`: the pager's next page,
+            // with the quote target.
+            let object = self
+                .transactions
+                .first()
+                .map_or("", |first| first.object.as_str());
+            let link = javelin_tag(
+                resources,
+                "a",
+                Attrs::new()
+                    .with(
+                        "href",
+                        format!(
+                            "/transactions/showolder/{object}/?after={after}&quoteTargetID={}\
+                             &quoteRef={}",
+                            String::from_utf8_lossy(&phab_remarkup::uri::rawurlencode(
+                                quote_target.as_bytes()
+                            )),
+                            String::from_utf8_lossy(&phab_remarkup::uri::rawurlencode(
+                                quote_ref.as_bytes()
+                            ))
+                        ),
+                    )
+                    .with("mustcapture", true)
+                    .with("sigil", "show-older-link"),
+                Some("Show Older Changes"),
+            );
+            body.push_str(&javelin_tag(
+                resources,
+                "div",
+                Attrs::new()
+                    .with("sigil", "show-older-block")
+                    .with("class", "phui-timeline-older-transactions-are-hidden"),
+                Some(&format!(
+                    "Changes from before your most recent comment are hidden. {link}"
+                )),
+            ));
+            body.push_str(&spacer);
+        }
         body.push_str(&rendered.join(&spacer));
         body.push_str(&spacer);
         Ok(phutil_tag(
@@ -1347,7 +1402,7 @@ impl Timeline {
         quote_target: &str,
         quote_ref: &str,
         events: &[BuiltEvent<'_>],
-    ) -> Result<String, PageError> {
+    ) -> String {
         let first = &self.transactions[events[0].0.transaction];
         let anchor = first.id.to_string();
         // The menu: each event's items.
@@ -1358,12 +1413,20 @@ impl Timeline {
             if transaction.kind != "core:comment" {
                 continue;
             }
-            if transaction.author == self.viewer {
-                return Err(PageError::Fallback("the viewer's own comments"));
-            }
+            // The author's comments are editable and removable (the
+            // revision lets everyone who sees it interact).
+            let is_own = transaction.author == self.viewer && transaction.has_comment();
             let is_edited = transaction.comment_version > 1;
             edited |= is_edited;
             let phid = transaction.phid.as_str();
+            if is_own {
+                items.push(Action {
+                    icon: Some("fa-pencil".to_owned()),
+                    sigils: vec!["transaction-edit"],
+                    metadata: Some(json!({ "anchor": anchor })),
+                    ..Action::link("Edit Comment", format!("/transactions/edit/{phid}/"))
+                });
+            }
             if transaction.has_comment() {
                 items.push(Action {
                     icon: Some("fa-quote-left".to_owned()),
@@ -1390,6 +1453,16 @@ impl Timeline {
                         "View Edit History",
                         format!("/transactions/history/{phid}/"),
                     )
+                });
+            }
+            if is_own {
+                items.push(Action::divider());
+                items.push(Action {
+                    icon: Some("fa-trash-o".to_owned()),
+                    sigils: vec!["transaction-remove"],
+                    metadata: Some(json!({ "anchor": anchor })),
+                    color: Some("action-item-red"),
+                    ..Action::link("Remove Comment", format!("/transactions/remove/{phid}/"))
                 });
             }
         }
@@ -1544,7 +1617,7 @@ impl Timeline {
         if let Some(color) = events.iter().find_map(|(event, _, _)| event.color) {
             outer.push(format!("phui-timeline-{color}"));
         }
-        Ok(javelin_tag(
+        javelin_tag(
             resources,
             "div",
             Attrs::new()
@@ -1555,7 +1628,7 @@ impl Timeline {
                     json!({ "phid": first.phid.as_str(), "anchor": anchor }),
                 ),
             Some(&div(&format!("phui-timeline-event-view {class}"), &content)),
-        ))
+        )
     }
 }
 

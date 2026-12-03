@@ -864,6 +864,20 @@ async fn the_home_page_renders_in_both_styles() {
     test_db.drop_databases().await;
 }
 
+/// Checks that `path` renders in the Phabricator style for alice, with
+/// `expected`.
+async fn assert_page_contains(test_db: &TestDatabase, path: &str, expected: &[&str]) {
+    let response = get(test_db, path, Some(ALICE)).await;
+    let status = response.status();
+    let headers = response.headers().clone();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {headers:?} {page}");
+    assert_eq!(headers["x-phab-style"], "phabricator");
+    for expected in expected {
+        assert!(page.contains(expected), "{path}: {expected}: {page}");
+    }
+}
+
 /// Bob's revision D2, with a diff of two files, its creation and a comment
 /// by bob; bob's profile image.
 async fn insert_bobs_revision(test_db: &TestDatabase) {
@@ -918,9 +932,19 @@ async fn the_revision_page_renders_in_both_styles() {
         return;
     };
     insert_bobs_revision(&test_db).await;
-    // Alice reviews D2: her actions are PHP's.
-    let response = get(&test_db, "/D2", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "the reviewers' comment actions");
+    // Alice reviews D2: she may accept, request changes or resign, her
+    // line is highlighted and she is subscribed as a reviewer.
+    assert_page_contains(
+        &test_db,
+        "/D2",
+        &[
+            r#"<optgroup label="Review Actions"><option value="accept">Accept Revision</option><option value="reject">Request Changes</option><option value="resign">Resign as Reviewer</option></optgroup><optgroup label="Revision Actions"><option value="commandeer">Commandeer Revision</option></optgroup>"#,
+            r#"<tr class="phui-status-item-highlighted ">"#,
+            r"fa-check-circle lightgreytext grey phabricator-action-view-icon",
+            "Automatically Subscribed",
+        ],
+    )
+    .await;
     test_db
         .execute("DELETE FROM `{ns}_differential`.differential_reviewer WHERE id = 2")
         .await;
@@ -946,7 +970,7 @@ async fn the_revision_page_renders_in_both_styles() {
             r#"<td class="right aphront-table-view-nodevice">2 lines</td>"#,
             r#"<div class="differential-loading">Loading...</div>"#,
             r#"<option value="accept">Accept Revision</option>"#,
-            r#"<textarea name="comment" class="remarkup-assist-textarea" id="UQ0_2"></textarea>"#,
+            "<textarea name=\"comment\" class=\"remarkup-assist-textarea\" id=\"UQ0_2\">\n</textarea>",
             "differential-populate",
         ],
     )
@@ -956,9 +980,8 @@ async fn the_revision_page_renders_in_both_styles() {
     assert_eq!(fallback_reason(&response), "a query string");
     let response = get(&test_db, "/D2/new/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "the new changes of a revision");
-    // So are the author's page and flagged revisions.
-    let response = get(&test_db, "/D1", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "the author's comment actions");
+
+    // Flagged revisions are PHP's.
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_flag`.flag (ownerPHID, type, objectPHID, reasonPHID, color, \
@@ -968,5 +991,115 @@ async fn the_revision_page_renders_in_both_styles() {
         .await;
     let response = get(&test_db, "/D2", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "flagged revisions");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn the_revision_page_shows_the_authors_actions_and_drafts() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_reviewer WHERE id = 2")
+        .await;
+    // Alice's own revision: the author's actions, her comment's menu, and
+    // the form's version (her latest transaction).
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_differential`.differential_revision SET authorPHID = '{ALICE_PHID}'; \
+             UPDATE `{{ns}}_differential`.differential_transaction \
+             SET authorPHID = '{ALICE_PHID}', editPolicy = '{ALICE_PHID}' WHERE id = 31"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/D2",
+        &[
+            r#"<optgroup label="Revision Actions"><option value="plan-changes">Plan Changes</option><option value="request-review">Request Review</option><option value="close">Close Revision</option><option value="abandon">Abandon Revision</option></optgroup><option value="author">Foist Upon</option><option value="reviewers">Change Reviewers</option>"#,
+            r#"<input type="hidden" name="draft.version" value="31" /><input type="hidden" name="editengine.actions""#,
+            // The comment's menu, in its JSON.
+            r"\/transactions\/edit\/PHID-XACT-DREV-comment02\/\&quot; class=\&quot;phabricator-action-view-item\&quot; data-sigil=\&quot;transaction-edit\&quot;",
+            r"action-has-icon action-item-red\&quot; style=\&quot;\&quot;\u003e\u003ca href=\&quot;\/transactions\/remove\/PHID-XACT-DREV-comment02\/",
+        ],
+    )
+    .await;
+    // Her draft fills the comment box; one with actions is PHP's.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_draft`.draft_versioneddraft (objectPHID, authorPHID, version, \
+               properties, dateCreated, dateModified) VALUES \
+             ('PHID-DREV-two', '{ALICE_PHID}', 31, \
+               '{{\"comment\":\"Half <done>\",\"metadata\":[],\"actions\":[]}}', 1, 1)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/D2",
+        &["id=\"UQ0_2\">\nHalf &lt;done&gt;</textarea>"],
+    )
+    .await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_draft`.draft_versioneddraft \
+             SET properties = '{\"comment\":\"\",\"actions\":[{\"type\":\"accept\"}]}'",
+        )
+        .await;
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "drafts with actions or attachments"
+    );
+    test_db
+        .execute("DELETE FROM `{ns}_draft`.draft_versioneddraft")
+        .await;
+
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn the_revision_page_hides_what_came_before_the_viewers_comment() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // Four more comments, the first of them alice's.
+    for (id, author, text) in [
+        (32, ALICE_PHID, "Second."),
+        (33, BOB_PHID, "Third."),
+        (34, BOB_PHID, "Fourth."),
+        (35, BOB_PHID, "Fifth."),
+    ] {
+        let date = (id - 30) * 1000;
+        test_db
+            .execute(&format!(
+                "INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, \
+                   authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+                   transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+                   dateModified) VALUES \
+                 ({id}, 'PHID-XACT-DREV-comment{id}', '{author}', 'PHID-DREV-two', 'public', \
+                   '{author}', 'PHID-XCMT-comment{id}', 1, 'core:comment', 'null', 'null', \
+                   '{{\"source\":\"web\"}}', '{{}}', {date}, {date}); \
+                 INSERT INTO `{{ns}}_differential`.differential_transaction_comment (phid, \
+                   transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+                   contentSource, isDeleted, dateCreated, dateModified, revisionPHID, \
+                   changesetID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, \
+                   replyToCommentPHID, attributes) VALUES \
+                 ('PHID-XCMT-comment{id}', 'PHID-XACT-DREV-comment{id}', '{author}', 'public', \
+                   '{author}', 1, '{text}', '{{}}', 0, {date}, {date}, 'PHID-DREV-two', NULL, 0, \
+                   0, 0, NULL, 0, NULL, '{{}}')"
+            ))
+            .await;
+    }
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    let page = text(response).await;
+    assert!(
+        page.contains(
+            r#"<div class="phui-timeline-older-transactions-are-hidden" data-sigil="show-older-block">Changes from before your most recent comment are hidden. <a href="/transactions/showolder/PHID-DREV-two/?after=32&amp;quoteTargetID=UQ0_2&amp;quoteRef=D2" data-mustcapture="1" data-sigil="show-older-link">Show Older Changes</a></div>"#
+        ),
+        "{page}"
+    );
+    assert!(!page.contains("created this revision."), "{page}");
+    assert!(page.contains("<p>Fifth.</p>"), "{page}");
     test_db.drop_databases().await;
 }
