@@ -5,7 +5,8 @@
 //!
 //! Left to PHP: searches (`?grep=`), the other views of a file (raw,
 //! `?before=`, document engines), binary, image, notebook and very large
-//! files, Git LFS, and directories of a branch with lint.
+//! files, and directories of a branch with lint. Git LFS pointers are
+//! files like the others since Bug 2077950 removed Git LFS.
 
 use std::fmt::Write as _;
 
@@ -706,9 +707,6 @@ async fn file<S: WebState>(
         .ok_or(PageError::Fallback("a very large file"))?;
     if data.contains(&0) {
         return Err(PageError::Fallback("a binary file"));
-    }
-    if data.starts_with(b"version https://git-lfs.github.com/spec/v1") {
-        return Err(PageError::Fallback("a Git LFS pointer"));
     }
     let text =
         String::from_utf8(data).map_err(|_| PageError::Fallback("a file which isn't UTF-8"))?;
