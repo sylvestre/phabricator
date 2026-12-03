@@ -1290,6 +1290,14 @@ async fn forms(test_db: &TestDatabase) {
     // The edit form of a plan: its name.
     let page = page_as(test_db, "/harbormaster/plan/edit/1/", ROOT).await;
     assert!(page.contains("Edit Build Plan: Try</h1>"), "{page}");
+    assert!(
+        page.contains("name=\"policy.edit\" value=\"admin\""),
+        "{page}"
+    );
+    assert!(
+        page.contains("name=\"projectPHIDs[]\" value=\"PHID-PROJ-hush\""),
+        "{page}"
+    );
     assert_eq!(
         fallback(test_db, "/harbormaster/plan/edit/1/", Some(ALICE)).await,
         "policy exceptions"
@@ -1300,14 +1308,23 @@ async fn forms(test_db: &TestDatabase) {
         &[
             ("editEngine", "true"),
             ("name", "Try builds"),
+            ("policy.view", "users"),
             ("policy.edit", "admin"),
+            ("projectPHIDs[]", "PHID-PROJ-hush"),
+            ("projectPHIDs[]", "PHID-PROJ-ci"),
         ],
     )
     .await;
     assert_eq!(response.status(), StatusCode::FOUND);
     for (pairs, reason) in [
         (
-            &[("editEngine", "true"), ("name", "Try builds")][..],
+            &[
+                ("editEngine", "true"),
+                ("name", "Try builds"),
+                ("policy.view", "users"),
+                ("policy.edit", "admin"),
+                ("projectPHIDs", "PHID-PROJ-ci,PHID-PROJ-hush"),
+            ][..],
             "edits without effect",
         ),
         (
@@ -1315,16 +1332,43 @@ async fn forms(test_db: &TestDatabase) {
                 ("editEngine", "true"),
                 ("name", "x"),
                 ("policy.view", "admin"),
+                ("policy.edit", "admin"),
             ][..],
             "policy changes",
+        ),
+        // A tag less, or none: PHP removes them.
+        (
+            &[
+                ("editEngine", "true"),
+                ("name", "x"),
+                ("policy.view", "users"),
+                ("policy.edit", "admin"),
+                ("projectPHIDs[0]", "PHID-PROJ-ci"),
+            ][..],
+            "tag or subscriber changes",
         ),
         (
             &[
                 ("editEngine", "true"),
                 ("name", "x"),
-                ("projectPHIDs[0]", "PHID-PROJ-ci"),
+                ("policy.view", "users"),
+                ("policy.edit", "admin"),
             ][..],
-            "tags and subscribers",
+            "tag or subscriber changes",
+        ),
+        // PHP reads missing policies as null, which it fails to save.
+        (
+            &[("editEngine", "true"), ("name", "Try builds")][..],
+            "a form post without its policies",
+        ),
+        (
+            &[
+                ("editEngine", "true"),
+                ("policy.view", "users"),
+                ("policy.edit", "admin"),
+                ("projectPHIDs", "PHID-PROJ-ci,PHID-PROJ-hush"),
+            ][..],
+            "a form post without one of its fields",
         ),
         (&[("name", "x")][..], "posts which aren't the edit form's"),
     ] {

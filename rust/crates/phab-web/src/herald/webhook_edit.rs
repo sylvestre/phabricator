@@ -8,8 +8,10 @@
 //!
 //! Left to PHP (`421`, before writing): creating webhooks
 //! (`/herald/webhook/edit/`), edit actions, posts which change the
-//! policies or post tags, what PHP's validation refuses (an empty or too
-//! long name or URI, a URI `requireValidRemoteURIForFetch()` refuses, an
+//! policies or the tags, or don't post one of the fields (PHP reads a
+//! missing field as empty: a validation error, a null policy it fails to
+//! save, no tags), what PHP's validation refuses (an empty or too long
+//! name or URI, a URI `requireValidRemoteURIForFetch()` refuses, an
 //! unknown status), edits without effect (PHP saves the webhook anyway),
 //! posts which aren't the form's (no `editEngine`), workflow requests,
 //! invalid CSRF tokens and read-only installs. Webhooks the viewer can't
@@ -25,7 +27,7 @@ use axum::response::{IntoResponse, Response};
 use phab_app_herald::webhook::Webhook;
 use phab_conduit::MethodError;
 use phab_conduit::edit::{Planned, Publication};
-use phab_core::PhidType;
+use phab_core::{Phid, PhidType};
 use phab_db::editor::WEB_SOURCE;
 use serde_json::json;
 
@@ -67,6 +69,10 @@ pub(crate) struct EditPage {
     webhook_uri: String,
     status: String,
     statuses: &'static [(&'static str, &'static str)],
+    /// The fields the form keeps: the policies and the tags.
+    view_policy: String,
+    edit_policy: String,
+    tags: Vec<Phid>,
 }
 
 /// `GET|POST /herald/webhook/edit/<id>/`.
@@ -81,6 +87,13 @@ pub(crate) async fn edit<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     let hook = load_hook(state, &viewer, &id, true).await?;
+    let tags = phab_db::edges::load_destination_phids(
+        state.database(),
+        std::slice::from_ref(&hook.phid),
+        &[phab_db::edges::OBJECT_HAS_PROJECT],
+        None,
+    )
+    .await?;
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if request.exists("__ajax__") || request.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));
@@ -94,6 +107,9 @@ pub(crate) async fn edit<S: WebState>(
             webhook_uri: hook.webhook_uri.clone(),
             status: hook.status.clone(),
             statuses: &STATUSES,
+            view_policy: hook.view_policy.clone(),
+            edit_policy: hook.edit_policy.clone(),
+            tags,
         })
         .into_response());
     }
@@ -107,24 +123,26 @@ pub(crate) async fn edit<S: WebState>(
     }
 
     // Fields Rust doesn't edit must keep their values.
-    for (key, value) in [
-        ("policy.view", &hook.view_policy),
-        ("policy.edit", &hook.edit_policy),
-    ] {
-        if request.str(key).is_some_and(|posted| posted != value) {
-            return Err(PageError::Fallback("policy changes"));
-        }
-    }
-    if web_edit::posts_field(&request, "projectPHIDs") {
-        return Err(PageError::Fallback("tags"));
-    }
+    web_edit::check_kept_fields(
+        &request,
+        &[
+            ("policy.view", &hook.view_policy),
+            ("policy.edit", &hook.edit_policy),
+        ],
+        &[("projectPHIDs", &tags)],
+    )?;
 
-    // `readValueFromSubmit()`: a field missing from the post keeps its
-    // value.
-    let field = |key: &str, value: &str| request.str(key).unwrap_or(value).to_owned();
-    let name = field("name", &hook.name);
-    let webhook_uri = field("uri", &hook.webhook_uri);
-    let status = field("status", &hook.status);
+    // `readValueFromSubmit()`: a field missing from the post is null,
+    // which PHP's validation refuses.
+    let field = |key: &str| {
+        request
+            .str(key)
+            .map(str::to_owned)
+            .ok_or(PageError::Fallback("a form post without one of its fields"))
+    };
+    let name = field("name")?;
+    let webhook_uri = field("uri")?;
+    let status = field("status")?;
     if [&name, &webhook_uri, &status]
         .iter()
         .any(|value| value.contains('\r'))

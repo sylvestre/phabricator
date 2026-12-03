@@ -561,15 +561,55 @@ pub(crate) fn check_form_post<S: WebState>(
     Ok(())
 }
 
-/// Whether the request posts the edit field `key`, as a value or as an
-/// array (`key[...]`).
-pub(crate) fn posts_field(request: &LoginRequest, key: &str) -> bool {
-    request.passthrough_parameters().iter().any(|(name, _)| {
-        name == key
-            || name
-                .strip_prefix(key)
-                .is_some_and(|rest| rest.starts_with('['))
-    })
+/// The PHIDs a tokenizer field posts (`AphrontPHIDListHTTPParameterType`):
+/// `key[]` values, or a comma-separated `key`.
+fn posted_phids(request: &LoginRequest, key: &str) -> Vec<String> {
+    let array = request.array(key);
+    if array.is_empty() {
+        request
+            .str(key)
+            .map(crate::project_edit::str_list)
+            .unwrap_or_default()
+    } else {
+        array.into_iter().map(|(_, value)| value).collect()
+    }
+}
+
+/// The checks of the edit engine fields a Rust form keeps as they are.
+/// `readValueFromSubmit()` reads a field missing from the post as its HTTP
+/// type's default: null for a policy (PHP saves it and the query fails)
+/// and an empty list for a tokenizer (which removes the object's tags or
+/// subscribers). So the post must give each policy, and each tokenizer
+/// its current PHIDs (in any order); the other posts go to PHP.
+pub(crate) fn check_kept_fields(
+    request: &LoginRequest,
+    policies: &[(&str, &str)],
+    tokenizers: &[(&str, &[Phid])],
+) -> Result<(), PageError> {
+    for (key, current) in policies {
+        match request.str(key) {
+            None => return Err(PageError::Fallback("a form post without its policies")),
+            Some(posted) if posted != *current => {
+                return Err(PageError::Fallback("policy changes"));
+            }
+            Some(_) => {}
+        }
+    }
+    for (key, current) in tokenizers {
+        let mut posted = posted_phids(request, key);
+        posted.sort_unstable();
+        posted.dedup();
+        let mut current: Vec<String> = current
+            .iter()
+            .map(|phid| phid.as_str().to_owned())
+            .collect();
+        current.sort_unstable();
+        current.dedup();
+        if posted != current {
+            return Err(PageError::Fallback("tag or subscriber changes"));
+        }
+    }
+    Ok(())
 }
 
 /// The redirect PHP answers a saved form with (`AphrontRedirectResponse`

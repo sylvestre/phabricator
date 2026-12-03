@@ -31,6 +31,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web::{self as harbormaster, Lookup, Plan, PlanChange};
+use phab_core::Phid;
 
 use super::command::digits;
 use super::plan::{BEHAVIORS, plan_option};
@@ -351,31 +352,43 @@ pub(crate) struct PlanEditPage {
     id: i64,
     plan_name: String,
     name: String,
+    /// The fields the form keeps: the policies, tags and subscribers.
+    view_policy: String,
+    edit_policy: String,
+    tags: Vec<Phid>,
+    subscribers: Vec<Phid>,
 }
 
-/// The fields of an edit engine form Rust doesn't edit: the policies must
-/// keep their values, and tags and subscribers must not be posted.
-fn check_unported_fields(
-    request: &LoginRequest,
-    (view_policy, edit_policy): (&str, &str),
-) -> Result<(), PageError> {
-    for (key, value) in [("policy.view", view_policy), ("policy.edit", edit_policy)] {
-        if request.str(key).is_some_and(|posted| posted != value) {
-            return Err(PageError::Fallback("policy changes"));
-        }
-    }
-    if web_edit::posts_field(request, "projectPHIDs")
-        || web_edit::posts_field(request, "subscriberPHIDs")
-    {
-        return Err(PageError::Fallback("tags and subscribers"));
-    }
-    Ok(())
+/// The tags and subscribers of the plan `phid`, which its form keeps.
+async fn tags_and_subscribers<S: WebState>(
+    state: &S,
+    phid: &Phid,
+) -> Result<(Vec<Phid>, Vec<Phid>), PageError> {
+    let database = state.database();
+    let sources = std::slice::from_ref(phid);
+    let tags = phab_db::edges::load_destination_phids(
+        database,
+        sources,
+        &[phab_db::edges::OBJECT_HAS_PROJECT],
+        None,
+    )
+    .await?;
+    let subscribers = phab_db::edges::load_destination_phids(
+        database,
+        sources,
+        &[phab_db::edges::OBJECT_HAS_SUBSCRIBER],
+        None,
+    )
+    .await?;
+    Ok((tags, subscribers))
 }
 
 /// `GET|POST /harbormaster/plan/edit/{id}/` (`HarbormasterPlanEditController`,
 /// the `HarbormasterBuildPlanEditEngine` form): the name, saved through
 /// the plan editor. The behaviors aren't fields of the web form; policy,
-/// tag and subscriber changes, creations and edit actions go to PHP.
+/// tag and subscriber changes, posts without one of the fields (PHP reads
+/// a missing field as empty: a validation error, a null policy it fails to
+/// save, no tags or subscribers), creations and edit actions go to PHP.
 pub(crate) async fn plan_edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -387,6 +400,7 @@ pub(crate) async fn plan_edit<S: WebState>(
     let state = state.as_ref();
     let id = digits(&id)?;
     let plan = editable_plan(state, &viewer, id).await?;
+    let (tags, subscribers) = tags_and_subscribers(state, &plan.phid).await?;
     let form = LoginRequest::new(method, uri.clone(), headers, &body);
     if form.exists("__ajax__") || form.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));
@@ -397,6 +411,10 @@ pub(crate) async fn plan_edit<S: WebState>(
             id,
             plan_name: plan.name.clone(),
             name: plan.name.clone(),
+            view_policy: plan.view_policy.clone(),
+            edit_policy: plan.edit_policy.clone(),
+            tags,
+            subscribers,
         })
         .into_response());
     }
@@ -405,9 +423,20 @@ pub(crate) async fn plan_edit<S: WebState>(
         return Err(PageError::Fallback("posts which aren't the edit form's"));
     }
     web_edit::check_form_post(state, &viewer, &form)?;
-    check_unported_fields(&form, (&plan.view_policy, &plan.edit_policy))?;
-    // A field missing from the post keeps its value.
-    let name = form.str("name").unwrap_or(&plan.name).to_owned();
+    web_edit::check_kept_fields(
+        &form,
+        &[
+            ("policy.view", &plan.view_policy),
+            ("policy.edit", &plan.edit_policy),
+        ],
+        &[("projectPHIDs", &tags), ("subscriberPHIDs", &subscribers)],
+    )?;
+    // A name missing from the post is null, which PHP's validation
+    // refuses.
+    let name = form
+        .str("name")
+        .ok_or(PageError::Fallback("a form post without one of its fields"))?
+        .to_owned();
     if name.contains('\r') {
         return Err(PageError::Fallback("values with carriage returns"));
     }

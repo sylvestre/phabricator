@@ -68,6 +68,7 @@ pub fn edge_database(phid_type: PhidType) -> Option<&'static str> {
         PhidType::POLICY => "policy",
         PhidType::MAIL => "metamta",
         PhidType::HERALD_RULE => "herald",
+        phid_type if phid_type == PhidType::new(*b"HWBH") => "herald",
         // Harbormaster's objects (HarbormasterDAO): build plans, steps,
         // buildables, builds, targets, artifacts and logs.
         phid_type

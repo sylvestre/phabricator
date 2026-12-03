@@ -7,6 +7,11 @@
   {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
   <input type="hidden" name="__form__" value="1">
   <input type="hidden" name="editEngine" value="true">
+  <input type="hidden" name="policy.view" value="{{ view_policy }}">
+  <input type="hidden" name="policy.edit" value="{{ edit_policy }}">
+  {%- for tag in tags %}
+  <input type="hidden" name="projectPHIDs[]" value="{{ tag }}">
+  {%- endfor %}
   <div class="settings-field">
     <label for="webhook-name">Name</label>
     <input type="text" id="webhook-name" name="name" value="{{ name }}" required>

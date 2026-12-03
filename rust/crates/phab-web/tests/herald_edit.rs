@@ -883,14 +883,30 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Edit Webhook: CI"), "{body}");
     assert!(body.contains("<option value=\"enabled\" selected>Enabled</option>"));
+    // The form posts every field; these replace or remove some.
     let edit = |pairs: &'static [(&'static str, &'static str)]| {
         let test_db = &test_db;
         async move {
             let mut all = vec![("editEngine", "true")];
-            all.extend_from_slice(pairs);
+            for (key, value) in [
+                ("name", "CI"),
+                ("uri", "https://ci.example/"),
+                ("status", "enabled"),
+                ("policy.view", "users"),
+                ("policy.edit", "admin"),
+            ] {
+                if !pairs.iter().any(|(changed, _)| *changed == key) {
+                    all.push((key, value));
+                }
+            }
+            all.extend(pairs.iter().filter(|(_, value)| *value != "-"));
             post(test_db, "root", "/herald/webhook/edit/1/", &all).await
         }
     };
+    assert!(
+        body.contains("name=\"policy.edit\" value=\"admin\""),
+        "{body}"
+    );
     // `ci.example` doesn't resolve: PHP refuses the URI, changed or not.
     assert_eq!(
         fallback_reason(&edit(&[("name", "CI builds")]).await),
@@ -910,7 +926,17 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
     );
     assert_eq!(
         fallback_reason(&edit(&[("projectPHIDs[0]", "PHID-PROJ-1")]).await),
-        "tags"
+        "tag or subscriber changes"
+    );
+    // A missing field is empty for PHP: its validation refuses a missing
+    // name, and it fails to save a missing (null) policy.
+    assert_eq!(
+        fallback_reason(&edit(&[("name", "-")]).await),
+        "a form post without one of its fields"
+    );
+    assert_eq!(
+        fallback_reason(&edit(&[("policy.view", "-"), ("name", "CI builds")]).await),
+        "a form post without its policies"
     );
     let response = edit(&[
         ("name", "CI builds"),
@@ -953,7 +979,14 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
         serde_json::json!("PHID-HWBH-1")
     );
     assert_eq!(
-        fallback_reason(&edit(&[("name", "CI builds")]).await),
+        fallback_reason(
+            &edit(&[
+                ("name", "CI builds"),
+                ("uri", "http://93.184.215.14/hook"),
+                ("status", "firehose"),
+            ])
+            .await
+        ),
         "edits without effect"
     );
     assert_eq!(

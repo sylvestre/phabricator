@@ -1,6 +1,6 @@
 [
   {"name": "web: rename build plan 1", "path": "/harbormaster/plan/edit/1/", "fields": {"editEngine": "true", "name": "Try builds", "policy.view": "users", "policy.edit": "admin"}},
-  {"name": "web: rename build plan 1, posting the name only", "path": "/harbormaster/plan/edit/1/", "fields": {"editEngine": "true", "name": "Try builds"}},
+  {"name": "web: rename build plan 1, posting the name only (left to PHP: PHP saves null policies and fails)", "path": "/harbormaster/plan/edit/1/", "fields": {"editEngine": "true", "name": "Try builds"}},
   {"name": "web: save build plan 1 unchanged (left to PHP: no effect)", "path": "/harbormaster/plan/edit/1/", "fields": {"editEngine": "true", "name": "Try Build"}},
   {"name": "web: rename build plan 1 to nothing (left to PHP: the form's error)", "path": "/harbormaster/plan/edit/1/", "fields": {"editEngine": "true", "name": ""}},
   {"name": "web: change the view policy of build plan 1 (left to PHP)", "path": "/harbormaster/plan/edit/1/", "fields": {"editEngine": "true", "name": "Try builds", "policy.view": "admin"}},
@@ -11,6 +11,6 @@
   {"name": "web: edit build step 2, keeping its dependency", "path": "/harbormaster/step/edit/2/", "fields": {"name": "Report", "description": "Reports.", "dependsOn[]": "PHID-HMCS-jviwy4gcdk7o2cltcydr", "std:harbormaster:core:uri": "https://ci.example.test/report", "std:harbormaster:core:method": "GET", "std:harbormaster:core:builtin.wait-for-message": "continue"}},
   {"name": "web: drop the dependency of build step 2 (left to PHP)", "path": "/harbormaster/step/edit/2/", "fields": {"name": "Report the results", "description": "", "std:harbormaster:core:uri": "https://ci.example.test/report", "std:harbormaster:core:method": "GET"}},
   {"name": "web: empty the URI of build step 1 (left to PHP: the form's error)", "path": "/harbormaster/step/edit/1/", "fields": {"name": "Run the tests", "description": "Starts the **try** push.", "std:harbormaster:core:uri": "", "std:harbormaster:core:method": "POST"}},
-  {"name": "web: give build step 1 a credential (left to PHP)", "path": "/harbormaster/step/edit/1/", "fields": {"name": "Run the tests", "description": "Starts the **try** push.", "std:harbormaster:core:uri": "https://ci.example.test/run", "std:harbormaster:core:credential": "PHID-CDTL-parity000001"}},
+  {"name": "web: post a credential to build step 1, which PHP no longer reads (Passphrase went)", "path": "/harbormaster/step/edit/1/", "fields": {"name": "Run the tests", "description": "Starts the **try** push.", "std:harbormaster:core:uri": "https://ci.example.test/run", "std:harbormaster:core:credential": "PHID-CDTL-parity000001"}},
   {"name": "web: create a build step (left to PHP)", "path": "/harbormaster/step/new/1/HarbormasterHTTPRequestBuildStepImplementation/", "fields": {"name": "New step", "description": "", "std:harbormaster:core:uri": "https://ci.example.test/new"}}
 ]
