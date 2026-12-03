@@ -147,6 +147,19 @@ fn truthy(value: &Php) -> bool {
     }
 }
 
+/// A line number stored as a string: the canonical decimal of an
+/// integer.
+fn decimal(digits: &[u8]) -> Result<i64, PageError> {
+    std::str::from_utf8(digits)
+        .ok()
+        .and_then(|text| {
+            text.parse::<i64>()
+                .ok()
+                .filter(|value| value.to_string() == text)
+        })
+        .ok_or(unsupported("an unusual parse cache"))
+}
+
 fn line_spec(value: &Php) -> Result<Option<LineSpec>, PageError> {
     if *value == Php::Null {
         return Ok(None);
@@ -160,6 +173,10 @@ fn line_spec(value: &Php) -> Result<Option<LineSpec>, PageError> {
     let line = match field("line") {
         None | Some(Php::Null) => None,
         Some(Php::Int(line)) => Some(*line),
+        // The first line of a hunk numbers from the hunk's offset, as
+        // MySQL gives it: a string, which PHP prints as it would the
+        // integer.
+        Some(Php::Str(digits)) => Some(decimal(digits)?),
         Some(_) => return Err(unsupported("an unusual parse cache")),
     };
     let text = match field("text") {
@@ -1104,6 +1121,24 @@ mod tests {
         );
         assert_eq!(parse_range(Some("x")), (None, None, vec![]));
         assert_eq!(parse_range(Some("1-2/x")), (None, None, vec![]));
+    }
+
+    #[test]
+    fn reads_line_numbers_stored_as_strings() {
+        let spec = |line: Php| {
+            line_spec(&Php::Array(vec![
+                (Key::from("type"), Php::Null),
+                (Key::from("text"), Php::Str(b"x\n".to_vec())),
+                (Key::from("line"), line),
+            ]))
+        };
+        assert_eq!(
+            spec(Php::Str(b"20".to_vec())).unwrap().unwrap().line,
+            Some(20)
+        );
+        assert_eq!(spec(Php::Int(21)).unwrap().unwrap().line, Some(21));
+        assert!(spec(Php::Str(b"020".to_vec())).is_err());
+        assert!(spec(Php::Str(b"x".to_vec())).is_err());
     }
 
     #[test]
