@@ -976,9 +976,38 @@ async fn the_revision_page_renders_in_both_styles() {
         ],
     )
     .await;
-    // Other diffs, comparisons and `/new/` are PHP's.
-    let response = get(&test_db, "/D2?id=20", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "a query string");
+    // An older diff: selected in the history, and kept by the download
+    // link; comparisons, other parameters and `/new/` are PHP's.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, lintStatus, unitStatus, lineCount, dateCreated, dateModified, \
+               viewPolicy) VALUES \
+             (19, 'PHID-DIFF-nineteen', 2, '{BOB_PHID}', 0, 0, 1, 1, 1, 'users'); \
+             INSERT INTO `{{ns}}_differential`.differential_changeset (id, phid, diffID, \
+               oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, \
+               newProperties, addLines, delLines, dateCreated, dateModified) VALUES \
+             (19, 'PHID-DCHG-c', 19, 'src/a.c', 'src/a.c', '[]', 2, 1, '{{}}', '[]', '[]', 1, \
+               0, 1, 1)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/D2?id=19",
+        &[
+            r#"<a href="/D2?id=19&amp;download=true" class="phabricator-action-view-item">"#,
+            r#"<tr class="alt alt-differential-update-history-new-now"><td class="pri">Diff 1</td>"#,
+        ],
+    )
+    .await;
+    for (query, reason) in [
+        ("/D2?id=019", "a query string"),
+        ("/D2?id=19&large=true", "a query string"),
+        ("/D2?vs=19", "comparisons between diffs"),
+    ] {
+        let response = get(&test_db, query, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{query}");
+    }
     let response = get(&test_db, "/D2/new/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "the new changes of a revision");
 

@@ -23,8 +23,11 @@
 //! actions are disabled and only the review actions offered. A revision
 //! which needs review warns when no reviewer can do it.
 //!
-//! Left to PHP (`421`), on top of what the chrome leaves: query strings
-//! (other diffs, comparisons, `/new/`), repositories other than Git or
+//! `?id=` shows an older diff of the revision (its reviewers' statuses
+//! and actions stay the latest diff's).
+//!
+//! Left to PHP (`421`), on top of what the chrome leaves: other query
+//! strings (comparisons, `/new/`), repositories other than Git or
 //! with symbol languages or sources, diffs of another repository, other
 //! open revisions affecting the same files, base commits Diffusion knows,
 //! reviewers who can't see the revision, stacks, drafts and revisions not
@@ -624,9 +627,22 @@ pub(crate) async fn render<S: WebState>(
     if let Some(reason) = page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
     }
-    if query.is_some_and(|query| !query.is_empty()) {
-        return Err(PageError::Fallback("a query string"));
-    }
+    // `?id=`: the diff shown (`getNewDiffID()`); other parameters
+    // (`vs`, `download`, `large`...) are PHP's.
+    let requested = match query.filter(|query| !query.is_empty()) {
+        None => None,
+        Some(query) => match query.strip_prefix("id=") {
+            Some(id)
+                if !id.is_empty()
+                    && !id.starts_with('0')
+                    && id.len() < 18
+                    && id.bytes().all(|byte| byte.is_ascii_digit()) =>
+            {
+                Some(id.to_owned())
+            }
+            _ => return Err(PageError::Fallback("a query string")),
+        },
+    };
     let database = state.database();
     let config = state.config();
     let user = &viewer.user;
@@ -668,10 +684,17 @@ pub(crate) async fn render<S: WebState>(
         .await?
         .ok_or(PageError::NotFound)?;
     let diffs = load_diffs(state, revision.id).await?;
-    let target = diffs
+    // The revision's active diff, its latest, and the diff shown: the one
+    // asked for if it is the revision's, or else the latest.
+    let active = diffs
         .last()
         .cloned()
         .ok_or(PageError::Fallback("revisions without diffs"))?;
+    let target = requested
+        .as_deref()
+        .and_then(|id| diffs.iter().find(|diff| diff.id.to_string() == id))
+        .cloned()
+        .unwrap_or_else(|| active.clone());
     // The revision's repository, whose symbols the changesets look up, and
     // whether the diff shown is in it (its paths link to Diffusion).
     let repository = match &revision.repository_phid {
@@ -1023,7 +1046,7 @@ pub(crate) async fn render<S: WebState>(
             &handles,
             &DetailFacts {
                 reviewers: &reviewers,
-                target: &target,
+                target: &active,
                 bug_id,
                 bugzilla,
                 summary: summary.clone(),
@@ -1068,6 +1091,7 @@ pub(crate) async fn render<S: WebState>(
                 revision: &revision,
                 action_list_id: &action_list_id,
                 csrf: &viewer.csrf_token,
+                requested: requested.as_deref(),
                 can_edit,
                 subscribed: subscribers.contains(&user.phid),
                 auto_subscribed: author_phid == user.phid
@@ -1120,7 +1144,7 @@ pub(crate) async fn render<S: WebState>(
                 viewer: &user.phid,
                 authority: &authority,
                 can_edit,
-                active_diff: &target.phid,
+                active_diff: &active.phid,
                 settings,
                 draft: &draft,
                 projects: &projects,
@@ -1607,6 +1631,8 @@ struct CurtainFacts<'a> {
     revision: &'a Revision,
     action_list_id: &'a str,
     csrf: &'a str,
+    /// The `id` of the request, which the download link keeps.
+    requested: Option<&'a str>,
     can_edit: bool,
     subscribed: bool,
     auto_subscribed: bool,
@@ -1654,7 +1680,13 @@ fn curtain(
         },
         Action {
             icon: Some("fa-download".to_owned()),
-            ..Action::link("Download Raw Diff", format!("/D{id}?download=true"))
+            ..Action::link(
+                "Download Raw Diff",
+                match facts.requested {
+                    Some(requested) => format!("/D{id}?id={requested}&download=true"),
+                    None => format!("/D{id}?download=true"),
+                },
+            )
         },
         Action {
             icon: Some("fa-cog".to_owned()),

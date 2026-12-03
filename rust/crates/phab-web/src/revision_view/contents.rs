@@ -419,14 +419,16 @@ fn check_status(value: i64, lint: bool) -> Result<(&'static str, &'static str, S
 fn history(
     resources: &mut Resources,
     diffs: &[DiffRow],
+    selected: i64,
     chrome: &Chrome,
     revision_id: i64,
     csrf_free_form: impl FnOnce(&mut Resources, String) -> String,
 ) -> Result<String, PageError> {
     resources.require("differential-core-view-css");
     resources.require("differential-revision-history-css");
-    let selected = diffs.last().map(|diff| diff.id);
-    let max_id = selected.unwrap_or_default();
+    // The diff shown is selected; the latest has no "vs" radio.
+    let selected = Some(selected);
+    let max_id = diffs.last().map_or(0, |diff| diff.id);
     let mut rows = Vec::new();
     let mut row_classes = Vec::new();
     let mut radios = Vec::new();
@@ -637,7 +639,7 @@ pub(super) fn contents_box(
                             &content,
                         )
                     };
-                    match history(resources, diffs, chrome, revision_id, form) {
+                    match history(resources, diffs, target.id, chrome, revision_id, form) {
                         Ok(html) => html,
                         Err(error) => {
                             *failure_ref = Some(error);
