@@ -62,11 +62,6 @@ const RULES: &[(&str, Storage, Option<&[&str]>)] = &[
         Storage::AsGiven,
         Some(&["CEVT"]),
     ),
-    (
-        "PassphraseCredentialAuthorPolicyRule",
-        Storage::AsGiven,
-        Some(&["CDTL"]),
-    ),
 ];
 
 /// The object types ported, with the application of their PHID type.

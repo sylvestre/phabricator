@@ -304,10 +304,8 @@ fn step_description(step: &Step) -> Result<String, PageError> {
                 None => "POST",
                 Some(_) => setting(step, "method")?.unwrap_or(""),
             };
-            let authenticated = setting(step, "credential")?.is_some_and(php::is_truthy_str);
             format!(
-                "Make an {}HTTP {} request to {}.",
-                if authenticated { "authenticated " } else { "" },
+                "Make an HTTP {} request to {}.",
                 description_value(method),
                 description_value(&domain)
             )
@@ -885,7 +883,7 @@ mod tests {
         );
         assert_eq!(
             step_description(&step(json!({"method": "GET", "credential": "PHID-CDTL-1"}))).unwrap(),
-            "Make an authenticated HTTP <strong>GET</strong> request to <em>(null)</em>."
+            "Make an HTTP <strong>GET</strong> request to <em>(null)</em>."
         );
     }
 }

@@ -9,8 +9,8 @@
 //!   (`edit_step_from_web()`).
 //!
 //! Left to PHP (`421`): creating steps (`/harbormaster/step/new/...`),
-//! steps with a credential (Passphrase isn't ported) or of implementations
-//! Rust doesn't know, dependency changes, required settings left empty,
+//! steps of implementations Rust doesn't know, dependency changes,
+//! required settings left empty,
 //! edits without effect, workflow requests and invalid CSRF tokens. Plans
 //! and steps the viewer can't edit raise PHP's policy exception.
 
@@ -184,8 +184,7 @@ type FieldSpec = (
 
 /// The settings of `HarbormasterHTTPRequestBuildStepImplementation` the
 /// form shows, then the "When Complete" setting of the implementations
-/// which wait for messages; the credential is left out (steps with one go
-/// to PHP).
+/// which wait for messages.
 fn http_fields() -> Vec<FieldSpec> {
     vec![
         ("uri", "URI", Vec::new()),
@@ -214,10 +213,9 @@ fn http_fields() -> Vec<FieldSpec> {
 
 /// The raw keys of the HTTP step's settings, in the order of its custom
 /// fields (the header has none).
-const HTTP_KEYS: [&str; 6] = [
+const HTTP_KEYS: [&str; 5] = [
     "uri",
     "method",
-    "credential",
     "content_type",
     "http_body",
     "builtin.wait-for-message",
@@ -270,13 +268,6 @@ async fn editable_step<S: WebState>(
         .ok_or(PageError::Fallback(
             "a step implementation Rust doesn't know",
         ))?;
-    if step
-        .details
-        .get("credential")
-        .is_some_and(|credential| !credential.is_null())
-    {
-        return Err(PageError::Fallback("a build step with a credential"));
-    }
     Ok((step, implementation))
 }
 

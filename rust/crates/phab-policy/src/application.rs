@@ -21,7 +21,6 @@ const PERMANENT_APPLICATIONS: &[&str] = &[
     "PhabricatorFilesApplication",
     "PhabricatorHelpApplication",
     "PhabricatorMetaMTAApplication",
-    "PhabricatorPassphraseApplication",
     "PhabricatorPeopleApplication",
     "PhabricatorPolicyApplication",
     "PhabricatorSettingsApplication",

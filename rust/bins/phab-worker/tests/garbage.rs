@@ -251,7 +251,6 @@ async fn waits_for_the_collectors_lock() {
 async fn collects_the_ngrams_of_common_ngrams() {
     let databases = [
         "differential",
-        "passphrase",
         "calendar",
         "dashboard",
         "project",

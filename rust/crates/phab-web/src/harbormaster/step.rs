@@ -1,8 +1,6 @@
 //! `/harbormaster/step/view/<id>/` (`HarbormasterStepViewController`): a
 //! build step, its settings and description. Its edit form is in
-//! `step_forms.rs`. Steps
-//! whose settings name a credential (Passphrase isn't ported) and
-//! timeline entries other than the creation go to PHP.
+//! `step_forms.rs`. Timeline entries other than the creation go to PHP.
 
 use std::sync::Arc;
 
@@ -10,7 +8,6 @@ use askama::Template;
 use axum::extract::{Path, State};
 use axum::http::Uri;
 use phab_app_harbormaster::web::{self as harbormaster, Lookup};
-use phab_core::php;
 use phab_remarkup::Mode;
 use serde_json::Value;
 
@@ -98,13 +95,6 @@ pub(crate) async fn show<S: WebState>(
 
     let mut properties = Vec::new();
     if step.class_name == "HarbormasterHTTPRequestBuildStepImplementation" {
-        if step
-            .details
-            .get("credential")
-            .is_some_and(|credential| credential.as_str().is_some_and(php::is_truthy_str))
-        {
-            return Err(PageError::Fallback("a build step with a credential"));
-        }
         for (key, label) in HTTP_FIELDS {
             if let Some(value) = step.details.get(*key)
                 && let Some(text) = setting_text(value)?

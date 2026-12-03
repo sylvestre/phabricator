@@ -25,7 +25,6 @@ const DATABASES: &[&str] = &[
     "system",
     "search",
     "flag",
-    "passphrase",
     "calendar",
     "dashboard",
     "project",

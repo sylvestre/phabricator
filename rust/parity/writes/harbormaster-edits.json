@@ -17,7 +17,7 @@
   {"name": "save step 1 without transactions", "method": "harbormaster.step.edit", "params": {"objectIdentifier": 1, "transactions": []}},
   {"name": "rename a step", "method": "harbormaster.step.edit", "params": {"objectIdentifier": 1, "transactions": [{"type": "name", "value": "Run"}]}},
   {"name": "set the URI of a step with a number", "method": "harbormaster.step.edit", "params": {"objectIdentifier": 1, "transactions": [{"type": "custom.uri", "value": 5}]}},
-  {"name": "set the credential of a step", "method": "harbormaster.step.edit", "params": {"objectIdentifier": 1, "transactions": [{"type": "custom.credential", "value": "PHID-CDTL-doesnotexist00000000"}]}},
+  {"name": "set the credential of a step, an edit type PHP no longer has (Passphrase went)", "method": "harbormaster.step.edit", "params": {"objectIdentifier": 1, "transactions": [{"type": "custom.credential", "value": "PHID-CDTL-doesnotexist00000000"}]}},
   {"name": "edit an unknown step", "method": "harbormaster.step.edit", "params": {"objectIdentifier": 99999, "transactions": []}},
   {"name": "create a step", "method": "harbormaster.step.edit", "params": {"transactions": [{"type": "custom.uri", "value": "https://ci.example.test/"}]}}
 ]

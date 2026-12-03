@@ -282,8 +282,8 @@ async fn steps(test_db: &TestDatabase, context: &Context) {
         )
         .await,
         "Transaction with key \"1\" has invalid type \"name\". This type is not recognized. \
-         Valid types are: custom.uri, custom.method, custom.credential, custom.content_type, \
-         custom.http_body, custom.builtin.wait-for-message."
+         Valid types are: custom.uri, custom.method, custom.content_type, custom.http_body, \
+         custom.builtin.wait-for-message."
     );
     assert_eq!(
         error_info(
@@ -305,12 +305,9 @@ async fn steps(test_db: &TestDatabase, context: &Context) {
         "Exception when processing transaction of type \"custom.uri\": Error while reading \
          \"value\": Expected string, got something else."
     );
-    // Left to PHP: credentials, steps alice can't edit or see,
-    // unknown implementations, details Lisk would store differently.
+    // Left to PHP: steps alice can't edit or see, unknown
+    // implementations, details Lisk would store differently.
     for params in [
-        json!({"objectIdentifier": 1, "transactions": [
-            {"type": "custom.credential", "value": "PHID-CDTL-1"},
-        ]}),
         json!({"objectIdentifier": 2, "transactions": [{"type": "custom.uri", "value": "x"}]}),
         json!({"objectIdentifier": 4, "transactions": []}),
         json!({"objectIdentifier": 3, "transactions": []}),

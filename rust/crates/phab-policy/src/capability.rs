@@ -42,7 +42,6 @@ impl Capability {
                 | "people.browse"
                 | "harbormaster.plan.default.view"
                 | "calendar.event.default.view"
-                | "passphrase.default.view"
         )
     }
 }

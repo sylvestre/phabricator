@@ -124,10 +124,11 @@ const HANDLE_TYPES: &[PhidType] = &[
     PhidType::FILE,
 ];
 
-/// Something like a reference to a build (`B1`), a credential (`K1`), an
-/// event (`E1`) or a dashboard panel (`W1`), whose rules are not ported:
-/// the Rust engine leaves them as written, PHP may link them.
-static UNPORTED_OBJECTS: Pattern = Pattern::new(r"(?<![A-Za-z0-9])[BEKW][1-9]");
+/// Something like a reference to a build (`B1`), an event (`E1`) or a
+/// dashboard panel (`W1`), whose rules are not ported: the Rust engine
+/// leaves them as written, PHP may link them. Credentials (`K1`) went with
+/// Passphrase (Bug 2077950): both leave them as written.
+static UNPORTED_OBJECTS: Pattern = Pattern::new(r"(?<![A-Za-z0-9])[BEW][1-9]");
 
 /// A code block of the HTML.
 static CODE_BLOCK: Pattern = Pattern::new(r#"<pre class="remarkup-code"#);
@@ -361,10 +362,10 @@ mod tests {
 
     #[test]
     fn unported_objects() {
-        for text in ["see B12", "{W3}", "https://phab.test/K1"] {
+        for text in ["see B12", "{W3}", "https://phab.test/E1"] {
             assert!(preg::is_match(&UNPORTED_OBJECTS, text.as_bytes()), "{text}");
         }
-        for text in ["AB12", "B0", "web"] {
+        for text in ["AB12", "B0", "web", "K1"] {
             assert!(
                 !preg::is_match(&UNPORTED_OBJECTS, text.as_bytes()),
                 "{text}"

@@ -2,8 +2,9 @@
 //! (`PhabricatorMarkupEngine::newMarkupEngine()`).
 //!
 //! The applications Mozilla doesn't use are not ported (`RUST_PORT_PLAN.md`
-//! §9.3), so their monograms stay text: calendar events (`E1`),
-//! credentials (`K1`), builds (`B1`) and dashboard panels (`W1`).
+//! §9.3), so their monograms stay text: calendar events (`E1`), builds
+//! (`B1`) and dashboard panels (`W1`). Credentials (`K1`) went with
+//! Passphrase (Bug 2077950), and PHP leaves them as text too.
 
 use crate::blocks::code::Code;
 use crate::blocks::default::Paragraph;

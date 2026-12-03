@@ -299,11 +299,6 @@ const RULE_DESCRIPTIONS: &[(&str, &str, bool)] = &[
         "event invitees",
         false,
     ),
-    (
-        "PassphraseCredentialAuthorPolicyRule",
-        "credential author",
-        false,
-    ),
 ];
 
 /// A custom policy (`PHID-PLCY-...`): its rules and default action, or

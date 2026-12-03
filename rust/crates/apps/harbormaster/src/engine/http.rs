@@ -381,12 +381,6 @@ pub(super) async fn plan(
     let Some((fetch_uri, host)) = safe_remote_uri(config, &uri).await? else {
         return Ok(Plan::InvalidUri);
     };
-    if settings
-        .get("credential")
-        .is_some_and(phab_core::php::is_truthy)
-    {
-        return Err(unsupported("HTTP steps with credentials"));
-    }
     // `$settings['content_type']` and `$settings['http_body']` warn when
     // the step doesn't have them.
     if !settings.contains_key("content_type") || !settings.contains_key("http_body") {

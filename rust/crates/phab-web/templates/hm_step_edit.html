@@ -32,7 +32,7 @@
     <textarea id="step-description" name="description" rows="8">{{ description }}</textarea>
   </div>
   {%- if let Some(uri) = shell.old_ui_uri %}
-  <p class="muted">Dependencies and credentials are edited in the <a href="{{ uri }}">old interface</a>.</p>
+  <p class="muted">Dependencies are edited in the <a href="{{ uri }}">old interface</a>.</p>
   {%- endif %}
   <button type="submit">Save Build Step</button>
   <a href="/harbormaster/step/view/{{ id }}/">Cancel</a>

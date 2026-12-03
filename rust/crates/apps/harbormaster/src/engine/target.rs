@@ -14,7 +14,7 @@
 //! sent.
 //!
 //! Left to PHP: the other steps (aborting older builds, waiting for
-//! previous builds), HTTP steps with credentials (Passphrase), or whose
+//! previous builds), HTTP steps whose
 //! settings or URI PHP would read differently, and requests the build was
 //! restarted during (PHP checks the build every 5 seconds while it waits).
 

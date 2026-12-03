@@ -12,8 +12,8 @@
 //! an effect, and the only validation error, a required field left empty,
 //! is a missing field error, which edits drop. Ported: the text and select
 //! fields of the implementations of this install, and edits without
-//! transactions. Left to PHP: creations, credentials, unknown
-//! implementations, and steps the viewer can't see or edit.
+//! transactions. Left to PHP: creations, unknown implementations, and
+//! steps the viewer can't see or edit.
 
 use phab_conduit::edit::{self, Planned, Publication, RawTransaction};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
@@ -34,31 +34,22 @@ fn unsupported(what: &'static str) -> MethodError {
     MethodError::Unsupported(what)
 }
 
-/// How a custom field's Conduit edit type reads its value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    /// `text` and `select` fields: `ConduitStringParameterType`.
-    String,
-    /// `credential` fields, which have no Conduit parameter type.
-    Credential,
-}
-
 /// The fields of `HarbormasterHTTPRequestBuildStepImplementation`
 /// (`getFieldSpecifications()`, then the `builtin.wait-for-message` field
 /// of the implementations which support waiting for a message; its
-/// header has no edit type), by raw key.
-const HTTP_REQUEST_FIELDS: &[(&str, Kind)] = &[
-    ("uri", Kind::String),
-    ("method", Kind::String),
-    ("credential", Kind::Credential),
-    ("content_type", Kind::String),
-    ("http_body", Kind::String),
-    ("builtin.wait-for-message", Kind::String),
+/// header has no edit type), by raw key: `text` and `select` fields,
+/// whose edit types read a string (`ConduitStringParameterType`).
+const HTTP_REQUEST_FIELDS: &[&str] = &[
+    "uri",
+    "method",
+    "content_type",
+    "http_body",
+    "builtin.wait-for-message",
 ];
 
 /// The custom fields of an implementation, in order; `None` for the
 /// implementations this install doesn't have.
-fn fields(class: &str) -> Option<&'static [(&'static str, Kind)]> {
+fn fields(class: &str) -> Option<&'static [&'static str]> {
     match class {
         "HarbormasterHTTPRequestBuildStepImplementation" => Some(HTTP_REQUEST_FIELDS),
         "HarbormasterAbortOlderBuildsBuildStepImplementation"
@@ -71,16 +62,13 @@ fn fields(class: &str) -> Option<&'static [(&'static str, Kind)]> {
 
 /// The edit types of the engine for a step of an implementation with
 /// these fields (`getModernFieldKey()`: the fields are not builtin).
-fn edit_types(fields: &[(&str, Kind)]) -> Vec<String> {
-    fields
-        .iter()
-        .map(|(key, _)| format!("custom.{key}"))
-        .collect()
+fn edit_types(fields: &[&str]) -> Vec<String> {
+    fields.iter().map(|key| format!("custom.{key}")).collect()
 }
 
 /// The transactions of the request and the details they leave.
 fn plan_changes(
-    fields: &[(&str, Kind)],
+    fields: &[&str],
     details: &Map<String, Value>,
     raw: &[RawTransaction],
 ) -> Result<(Vec<Planned>, Map<String, Value>), MethodError> {
@@ -88,15 +76,12 @@ fn plan_changes(
     let mut transactions = Vec::new();
     for xaction in raw {
         let kind = xaction.kind.as_str();
-        let Some((key, field)) = kind
+        let Some(key) = kind
             .strip_prefix("custom.")
-            .and_then(|key| fields.iter().find(|(known, _)| *known == key))
+            .and_then(|key| fields.iter().find(|known| **known == key))
         else {
             unreachable!("the types were checked");
         };
-        if *field == Kind::Credential {
-            return Err(unsupported("credentials of build steps"));
-        }
         let value = edit::string(kind, &xaction.value)?;
         let mut planned = Planned::new(STEP, CUSTOM_FIELD, (Value::Null, json!(value)));
         planned.metadata.insert(
@@ -169,7 +154,7 @@ fn is_required(class: &str, key: &str) -> bool {
 ///
 /// [`MethodError::Unsupported`], before anything is written, for what is
 /// left to PHP: steps the viewer can't see or edit, unknown
-/// implementations, credentials, dependency changes, required fields
+/// implementations, dependency changes, required fields
 /// left empty (PHP's error on the form), a missing name or description,
 /// and edits without effect.
 pub async fn edit_step_from_web(
@@ -213,11 +198,8 @@ pub async fn edit_step_from_web(
         ),
     ];
     let mut details = step.details.clone();
-    for (key, kind) in fields {
+    for key in fields {
         let value = form.fields.get(*key).cloned().unwrap_or(Value::Null);
-        if *kind == Kind::Credential && !value.is_null() {
-            return Err(unsupported("credentials of build steps"));
-        }
         if value.is_null() && is_required(&step.class_name, key) {
             return Err(unsupported("required fields left empty"));
         }
@@ -357,7 +339,6 @@ mod tests {
             [
                 "custom.uri",
                 "custom.method",
-                "custom.credential",
                 "custom.content_type",
                 "custom.http_body",
                 "custom.builtin.wait-for-message",
@@ -391,13 +372,5 @@ mod tests {
             Value::Object(details),
             json!({"uri": "https://b", "dependsOn": [], "builtin.wait-for-message": "wait"})
         );
-        assert!(matches!(
-            plan_changes(
-                HTTP_REQUEST_FIELDS,
-                &Map::new(),
-                &[raw("custom.credential", json!("PHID-CDTL-1"))]
-            ),
-            Err(MethodError::Unsupported(_))
-        ));
     }
 }
