@@ -213,7 +213,9 @@ is easy to check.
   commit discovery, the message/change/owners parse workers, and Diffusion
   browse, history and blame views.
 - Decide whether repository hosting or SSH (`resources/sshd`) is still needed
-  or can be dropped.
+  or can be dropped. Decided upstream: Bug 2077950 removed hosting, SSH
+  serving, Subversion and Passphrase from PHP (merged into `rust-port` on
+  2026-12-03), and from Fabrique with them.
 - Harbormaster: port it only if the inventory in §2 shows it is used.
 
 ### Phase 7: Admin, remainder, decommission (M)
@@ -460,7 +462,8 @@ and W9.
 ### 9.3 Dropped, pending the usage inventory (§2)
 
 These are removed from PHP before the port, unless the inventory shows
-they are used: calendar (20k), almanac (10k), passphrase (3k), harbormaster
+they are used: calendar (20k), almanac (10k), passphrase (3k; removed
+upstream with Bug 2077950), harbormaster
 (20k; check first whether Treeherder or other CI posts build results),
 dashboards beyond the home page (8k), Diffusion browsing (see W13), the
 config web UI (15k; replaced by a CLI), and the Phame/Ponder leftovers.

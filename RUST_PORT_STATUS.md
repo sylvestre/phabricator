@@ -1553,3 +1553,72 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
   D9101 (drafts), D9104 (not broadcasting), D4 and D5 (PHP refuses alice).
 - `page-compare.py --style phabricator --viewer-pages <name> <phsid>` checks the revision
   pages as another viewer (`VIEWER_PAGES`); `test_page_compare.py` tests its arguments.
+
+## 2026-12-03 (evening): aligned with upstream PHP after two merges
+
+`rust-port` merged mozilla-conduit/phabricator master (576d800c06) and, ahead of its landing,
+mozilla-conduit/phabricator#166 (Bug 2077950: Subversion, repository hosting and Passphrase
+removed). Fabrique now does what the new PHP does, and nothing PHP no longer does.
+
+- Removed with Bug 2077950, from Rust too (no fallback: the routes are gone, nginx sends them
+  to PHP, whose repository default controller or 404 answers): the push and pull logs
+  (`/diffusion/pushlog/`, `/diffusion/pulllog/`, `diffusion/logs.rs`), the dangerous and
+  enormous changes dialogs (`edit/dangerous/`, `edit/enormous/`) with their actions and
+  properties on the Basics panel, the repository home's "View Pull Logs", the push policy
+  (`diffusion.push` of `diffusion.repository.search` and of the repositories' policy subjects,
+  "Pushable By", the default policies of the Policies panel's icon), the filesize and touched
+  paths limits (the Limits panel's icon follows `limit.copy`), URI credentials (the URI page's
+  property and actions, the credential the URI editor cleared or copied to the repository),
+  `hosting-enabled` (the URI editor no longer writes it, `repository.query` answers
+  `isHosted: false`, and the pages, Diffusion and the pull engine no longer leave such
+  repositories to PHP), builtin URIs (`PhabricatorRepositoryURIQuery` ignores their rows:
+  unknown URIs, 404s on the pages), the read and read/write I/O types, the special case of Git
+  clients (PHP no longer serves repositories: they get the pages), Git LFS pointers (shown as
+  files), the VCS Password settings panel, the Herald commit hook adapters,
+  `DiffusionPullEventGarbageCollector`, Passphrase (its application, policy rule and `K1`
+  references, which both engines leave as text; the HTTP passwords of the pull engine; the
+  credential of HTTP build steps, `custom.credential`, "authenticated" step descriptions),
+  Subversion's names and special cases, and the `diffusion.allow-http-auth`,
+  `diffusion.allow-git-lfs`, `diffusion.ssh-host`, `diffusion.ssh-port` and `log.ssh.*`
+  options. The catalogs (`conduit.json`, `applications.json`, `options.json`) and
+  phab-remarkup's generated tables were regenerated from the new PHP; the schema contract no
+  longer names the retired tables. `PORT_INVENTORY.md`: 6 routes fewer (372).
+- Web writes measured against the new PHP:
+  - EditEngine forms (`readValueFromSubmit()`): PHP reads a field missing from the post as its
+    HTTP type's default, null for a policy (its save then fails: the 500s of "rename build plan
+    1, posting the name only" and "rename webhook 1 only"), null for a text or select field (a
+    validation error: "make webhook 1 a firehose, posting only the status") and an empty list
+    for a tokenizer (the object's tags or subscribers removed). PHP did so before the merge too
+    (the edit engine didn't change): the Rust webhook and build plan forms assumed a missing
+    field kept its value. They now leave such posts to PHP (`web_edit::check_kept_fields()`),
+    and their own forms post the policies, tags and subscribers as they are.
+  - Archiving and activating a space: the old value is the column as MySQL gives it, a string
+    (`"0"`), as PHP stores it; Rust wrote an integer (older than the merge).
+  - "admin reorders portal 901's menu": noise (a draft row of a revision rewritten by a
+    concurrent page view on PHP's side).
+  - The shadow replay's `ccs` order of `differential.query`: not caused by the merge (seen
+    before it; no code it touches changed). The subscribers involved have edges with the same
+    `dateCreated` and `seq`, whose order MySQL doesn't define; direct calls to both sides
+    agree, only the shadow comparison shows it.
+- Upstream master: changesets link the `http://` and `https://` URLs of their source lines
+  (#179, `DifferentialSourceLinkifier`): the Phabricator style reads PHP's parse cache, whose
+  version is 16 now (older caches go to PHP, which renders them again with the links); the
+  modern style links them too (`source_link.rs`, PHP's test cases and more cases checked
+  against PHP), after marking the changed runs. AI change summaries may be 32768 bytes long
+  (#176). #181 (dark mode colors) and the review helper's feedback color change PHP's CSS and
+  Celerity map only, which Rust reads from PHP's tree.
+- Found while checking #179 on real data: every parse cache PHP stores gives the first line of
+  a hunk a string number (the offset as MySQL gives it), which the changeset Ajax refused as
+  "an unusual parse cache", so it handed every real changeset to PHP. It reads them now.
+- Checked against the new PHP on a copy of the development database (PHP from the
+  `phabricator-phabricator` image on the app volume, read-only, nginx with `rust/nginx`, the
+  Rust service, a proxy, on their own network): web writes 287 same, 237 left to PHP, 0
+  different (admin's session, alice's for the `-alice` corpora); Conduit writes of the
+  corpora this touches (`diffusion`, `harbormaster-edits`, `ai-change`, `policies`) 38 same,
+  53 left to PHP, 0 different; Ajax 30 same, 30 left to PHP; shadow replay of every
+  `rust/parity/*.json` without differences but the `ccs` order above (`repository.search` and
+  `conduit.query` match again); page compare in the Phabricator style 91 same, 5 PHP's, 0
+  different; the changesets of the Mozilla revisions with URLs in their source, after PHP
+  rendered them: 26 identical, 14 left to PHP (inline comments, not rendered); workers:
+  garbage collectors 23 same, 2 left to PHP, 1 different (a daemon log event which turned 7
+  days old between the two runs), Harbormaster's build and target workers 37 same.
