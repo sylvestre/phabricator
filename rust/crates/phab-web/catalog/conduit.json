@@ -4302,55 +4302,6 @@
     "documentation_pages": 6
   },
   {
-    "name": "passphrase.query",
-    "application_name": "passphrase",
-    "application": "PhabricatorPassphraseApplication",
-    "summary": "Query credentials.",
-    "description": "Query credentials.",
-    "status": "stable",
-    "status_description": null,
-    "return_type": "list<dict>",
-    "params": [
-      {
-        "name": "ids",
-        "type": "optional list<int>"
-      },
-      {
-        "name": "phids",
-        "type": "optional list<phid>"
-      },
-      {
-        "name": "needSecrets",
-        "type": "optional bool"
-      },
-      {
-        "name": "needPublicKeys",
-        "type": "optional bool"
-      },
-      {
-        "name": "order",
-        "type": "optional order"
-      },
-      {
-        "name": "before",
-        "type": "optional string"
-      },
-      {
-        "name": "after",
-        "type": "optional string"
-      },
-      {
-        "name": "limit",
-        "type": "optional int (default = 100)"
-      }
-    ],
-    "errors": [],
-    "scope": "scope.never",
-    "internal": false,
-    "requires_authentication": true,
-    "documentation_pages": 0
-  },
-  {
     "name": "phid.lookup",
     "application_name": "phid",
     "application": null,

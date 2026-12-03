@@ -895,46 +895,6 @@
     "examples": []
   },
   {
-    "key": "diffusion.allow-git-lfs",
-    "type": "bool",
-    "default": false,
-    "summary": "Allow Git Large File Storage (LFS).",
-    "description": "This server supports Git LFS, a Git extension for storing large files alongside a repository. Activate this setting to allow the extension to store file data.",
-    "locked": true,
-    "hidden": false,
-    "locked_message": null,
-    "group": "Diffusion",
-    "group_key": "diffusion",
-    "bool_options": [
-      "Allow Git LFS",
-      "Disallow Git LFS"
-    ],
-    "enum_options": null,
-    "classes": null,
-    "base_class": null,
-    "examples": []
-  },
-  {
-    "key": "diffusion.allow-http-auth",
-    "type": "bool",
-    "default": false,
-    "summary": "Enable HTTP Basic Auth for repositories.",
-    "description": "This server can serve repositories over HTTP, using HTTP basic auth.\n\nBecause HTTP basic auth is less secure than SSH auth, it is disabled by default. You can enable it here if you'd like to use it anyway. There's nothing fundamentally insecure about it as long as this server uses HTTPS, but it presents a much lower barrier to attackers than SSH does.\n\nConsider using SSH for authenticated access to repositories instead of HTTP.",
-    "locked": false,
-    "hidden": false,
-    "locked_message": null,
-    "group": "Diffusion",
-    "group_key": "diffusion",
-    "bool_options": [
-      "Allow HTTP Basic Auth",
-      "Disallow HTTP Basic Auth"
-    ],
-    "enum_options": null,
-    "classes": null,
-    "base_class": null,
-    "examples": []
-  },
-  {
     "key": "diffusion.fields",
     "type": "custom:PhabricatorCustomFieldConfigOptionType",
     "default": {
@@ -988,40 +948,6 @@
     "summary": "Callsigns for repos to fetch shallowly.",
     "description": "JSON with config options, e.g., {\"<callsign>\": \"<isoformat date cutoff>\", ...}",
     "locked": false,
-    "hidden": false,
-    "locked_message": null,
-    "group": "Diffusion",
-    "group_key": "diffusion",
-    "bool_options": null,
-    "enum_options": null,
-    "classes": null,
-    "base_class": null,
-    "examples": []
-  },
-  {
-    "key": "diffusion.ssh-host",
-    "type": "string",
-    "default": null,
-    "summary": "Host for SSH connections to repositories.",
-    "description": "If you accept SSH traffic on a different host from web traffic (for example, if you use different SSH and web load balancers), you can set the SSH hostname here. This is an advanced option.",
-    "locked": true,
-    "hidden": false,
-    "locked_message": null,
-    "group": "Diffusion",
-    "group_key": "diffusion",
-    "bool_options": null,
-    "enum_options": null,
-    "classes": null,
-    "base_class": null,
-    "examples": []
-  },
-  {
-    "key": "diffusion.ssh-port",
-    "type": "int",
-    "default": null,
-    "summary": "Port for SSH connections to repositories.",
-    "description": "When constructing clone URIs to show to users, Diffusion by default will not display a port assuming the default for your VCS. Explicitly declare when running on a non-standard port.",
-    "locked": true,
     "hidden": false,
     "locked_message": null,
     "group": "Diffusion",
@@ -1420,75 +1346,6 @@
       {
         "value": "/var/log/devtools/access.log",
         "description": "Write access log here."
-      }
-    ]
-  },
-  {
-    "key": "log.ssh-error.path",
-    "type": "string",
-    "default": null,
-    "summary": "SSH error log location.",
-    "description": "To enable the SSH error log, specify a path. Errors occurring in contexts where this software is serving SSH requests will be written to this log.\n\nIf not set, no log will be written.",
-    "locked": true,
-    "hidden": false,
-    "locked_message": null,
-    "group": "Access Logs",
-    "group_key": "accesslog",
-    "bool_options": null,
-    "enum_options": null,
-    "classes": null,
-    "base_class": null,
-    "examples": [
-      {
-        "value": null,
-        "description": "Disable SSH error log."
-      },
-      {
-        "value": "/var/log/devtools/ssh-error.log",
-        "description": "Write SSH error log here."
-      }
-    ]
-  },
-  {
-    "key": "log.ssh.format",
-    "type": "wild",
-    "default": "[%D]\t%p\t%h\t%r\t%s\t%S\t%u\t%C\t%U\t%c\t%T\t%i\t%o",
-    "summary": "SSH log format.",
-    "description": "Format for the SSH access log. Use log.ssh.path to set the path. Available variables are:\n\n  - `%C` The controller or workflow which handled the request.\n  - `%c` The HTTP response code or process exit code.\n  - `%D` The request date.\n  - `%e` Epoch timestamp.\n  - `%h` The webserver's host name.\n  - `%p` The PID of the server process.\n  - `%r` The remote IP.\n  - `%T` The request duration, in microseconds.\n  - `%U` The request path, or request target.\n  - `%m` For conduit, the Conduit method which was invoked.\n  - `%u` The logged-in username, if one is logged in.\n  - `%P` The logged-in user PHID, if one is logged in.\n  - `%i` Request input, in bytes.\n  - `%o` Request output, in bytes.\n  - `%I` Cluster instance name, if configured.\n  - `%s` The system user.\n  - `%S` The system sudo user.\n  - `%k` ID of the SSH key used to authenticate the request.\n  - `%Q` A random, unique string which identifies the request.\n\nIf a variable isn't available (for example, %m appears in the file format but the request is not a Conduit request), it will be rendered as '-'\n\nNote that the default format is subject to change in the future, so if you rely on the log's format, specify it explicitly.",
-    "locked": true,
-    "hidden": false,
-    "locked_message": null,
-    "group": "Access Logs",
-    "group_key": "accesslog",
-    "bool_options": null,
-    "enum_options": null,
-    "classes": null,
-    "base_class": null,
-    "examples": []
-  },
-  {
-    "key": "log.ssh.path",
-    "type": "string",
-    "default": null,
-    "summary": "SSH log location.",
-    "description": "To enable the SSH log, specify a path. This log can provide more detailed information about SSH access than a normal SSH log (for instance, it can show logged-in users, commands, and other application data).\n\nIf not set, no log will be written.",
-    "locked": true,
-    "hidden": false,
-    "locked_message": null,
-    "group": "Access Logs",
-    "group_key": "accesslog",
-    "bool_options": null,
-    "enum_options": null,
-    "classes": null,
-    "base_class": null,
-    "examples": [
-      {
-        "value": null,
-        "description": "Disable SSH log."
-      },
-      {
-        "value": "/var/log/devtools/ssh.log",
-        "description": "Write SSH log here."
       }
     ]
   },

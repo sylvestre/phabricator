@@ -65,13 +65,6 @@
         "caption": null
       },
       {
-        "key": "diffusion.default.push",
-        "label": "Default Push Policy",
-        "default": "users",
-        "editable": true,
-        "caption": null
-      },
-      {
         "key": "diffusion.create",
         "label": "Can Create Repositories",
         "default": "admin",
@@ -758,41 +751,6 @@
         "href": "https://secure.phabricator.com/diviner/find/?name=User%20Guide%3A%20Webhooks&type=article&jump=1"
       }
     ]
-  },
-  {
-    "class": "PhabricatorPassphraseApplication",
-    "name": "Passphrase",
-    "short_description": "Credential Store",
-    "flavor_text": "Put your secrets in a lockbox.",
-    "overview": null,
-    "icon": "fa-user-secret",
-    "base_uri": "/passphrase/",
-    "group": "util",
-    "order": 9.223372036854776e+18,
-    "launchable": true,
-    "unlisted": false,
-    "prototype": false,
-    "can_uninstall": false,
-    "first_party": true,
-    "pinned_by_default": false,
-    "pinned_by_default_for_admins": false,
-    "capabilities": [
-      {
-        "key": "passphrase.default.view",
-        "label": "Default View Policy",
-        "default": "obj.passphrase.author",
-        "editable": true,
-        "caption": "Default view policy for newly created credentials."
-      },
-      {
-        "key": "passphrase.default.edit",
-        "label": "Default Edit Policy",
-        "default": "obj.passphrase.author",
-        "editable": true,
-        "caption": "Default edit policy for newly created credentials."
-      }
-    ],
-    "help_articles": []
   },
   {
     "class": "PhabricatorPeopleApplication",
