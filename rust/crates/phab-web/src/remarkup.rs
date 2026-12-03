@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use phab_app_differential::repository::{self, Repository};
 use phab_app_differential::{commit, storage};
@@ -113,18 +114,233 @@ pub(crate) async fn render_phui<S: WebState>(
     viewer: &Viewer,
     texts: &[&str],
 ) -> Result<Vec<String>, PageError> {
-    render_phui_marked(state, viewer, texts, false).await
+    render_phui_marked(state, viewer, texts, false, None).await
+}
+
+/// A rendering in PHP's markup cache (`cache_markupcache`, filled by
+/// `PhabricatorMarkupEngine::process()`): the text marked up by the block
+/// rules (`output`), whose span rules stored their HTML (`storage`) behind
+/// tokens (`\x01<n>Z`, their keys). The views those rules render as they mark text up
+/// (navigation sequences, Review Helper's icons) keep the metadata IDs of
+/// the render which filled the cache.
+#[derive(Debug, Default)]
+pub(crate) struct CachedMarkup {
+    pub(crate) output: String,
+    storage: HashMap<String, String>,
+}
+
+impl CachedMarkup {
+    /// Reads a cache entry, or `None` for one Rust can't read.
+    pub(crate) fn parse(data: &[u8]) -> Option<Self> {
+        use phab_db::phpser::{Key, Value};
+        // A `PhutilSafeHTML`'s content, or a string.
+        fn html(value: &Value) -> Option<String> {
+            match value {
+                Value::Str(text) => String::from_utf8(text.clone()).ok(),
+                Value::Object { class, properties } if class == "PhutilSafeHTML" => {
+                    match properties.as_slice() {
+                        [(_, Value::Str(text))] => String::from_utf8(text.clone()).ok(),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
+        let Value::Array(entries) = phab_db::phpser::unserialize_objects(data).ok()? else {
+            return None;
+        };
+        let get = |name: &str| {
+            entries
+                .iter()
+                .find(|(key, _)| *key == Key::Str(name.as_bytes().to_vec()))
+                .map(|(_, value)| value)
+        };
+        let output = html(get("output")?)?;
+        let mut storage = HashMap::new();
+        if let Some(Value::Array(stored)) = get("storage") {
+            for (key, value) in stored {
+                let key = match key {
+                    Key::Str(key) => String::from_utf8(key.clone()).ok()?,
+                    Key::Int(key) => key.to_string(),
+                };
+                // Views (`{icon}`) render as PHP restores the text.
+                if let Some(html) = html(value) {
+                    storage.insert(key, html);
+                }
+            }
+        }
+        Some(Self { output, storage })
+    }
+
+    /// The navigation sequences, in the order of the text: the stored
+    /// HTML behind the tokens of the output, and of the stored HTML they
+    /// hold.
+    pub(crate) fn nav_sequences(&self) -> Vec<&str> {
+        let mut found = Vec::new();
+        self.collect_nav_sequences(&self.output, &mut found, 0);
+        found
+    }
+
+    fn collect_nav_sequences<'a>(&'a self, text: &'a str, found: &mut Vec<&'a str>, depth: usize) {
+        if depth > 8 {
+            return;
+        }
+        let mut rest = text;
+        while let Some(at) = rest.find('\x01') {
+            rest = &rest[at + 1..];
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            if digits == 0 || rest.as_bytes().get(digits) != Some(&b'Z') {
+                continue;
+            }
+            let key = format!("\x01{}", &rest[..=digits]);
+            rest = &rest[digits + 1..];
+            let Some(stored) = self.storage.get(&key) else {
+                continue;
+            };
+            if stored.starts_with("<span class=\"remarkup-nav-sequence\">") {
+                found.push(stored);
+            } else {
+                self.collect_nav_sequences(stored, found, depth + 1);
+            }
+        }
+    }
+}
+
+/// The end of the `<span>` `text` starts with, after its `</span>`.
+fn matching_span_end(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut at = 0;
+    loop {
+        let rest = &text[at..];
+        let open = rest.find("<span");
+        let close = rest.find("</span>")?;
+        match open {
+            Some(open) if open < close => {
+                depth += 1;
+                at += open + "<span".len();
+            }
+            _ => {
+                depth = depth.checked_sub(1)?;
+                at += close + "</span>".len();
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+        }
+    }
+}
+
+/// Replaces the navigation sequences of `output` (Rust's rendering) with
+/// `cached` ones, in order: false if they don't pair up.
+pub(crate) fn replace_nav_sequences(output: &mut String, cached: &[&str]) -> bool {
+    const OPEN: &str = "<span class=\"remarkup-nav-sequence\">";
+    let mut result = String::with_capacity(output.len());
+    let mut rest = output.as_str();
+    let mut cached = cached.iter();
+    while let Some(at) = rest.find(OPEN) {
+        result.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let end = matching_span_end(rest);
+        let (Some(end), Some(replacement)) = (end, cached.next()) else {
+            return false;
+        };
+        result.push_str(replacement);
+        rest = &rest[end..];
+    }
+    if cached.next().is_some() {
+        return false;
+    }
+    result.push_str(rest);
+    *output = result;
+    true
+}
+
+/// The code blocks PHP highlighted (Pygments), as its markup cache keeps
+/// them: the highlighted code by language and code. Rust's engine draws
+/// the blocks around it like PHP.
+#[derive(Debug, Default)]
+pub(crate) struct CachedCode(CodeMap);
+
+/// Highlighted code, by language and code.
+type CodeMap = HashMap<(Vec<u8>, Vec<u8>), String>;
+
+impl CachedCode {
+    /// Adds the code blocks of a cached rendering (the `output` of a
+    /// `cache_markupcache` entry): each block's `data-code-lang` and the
+    /// content of its `<pre class="remarkup-code">`.
+    pub(crate) fn add(&mut self, cached: &str) {
+        const LANGUAGE: &str = "data-code-lang=\"";
+        let mut rest = cached;
+        while let Some(at) = rest.find(LANGUAGE) {
+            rest = &rest[at + LANGUAGE.len()..];
+            let Some(end) = rest.find('"') else { break };
+            let language = rest[..end].to_owned();
+            let Some(pre) = rest.find("<pre class=\"remarkup-code") else {
+                break;
+            };
+            rest = &rest[pre..];
+            let (Some(open), Some(close)) = (rest.find('>'), rest.find("</pre>")) else {
+                break;
+            };
+            if close < open {
+                break;
+            }
+            let content = &rest[open + 1..close];
+            rest = &rest[close..];
+            let code = decode_html(content);
+            self.0.insert(
+                (language.into_bytes(), rtrim_whitespace(&code).to_vec()),
+                content.to_owned(),
+            );
+        }
+    }
+
+    /// The code PHP highlighted for `code` in `language`.
+    fn get_in<'a>(map: &'a CodeMap, language: &[u8], code: &[u8]) -> Option<&'a String> {
+        map.get(&(language.to_vec(), rtrim_whitespace(code).to_vec()))
+    }
+}
+
+/// `rtrim()` with PHP's default characters.
+fn rtrim_whitespace(text: &[u8]) -> &[u8] {
+    let end = text
+        .iter()
+        .rposition(|byte| !b" \t\n\r\0\x0B".contains(byte))
+        .map_or(0, |at| at + 1);
+    &text[..end]
+}
+
+/// The text of highlighted HTML: without its tags, with the entities
+/// Pygments and `htmlspecialchars()` write decoded.
+fn decode_html(html: &str) -> Vec<u8> {
+    let mut text = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        text.push_str(&rest[..at]);
+        rest = rest[at..].find('>').map_or("", |end| &rest[at + end + 1..]);
+    }
+    text.push_str(rest);
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#039;", "'")
+        .replace("&amp;", "&")
+        .into_bytes()
 }
 
 /// [`render_phui()`], keeping the `early` marks of the views block rules
 /// render as they mark text up when `early` (see [`number_all_marks()`]):
 /// the caller replaces them with the IDs PHP's markup cache holds, if it
-/// holds the text.
+/// holds the text. With `code`, code blocks show the code PHP highlighted
+/// (or go to PHP), and navigation sequences are left for the caller to
+/// replace with PHP's cached ones ([`replace_nav_sequences()`]).
 pub(crate) async fn render_phui_marked<S: WebState>(
     state: &S,
     viewer: &Viewer,
     texts: &[&str],
     early: bool,
+    code: Option<&CachedCode>,
 ) -> Result<Vec<String>, PageError> {
     let unsupported = || PageError::Fallback("remarkup Rust can't render like PHP");
     if texts
@@ -133,8 +349,23 @@ pub(crate) async fn render_phui_marked<S: WebState>(
     {
         return Err(unsupported());
     }
+    // The highlighter answers from PHP's cache, and counts the code it
+    // doesn't know.
+    let missed = Arc::new(AtomicUsize::new(0));
+    let known: Arc<CodeMap> = Arc::new(code.map(|code| code.0.clone()).unwrap_or_default());
+    let highlighter = {
+        let missed = Arc::clone(&missed);
+        Highlighter(Arc::new(move |language: &[u8], source: &[u8]| {
+            let cached = CachedCode::get_in(&known, language, source);
+            if cached.is_none() {
+                missed.fetch_add(1, Ordering::Relaxed);
+            }
+            cached.map(|html| Markup::html(html.clone()))
+        }))
+    };
     let engine = phab_remarkup::phabricator::engine(phab_remarkup::Config {
         phui_tags: true,
+        highlighter: Some(highlighter),
         ..phab_app_differential::markup::engine_config(state.config())
     });
     let prepared: Vec<Prepared<'_>> = texts
@@ -172,8 +403,6 @@ pub(crate) async fn render_phui_marked<S: WebState>(
             // PHP's markup cache keeps their metadata IDs from the render
             // which filled it, so the page depends on the cache.
             "\x02early\x02",
-            "remarkup-nav-sequence",
-            "remarkup-code",
             "<img",
             "remarkup-embed",
             "class=\"remarkup-object",
@@ -188,6 +417,17 @@ pub(crate) async fn render_phui_marked<S: WebState>(
             .any(|needle| output.contains(needle) && !(early && *needle == "\x02early\x02"))
         {
             return Err(unsupported());
+        }
+        if output.contains("remarkup-nav-sequence") && code.is_none() {
+            return Err(unsupported());
+        }
+        if output.contains("remarkup-code") {
+            if code.is_none() {
+                return Err(unsupported());
+            }
+            if missed.load(Ordering::Relaxed) > 0 {
+                return Err(PageError::Fallback("code blocks PHP hasn't highlighted"));
+            }
         }
         outputs.push(output);
     }
@@ -956,4 +1196,68 @@ async fn resolve_spaces<S: WebState>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cache entry as PHP serializes it: a navigation sequence behind
+    /// a bold text's token, a code block, an icon view.
+    fn entry() -> Vec<u8> {
+        let safe = |html: &str| {
+            format!(
+                "O:14:\"PhutilSafeHTML\":1:{{s:23:\"\0PhutilSafeHTML\0content\";s:{}:\"{html}\";}}",
+                html.len()
+            )
+        };
+        let output = "<p>\x012Z then \x011Z</p>\n\n<div class=\"remarkup-code-block\" \
+                      data-code-lang=\"rust\" data-sigil=\"remarkup-code-block\"><pre \
+                      class=\"remarkup-code\"><span class=\"k\">fn</span> \
+                      <span class=\"nf\">f</span>() &amp;&#39;a {}</pre></div>";
+        let nav = "<span class=\"remarkup-nav-sequence\"><span class=\"phui-tag-view\" \
+                   data-meta=\"0_7\">A</span></span>";
+        let bold = "<strong>\x013Z</strong>";
+        format!(
+            "a:3:{{s:6:\"output\";{}s:7:\"storage\";a:4:{{s:3:\"\x011Z\";{}s:3:\"\x012Z\";{}\
+             s:3:\"\x013Z\";{}s:3:\"\x014Z\";O:12:\"PHUIIconView\":0:{{}}}}\
+             s:8:\"metadata\";a:0:{{}}}}",
+            safe(output),
+            safe("<tt>x</tt>"),
+            safe(bold),
+            safe(nav)
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn cache_entries_give_their_navigation_sequences_and_code() {
+        let cached = CachedMarkup::parse(&entry()).unwrap();
+        assert!(cached.output.starts_with("<p>\x012Z then"));
+        let sequences = cached.nav_sequences();
+        assert_eq!(sequences.len(), 1);
+        assert!(sequences[0].contains("data-meta=\"0_7\""));
+        let mut code = CachedCode::default();
+        code.add(&cached.output);
+        assert_eq!(
+            CachedCode::get_in(&code.0, b"rust", b"fn f() &'a {}\n\n").map(String::as_str),
+            Some("<span class=\"k\">fn</span> <span class=\"nf\">f</span>() &amp;&#39;a {}")
+        );
+        assert!(CachedCode::get_in(&code.0, b"c", b"fn f() &'a {}").is_none());
+        assert!(CachedMarkup::parse(b"a:0:{}").is_none());
+    }
+
+    #[test]
+    fn navigation_sequences_are_replaced_in_order() {
+        let mut output = "<p><span class=\"remarkup-nav-sequence\"><span>a</span> &gt; \
+                          <span>b</span></span> and <span class=\"remarkup-nav-sequence\">\
+                          <span>c</span></span>.</p>"
+            .to_owned();
+        assert!(replace_nav_sequences(&mut output, &["ONE", "TWO"]));
+        assert_eq!(output, "<p>ONE and TWO.</p>");
+        let mut output = "<span class=\"remarkup-nav-sequence\"><span>a</span></span>".to_owned();
+        assert!(!replace_nav_sequences(&mut output, &[]));
+        assert!(!replace_nav_sequences(&mut output, &["ONE", "TWO"]));
+        assert!(matching_span_end("<span>a<span>b</span>").is_none());
+    }
 }

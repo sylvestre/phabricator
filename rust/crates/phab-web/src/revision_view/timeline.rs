@@ -13,6 +13,10 @@
 //! (`getOrBuildEngine()`). The viewer's comments hide the events before
 //! the latest of them, which PHP builds but doesn't render, behind a "Show
 //! Older Changes" link; the viewer may edit and remove their comments.
+//! Comments show their code blocks as PHP highlighted them (Pygments) and
+//! their navigation sequences as PHP rendered them, from its markup cache
+//! (`cache_markupcache`): comments with either which PHP hasn't cached go
+//! to PHP.
 //!
 //! Left to PHP: more than a page of transactions, transaction types and titles not
 //! ported (custom fields, buildables, commits, edges other than projects,
@@ -34,6 +38,7 @@ use crate::error::PageError;
 use crate::phui::page::Chrome;
 use crate::phui::views::{Action, Icon, dropdown_metadata};
 use crate::phui::{Attrs, Resources, div, javelin_tag, javelin_tag_lazy, phutil_tag};
+use crate::remarkup::CachedMarkup;
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -44,17 +49,11 @@ const PAGE_SIZE: usize = 100;
 const EARLY_MARK: &str = "\x02early\x02";
 
 /// PHP's markup cache (`PhabricatorMarkupEngine::loadPreprocessorCaches()`)
-/// keeps a comment's marked up blocks, with the metadata IDs of the views
-/// block rules rendered when it filled the cache: a cached comment shows
-/// those IDs, and PHP numbers no metadata for them. Replaces the `early`
-/// marks of `output` with them, or leaves the marks for
-/// [`crate::remarkup::number_all_marks()`] when PHP hasn't cached the
-/// comment (it renders the blocks then).
-async fn cached_early_ids<S: WebState>(
+/// of a comment.
+async fn cached_markup<S: WebState>(
     state: &S,
     comment: &str,
-    output: &mut String,
-) -> Result<(), PageError> {
+) -> Result<Option<CachedMarkup>, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT cacheData FROM {} WHERE cacheKey LIKE ?",
@@ -66,15 +65,29 @@ async fn cached_early_ids<S: WebState>(
         .await
         .map_err(DbError::from)?;
     let row = match found.as_slice() {
-        [] => return Ok(()),
+        [] => return Ok(None),
         [row] => row,
         _ => return Err(PageError::Fallback("markup cached more than once")),
     };
     let data: Vec<u8> = phab_db::sqlx::Row::try_get(row, "cacheData")
         .map_err(|error| PageError::from(DbError::from(error)))?;
-    let data = String::from_utf8_lossy(&data);
+    CachedMarkup::parse(&data)
+        .map(Some)
+        .ok_or(PageError::Fallback("markup cache entries Rust can't read"))
+}
+
+/// The cached blocks keep the metadata IDs of the views block rules
+/// rendered when PHP filled the cache: a cached comment shows those IDs,
+/// and PHP numbers no metadata for them. Replaces the `early` marks of
+/// `output` with them; without a cache entry, leaves the marks for
+/// [`crate::remarkup::number_all_marks()`] (PHP renders the blocks then).
+fn cached_early_ids(cached: Option<&CachedMarkup>, output: &mut String) -> Result<(), PageError> {
+    let Some(cached) = cached else {
+        return Ok(());
+    };
+    let data = cached.output.as_str();
     let mut ids = Vec::new();
-    let mut rest = data.as_ref();
+    let mut rest = data;
     while let Some(at) = rest.find("data-meta=\"") {
         rest = &rest[at + "data-meta=\"".len()..];
         let Some(end) = rest.find('"') else { break };
@@ -907,19 +920,49 @@ pub(super) async fn load<S: WebState>(
         }
         loaded.push(transaction);
     }
+    // The comments as PHP cached them: their code blocks, highlighted,
+    // and the metadata IDs of their views.
+    let mut cached = Vec::with_capacity(text_phids.len());
+    let mut code = crate::remarkup::CachedCode::default();
+    for phid in &text_phids {
+        let entry = cached_markup(state, phid).await?;
+        if let Some(entry) = &entry {
+            code.add(&entry.output);
+        }
+        cached.push(entry);
+    }
     let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
     let mut markup: Vec<String> = if text_refs.is_empty() {
         Vec::new()
     } else {
-        crate::remarkup::render_phui_marked(state, &viewer.user.viewer(), &text_refs, true)
-            .await?
-            .into_iter()
-            .map(|output| div("phabricator-remarkup", &output))
-            .collect()
+        crate::remarkup::render_phui_marked(
+            state,
+            &viewer.user.viewer(),
+            &text_refs,
+            true,
+            Some(&code),
+        )
+        .await?
+        .into_iter()
+        .map(|output| div("phabricator-remarkup", &output))
+        .collect()
     };
-    for (output, phid) in markup.iter_mut().zip(&text_phids) {
+    for (output, entry) in markup.iter_mut().zip(&cached) {
+        // Navigation sequences render as PHP marks the text up: the
+        // cached ones, with their metadata IDs.
+        if output.contains("remarkup-nav-sequence") {
+            let sequences = entry
+                .as_ref()
+                .map(CachedMarkup::nav_sequences)
+                .unwrap_or_default();
+            if !crate::remarkup::replace_nav_sequences(output, &sequences) {
+                return Err(PageError::Fallback(
+                    "navigation sequences PHP hasn't cached",
+                ));
+            }
+        }
         if output.contains(EARLY_MARK) {
-            cached_early_ids(state, phid, output).await?;
+            cached_early_ids(entry.as_ref(), output)?;
         }
     }
 

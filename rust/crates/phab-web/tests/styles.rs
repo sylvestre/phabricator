@@ -2,6 +2,7 @@
 //! fallback of the pages without a Phabricator-style rendering, and both
 //! renderings of the converted pages.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use axum::body::{self, Body};
@@ -1101,5 +1102,74 @@ async fn the_revision_page_hides_what_came_before_the_viewers_comment() {
     );
     assert!(!page.contains("created this revision."), "{page}");
     assert!(page.contains("<p>Fifth.</p>"), "{page}");
+    test_db.drop_databases().await;
+}
+
+/// PHP's markup cache entry of `comment`: `output`, with `storage`.
+fn markup_cache_entry(output: &str, storage: &[(&str, &str)]) -> String {
+    let safe = |html: &str| {
+        format!(
+            "O:14:\"PhutilSafeHTML\":1:{{s:23:\"\0PhutilSafeHTML\0content\";s:{}:\"{html}\";}}",
+            html.len()
+        )
+    };
+    let mut stored = String::new();
+    for (key, html) in storage {
+        let _ = write!(stored, "s:{}:\"{key}\";{}", key.len(), safe(html));
+    }
+    format!(
+        "a:3:{{s:6:\"output\";{}s:7:\"storage\";a:{}:{{{stored}}}s:8:\"metadata\";a:0:{{}}}}",
+        safe(output),
+        storage.len()
+    )
+}
+
+#[tokio::test]
+async fn the_revision_page_shows_the_code_and_navigation_php_cached() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_differential`.differential_reviewer; \
+             UPDATE `{ns}_differential`.differential_transaction_comment \
+             SET content = 'See {nav icon=tags, name=Tags}:\n```lang=rust\nfn main() {}\n```'",
+        )
+        .await;
+    // PHP highlights code with Pygments, and renders navigation sequences
+    // as it marks the text up: without its cache, the page is PHP's.
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "code blocks PHP hasn't highlighted"
+    );
+    let highlighted = r#"<span class="k">fn</span> <span class="nf">main</span>() {}"#;
+    let nav = r#"<span class="remarkup-nav-sequence"><span class="phui-tag-view phui-tag-type-shade phui-tag-grey phui-tag-shade phui-tag-icon-view "><span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-tags" data-meta="0_99" aria-hidden="true"></span>Tags</span></span></span>"#;
+    let entry = markup_cache_entry(
+        &format!(
+            "<p>See \x011Z:</p>\n\n<div class=\"remarkup-code-block\" data-code-lang=\"rust\" \
+             data-sigil=\"remarkup-code-block\"><pre class=\"remarkup-code\">{highlighted}</pre>\
+             </div>"
+        ),
+        &[("\x011Z", nav)],
+    );
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_cache`.cache_markupcache (cacheKey, cacheData, metadata, \
+               dateCreated, dateModified) VALUES \
+             ('XCMT:PHID-XCMT-comment02@22@x', X'{}', '[]', 1, 1)",
+            hex::encode(entry)
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/D2",
+        &[
+            &format!("<p>See {nav}:</p>"),
+            &format!(r#"<pre class="remarkup-code">{highlighted}</pre>"#),
+        ],
+    )
+    .await;
     test_db.drop_databases().await;
 }
