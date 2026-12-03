@@ -92,15 +92,16 @@ pipeline of that Git repository, whose working copy (`--repository-path`,
 `/var/repo/3/`) has the history of `scripts/seed-dev-git-repo.sh`, as a bare
 clone of R2's (`--repository-origin`, `/var/repo/2`, its remote). Each
 scenario first deletes the repository's commits, refs and status messages
-and sets its details: observed (`remote-uri` the origin) or hosted, both
-importing. Then:
+and sets its details: observed (`remote-uri` the origin) or without a
+remote (the `hosting-enabled` detail hosting left, which PHP ignores since
+Bug 2077950), both importing. Then:
 
 - `bin/repository update`, `discover` and `refs` (a scenario with a
   `"command"`, run by `bin/repository` in the PHP container and by
   `--rust-repository`, `phab-worker repository` in the Rust one; `"before"`
   commands run with PHP on both sides first): an update from no commit and
-  one with nothing new, a discovery and a ref update of the hosted
-  repository (whose update installs hooks, so it is not run);
+  one with nothing new, a discovery and a ref update of the repository
+  without a remote;
 - for each of the five commits, recorded as discovery leaves them (with
   fixed PHIDs), the message parser, the change parser, and the publish
   step, held (importing) and not; plus the message parser of an
@@ -537,17 +538,17 @@ def repository_scenarios(repository, path, origin):
                 f"details = {quote(php_json(values))} WHERE id = {repository}")
 
     observed = details(**{"remote-uri": origin, "importing": True})
-    hosted = details(**{"hosting-enabled": True, "importing": True})
+    no_remote = details(**{"hosting-enabled": True, "importing": True})
     scenarios = [
         {"name": f"update {name}, observed, from no commit",
          "command": ["update", name], "setup": reset + [observed]},
         {"name": f"update {name} twice (nothing new)",
          "command": ["update", name], "setup": reset + [observed],
          "before": [["update", name]]},
-        {"name": f"discover {name}, hosted, from no commit",
-         "command": ["discover", name], "setup": reset + [hosted]},
-        {"name": f"refs {name}, hosted, after PHP's discovery",
-         "command": ["refs", name], "setup": reset + [hosted],
+        {"name": f"discover {name}, without a remote, from no commit",
+         "command": ["discover", name], "setup": reset + [no_remote]},
+        {"name": f"refs {name}, without a remote, after PHP's discovery",
+         "command": ["refs", name], "setup": reset + [no_remote],
          "before": [["discover", name]]},
     ]
 

@@ -222,7 +222,7 @@ async fn updates_what_is_due_and_what_looksoon_asks_for() {
         return;
     };
     let database = test_db.database();
-    let recorder = Recorder::new(Updated::LeftToPhp("a hosted repository".to_owned()));
+    let recorder = Recorder::new(Updated::LeftToPhp("an SSH remote".to_owned()));
     let mut daemon = PullDaemon::new(
         database.clone(),
         Options {
