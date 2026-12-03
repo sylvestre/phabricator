@@ -4,7 +4,7 @@
 
 FROM alpine:3.24
 
-RUN apk --no-cache add tinyproxy
+RUN apk --no-cache add tinyproxy && mkdir -p /var/run/tinyproxy
 
 COPY tinyproxy.conf /tinyproxy.conf
 
