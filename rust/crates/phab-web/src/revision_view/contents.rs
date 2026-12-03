@@ -5,6 +5,7 @@
 //! (`DifferentialChangesetListView`), whose changesets the page loads
 //! later (`differential-populate`).
 
+use phab_app_differential::repository::Repository;
 use phab_diff::{ChangeType, Changeset, FileType};
 use serde_json::{Value, json};
 
@@ -365,6 +366,22 @@ fn table_of_contents(resources: &mut Resources, changesets: &[Changeset]) -> Str
     .render(resources)
 }
 
+/// `renderBaseRevision()`: the abbreviated base commit of a Git diff,
+/// which links to Diffusion when it knows the commit (see
+/// [`super::bases_diffusion_knows()`], which leaves those to PHP).
+fn base_label(diff: &DiffRow) -> Result<Option<String>, PageError> {
+    let base = diff.base_revision.as_deref().unwrap_or_default();
+    Ok(match diff.source_control_system.as_deref() {
+        Some("git") if !base.is_empty() => Some(match base.rsplit_once('@') {
+            // From git-svn.
+            Some((_, revision)) => revision.to_owned(),
+            None => base.chars().take(7).collect(),
+        }),
+        Some("svn") => return Err(PageError::Fallback("Subversion diffs")),
+        _ => None,
+    })
+}
+
 /// `DifferentialLintStatus` and `DifferentialUnitStatus`: icon, color and
 /// name.
 fn check_status(value: i64, lint: bool) -> Result<(&'static str, &'static str, String), PageError> {
@@ -466,11 +483,7 @@ fn history(
         });
         let (lint, unit, base, description, age) = match diff {
             Some(diff) => {
-                if diff.source_control_system.as_deref() == Some("git")
-                    || diff.source_control_system.as_deref() == Some("svn")
-                {
-                    return Err(PageError::Fallback("diffs with a base revision"));
-                }
+                let base = base_label(diff)?.map(|label| escape(&label));
                 let (icon, color, name) = check_status(diff.lint_status, true)?;
                 resources.init_behavior("phabricator-tooltips");
                 let lint = Icon::new(format!("{icon} {color}"))
@@ -485,7 +498,7 @@ fn history(
                 (
                     Some(lint),
                     Some(unit),
-                    None,
+                    base,
                     diff.description.as_deref().map(escape),
                     Some(escape(&chrome.datetime(diff.date_created))),
                 )
@@ -719,6 +732,114 @@ const POPULATE_STRINGS: &[&str] = &[
     "Discard Edit",
 ];
 
+/// What the changesets of a diff in a repository show: their paths in
+/// Diffusion, and the repositories their symbols are looked up in
+/// (`buildSymbolIndexes()`).
+pub(super) struct RepositoryView<'a> {
+    repository: &'a Repository,
+    /// Whether the diff shown is in the repository: its paths link to
+    /// Diffusion.
+    browse: bool,
+    /// The diff's `sourceControlPath`, the base of the repository paths.
+    base: String,
+    /// The repositories of the symbols: the repository and its sources.
+    symbol_repositories: Vec<String>,
+}
+
+impl<'a> RepositoryView<'a> {
+    pub(super) fn new(
+        config: &phab_core::Config,
+        repository: &'a Repository,
+        browse: bool,
+        source_path: Option<&str>,
+    ) -> Result<Self, PageError> {
+        // Languages and sources of symbols are left to PHP, as is a
+        // configured map of file names to languages.
+        for key in ["symbol-languages", "symbol-sources"] {
+            match repository.detail(key) {
+                None | Some(Value::Null) => {}
+                Some(Value::Array(items)) if items.is_empty() => {}
+                Some(_) => return Err(PageError::Fallback("repositories with symbols")),
+            }
+        }
+        if config.value("syntax.filemap").is_some() {
+            return Err(PageError::Fallback("a map of file names to languages"));
+        }
+        Ok(Self {
+            repository,
+            browse,
+            base: source_path
+                .filter(|path| !path.is_empty())
+                .unwrap_or("/")
+                .to_owned(),
+            symbol_repositories: vec![repository.phid.as_str().to_owned()],
+        })
+    }
+
+    /// `getAbsoluteRepositoryPath()` of a Git repository.
+    fn path(&self, changeset: &Changeset) -> String {
+        format!(
+            "{}/{}",
+            self.base.trim_end_matches('/'),
+            changeset.filename.trim_start_matches('/')
+        )
+    }
+
+    /// `getDiffusionBrowseURIForPath()` on the default branch.
+    fn browse_uri(&self, path: &str, line: Option<i64>) -> String {
+        let branch = self.repository.default_branch().unwrap_or_default();
+        let line = line.map(|line| line.to_string()).unwrap_or_default();
+        crate::diffusion::uri::generate(
+            self.repository,
+            "browse",
+            crate::diffusion::uri::Target {
+                path,
+                branch: &branch,
+                commit: "",
+                line: &line,
+            },
+        )
+    }
+}
+
+/// PHP's `dirname()` of a path with `/` separators.
+fn php_dirname(path: &str) -> &str {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return if path.is_empty() { "" } else { "/" };
+    }
+    match trimmed.rfind('/') {
+        None => ".",
+        Some(at) => {
+            let parent = trimmed[..at].trim_end_matches('/');
+            if parent.is_empty() { "/" } else { parent }
+        }
+    }
+}
+
+/// PHP's `basename()` of a path with `/` separators.
+fn php_basename(path: &str) -> &str {
+    let trimmed = path.trim_end_matches('/');
+    trimmed.rsplit('/').next().unwrap_or(trimmed)
+}
+
+/// `PhutilDefaultSyntaxHighlighterEngine::getLanguageFromFilename()` with
+/// the default `syntax.filemap`.
+fn language_from_filename(filename: &str) -> Option<String> {
+    for (suffix, language) in [
+        (".arcconfig", "json"),
+        (".arclint", "json"),
+        (".divinerconfig", "json"),
+    ] {
+        if filename.ends_with(suffix) {
+            return Some(language.to_owned());
+        }
+    }
+    // `@\.([^./]+)$@`.
+    let (_, extension) = filename.rsplit_once('.')?;
+    (!extension.is_empty() && !extension.contains('/')).then(|| extension.to_owned())
+}
+
 /// `DifferentialChangesetListView`: each changeset's placeholder
 /// (`DifferentialChangesetDetailView`), then the box.
 #[expect(
@@ -728,6 +849,7 @@ const POPULATE_STRINGS: &[&str] = &[
 pub(super) fn changeset_list(
     resources: &mut Resources,
     target: &DiffRow,
+    repository: Option<&RepositoryView<'_>>,
     changesets: &[Changeset],
     revision_id: i64,
     formation_id: &mut Option<String>,
@@ -781,17 +903,40 @@ pub(super) fn changeset_list(
             "differential-changeset-buttons",
             &view_options.render(resources),
         );
-        let display = changeset.display_filename();
-        let (path_part, file_part) = match display.rfind('/') {
-            Some(at) => (Some(&display[..=at]), &display[at + 1..]),
-            None => (None, display.as_str()),
+        // The symbol index of the changeset, without indexed languages.
+        if let Some(repository) = repository {
+            resources.init_behavior_with(
+                "repository-crossreference",
+                json!({
+                    "container": id,
+                    "lang": language_from_filename(&changeset.filename),
+                    "repositories": repository.symbol_repositories,
+                }),
+            );
+        }
+        // Its path and directory in Diffusion.
+        let (show_path, show_directory) = match repository.filter(|repository| repository.browse) {
+            Some(repository) => {
+                let path = repository.path(changeset);
+                let line = changeset.metadata.get("line:first").and_then(Value::as_i64);
+                let directory = php_dirname(&path);
+                let directory = (directory != path).then(|| {
+                    repository.browse_uri(&format!("{}/", directory.trim_end_matches('/')), None)
+                });
+                (Some(repository.browse_uri(&path, line)), directory)
+            }
+            None => (None, None),
         };
+        let display = changeset.display_filename();
+        // `dirname()` and `basename()`: a file at the root is in `./`.
+        let path_part = php_dirname(&display);
+        let file_part = php_basename(&display);
         let mut display_parts = String::new();
-        if let Some(path) = path_part {
+        if !path_part.is_empty() {
             display_parts.push_str(&phutil_tag(
                 "span",
                 &Attrs::new().with("class", "diff-banner-path"),
-                Some(&escape(path)),
+                Some(&escape(&format!("{path_part}/"))),
             ));
         }
         display_parts.push_str(&phutil_tag(
@@ -894,8 +1039,8 @@ pub(super) fn changeset_list(
                         "editorConfigureURI": "/settings/panel/editor/",
                         "loaded": false,
                         "changesetState": null,
-                        "showPathURI": null,
-                        "showDirectoryURI": null,
+                        "showPathURI": show_path,
+                        "showDirectoryURI": show_directory,
                     }),
                 )
                 .with("class", "differential-changeset")

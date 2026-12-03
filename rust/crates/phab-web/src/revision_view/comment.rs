@@ -28,6 +28,8 @@ pub(super) struct Facts<'a> {
     /// (`needReviewerAuthority()`).
     pub(super) viewer: &'a Phid,
     pub(super) authority: &'a [Phid],
+    /// `CAN_EDIT`: without it, only the review actions are offered.
+    pub(super) can_edit: bool,
     /// The diff shown, the revision's active diff.
     pub(super) active_diff: &'a Phid,
     pub(super) settings: Settings,
@@ -681,11 +683,14 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
             ));
         }
     }
-    // "Foist Upon", the author field's comment action, is the author's.
+    // Without `CAN_EDIT`, only the review actions are offered
+    // (`getCanApplyWithoutEditCapability()`). "Foist Upon", the author
+    // field's comment action, is the author's.
+    let can_edit = facts.can_edit;
     if let Some(author) = revision
         .author_phid
         .as_ref()
-        .filter(|author| *author == facts.viewer)
+        .filter(|author| can_edit && *author == facts.viewer)
     {
         actions.push((
             "author".to_owned(),
@@ -700,19 +705,24 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
             ),
         ));
     }
-    actions.push((
-        "reviewers".to_owned(),
-        tokenizer_action(
-            resources,
-            "reviewers",
-            "Change Reviewers",
-            "DifferentialReviewerDatasource",
-            "Type a user, project, or package name...",
-            None,
-            &reviewer_values,
-        ),
-    ));
+    if can_edit {
+        actions.push((
+            "reviewers".to_owned(),
+            tokenizer_action(
+                resources,
+                "reviewers",
+                "Change Reviewers",
+                "DifferentialReviewerDatasource",
+                "Type a user, project, or package name...",
+                None,
+                &reviewer_values,
+            ),
+        ));
+    }
     for (key, label, group, description) in revision_actions(facts) {
+        if !can_edit && group != "review" {
+            continue;
+        }
         if key == "accept" && accept_has_options(facts) {
             return Err(PageError::Fallback("accepting for other reviewers"));
         }
@@ -728,41 +738,43 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
             static_action(key, label, group, &value, description),
         ));
     }
-    let mut project_values = Vec::new();
-    for project in facts.projects.iter().rev() {
-        project_values.push((project.as_str().to_owned(), token(facts.handles, project)?));
-    }
-    actions.push((
-        "projectPHIDs".to_owned(),
-        tokenizer_action(
-            resources,
-            "projectPHIDs",
-            "Change Project Tags",
-            "PhabricatorProjectDatasource",
-            "Type a project name...",
-            None,
-            &project_values,
-        ),
-    ));
-    let mut subscriber_values = Vec::new();
-    for subscriber in facts.subscribers {
-        subscriber_values.push((
-            subscriber.as_str().to_owned(),
-            token(facts.handles, subscriber)?,
+    if can_edit {
+        let mut project_values = Vec::new();
+        for project in facts.projects.iter().rev() {
+            project_values.push((project.as_str().to_owned(), token(facts.handles, project)?));
+        }
+        actions.push((
+            "projectPHIDs".to_owned(),
+            tokenizer_action(
+                resources,
+                "projectPHIDs",
+                "Change Project Tags",
+                "PhabricatorProjectDatasource",
+                "Type a project name...",
+                None,
+                &project_values,
+            ),
+        ));
+        let mut subscriber_values = Vec::new();
+        for subscriber in facts.subscribers {
+            subscriber_values.push((
+                subscriber.as_str().to_owned(),
+                token(facts.handles, subscriber)?,
+            ));
+        }
+        actions.push((
+            "subscriberPHIDs".to_owned(),
+            tokenizer_action(
+                resources,
+                "subscriberPHIDs",
+                "Change Subscribers",
+                "PhabricatorMetaMTAMailableDatasource",
+                "Type a user, project, package, or mailing list name...",
+                None,
+                &subscriber_values,
+            ),
         ));
     }
-    actions.push((
-        "subscriberPHIDs".to_owned(),
-        tokenizer_action(
-            resources,
-            "subscriberPHIDs",
-            "Change Subscribers",
-            "PhabricatorMetaMTAMailableDatasource",
-            "Type a user, project, package, or mailing list name...",
-            None,
-            &subscriber_values,
-        ),
-    ));
 
     // `newCommentActionOptions()`: the groups, then the other actions.
     let mut options = phutil_tag(

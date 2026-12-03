@@ -17,16 +17,24 @@
 //! diff detail, timeline), the curtain, the footer (contents, changesets,
 //! comment form), the header, and the chrome around the page.
 //!
+//! Revisions in a Git repository show the diff's repository and branch,
+//! its base commit, the changesets' paths in Diffusion and their symbol
+//! lookups; custom policies show as such, and without `CAN_EDIT` the edit
+//! actions are disabled and only the review actions offered. A revision
+//! which needs review warns when no reviewer can do it.
+//!
 //! Left to PHP (`421`), on top of what the chrome leaves: query strings
-//! (other diffs, comparisons, `/new/`), revisions with a repository
-//! (symbols, Lando, similar revisions, path links), stacks, drafts and
-//! revisions not broadcasting, diffs with buildables or local commits,
-//! large diffs, moved and copied files, generated files, Mozilla's AI
-//! change box and uplift requests, flags, referenced files, subscribers
-//! other than users, accepting for other reviewers (the accept action's
-//! checkboxes), drafts of comments with actions or attachments, the paths
-//! panel shown, revisions whose view or edit policy isn't public or "All
-//! Users", and what [`timeline`] leaves.
+//! (other diffs, comparisons, `/new/`), repositories other than Git or
+//! with symbol languages or sources, diffs of another repository, other
+//! open revisions affecting the same files, base commits Diffusion knows,
+//! reviewers who can't see the revision, stacks, drafts and revisions not
+//! broadcasting, diffs with buildables or local commits, large diffs,
+//! moved and copied files, generated files, Mozilla's AI change box and
+//! uplift requests, flags, referenced files, subscribers other than users,
+//! accepting for other reviewers (the accept action's checkboxes), drafts
+//! of comments with actions or attachments, the paths panel shown,
+//! policies other than global and custom ones, and what [`timeline`]
+//! leaves.
 
 mod adjust;
 mod comment;
@@ -37,6 +45,8 @@ use std::collections::HashMap;
 
 use axum::http::HeaderMap;
 use axum::response::Response;
+use md5::{Digest as _, Md5};
+use phab_app_differential::repository::Repository;
 use phab_app_differential::storage::Revision;
 use phab_core::{Phid, PhidType};
 use phab_db::{DbError, edges, rows};
@@ -69,6 +79,8 @@ pub(crate) struct DiffRow {
     pub(crate) lint_status: i64,
     pub(crate) unit_status: i64,
     pub(crate) source_control_system: Option<String>,
+    pub(crate) base_revision: Option<String>,
+    pub(crate) source_control_path: Option<String>,
     pub(crate) branch: Option<String>,
     pub(crate) bookmark: Option<String>,
     pub(crate) repository_phid: Option<String>,
@@ -80,7 +92,8 @@ async fn load_diffs<S: WebState>(state: &S, revision: i64) -> Result<Vec<DiffRow
     let database = state.database();
     let sql = format!(
         "SELECT id, phid, description, dateCreated, lintStatus, unitStatus, \
-           sourceControlSystem, sourceControlBaseRevision, branch, bookmark, repositoryPHID \
+           sourceControlSystem, sourceControlBaseRevision, sourceControlPath, branch, bookmark, \
+           repositoryPHID \
          FROM {} WHERE revisionID = ? ORDER BY id",
         database.table("differential", "differential_diff")
     );
@@ -100,6 +113,8 @@ async fn load_diffs<S: WebState>(state: &S, revision: i64) -> Result<Vec<DiffRow
                 lint_status: rows::int(row, "lintStatus")?,
                 unit_status: rows::int(row, "unitStatus")?,
                 source_control_system: rows::opt_text(row, "sourceControlSystem")?,
+                base_revision: rows::opt_text(row, "sourceControlBaseRevision")?,
+                source_control_path: rows::opt_text(row, "sourceControlPath")?,
                 branch: rows::opt_text(row, "branch")?,
                 bookmark: rows::opt_text(row, "bookmark")?,
                 repository_phid: rows::opt_text(row, "repositoryPHID")?,
@@ -191,6 +206,64 @@ async fn reviewer_authority<S: WebState>(
         .collect())
 }
 
+/// `DifferentialReviewersField::getWarningsForRevisionHeader()`: why a
+/// revision which needs review may get none. With a custom view policy,
+/// reviewers who can't see the revision show "No View Permission"
+/// (`loadHandleViewCapabilities()`): left to PHP.
+async fn reviewers_warning<S: WebState>(
+    state: &S,
+    revision: &Revision,
+    reviewers: &[ReviewerRow],
+) -> Result<Option<&'static str>, PageError> {
+    let database = state.database();
+    let user_phids: Vec<Phid> = reviewers
+        .iter()
+        .filter(|reviewer| reviewer.phid.phid_type() == PhidType::USER)
+        .map(|reviewer| reviewer.phid.clone())
+        .collect();
+    let users = phab_auth::user::load_users_by_phid(database, &user_phids).await?;
+    if !matches!(revision.view_policy.as_str(), "public" | "users") {
+        for user in &users {
+            let visible = phab_app_differential::storage::visible_revisions(
+                database,
+                state.config(),
+                &user.viewer(),
+                vec![revision.clone()],
+                state.now(),
+            )
+            .await
+            .map_err(internal)?;
+            if visible.is_empty() {
+                return Err(PageError::Fallback("reviewers who can't see the revision"));
+            }
+        }
+    }
+    if revision.status != "needs-review" {
+        return Ok(None);
+    }
+    // Only users are disabled.
+    let disabled = |phid: &Phid| {
+        users
+            .iter()
+            .any(|user| user.phid == *phid && user.is_disabled)
+    };
+    Ok(if reviewers.is_empty() {
+        Some("This revision needs review, but there are no reviewers specified.")
+    } else if reviewers.iter().all(|reviewer| disabled(&reviewer.phid)) {
+        Some(
+            "This revision needs review, but all specified reviewers are disabled or \
+             inactive.",
+        )
+    } else if reviewers
+        .iter()
+        .all(|reviewer| reviewer.status == "resigned")
+    {
+        Some("This revision needs review, but all reviewers have resigned.")
+    } else {
+        None
+    })
+}
+
 /// Whether a query finds a row.
 async fn exists<S: WebState>(
     state: &S,
@@ -270,11 +343,13 @@ pub(crate) fn status_tag(status: &str) -> Option<(&'static str, &'static str, &'
 }
 
 /// The short name and icon of the policies the header shows
-/// (`PhabricatorPolicy::getShortName()`).
+/// (`PhabricatorPolicy::getShortName()`): global policies and custom ones
+/// (`PhabricatorPolicyType::TYPE_CUSTOM`).
 fn policy_name(policy: &str) -> Option<(&'static str, &'static str)> {
     match policy {
         "public" => Some(("fa-globe", "Public")),
         "users" => Some(("fa-users", "All Users")),
+        _ if policy.starts_with("PHID-PLCY-") => Some(("fa-certificate", "Custom Policy")),
         _ => None,
     }
 }
@@ -555,9 +630,6 @@ pub(crate) async fn render<S: WebState>(
     let database = state.database();
     let config = state.config();
     let user = &viewer.user;
-    if revision.repository_phid.is_some() {
-        return Err(PageError::Fallback("revisions with a repository"));
-    }
     if revision.status == "draft" {
         return Err(PageError::Fallback("draft revisions"));
     }
@@ -565,15 +637,29 @@ pub(crate) async fn render<S: WebState>(
         policy_name(&revision.view_policy),
         policy_name(&revision.edit_policy),
     ) else {
-        return Err(PageError::Fallback("custom policies"));
+        return Err(PageError::Fallback(
+            "policies other than global and custom ones",
+        ));
     };
+    // `CAN_EDIT`: the edit actions, and the comment actions which need it.
+    let can_edit = matches!(revision.edit_policy.as_str(), "public" | "users")
+        || phab_app_differential::storage::can_edit(
+            database,
+            config,
+            &user.viewer(),
+            &revision,
+            state.now(),
+        )
+        .await
+        .map_err(internal)?;
     let author_phid = revision
         .author_phid
         .clone()
         .ok_or(PageError::Fallback("revisions without an author"))?;
     let properties = revision_properties(state, &revision.phid).await?;
+    // `getShouldBroadcast()`: `draft.broadcast`, true by default.
     if properties
-        .get("wasBroadcast")
+        .get("draft.broadcast")
         .is_some_and(|value| !phab_core::php::is_truthy(value))
     {
         return Err(PageError::Fallback("revisions not broadcasting"));
@@ -586,17 +672,44 @@ pub(crate) async fn render<S: WebState>(
         .last()
         .cloned()
         .ok_or(PageError::Fallback("revisions without diffs"))?;
-    if diffs.iter().any(|diff| {
-        diff.branch
+    // The revision's repository, whose symbols the changesets look up, and
+    // whether the diff shown is in it (its paths link to Diffusion).
+    let repository = match &revision.repository_phid {
+        Some(phid) => Some(load_repository(state, viewer, phid).await?),
+        None => None,
+    };
+    let diff_in_repository = match &target.repository_phid {
+        None => false,
+        Some(phid) if revision.repository_phid.as_ref().map(Phid::as_str) == Some(phid) => true,
+        Some(_) => return Err(PageError::Fallback("diffs of another repository")),
+    };
+    if target
+        .source_control_path
+        .as_deref()
+        .is_some_and(|path| !path.starts_with('/') || path.contains(['?', '#']))
+    {
+        return Err(PageError::Fallback("unusual source paths"));
+    }
+    let onto = target_branch(state, &target).await?;
+    // `commitsForLinks`: a base revision Diffusion knows links to its
+    // commit (the query finds full hashes, and the history looks them up by
+    // the base as written).
+    for diff in &diffs {
+        if let Some(base) = diff
+            .base_revision
             .as_deref()
-            .is_some_and(|branch| !branch.is_empty())
-            || diff
-                .bookmark
-                .as_deref()
-                .is_some_and(|bookmark| !bookmark.is_empty())
-            || diff.repository_phid.is_some()
-    }) {
-        return Err(PageError::Fallback("diffs with a branch or a repository"));
+            .filter(|base| base.len() == 40)
+            && exists(
+                state,
+                "repository",
+                "repository_commit",
+                "commitIdentifier = ?",
+                &[base],
+            )
+            .await?
+        {
+            return Err(PageError::Fallback("base revisions Diffusion knows"));
+        }
     }
     let diff_phids: Vec<&str> = diffs.iter().map(|diff| diff.phid.as_str()).collect();
     let mut placeholders = phab_db::placeholders(diff_phids.len());
@@ -635,13 +748,7 @@ pub(crate) async fn render<S: WebState>(
     }) {
         return Err(PageError::Fallback("package reviewers"));
     }
-    if revision.status == "needs-review"
-        && reviewers
-            .iter()
-            .all(|reviewer| reviewer.status == "resigned")
-    {
-        return Err(PageError::Fallback("the reviewers' warnings"));
-    }
+    let header_warning = reviewers_warning(state, &revision, &reviewers).await?;
     let (parents, children) =
         phab_app_differential::details::load_stack_edges(database, &revision.phid).await?;
     if !parents.is_empty() || !children.is_empty() {
@@ -727,6 +834,22 @@ pub(crate) async fn render<S: WebState>(
     if changesets.len() > 100 {
         return Err(PageError::Fallback("large diffs"));
     }
+    let repository_view = match &repository {
+        Some(repository) => {
+            if diff_in_repository
+                && other_revisions(state, &revision, repository, &target, &changesets).await?
+            {
+                return Err(PageError::Fallback("other revisions affecting the files"));
+            }
+            Some(contents::RepositoryView::new(
+                state.config(),
+                &repository.0,
+                diff_in_repository,
+                target.source_control_path.as_deref(),
+            )?)
+        }
+        None => None,
+    };
 
     let subscribers = edges::load_destination_phids(
         database,
@@ -886,6 +1009,15 @@ pub(crate) async fn render<S: WebState>(
 
         // The main column.
         let mut main = moz_warnings.clone().unwrap_or_default();
+        // `buildRevisionWarnings()`, rendered with the main column.
+        if let Some(warning) = header_warning {
+            main.push_str(&layout::info_view_icon(
+                resources,
+                "warning",
+                None,
+                Some(&escape(warning)),
+            ));
+        }
         match details_box(
             resources,
             &handles,
@@ -905,7 +1037,14 @@ pub(crate) async fn render<S: WebState>(
                 return String::new();
             }
         }
-        main.push_str(&diff_detail_box(resources));
+        main.push_str(&diff_detail_box(
+            resources,
+            repository
+                .as_ref()
+                .filter(|_| diff_in_repository)
+                .map(|(_, handle)| handle),
+            branch_description(&target, onto.as_deref()).as_deref(),
+        ));
         match timeline.render(
             resources,
             &handles,
@@ -929,6 +1068,7 @@ pub(crate) async fn render<S: WebState>(
                 revision: &revision,
                 action_list_id: &action_list_id,
                 csrf: &viewer.csrf_token,
+                can_edit,
                 subscribed: subscribers.contains(&user.phid),
                 auto_subscribed: author_phid == user.phid
                     || reviewers.iter().any(|reviewer| {
@@ -967,6 +1107,7 @@ pub(crate) async fn render<S: WebState>(
         footer.push_str(&contents::changeset_list(
             resources,
             &target,
+            repository_view.as_ref(),
             &changesets,
             revision.id,
             formation_id,
@@ -978,6 +1119,7 @@ pub(crate) async fn render<S: WebState>(
                 reviewers: &reviewers,
                 viewer: &user.phid,
                 authority: &authority,
+                can_edit,
                 active_diff: &target.phid,
                 settings,
                 draft: &draft,
@@ -1274,9 +1416,156 @@ fn details_box(
     }
 }
 
-/// `buildDiffDetailView()`: the branch and repository fields have nothing
-/// to show, the box an empty property list.
-fn diff_detail_box(resources: &mut Resources) -> String {
+/// `DifferentialBranchField::getBranchDescription()`.
+fn branch_description(diff: &DiffRow, onto: Option<&str>) -> Option<String> {
+    let branch = diff.branch.as_deref().unwrap_or_default();
+    let bookmark = diff.bookmark.as_deref().unwrap_or_default();
+    match (branch.is_empty(), bookmark.is_empty()) {
+        (false, false) => Some(format!("{bookmark} (bookmark) on {branch} (branch)")),
+        (true, false) => Some(format!("{bookmark} (bookmark)")),
+        (false, true) => Some(
+            match onto.filter(|onto| !onto.is_empty() && *onto != branch) {
+                Some(onto) => format!("{branch} (branched from {onto})"),
+                None => branch.to_owned(),
+            },
+        ),
+        (true, true) => None,
+    }
+}
+
+/// `DifferentialDiff::loadTargetBranch()`: the `arc:onto` property.
+async fn target_branch<S: WebState>(
+    state: &S,
+    diff: &DiffRow,
+) -> Result<Option<String>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT data FROM {} WHERE diffID = ? AND name = 'arc:onto'",
+        database.table("differential", "differential_diffproperty")
+    );
+    let Some(row) = phab_db::sqlx::query(&sql)
+        .bind(diff.id)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+    else {
+        return Ok(None);
+    };
+    match rows::json(&row, "data")? {
+        Value::Null => Ok(None),
+        Value::String(onto) => Ok(Some(onto)),
+        _ => Err(PageError::Fallback("unusual target branches")),
+    }
+}
+
+/// The repository of the diff shown, which the viewer must see, and its
+/// handle (`PhabricatorRepositoryRepositoryPHIDType`: the monogram and
+/// name, closed when not tracked).
+async fn load_repository<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &Phid,
+) -> Result<(Repository, Handle), PageError> {
+    let database = state.database();
+    let found =
+        phab_app_differential::repository::load(database, std::slice::from_ref(phid)).await?;
+    let repository = phab_app_differential::repository::visible(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        found,
+        state.now(),
+    )
+    .await
+    .map_err(internal)?
+    .pop()
+    .ok_or(PageError::Fallback("repositories the viewer can't see"))?;
+    if repository.vcs != "git" {
+        return Err(PageError::Fallback("repositories other than Git"));
+    }
+    let handle = Handle {
+        phid: repository.phid.clone(),
+        name: format!("{} {}", repository.monogram(), repository.name),
+        uri: repository.uri(),
+        closed: !repository.is_tracked(),
+        is_user: false,
+    };
+    Ok((repository, handle))
+}
+
+/// `loadOtherRevisions()`: whether other open revisions of the repository,
+/// updated in the last 30 days, affect the files of the diff shown (PHP
+/// lists them in a box, left to it).
+async fn other_revisions<S: WebState>(
+    state: &S,
+    revision: &Revision,
+    (repository, _): &(Repository, Handle),
+    target: &DiffRow,
+    changesets: &[phab_diff::Changeset],
+) -> Result<bool, PageError> {
+    let database = state.database();
+    let base = target.source_control_path.as_deref().unwrap_or("/");
+    let mut hashes: Vec<String> = Vec::new();
+    for changeset in changesets {
+        let path = format!(
+            "{}/{}",
+            base.trim_end_matches('/'),
+            changeset.filename.trim_start_matches('/')
+        );
+        // `DiffusionPathIDQuery::normalizePath()`.
+        let mut normal = String::with_capacity(path.len());
+        for character in path.chars() {
+            if !(character == '/' && normal.ends_with('/')) {
+                normal.push(character);
+            }
+        }
+        let normal = format!("/{}", normal.trim_matches('/'));
+        hashes.push(hex::encode(Md5::digest(normal.as_bytes())));
+    }
+    if hashes.is_empty() {
+        return Ok(false);
+    }
+    let open = [
+        "needs-review",
+        "needs-revision",
+        "changes-planned",
+        "accepted",
+        "draft",
+    ];
+    let sql = format!(
+        "SELECT 1 FROM {} r JOIN {} paths ON paths.revisionID = r.id \
+         WHERE paths.pathID IN (SELECT id FROM {} WHERE pathHash IN ({})) \
+           AND paths.repositoryID = ? AND r.repositoryPHID = ? AND r.id != ? \
+           AND r.status IN ({}) AND r.dateModified >= ? LIMIT 1",
+        database.table("differential", "differential_revision"),
+        database.table("differential", "differential_affectedpath"),
+        database.table("repository", "repository_path"),
+        phab_db::placeholders(hashes.len()),
+        phab_db::placeholders(open.len()),
+    );
+    let mut query = phab_db::bind_all(
+        phab_db::sqlx::query(&sql),
+        hashes.iter().map(String::as_str),
+    )
+    .bind(repository.id)
+    .bind(repository.phid.as_str())
+    .bind(revision.id);
+    query = phab_db::bind_all(query, open.iter().copied());
+    let found = query
+        .bind(state.now() - 30 * 86_400)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    Ok(found.is_some())
+}
+
+/// `buildDiffDetailView()`: the diff's repository and branch (the other
+/// fields show nothing).
+fn diff_detail_box(
+    resources: &mut Resources,
+    repository: Option<&Handle>,
+    branch: Option<&str>,
+) -> String {
     let mut detail = ObjectBox::new();
     detail.header_text = Some("Diff Detail".to_owned());
     detail.background = Some("phui-box-blue-property".to_owned());
@@ -1286,9 +1575,23 @@ fn diff_detail_box(resources: &mut Resources) -> String {
             vec![layout::Tab {
                 key: "0".to_owned(),
                 name: "Diff".to_owned(),
-                content: Box::new(|resources: &mut Resources| {
-                    resources.require("phui-property-list-view-css");
-                    div("phui-property-list-section", "")
+                content: Box::new(move |resources: &mut Resources| {
+                    let mut properties = Vec::new();
+                    if let Some(handle) = repository {
+                        properties.push((
+                            "Repository",
+                            crate::hovercard::handle_link(resources, handle, false),
+                        ));
+                    }
+                    if let Some(branch) = branch {
+                        properties.push(("Branch", escape(branch)));
+                    }
+                    if properties.is_empty() {
+                        resources.require("phui-property-list-view-css");
+                        div("phui-property-list-section", "")
+                    } else {
+                        crate::phui::views::property_list(resources, &properties)
+                    }
                 }),
                 color: None,
             }],
@@ -1304,6 +1607,7 @@ struct CurtainFacts<'a> {
     revision: &'a Revision,
     action_list_id: &'a str,
     csrf: &'a str,
+    can_edit: bool,
     subscribed: bool,
     auto_subscribed: bool,
     muted: bool,
@@ -1327,9 +1631,13 @@ fn curtain(
     let revision = facts.revision;
     let id = revision.id;
     let phid = revision.phid.as_str();
+    // Without `CAN_EDIT`, the edit actions are disabled workflows.
+    let locked = !facts.can_edit;
     let actions = vec![
         Action {
             icon: Some("fa-pencil".to_owned()),
+            disabled: locked,
+            workflow: locked,
             ..Action::link(
                 "Edit Revision",
                 format!("/differential/revision/edit/{id}/"),
@@ -1337,6 +1645,8 @@ fn curtain(
         },
         Action {
             icon: Some("fa-upload".to_owned()),
+            disabled: locked,
+            workflow: locked,
             ..Action::link(
                 "Update Diff",
                 format!("/differential/revision/update/{id}/"),
@@ -1352,6 +1662,7 @@ fn curtain(
                 Action {
                     icon: Some("fa-chevron-circle-up".to_owned()),
                     workflow: true,
+                    disabled: locked,
                     ..Action::link(
                         "Edit Parent Revisions",
                         format!("/search/rel/revision.has-parent/{phid}/"),
@@ -1360,6 +1671,7 @@ fn curtain(
                 Action {
                     icon: Some("fa-chevron-circle-down".to_owned()),
                     workflow: true,
+                    disabled: locked,
                     ..Action::link(
                         "Edit Child Revisions",
                         format!("/search/rel/revision.has-child/{phid}/"),
@@ -1373,6 +1685,7 @@ fn curtain(
             submenu: vec![Action {
                 icon: Some("fa-code".to_owned()),
                 workflow: true,
+                disabled: locked,
                 ..Action::link(
                     "Edit Commits",
                     format!("/search/rel/revision.has-commit/{phid}/"),

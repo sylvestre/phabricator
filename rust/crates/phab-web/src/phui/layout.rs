@@ -313,6 +313,24 @@ impl Table {
                 Some(&cells),
             ));
         }
+        if self.rows.is_empty() {
+            let colspan = self
+                .headers
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| self.visible.get(*index).copied().unwrap_or(true))
+                .count()
+                .max(1);
+            table.push_str(&phutil_tag(
+                "tr",
+                &Attrs::new().with("class", "no-data"),
+                Some(&phutil_tag(
+                    "td",
+                    &Attrs::new().with("colspan", colspan.to_string()),
+                    Some("No data available."),
+                )),
+            ));
+        }
         let mut classes = vec!["aphront-table-view"];
         if let Some(class) = self.class_name {
             classes.push(class);

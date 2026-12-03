@@ -1173,3 +1173,78 @@ async fn the_revision_page_shows_the_code_and_navigation_php_cached() {
     .await;
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn the_revision_page_renders_custom_policies_and_repositories() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // Alice may see D2 but only bob may edit it; it needs review, from no
+    // one; it is in an untracked Git repository.
+    test_db
+        .execute(&format!(
+            "DELETE FROM `{{ns}}_differential`.differential_reviewer; \
+             INSERT INTO `{{ns}}_policy`.policy (phid, rules, defaultAction, dateCreated, \
+               dateModified) VALUES \
+             ('PHID-PLCY-alicesees', '[{{\"action\":\"allow\",\"rule\":\
+               \"PhabricatorUsersPolicyRule\",\"value\":[\"{ALICE_PHID}\"]}}]', 'deny', 1, 1), \
+             ('PHID-PLCY-bobedits', '[{{\"action\":\"allow\",\"rule\":\
+               \"PhabricatorUsersPolicyRule\",\"value\":[\"{BOB_PHID}\"]}}]', 'deny', 1, 1); \
+             INSERT INTO `{{ns}}_repository`.repository (id, phid, name, callsign, \
+               versionControlSystem, details, dateCreated, dateModified, viewPolicy, editPolicy, \
+               pushPolicy) VALUES \
+             (1, 'PHID-REPO-parity', 'Parity', NULL, 'git', \
+               '{{\"tracking-enabled\":\"inactive\"}}', 1, 1, 'users', 'users', 'users'); \
+             UPDATE `{{ns}}_differential`.differential_revision SET status = 'needs-review', \
+               viewPolicy = 'PHID-PLCY-alicesees', editPolicy = 'PHID-PLCY-bobedits', \
+               repositoryPHID = 'PHID-REPO-parity'; \
+             UPDATE `{{ns}}_differential`.differential_diff SET \
+               repositoryPHID = 'PHID-REPO-parity', sourceControlSystem = 'git', \
+               sourceControlBaseRevision = '7b22790', sourceControlPath = '/', branch = 'HEAD'; \
+             UPDATE `{{ns}}_differential`.differential_changeset \
+               SET metadata = '{{\"line:first\":3}}' WHERE id = 21"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/D2",
+        &[
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-certificate bluegrey""#,
+            r#"<a class="policy-link" href="/policy/explain/PHID-DREV-two/view/" data-sigil="workflow">Custom Policy</a>"#,
+            r#"<div class="phui-info-view-body">This revision needs review, but there are no reviewers specified.</div>"#,
+            // Without `CAN_EDIT`: disabled edit actions, the review actions.
+            r#"class="phabricator-action-view phabricator-action-view-disabled phabricator-action-view-href action-has-icon" style=""><a href="/differential/revision/edit/2/" class="phabricator-action-view-item" data-sigil="workflow""#,
+            r#"<option value="+">Add Action...</option><optgroup label="Review Actions"><option value="accept">Accept Revision</option><option value="reject">Request Changes</option></optgroup></select>"#,
+            // The repository and branch of the diff, its base, the paths
+            // in Diffusion and the symbols.
+            r#"<dt class="phui-property-list-key">Repository </dt><dd class="phui-property-list-value"><a href="/diffusion/1/" class="phui-handle handle-status-closed">R1 Parity</a> </dd><dt class="phui-property-list-key">Branch </dt><dd class="phui-property-list-value">HEAD </dd>"#,
+            r#"<td class="aphront-table-view-nodevice">7b22790</td>"#,
+            "&quot;showPathURI&quot;:&quot;\\/diffusion\\/1\\/browse\\/master\\/src\\/a.c$3&quot;,\
+             &quot;showDirectoryURI&quot;:&quot;\\/diffusion\\/1\\/browse\\/master\\/src\\/&quot;",
+            "repository-crossreference",
+            "&quot;lang&quot;:&quot;c&quot;,&quot;repositories&quot;:[&quot;PHID-REPO-parity&quot;]",
+        ],
+    )
+    .await;
+    // Without changesets, the table of contents has no data.
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_changeset")
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/D2",
+        &[r#"<tr class="no-data"><td colspan="2">No data available.</td></tr>"#],
+    )
+    .await;
+    // Revisions which don't broadcast are PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision \
+             SET properties = '{\"draft.broadcast\":false}'",
+        )
+        .await;
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "revisions not broadcasting");
+    test_db.drop_databases().await;
+}

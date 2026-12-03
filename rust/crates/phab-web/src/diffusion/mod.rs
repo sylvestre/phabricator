@@ -36,7 +36,7 @@ pub(crate) mod manage;
 mod ref_table;
 mod refs;
 mod services;
-mod uri;
+pub(crate) mod uri;
 mod uris;
 
 use std::fmt::Write as _;

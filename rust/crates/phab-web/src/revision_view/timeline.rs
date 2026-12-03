@@ -1424,8 +1424,11 @@ impl Timeline {
             ));
             body.push_str(&spacer);
         }
-        body.push_str(&rendered.join(&spacer));
-        body.push_str(&spacer);
+        // Without events, a single spacer.
+        if !rendered.is_empty() {
+            body.push_str(&rendered.join(&spacer));
+            body.push_str(&spacer);
+        }
         Ok(phutil_tag(
             "div",
             &Attrs::new()
