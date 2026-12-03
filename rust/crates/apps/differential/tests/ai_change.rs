@@ -216,7 +216,7 @@ async fn leaves_refused_requests_to_php() {
         json!({"kind": "merge-conflict", "changeDiffID": change, "baseDiffID": ""}),
         json!({"kind": "merge-conflict", "changeDiffID": change, "approver": "someone"}),
         json!({"kind": "merge-conflict", "changeDiffID": change, "summary": ["x"]}),
-        json!({"kind": "merge-conflict", "changeDiffID": change, "summary": "a".repeat(1025)}),
+        json!({"kind": "merge-conflict", "changeDiffID": change, "summary": "a".repeat(32769)}),
         json!({"kind": "merge-conflict", "changeDiffID": change, "confidence": "a".repeat(65)}),
         json!({"kind": "merge-conflict", "changeDiffID": change, "details": "a".repeat(32769)}),
     ];
@@ -251,7 +251,7 @@ async fn leaves_refused_requests_to_php() {
     let response = edit(
         &context,
         request(json!({
-            "kind": "requested-edit", "changeDiffID": 11, "summary": "a".repeat(1024),
+            "kind": "requested-edit", "changeDiffID": 11, "summary": "a".repeat(32768),
             "confidence": "a".repeat(64), "details": "a".repeat(32768),
         })),
     )

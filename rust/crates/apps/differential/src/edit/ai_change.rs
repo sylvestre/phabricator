@@ -63,9 +63,10 @@ const REQUEST_KEYS: &[&str] = &[
     state::KEY_DETAILS,
 ];
 
-/// The byte limits of the texts (`$text_limits`).
+/// The byte limits of the texts (`getTextLimits()`; the summary's is
+/// 32768 since Bug 2098372).
 const TEXT_LIMITS: &[(&str, usize)] = &[
-    (state::KEY_SUMMARY, 1024),
+    (state::KEY_SUMMARY, 32768),
     (state::KEY_CONFIDENCE, 64),
     (state::KEY_DETAILS, 32768),
 ];
