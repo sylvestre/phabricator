@@ -123,7 +123,13 @@ async fn apply<S: WebState>(
             Value::String(name),
         ),
         Change::Archive(archive) => {
-            let (old, new) = (i64::from(space.is_archived), i64::from(archive));
+            // `generateOldValue()`: the column as MySQL gives it, a string;
+            // the controller's new value is an integer.
+            let old = if space.is_archived { "1" } else { "0" };
+            let new = i64::from(archive);
+            if space.is_archived == archive {
+                return Err(PageError::Fallback("edits without effect"));
+            }
             (
                 "spaces:archive",
                 json!(old),

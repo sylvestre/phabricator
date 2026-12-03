@@ -963,7 +963,7 @@ async fn space_forms(test_db: &TestDatabase) {
         .await,
         [
             "spaces:name \"Team\" \"Crew\" PHID-USER-alice {\"source\":\"web\",\"params\":[]}",
-            "spaces:archive 0 1 PHID-USER-alice {\"source\":\"web\",\"params\":[]}",
+            "spaces:archive \"0\" 1 PHID-USER-alice {\"source\":\"web\",\"params\":[]}",
         ]
     );
     assert_eq!(
