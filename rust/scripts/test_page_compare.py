@@ -35,8 +35,10 @@ class PhabricatorPagesTest(unittest.TestCase):
     def test_other_viewers_check_the_revision_pages(self):
         session, pages = page_compare.phabricator_pages(["--viewer-pages", "emilio", "s"])
         self.assertEqual(session, "s")
-        self.assertIs(pages, page_compare.REVISION_PAGES)
+        self.assertIn("/D9112", pages)
+        self.assertIn("/D9112?id=9114", pages)
         self.assertNotIn("/differential/", pages)
+        self.assertNotIn("/D51", pages)
         _, pages = page_compare.phabricator_pages(["--viewer-pages", "alice", "s"])
         self.assertIs(pages, page_compare.PHABRICATOR_PAGES)
 

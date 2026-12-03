@@ -109,6 +109,14 @@ REVISION_PAGES = [
     "/D9160", "/D9161",
 ]
 
+# Older diffs of some of them (`?id=`), and the development revisions in a
+# Git repository or warning that no one reviews them.
+OTHER_REVISION_PAGES = [
+    "/D9112?id=9114", "/D9115?id=9119", "/D9115?id=9120", "/D9117?id=9125",
+    "/D9126?id=9143", "/D9127?id=9146", "/D9127?id=9149",
+    "/D50", "/D9102", "/D9103", "/D9111",
+]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -122,17 +130,19 @@ PHABRICATOR_PAGES = [
     "/project/profile/30/", "/project/profile/38/", "/project/profile/6/",
     "/project/profile/7/", "/feed/", "/feed/query/all/", "/feed/query/projects/",
     "/p/florian/", "/p/emilio/", "/p/tmarble/", "/p/reviewbot/", "/", "/home/",
-] + REVISION_PAGES
+    # D51 has a custom policy which only alice passes.
+    "/D51",
+] + REVISION_PAGES + OTHER_REVISION_PAGES
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
     "alice": PHABRICATOR_PAGES,
-    "emilio": REVISION_PAGES,
-    "valentin": REVISION_PAGES,
-    "mayankleoboy1": REVISION_PAGES,
-    "gsvelto": REVISION_PAGES,
-    "florian": REVISION_PAGES,
+    "emilio": REVISION_PAGES + OTHER_REVISION_PAGES,
+    "valentin": REVISION_PAGES + OTHER_REVISION_PAGES,
+    "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
+    "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
+    "florian": REVISION_PAGES + OTHER_REVISION_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

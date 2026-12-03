@@ -1508,3 +1508,48 @@ web 2 / 3; shadow replay 0 differed. Workspace tests: 1548 passed.
   deleted comments, and transaction types whose titles aren't ported (custom fields,
   buildables, legacy actions, commits, edges other than projects).
 - `page-compare.py --style phabricator` lists the 37 revisions.
+
+## 2026-12-03: the revision page in the Phabricator style for every viewer
+
+- Authors, reviewers and members of reviewing projects (`revision_view/comment.rs`): the
+  comment actions `isActionAvailable()` offers them, in the edit engine's order ("Foist
+  Upon"; plan changes, request review, close, reopen, abandon; accept, reclaim, request
+  changes, commandeer, resign), with `differential.allow-self-accept`,
+  `always-allow-abandon`, `always-allow-close`, `allow-reopen` and `sticky-accept`; the
+  reviewers they have authority over (`loadReviewerAuthority()`, highlighted); "Automatically
+  Subscribed" for the author and active reviewers; their comments' "Edit Comment" and "Remove
+  Comment" items; the events before their latest comment hidden behind "Show Older Changes"
+  (`buildEvents()` with hiding); the form's `draft.version` and their draft's text. Accepting
+  for other reviewers (checkboxes) and drafts with actions or attachments go to PHP.
+- Comments' code blocks and navigation sequences (`remarkup.rs`, `CachedMarkup`): PHP keeps a
+  comment's marked up blocks in `cache_markupcache`; Rust's engine highlights code blocks with
+  the code PHP's Pygments produced there (by language and code) and replaces its navigation
+  sequences with PHP's cached ones, whose views keep the metadata IDs of the render which
+  filled the cache. Comments PHP hasn't cached go to PHP.
+- Revisions in a Git repository: the diff detail's repository and branch (`arc:onto`), the
+  history's base commit (a full hash Diffusion knows links to it: PHP's), the changesets'
+  Diffusion paths (`showPathURI`, `showDirectoryURI`) and symbol lookups
+  (`repository-crossreference`); symbol languages or sources, other open revisions affecting
+  the same files (`loadOtherRevisions()`) and diffs of another repository go to PHP.
+- Custom policies ("Custom Policy" in the header); without `CAN_EDIT` the edit actions are
+  disabled workflows and only the review actions are offered. With a custom view policy,
+  reviewers who can't see the revision go to PHP. The reviewers' warning of revisions which
+  need review (no reviewers, all disabled, all resigned).
+- `?id=<diff>`: an older diff (selected in the history, kept by "Download Raw Diff"); the
+  reviewers' statuses and the actions stay the latest diff's. `?vs=` and other parameters go
+  to PHP.
+- Fixes found by the comparison: the comment textarea starts with PHP's newline (the earlier
+  check normalised whitespace and missed it), the files at a diff's root show `./`, empty
+  timelines draw one spacer and empty tables "No data available.", "Unmute Notifications" and
+  "Remove Comment" are `action-item-red`, and revisions not broadcasting read
+  `draft.broadcast` (not `wasBroadcast`).
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database,
+  against PHP served from the same copy, as alice, emilio, valentin, mayankleoboy1, gsvelto and
+  florian: all 50 Mozilla revisions D9112–D9161 for each of them, the 86 older diffs of those
+  (`?id=`) for alice, emilio and valentin, and of the older development revisions D50, D9102,
+  D9103, D9111 for everyone and D51 for alice (the others see PHP's "You Shall Not Pass" for
+  D1–D7 and D51–D54). Left to PHP among them: D1 and D2 (stacks), D3 and D6 (Mozilla's AI
+  change box), D7 (an object reference in the summary), D52 and D53 (buildables), D54 and
+  D9101 (drafts), D9104 (not broadcasting), D4 and D5 (PHP refuses alice).
+- `page-compare.py --style phabricator --viewer-pages <name> <phsid>` checks the revision
+  pages as another viewer (`VIEWER_PAGES`); `test_page_compare.py` tests its arguments.
