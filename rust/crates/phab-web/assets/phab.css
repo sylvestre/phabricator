@@ -176,6 +176,8 @@ a { color: var(--accent); }
 .diff .n { width: 1%; color: var(--muted); text-align: right; user-select: none; white-space: nowrap; }
 .diff .code { white-space: pre-wrap; word-break: break-all; }
 .diff .marker { user-select: none; }
+.diff .code a.differential-source-link { color: inherit; text-decoration: underline dotted; }
+.diff .code a.differential-source-link:hover { text-decoration-style: solid; }
 .diff-added { background: #e6ffec; }
 .diff-removed { background: #ffebe9; }
 .diff-added .bright { background: #abf2bc; }

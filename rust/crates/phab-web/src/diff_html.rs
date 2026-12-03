@@ -146,7 +146,9 @@ fn tokens_html(html: &mut String, text: &str, range: Range<usize>, tokens: &[Tok
 }
 
 /// The text of a cell, without its line ending, with its syntax and its
-/// changed runs marked.
+/// changed runs marked, and its URLs linked
+/// ([`crate::source_link::linkify_line()`]; PHP links them before marking
+/// the changed runs, here a URL across a run's edge is linked in parts).
 fn cell_text(cell: &Cell, tokens: &[Token]) -> String {
     let text = cell.text.strip_suffix('\n').unwrap_or(&cell.text);
     let text = text.strip_suffix('\r').unwrap_or(text);
@@ -169,7 +171,7 @@ fn cell_text(cell: &Cell, tokens: &[Token]) -> String {
         offset = end;
     }
     tokens_html(&mut html, text, offset..text.len(), tokens);
-    html
+    crate::source_link::linkify_line(&html)
 }
 
 fn line_row(

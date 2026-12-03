@@ -306,6 +306,25 @@ $specs[] = array(
   ),
 );
 
+// URLs in the source, which PHP links (Bug 2099207): in context, in a
+// changed line whose change is inside the URL, and with punctuation.
+$specs[] = array(
+  'name' => 'URLs in the source',
+  'id' => 110,
+  'filename' => 'docs/links.txt',
+  'hunks' => array(
+    oracle_hunk(
+      1,
+      1,
+      array(
+        " See https://example.com/spec?a=1&b=2.\n",
+        "-(see http://x.example/old.html)\n",
+        "+(see http://x.example/new.html)\n",
+        " ftp://not.linked/ and \"https://quoted.example/\"\n",
+      )),
+  ),
+);
+
 // Shields.
 $specs[] = array(
   'name' => 'a deleted file',

@@ -75,6 +75,7 @@ mod search_page;
 pub mod searchfox;
 mod settings;
 mod shell;
+mod source_link;
 mod state;
 pub mod style;
 mod subscriptions;

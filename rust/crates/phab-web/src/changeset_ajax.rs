@@ -26,8 +26,10 @@ use serde_json::{Map, Value, json};
 use crate::diff_html::escape;
 use crate::error::PageError;
 
-/// `DifferentialChangesetParser::CACHE_VERSION`.
-const CACHE_VERSION: i64 = 15;
+/// `DifferentialChangesetParser::CACHE_VERSION`: 16 since Bug 2099207,
+/// whose caches hold the lines with their URLs linked
+/// (`DifferentialSourceLinkifier`); PHP renders the older ones again.
+const CACHE_VERSION: i64 = 16;
 
 /// `DifferentialChangesetParser::HIGHLIGHT_BYTE_LIMIT`.
 const HIGHLIGHT_BYTE_LIMIT: u64 = 262_144;
