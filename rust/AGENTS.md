@@ -202,8 +202,9 @@ user's session). So do the edit forms of build plans
 the editor of `harbormaster.step.edit`), with the page listing the step
 implementations (`/harbormaster/step/add/N/`,
 `crates/phab-web/src/harbormaster/step_forms.rs`); creating plans and
-steps, credentials, dependency, policy, tag and subscriber changes go to
-PHP, and they aren't routed yet. Their scenarios are in
+steps, dependency, policy, tag and subscriber changes, and plan posts
+without their policies (PHP saves null policies and fails) go to PHP,
+and they aren't routed yet. Their scenarios are in
 `parity/web-writes/harbormaster-edit-forms.json` (admin's session).
 So do the posts editing and removing a revision comment
 (`/transactions/edit|remove/PHID-XACT-DREV-.../`, `comment_edit.rs`) and
@@ -316,7 +317,7 @@ none is configured). Also left to PHP: buildables of commits, a buildable
 status the revision editor leaves to PHP (Herald rules it doesn't
 evaluate, project watchers...), targets of revisions with a repository
 (clone URI variables), restarts of plans restartable only if failed, the
-other step implementations, credentials, and lock logs
+other step implementations, and lock logs
 (`daemon.lock-log`).
 
 `HarbormasterLogWorker` (`crates/apps/harbormaster/src/engine/finalize.rs`)
@@ -348,7 +349,7 @@ merge conflict rechecks. Left to PHP: commits with audits, projects or
 buildables, enabled Herald rules on commits, messages naming auditors,
 mentioning users or objects (but the revision they close), reverting or
 depending on objects, revisions found by commit hash, patches too large
-or slow for the `metamta.diffusion.*` limits, Mercurial and Subversion,
+or slow for the `metamta.diffusion.*` limits, Mercurial,
 repositories served by a cluster and working copies this host doesn't
 have.
 
@@ -451,23 +452,20 @@ a missing working copy (`git init --bare`, in a parent directory it creates
 too), follows the fetch rules (`fetch-rules`, fetched as `+X:X`), and
 reaches remotes as `getRemoteCommandFuture()` does
 (`crates/apps/diffusion/src/import/remote.rs`): local paths and `file://`,
-`http://`, `https://` (with the user name and password of a Passphrase
-`password` credential, as `getRemoteURIEnvelope()` puts them in the URI)
-and `git://`, the process environment passed through as PHP's daemons do,
+`http://`, `https://` (without credentials: repository credentials went
+with Passphrase in Bug 2077950) and `git://`, the process environment passed through as PHP's daemons do,
 each command killed after the repository's copy time limit
 (`limit.copy`, 15 minutes). It writes the `init` and `fetch` status
 messages PHP writes; when Git fails, their text is what Git printed (PHP's
 quotes its `CommandException`, command line included). PHP doesn't check
 `security.outbound-blacklist` for remotes, and neither does Rust. Branch
 filters (`track-only`, `autoclose-only`) may use `regexp(...)`, matched
-with PCRE2 as `preg_match()` does. Left to PHP (exit 3): hosted
-repositories (PHP installs their hooks), SSH remotes (`bin/ssh-connect`
-and a key), URIs with a query, credentials or a form `PhutilURI` would
-print differently, credentials which aren't passwords or don't load,
-mirrors, broken working copies (PHP destroys and creates them again),
+with PCRE2 as `preg_match()` does. Left to PHP (exit 3): SSH remotes,
+URIs with a query, credentials or a form `PhutilURI` would print
+differently, mirrors, broken working copies (PHP destroys and creates them again),
 Mozilla's `diffusion.shallow-repos`, cluster repositories, expressions
-with the `u`, `A` or `D` modifiers or which don't compile, and Mercurial
-and Subversion.
+with the `u`, `A` or `D` modifiers or which don't compile, and
+Mercurial.
 
 `phab-worker pull-daemon [--no-discovery] [--not <repository>]...
 [<repository>...]` (`bins/phab-worker/src/pull_daemon.rs`) replaces phd's
@@ -564,7 +562,7 @@ is a prototype, off unless `phabricator.show-prototypes`).
 
 | phd daemon | Rust | What stays with PHP |
 |---|---|---|
-| `PhabricatorTaskmasterDaemon` (`phd.taskmasters`, 4) | `phab-worker` (`PHAB_WORKER_TASKMASTERS`) | the task classes not ported (`FeedPublisherHTTPWorker`, `PhabricatorAuthInviteWorker`, `PhabricatorRebuildIndexesWorker`, `PhabricatorRepositoryPushMailWorker`, `PhabricatorCalendarImportReloadWorker`, the bulk job workers, Mercurial and Subversion parsers) and the tasks the ported classes decline |
+| `PhabricatorTaskmasterDaemon` (`phd.taskmasters`, 4) | `phab-worker` (`PHAB_WORKER_TASKMASTERS`) | the task classes not ported (`FeedPublisherHTTPWorker`, `PhabricatorAuthInviteWorker`, `PhabricatorRebuildIndexesWorker`, `PhabricatorCalendarImportReloadWorker`, the bulk job workers, the Mercurial parsers) and the tasks the ported classes decline |
 | `PhabricatorRepositoryPullLocalDaemon` | `phab-worker pull-daemon <repositories>` | the repositories whose updates exit 3 |
 | `PhabricatorTriggerDaemon` | `phab-worker trigger-daemon` | everything, while it exits 3 (see above) |
 

@@ -8,7 +8,7 @@ use phab_db::sqlx::mysql::MySqlRow;
 use phab_db::{Database, DbError, rows};
 use phab_policy::{Capability, ObjectKind, PolicySubject, Viewer};
 
-use crate::storage::{PUSH, Repositories, VisibilityError};
+use crate::storage::{Repositories, VisibilityError};
 
 /// A `repository` row.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,16 +30,14 @@ pub struct Repository {
 }
 
 const COLUMNS: &str = "id, phid, name, callsign, repositorySlug, versionControlSystem, details, \
-     viewPolicy, editPolicy, pushPolicy, spacePHID";
+     viewPolicy, editPolicy, spacePHID";
 
 impl Repository {
     fn from_row(row: &MySqlRow) -> Result<Self, DbError> {
         let phid = Phid::new(rows::text(row, "phid")?);
         let mut subject = PolicySubject::new(Some(phid.clone()), ObjectKind::Other)
             .with_policy(Capability::VIEW, rows::text(row, "viewPolicy")?)
-            .with_policy(Capability::EDIT, rows::text(row, "editPolicy")?)
-            .with_policy(PUSH, rows::text(row, "pushPolicy")?);
-        subject.capabilities.push(PUSH);
+            .with_policy(Capability::EDIT, rows::text(row, "editPolicy")?);
         subject.space = Some(rows::opt_text(row, "spacePHID")?.map(Phid::new));
         let nonempty = |value: Option<String>| value.filter(|value| !value.is_empty());
         Ok(Self {

@@ -428,10 +428,18 @@ async fn home_and_policies(fixture: &Fixture) {
     // What PHP serves.
     check_eq!(
         fallback(fixture, "/diffusion/HG/").await,
-        "Mercurial and Subversion repositories"
+        "Mercurial repositories"
     );
+    // PHP no longer serves repositories (Bug 2077950): a Git client gets
+    // the pages, and the repository's default controller the other paths.
     let response = get_with(fixture, "/diffusion/GIT/info/refs", ALICE, Some("git/2.43")).await;
     check_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    check_eq!(
+        get_with(fixture, "/diffusion/GIT/", ALICE, Some("git/2.43"))
+            .await
+            .status(),
+        StatusCode::OK
+    );
     fallback(fixture, "/diffusion/GIT/manage/uris/").await;
     fallback(fixture, "/diffusion/GIT/browse/master/?grep=Hello").await;
     fallback(fixture, "/diffusion/GIT/browse/master/README?view=raw").await;
@@ -805,7 +813,8 @@ async fn list_and_manage(fixture: &Fixture) {
     let page = self::page(fixture, "/diffusion/GIT/manage/policies/", ALICE).await;
     check!(page.contains("All Users</a>"), page);
     check!(page.contains("Administrators</a>"), page);
-    check!(page.contains("Not a Hosted Repository"), page);
+    // The push policy went with repository hosting (Bug 2077950).
+    check!(!page.contains("Pushable By"), page);
     let page = self::page(fixture, "/diffusion/GIT/manage/branches/", ALICE).await;
     check!(
         page.contains("<dt>Default Branch</dt><dd><em>master</em></dd>"),
@@ -814,6 +823,7 @@ async fn list_and_manage(fixture: &Fixture) {
     check!(page.contains("<em>All Branches</em>"), page);
     let page = self::page(fixture, "/diffusion/GIT/manage/limits/", ALICE).await;
     check!(page.contains("<em>Default (900 Seconds)</em>"), page);
+    check!(!page.contains("Filesize Limit"), page);
     fallback(fixture, "/diffusion/GIT/manage/uris/").await;
     fallback(fixture, "/diffusion/GIT/manage/history/").await;
     check_eq!(
@@ -1081,10 +1091,6 @@ async fn uris_refs_and_lint(fixture: &Fixture) {
     let (status, _, page) = answer(fixture, get_request("/diffusion/GIT/clone/")).await;
     check_eq!(status, StatusCode::OK);
     check!(page.contains("Repository has no URIs set."), page);
-    check_eq!(
-        fallback(fixture, "/diffusion/GIT/clone/").await,
-        "base URIs PhutilURI may read differently"
-    );
     fixture
         .test_db
         .execute(
@@ -1111,15 +1117,13 @@ async fn uris_refs_and_lint(fixture: &Fixture) {
     check_eq!(status, StatusCode::OK);
     check!(page.contains("rGIT: URI 100"), page);
     check!(page.contains("Observe") && page.contains("Visible"), page);
-    check!(page.contains("No Credential"), page);
+    // Credentials went with Passphrase (Bug 2077950).
+    check!(!page.contains("Credential"), page);
     check!(page.contains("Disable URI"), page);
     let (_, _, page) = answer(fixture, get_request("/diffusion/GIT/uri/view/101/")).await;
-    check!(
-        page.contains("ssh://git@example.com/x<") && page.contains("Required"),
-        page
-    );
+    check!(page.contains("ssh://git@example.com/x<"), page);
     check!(page.contains("Mirror") && page.contains("Hidden"), page);
-    // The builtin URI is disabled by the configuration (no `phd.user`).
+    // `PhabricatorRepositoryURIQuery` ignores the rows of builtin URIs.
     for path in [
         "/diffusion/GIT/uri/view/102/",
         "/diffusion/GIT/uri/view/999/",
@@ -1306,33 +1310,19 @@ fn md5_of(text: &str) -> String {
     hex::encode(md5::Md5::digest(text.as_bytes()))
 }
 
-/// The logs of hosted repositories, which Mozilla doesn't have.
+/// The logs of hosted repositories, which PHP removed with repository
+/// hosting (Bug 2077950): Rust has no page for them (nginx sends them to
+/// PHP, and the router answers what it doesn't know with a `421`).
 async fn logs(fixture: &Fixture) {
     for path in [
         "/diffusion/pushlog/",
         "/diffusion/pushlog/query/all/",
+        "/diffusion/pushlog/view/1/",
         "/diffusion/pulllog/",
+        "/diffusion/pulllog/query/all/",
     ] {
-        let page = page(fixture, path, ALICE).await;
-        check!(page.contains("No data available."), page);
+        fallback(fixture, path).await;
     }
-    fallback(fixture, "/diffusion/pushlog/query/abcdef/").await;
-    fallback(fixture, "/diffusion/pulllog/?repositories=x").await;
-    let response = get(fixture, "/diffusion/pushlog/view/1/", ALICE).await;
-    check_eq!(response.status(), StatusCode::NOT_FOUND);
-    fixture
-        .test_db
-        .execute(
-            "INSERT INTO `{ns}_repository`.repository_pullevent (phid, repositoryPHID, \
-               epoch, pullerPHID, remoteAddress, remoteProtocol, resultType, resultCode, \
-               properties) VALUES ('PHID-PULE-1', 'PHID-REPO-git', 1, 'PHID-USER-alice', NULL, \
-               'ssh', 'pull', 0, '{}')",
-        )
-        .await;
-    check_eq!(
-        fallback(fixture, "/diffusion/pulllog/").await,
-        "logs of hosted repositories"
-    );
 }
 
 /// The rows `sql` selects, as one `line` column each.
@@ -1393,22 +1383,37 @@ async fn edits(fixture: &Fixture) {
         ("/diffusion/GIT/edit/activate/", "Deactivate Repository"),
         ("/diffusion/GIT/edit/publish/", "Disable Publishing"),
         ("/diffusion/GIT/edit/update/", "Schedule Update"),
-        ("/diffusion/GIT/edit/dangerous/", "Unprotectable Repository"),
-        ("/diffusion/GIT/edit/enormous/", "enormous changes"),
         ("/diffusion/GIT/edit/delete/", "./bin/remove destroy rGIT"),
         ("/diffusion/GIT/uri/disable/100/", "Disable URI"),
-        ("/diffusion/GIT/uri/disable/102/", "Builtin URI"),
     ] {
         let (status, _, page) = answer(fixture, root_request(path, None, token)).await;
         check_eq!(status, StatusCode::OK);
         check!(page.contains(text), page);
     }
-    let (status, ..) = answer(
-        fixture,
-        root_request("/diffusion/GIT/uri/disable/999/", None, token),
-    )
-    .await;
-    check_eq!(status, StatusCode::NOT_FOUND);
+    // The rows of builtin URIs are unknown URIs (Bug 2077950).
+    for path in [
+        "/diffusion/GIT/uri/disable/102/",
+        "/diffusion/GIT/uri/disable/999/",
+        "/diffusion/GIT/uri/edit/102/",
+    ] {
+        let (status, ..) = answer(fixture, root_request(path, None, token)).await;
+        check_eq!((path, status), (path, StatusCode::NOT_FOUND));
+    }
+    // The dangerous and enormous changes dialogs went with hosting: PHP's
+    // repository default controller answers them.
+    for path in [
+        "/diffusion/GIT/edit/dangerous/",
+        "/diffusion/GIT/edit/enormous/",
+    ] {
+        let (status, reason, _) = answer(fixture, root_request(path, None, token)).await;
+        check_eq!(
+            (status, reason),
+            (
+                StatusCode::MISDIRECTED_REQUEST,
+                "a Diffusion page not ported".to_owned()
+            )
+        );
+    }
     let (status, reason, _) = answer(
         fixture,
         root_request("/diffusion/GIT/edit/activate/", Some(&[]), "nope"),
@@ -1550,10 +1555,12 @@ async fn edits(fixture: &Fixture) {
     )
     .await;
     check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
-    for path in ["/diffusion/GIT/uri/edit/102/", "/diffusion/GIT/uri/edit/"] {
-        let (status, ..) = answer(fixture, root_request(path, None, token)).await;
-        check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
-    }
+    let (status, ..) = answer(
+        fixture,
+        root_request("/diffusion/GIT/uri/edit/", None, token),
+    )
+    .await;
+    check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
 }
 
 /// The commit edit form, as root.

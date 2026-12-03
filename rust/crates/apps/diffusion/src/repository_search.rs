@@ -297,7 +297,7 @@ struct Columns {
     created: i64,
     modified: i64,
     service: Option<String>,
-    policies: (String, String, String),
+    policies: (String, String),
 }
 
 async fn load_columns(
@@ -308,8 +308,8 @@ async fn load_columns(
         return Ok(HashMap::new());
     }
     let sql = format!(
-        "SELECT id, dateCreated, dateModified, almanacServicePHID, viewPolicy, editPolicy, \
-         pushPolicy FROM {} WHERE id IN ({})",
+        "SELECT id, dateCreated, dateModified, almanacServicePHID, viewPolicy, editPolicy \
+         FROM {} WHERE id IN ({})",
         database.table("repository", "repository"),
         phab_db::placeholders(repositories.len())
     );
@@ -330,7 +330,6 @@ async fn load_columns(
                 policies: (
                     rows::text(row, "viewPolicy")?,
                     rows::text(row, "editPolicy")?,
-                    rows::text(row, "pushPolicy")?,
                 ),
             },
         ))
@@ -412,7 +411,6 @@ fn result(repository: &Repository, columns: &Columns, projects: Option<&[Phid]>)
             "policy": {
                 "view": columns.policies.0,
                 "edit": columns.policies.1,
-                "diffusion.push": columns.policies.2,
             },
         },
         "attachments": attachments,

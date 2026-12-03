@@ -47,8 +47,6 @@ pub struct ImportRepository {
     pub local_path: Option<String>,
     /// `almanacServicePHID`.
     pub almanac_service_phid: Option<String>,
-    /// `credentialPHID`.
-    pub credential_phid: Option<String>,
     /// `repositorySlug`.
     pub slug: Option<String>,
     /// `dateCreated`.
@@ -57,7 +55,7 @@ pub struct ImportRepository {
 
 /// The columns [`ImportRepository`] reads.
 const COLUMNS: &str = "id, phid, name, callsign, versionControlSystem, details, localPath, \
-                       almanacServicePHID, credentialPHID, repositorySlug, dateCreated";
+                       almanacServicePHID, repositorySlug, dateCreated";
 
 /// A branch filter (`branch-filter`, `close-commits-filter`): the names it
 /// lets through, and its regular expressions (`regexp(...)` entries).
@@ -186,7 +184,6 @@ impl ImportRepository {
             details,
             local_path: rows::opt_text(row, "localPath")?,
             almanac_service_phid: rows::opt_text(row, "almanacServicePHID")?,
-            credential_phid: rows::opt_text(row, "credentialPHID")?,
             slug: rows::opt_text(row, "repositorySlug")?,
             date_created: rows::int(row, "dateCreated")?,
         })
@@ -277,11 +274,6 @@ impl ImportRepository {
             Some(slug) if !slug.is_empty() => slug.to_owned(),
             _ => self.monogram(),
         }
-    }
-
-    /// `isHosted()`.
-    pub fn is_hosted(&self) -> bool {
-        self.detail("hosting-enabled").is_some_and(php::is_truthy)
     }
 
     /// `isImporting()`.
@@ -455,7 +447,6 @@ mod tests {
             details,
             local_path: None,
             almanac_service_phid: None,
-            credential_phid: None,
             slug: None,
             date_created: 1,
         }

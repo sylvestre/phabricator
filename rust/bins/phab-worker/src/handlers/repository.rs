@@ -6,7 +6,7 @@
 //!
 //! Each step reads what it needs first (the task's commit and repository,
 //! Git's output); a task it can't do as PHP does is declined before the
-//! lease when possible: Mercurial and Subversion, repositories served by a
+//! lease when possible: Mercurial, repositories served by a
 //! cluster or whose working copy this host doesn't have, output which is
 //! not UTF-8, commits with an encoding header, and what the publishing of
 //! a commit needs which is not ported ([`publish`]).

@@ -101,7 +101,6 @@ const fn panel(key: &'static str, name: &'static str, icon: &'static str, kind: 
 /// What decides which panels a user sees.
 struct PanelFacts {
     has_password_provider: bool,
-    allows_http_auth: bool,
     mails_each_recipient: bool,
 }
 
@@ -117,9 +116,6 @@ fn panel_groups(facts: &PanelFacts) -> Vec<(&'static str, Vec<Panel>)> {
         authentication.push(panel("password", "Password", "fa-key", Kind::Php));
     }
     authentication.push(panel("ssh", "SSH Public Keys", "fa-file-text-o", Kind::Php));
-    if facts.allows_http_auth {
-        authentication.push(panel("vcspassword", "VCS Password", "fa-code", Kind::Php));
-    }
     let mut email = vec![
         panel("email", "Email Addresses", "fa-at", Kind::EmailAddresses),
         panel(
@@ -448,7 +444,6 @@ async fn show<S: WebState>(
     let facts = PanelFacts {
         has_password_provider: phab_app_settings::account::has_password_provider(state.database())
             .await?,
-        allows_http_auth: state.config().truthy("diffusion.allow-http-auth"),
         mails_each_recipient: state.config().truthy("metamta.one-mail-per-recipient"),
     };
     let groups = panel_groups(&facts);
@@ -522,7 +517,6 @@ mod tests {
     fn panels_depend_on_the_configuration() {
         let mut facts = PanelFacts {
             has_password_provider: false,
-            allows_http_auth: false,
             mails_each_recipient: true,
         };
         assert_eq!(
@@ -547,10 +541,9 @@ mod tests {
             ]
         );
         facts.has_password_provider = true;
-        facts.allows_http_auth = true;
         facts.mails_each_recipient = false;
         let keys = keys(&facts);
-        assert!(keys.contains(&"password") && keys.contains(&"vcspassword"));
+        assert!(keys.contains(&"password") && !keys.contains(&"vcspassword"));
         assert!(!keys.contains(&"emailformat"));
     }
 

@@ -107,7 +107,6 @@ fn vcs_name(vcs: &str) -> &str {
     match vcs {
         "git" => "Git",
         "hg" => "Mercurial",
-        "svn" => "Subversion",
         other => other,
     }
 }
@@ -159,11 +158,7 @@ async fn repositories<S: WebState>(state: &S, viewer: &WebUser) -> Result<Vec<It
             rows::opt_text(row, "commitIdentifier")?,
             rows::opt_int(row, "epoch")?,
         ) {
-            let local = if repository.vcs == "svn" {
-                identifier.clone()
-            } else {
-                identifier.chars().take(12).collect()
-            };
+            let local: String = identifier.chars().take(12).collect();
             attributes.insert(
                 0,
                 format!(

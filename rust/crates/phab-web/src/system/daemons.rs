@@ -474,8 +474,6 @@ fn displays_data_of_its_own(class: &str) -> bool {
             | "PhabricatorRepositoryGitCommitChangeParserWorker"
             | "PhabricatorRepositoryMercurialCommitMessageParserWorker"
             | "PhabricatorRepositoryMercurialCommitChangeParserWorker"
-            | "PhabricatorRepositorySvnCommitMessageParserWorker"
-            | "PhabricatorRepositorySvnCommitChangeParserWorker"
             | "PhabricatorRepositoryCommitHeraldWorker"
             | "PhabricatorRepositoryCommitOwnersWorker"
     ) || class.starts_with("FeedPublisher")

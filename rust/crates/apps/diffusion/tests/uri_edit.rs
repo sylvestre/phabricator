@@ -2,9 +2,11 @@
 //!
 //! Alice, who calls, edits the URIs of repository 1: URI 1 observes
 //! GitHub with a credential, URI 2 mirrors to GitHub, URI 3 is disabled
-//! and URI 4 is a builtin URI the configuration disables. Repository 2 is
-//! public, so its builtin HTTP URI (5) is in use; URI 7 is one of its own.
-//! She can see repository 3 (URI 6) but not edit it.
+//! and URI 4 is a builtin URI hosting left. Repository 2 is public, with
+//! the builtin HTTP URI 5 and its own URI 7. She can see repository 3
+//! (URI 6) but not edit it. Since repository hosting and Passphrase went
+//! (Bug 2077950), `PhabricatorRepositoryURIQuery` ignores builtin URIs, and
+//! the edits keep the credentials and the `hosting-enabled` detail.
 
 // One fixture, many scenarios: creating schemas is slow.
 #![allow(clippy::too_many_lines)]
@@ -231,7 +233,7 @@ async fn edits_uris() {
         ["PHID-RURI-1"]
     );
 
-    // Without an Observe URI, the repository is hosted.
+    // Without an Observe URI, the repository has no remote URI.
     succeeds(
         &context,
         edit(json!(1), json!([{"type": "io", "value": "none"}])),
@@ -240,12 +242,12 @@ async fn edits_uris() {
     assert_eq!(
         repository(&test_db).await.0,
         [format!(
-            "{{\"tracking-enabled\":\"active\",\"remote-uri\":null,\"hosting-enabled\":true}} \
-             | NULL | {NOW}"
+            "{{\"tracking-enabled\":\"active\",\"remote-uri\":null,\"hosting-enabled\":false}} \
+             | PHID-CDTL-one | {NOW}"
         )]
     );
 
-    // A new domain removes the credential; the default port goes.
+    // A new domain keeps the credential; the default port goes.
     succeeds(
         &context,
         edit(
@@ -267,7 +269,7 @@ async fn edits_uris() {
         )
         .await,
         [format!(
-            "ssh://git@GitLab.com:22/mozilla/one.git | observe | never | 0 | NULL | {NOW}"
+            "ssh://git@GitLab.com:22/mozilla/one.git | observe | never | 0 | PHID-CDTL-one | {NOW}"
         )]
     );
     assert_eq!(
@@ -276,7 +278,7 @@ async fn edits_uris() {
             vec![format!(
                 "{{\"tracking-enabled\":\"active\",\
                  \"remote-uri\":\"ssh:\\/\\/git@GitLab.com\\/mozilla\\/one.git\",\
-                 \"hosting-enabled\":false}} | NULL | {NOW}"
+                 \"hosting-enabled\":false}} | PHID-CDTL-one | {NOW}"
             )],
             vec![
                 "github.com/mozilla/one-mirror".to_owned(),
@@ -328,8 +330,13 @@ async fn edits_uris() {
             1,
             json!({"type": "uri", "value": "file:///var/repo"}),
             "The URI protocol is unrecognized. It should begin with \"ssh://\", \"http://\", \
-             \"https://\", \"git://\", \"svn://\", \"svn+ssh://\", or be in the form \
-             \"git@domain.com:path\".",
+             \"https://\", \"git://\", or be in the form \"git@domain.com:path\".",
+        ),
+        (
+            1,
+            json!({"type": "uri", "value": "svn+ssh://svn.example.com/root/"}),
+            "The URI protocol is unrecognized. It should begin with \"ssh://\", \"http://\", \
+             \"https://\", \"git://\", or be in the form \"git@domain.com:path\".",
         ),
         (
             1,
@@ -356,10 +363,26 @@ async fn edits_uris() {
         ))
     );
 
-    // Left to PHP.
+    // The builtin URI 5 of repository 2 is ignored.
+    succeeds(
+        &context,
+        edit(json!(7), json!([{"type": "io", "value": "mirror"}])),
+    )
+    .await;
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT repositoryURI AS value FROM `{ns}_repository`.repository_uriindex \
+             WHERE repositoryPHID = 'PHID-REPO-two'",
+        )
+        .await,
+        ["example.com/two"]
+    );
+
+    // Left to PHP: unknown URIs (builtin ones too).
     for params in [
         edit(json!(4), json!([{"type": "io", "value": "none"}])),
-        edit(json!(7), json!([{"type": "io", "value": "mirror"}])),
+        edit(json!(5), json!([{"type": "io", "value": "none"}])),
         edit(json!(6), json!([{"type": "io", "value": "mirror"}])),
         edit(json!(99), json!([{"type": "io", "value": "mirror"}])),
         edit(json!(1), json!([{"type": "io", "value": "observe"}])),

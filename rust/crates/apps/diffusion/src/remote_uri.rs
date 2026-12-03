@@ -247,11 +247,10 @@ pub fn validation_error(uri: &str) -> Option<Option<String>> {
     // The parser refuses the `proto://domain:/path` URIs PHP explains: their
     // port is not a number.
     match parsed.protocol.as_str() {
-        "ssh" | "http" | "https" | "git" | "svn" | "svn+ssh" => Some(None),
+        "ssh" | "http" | "https" | "git" => Some(None),
         _ => Some(Some(
             "The URI protocol is unrecognized. It should begin with \"ssh://\", \"http://\", \
-             \"https://\", \"git://\", \"svn://\", \"svn+ssh://\", or be in the form \
-             \"git@domain.com:path\"."
+             \"https://\", \"git://\", or be in the form \"git@domain.com:path\"."
                 .to_owned(),
         )),
     }

@@ -1,25 +1,26 @@
 //! `diffusion.uri.edit` (`DiffusionURIEditConduitAPIMethod`): the
 //! transactions of `DiffusionURIEditEngine` on an existing repository URI,
 //! applied as `DiffusionURIEditor` does: the URI row, the transactions,
-//! then `applyFinalEffects()`, which saves the repository as its Observe
-//! URI leaves it (hosted or not, its `remote-uri` and its credential),
-//! rebuilds `repository_uriindex` from the normalized URIs of its enabled
-//! URIs and clears the `needs-update` status message; then the publish
-//! task (no mail, no feed, no Herald).
+//! then `applyFinalEffects()`, which saves the repository with the
+//! `remote-uri` of its Observe URI, rebuilds `repository_uriindex` from
+//! the normalized URIs of its enabled URIs and clears the `needs-update`
+//! status message; then the publish task (no mail, no feed, no Herald).
+//!
+//! `PhabricatorRepositoryURIQuery` ignores the rows of the builtin URIs
+//! repository hosting left (Bug 2077950 removed hosting): they are
+//! unknown URIs, as for PHP.
 //!
 //! Ported edit types: `uri`, `io`, `display` and `disable`, once each, on
-//! URIs which are not builtin, of Git repositories. Left to PHP: creating
-//! URIs, the `repository` and `credential` types, builtin URIs and
-//! repositories with builtin URIs in use (their URIs come from the
-//! `diffusion.ssh-*` options and the base URI), URIs `PhutilURI` may read
-//! differently (see [`crate::remote_uri`]), repositories served by a
-//! cluster, empty URIs, URIs and repositories the viewer can't see or
-//! edit, edits without effect, and several validation errors at once.
+//! URIs of Git repositories. Left to PHP: creating URIs, the `repository`
+//! type, unknown URIs, URIs `PhutilURI` may read differently (see
+//! [`crate::remote_uri`]), repositories served by a cluster, empty URIs,
+//! URIs and repositories the viewer can't see or edit, edits without
+//! effect, and several validation errors at once.
 
 use phab_app_differential::repository;
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
-use phab_core::{Config, Phid, PhidType, php};
+use phab_core::{Phid, PhidType, php};
 use phab_db::editor::CONDUIT_SOURCE;
 use phab_db::sqlx::mysql::MySqlRow;
 use phab_db::{Database, rows};
@@ -30,14 +31,12 @@ use crate::remote_uri::{self, RemoteUri};
 
 /// `PhabricatorRepositoryURIPHIDType::TYPECONST`.
 const URI_PHID_TYPE: PhidType = PhidType::new(*b"RURI");
-/// `getAvailableIOTypeOptions()` of a URI which is not builtin.
+/// `getAvailableIOTypeOptions()`.
 const IO_TYPES: [&str; 4] = ["default", "none", "observe", "mirror"];
 /// `getAvailableDisplayTypeOptions()`.
 const DISPLAY_TYPES: [&str; 3] = ["default", "always", "never"];
 /// `PhabricatorRepositoryURI::IO_OBSERVE`.
 const IO_OBSERVE: &str = "observe";
-/// `PhabricatorRepositoryURI::IO_READWRITE`.
-const IO_READWRITE: &str = "readwrite";
 
 fn unsupported(what: &'static str) -> MethodError {
     MethodError::Unsupported(what)
@@ -82,16 +81,16 @@ struct UriRow {
     id: i64,
     phid: String,
     uri: String,
-    builtin_protocol: Option<String>,
-    builtin_identifier: Option<String>,
     io: String,
     display: String,
     disabled: bool,
-    credential: Option<String>,
 }
 
-const URI_COLUMNS: &str = "id, phid, uri, builtinProtocol, builtinIdentifier, ioType, \
-     displayType, isDisabled, credentialPHID";
+const URI_COLUMNS: &str = "id, phid, uri, ioType, displayType, isDisabled";
+
+/// `PhabricatorRepositoryURIQuery::buildWhereClauseParts()`: the rows of
+/// the builtin URIs hosting left are ignored.
+const NOT_BUILTIN: &str = "builtinProtocol IS NULL";
 
 impl UriRow {
     fn from_row(row: &MySqlRow) -> Result<Self, MethodError> {
@@ -99,23 +98,13 @@ impl UriRow {
             id: rows::int(row, "id")?,
             phid: rows::text(row, "phid")?,
             uri: rows::text(row, "uri")?,
-            builtin_protocol: rows::opt_text(row, "builtinProtocol")?,
-            builtin_identifier: rows::opt_text(row, "builtinIdentifier")?,
             io: rows::text(row, "ioType")?,
             display: rows::text(row, "displayType")?,
             disabled: rows::int(row, "isDisabled")? != 0,
-            credential: rows::opt_text(row, "credentialPHID")?,
         })
     }
 
-    /// `isBuiltin()`.
-    fn is_builtin(&self) -> bool {
-        self.builtin_protocol
-            .as_deref()
-            .is_some_and(php::is_truthy_str)
-    }
-
-    /// `getEffectiveIOType()` of a URI which is not builtin.
+    /// `getEffectiveIOType()`.
     fn effective_io(&self) -> &str {
         if self.io == "default" {
             "none"
@@ -137,9 +126,6 @@ impl UriRow {
 struct RepositoryRow {
     id: i64,
     phid: String,
-    has_callsign: bool,
-    has_slug: bool,
-    view_policy: String,
     details: Map<String, Value>,
 }
 
@@ -156,7 +142,9 @@ async fn load(
         Identifier::Id(id) => ("id", id.to_string()),
         Identifier::Phid(phid) => ("phid", phid),
     };
-    let sql = format!("SELECT {URI_COLUMNS}, repositoryPHID FROM {table} WHERE {column} = ?");
+    let sql = format!(
+        "SELECT {URI_COLUMNS}, repositoryPHID FROM {table} WHERE {column} = ? AND {NOT_BUILTIN}"
+    );
     let row = phab_db::sqlx::query(&sql)
         .bind(value)
         .fetch_optional(database.pool())
@@ -191,12 +179,8 @@ async fn load(
     {
         return Err(unsupported("URIs of repositories the viewer can't edit"));
     }
-    if uri.is_builtin() {
-        return Err(unsupported("builtin URIs"));
-    }
     let sql = format!(
-        "SELECT id, phid, callsign, repositorySlug, versionControlSystem, viewPolicy, \
-         details, almanacServicePHID FROM {} WHERE id = ?",
+        "SELECT id, phid, versionControlSystem, details, almanacServicePHID FROM {} WHERE id = ?",
         database.table("repository", "repository")
     );
     let row = phab_db::sqlx::query(&sql)
@@ -217,69 +201,28 @@ async fn load(
     let repository = RepositoryRow {
         id: rows::int(&row, "id")?,
         phid: rows::text(&row, "phid")?,
-        has_callsign: rows::opt_text(&row, "callsign")?.is_some(),
-        has_slug: rows::opt_text(&row, "repositorySlug")?.is_some(),
-        view_policy: rows::text(&row, "viewPolicy")?,
         details,
     };
     Ok((uri, repository))
 }
 
-/// Whether `newBuiltinURIs()` enables the builtin URI of `protocol` and
-/// `identifier`; `None` for builtin URIs it doesn't make.
-fn builtin_enabled(
-    config: &Config,
-    repository: &RepositoryRow,
-    base_protocol: &str,
-    (protocol, identifier): (&str, Option<&str>),
-) -> Option<bool> {
-    let has_identifier = match identifier? {
-        "callsign" => repository.has_callsign,
-        "shortname" => repository.has_slug,
-        "id" => true,
-        _ => return None,
-    };
-    let allow_http =
-        repository.view_policy == "public" || config.truthy("diffusion.allow-http-auth");
-    let supported = match protocol {
-        "ssh" => config.nonempty_string("phd.user").is_some(),
-        "https" => base_protocol == "https" && allow_http,
-        "http" => !config.truthy("security.require-https") && allow_http,
-        _ => return None,
-    };
-    Some(supported && has_identifier)
-}
-
-/// `PhabricatorRepositoryURIQuery::withRepositories()` then
-/// `attachURIs()`: the URIs of the repository (newest first), without the
-/// builtin URIs `newBuiltinURIs()` disables or doesn't make. Builtin URIs
-/// in use are left to PHP.
+/// `PhabricatorRepositoryURIQuery::withRepositories()`: the URIs of the
+/// repository, newest first.
 async fn repository_uris(
-    (database, config): (&Database, &Config),
-    repository: &RepositoryRow,
-    base: &RemoteUri,
+    database: &Database,
+    repository_phid: &str,
 ) -> Result<Vec<UriRow>, MethodError> {
     let sql = format!(
-        "SELECT {URI_COLUMNS} FROM {} WHERE repositoryPHID = ? ORDER BY id DESC",
+        "SELECT {URI_COLUMNS} FROM {} WHERE repositoryPHID = ? AND {NOT_BUILTIN} ORDER BY id DESC",
         database.table("repository", "repository_uri")
     );
-    let mut uris = Vec::new();
-    for row in phab_db::sqlx::query(&sql)
-        .bind(&repository.phid)
+    phab_db::sqlx::query(&sql)
+        .bind(repository_phid)
         .fetch_all(database.pool())
         .await?
-    {
-        let uri = UriRow::from_row(&row)?;
-        if let Some(protocol) = uri.builtin_protocol.as_deref().filter(|_| uri.is_builtin()) {
-            let key = (protocol, uri.builtin_identifier.as_deref());
-            if builtin_enabled(config, repository, &base.protocol, key) == Some(true) {
-                return Err(unsupported("repositories with builtin URIs in use"));
-            }
-            continue;
-        }
-        uris.push(uri);
-    }
-    Ok(uris)
+        .iter()
+        .map(UriRow::from_row)
+        .collect()
 }
 
 /// The validation error of a new I/O type (`validateTransaction()` of
@@ -295,24 +238,17 @@ fn io_error(edited: &UriRow, others: &[UriRow], new: &str) -> Option<String> {
     if new != IO_OBSERVE {
         return None;
     }
-    // Observe: no other Observe or Read/Write URI.
-    let conflict = others
+    // Observe: no other Observe URI.
+    others
         .iter()
         .filter(|uri| uri.id != edited.id)
-        .map(UriRow::effective_io)
-        .find(|io| *io == IO_READWRITE || *io == IO_OBSERVE)?;
-    Some(
-        if conflict == IO_OBSERVE {
+        .any(|uri| uri.effective_io() == IO_OBSERVE)
+        .then(|| {
             "You can not set this URI to use Observe IO because another URI for this repository \
-         is already configured in Observe IO mode. A repository can not observe two \
-         different remotes simultaneously. Turn off IO for the other URI first."
-        } else {
-            "You can not set this URI to use Observe IO because another URI for this repository \
-         is already configured in Read/Write IO mode. A repository can not simultaneously be \
-         writable and observe a remote. Turn off IO for the other URI first."
-        }
-        .to_owned(),
-    )
+             is already configured in Observe IO mode. A repository can not observe two \
+             different remotes simultaneously. Turn off IO for the other URI first."
+                .to_owned()
+        })
 }
 
 /// The values of the transactions, the URI as they leave it, and the
@@ -373,41 +309,27 @@ fn plan(
     Ok((transactions, edited, errors))
 }
 
-/// What `applyFinalEffects()` writes: the repository's details and
-/// credential, and the URI index.
+/// What `applyFinalEffects()` writes: the repository's details and the
+/// URI index.
 struct FinalEffects {
     details: Map<String, Value>,
-    credential: Option<String>,
     index: Vec<String>,
 }
 
 /// `applyFinalEffects()` once `edited` is saved.
 fn final_effects(
-    config: &Config,
     repository: &RepositoryRow,
     uris: &[UriRow],
     base: &RemoteUri,
 ) -> Result<FinalEffects, MethodError> {
     let mut details = repository.details.clone();
-    let observe = uris.iter().find(|uri| uri.io == IO_OBSERVE);
-    let credential = if let Some(observe) = observe {
-        let remote = observe.effective_uri()?.to_uri_string();
-        details.insert("hosting-enabled".to_owned(), json!(false));
-        details.insert("remote-uri".to_owned(), json!(remote));
-        observe.credential.clone()
-    } else {
-        details.insert("hosting-enabled".to_owned(), json!(true));
-        details.insert("remote-uri".to_owned(), Value::Null);
-        None
+    let remote = match uris.iter().find(|uri| uri.io == IO_OBSERVE) {
+        Some(observe) => json!(observe.effective_uri()?.to_uri_string()),
+        None => Value::Null,
     };
+    details.insert("remote-uri".to_owned(), remote);
     // getURINormalizerDomainMap().
-    let mut domains = vec![("<base-uri>", base.domain.to_ascii_lowercase())];
-    if let Some(ssh_host) = config.nonempty_string("diffusion.ssh-host") {
-        if !ssh_host.is_ascii() {
-            return Err(unsupported("SSH hosts which are not ASCII"));
-        }
-        domains.push(("<ssh-host>", ssh_host.to_ascii_lowercase()));
-    }
+    let domains = [("<base-uri>", base.domain.to_ascii_lowercase())];
     let index = uris
         .iter()
         .filter(|uri| !uri.disabled)
@@ -417,11 +339,7 @@ fn final_effects(
                 .ok_or(unsupported("URIs PhutilURI may read differently"))
         })
         .collect::<Result<_, _>>()?;
-    Ok(FinalEffects {
-        details,
-        credential,
-        index,
-    })
+    Ok(FinalEffects { details, index })
 }
 
 /// Writes the edit: the URI and its transactions, then the final effects.
@@ -435,14 +353,13 @@ async fn write(
     // Lisk saves every column; only these change.
     phab_db::sqlx::query(&format!(
         "UPDATE {} SET uri = ?, ioType = ?, displayType = ?, isDisabled = ?, \
-         credentialPHID = ?, dateModified = ? WHERE id = ?",
+         dateModified = ? WHERE id = ?",
         database.table("repository", "repository_uri")
     ))
     .bind(&edited.uri)
     .bind(&edited.io)
     .bind(&edited.display)
     .bind(i64::from(edited.disabled))
-    .bind(edited.credential.as_deref())
     .bind(now)
     .bind(edited.id)
     .execute(&mut *transaction)
@@ -455,13 +372,12 @@ async fn write(
 
     // applyFinalEffects(): the repository, then the index.
     phab_db::sqlx::query(&format!(
-        "UPDATE {} SET details = ?, credentialPHID = ?, dateModified = ? WHERE id = ?",
+        "UPDATE {} SET details = ?, dateModified = ? WHERE id = ?",
         database.table("repository", "repository")
     ))
     .bind(php::json_encode(&php::round_trip(&Value::Object(
         effects.details.clone(),
     ))))
-    .bind(effects.credential.as_deref())
     .bind(now)
     .bind(repository.id)
     .execute(database.pool())
@@ -513,15 +429,13 @@ pub struct AttachedUri {
     pub display: String,
     /// `isDisabled`.
     pub disabled: bool,
-    /// `credentialPHID`.
-    pub credential: Option<String>,
     /// `getDisplayURI()` and its protocol, `None` for URIs `PhutilURI` may
     /// read differently.
     pub display_uri: Option<(String, String)>,
 }
 
 impl AttachedUri {
-    /// `getEffectiveIOType()` of a URI which is not builtin.
+    /// `getEffectiveIOType()`.
     pub fn effective_io(&self) -> &str {
         if self.io == "default" {
             "none"
@@ -530,37 +444,28 @@ impl AttachedUri {
         }
     }
 
-    /// `getEffectiveDisplayType()` of a URI which is not builtin: its I/O
-    /// is never a read one, so the default is `never`; `None` for a
-    /// read I/O PHP can't place either (it fails).
-    pub fn effective_display(&self) -> Option<&str> {
-        if self.display != "default" {
-            return Some(&self.display);
-        }
-        match self.effective_io() {
-            "read" | "readwrite" => None,
-            _ => Some("never"),
+    /// `getEffectiveDisplayType()`: the default is `never`.
+    pub fn effective_display(&self) -> &str {
+        if self.display == "default" {
+            "never"
+        } else {
+            &self.display
         }
     }
 }
 
 /// The URIs of the repository `phid` (newest first), as `getURIs()`
-/// attaches them; the builtin URIs `newBuiltinURIs()` disables or doesn't
-/// make are left out.
+/// attaches them.
 ///
 /// # Errors
 ///
-/// [`MethodError::Unsupported`] for builtin URIs in use (their URIs come
-/// from the `diffusion.ssh-*` options and the base URI), repositories
-/// other than Git and base URIs `PhutilURI` may read differently.
+/// [`MethodError::Unsupported`] for repositories other than Git.
 pub async fn attached_uris(
     database: &Database,
-    config: &Config,
     phid: &str,
 ) -> Result<Vec<AttachedUri>, MethodError> {
     let sql = format!(
-        "SELECT id, phid, callsign, repositorySlug, versionControlSystem, viewPolicy, details \
-         FROM {} WHERE phid = ?",
+        "SELECT versionControlSystem FROM {} WHERE phid = ?",
         database.table("repository", "repository")
     );
     let row = phab_db::sqlx::query(&sql)
@@ -571,20 +476,7 @@ pub async fn attached_uris(
     if rows::text(&row, "versionControlSystem")? != "git" {
         return Err(unsupported("URIs of repositories other than Git"));
     }
-    let repository = RepositoryRow {
-        id: rows::int(&row, "id")?,
-        phid: rows::text(&row, "phid")?,
-        has_callsign: rows::opt_text(&row, "callsign")?.is_some(),
-        has_slug: rows::opt_text(&row, "repositorySlug")?.is_some(),
-        view_policy: rows::text(&row, "viewPolicy")?,
-        details: Map::new(),
-    };
-    let base = config
-        .base_uri()
-        .ok()
-        .and_then(RemoteUri::parse)
-        .ok_or(unsupported("base URIs PhutilURI may read differently"))?;
-    let uris = repository_uris((database, config), &repository, &base).await?;
+    let uris = repository_uris(database, phid).await?;
     Ok(uris
         .into_iter()
         .map(|uri| {
@@ -599,7 +491,6 @@ pub async fn attached_uris(
                 io: uri.io,
                 display: uri.display,
                 disabled: uri.disabled,
-                credential: uri.credential,
                 display_uri,
             }
         })
@@ -638,9 +529,9 @@ impl UriEdit {
             .ok()
             .and_then(RemoteUri::parse)
             .ok_or(unsupported("base URIs PhutilURI may read differently"))?;
-        let uris = repository_uris((&request.context.database, config), &repository, &base).await?;
+        let uris = repository_uris(&request.context.database, &repository.phid).await?;
         let changes = changes(request, &raw)?;
-        let (transactions, mut edited, errors) = plan(&row, &uris, changes)?;
+        let (transactions, edited, errors) = plan(&row, &uris, changes)?;
         match errors.as_slice() {
             [] => {}
             [_] => return Err(edit::validation_error(&errors)),
@@ -653,16 +544,6 @@ impl UriEdit {
         if transactions.is_empty() {
             return Err(unsupported("edits without effect"));
         }
-        // A new protocol or domain removes the credential.
-        let uri_changed = transactions
-            .iter()
-            .any(|planned| planned.kind == "diffusion.uri.uri");
-        if uri_changed {
-            let (old, new) = (row.effective_uri()?, edited.effective_uri()?);
-            if old.protocol != new.protocol || old.domain != new.domain {
-                edited.credential = None;
-            }
-        }
         let saved: Vec<UriRow> = uris
             .iter()
             .map(|uri| {
@@ -673,7 +554,7 @@ impl UriEdit {
                 }
             })
             .collect();
-        let effects = final_effects(config, &repository, &saved, &base)?;
+        let effects = final_effects(&repository, &saved, &base)?;
 
         let database = &request.context.database;
         let mut publication =
@@ -717,12 +598,9 @@ mod tests {
             id,
             phid: format!("PHID-RURI-{id}"),
             uri: "https://example.com/x.git".to_owned(),
-            builtin_protocol: None,
-            builtin_identifier: None,
             io: io.to_owned(),
             display: "default".to_owned(),
             disabled: false,
-            credential: None,
         }
     }
 
@@ -735,10 +613,7 @@ mod tests {
             io_error(&edited, &[uri(2, "observe")], "observe")
                 .is_some_and(|error| error.contains("observe two different remotes"))
         );
-        assert!(
-            io_error(&edited, &[uri(2, "readwrite")], "observe")
-                .is_some_and(|error| error.contains("Read/Write IO mode"))
-        );
+        assert_eq!(io_error(&edited, &[uri(2, "readwrite")], "observe"), None);
         assert!(
             io_error(&edited, &[], "readwrite")
                 .is_some_and(|error| error.contains("default, none, observe, mirror"))

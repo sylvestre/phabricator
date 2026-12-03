@@ -673,21 +673,16 @@ async fn marks_the_commits_of_deleted_branches_unreachable() {
     fixture.finish().await;
 }
 
-/// What the pipeline leaves to PHP, before writing anything: a hosted
-/// repository's update (PHP installs its hooks), a repository with a
-/// branch filter whose regular expression has the `u` modifier, Mercurial,
-/// and the
-/// publishing of a commit the publisher doesn't hold without a MIME command.
+/// What the pipeline leaves to PHP, before writing anything: a
+/// repository with a branch filter whose regular expression has the `u`
+/// modifier, Mercurial, and the publishing of a commit the publisher
+/// doesn't hold without a MIME command. A `hosting-enabled` detail left
+/// from repository hosting (Bug 2077950) changes nothing.
 #[tokio::test]
 async fn leaves_what_is_not_ported_to_php() {
     let Some(fixture) = fixture(r#"{"remote-uri":"{origin}","hosting-enabled":true}"#).await else {
         return;
     };
-    assert!(matches!(
-        fixture.update().await,
-        Err(ImportError::Unsupported(_))
-    ));
-    // Discovery itself works on hosted repositories.
     let mut repository = fixture.repository().await;
     let observed = fixture.directory.path().join("3");
     git(

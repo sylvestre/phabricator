@@ -4,11 +4,8 @@
 //! `PhabricatorRepository::getURIs()` attaches them
 //! ([`phab_app_diffusion::uri_edit::attached_uris()`]).
 //!
-//! Left to PHP (`421`): repositories with builtin URIs in use (their URIs
-//! come from the `diffusion.ssh-*` options and the base URI), URIs
-//! `PhutilURI` may read differently, URIs with transactions (the URI
-//! page's timeline) or a credential (Passphrase isn't ported), and the
-//! read I/O PHP can't place on a URI which is not builtin.
+//! Left to PHP (`421`): URIs `PhutilURI` may read differently and URIs
+//! with transactions (the URI page's timeline).
 
 use axum::response::{IntoResponse, Response};
 use phab_app_differential::repository;
@@ -42,13 +39,9 @@ pub(crate) fn readable_argument(text: &str) -> String {
 
 /// The repository's URIs, or why PHP shows them.
 async fn uris<S: WebState>(state: &S, context: &Context) -> Result<Vec<AttachedUri>, PageError> {
-    uri_edit::attached_uris(
-        state.database(),
-        state.config(),
-        context.repository.phid.as_str(),
-    )
-    .await
-    .map_err(method_error)
+    uri_edit::attached_uris(state.database(), context.repository.phid.as_str())
+        .await
+        .map_err(method_error)
 }
 
 /// `getDisplayURI()`.
@@ -69,10 +62,7 @@ pub(crate) async fn clone<S: WebState>(
         if uri.disabled {
             continue;
         }
-        let display = uri.effective_display().ok_or(PageError::Fallback(
-            "a read I/O on a URI which is not builtin",
-        ))?;
-        if display == "never" {
+        if uri.effective_display() == "never" {
             continue;
         }
         let (text, _) = display_uri(&uri)?;
@@ -141,8 +131,9 @@ fn status(icon: &str, color: &str, label: &str, note: &str) -> String {
     )
 }
 
-/// `getIOTypeMap()`'s icon, color, label and note.
-fn io_spec(io: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+/// `getIOTypeMap()`'s icon, color, label and note; a type the map doesn't
+/// have (the read I/O types of hosting) shows as its name.
+fn io_spec(io: &str) -> (&'static str, &'static str, &str, &'static str) {
     match io {
         "observe" => (
             "fa-download",
@@ -162,18 +153,7 @@ fn io_spec(io: &str) -> (&'static str, &'static str, &'static str, &'static str)
             "No I/O",
             "No changes will be pushed or pulled from this URI.",
         ),
-        "read" => (
-            "fa-folder",
-            "blue",
-            "Read Only",
-            "A read-only copy of the repository will be served from this URI.",
-        ),
-        _ => (
-            "fa-folder-open",
-            "blue",
-            "Read/Write",
-            "A read/write copy of the repository will be served from this URI.",
-        ),
+        _ => ("", "", io, ""),
     }
 }
 
@@ -196,35 +176,6 @@ fn display_spec(display: &str) -> (&'static str, &'static str, &'static str, &'s
     }
 }
 
-/// The credential property of a URI without a credential
-/// (`DiffusionCommandEngine` of its protocol).
-fn credential(protocol: &str) -> String {
-    let supported = matches!(protocol, "ssh" | "svn+ssh" | "http" | "https" | "svn");
-    let optional = !matches!(protocol, "ssh" | "svn+ssh");
-    if !supported {
-        status(
-            "fa-circle-o",
-            "grey",
-            "Not Supported",
-            "This protocol does not support authentication.",
-        )
-    } else if optional {
-        status(
-            "fa-circle-o",
-            "green",
-            "No Credential",
-            "Configured for anonymous access.",
-        )
-    } else {
-        status(
-            "fa-times",
-            "red",
-            "Required",
-            "Credential required but not configured.",
-        )
-    }
-}
-
 /// `GET <repository>/uri/view/<id>/`.
 pub(crate) async fn view<S: WebState>(
     state: &S,
@@ -237,16 +188,11 @@ pub(crate) async fn view<S: WebState>(
         .iter()
         .find(|uri| uri.id == id)
         .ok_or(PageError::NotFound)?;
-    if uri.credential.is_some() {
-        return Err(PageError::Fallback("URIs with a credential"));
-    }
     if has_transactions(state, &uri.phid).await? {
         return Err(PageError::Fallback("URIs with transactions"));
     }
-    let (text, protocol) = display_uri(uri)?;
-    let display = uri.effective_display().ok_or(PageError::Fallback(
-        "a read I/O on a URI which is not builtin",
-    ))?;
+    let (text, _) = display_uri(uri)?;
+    let display = uri.effective_display();
     let repository = &context.repository;
     let can_edit = repository::can_edit(
         state.database(),
@@ -261,7 +207,6 @@ pub(crate) async fn view<S: WebState>(
     let shown = display_spec(display);
     let properties = vec![
         Property::text("URI", text),
-        Property::html("Credential", credential(protocol)),
         Property::html("I/O", status(io.0, io.1, io.2, io.3)),
         Property::html("Display", status(shown.0, shown.1, shown.2, shown.3)),
     ];
@@ -285,19 +230,6 @@ pub(crate) async fn view<S: WebState>(
             system::Link::new("Edit URI", format!("{base}uri/edit/{id}/"))
                 .icon("fa-pencil")
                 .inactive(!can_edit),
-        )
-        .side(
-            system::Link::new("Set Credential", format!("{base}uri/credential/{id}/edit/"))
-                .icon("fa-key")
-                .inactive(!can_edit),
-        )
-        .side(
-            system::Link::new(
-                "Remove Credential",
-                format!("{base}uri/credential/{id}/remove/"),
-            )
-            .icon("fa-times")
-            .inactive(true),
         )
         .side(
             system::Link::new(disable_name, format!("{base}uri/disable/{id}/"))

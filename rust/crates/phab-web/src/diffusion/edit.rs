@@ -5,10 +5,10 @@
 //! or disabling publishing (`edit/publish/`,
 //! `DiffusionRepositoryEditPublishingController`), enabling or disabling a
 //! URI (`uri/disable/<id>/`, `DiffusionRepositoryURIDisableController`),
-//! editing a URI which is not builtin (`uri/edit/<id>/`, the form of
-//! `DiffusionURIEditEngine`), and the dialogs which don't write: dangerous and enormous changes of
-//! repositories this server doesn't host (`edit/dangerous/`,
-//! `edit/enormous/`), and deleting (`edit/delete/`, a command to run).
+//! editing a URI (`uri/edit/<id>/`, the form of `DiffusionURIEditEngine`),
+//! and the dialog of deleting, which doesn't write (`edit/delete/`, a
+//! command to run). The rows of the builtin URIs repository hosting left
+//! are unknown URIs (`PhabricatorRepositoryURIQuery` ignores them).
 //!
 //! The posts run the Rust editors of `diffusion.repository.edit`,
 //! `diffusion.uri.edit` and `diffusion.looksoon` with a web content source;
@@ -18,10 +18,8 @@
 //!
 //! Left to PHP (`421`, before writing): repositories the viewer can't edit
 //! (PHP raises a policy exception), workflow (Ajax) requests, invalid
-//! CSRF tokens, hosted repositories (the pages leave them to PHP),
-//! read-only installs, and every edit the editors leave to PHP (cluster
-//! repositories, repositories with builtin URIs in use, URIs `PhutilURI`
-//! may read differently...).
+//! CSRF tokens, read-only installs, and every edit the editors leave to
+//! PHP (cluster repositories, URIs `PhutilURI` may read differently...).
 
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, Uri};
@@ -151,21 +149,9 @@ impl Dialog {
     }
 }
 
-/// The dialogs of `edit/<action>/` which only explain: the protections
-/// this server can't give a repository it doesn't host, and deleting.
+/// The dialog of `edit/<action>/` which only explains: deleting.
 fn explaining_dialog(repository: &repository::Repository, action: &str) -> Option<Dialog> {
-    let unprotectable = |what: &str| Dialog {
-        title: "Unprotectable Repository",
-        paragraphs: vec![format!(
-            "This repository can not be protected from {what} changes because this server does \
-             not control what users are allowed to push to it."
-        )],
-        submit: None,
-        link: None,
-    };
     Some(match action {
-        "dangerous" => unprotectable("dangerous"),
-        "enormous" => unprotectable("enormous"),
         "delete" => Dialog {
             title: "Delete Repository",
             paragraphs: vec![
@@ -268,8 +254,7 @@ pub(crate) async fn repository<S: WebState>(
     let repository = &context.repository;
     let panel = format!("{}manage/basics/", repository.uri());
     let request = post.request();
-    // Neither hosted (the pages leave them to PHP) nor a cluster's: these
-    // dialogs only explain, and their posts show them again.
+    // The delete dialog only explains, and its post shows it again.
     let explaining = explaining_dialog(repository, action);
     if request.is_post() && explaining.is_none() {
         web_edit::check_form_post(state, viewer, &request)?;
@@ -320,16 +305,18 @@ fn is_publishing_disabled(value: Option<&Value>) -> bool {
     value.is_some_and(phab_core::php::is_truthy)
 }
 
-/// A `repository_uri` row of the repository: its builtin protocol and
-/// whether it is disabled; `None` when the repository has no URI `id`.
+/// Whether the URI `id` of the repository is disabled; `None` when the
+/// repository has no URI `id` (`PhabricatorRepositoryURIQuery` ignores
+/// the rows of builtin URIs).
 async fn uri_row<S: WebState>(
     state: &S,
     context: &Context,
     id: i64,
-) -> Result<Option<(bool, bool)>, PageError> {
+) -> Result<Option<bool>, PageError> {
     let database = state.database();
     let sql = format!(
-        "SELECT builtinProtocol, isDisabled FROM {} WHERE id = ? AND repositoryPHID = ?",
+        "SELECT isDisabled FROM {} WHERE id = ? AND repositoryPHID = ? AND \
+         builtinProtocol IS NULL",
         database.table("repository", "repository_uri")
     );
     let row = phab_db::sqlx::query(&sql)
@@ -338,12 +325,8 @@ async fn uri_row<S: WebState>(
         .fetch_optional(database.pool())
         .await
         .map_err(phab_db::DbError::from)?;
-    row.map(|row| {
-        let builtin = phab_db::rows::opt_text(&row, "builtinProtocol")?
-            .is_some_and(|protocol| phab_core::php::is_truthy_str(&protocol));
-        Ok((builtin, phab_db::rows::int(&row, "isDisabled")? != 0))
-    })
-    .transpose()
+    row.map(|row| Ok(phab_db::rows::int(&row, "isDisabled")? != 0))
+        .transpose()
 }
 
 /// `GET|POST <repository>/uri/disable/<id>/`.
@@ -354,30 +337,11 @@ pub(crate) async fn disable_uri<S: WebState>(
     (id, post): (i64, Post),
 ) -> Result<Response, PageError> {
     require_edit(state, viewer, &context).await?;
-    let (builtin, disabled) = uri_row(state, &context, id)
+    let disabled = uri_row(state, &context, id)
         .await?
         .ok_or(PageError::NotFound)?;
     let view = format!("{}uri/view/{id}/", context.repository.uri());
     let uri = &post.uri;
-    if builtin {
-        return Ok(dialog_page(
-            state,
-            viewer,
-            uri,
-            (
-                "Builtin URI",
-                vec![
-                    "You can not manually disable builtin URIs. To hide a builtin URI, \
-                     configure its \"Display\" behavior instead."
-                        .to_owned(),
-                ],
-                None,
-            ),
-            Vec::new(),
-            view,
-        )
-        .into_response());
-    }
     let request = post.request();
     if request.is_post() {
         web_edit::check_form_post(state, viewer, &request)?;
@@ -426,17 +390,17 @@ pub(crate) struct UriEditPage {
     cancel: String,
 }
 
-/// The URI columns the form edits: `uri`, `ioType`, `displayType`, and
-/// whether it is builtin.
+/// The URI columns the form edits: `uri`, `ioType` and `displayType`
+/// (`PhabricatorRepositoryURIQuery` ignores the rows of builtin URIs).
 async fn uri_columns<S: WebState>(
     state: &S,
     context: &Context,
     id: i64,
-) -> Result<Option<(String, String, String, bool)>, PageError> {
+) -> Result<Option<(String, String, String)>, PageError> {
     let database = state.database();
     let sql = format!(
-        "SELECT uri, ioType, displayType, builtinProtocol FROM {} WHERE id = ? AND \
-         repositoryPHID = ?",
+        "SELECT uri, ioType, displayType FROM {} WHERE id = ? AND repositoryPHID = ? AND \
+         builtinProtocol IS NULL",
         database.table("repository", "repository_uri")
     );
     let row = phab_db::sqlx::query(&sql)
@@ -446,20 +410,16 @@ async fn uri_columns<S: WebState>(
         .await
         .map_err(phab_db::DbError::from)?;
     row.map(|row| {
-        let builtin = phab_db::rows::opt_text(&row, "builtinProtocol")?
-            .is_some_and(|protocol| phab_core::php::is_truthy_str(&protocol));
         Ok((
             phab_db::rows::text(&row, "uri")?,
             phab_db::rows::text(&row, "ioType")?,
             phab_db::rows::text(&row, "displayType")?,
-            builtin,
         ))
     })
     .transpose()
 }
 
-/// `getAvailableIOTypeOptions()` of a URI which is not builtin, with
-/// `getIOTypeMap()`'s labels.
+/// `getAvailableIOTypeOptions()`, with `getIOTypeMap()`'s labels.
 const IO_OPTIONS: [(&str, &str, &str); 4] = [
     ("default", "Default", "Use default behavior."),
     ("none", "No I/O", "Do not perform any I/O."),
@@ -485,7 +445,7 @@ fn options(
 }
 
 /// `GET|POST <repository>/uri/edit/<id>/`: the form of
-/// `DiffusionURIEditEngine` for a URI which is not builtin. Its post sends
+/// `DiffusionURIEditEngine`. Its post sends
 /// every field to the Rust `diffusion.uri.edit` editor, which drops those
 /// without effect, as PHP's form does (`setContinueOnNoEffect()`).
 pub(crate) async fn edit_uri<S: WebState>(
@@ -495,13 +455,9 @@ pub(crate) async fn edit_uri<S: WebState>(
     (id, post): (i64, Post),
 ) -> Result<Response, PageError> {
     require_edit(state, viewer, &context).await?;
-    let (uri, io, display, builtin) = uri_columns(state, &context, id)
+    let (uri, io, display) = uri_columns(state, &context, id)
         .await?
         .ok_or(PageError::NotFound)?;
-    if builtin {
-        // Its URI is locked, and shown as the configuration builds it.
-        return Err(PageError::Fallback("the form of a builtin URI"));
-    }
     let view = format!("{}uri/view/{id}/", context.repository.uri());
     let request = post.request();
     if request.is_post() {

@@ -63,12 +63,12 @@ impl Method for GetLintMessages {
                 Some(Value::String(branch)) => Some(branch.clone()),
                 Some(_) => return Err(MethodError::Unsupported("a branch which is not a string")),
             };
-            // getDefaultArcanistBranch().
-            let branch = branch.unwrap_or_else(|| {
-                repository
-                    .default_branch()
-                    .unwrap_or_else(|| "svn".to_owned())
-            });
+            // getDefaultArcanistBranch(): the default branch.
+            let Some(branch) = branch.or_else(|| repository.default_branch()) else {
+                return Err(MethodError::Unsupported(
+                    "repositories without a default branch",
+                ));
+            };
             let files: Vec<String> = match request.value("files") {
                 Some(Value::Array(files)) if !files.is_empty() => files
                     .iter()

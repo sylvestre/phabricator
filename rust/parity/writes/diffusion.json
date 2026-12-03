@@ -13,15 +13,15 @@
   {"name": "move R2's remote", "method": "diffusion.uri.edit", "params": {"objectIdentifier": "PHID-RURI-paritygit000001", "transactions": [{"type": "uri", "value": "ssh://git@GitLab.com:22/mozilla/parity.git"}]}},
   {"name": "show R2's mirror and disable it", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 102, "transactions": [{"type": "display", "value": "always"}, {"type": "disable", "value": true}]}},
   {"name": "observe R2's mirror too", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 102, "transactions": [{"type": "io", "value": "observe"}]}},
-  {"name": "set an invalid I/O type", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 102, "transactions": [{"type": "io", "value": "readwrite"}]}},
+  {"name": "set the read/write I/O type hosting had (invalid)", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 102, "transactions": [{"type": "io", "value": "readwrite"}]}},
   {"name": "set an invalid display type", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 102, "transactions": [{"type": "display", "value": "sometimes"}]}},
   {"name": "set a file URI", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 101, "transactions": [{"type": "uri", "value": "file:///var/repo/2/"}]}},
   {"name": "set a URI with whitespace", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 101, "transactions": [{"type": "uri", "value": "https://github.com/mozilla/parity.git "}]}},
   {"name": "disable a URI with a string", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 101, "transactions": [{"type": "disable", "value": "maybe"}]}},
   {"name": "set an empty URI", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 101, "transactions": [{"type": "uri", "value": ""}]}},
   {"name": "observe what R2 observes", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 101, "transactions": [{"type": "io", "value": "observe"}]}},
-  {"name": "edit a builtin URI", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 1, "transactions": [{"type": "display", "value": "never"}]}},
+  {"name": "edit a builtin URI, which PHP ignores since hosting went", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 1, "transactions": [{"type": "display", "value": "never"}]}},
   {"name": "edit an unknown URI", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 99999, "transactions": [{"type": "display", "value": "never"}]}},
-  {"name": "remove a URI's credential", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 101, "transactions": [{"type": "credential", "value": null}]}},
+  {"name": "remove a URI's credential, an edit type PHP no longer has (Passphrase went)", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 101, "transactions": [{"type": "credential", "value": null}]}},
   {"name": "create a URI", "method": "diffusion.uri.edit", "params": {"transactions": [{"type": "repository", "value": "PHID-REPO-paritygit000000"}, {"type": "uri", "value": "https://example.com/parity.git"}, {"type": "io", "value": "mirror"}]}}
 ]

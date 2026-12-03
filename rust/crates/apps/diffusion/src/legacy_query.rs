@@ -155,7 +155,8 @@ fn dictionary(repository: &Repository, production_uri: &str) -> Result<Value, Me
         "remoteURI": remote_uri(repository)?,
         "description": detail("description"),
         "isActive": repository.is_tracked(),
-        "isHosted": truthy("hosting-enabled"),
+        // Repositories are no longer hosted (Bug 2077950).
+        "isHosted": false,
         "isImporting": truthy("importing"),
         "encoding": repository.detail("encoding").cloned().unwrap_or_else(|| json!("UTF-8")),
         "staging": {

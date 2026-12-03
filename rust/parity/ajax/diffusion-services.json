@@ -2,7 +2,7 @@
   {"name": "path completion at the root of R2", "path": "/diffusion/services/path/complete/", "fields": {"__ajax__": "true", "__metablock__": "2", "repositoryPHID": "PHID-REPO-paritygit000000", "q": "/"}},
   {"name": "path completion in dir/ of R2", "path": "/diffusion/services/path/complete/", "fields": {"__ajax__": "true", "__metablock__": "2", "repositoryPHID": "PHID-REPO-paritygit000000", "q": "/dir/b"}},
   {"name": "path completion without a slash (left to PHP)", "path": "/diffusion/services/path/complete/", "fields": {"__ajax__": "true", "repositoryPHID": "PHID-REPO-paritygit000000", "q": "README"}},
-  {"name": "path completion in the hosted R3 (left to PHP)", "path": "/diffusion/services/path/complete/", "fields": {"__ajax__": "true", "repositoryPHID": "PHID-REPO-wsjgxglylx2klxfvabgk", "q": "/"}},
+  {"name": "path completion in R3, which has no working copy (left to PHP)", "path": "/diffusion/services/path/complete/", "fields": {"__ajax__": "true", "repositoryPHID": "PHID-REPO-wsjgxglylx2klxfvabgk", "q": "/"}},
   {"name": "path validation of a file of R2", "path": "/diffusion/services/path/validate/", "fields": {"__ajax__": "true", "__metablock__": "2", "repositoryPHID": "PHID-REPO-paritygit000000", "path": "/README"}},
   {"name": "path validation of a directory of R2", "path": "/diffusion/services/path/validate/", "fields": {"__ajax__": "true", "__metablock__": "2", "repositoryPHID": "PHID-REPO-paritygit000000", "path": "/dir"}},
   {"name": "path validation of the root of R2", "path": "/diffusion/services/path/validate/", "fields": {"__ajax__": "true", "__metablock__": "2", "repositoryPHID": "PHID-REPO-paritygit000000", "path": ""}},

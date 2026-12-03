@@ -406,7 +406,8 @@ async fn the_first_panel_is_date_and_time() {
                 "{panel}: {page}"
             );
         }
-        // No password provider, no HTTP access to repositories.
+        // No password provider; the VCS password went with repository
+        // hosting (Bug 2077950).
         assert!(!page.contains("/page/password/"));
         assert!(!page.contains("/page/vcspassword/"));
     }

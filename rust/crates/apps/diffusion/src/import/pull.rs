@@ -5,8 +5,8 @@
 //! fetches, then points `HEAD` at the default branch. The remote commands
 //! run as `getRemoteCommandFuture()` runs them ([`crate::import::remote`]).
 //!
-//! Left to PHP: hosted repositories (PHP installs their hooks), working
-//! copies to rebuild (PHP destroys a broken one and creates it again),
+//! Left to PHP: working copies to rebuild (PHP destroys a broken one and
+//! creates it again),
 //! remotes [`crate::import::remote`] doesn't reach, and the shallow
 //! fetches of Mozilla's `diffusion.shallow-repos`.
 
@@ -64,11 +64,6 @@ fn git_fetch_rules(rules: &[String]) -> Vec<String> {
 /// The checks done before the pull writes anything.
 pub fn check(config: &Config, repository: &ImportRepository) -> Result<(), ImportError> {
     repository.check_kind()?;
-    if repository.is_hosted() {
-        return Err(ImportError::unsupported(
-            "a hosted repository, whose hooks PHP installs",
-        ));
-    }
     if repository.local_path.as_deref().is_none_or(str::is_empty) {
         return Err(ImportError::unsupported(
             "a repository without a local path",
@@ -125,9 +120,7 @@ pub async fn pull_repository(
     log: &mut Vec<String>,
 ) -> Result<(), ImportError> {
     check(config, repository)?;
-    // The credential loads before anything is written, so one Rust can't
-    // read is left to PHP.
-    let remote = remote::load(database, repository).await?;
+    let remote = remote::load(repository)?;
     let name = crate::import::lock::repository_lock_name(
         database.namespace(),
         "repo.pull",

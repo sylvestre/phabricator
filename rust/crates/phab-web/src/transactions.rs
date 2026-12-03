@@ -517,11 +517,7 @@ pub(crate) async fn value<S: WebState>(
     };
     if !matches!(
         edit.transaction_type.as_str(),
-        "core:view-policy"
-            | "core:edit-policy"
-            | "core:join-policy"
-            | "diffusion:push-policy"
-            | "application.policy"
+        "core:view-policy" | "core:edit-policy" | "core:join-policy" | "application.policy"
     ) {
         return Err(PageError::NotFound);
     }

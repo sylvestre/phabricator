@@ -7,9 +7,8 @@
 //!
 //! The pages call the `diffusion.*` query methods as the viewer, as PHP's
 //! controllers do through `callConduitWithDiffusionRequest()`, and fall
-//! back to PHP for what they don't render (`421`): Mercurial and
-//! Subversion repositories, hosted and cluster repositories, a working
-//! copy this host doesn't have, other views, very large, binary and image
+//! back to PHP for what they don't render (`421`): Mercurial and cluster
+//! repositories, a working copy this host doesn't have, other views, very large, binary and image
 //! files, commits with audits or inline comments, searches, form posts
 //! and query strings other than the pager's.
 
@@ -31,7 +30,6 @@ mod home;
 mod identity;
 mod identity_edit;
 pub(crate) mod list;
-mod logs;
 pub(crate) mod manage;
 mod ref_table;
 mod refs;
@@ -176,15 +174,7 @@ impl Context {
         }
 
         if repository.vcs != "git" {
-            return Err(Box::new(crate::fallback_response(
-                "Mercurial and Subversion repositories",
-            )));
-        }
-        if repository
-            .detail("hosting-enabled")
-            .is_some_and(phab_core::php::is_truthy)
-        {
-            return Err(Box::new(crate::fallback_response("a hosted repository")));
+            return Err(Box::new(crate::fallback_response("Mercurial repositories")));
         }
         let blob = blob.unwrap_or_default();
         let scope = Scope::new(state, viewer);
@@ -577,22 +567,6 @@ pub(crate) fn redirect(config: &phab_core::Config, location: &str) -> Response {
     response
 }
 
-/// `DiffusionServeController::isVCSRequest()`: Git, Mercurial and
-/// Subversion clients are served by PHP.
-fn is_vcs_request(headers: &HeaderMap) -> bool {
-    let value = |name: &str| {
-        headers
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-    };
-    value("user-agent").starts_with("git/")
-        || value("content-type").starts_with("application/x-git-")
-        || value("content-type").starts_with("application/vnd.git-lfs+json")
-        || value("x-phabricator-request-type") == "git-lfs"
-        || headers.contains_key("dav")
-}
-
 /// The pager offset of a query string, the only parameter the pages read;
 /// any other one is something PHP does (searches, views, blame...).
 fn offset(query: Option<&str>) -> Result<i64, PageError> {
@@ -665,11 +639,6 @@ async fn dispatch<S: WebState>(
     rest: &str,
     request: RepositoryRequest,
 ) -> Result<Response, PageError> {
-    if is_vcs_request(&request.headers) {
-        return Err(PageError::Fallback(
-            "a request from a version control client",
-        ));
-    }
     let uri = &request.uri;
     let query = request.query.as_deref();
     // PHP's routes end each action with a slash.
@@ -773,10 +742,7 @@ async fn dispatch<S: WebState>(
         };
         let known = match (action, segments.as_slice(), id) {
             ("uri", ["view" | "disable" | "edit", _], Some(_)) => true,
-            ("edit", [page], None) => matches!(
-                *page,
-                "activate" | "update" | "publish" | "dangerous" | "enormous" | "delete"
-            ),
+            ("edit", [page], None) => matches!(*page, "activate" | "update" | "publish" | "delete"),
             _ => false,
         };
         if !known {
@@ -900,30 +866,10 @@ async fn dispatch<S: WebState>(
     }
 }
 
-/// The routes of the logs and of the services of PHP's forms.
+/// The routes of the services of PHP's forms.
 pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
     use axum::routing;
     axum::Router::new()
-        .route(
-            "/diffusion/pushlog/",
-            crate::system::read_only(logs::push_logs::<S>),
-        )
-        .route(
-            "/diffusion/pushlog/query/{key}/",
-            crate::system::read_only(logs::push_log_query::<S>),
-        )
-        .route(
-            "/diffusion/pushlog/view/{id}/",
-            crate::system::read_only(logs::push_event::<S>),
-        )
-        .route(
-            "/diffusion/pulllog/",
-            crate::system::read_only(logs::pull_logs::<S>),
-        )
-        .route(
-            "/diffusion/pulllog/query/{key}/",
-            crate::system::read_only(logs::pull_log_query::<S>),
-        )
         .route(
             "/diffusion/services/path/complete/",
             routing::get(services::complete::<S>).post(services::complete::<S>),

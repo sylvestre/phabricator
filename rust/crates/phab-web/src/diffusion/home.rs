@@ -258,14 +258,7 @@ pub(crate) async fn page<S: WebState>(
             diff_html::escape(&message).replace('\n', "<br />")
         });
     let base = repository.uri();
-    let actions = vec![
-        ("Manage Repository", "fa-cogs", format!("{base}manage/")),
-        (
-            "View Pull Logs",
-            "fa-download",
-            format!("/diffusion/pulllog/?repositories={}", repository.phid),
-        ),
-    ];
+    let actions = vec![("Manage Repository", "fa-cogs", format!("{base}manage/"))];
     Ok(Page(RepositoryPage {
         shell: context.shell(
             state,

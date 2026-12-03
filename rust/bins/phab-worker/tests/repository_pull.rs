@@ -1,7 +1,8 @@
 //! `PhabricatorRepositoryPullEngine` for remotes which are not local
 //! paths, against a throwaway `MySQL` database: Git's dumb HTTP protocol
-//! from a small server of this file (with a Passphrase password),
-//! `git daemon` when this host has it, fetch rules, a working copy to
+//! from a small server of this file (the repository's credential, which
+//! went with Passphrase in Bug 2077950, isn't used), `git daemon` when this
+//! host has it, fetch rules, a working copy to
 //! create, and the status messages of a failed fetch, with the rows PHP's
 //! pull engine and `bin/repository update` write (derived from the PHP
 //! code, see each test).
@@ -12,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use base64::Engine as _;
 use phab_app_diffusion::import::repository::ImportRepository;
 use phab_app_diffusion::import::{ImportError, update};
 use phab_core::Config;
@@ -28,7 +28,6 @@ const CREDENTIAL: &str = "PHID-CDTL-pull";
 /// The databases `bin/repository update` reads and writes.
 const DATABASES: &[&str] = &[
     "repository",
-    "passphrase",
     "worker",
     "user",
     "herald",
@@ -55,8 +54,7 @@ fn git(directory: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-/// A server of Git's dumb HTTP protocol: the files under `root`, the list
-/// of refs behind HTTP basic authentication when it has a password. It
+/// A server of Git's dumb HTTP protocol: the files under `root`. It
 /// records the paths asked for and the `Authorization` headers.
 struct DumbHttp {
     port: u16,
@@ -67,16 +65,10 @@ struct DumbHttp {
 type Request = (String, Option<String>);
 
 impl DumbHttp {
-    async fn start(root: PathBuf, password: Option<(&str, &str)>) -> Self {
+    async fn start(root: PathBuf) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
-        let expected = password.map(|(user, pass)| {
-            format!(
-                "Basic {}",
-                base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"))
-            )
-        });
         let recorded = Arc::clone(&seen);
         tokio::spawn(async move {
             loop {
@@ -84,7 +76,6 @@ impl DumbHttp {
                     return;
                 };
                 let root = root.clone();
-                let expected = expected.clone();
                 let recorded = Arc::clone(&recorded);
                 tokio::spawn(async move {
                     let mut request = Vec::new();
@@ -108,15 +99,7 @@ impl DumbHttp {
                         .unwrap()
                         .push((path.clone(), authorization.clone()));
                     let file = root.join(path.trim_start_matches('/'));
-                    // Git's dumb HTTP client drops the URL's credentials
-                    // after the first request, which it takes for a
-                    // redirection: only the list of refs needs them.
-                    let guarded = path.ends_with("/info/refs");
-                    let response = if guarded && expected.is_some() && authorization != expected {
-                        b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"git\"\r\n\
-                          Content-Length: 0\r\nConnection: close\r\n\r\n"
-                            .to_vec()
-                    } else if path.contains("..") || !file.is_file() {
+                    let response = if path.contains("..") || !file.is_file() {
                         b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                             .to_vec()
                     } else {
@@ -227,33 +210,6 @@ impl Fixture {
             .await;
     }
 
-    /// A Passphrase credential of `credential_type`, with this user name
-    /// and secret.
-    async fn credential(&self, credential_type: &str, username: &str, secret: Option<&str>) {
-        let secret_id = match secret {
-            Some(secret) => {
-                self.test_db
-                    .execute(&format!(
-                        "INSERT INTO `{{ns}}_passphrase`.passphrase_secret (id, secretData) \
-                         VALUES (1, '{secret}')"
-                    ))
-                    .await;
-                "1"
-            }
-            None => "NULL",
-        };
-        self.test_db
-            .execute(&format!(
-                "INSERT INTO `{{ns}}_passphrase`.passphrase_credential (phid, name, \
-                   credentialType, providesType, viewPolicy, editPolicy, description, username, \
-                   secretID, isDestroyed, dateCreated, dateModified, isLocked, allowConduit, \
-                   authorPHID, spacePHID) VALUES ('{CREDENTIAL}', 'Bot', '{credential_type}', \
-                   'provides/{credential_type}', 'admin', 'admin', '', '{username}', \
-                   {secret_id}, 0, 1, 1, 0, 0, 'PHID-USER-x', NULL)"
-            ))
-            .await;
-    }
-
     /// The status messages, as `type code parameters count`.
     async fn status_messages(&self) -> Vec<String> {
         let sql = "SELECT CAST(statusType AS CHAR) t, CAST(statusCode AS CHAR) c, \
@@ -300,12 +256,12 @@ fn refs(path: &Path) -> Vec<String> {
 }
 
 /// `bin/repository update` of a repository whose working copy doesn't
-/// exist yet, over HTTP with a Passphrase password: `executeGitCreate()`
-/// makes the parent directory and an empty bare repository, the fetch
-/// sends the user name and password (`getRemoteURIEnvelope()`), and the
-/// update goes on with discovery and the refs as for a local remote.
+/// exist yet, over HTTP: `executeGitCreate()` makes the parent directory
+/// and an empty bare repository, the fetch sends no credentials
+/// (`getRemoteURIEnvelope()` ignores the repository's credential), and
+/// the update goes on with discovery and the refs as for a local remote.
 #[tokio::test]
-async fn creates_the_working_copy_and_pulls_over_http_with_a_password() {
+async fn creates_the_working_copy_and_pulls_over_http() {
     let Some(fixture) = fixture(
         r#"{"remote-uri":"{remote}","importing":true}"#,
         "new/3/",
@@ -315,15 +271,13 @@ async fn creates_the_working_copy_and_pulls_over_http_with_a_password() {
     else {
         return;
     };
-    let server =
-        DumbHttp::start(fixture.directory.path().to_owned(), Some(("bot", "s3cr@t"))).await;
+    let server = DumbHttp::start(fixture.directory.path().to_owned()).await;
     fixture
         .set_details(&format!(
             r#"{{"remote-uri":"http://127.0.0.1:{}/2/.git","importing":true}}"#,
             server.port
         ))
         .await;
-    fixture.credential("password", "bot", Some("s3cr@t")).await;
     let outcome = fixture.update(false).await.unwrap();
     assert_eq!(outcome.output, ["Updated repository \"rFAB\"."]);
     assert_eq!(
@@ -351,18 +305,10 @@ async fn creates_the_working_copy_and_pulls_over_http_with_a_password() {
     // The working copy has the origin's refs, peeled tags aside.
     let origin_refs: Vec<String> = refs(&fixture.origin().join(".git"));
     assert_eq!(refs(&created), origin_refs);
-    // Git asked without the password, then with it, which the server
-    // took.
-    let expected = format!(
-        "Basic {}",
-        base64::engine::general_purpose::STANDARD.encode("bot:s3cr@t")
-    );
-    assert!(
-        server
-            .authorizations()
-            .iter()
-            .any(|seen| seen.as_deref() == Some(expected.as_str()))
-    );
+    // Git sent no credentials.
+    let authorizations = server.authorizations();
+    assert_ne!(authorizations.len(), 0);
+    assert!(authorizations.iter().all(Option::is_none));
     assert_eq!(fixture.commit_count().await, 5);
     assert_eq!(
         fixture.status_messages().await,
@@ -464,7 +410,7 @@ async fn reports_a_failed_fetch() {
     let Some(fixture) = fixture("{}", "3/", None).await else {
         return;
     };
-    let server = DumbHttp::start(fixture.directory.path().to_owned(), None).await;
+    let server = DumbHttp::start(fixture.directory.path().to_owned()).await;
     fixture
         .set_details(&format!(
             r#"{{"remote-uri":"http://127.0.0.1:{}/nope.git"}}"#,
@@ -549,8 +495,7 @@ async fn pulls_from_git_daemon() {
 }
 
 /// What is left to PHP before anything is written: SSH, URIs PHP would
-/// print differently, HTTP credentials which aren't passwords or have no
-/// secret, and hosted repositories.
+/// print differently and unusual fetch rules.
 #[tokio::test]
 async fn leaves_remotes_it_cannot_reach_to_php() {
     let Some(fixture) = fixture("{}", "3/", Some(CREDENTIAL)).await else {
@@ -561,7 +506,6 @@ async fn leaves_remotes_it_cannot_reach_to_php() {
         r#"{"remote-uri":"ssh://git@github.com/mozilla/x.git"}"#,
         r#"{"remote-uri":"https://bot:x@git.test/x.git"}"#,
         r#"{"remote-uri":"https://git.test/x.git?a=b"}"#,
-        r#"{"remote-uri":"https://git.test/x.git","hosting-enabled":true}"#,
         r#"{"remote-uri":"https://git.test/x.git","fetch-rules":[1]}"#,
     ] {
         fixture.set_details(details).await;
@@ -571,20 +515,6 @@ async fn leaves_remotes_it_cannot_reach_to_php() {
             "{details} {result:?}"
         );
     }
-    // A credential which doesn't load, then one which is not a password.
-    fixture
-        .set_details(r#"{"remote-uri":"https://git.test/x.git"}"#)
-        .await;
-    let result = fixture.update(false).await;
-    assert!(
-        matches!(result, Err(ImportError::Unsupported(_))),
-        "{result:?}"
-    );
-    fixture.credential("token", "bot", Some("x")).await;
-    assert!(matches!(
-        fixture.update(false).await,
-        Err(ImportError::Unsupported(_))
-    ));
     assert_eq!(fixture.status_messages().await, Vec::<String>::new());
     assert!(!fixture.path("3").exists());
     fixture.finish().await;

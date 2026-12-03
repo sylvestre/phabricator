@@ -438,11 +438,7 @@ async fn repository_status<S: WebState>(
         ));
         return Ok(status_list(&items));
     }
-    let binary = match repository.vcs.as_str() {
-        "git" => "git",
-        "hg" => "hg",
-        _ => "svn",
-    };
+    let binary = if repository.vcs == "hg" { "hg" } else { "git" };
     match resolve_binary(state.config(), binary) {
         Some(path) => items.push(status_item(
             "fa-check-circle",
@@ -646,15 +642,13 @@ async fn basics<S: WebState>(
         "<p>This newly created repository is not active yet. Configure policies, options, and \
          URIs. When ready, <strong>Activate</strong> the repository.</p><p>If activated now, \
          this repository will observe an existing remote repository and begin importing \
-         changes.</p>"
+         changes. Configure the remote in the <strong>URIs</strong> panel.</p>"
             .to_owned()
     });
     let encoding = match repository.detail("encoding") {
         Some(Value::String(encoding)) if !encoding.is_empty() => escape(encoding),
         _ => em("Use Default (UTF-8)"),
     };
-    // canAllowDangerousChanges() and canAllowEnormousChanges(): only hosted
-    // repositories, which are PHP's.
     let properties = vec![
         ("Name", escape(&repository.name)),
         ("Type", escape(vcs_name(&repository.vcs))),
@@ -673,8 +667,6 @@ async fn basics<S: WebState>(
                 .map_or_else(|| em("No Short Name"), escape),
         ),
         ("Encoding", encoding),
-        ("Dangerous Changes", em("Not Preventable")),
-        ("Enormous Changes", em("Not Preventable")),
     ];
     let mut boxes = vec![
         state_box(repository),
@@ -763,17 +755,13 @@ fn policy_link(
     Ok(html)
 }
 
-/// The policies of the repository: view, edit and push.
-fn policies_of(repository: &Repository) -> [(&'static str, String); 3] {
+/// The policies of the repository: view and edit.
+fn policies_of(repository: &Repository) -> [(&'static str, String); 2] {
     let subject = repository.subject();
     let policy = |capability| subject.policy(capability).unwrap_or_default().to_owned();
     [
         ("view", policy(phab_policy::Capability::VIEW)),
         ("edit", policy(phab_policy::Capability::EDIT)),
-        (
-            "diffusion.push",
-            policy(phab_app_differential::storage::PUSH),
-        ),
     ]
 }
 
@@ -800,7 +788,7 @@ async fn policies<S: WebState>(state: &S, context: &Context) -> Result<Vec<Panel
         .map(|(_, policy)| Phid::new(policy.as_str()))
         .collect();
     let handles = harbormaster::load_handles(state, &context.scope, &phids).await?;
-    let [view, edit, _] = &policies;
+    let [view, edit] = &policies;
     Ok(vec![PanelBox {
         title: "Policies".to_owned(),
         properties: vec![
@@ -812,7 +800,6 @@ async fn policies<S: WebState>(state: &S, context: &Context) -> Result<Vec<Panel
                 "Editable By",
                 policy_link(repository, edit.0, &edit.1, &handles)?,
             ),
-            ("Pushable By", em("Not a Hosted Repository")),
         ],
         ..PanelBox::default()
     }])
@@ -831,10 +818,9 @@ fn panels(
             format!("{icon} grey")
         }
     };
-    let [view, edit, push] = policies_of(repository);
+    let [view, edit] = policies_of(repository);
     let default_policies = view.1 == "users"
         && edit.1 == "admin"
-        && push.1 == "admin"
         && repository.subject().space.clone().flatten().is_none();
     let branches = detail("default-branch").is_some_and(is_truthy)
         || !strings(detail("fetch-rules")).is_empty()
@@ -854,7 +840,7 @@ fn panels(
             "limits",
             "Limits",
             None,
-            grey("fa-signal", positive(detail("limit.filesize")).is_some()),
+            grey("fa-signal", detail("limit.copy").is_some_and(is_truthy)),
         ),
         ("branches", "Branches", None, grey("fa-code-fork", branches)),
         ("history", "History", None, "fa-list-ul".to_owned()),
@@ -907,18 +893,6 @@ fn curtain(repository: &Repository, panel: &str, can_edit: bool) -> Vec<Action> 
                     !can_edit,
                 ),
                 action(
-                    "Allow Dangerous Changes",
-                    "fa-exclamation-triangle",
-                    path("edit/dangerous/"),
-                    true,
-                ),
-                action(
-                    "Allow Enormous Changes",
-                    "fa-exclamation-triangle",
-                    path("edit/enormous/"),
-                    true,
-                ),
-                action(
                     if tracked {
                         "Deactivate Repository"
                     } else {
@@ -941,8 +915,8 @@ fn curtain(repository: &Repository, panel: &str, can_edit: bool) -> Vec<Action> 
                 action("Update Now", "fa-refresh", path("edit/update/"), !can_edit),
                 action("Delete Repository", "fa-times", path("edit/delete/"), false),
             ];
-            actions[4].divider = true;
-            actions[7].divider = true;
+            actions[2].divider = true;
+            actions[5].divider = true;
             actions
         }
         "policies" => vec![action(
@@ -1049,26 +1023,11 @@ async fn content<S: WebState>(
             ))
         }
         "limits" => {
-            let filesize = positive(detail("limit.filesize")).map_or_else(
-                || em("Unlimited"),
-                |limit| format!("{} Bytes", thousands(limit)),
-            );
             let copy = positive(detail("limit.copy")).map_or_else(
                 || em("Default (900 Seconds)"),
                 |limit| format!("{} Seconds", thousands(limit)),
             );
-            let touch = positive(detail("limit.touch")).map_or_else(
-                || em("Unlimited"),
-                |limit| format!("{} Paths", thousands(limit)),
-            );
-            one(
-                "Limits",
-                vec![
-                    ("Filesize Limit", filesize),
-                    ("Clone/Fetch Timeout", copy),
-                    ("Touched Paths Limit", touch),
-                ],
-            )
+            one("Limits", vec![("Clone/Fetch Timeout", copy)])
         }
         "branches" => {
             let default_branch = match detail("default-branch") {

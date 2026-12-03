@@ -67,9 +67,7 @@ impl Rule {
 fn adapter_application(content_type: &str) -> Option<&'static str> {
     Some(match content_type {
         "differential" | "differential.diff" => "PhabricatorDifferentialApplication",
-        "commit" | "HeraldPreCommitRefAdapter" | "HeraldPreCommitContentAdapter" => {
-            "PhabricatorDiffusionApplication"
-        }
+        "commit" => "PhabricatorDiffusionApplication",
         "PhabricatorProjectHeraldAdapter" => "PhabricatorProjectApplication",
         "PhabricatorMailOutboundMailHeraldAdapter" => "PhabricatorMetaMTAApplication",
         "PhabricatorCalendarEventHeraldAdapter" => "PhabricatorCalendarApplication",

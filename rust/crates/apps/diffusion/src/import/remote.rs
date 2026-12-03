@@ -1,26 +1,21 @@
 //! The remote of an observed Git repository, as the pull engine reaches
-//! it: `getRemoteURIObject()` and `getRemoteURIEnvelope()` (the URI with
-//! the Passphrase password of an HTTP remote), the time limit of the
-//! commands (`getEffectiveCopyTimeLimit()`), and the commands themselves
-//! (`getRemoteCommandFuture()`, [`crate::git::exec_remote()`]).
+//! it: `getRemoteURIObject()` and `getRemoteURIEnvelope()` (the URI as it
+//! is: repository credentials went with Passphrase, Bug 2077950), the time
+//! limit of the commands (`getEffectiveCopyTimeLimit()`), and the commands
+//! themselves (`getRemoteCommandFuture()`, [`crate::git::exec_remote()`]).
 //!
 //! Ported: `file://` URIs (and absolute paths), `http://`, `https://` and
-//! `git://`, with a host and port `PhutilURI` prints back as they are, and
-//! HTTP passwords stored in Passphrase as they are. Left to PHP: SSH
-//! (`ssh://`, `user@host:path`, which need `bin/ssh-connect` and a key),
-//! other protocols, URIs with credentials, a query or a fragment, or which
-//! `PhutilURI` would print differently, and credentials which aren't
-//! passwords or don't load.
+//! `git://`, with a host and port `PhutilURI` prints back as they are.
+//! Left to PHP: SSH (`ssh://`, `user@host:path`), other protocols, URIs
+//! with credentials, a query or a fragment, or which `PhutilURI` would
+//! print differently.
 //!
 //! PHP doesn't check `security.outbound-blacklist` for repository remotes,
 //! and neither does this.
 
-use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
-use phab_core::php;
-use phab_db::Database;
 use serde_json::Value;
 
 use crate::git::Output;
@@ -30,10 +25,7 @@ use crate::import::repository::ImportRepository;
 /// `getDefaultCopyTimeLimit()`: 15 minutes.
 const DEFAULT_COPY_TIME_LIMIT: u64 = 15 * 60;
 
-/// `PassphrasePasswordCredentialType::CREDENTIAL_TYPE`.
-const PASSWORD_CREDENTIAL: &str = "password";
-
-/// What PHP prints instead of a password.
+/// What PHP prints instead of the remote URI (`%P`).
 const MASK: &str = "********";
 
 /// A remote URI as `PhutilURI` parses it, which prints back to the same
@@ -54,19 +46,6 @@ fn is_php_host(host: &str) -> bool {
         .next()
         .is_some_and(|first| first.is_ascii_alphanumeric())
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
-}
-
-/// `rawurlencode()`.
-fn rawurlencode(bytes: &[u8]) -> String {
-    let mut encoded = String::with_capacity(bytes.len());
-    for &byte in bytes {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            encoded.push(char::from(byte));
-        } else {
-            let _ = write!(encoded, "%{byte:02X}");
-        }
-    }
-    encoded
 }
 
 impl RemoteUri {
@@ -142,42 +121,30 @@ impl RemoteUri {
     pub fn is_http(&self) -> bool {
         matches!(self.protocol.as_str(), "http" | "https")
     }
+}
 
-    /// `PhutilURI::__toString()` after `setUser()` and `setPass()`.
-    fn to_string_with(&self, user: &[u8], pass: &[u8]) -> String {
-        let auth = match (user.is_empty(), pass.is_empty()) {
-            (false, false) => format!("{}:{}@", rawurlencode(user), rawurlencode(pass)),
-            (false, true) => format!("{}@", rawurlencode(user)),
-            (true, _) => String::new(),
-        };
+impl std::fmt::Display for RemoteUri {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let port = self
             .port
             .as_deref()
             .map(|port| format!(":{port}"))
             .unwrap_or_default();
-        format!(
-            "{}://{auth}{}{port}{}",
+        write!(
+            formatter,
+            "{}://{}{port}{}",
             self.protocol, self.domain, self.path
         )
     }
 }
 
-impl std::fmt::Display for RemoteUri {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.to_string_with(b"", b""))
-    }
-}
-
-/// The URI the commands get (`getRemoteURIEnvelope()`), and what to hide
-/// in what they print.
+/// The URI the commands get (`getRemoteURIEnvelope()`).
 #[derive(Clone, PartialEq, Eq)]
 pub struct Remote {
-    /// The URI, with the credentials of an HTTP remote.
+    /// The URI, as the commands get it.
     envelope: String,
-    /// The URI without credentials.
+    /// The parsed URI.
     uri: RemoteUri,
-    /// The password, as it appears in the URI.
-    secret: Option<String>,
 }
 
 impl std::fmt::Debug for Remote {
@@ -201,7 +168,6 @@ impl Remote {
                 port: None,
                 path: path.to_owned(),
             },
-            secret: None,
         }
     }
 
@@ -210,17 +176,9 @@ impl Remote {
         &self.envelope
     }
 
-    /// The URI without credentials.
+    /// The parsed URI.
     pub fn uri(&self) -> &RemoteUri {
         &self.uri
-    }
-
-    /// `text` without the password.
-    pub fn censor(&self, text: &str) -> String {
-        match &self.secret {
-            Some(secret) if !secret.is_empty() => text.replace(secret.as_str(), MASK),
-            _ => text.to_owned(),
-        }
     }
 }
 
@@ -233,67 +191,12 @@ pub fn remote_uri(repository: &ImportRepository) -> Result<RemoteUri, ImportErro
     }
 }
 
-/// Whether the repository has a credential (`getCredentialPHID()`).
-pub fn has_credential(repository: &ImportRepository) -> bool {
-    repository
-        .credential_phid
-        .as_deref()
-        .is_some_and(php::is_truthy_str)
-}
-
-/// `getRemoteURIEnvelope()`: the URI, with the user name and password of
-/// the repository's credential for an HTTP remote
-/// (`PassphrasePasswordKey::loadFromPHID()`). The credential of other
-/// remotes isn't used.
-pub async fn load(
-    database: &Database,
-    repository: &ImportRepository,
-) -> Result<Remote, ImportError> {
+/// `getRemoteURIEnvelope()`: the remote URI.
+pub fn load(repository: &ImportRepository) -> Result<Remote, ImportError> {
     let uri = remote_uri(repository)?;
-    let phid = repository.credential_phid.clone().unwrap_or_default();
-    if !uri.is_http() || !has_credential(repository) {
-        return Ok(Remote {
-            envelope: uri.to_string(),
-            uri,
-            secret: None,
-        });
-    }
-    let row: Option<(Vec<u8>, Vec<u8>, Option<u32>)> = sqlx::query_as(&format!(
-        "SELECT CAST(credentialType AS BINARY), CAST(username AS BINARY), secretID FROM {} \
-         WHERE phid = ?",
-        database.table("passphrase", "passphrase_credential")
-    ))
-    .bind(&phid)
-    .fetch_optional(database.pool())
-    .await?;
-    let Some((credential_type, username, Some(secret_id))) = row else {
-        return Err(ImportError::unsupported(
-            "a credential which doesn't load or has no secret",
-        ));
-    };
-    if credential_type != PASSWORD_CREDENTIAL.as_bytes() {
-        return Err(ImportError::unsupported(
-            "a credential which is not a password",
-        ));
-    }
-    let secret: Option<Vec<u8>> = sqlx::query_scalar(&format!(
-        "SELECT CAST(secretData AS BINARY) FROM {} WHERE id = ?",
-        database.table("passphrase", "passphrase_secret")
-    ))
-    .bind(secret_id)
-    .fetch_optional(database.pool())
-    .await?;
-    let Some(secret) = secret else {
-        return Err(ImportError::unsupported(
-            "a credential whose secret doesn't load",
-        ));
-    };
-    let envelope = uri.to_string_with(&username, &secret);
-    let shown = (!username.is_empty() && !secret.is_empty()).then(|| rawurlencode(&secret));
     Ok(Remote {
-        envelope,
+        envelope: uri.to_string(),
         uri,
-        secret: shown,
     })
 }
 
@@ -348,7 +251,7 @@ pub async fn execx(
             &output.stdout,
             &output.stderr,
         );
-        return Err(ImportError::Failed(remote.censor(&message)));
+        return Err(ImportError::Failed(message));
     }
     Ok(output)
 }
@@ -497,33 +400,5 @@ mod tests {
         ] {
             assert_eq!(parse(unusual), Err(()), "{unusual}");
         }
-    }
-
-    #[test]
-    fn adds_credentials_as_phutil_uri_does() {
-        let uri = RemoteUri::parse("https://git.test/x").unwrap();
-        assert_eq!(
-            uri.to_string_with(b"bot", b"p@ss:w/rd~"),
-            "https://bot:p%40ss%3Aw%2Frd~@git.test/x"
-        );
-        assert_eq!(uri.to_string_with(b"bot", b""), "https://bot@git.test/x");
-        assert_eq!(uri.to_string_with(b"", b"secret"), "https://git.test/x");
-    }
-
-    #[test]
-    fn hides_the_password() {
-        let remote = Remote {
-            envelope: "https://bot:s%40cret@git.test/x".to_owned(),
-            uri: RemoteUri::parse("https://git.test/x").unwrap(),
-            secret: Some("s%40cret".to_owned()),
-        };
-        assert_eq!(
-            remote.censor("fatal: https://bot:s%40cret@git.test/x"),
-            "fatal: https://bot:********@git.test/x"
-        );
-        assert_eq!(
-            format!("{remote:?}"),
-            "Remote { uri: \"https://git.test/x\", .. }"
-        );
     }
 }

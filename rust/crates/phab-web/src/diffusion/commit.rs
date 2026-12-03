@@ -10,7 +10,7 @@
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, Uri};
+use axum::http::Uri;
 use axum::response::{IntoResponse, Response};
 use phab_app_diffusion::commit_parents_query::CommitParentsQuery;
 use phab_app_diffusion::merged_commits_query::MergedCommitsQuery;
@@ -114,15 +114,9 @@ pub(crate) async fn show<S: WebState>(
     viewer: WebUser,
     Path(monogram): Path<String>,
     uri: Uri,
-    headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
     let (identifier, hash) = parse_monogram(&monogram).ok_or(PageError::NotFound)?;
-    if super::is_vcs_request(&headers) {
-        return Err(PageError::Fallback(
-            "a request from a version control client",
-        ));
-    }
     super::offset(query.as_deref())?;
     let context =
         match Context::load(&*state, &viewer, Prefix::Commit, &identifier, None, &uri).await {

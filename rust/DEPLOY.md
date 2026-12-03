@@ -119,7 +119,7 @@ Give it the repositories to update, and launch PHP's daemon without them
 updated by one of the two only: if both pick it, the repository locks
 (MySQL `GET_LOCK()`, the same names in PHP and Rust) keep their updates
 from overlapping, the second one skipping, but the work is done twice.
-Updates Rust can't do (hosted repositories, SSH remotes, mirrors...) exit 3
+Updates Rust can't do (SSH remotes, mirrors...) exit 3
 and show in its log as `left to PHP`: give those to PHP's daemon. Before
 moving a repository, run `phab-worker repository update <repository>` once
 by hand: exit 0 means Rust updates it.

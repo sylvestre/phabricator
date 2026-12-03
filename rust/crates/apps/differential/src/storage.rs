@@ -9,8 +9,6 @@ use phab_policy::loader::{LoaderError, SubjectResolver};
 use phab_policy::{AutomaticCapability, Capability, ExtendedPolicy, ObjectKind, PolicySubject};
 use serde_json::Value;
 
-/// `DiffusionPushCapability`: pushing to a repository.
-pub const PUSH: Capability = Capability("diffusion.push");
 const RESIGNED: &str = "resigned";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -187,13 +187,6 @@ pub const COLLECTORS: &[Collector] = &[
             100,
         ),
     ),
-    // DiffusionPullEventGarbageCollector
-    collector(
-        "diffusion.pull",
-        "Repository Pull Events",
-        Policy::Retention(30 * DAY),
-        delete("repository", "repository_pullevent", "epoch < ?", "", 100),
-    ),
     // FeedStoryNotificationGarbageCollector
     collector(
         "feed.notifications",
@@ -382,7 +375,6 @@ pub const COLLECTORS: &[Collector] = &[
 /// in the order of the classes implementing `PhabricatorFerretInterface`.
 const FERRET_TABLES: &[(&str, &str)] = &[
     ("differential", "differential_revision"),
-    ("passphrase", "passphrase_credential"),
     ("calendar", "calendar_event"),
     ("dashboard", "dashboard_dashboard"),
     ("dashboard", "dashboard_panel"),
@@ -701,11 +693,11 @@ mod tests {
     #[test]
     fn lists_the_collectors_in_php_order() {
         let keys: Vec<&str> = COLLECTORS.iter().map(|collector| collector.key).collect();
-        assert_eq!(keys.len(), 25);
+        assert_eq!(keys.len(), 24);
         let unique: BTreeSet<&str> = keys.iter().copied().collect();
         assert_eq!(unique.len(), keys.len());
         assert_eq!(keys[0], "conduit.logs");
-        assert_eq!(keys[24], "system.destruction.logs");
+        assert_eq!(keys[23], "system.destruction.logs");
         assert!(find("files.ttl").is_some());
         assert!(find("nothing").is_none());
     }

@@ -106,7 +106,6 @@ fn default_values() -> Map<String, Value> {
         "metamta.email-body-limit": 524_288,
         "cluster.mailers": [],
         "phabricator.silent": false,
-        "diffusion.allow-http-auth": false,
         "email.default": "0",
     });
     let mut defaults = match defaults {

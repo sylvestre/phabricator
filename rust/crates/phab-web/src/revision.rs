@@ -698,8 +698,7 @@ pub(crate) async fn by_monogram<S: WebState>(
     query: RawQuery,
 ) -> Result<Response, PageError> {
     if crate::diffusion::parse_commit_monogram(&monogram).is_some() {
-        return crate::diffusion::commit(State(state), viewer, Path(monogram), uri, headers, query)
-            .await;
+        return crate::diffusion::commit(State(state), viewer, Path(monogram), uri, query).await;
     }
     if let Some(id) = crate::harbormaster::parse_buildable_monogram(&monogram) {
         return Ok(crate::harbormaster::buildable(state, viewer, id, uri)

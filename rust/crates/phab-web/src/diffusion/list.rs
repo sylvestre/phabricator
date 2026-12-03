@@ -56,7 +56,6 @@ pub(crate) fn vcs_name(vcs: &str) -> &'static str {
     match vcs {
         "git" => "Git",
         "hg" => "Mercurial",
-        "svn" => "Subversion",
         _ => "Unknown",
     }
 }

@@ -171,7 +171,8 @@ async fn describes_repositories() {
                 "remoteURI": "",
                 "description": "",
                 "isActive": true,
-                "isHosted": true,
+                // Repositories are no longer hosted (Bug 2077950).
+                "isHosted": false,
                 "isImporting": false,
                 "encoding": "UTF-8",
                 "staging": {"supported": false, "prefix": "phabricator", "uri": null},

@@ -5,8 +5,8 @@
 //! Left to PHP: repositories the viewer can't see (`executeOne()` raises a
 //! policy exception), repositories served by an Almanac service (the call
 //! is proxied to a cluster node; `isClusterRequest` is always false here,
-//! since cluster-signed calls never reach Rust), and Mercurial and
-//! Subversion repositories.
+//! since cluster-signed calls never reach Rust), and Mercurial
+//! repositories.
 
 use phab_app_differential::repository::{self, Repository};
 use phab_conduit::{ApiRequest, MethodError, pager};
@@ -110,9 +110,7 @@ impl DiffusionRequest {
             return Err(MethodError::Unsupported("calls proxied to a cluster"));
         }
         if repository.vcs != "git" {
-            return Err(MethodError::Unsupported(
-                "Mercurial and Subversion repositories",
-            ));
+            return Err(MethodError::Unsupported("Mercurial repositories"));
         }
         let local_path = rows::opt_text(&row, "localPath")?.unwrap_or_default();
         Ok(Some(Self {

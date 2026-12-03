@@ -69,8 +69,6 @@ pub(crate) fn parse_rule_monogram(monogram: &str) -> Option<i64> {
 pub(crate) fn adapter_name(content_type: &str) -> Option<&'static str> {
     Some(match content_type {
         "commit" => "Commits",
-        "HeraldPreCommitRefAdapter" => "Commit Hook: Branches/Tags/Bookmarks",
-        "HeraldPreCommitContentAdapter" => "Commit Hook: Commit Content",
         "PhabricatorProjectHeraldAdapter" => "Projects",
         "PhabricatorMailOutboundMailHeraldAdapter" => "Outbound Mail",
         "PhabricatorCalendarEventHeraldAdapter" => "Calendar Events",

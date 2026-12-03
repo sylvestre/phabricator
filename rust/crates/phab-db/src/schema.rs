@@ -1825,17 +1825,7 @@ pub const CONTRACT: &[TableContract] = &[
         table: "repository_commit",
         columns: &["phid", "repositoryID", "commitIdentifier", "epoch"],
     },
-    // The pull engine: HTTP passwords of remotes, and the pull daemon.
-    TableContract {
-        database: "passphrase",
-        table: "passphrase_credential",
-        columns: &["phid", "credentialType", "username", "secretID"],
-    },
-    TableContract {
-        database: "passphrase",
-        table: "passphrase_secret",
-        columns: &["id", "secretData"],
-    },
+    // The pull engine and the pull daemon.
     TableContract {
         database: "repository",
         table: "repository_statusmessage",
@@ -1874,11 +1864,6 @@ pub const CONTRACT: &[TableContract] = &[
         database: "differential",
         table: "differential_viewstate",
         columns: &["dateModified"],
-    },
-    TableContract {
-        database: "repository",
-        table: "repository_pullevent",
-        columns: &["epoch"],
     },
     TableContract {
         database: "feed",
@@ -2087,16 +2072,6 @@ pub const CONTRACT: &[TableContract] = &[
     TableContract {
         database: "differential",
         table: "differential_revision_fngrams_common",
-        columns: &FERRET_COMMON,
-    },
-    TableContract {
-        database: "passphrase",
-        table: "passphrase_credential_fngrams",
-        columns: &FERRET_NGRAMS,
-    },
-    TableContract {
-        database: "passphrase",
-        table: "passphrase_credential_fngrams_common",
         columns: &FERRET_COMMON,
     },
     TableContract {

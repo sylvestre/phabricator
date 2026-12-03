@@ -46,22 +46,6 @@ pub(crate) const ADAPTERS: &[Adapter] = &[
         rule_types: &["global", "object", "personal"],
     },
     Adapter {
-        content_type: "HeraldPreCommitRefAdapter",
-        name: "Commit Hook: Branches/Tags/Bookmarks",
-        description: "React to branches and tags being pushed to hosted repositories.\nHook \
-                      rules can block changes and send push summary mail.",
-        application: "PhabricatorDiffusionApplication",
-        rule_types: &["global", "object", "personal"],
-    },
-    Adapter {
-        content_type: "HeraldPreCommitContentAdapter",
-        name: "Commit Hook: Commit Content",
-        description: "React to commits being pushed to hosted repositories.\nHook rules can \
-                      block changes and send push summary mail.",
-        application: "PhabricatorDiffusionApplication",
-        rule_types: &["global", "object", "personal"],
-    },
-    Adapter {
         content_type: "PhabricatorProjectHeraldAdapter",
         name: "Projects",
         description: "React to projects being created or updated.",
@@ -339,7 +323,8 @@ mod tests {
         let menu = adapter_menu(ADAPTERS.iter().collect());
         let names: Vec<&str> = menu.iter().map(|item| item.name).collect();
         assert_eq!(names[0], "Calendar Events");
-        assert_eq!(names[2], "Commit Hook: Commit Content");
+        assert_eq!(names[1], "Commits");
+        assert_eq!(names[2], "Differential Diffs");
         let revisions = menu
             .iter()
             .find(|item| item.name == "Differential Revisions")
