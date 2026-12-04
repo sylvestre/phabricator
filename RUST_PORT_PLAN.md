@@ -504,10 +504,10 @@ The §9.5 steps are done. By milestone (details in `RUST_PORT_STATUS.md`, counts
 | W10 | ported; `creatediff`, `createrawdiff`, `setdiffproperty` and the verified flag, project, policy, user, file, Diffusion and dashboard writes are routed; the rest waits for moz-phab, Lando and CI contract runs |
 | W11 | `phab-worker` runs publish, feed, mail, search, Harbormaster and Git import; `phd` runs the rest |
 | W12 | `feed.for_email.*` and outbound mail ported |
-| W13 | Git import, the `diffusion.*` methods and pages, `diffusion.commit.edit`; close-on-commit is left |
+| W13 | Git import, the `diffusion.*` methods and pages, `diffusion.commit.edit`, close-on-commit (`DiffusionUpdateObjectAfterCommitWorker`, 2026-12-04) |
 | W14 | settings pages and actions, read-only admin pages, `phab-cli`; config and auth provider admin are left |
 | W15 | not started; only when asked |
 
-Next: close-on-commit, then the contract runs and routing of the Conduit writes, then
+Next: the contract runs and routing of the Conduit writes, then
 the remaining web routes by application (Diffusion, Transactions, People, Files,
 Dashboard, Project), then `phd`'s remaining task classes.

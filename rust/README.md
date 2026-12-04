@@ -149,6 +149,7 @@ each ported component needs before it serves traffic.
 | `crates/apps/project` | Projects: loading by PHID or hashtag, and their policy |
 | `bins/phab-server` | The axum HTTP service |
 | `bins/phab-replay` | Replays scenario files against both stacks |
+| `bins/phab-worker` | The task classes ported (`src/handlers/`), next to PHP's taskmasters: publish, feed, mail, search, Harbormaster, Git import, and closing a revision with the commit which lands it (`update_after_commit.rs`: the commit's diff from `crates/apps/diffusion/src/extraction.rs`, the editor's close from `crates/apps/differential/src/edit/close_by_commit.rs`); the pull and trigger daemons |
 
 ## Development
 

@@ -3,7 +3,8 @@
 //! `differential.parsecommitmessage`), when it belongs to the commit's
 //! repository or to one Mozilla's `diffusion.legacy-repos-mapping` maps to
 //! it. The commit's data records it, and
-//! `DiffusionUpdateObjectAfterCommitWorker` (left to PHP) closes it.
+//! `DiffusionUpdateObjectAfterCommitWorker` (`phab-worker`'s
+//! `update_after_commit`) closes it.
 //!
 //! Left to PHP: revisions found by the hashes of the commit (when the
 //! message names none), revisions without a repository (PHP fails on

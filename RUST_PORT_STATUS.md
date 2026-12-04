@@ -1622,3 +1622,52 @@ removed). Fabrique now does what the new PHP does, and nothing PHP no longer doe
   rendered them: 26 identical, 14 left to PHP (inline comments, not rendered); workers:
   garbage collectors 23 same, 2 left to PHP, 1 different (a daemon log event which turned 7
   days old between the two runs), Harbormaster's build and target workers 37 same.
+
+## 2026-12-04: closing revisions on landing
+
+`DiffusionUpdateObjectAfterCommitWorker` runs in `phab-worker`: the revision a landed Git
+commit names is closed as `DifferentialDiffExtractionEngine::updateRevisionWithCommit()` closes
+it, so W13 no longer leaves close-on-commit to PHP.
+
+- The commit's diff (`newDiffFromCommit()`, `crates/apps/diffusion/src/extraction.rs`): the
+  unattached diff an earlier attempt made is reused (T10968); otherwise
+  `diffusion.rawdiffquery`'s temporary file (attached to the repository), arcanist's parser,
+  the first parent as base, the binary files of the changes (Bug 2095239: each side a temporary
+  file, its PHID, size and MIME type in the metadata, then attached to the diff without its
+  TTL), the diff and its changesets without an editor (`creationMethod` `commit`, the commit's
+  epoch and monogram, the acting PHID as author), and `local:commits`. Everything is built
+  before anything is written; the files are stored one after the other, so a file with the
+  content of an earlier one shares its storage as PHP's does.
+- `isDiffChangedBeforeCommit()` against the revision's diff with the highest ID: the paths,
+  the binary files (`diffusion.filecontentquery` of the commit, a temporary file until the
+  first change; a file the commit deleted counts as a change) and the changes with three lines
+  of context rebuilt into the old and new files; `changedPriorToCommitURI` names the new diff's
+  ID once it is saved. Contents PHP compares as numbers (`!=`) are left to PHP.
+- `loadConcerningBuilds()` (not strict): the builds of the automatic buildables of that diff
+  whose plan's "Warn When Landing" isn't "never" ("complete" never warns here, "building" only
+  for running builds) and which haven't passed.
+- The editor (`crates/apps/differential/src/edit/close_by_commit.rs`), as the omnipotent
+  viewer acting as the committer's or author's identity (its user, else itself) or Diffusion,
+  with a daemon content source: `differential.revision.wrong`, `differential.builds.wrong`
+  (`wrong.builds`, set before the line counts), the update (`isCommitUpdate`, `commitPHIDs`;
+  no review requested again, no void; no effect on a closed revision), the inline state it
+  expands, the "has commit" edge with the commit's inverse edit and publish task, and the close
+  (`isCommitClose`, `revisionMatchData`, `commitPHID`, without validation). Herald reads the
+  unsaved diff's changesets. Updates now write `local:commits` hashes as `qsprintf()` does (a
+  missing tree is an empty hash), which other updates left to PHP.
+- Left to PHP: drafts (their first broadcast), `differential.close-on-accept`, revisions
+  without diffs and commits without their data (PHP fails), Git failures, output large enough
+  to be chunked, images and other storage engines, commits with audits, and what the editor
+  leaves to PHP.
+- `parity/workers/update-after-commit.json`: 19 scenarios on D1 and D2 (needing review,
+  accepted, changes planned, published or abandoned already, a draft; diffs the commit's matches
+  or not; the commit's unattached diff; builds warning when landing; inline comments marked
+  done in a draft; acting as alice or Diffusion; binary files added, changed, compared equal
+  and different). Its binary scenarios need `/var/repo/2-binary`
+  (`scripts/seed-dev-git-repo.sh /var/repo/2-binary --binary`). Checked against PHP on a copy
+  of the development database (PHP from the `phabricator-phabricator` image on the app volume,
+  `phab-worker` in the `phabricator-phab-rust` image, both on copies of the seeded working
+  copies): 16 same, 3 left to PHP (the draft, a commit Git doesn't have, an object which isn't
+  a revision), 0 different. Found by the comparison: the temporary file of a binary compared
+  with the revision's shares the storage of the diff's file of the same content, so the files
+  are stored one after the other rather than planned against the database as it was.
