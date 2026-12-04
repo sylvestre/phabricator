@@ -5,6 +5,7 @@ pub mod ai_change;
 pub mod buckets;
 pub mod changeset_search;
 pub mod commit;
+pub mod commit_diff;
 pub mod commit_message;
 pub mod create_diff;
 pub mod create_inline;

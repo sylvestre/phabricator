@@ -288,11 +288,11 @@ impl FileRow {
     /// files other than chunks are queued for indexing.
     async fn insert(
         &self,
+        phid: Phid,
         connection: &mut MySqlConnection,
         database: &Database,
         now: i64,
     ) -> Result<Phid, MethodError> {
-        let phid = Phid::generate(PhidType::FILE, None);
         phab_db::sqlx::query(&format!(
             "INSERT INTO {} (phid, name, mimeType, byteSize, storageEngine, storageFormat, \
              storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, \
@@ -391,12 +391,37 @@ fn has_default_key(config: &Config) -> bool {
 pub struct Prepared {
     row: FileRow,
     blob: Option<Vec<u8>>,
+    /// The PHID it gets once written.
+    phid: Phid,
 }
 
 impl Prepared {
+    fn new(row: FileRow, blob: Option<Vec<u8>>) -> Self {
+        Self {
+            row,
+            blob,
+            phid: Phid::generate(PhidType::FILE, None),
+        }
+    }
+
     /// The MIME type the file gets.
     pub fn mime_type(&self) -> Option<&str> {
         self.row.mime_type.as_deref()
+    }
+
+    /// The PHID the file gets once written.
+    pub fn phid(&self) -> &Phid {
+        &self.phid
+    }
+
+    /// `byteSize`.
+    pub fn byte_size(&self) -> u64 {
+        self.row.byte_size
+    }
+
+    /// `contentHash`.
+    pub fn content_hash(&self) -> &str {
+        &self.row.content_hash
     }
 
     /// Writes the file. Returns its PHID.
@@ -420,7 +445,7 @@ impl Prepared {
             .last_insert_id();
             self.row.storage_handle = id.to_string();
         }
-        self.row.insert(connection, database, now).await
+        self.row.insert(self.phid, connection, database, now).await
     }
 }
 
@@ -472,7 +497,7 @@ pub async fn copy_of_hash(
     }
     properties.apply(&mut row, request.now)?;
     row.is_chunk = properties.chunk;
-    Ok(Some(Prepared { row, blob: None }))
+    Ok(Some(Prepared::new(row, None)))
 }
 
 /// `newFromFileData()`: a copy of a file with the same content, or the
@@ -531,10 +556,7 @@ pub async fn from_data(
     {
         return Err(MethodError::Unsupported("measuring uploaded images"));
     }
-    Ok(Prepared {
-        row,
-        blob: Some(data.to_vec()),
-    })
+    Ok(Prepared::new(row, Some(data.to_vec())))
 }
 
 /// `getChunkedHash()`: the content hash of a chunked file, which differs
@@ -600,7 +622,8 @@ impl PreparedChunks {
             .await?;
             start = end;
         }
-        self.row.insert(connection, database, now).await
+        let phid = Phid::generate(PhidType::FILE, None);
+        self.row.insert(phid, connection, database, now).await
     }
 }
 

@@ -120,7 +120,7 @@ fn encode_metadata(metadata: Option<&Map<String, Value>>) -> Result<String, Meth
     encode(&metadata.cloned().map_or(Value::Null, Value::Object))
 }
 
-fn unsupported(error: build::Unsupported) -> MethodError {
+pub(crate) fn unsupported(error: build::Unsupported) -> MethodError {
     MethodError::Unsupported(error.0)
 }
 
@@ -201,10 +201,21 @@ pub(crate) async fn build_changesets(
     request: &ApiRequest<'_>,
     changes: &[phab_diff::arcanist::RawChange],
 ) -> Result<(Vec<NewChangeset>, i64), MethodError> {
-    let (mut changesets, line_count) = build::changesets(changes).map_err(unsupported)?;
-    let generated = generated_paths(request)?;
+    let (changesets, line_count) = build::changesets(changes).map_err(unsupported)?;
     let files = new_files(request, &changesets).await?;
-    build::rebuild(&mut changesets, &generated, &files).map_err(unsupported)?;
+    rebuild_changesets(request, (changesets, line_count), &files)
+}
+
+/// `rebuildChangesets()` of changesets [`build::changesets()`] built, whose
+/// new binary files are `files`, with the checks of the columns they go
+/// to.
+pub(crate) fn rebuild_changesets(
+    request: &ApiRequest<'_>,
+    (mut changesets, line_count): (Vec<NewChangeset>, i64),
+    files: &HashMap<String, FileObject>,
+) -> Result<(Vec<NewChangeset>, i64), MethodError> {
+    let generated = generated_paths(request)?;
+    build::rebuild(&mut changesets, &generated, files).map_err(unsupported)?;
     let fits = |value: i64| u32::try_from(value).is_ok();
     let columns_fit = fits(line_count)
         && changesets.iter().all(|changeset| {
@@ -314,7 +325,7 @@ fn worker_state() -> Value {
 }
 
 /// A changeset with its JSON columns encoded.
-struct ChangesetRow<'a> {
+pub(crate) struct ChangesetRow<'a> {
     changeset: &'a NewChangeset,
     metadata: String,
     old_properties: String,
@@ -323,7 +334,7 @@ struct ChangesetRow<'a> {
 }
 
 impl<'a> ChangesetRow<'a> {
-    fn new(changeset: &'a NewChangeset) -> Result<Self, MethodError> {
+    pub(crate) fn new(changeset: &'a NewChangeset) -> Result<Self, MethodError> {
         Ok(Self {
             changeset,
             metadata: encode_metadata(changeset.metadata.as_ref())?,
@@ -334,7 +345,7 @@ impl<'a> ChangesetRow<'a> {
     }
 
     /// `DifferentialChangeset::save()`: the changeset, then its hunks.
-    async fn insert(
+    pub(crate) async fn insert(
         &self,
         request: &ApiRequest<'_>,
         connection: &mut MySqlConnection,

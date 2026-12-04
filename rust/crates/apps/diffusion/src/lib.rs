@@ -11,6 +11,7 @@ pub mod commit_search;
 pub mod diff_query;
 pub mod drequest;
 pub mod exists_query;
+pub mod extraction;
 pub mod file_content_query;
 pub mod file_future;
 pub mod find_symbols;
