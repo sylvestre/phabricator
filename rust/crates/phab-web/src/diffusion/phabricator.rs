@@ -10,7 +10,7 @@ use super::search::DIFFUSION;
 use super::{Context, Link, local_name, truncate};
 use crate::error::PageError;
 use crate::phui::page::{self, Chrome, Page};
-use crate::phui::views::{Crumb, ListItem, Tag, list_view};
+use crate::phui::views::{Crumb, Header, ListItem, Tag, list_view};
 use crate::phui::{Resources, TagView};
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -21,6 +21,9 @@ pub(super) enum Last<'a> {
     Home,
     /// The branches or tags: the repository, linked, then the list.
     List(&'a str),
+    /// A view of the branch (history, browse): the repository and its
+    /// branch, linked, then the view.
+    View(&'a str),
 }
 
 /// The crumbs of a repository's page.
@@ -45,6 +48,18 @@ pub(super) fn crumbs(context: &Context, last: &Last<'_>) -> Vec<Crumb> {
             href: None,
             icon: None,
         }),
+        Last::View(name) => {
+            crumbs.push(Crumb {
+                name: with_branch,
+                href: Some(home),
+                icon: None,
+            });
+            crumbs.push(Crumb {
+                name: (*name).to_owned(),
+                href: None,
+                icon: None,
+            });
+        }
         Last::List(name) => {
             crumbs.push(Crumb {
                 name: repository.name.clone(),
@@ -97,6 +112,16 @@ pub(super) fn branch_tag(context: &Context) -> Tag {
             ..TagView::default()
         },
         ..Tag::default()
+    }
+}
+
+/// The header of the lists and views of a branch: a title with its icon,
+/// and the branch tag.
+pub(super) fn header(context: &Context, title: &str, icon: &str) -> Header {
+    Header {
+        icon: Some(icon.to_owned()),
+        tags: vec![branch_tag(context)],
+        ..Header::new(title)
     }
 }
 

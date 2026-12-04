@@ -1,0 +1,360 @@
+//! The history of a branch in the Phabricator style
+//! (`DiffusionHistoryController` with `DiffusionCommitGraphView`): the
+//! graph of the commits next to their items, one list per commit with the
+//! day's header on the first commit of each day, each item with its menu
+//! ("Browse Repository", the builds and the audit) and its author.
+//!
+//! Left to PHP (`421`), on top of what [`super::phabricator::check()`]
+//! leaves it: more than a page of commits, paths (the header's path
+//! links, and no graph), symbolic commits (the header's tag), commits
+//! Diffusion hasn't imported or which are still importing, commits with
+//! revisions, and authors who aren't users.
+
+use std::collections::HashMap;
+
+use axum::http::HeaderMap;
+use axum::response::Response;
+use phab_app_diffusion::history_query::HistoryQuery;
+use phab_app_diffusion::query::Query;
+use phab_core::{Phid, PhidType};
+use phab_db::edges;
+use serde_json::{Value, json};
+
+use super::commits::{self, Commit, Identifiers};
+use super::phabricator::{self, Last};
+use super::{Context, Link, PAGE_SIZE, local_name};
+use crate::error::PageError;
+use crate::harbormaster::{self, status};
+use crate::phui::fuel::{HandleItem, MapItem, MapValue, MenuItem};
+use crate::phui::views::{Icon, ObjectItem, ObjectList};
+use crate::phui::{Attrs, Resources, TagView, javelin_tag, phutil_tag};
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// A commit of the history: its hash, the epoch of its path change, and
+/// the commit.
+struct Entry<'a> {
+    hash: &'a str,
+    epoch: i64,
+    commit: &'a Commit,
+}
+
+/// `addBuildAction()`: the buildable's status, or "No Builds".
+fn build_item(buildable: Option<&(String, i64)>) -> MenuItem {
+    let (status, uri) = match buildable {
+        Some((name, id)) => (status::buildable(name), Some(format!("/B{id}"))),
+        None => (status::no_builds(), None),
+    };
+    MenuItem {
+        name: status.name,
+        disabled: uri.is_none(),
+        uri,
+        icon: Some(Icon::new(format!("{} {}", status.icon, status.color))),
+        background: None,
+    }
+}
+
+/// `addAuditAction()`: the commit's audit status, disabled without
+/// audits.
+fn audit_item(context: &Context, commit: &Commit) -> MenuItem {
+    let (name, icon, color) = commits::audit_status(&commit.audit_status);
+    let none = commit.audit_status == "none";
+    let (color, uri) = if none {
+        ("grey", None)
+    } else {
+        (
+            color,
+            Some(context.repository.commit_uri(&commit.identifier)),
+        )
+    };
+    MenuItem {
+        name: name.to_owned(),
+        uri,
+        icon: Some(Icon::new(format!("{icon} {color}"))),
+        disabled: none,
+        background: Some(color),
+    }
+}
+
+/// `GET /source/<x>/history/<branch>/` in the Phabricator style.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the query, then the graph view, in PHP's order"
+)]
+pub(super) async fn render<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    context: Context,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    phabricator::check(&context, query)?;
+    if !context.path.is_empty() {
+        return Err(PageError::Fallback("the history of a path"));
+    }
+    if context.commit.is_some() {
+        return Err(PageError::Fallback("the history of a symbolic commit"));
+    }
+    let result = context
+        .call(
+            &Query(HistoryQuery),
+            json!({
+                "commit": context.commit().await?,
+                "path": context.path,
+                "offset": 0,
+                "limit": PAGE_SIZE + 1,
+            }),
+        )
+        .await?;
+    let changes: Vec<(String, Option<i64>)> = result
+        .get("pathChanges")
+        .and_then(Value::as_array)
+        .map(|changes| {
+            changes
+                .iter()
+                .filter_map(|change| {
+                    let hash = change.get("commitIdentifier")?.as_str()?.to_owned();
+                    let epoch = change
+                        .get("commit")
+                        .and_then(|commit| commit.get("epoch"))
+                        .and_then(|epoch| match epoch {
+                            Value::String(text) => text.parse().ok(),
+                            other => other.as_i64(),
+                        });
+                    Some((hash, epoch))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if changes.len() > usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX) {
+        return Err(PageError::Fallback("more than a page of commits"));
+    }
+    if changes.is_empty() {
+        return Err(PageError::Fallback("a history without commits"));
+    }
+    let hashes: Vec<String> = changes.iter().map(|(hash, _)| hash.clone()).collect();
+    let loaded = commits::load(
+        state.database(),
+        context.repository.id,
+        Identifiers::Exact(&hashes),
+    )
+    .await?;
+    let by_hash: HashMap<&str, &Commit> = loaded
+        .iter()
+        .map(|commit| (commit.identifier.as_str(), commit))
+        .collect();
+    let mut entries = Vec::new();
+    for (hash, epoch) in &changes {
+        let commit = by_hash
+            .get(hash.as_str())
+            .copied()
+            .ok_or(PageError::Fallback("commits Diffusion hasn't imported"))?;
+        if !commit.has_flags(1 | 2) {
+            return Err(PageError::Fallback("commits still importing"));
+        }
+        let epoch = epoch.ok_or(PageError::Fallback("path changes without a date"))?;
+        entries.push(Entry {
+            hash,
+            epoch,
+            commit,
+        });
+    }
+
+    let show_revisions =
+        harbormaster::can_use(state, viewer, phab_policy::application::DIFFERENTIAL).await?;
+    if show_revisions {
+        let phids: Vec<Phid> = loaded.iter().map(|commit| commit.phid.clone()).collect();
+        let revisions = edges::load_edges(
+            state.database(),
+            &phids,
+            &[edges::COMMIT_HAS_REVISION],
+            None,
+        )
+        .await?;
+        if !revisions.is_empty() {
+            return Err(PageError::Fallback("commits with revisions"));
+        }
+    }
+    let mut authors = Vec::new();
+    for entry in &entries {
+        let author = entry
+            .commit
+            .author_display_phid()
+            .filter(|phid| phid.phid_type() == PhidType::USER)
+            .ok_or(PageError::Fallback("commit authors who aren't users"))?;
+        authors.push(author);
+    }
+    let mut unique = authors.clone();
+    unique.sort();
+    unique.dedup();
+    let refs = crate::object_curtain::load_user_refs(state, viewer, &unique).await?;
+    let refs: HashMap<Phid, HandleItem> = unique
+        .iter()
+        .cloned()
+        .zip(refs)
+        .map(|(phid, user_ref)| {
+            let item = HandleItem {
+                icon: Some(Icon::image(user_ref.image.clone(), None)),
+                link: format!(
+                    r#"<a href="{}" class="phui-handle phui-link-person">{}</a>"#,
+                    crate::diff_html::escape(&user_ref.handle.uri),
+                    crate::diff_html::escape(&user_ref.handle.name)
+                ),
+            };
+            (phid, item)
+        })
+        .collect();
+    let found: Vec<&Commit> = loaded.iter().collect();
+    let builds = history_builds(state, viewer, &context, &found).await?;
+    let chrome = phabricator::chrome(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    // `loadDiffusionContext()`, then the controller.
+    resources.require("diffusion-repository-css");
+    resources.require("diffusion-css");
+
+    // `newObjectItemViews()`.
+    let mut items = Vec::new();
+    for (entry, author) in entries.iter().zip(&authors) {
+        let commit = entry.commit;
+        let mut menu = vec![MenuItem {
+            name: "Browse Repository".to_owned(),
+            uri: Some(context.uri(
+                "browse",
+                Link {
+                    commit: Some(entry.hash),
+                    ..Link::default()
+                },
+            )),
+            icon: Some(Icon::new("fa-folder-open-o bluegrey")),
+            ..MenuItem::default()
+        }];
+        if let Some(builds) = &builds {
+            menu.push(build_item(builds.get(&commit.phid)));
+        }
+        menu.push(audit_item(&context, commit));
+        let author = refs
+            .get(author)
+            .cloned()
+            .ok_or(PageError::Fallback("commit authors Rust can't show"))?;
+        items.push(ObjectItem {
+            object_name: Some(local_name(&context.repository, entry.hash)),
+            header: commit.summary.clone(),
+            href: Some(context.repository.commit_uri(entry.hash)),
+            disabled: commit.has_flags(commits::IMPORTED_UNREACHABLE),
+            map_views: vec![vec![MapItem {
+                name: "Author".to_owned(),
+                value: MapValue::Handles(vec![author]),
+            }]],
+            menu,
+            ..ObjectItem::default()
+        });
+    }
+
+    // `render()`: the graph renders first, then the rows.
+    let parents = super::graph::parents_of(&result);
+    let mut graph = Vec::new();
+    if !parents.is_empty() {
+        let (rows, count) = super::graph::render(&parents, true, true);
+        for row in rows {
+            graph.push(javelin_tag(
+                &mut resources,
+                "div",
+                Attrs::new().with("sigil", "commit-graph").with(
+                    "meta",
+                    json!({"line": row.line, "split": row.split, "join": row.join}),
+                ),
+                Some(""),
+            ));
+        }
+        resources.init_behavior_with(
+            "diffusion-commit-graph",
+            json!({"count": count, "height": null}),
+        );
+    }
+    let mut last_date = None;
+    let mut rows = String::new();
+    for (index, (entry, item)) in entries.iter().zip(items).enumerate() {
+        let date = chrome.date(entry.epoch);
+        let header = (last_date.as_ref() != Some(&date)).then(|| date.clone());
+        last_date = Some(date);
+        let list = ObjectList {
+            items: vec![item],
+            flush: true,
+            header,
+            ..ObjectList::default()
+        }
+        .render(&mut resources);
+        let mut cells = String::new();
+        if let Some(path) = graph.get(index) {
+            cells.push_str(&phutil_tag(
+                "td",
+                &Attrs::new().with("class", "diffusion-commit-graph-path-cell"),
+                Some(path),
+            ));
+        }
+        cells.push_str(&phutil_tag(
+            "td",
+            &Attrs::new().with("class", "diffusion-commit-graph-content-cell"),
+            Some(&list),
+        ));
+        rows.push_str(&phutil_tag("tr", &Attrs::new(), Some(&cells)));
+    }
+    let mut footer = phutil_tag(
+        "table",
+        &Attrs::new().with("class", "diffusion-commit-graph-table"),
+        Some(&rows),
+    );
+    // The pager of a single page, in its box.
+    resources.require("phui-box-css");
+    let pager = {
+        resources.require("phui-pager-css");
+        phutil_tag(
+            "div",
+            &Attrs::new().with("class", "phui-pager-view"),
+            Some(""),
+        )
+    };
+    footer.push_str(
+        &TagView {
+            classes: vec!["mlb".to_owned()],
+            ..TagView::default()
+        }
+        .render(
+            &mut resources,
+            "div",
+            Attrs::new().with("class", "phui-box"),
+            Some(&pager),
+        ),
+    );
+
+    // The two-column view renders its header before its tabs.
+    let header = phabricator::header(&context, "History", "fa-clock-o").render(&mut resources);
+    let tabs = phabricator::tabs(&mut resources, &context, "history");
+    let body = crate::phui::views::two_column_tabs(&mut resources, &header, &tabs, &footer);
+    let crumbs = phabricator::crumbs(&context, &Last::View("History"));
+    phabricator::render(
+        state,
+        headers,
+        &chrome,
+        &mut resources,
+        (
+            &context,
+            "History",
+            crumbs,
+            vec!["diffusion-history-view".to_owned()],
+        ),
+        &body,
+    )
+}
+
+/// The buildables of the commits, when the viewer can use Harbormaster
+/// (`shouldShowBuilds()`).
+async fn history_builds<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    context: &Context,
+    commits: &[&Commit],
+) -> Result<Option<HashMap<Phid, (String, i64)>>, PageError> {
+    super::history::buildables(state, viewer, &context.scope, commits).await
+}

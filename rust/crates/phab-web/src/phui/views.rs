@@ -1105,6 +1105,11 @@ pub(crate) struct ObjectItem {
     pub(crate) actions: Vec<ListItem>,
     /// `setSideColumn()` of a `PHUIButtonBarView`: its buttons.
     pub(crate) side_buttons: Vec<Button>,
+    /// `newMapView()`: the property lists, in a grid after the
+    /// attributes.
+    pub(crate) map_views: Vec<Vec<super::fuel::MapItem>>,
+    /// `newMenuItem()`: the menu, in a grid next to the item.
+    pub(crate) menu: Vec<super::fuel::MenuItem>,
 }
 
 /// An attribute of an object item: HTML rendered before the item
@@ -1276,9 +1281,25 @@ impl ObjectItem {
                 Some(Icon::new(icon.clone()).render(resources))
             })
         });
+        let map_views = (!self.map_views.is_empty()).then(|| {
+            let cells = self
+                .map_views
+                .iter()
+                .map(|items| {
+                    super::fuel::GridCell::new(move |resources: &mut Resources| {
+                        super::fuel::map(resources, &["fuel-map-property-list"], items)
+                    })
+                })
+                .collect();
+            super::fuel::grid(resources, &["fuel-grid-property-list"], vec![cells])
+        });
         let content = div(
             "phui-oi-content",
-            &format!("{}{attrs}", subhead.unwrap_or_default()),
+            &format!(
+                "{}{attrs}{}",
+                subhead.unwrap_or_default(),
+                map_views.unwrap_or_default()
+            ),
         );
         let image = self.image_uri.as_ref().map(|uri| {
             let image = phutil_tag(
@@ -1350,6 +1371,23 @@ impl ObjectItem {
                 div("phui-oi-content-box", &table)
             ),
         );
+        let frame_content = if self.menu.is_empty() {
+            frame_content
+        } else {
+            super::fuel::grid(
+                resources,
+                &["fuel-grid-tablet"],
+                vec![vec![
+                    super::fuel::GridCell::new(move |_: &mut Resources| frame_content),
+                    super::fuel::GridCell {
+                        classes: vec!["phui-oi-menu"],
+                        content: Box::new(|resources: &mut Resources| {
+                            super::fuel::menu(resources, &self.menu)
+                        }),
+                    },
+                ]],
+            )
+        };
         let frame = div("phui-oi-frame", &frame_content);
         let view = TagView {
             classes: vec![item_class.to_owned()],

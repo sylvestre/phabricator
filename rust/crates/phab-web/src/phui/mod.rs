@@ -13,6 +13,7 @@
 
 pub(crate) mod comment;
 pub(crate) mod form;
+pub(crate) mod fuel;
 pub(crate) mod layout;
 pub(crate) mod page;
 pub(crate) mod timeline;

@@ -26,6 +26,7 @@ mod edit;
 mod global;
 mod graph;
 mod history;
+mod history_page;
 mod home;
 mod home_page;
 mod identity;
@@ -869,6 +870,9 @@ async fn dispatch<S: WebState>(
         "repository" => home::page(&*state, &viewer, context, offset).await,
         "clone" => uris::clone(&*state, &viewer, context).await,
         "refs" => ref_table::page(&*state, &viewer, context).await,
+        "history" if request.style == Style::Phabricator => {
+            history_page::render(&*state, &viewer, &request.headers, context, query).await
+        }
         "history" => history::page(&*state, &viewer, context, offset).await,
         "branches" if request.style == Style::Phabricator => {
             refs_page::branches(&*state, &viewer, &request.headers, context, query).await

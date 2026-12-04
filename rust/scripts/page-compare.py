@@ -5,6 +5,7 @@ development stack.
     rust/scripts/page-compare.py <phsid> [urls.txt]
     rust/scripts/page-compare.py --style phabricator <phsid> [urls.txt]
     rust/scripts/page-compare.py --style phabricator --viewer-pages <name> <phsid>
+    rust/scripts/page-compare.py --style phabricator --imported [--viewer-pages <name>] <phsid>
 
 Each page is fetched twice through the stack's proxy: with the `phab_ui=rust`
 and `phab_style=modern` cookies (Rust's modern style, when it serves the
@@ -26,7 +27,9 @@ same placeholder on both sides before comparing, and only it.
 The default list is checked as alice. `--viewer-pages <name>` compares the
 pages listed for another viewer instead (`VIEWER_PAGES`): the revision pages
 as their author, a reviewer or someone who commented, and their own settings,
-notifications and flags, with `<phsid>` that viewer's session.
+notifications and flags, with `<phsid>` that viewer's session. `--imported`
+adds the pages of R2 which only exist once its history is imported
+(`IMPORTED_DIFFUSION_PAGES`).
 """
 
 import html
@@ -147,6 +150,12 @@ DIFFUSION_PAGES = ["/diffusion/2/", "/source/fabrique-contract/", "/diffusion/2/
                    "/diffusion/2/tags/", "/diffusion/2/branches/feature/",
                    "/diffusion/2/tags/feature/"]
 
+# The pages of R2 which need its history imported: the stack's daemons never
+# imported its refs, so they are only checked with `--imported`, once
+# `bin/repository discover R2`, `bin/repository refs R2` and the import
+# workers ran (`bin/phd debug taskmaster` until the queue is empty).
+IMPORTED_DIFFUSION_PAGES = ["/diffusion/2/history/master/", "/diffusion/2/history/feature/"]
+
 # Files of the development stack: profile images (F1, F57), builtin images
 # (F44, F52, F54, F56), favicons (F46, F147) and the two Harbormaster logs
 # (text, which the source engine renders: PHP's), and F1 under its other
@@ -260,7 +269,19 @@ def words(page):
 
 
 def phabricator_pages(args):
-    """The session and pages of `--style phabricator <args>`."""
+    """The session and pages of `--style phabricator [--imported] <args>`:
+    `--imported` adds the pages of R2's imported history to the lists."""
+    imported = args[:1] == ["--imported"]
+    if imported:
+        args = args[1:]
+    session, pages = listed_pages(args)
+    if imported:
+        pages = pages + IMPORTED_DIFFUSION_PAGES
+    return session, pages
+
+
+def listed_pages(args):
+    """The session and pages of the arguments after the options."""
     pages = PHABRICATOR_PAGES
     if args[:1] == ["--viewer-pages"]:
         if len(args) < 3 or args[1] not in VIEWER_PAGES:

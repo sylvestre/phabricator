@@ -62,6 +62,19 @@ class PhabricatorPagesTest(unittest.TestCase):
         _, pages = page_compare.phabricator_pages(["--viewer-pages", "emilio", "s"])
         self.assertIn("/source/fabrique-contract/", pages)
 
+    def test_imported_repository_pages_need_the_option(self):
+        self.assertNotIn("/diffusion/2/history/master/", page_compare.PHABRICATOR_PAGES)
+        session, pages = page_compare.phabricator_pages(["--imported", "s"])
+        self.assertEqual(session, "s")
+        self.assertIn("/diffusion/2/history/master/", pages)
+        self.assertIn("/D9112", pages)
+        _, pages = page_compare.phabricator_pages(
+            ["--imported", "--viewer-pages", "emilio", "s"])
+        self.assertIn("/diffusion/2/history/feature/", pages)
+        self.assertIn("/settings/user/emilio/", pages)
+        self.assertNotIn("/diffusion/2/history/master/", page_compare.VIEWER_PAGES["emilio"])
+        self.assertEqual(len(pages), len(set(pages)))
+
     def test_file_pages_are_checked(self):
         self.assertIn("/F1", page_compare.PHABRICATOR_PAGES)
         _, pages = page_compare.phabricator_pages(["--viewer-pages", "valentin", "s"])

@@ -1784,14 +1784,10 @@ async fn repository_homes_render_in_both_styles() {
     test_db.drop_databases().await;
 }
 
-#[tokio::test]
-async fn repository_refs_render_in_both_styles() {
-    let Some(test_db) = setup().await else {
-        return;
-    };
-    insert_repositories(&test_db).await;
-    // R1's working copy: the dev stack's R2, with branches master and
-    // feature and tags v1 and v2.
+/// R1's working copy: the dev stack's R2, with branches master and
+/// feature and tags v1 and v2. The directory lives as long as the value
+/// returned.
+async fn insert_working_copy(test_db: &TestDatabase) -> tempfile::TempDir {
     let directory = tempfile::tempdir().expect("a temporary directory");
     let copy = directory.path().join("1");
     let script =
@@ -1808,6 +1804,124 @@ async fn repository_refs_render_in_both_styles() {
             copy.display()
         ))
         .await;
+    directory
+}
+
+/// The commits of R1's working copy as Diffusion imports them, alice's
+/// through her identity; the merge needs an audit.
+async fn insert_imported_commits(test_db: &TestDatabase) {
+    test_db
+        .execute(&format!(
+            "DELETE FROM `{{ns}}_repository`.repository_commit; \
+             INSERT INTO `{{ns}}_repository`.repository_identity (id, phid, identityNameHash, \
+               identityNameRaw, identityNameEncoding, automaticGuessedUserPHID, \
+               manuallySetUserPHID, currentEffectiveUserPHID, authorPHID, dateCreated, dateModified) \
+               VALUES \
+             (1, 'PHID-RIDT-alice', 'h', 'alice <alice@example.com>', 'utf8', '{ALICE_PHID}', \
+               NULL, '{ALICE_PHID}', '{ALICE_PHID}', 1, 1); \
+             INSERT INTO `{{ns}}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, \
+               authorIdentityPHID, committerIdentityPHID) VALUES \
+             (11, 1, 'PHID-CMIT-readme', 'd61f24fe3e14bb3307532a9bc02968d7462cb336', \
+               1794600000, 'none', 'Add the README', 1035, 'PHID-RIDT-alice', \
+               'PHID-RIDT-alice'), \
+             (12, 1, 'PHID-CMIT-atxt', '85948bd7ad4beca2df6fabad0d7f08b90365eff5', \
+               1794600100, 'none', 'Add a.txt and a link', 1035, 'PHID-RIDT-alice', \
+               'PHID-RIDT-alice'), \
+             (13, 1, 'PHID-CMIT-btxt', '59965686ade70d003a571d2352862b01b4c3c3b8', \
+               1794600200, 'none', 'Add b.txt', 1035, 'PHID-RIDT-alice', 'PHID-RIDT-alice'), \
+             (14, 1, 'PHID-CMIT-delete', '20fb56cd8ff000f2f791dc647906b4c5a9bef267', \
+               1794600300, 'none', 'Delete a.txt', 1035, 'PHID-RIDT-alice', \
+               'PHID-RIDT-alice'), \
+             (15, 1, 'PHID-CMIT-merge', '81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4', \
+               1794600400, 'needs-audit', 'Merge branch <feature>', 1035, 'PHID-RIDT-alice', \
+               'PHID-RIDT-alice'); \
+             INSERT INTO `{{ns}}_repository`.repository_commitdata (commitID, authorName, \
+               commitMessage, commitDetails) VALUES \
+             (11, 'alice <alice@example.com>', 'Add the README', '{{}}'), \
+             (12, 'alice <alice@example.com>', 'Add a.txt and a link', '{{}}'), \
+             (13, 'alice <alice@example.com>', 'Add b.txt', '{{}}'), \
+             (14, 'alice <alice@example.com>', 'Delete a.txt', '{{}}'), \
+             (15, 'alice <alice@example.com>', 'Merge branch <feature>', '{{}}')"
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn repository_history_renders_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    let _directory = insert_working_copy(&test_db).await;
+    insert_imported_commits(&test_db).await;
+    assert_both_styles(
+        &test_db,
+        "/diffusion/1/history/master/",
+        "History \u{b7} R1",
+        &[
+            r#"<body class="device-desktop phui-theme-blindigo diffusion-history-view">"#,
+            r#"<a href="/diffusion/1/repository/master/" class="phui-crumb-view"><span class="phui-crumb-name"> Parity &lt;i&gt; (master)</span> </a>"#,
+            r#"<table class="diffusion-commit-graph-table"><tr><td class="diffusion-commit-graph-path-cell"><div data-sigil="commit-graph" data-meta="0_0"></div></td><td class="diffusion-commit-graph-content-cell"><ul class="phui-oi-list-view phui-oi-list-flush "><h1 class="phui-oi-list-header">Nov 13 2026</h1><li class="phui-oi phui-oi-no-bar phui-oi-enabled phui-oi-standard" data-sigil=""><div class="phui-oi-frame"><div class="fuel-grid-tablet fuel-grid-component">"#,
+            r#"<span class="phui-oi-objname" data-sigil="ungrabbable">81bcc2f65c2b</span> <a href="/R1:81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4" class="phui-oi-link" title="Merge branch &lt;feature&gt;">Merge branch &lt;feature&gt;</a>"#,
+            r#"<div class="fuel-map-name">Author</div><div class="fuel-map-value"><div class="fuel-handle-list-component"><div class="fuel-handle-list"><div class="fuel-handle-list-body"><div class="fuel-handle-list-item"><div class="fuel-handle-list-item-cell fuel-handle-list-item-icon"><span style="background-image: url(http://phab-rust-1.tail153c3.ts.net/file/data/alice/profile.png);" class="visual-only phui-icon-view" data-meta="0_5" aria-hidden="true"></span></div><div class="fuel-handle-list-item-cell fuel-handle-list-item-handle"><a href="/p/alice/" class="phui-handle phui-link-person">alice</a></div>"#,
+            r#"<div class="phui-oi-menu fuel-grid-cell"><div class="fuel-menu-component"><div class="fuel-menu"><div class="fuel-menu-item has-link"><a href="/diffusion/1/browse/master/;81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4" class="fuel-menu-item-link">"#,
+            r#"<div class="fuel-menu-item disabled"><a class="fuel-menu-item-link"><span class="fuel-menu-item-icon"><span class="visual-only phui-icon-view phui-font-fa fa-times grey" data-meta="0_7" aria-hidden="true"></span></span>No Builds</a></div>"#,
+            r#"<div class="fuel-menu-item fuel-menu-item-background-color-orange has-link"><a href="/R1:81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4" class="fuel-menu-item-link"><span class="fuel-menu-item-icon"><span class="visual-only phui-icon-view phui-font-fa fa-exclamation-circle orange" data-meta="0_8" aria-hidden="true"></span></span>Audit Required</a></div>"#,
+            r#"<div class="fuel-menu-item disabled fuel-menu-item-background-color-grey"><a class="fuel-menu-item-link"><span class="fuel-menu-item-icon"><span class="visual-only phui-icon-view phui-font-fa fa-check grey" data-meta="0_12" aria-hidden="true"></span></span>No Audits</a></div>"#,
+            r#"</table><div class="phui-box mlb"><div class="phui-pager-view"></div></div>"#,
+            "&quot;diffusion-commit-graph&quot;:[{&quot;count&quot;:2,&quot;height&quot;:null}]",
+            "{&quot;line&quot;:&quot;^&quot;,&quot;split&quot;:[1],&quot;join&quot;:[]}",
+        ],
+    )
+    .await;
+    // One list per commit, the day's header on the first one only.
+    let page = text(get(&test_db, "/diffusion/1/history/master/", Some(ALICE)).await).await;
+    assert_eq!(page.matches("phui-oi-list-header").count(), 1);
+    assert_eq!(
+        page.matches("diffusion-commit-graph-content-cell").count(),
+        5
+    );
+    for (path, reason) in [
+        (
+            "/diffusion/1/history/master/?offset=100",
+            "query parameters",
+        ),
+        ("/diffusion/1/history/master/dir/", "the history of a path"),
+        (
+            "/diffusion/1/history/master/;v1",
+            "the history of a symbolic commit",
+        ),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db
+        .execute("UPDATE `{ns}_repository`.repository_identity SET currentEffectiveUserPHID = NULL")
+        .await;
+    let response = get(&test_db, "/diffusion/1/history/master/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "commit authors who aren't users"
+    );
+    test_db
+        .execute("DELETE FROM `{ns}_repository`.repository_commit WHERE id = 13")
+        .await;
+    let response = get(&test_db, "/diffusion/1/history/master/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "commits Diffusion hasn't imported"
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn repository_refs_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    let _directory = insert_working_copy(&test_db).await;
     assert_both_styles(
         &test_db,
         "/diffusion/1/branches/",

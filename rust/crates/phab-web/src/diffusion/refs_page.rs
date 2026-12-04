@@ -57,15 +57,6 @@ fn list_box(resources: &mut Resources, title: &str, list: &ObjectList, mobile: b
     list_box.render(resources)
 }
 
-/// The header of the lists: a title with its icon, and the branch tag.
-fn header(context: &Context, title: &str, icon: &str) -> Header {
-    Header {
-        icon: Some(icon.to_owned()),
-        tags: vec![phabricator::branch_tag(context)],
-        ..Header::new(title)
-    }
-}
-
 /// `GET /source/<x>/branches/` in the Phabricator style.
 #[expect(
     clippy::too_many_lines,
@@ -193,7 +184,7 @@ pub(super) async fn branches<S: WebState>(
     resources.require("diffusion-css");
     let footer = list_box(&mut resources, &repository.name, &list, true);
     // The two-column view renders its header before its tabs.
-    let header = header(&context, "Branches", "fa-code-fork").render(&mut resources);
+    let header = phabricator::header(&context, "Branches", "fa-code-fork").render(&mut resources);
     let tabs = phabricator::tabs(&mut resources, &context, "branch");
     let body = crate::phui::views::two_column_tabs(&mut resources, &header, &tabs, &footer);
     let crumbs = phabricator::crumbs(&context, &Last::List("Branches"));
@@ -306,7 +297,7 @@ pub(super) async fn tags<S: WebState>(
     };
     let footer = list_box(&mut resources, &repository.display_name(), &list, false);
     // The two-column view renders its header before its tabs.
-    let header = header(&context, "Tags", "fa-tags").render(&mut resources);
+    let header = phabricator::header(&context, "Tags", "fa-tags").render(&mut resources);
     let tabs = phabricator::tabs(&mut resources, &context, "tags");
     let body = crate::phui::views::two_column_tabs(&mut resources, &header, &tabs, &footer);
     let crumbs = phabricator::crumbs(&context, &Last::List("Tags"));
