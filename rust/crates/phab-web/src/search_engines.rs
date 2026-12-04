@@ -1,0 +1,234 @@
+//! The search engines of the pages Rust has: their class, the base of
+//! their URIs (`getURI()`) and their builtin queries
+//! (`getBuiltinQueryNames()`), the one list the pages, the saved queries
+//! and their management share.
+//!
+//! The builtin queries are those of a logged-in viewer, the only viewers
+//! the pages and forms serve; administrators get more on some engines
+//! ([`SearchEngine::admin_builtins`]).
+
+/// A builtin query: its key and its name.
+pub(crate) type Builtin = (&'static str, &'static str);
+
+/// `DifferentialRevisionSearchEngine`.
+pub(crate) const REVISIONS: &[Builtin] = &[
+    ("active", "Active Revisions"),
+    ("action-with-needs-changes", "Active With Needs Changes"),
+    ("action-not-accepted", "Active Not Yet Accepted"),
+    ("authored", "Authored"),
+    ("all", "All Revisions"),
+];
+
+/// `PhabricatorFeedSearchEngine`.
+pub(crate) const FEED: &[Builtin] = &[("all", "All Stories"), ("projects", "Tags")];
+
+/// `PhabricatorPeopleSearchEngine`, for viewers who aren't administrators.
+pub(crate) const PEOPLE: &[Builtin] = &[("active", "Active"), ("all", "All")];
+
+/// `PhabricatorProjectSearchEngine`.
+pub(crate) const PROJECTS: &[Builtin] = &[
+    ("joined", "Joined"),
+    ("watching", "Watching"),
+    ("active", "Active"),
+    ("all", "All"),
+];
+
+/// `PhabricatorDashboardSearchEngine`.
+pub(crate) const DASHBOARDS: &[Builtin] = &[
+    ("authored", "Authored"),
+    ("open", "Active Dashboards"),
+    ("all", "All Dashboards"),
+];
+
+/// `PhabricatorDashboardPanelSearchEngine`.
+pub(crate) const PANELS: &[Builtin] = &[
+    ("authored", "Authored"),
+    ("active", "Active Panels"),
+    ("all", "All Panels"),
+];
+
+/// `PhabricatorCommitSearchEngine`.
+pub(crate) const COMMITS: &[Builtin] = &[
+    ("active", "Active Audits"),
+    ("authored", "Authored"),
+    ("audited", "Audited"),
+    ("all", "All Commits"),
+];
+
+/// A search engine.
+#[derive(Debug)]
+pub(crate) struct SearchEngine {
+    pub(crate) class: &'static str,
+    /// The base of its URIs: `/differential/`.
+    pub(crate) uri: &'static str,
+    /// The builtin queries, in order.
+    pub(crate) builtins: &'static [Builtin],
+    /// The builtin queries only administrators get, after the others.
+    pub(crate) admin_builtins: &'static [Builtin],
+}
+
+impl SearchEngine {
+    /// `getBuiltinQueryNames()` for a logged-in viewer.
+    pub(crate) fn builtin_queries(&self, is_admin: bool) -> Vec<Builtin> {
+        let mut builtins = self.builtins.to_vec();
+        if is_admin {
+            builtins.extend_from_slice(self.admin_builtins);
+        }
+        builtins
+    }
+
+    /// `getQueryManagementURI()`.
+    pub(crate) fn management_uri(&self) -> String {
+        format!("{}query/edit/", self.uri)
+    }
+}
+
+const fn engine(
+    class: &'static str,
+    uri: &'static str,
+    builtins: &'static [Builtin],
+) -> SearchEngine {
+    SearchEngine {
+        class,
+        uri,
+        builtins,
+        admin_builtins: &[],
+    }
+}
+
+/// The engines of Rust's pages.
+pub(crate) const ENGINES: &[SearchEngine] = &[
+    engine(
+        "DifferentialRevisionSearchEngine",
+        "/differential/",
+        REVISIONS,
+    ),
+    engine("PhabricatorFeedSearchEngine", "/feed/", FEED),
+    engine(
+        "PhabricatorNotificationSearchEngine",
+        "/notification/",
+        &[
+            ("all", "All Notifications"),
+            ("unread", "Unread Notifications"),
+        ],
+    ),
+    engine(
+        "PhabricatorFlagSearchEngine",
+        "/flag/",
+        &[("all", "Flagged")],
+    ),
+    engine(
+        "PhabricatorDashboardSearchEngine",
+        "/dashboard/",
+        DASHBOARDS,
+    ),
+    engine(
+        "PhabricatorDashboardPanelSearchEngine",
+        "/dashboard/panel/",
+        PANELS,
+    ),
+    engine(
+        "PhabricatorDashboardPortalSearchEngine",
+        "/portal/",
+        &[("all", "All Portals")],
+    ),
+    SearchEngine {
+        class: "PhabricatorPeopleSearchEngine",
+        uri: "/people/",
+        builtins: PEOPLE,
+        admin_builtins: &[("approval", "Approval Queue")],
+    },
+    engine("PhabricatorProjectSearchEngine", "/project/", PROJECTS),
+    engine(
+        "HarbormasterBuildableSearchEngine",
+        "/harbormaster/",
+        &[("all", "All Buildables")],
+    ),
+    engine(
+        "HarbormasterBuildPlanSearchEngine",
+        "/harbormaster/plan/",
+        &[("active", "Active Plans"), ("all", "All Plans")],
+    ),
+    engine(
+        "HeraldRuleSearchEngine",
+        "/herald/",
+        &[
+            ("authored", "Authored"),
+            ("active", "Active"),
+            ("all", "All"),
+        ],
+    ),
+    engine(
+        "HeraldTranscriptSearchEngine",
+        "/herald/transcript/",
+        &[("all", "All Transcripts")],
+    ),
+    engine(
+        "HeraldWebhookSearchEngine",
+        "/herald/webhook/",
+        &[("active", "Active"), ("all", "All")],
+    ),
+    engine(
+        "PhabricatorRepositorySearchEngine",
+        "/diffusion/",
+        &[
+            ("active", "Active Repositories"),
+            ("all", "All Repositories"),
+        ],
+    ),
+    engine(
+        "PhabricatorCommitSearchEngine",
+        "/diffusion/commit/",
+        COMMITS,
+    ),
+    engine(
+        "PhabricatorFileSearchEngine",
+        "/file/",
+        &[("authored", "Authored"), ("all", "All")],
+    ),
+    engine(
+        "PhabricatorPeopleLogSearchEngine",
+        "/people/logs/",
+        &[("all", "All")],
+    ),
+    engine(
+        "DiffusionRepositoryIdentitySearchEngine",
+        "/diffusion/identity/",
+        &[("all", "All Identities")],
+    ),
+];
+
+/// The engine `class`, if Rust has its pages.
+pub(crate) fn find(class: &str) -> Option<&'static SearchEngine> {
+    ENGINES.iter().find(|engine| engine.class == class)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn administrators_get_more_builtin_queries() {
+        let people = find("PhabricatorPeopleSearchEngine").expect("people");
+        assert_eq!(people.builtin_queries(false), PEOPLE);
+        assert_eq!(
+            people.builtin_queries(true).last(),
+            Some(&("approval", "Approval Queue"))
+        );
+        assert_eq!(people.management_uri(), "/people/query/edit/");
+        assert!(find("ManiphestTaskSearchEngine").is_none());
+    }
+
+    #[test]
+    fn engines_are_listed_once() {
+        for (index, engine) in ENGINES.iter().enumerate() {
+            assert!(
+                ENGINES[index + 1..]
+                    .iter()
+                    .all(|other| other.class != engine.class),
+                "{}",
+                engine.class
+            );
+        }
+    }
+}

@@ -72,6 +72,7 @@ mod revision_pages;
 mod revision_view;
 mod router;
 mod saved_queries;
+mod search_engines;
 mod search_form;
 mod search_page;
 pub mod searchfox;

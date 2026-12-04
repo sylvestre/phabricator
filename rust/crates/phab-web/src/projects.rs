@@ -450,13 +450,10 @@ pub(crate) struct ProjectList {
 
 /// The builtin queries (`getBuiltinQueryNames()`), for a logged-in viewer.
 fn builtin_query(key: &str) -> Option<(&'static str, &'static str)> {
-    Some(match key {
-        "joined" => ("joined", "Joined"),
-        "watching" => ("watching", "Watching"),
-        "active" => ("active", "Active"),
-        "all" => ("all", "All"),
-        _ => return None,
-    })
+    crate::search_engines::PROJECTS
+        .iter()
+        .find(|(builtin, _)| *builtin == key)
+        .copied()
 }
 
 /// The parameters of a saved query which the Rust list runs only empty.

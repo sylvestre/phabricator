@@ -40,7 +40,7 @@ const ENGINE: Engine = Engine {
     class: "PhabricatorPeopleSearchEngine",
     base: "/people/",
     application: &PEOPLE,
-    builtins: &[("active", "Active"), ("all", "All")],
+    builtins: crate::search_engines::PEOPLE,
     can_export: true,
     more_navigation: None,
 };

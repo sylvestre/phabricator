@@ -45,13 +45,7 @@ const ENGINE: Engine = Engine {
     class: "DifferentialRevisionSearchEngine",
     base: "/differential/",
     application: &DIFFERENTIAL,
-    builtins: &[
-        ("active", "Active Revisions"),
-        ("action-with-needs-changes", "Active With Needs Changes"),
-        ("action-not-accepted", "Active Not Yet Accepted"),
-        ("authored", "Authored"),
-        ("all", "All Revisions"),
-    ],
+    builtins: crate::search_engines::REVISIONS,
     can_export: true,
     more_navigation: None,
 };

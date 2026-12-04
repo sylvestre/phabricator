@@ -1,6 +1,6 @@
-//! Saving, renaming, deleting and pinning the saved queries of search
-//! engines (`/search/edit/`, `/search/delete/id/`, `/search/default/`)
-//! against a test database.
+//! Saving, renaming, deleting, pinning and ordering the saved queries of
+//! search engines (`/search/edit/`, `/search/delete/`, `/search/default/`,
+//! `/search/order/`) against a test database.
 
 // One database, many checks.
 #![allow(clippy::too_many_lines)]
@@ -347,15 +347,139 @@ async fn queries_are_pinned() {
             "{ENGINE} PHID-USER-alice {{\"pinned\":\"active\"}}"
         )]
     );
+    // A builtin query without a row.
     let path = format!("/search/default/all/{ENGINE}/");
+    redirected(&post(&test_db, &path, "alice", &[]).await, MANAGE);
     assert_eq!(
-        fallback(&post(&test_db, &path, "alice", &[]).await),
-        Some("pinning builtin queries")
+        rows(
+            &test_db,
+            "SELECT properties FROM `{ns}_search`.search_namedqueryconfig",
+        )
+        .await,
+        ["{\"pinned\":\"all\"}"]
+    );
+    let path = format!("/search/default/nope/{ENGINE}/");
+    assert_eq!(
+        post(&test_db, &path, "alice", &[]).await.status(),
+        StatusCode::NOT_FOUND
     );
     let path = "/search/default/bbbbbbbbbbbb/ManiphestTaskSearchEngine/";
     assert_eq!(
         fallback(&post(&test_db, path, "alice", &[]).await),
         Some("queries of search engines not ported")
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn builtin_queries_are_disabled_by_key() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let path = format!("/search/delete/key/authored/{ENGINE}/");
+    // Builtin queries are global: alice may not edit them.
+    assert_eq!(
+        fallback(&get(&test_db, &path, "alice").await),
+        Some("policy exceptions")
+    );
+    let page = text(get(&test_db, &path, "admin").await).await;
+    assert!(
+        page.contains("Disable built-in query &#34;Authored&#34;?")
+            || page.contains("Disable built-in query &quot;Authored&quot;?"),
+        "{page}"
+    );
+    redirected(
+        &post(&test_db, &path, "admin", &[("__dialog__", "1")]).await,
+        MANAGE,
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CONCAT_WS(' ', CAST(userPHID AS CHAR), queryKey, queryName, isBuiltin, \
+             isDisabled, sequence) FROM `{ns}_search`.search_namedquery WHERE id > 3",
+        )
+        .await,
+        ["scope.global authored Authored 1 1 16777219"]
+    );
+    assert_eq!(
+        fallback(&post(&test_db, &path, "admin", &[("__dialog__", "1")]).await),
+        Some("builtin queries disabled twice")
+    );
+    let path = format!("/search/delete/key/nope/{ENGINE}/");
+    assert_eq!(
+        get(&test_db, &path, "admin").await.status(),
+        StatusCode::NOT_FOUND
+    );
+    // Only administrators have the approval queue.
+    let path = "/search/delete/key/approval/PhabricatorPeopleSearchEngine/";
+    assert_eq!(
+        get(&test_db, path, "alice").await.status(),
+        StatusCode::NOT_FOUND
+    );
+    text(get(&test_db, path, "admin").await).await;
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn queries_are_ordered() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Mozilla's builtin keys are longer than the column: PHP fails on them.
+    let path = format!("/search/order/{ENGINE}/");
+    assert_eq!(
+        fallback(&post(&test_db, &path, "alice", &[("order", "all")]).await),
+        Some("builtin keys longer than their column")
+    );
+    let path = "/search/order/PhabricatorProjectSearchEngine/";
+    test_db
+        .execute(
+            "UPDATE `{ns}_search`.search_namedquery SET engineClassName = \
+             'PhabricatorProjectSearchEngine' WHERE id IN (1, 2, 3)",
+        )
+        .await;
+    let response = post(&test_db, path, "alice", &[("order", "all, active,nope")]).await;
+    assert_eq!(
+        text(response).await,
+        "for (;;);{\"error\":null,\"payload\":null}"
+    );
+    // alice's query first, then her builtin row (global), then the other
+    // builtin queries as new global rows; "all" and "active" moved first.
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CONCAT_WS(' ', id, CAST(userPHID AS CHAR), queryKey, queryName, isBuiltin, \
+             sequence, dateModified) FROM `{ns}_search`.search_namedquery ORDER BY sequence, id",
+        )
+        .await,
+        [
+            "3 PHID-USER-bob bbbbbbbbbbbb Bob's 0 0 1",
+            "4 scope.global all All 1 1 1700000000",
+            "2 PHID-USER-alice active Active 1 2 1700000000",
+            "1 PHID-USER-alice bbbbbbbbbbbb Mine 0 3 1700000000",
+            "5 scope.global joined Joined 1 4 1700000000",
+            "6 scope.global watching Watching 1 5 1700000000",
+        ]
+    );
+    let response = post(
+        &test_db,
+        "/search/order/ManiphestTaskSearchEngine/",
+        "alice",
+        &[],
+    )
+    .await;
+    assert_eq!(
+        fallback(&response),
+        Some("queries of search engines not ported")
+    );
+    let request = Request::post(path)
+        .header(header::COOKIE, "phsid=alice-token; phab_ui=rust")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("__csrf__=B%40bad&order=all"))
+        .unwrap();
+    assert_eq!(
+        fallback(&send(&test_db, request).await),
+        Some("invalid CSRF tokens")
     );
     test_db.drop_databases().await;
 }

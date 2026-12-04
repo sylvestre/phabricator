@@ -44,12 +44,7 @@ const ENGINE: Engine = Engine {
     class: "PhabricatorProjectSearchEngine",
     base: "/project/",
     application: &PROJECTS,
-    builtins: &[
-        ("joined", "Joined"),
-        ("watching", "Watching"),
-        ("active", "Active"),
-        ("all", "All"),
-    ],
+    builtins: crate::search_engines::PROJECTS,
     can_export: false,
     more_navigation: None,
 };

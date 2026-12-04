@@ -4,17 +4,21 @@
 //! <key>/`, `PhabricatorSearchEditController`), renaming one
 //! (`/search/edit/id/<id>/`), deleting it or, for a builtin query's row,
 //! disabling or enabling it (`/search/delete/id/<id>/`,
-//! `PhabricatorSearchDeleteController`), and pinning one as the default
-//! (`/search/default/<key>/<engine>/`, `PhabricatorSearchDefaultController`).
-//! The forms and dialogs are Rust pages; the rows are written as Lisk
-//! saves them.
+//! `PhabricatorSearchDeleteController`), disabling a builtin query which
+//! has no row yet (`/search/delete/key/<key>/<engine>/`), pinning one as
+//! the default (`/search/default/<key>/<engine>/`,
+//! `PhabricatorSearchDefaultController`), and saving the order of every
+//! query (`/search/order/<engine>/`, `PhabricatorSearchOrderController`,
+//! which stores the builtin queries without rows as new rows). The forms
+//! and dialogs are Rust pages; the rows are written as Lisk saves them.
 //!
-//! Only the engines of the pages Rust has, whose URIs Rust knows, are
-//! ported. Left to PHP (`421`): other engines, what needs an engine's list
-//! of builtin queries (pinning or deleting a builtin query by key, and
-//! `/search/order/<engine>/`, which saves the order of every query), empty
-//! names (PHP shows the form again), queries saved twice (PHP fails on the
-//! unique key), workflow requests and invalid CSRF tokens.
+//! Only the engines of the pages Rust has, whose URIs and builtin queries
+//! Rust knows ([`crate::search_engines`]), are ported. Left to PHP
+//! (`421`): other engines, empty names (PHP shows the form again), queries
+//! saved twice and builtin queries disabled twice (PHP fails on the unique
+//! key), global queries the viewer can't edit (PHP's policy exception),
+//! workflow requests (but the order's, which PHP's drag and drop posts and
+//! which is answered as PHP answers it) and invalid CSRF tokens.
 
 use std::sync::Arc;
 
@@ -31,6 +35,7 @@ use serde_json::{Map, Value};
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
 use crate::response::Page;
+use crate::search_engines::{self, Builtin, SearchEngine};
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -42,45 +47,36 @@ const SCOPE_GLOBAL: &str = "scope.global";
 /// `PhabricatorNamedQueryConfig::PROPERTY_PINNED`.
 const PROPERTY_PINNED: &str = "pinned";
 
-/// The engines of Rust's pages and the base of their URIs (`getURI()`).
-const ENGINES: [(&str, &str); 19] = [
-    ("DifferentialRevisionSearchEngine", "/differential/"),
-    ("PhabricatorFeedSearchEngine", "/feed/"),
-    ("PhabricatorNotificationSearchEngine", "/notification/"),
-    ("PhabricatorFlagSearchEngine", "/flag/"),
-    ("PhabricatorDashboardSearchEngine", "/dashboard/"),
-    ("PhabricatorDashboardPanelSearchEngine", "/dashboard/panel/"),
-    ("PhabricatorDashboardPortalSearchEngine", "/portal/"),
-    ("PhabricatorPeopleSearchEngine", "/people/"),
-    ("PhabricatorProjectSearchEngine", "/project/"),
-    ("HarbormasterBuildableSearchEngine", "/harbormaster/"),
-    ("HarbormasterBuildPlanSearchEngine", "/harbormaster/plan/"),
-    ("HeraldRuleSearchEngine", "/herald/"),
-    ("HeraldTranscriptSearchEngine", "/herald/transcript/"),
-    ("HeraldWebhookSearchEngine", "/herald/webhook/"),
-    ("PhabricatorRepositorySearchEngine", "/diffusion/"),
-    ("PhabricatorCommitSearchEngine", "/diffusion/commit/"),
-    ("PhabricatorFileSearchEngine", "/file/"),
-    ("PhabricatorPeopleLogSearchEngine", "/people/logs/"),
-    (
-        "DiffusionRepositoryIdentitySearchEngine",
-        "/diffusion/identity/",
-    ),
-];
+/// The engine `class` Rust knows.
+fn find_engine(class: &str) -> Result<&'static SearchEngine, PageError> {
+    search_engines::find(class).ok_or(PageError::Fallback("queries of search engines not ported"))
+}
 
 /// The base of the URIs of an engine Rust knows.
 fn engine_uri(class: &str) -> Result<&'static str, PageError> {
-    ENGINES
-        .iter()
-        .find(|(known, _)| *known == class)
-        .map(|(_, uri)| *uri)
-        .ok_or(PageError::Fallback("queries of search engines not ported"))
+    Ok(find_engine(class)?.uri)
 }
 
 /// `getQueryManagementURI()`.
 fn management_uri(class: &str) -> Result<String, PageError> {
-    Ok(format!("{}query/edit/", engine_uri(class)?))
+    Ok(find_engine(class)?.management_uri())
 }
+
+/// `getBuiltinQueries()`: the builtin `(key, name)` of `key`, and its
+/// sequence (`(1 << 24) + n`).
+fn builtin_query(engine: &SearchEngine, viewer: &WebUser, key: &str) -> Option<(Builtin, i64)> {
+    engine
+        .builtin_queries(viewer.user.is_admin)
+        .into_iter()
+        .zip(BUILTIN_SEQUENCE..)
+        .find(|((builtin, _), _)| *builtin == key)
+}
+
+/// The byte length of `queryKey` (`text12`).
+const QUERY_KEY_LENGTH: usize = 12;
+
+/// The sequence of the first builtin query.
+const BUILTIN_SEQUENCE: i64 = 1 << 24;
 
 /// A `search_namedquery` row.
 struct NamedQuery {
@@ -91,6 +87,7 @@ struct NamedQuery {
     query_name: String,
     is_builtin: bool,
     is_disabled: bool,
+    sequence: i64,
 }
 
 impl NamedQuery {
@@ -118,8 +115,8 @@ async fn load_named_queries(
     values: &[&str],
 ) -> Result<Vec<NamedQuery>, PageError> {
     let sql = format!(
-        "SELECT id, userPHID, engineClassName, queryKey, queryName, isBuiltin, isDisabled \
-         FROM {} WHERE {condition}",
+        "SELECT id, userPHID, engineClassName, queryKey, queryName, isBuiltin, isDisabled, \
+         sequence FROM {} WHERE {condition}",
         database.table("search", "search_namedquery")
     );
     let found = phab_db::bind_all(phab_db::sqlx::query(&sql), values.iter().copied())
@@ -137,6 +134,7 @@ async fn load_named_queries(
                 query_name: rows::text(row, "queryName")?,
                 is_builtin: rows::flag(row, "isBuiltin")?,
                 is_disabled: rows::flag(row, "isDisabled")?,
+                sequence: rows::int(row, "sequence")?,
             })
         })
         .collect::<Result<_, phab_db::DbError>>()?;
@@ -423,7 +421,8 @@ pub(crate) async fn pin<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     start(state, &viewer).await?;
-    let manage = management_uri(&class)?;
+    let engine = find_engine(&class)?;
+    let manage = engine.management_uri();
     let database = state.database();
     let found = load_named_queries(
         database,
@@ -431,9 +430,8 @@ pub(crate) async fn pin<S: WebState>(
         &[&class, &key, viewer.user.phid.as_str(), SCOPE_GLOBAL],
     )
     .await?;
-    if found.is_empty() {
-        // isBuiltinQuery() needs the engine's builtin queries.
-        return Err(PageError::Fallback("pinning builtin queries"));
+    if found.is_empty() && builtin_query(engine, &viewer, &key).is_none() {
+        return Err(PageError::NotFound);
     }
     if found.len() > 1 {
         // executeOne() fails.
@@ -504,6 +502,267 @@ pub(crate) async fn pin<S: WebState>(
     ))
 }
 
+/// `GET|POST /search/delete/key/<key>/<engine>/`: disables a builtin
+/// query which has no row, by saving it as a disabled row.
+pub(crate) async fn delete_builtin<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path((key, class)): Path<(String, String)>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    start(state, &viewer).await?;
+    let engine = find_engine(&class)?;
+    let ((key, name), sequence) =
+        builtin_query(engine, &viewer, &key).ok_or(PageError::NotFound)?;
+    // A builtin query is global: only administrators may edit it.
+    if !viewer.user.is_admin {
+        return Err(PageError::Fallback("policy exceptions"));
+    }
+    let manage = engine.management_uri();
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if request.exists("__ajax__") || request.exists("__wflow__") {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    if request.is_post() && request.exists("__form__") && request.exists("__dialog__") {
+        web_edit::check_form_post(state, &viewer, &request)?;
+        if key.len() > QUERY_KEY_LENGTH {
+            // The column refuses the key (strict mode).
+            return Err(PageError::Fallback("builtin keys longer than their column"));
+        }
+        let database = state.database();
+        let existing = load_named_queries(
+            database,
+            "userPHID = ? AND engineClassName = ? AND queryKey = ?",
+            &[SCOPE_GLOBAL, engine.class, key],
+        )
+        .await?;
+        if !existing.is_empty() {
+            // The new row breaks the unique key.
+            return Err(PageError::Fallback("builtin queries disabled twice"));
+        }
+        let query = NewQuery {
+            engine_class: engine.class,
+            query_key: key,
+            query_name: name,
+            is_disabled: true,
+            sequence,
+        };
+        insert_builtin(state, &query).await?;
+        return Ok(request.redirect(state.config(), &manage));
+    }
+    let text = format!(
+        "This built-in query can not be deleted, but you can disable it so it does not appear \
+         in your query menu. You can enable it again later. Disable built-in query \"{name}\"?"
+    );
+    Ok(project_edit::dialog_page(
+        state,
+        &viewer,
+        &uri,
+        ("Disable Query?", vec![text], Some("Disable Query")),
+        vec![("__dialog__", "1".to_owned())],
+        manage,
+    )
+    .into_response())
+}
+
+/// A builtin query saved as a row (`getBuiltinQueries()` then `save()`).
+struct NewQuery<'a> {
+    engine_class: &'a str,
+    query_key: &'a str,
+    query_name: &'a str,
+    is_disabled: bool,
+    sequence: i64,
+}
+
+/// Inserts a builtin query's row, global.
+async fn insert_builtin<S: WebState>(state: &S, query: &NewQuery<'_>) -> Result<(), PageError> {
+    let database = state.database();
+    let sql = format!(
+        "INSERT INTO {} (userPHID, engineClassName, queryName, queryKey, dateCreated, \
+         dateModified, isBuiltin, isDisabled, sequence) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)",
+        database.table("search", "search_namedquery")
+    );
+    phab_db::sqlx::query(&sql)
+        .bind(SCOPE_GLOBAL)
+        .bind(query.engine_class)
+        .bind(query.query_name)
+        .bind(query.query_key)
+        .bind(state.now())
+        .bind(state.now())
+        .bind(i64::from(query.is_disabled))
+        .bind(query.sequence)
+        .execute(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    Ok(())
+}
+
+/// A query of `loadAllNamedQueries()`: a row, or a builtin query without
+/// one.
+enum Listed {
+    Row(NamedQuery),
+    Builtin(Builtin),
+}
+
+/// `loadAllNamedQueries()`: the viewer's and the global rows of the
+/// engine, builtin rows named as their builtin query (or left out when it
+/// is gone), by scope (the viewer's first), sequence and ID; then the
+/// builtin queries without rows. Rows of the same key in both scopes are
+/// left to PHP (`mpull()` keeps one of them by the query's order).
+async fn all_named_queries<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    engine: &SearchEngine,
+) -> Result<Vec<Listed>, PageError> {
+    let builtins = engine.builtin_queries(viewer.user.is_admin);
+    let mut rows = load_named_queries(
+        state.database(),
+        "engineClassName = ? AND userPHID IN (?, ?)",
+        &[engine.class, viewer.user.phid.as_str(), SCOPE_GLOBAL],
+    )
+    .await?;
+    for (index, row) in rows.iter().enumerate() {
+        if rows[index + 1..]
+            .iter()
+            .any(|other| other.query_key == row.query_key)
+        {
+            return Err(PageError::Fallback("queries saved in both scopes"));
+        }
+    }
+    let mut remaining = builtins;
+    rows.retain_mut(|row| {
+        let builtin = remaining.iter().position(|(key, _)| *key == row.query_key);
+        let keep = match (row.is_builtin, builtin) {
+            (true, Some(index)) => {
+                remaining[index].1.clone_into(&mut row.query_name);
+                true
+            }
+            (true, None) => false,
+            (false, _) => true,
+        };
+        if let Some(index) = builtin {
+            remaining.remove(index);
+        }
+        keep
+    });
+    rows.sort_by_key(|row| (i64::from(row.is_global()), row.sequence, row.id));
+    let mut listed: Vec<Listed> = rows.into_iter().map(Listed::Row).collect();
+    listed.extend(remaining.into_iter().map(Listed::Builtin));
+    Ok(listed)
+}
+
+impl Listed {
+    fn key(&self) -> &str {
+        match self {
+            Self::Row(row) => &row.query_key,
+            Self::Builtin((key, _)) => key,
+        }
+    }
+}
+
+/// `getStrList()`: the items between commas and whitespace.
+fn str_list(text: &str) -> Vec<&str> {
+    text.split(|character: char| character == ',' || character.is_ascii_whitespace())
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
+/// `POST /search/order/<engine>/`: saves the order of every query of the
+/// engine, the posted keys first, then the others as they were; each row
+/// saved again (with every column and a new `dateModified`), the builtin
+/// queries without rows as new global rows.
+pub(crate) async fn order<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(class): Path<String>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    start(state, &viewer).await?;
+    let request = LoginRequest::new(method, uri, headers.clone(), &body);
+    if !request.is_post() {
+        return Err(PageError::Fallback("orders which aren't posts"));
+    }
+    // `validateCSRF()`: the field, or the header of Ajax requests.
+    let token = request
+        .nonempty_str("__csrf__")
+        .or_else(|| request.header(axum::http::HeaderName::from_static("x-phabricator-csrf")))
+        .unwrap_or_default();
+    if !viewer.is_valid_csrf_token(token, state.now())? {
+        return Err(PageError::Fallback("invalid CSRF tokens"));
+    }
+    let engine = find_engine(&class)?;
+    let mut queries = all_named_queries(state, &viewer, engine).await?;
+    // `array_select_keys($queries, $order) + $queries`.
+    let mut ordered: Vec<Listed> = Vec::new();
+    for key in request.str("order").map(str_list).unwrap_or_default() {
+        if let Some(index) = queries.iter().position(|query| query.key() == key) {
+            ordered.push(queries.remove(index));
+        }
+    }
+    ordered.append(&mut queries);
+    // PHP saves the queries one after the other; a builtin key longer than
+    // the column fails (strict mode) after the queries saved before it.
+    let too_long =
+        |query: &Listed| matches!(query, Listed::Builtin((key, _)) if key.len() > QUERY_KEY_LENGTH);
+    if ordered.iter().any(too_long) {
+        return Err(PageError::Fallback("builtin keys longer than their column"));
+    }
+    let database = state.database();
+    let table = database.table("search", "search_namedquery");
+    let mut transaction = database
+        .pool()
+        .begin()
+        .await
+        .map_err(phab_db::DbError::from)?;
+    for (sequence, query) in (1_i64..).zip(&ordered) {
+        match query {
+            Listed::Row(row) => {
+                let sql = format!(
+                    "UPDATE {table} SET queryName = ?, sequence = ?, dateModified = ? WHERE id = ?"
+                );
+                phab_db::sqlx::query(&sql)
+                    .bind(&row.query_name)
+                    .bind(sequence)
+                    .bind(state.now())
+                    .bind(row.id)
+                    .execute(&mut *transaction)
+                    .await
+                    .map_err(phab_db::DbError::from)?;
+            }
+            Listed::Builtin((key, name)) => {
+                let sql = format!(
+                    "INSERT INTO {table} (userPHID, engineClassName, queryName, queryKey, \
+                     dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (?, ?, \
+                     ?, ?, ?, ?, 1, 0, ?)"
+                );
+                phab_db::sqlx::query(&sql)
+                    .bind(SCOPE_GLOBAL)
+                    .bind(engine.class)
+                    .bind(*name)
+                    .bind(*key)
+                    .bind(state.now())
+                    .bind(state.now())
+                    .bind(sequence)
+                    .execute(&mut *transaction)
+                    .await
+                    .map_err(phab_db::DbError::from)?;
+            }
+        }
+    }
+    transaction.commit().await.map_err(phab_db::DbError::from)?;
+    // `AphrontAjaxResponse` without content.
+    let body = "for (;;);{\"error\":null,\"payload\":null}".to_owned();
+    Ok(crate::datasource::ajax_response(state, &headers, body))
+}
+
 /// The routes of the saved queries.
 pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
     Router::new()
@@ -523,11 +782,22 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             "/search/default/{key}/{engine}/",
             routing::get(pin::<S>).post(pin::<S>),
         )
+        .route(
+            "/search/delete/key/{key}/{engine}/",
+            routing::get(delete_builtin::<S>).post(delete_builtin::<S>),
+        )
+        .route("/search/order/{engine}/", routing::post(order::<S>))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_are_split_like_php() {
+        assert_eq!(str_list(" a,b  c,,\nd "), ["a", "b", "c", "d"]);
+        assert_eq!(str_list(""), Vec::<&str>::new());
+    }
 
     #[test]
     fn engines_have_their_uris() {

@@ -34,7 +34,7 @@ const ENGINE: Engine = Engine {
     class: "PhabricatorFeedSearchEngine",
     base: "/feed/",
     application: &FEED,
-    builtins: &[("all", "All Stories"), ("projects", "Tags")],
+    builtins: crate::search_engines::FEED,
     can_export: false,
     more_navigation: Some((
         "Transactions",

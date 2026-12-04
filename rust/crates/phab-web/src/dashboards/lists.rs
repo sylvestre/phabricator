@@ -119,16 +119,8 @@ impl Kind {
     /// `getBuiltinQueryNames()`, for a logged-in viewer.
     fn queries(self) -> Vec<(&'static str, &'static str)> {
         match self {
-            Self::Dashboards => vec![
-                ("authored", "Authored"),
-                ("open", "Active Dashboards"),
-                ("all", "All Dashboards"),
-            ],
-            Self::Panels => vec![
-                ("authored", "Authored"),
-                ("active", "Active Panels"),
-                ("all", "All Panels"),
-            ],
+            Self::Dashboards => crate::search_engines::DASHBOARDS.to_vec(),
+            Self::Panels => crate::search_engines::PANELS.to_vec(),
         }
     }
 }

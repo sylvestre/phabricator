@@ -26,12 +26,7 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 
 /// The builtin queries of a logged-in viewer (`getBuiltinQueryNames()`).
-const BUILTIN_QUERIES: [(&str, &str); 4] = [
-    ("active", "Active Audits"),
-    ("authored", "Authored"),
-    ("audited", "Audited"),
-    ("all", "All Commits"),
-];
+const BUILTIN_QUERIES: &[(&str, &str)] = crate::search_engines::COMMITS;
 
 /// `PhabricatorApplicationSearchEngine` shows this many results a page.
 const PAGE_SIZE: usize = 100;
@@ -68,7 +63,7 @@ pub(crate) struct ListPage {
     shell: Shell,
     key: &'static str,
     title: &'static str,
-    queries: [(&'static str, &'static str); 4],
+    queries: &'static [(&'static str, &'static str)],
     groups: Vec<Group>,
     next: Option<i64>,
 }
