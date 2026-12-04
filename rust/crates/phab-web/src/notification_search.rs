@@ -41,6 +41,8 @@ const ENGINE: Engine = Engine {
     application: &NOTIFICATIONS,
     builtins: crate::search_engines::NOTIFICATIONS,
     can_export: false,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
     more_navigation: None,
 };
 

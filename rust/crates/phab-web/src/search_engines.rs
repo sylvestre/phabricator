@@ -31,6 +31,9 @@ pub(crate) const NOTIFICATIONS: &[Builtin] = &[
 /// `PhabricatorFlagSearchEngine`.
 pub(crate) const FLAGS: &[Builtin] = &[("all", "Flagged")];
 
+/// `PhabricatorFileSearchEngine`.
+pub(crate) const FILES: &[Builtin] = &[("authored", "Authored"), ("all", "All")];
+
 /// `PhabricatorPeopleSearchEngine`, for viewers who aren't administrators.
 pub(crate) const PEOPLE: &[Builtin] = &[("active", "Active"), ("all", "All")];
 
@@ -183,11 +186,7 @@ pub(crate) const ENGINES: &[SearchEngine] = &[
         "/diffusion/commit/",
         COMMITS,
     ),
-    engine(
-        "PhabricatorFileSearchEngine",
-        "/file/",
-        &[("authored", "Authored"), ("all", "All")],
-    ),
+    engine("PhabricatorFileSearchEngine", "/file/", FILES),
     engine(
         "PhabricatorPeopleLogSearchEngine",
         "/people/logs/",

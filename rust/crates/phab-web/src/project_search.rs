@@ -46,6 +46,8 @@ const ENGINE: Engine = Engine {
     application: &PROJECTS,
     builtins: crate::search_engines::PROJECTS,
     can_export: false,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
     more_navigation: None,
 };
 

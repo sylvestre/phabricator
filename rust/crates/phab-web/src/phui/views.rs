@@ -1279,6 +1279,8 @@ pub(crate) struct ObjectList {
     pub(crate) header: Option<String>,
     /// `setAllowEmptyList()`: no "No data." item.
     pub(crate) allow_empty: bool,
+    /// `appendChild()`: HTML after the items and the tail.
+    pub(crate) children: String,
     pub(crate) view: TagView,
 }
 
@@ -1342,6 +1344,7 @@ impl ObjectList {
                 .collect()
         }));
         items.push_str(&tail);
+        items.push_str(&self.children);
         self.view.render(
             resources,
             "ul",

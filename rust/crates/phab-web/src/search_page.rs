@@ -36,6 +36,12 @@ pub(crate) struct Engine {
     pub(crate) builtins: &'static [(&'static str, &'static str)],
     /// `canExport()`.
     pub(crate) can_export: bool,
+    /// `canUseInPanelContext()`: whether "Add to Dashboard" is offered.
+    pub(crate) can_use_in_panel: bool,
+    /// Whether the application's controller builds the crumb actions in
+    /// `buildApplicationCrumbs()`, which `PHUIApplicationMenuView` lists
+    /// under "Create" in the mobile menu.
+    pub(crate) menu_crumb_actions: bool,
     /// The navigation items the application adds after the engine's
     /// (`buildSideNavView()`): a label and its links.
     pub(crate) more_navigation: Option<(&'static str, &'static [(&'static str, &'static str)])>,
@@ -224,7 +230,7 @@ pub(crate) fn render<S: WebState>(
     } = query;
     // "Use Results" (`newBuiltinUseActions()`).
     let mut use_actions = Vec::new();
-    if frame.can_use_dashboards {
+    if frame.can_use_dashboards && engine.can_use_in_panel {
         use_actions.push(Action {
             icon: Some("fa-dashboard".to_owned()),
             workflow: true,
@@ -314,6 +320,14 @@ pub(crate) fn render<S: WebState>(
     resources.require("application-search-view-css");
 
     let application = engine.application;
+    let mut application_menu = Vec::new();
+    if engine.menu_crumb_actions && !crumb_actions.is_empty() {
+        application_menu.push(ListItem::label("Create"));
+        for action in &crumb_actions {
+            application_menu.push(ListItem::link(action.name.clone(), action.href.clone()));
+        }
+    }
+    application_menu.extend(engine.navigation(None));
     let page = Page {
         title: format!("Query: {title}"),
         application,
@@ -335,7 +349,7 @@ pub(crate) fn render<S: WebState>(
             items: engine.navigation(Some(key)),
             profile_menu: false,
         }),
-        application_menu: engine.navigation(None),
+        application_menu,
         classes: vec!["application-search-view".to_owned()],
     };
     let html = frame

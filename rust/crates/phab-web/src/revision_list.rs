@@ -47,6 +47,8 @@ const ENGINE: Engine = Engine {
     application: &DIFFERENTIAL,
     builtins: crate::search_engines::REVISIONS,
     can_export: true,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
     more_navigation: None,
 };
 

@@ -39,6 +39,8 @@ const ENGINE: Engine = Engine {
     application: &FLAGS,
     builtins: crate::search_engines::FLAGS,
     can_export: false,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
     more_navigation: None,
 };
 

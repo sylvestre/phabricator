@@ -269,29 +269,7 @@ pub(crate) async fn render<S: WebState>(
         Some(&dashboard),
     );
 
-    // `PhabricatorGlobalUploadTargetView`.
-    let instructions = "phabricator-global-drag-and-drop-upload-instructions";
-    resources.require("global-drag-and-drop-css");
-    resources.init_behavior_with(
-        "global-drag-and-drop",
-        json!({
-            "ifSupported": null,
-            "instructions": instructions,
-            "uploadURI": "/file/dropupload/",
-            "submitURI": null,
-            "browseURI": "/file/query/authored/",
-            "viewPolicy": phab_app_files::storage::default_view_policy(config),
-            "chunkThreshold": storage.chunk_threshold(),
-        }),
-    );
-    body.push_str(&phutil_tag(
-        "div",
-        &Attrs::new()
-            .with("id", instructions)
-            .with("class", "phabricator-global-upload-instructions")
-            .with("style", "display: none;"),
-        Some("\u{21ea} Drop Files to Upload"),
-    ));
+    body.push_str(&global_upload_target(&mut resources, config, storage));
 
     let page = Page {
         title,
@@ -313,4 +291,35 @@ pub(crate) async fn render<S: WebState>(
     };
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;
     Ok(page::html_response(config, headers, state.now(), html))
+}
+
+/// `PhabricatorGlobalUploadTargetView`: the behavior which uploads the
+/// files dropped on the page, and its hidden instructions.
+pub(crate) fn global_upload_target(
+    resources: &mut Resources,
+    config: &phab_core::Config,
+    storage: phab_app_files::storage::Engines,
+) -> String {
+    let instructions = "phabricator-global-drag-and-drop-upload-instructions";
+    resources.require("global-drag-and-drop-css");
+    resources.init_behavior_with(
+        "global-drag-and-drop",
+        json!({
+            "ifSupported": null,
+            "instructions": instructions,
+            "uploadURI": "/file/dropupload/",
+            "submitURI": null,
+            "browseURI": "/file/query/authored/",
+            "viewPolicy": phab_app_files::storage::default_view_policy(config),
+            "chunkThreshold": storage.chunk_threshold(),
+        }),
+    );
+    phutil_tag(
+        "div",
+        &Attrs::new()
+            .with("id", instructions)
+            .with("class", "phabricator-global-upload-instructions")
+            .with("style", "display: none;"),
+        Some("\u{21ea} Drop Files to Upload"),
+    )
 }

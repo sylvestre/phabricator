@@ -17,6 +17,7 @@ mod document;
 mod edit;
 mod iconset;
 mod multipart;
+mod search;
 mod transforms;
 mod upload;
 mod xform;
@@ -26,7 +27,7 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use phab_app_files::storage::{ENGINE_BLOB, ENGINE_CHUNKS, FORMAT_RAW, Storage};
 use phab_app_files::{self as files, File};
@@ -49,6 +50,7 @@ use crate::harbormaster::{Action, Handle, Scope, handle, load_handles, method_er
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{diff_html, time};
 
@@ -495,26 +497,56 @@ pub(crate) struct FileList {
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<FileList>, PageError> {
-    show_list(state, viewer, "authored", query, uri).await
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            query.as_deref(),
+        )
+        .await;
+    }
+    Ok(show_list(state, viewer, "authored", query, uri)
+        .await?
+        .into_response())
 }
 
 /// `GET /file/query/<key>/`: the builtin queries.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<FileList>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator && key != "advanced" {
+        return search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     let key = match key.as_str() {
         "authored" => "authored",
         "all" => "all",
         _ => return Err(PageError::Fallback("a saved file query")),
     };
-    show_list(state, viewer, key, query, uri).await
+    Ok(show_list(state, viewer, key, query, uri)
+        .await?
+        .into_response())
 }
 
 /// The `after` cursor of a list's query string; any other parameter is a
