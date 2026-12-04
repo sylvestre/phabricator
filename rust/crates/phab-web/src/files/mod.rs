@@ -1,5 +1,5 @@
 //! Files pages (`PhabricatorFilesApplication`): a file's page (`/F<id>`,
-//! `/file/info/<phid>/`), its data (`/file/data/...`, see [`data`]) and
+//! `/file/info/<phid>/`; [`page`] in the Phabricator style), its data (`/file/data/...`, see [`data`]) and
 //! the builtin queries of the file list.
 //!
 //! Files are loaded as `file.search` loads them, as the viewer, so a page
@@ -17,6 +17,7 @@ mod document;
 mod edit;
 mod iconset;
 mod multipart;
+mod page;
 mod search;
 mod transforms;
 mod upload;
@@ -41,6 +42,7 @@ pub(crate) use delete::delete;
 pub(crate) use document::{ajax_markup as document_ajax_markup, document};
 pub(crate) use edit::edit;
 pub(crate) use iconset::select as iconset_select;
+pub(crate) use page::render as render_phabricator;
 pub(crate) use transforms::transforms;
 pub(crate) use upload::{drop_upload, upload, upload_dialog};
 pub(crate) use xform::xform;

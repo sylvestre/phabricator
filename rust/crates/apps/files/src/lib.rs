@@ -124,6 +124,11 @@ impl File {
         self.metadata.get(key).is_some_and(php::is_truthy)
     }
 
+    /// A metadata value, as stored (`idx($this->metadata, $key)`).
+    pub fn metadata_value(&self, key: &str) -> Option<&Value> {
+        self.metadata.get(key)
+    }
+
     /// `getBuiltinName()`, when it is a string.
     pub fn builtin_name(&self) -> Option<&str> {
         self.metadata.get("builtin").and_then(Value::as_str)

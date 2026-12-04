@@ -147,6 +147,12 @@ DIFFUSION_PAGES = ["/diffusion/2/", "/source/fabrique-contract/", "/diffusion/2/
                    "/diffusion/2/tags/", "/diffusion/2/branches/feature/",
                    "/diffusion/2/tags/feature/"]
 
+# Files of the development stack: profile images (F1, F57), builtin images
+# (F44, F52, F54, F56), favicons (F46, F147) and the two Harbormaster logs
+# (text, which the source engine renders: PHP's).
+FILE_PAGES = ["/F1", "/F5", "/F42", "/F43", "/F44", "/F46", "/F52", "/F54", "/F56", "/F57",
+              "/F99", "/F147"]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -163,16 +169,16 @@ PHABRICATOR_PAGES = [
     # D51 has a custom policy which only alice passes.
     "/D51",
 ] + (REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("alice") + LIST_PAGES
-     + HERALD_RULE_PAGES + DIFFUSION_PAGES)
+     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
     "alice": PHABRICATOR_PAGES,
     "emilio": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("emilio") + LIST_PAGES
-    + HERALD_RULE_PAGES + DIFFUSION_PAGES,
+    + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
-    + HERALD_RULE_PAGES + DIFFUSION_PAGES,
+    + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

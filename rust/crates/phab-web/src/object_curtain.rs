@@ -17,9 +17,10 @@ use std::collections::HashMap;
 use phab_core::{Phid, PhidType};
 use phab_db::edges;
 
+use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::hovercard::Handle;
-use crate::phui::views::Action;
+use crate::phui::views::{Action, ObjectBox};
 use crate::phui::{Attrs, Resources, TagView, div, javelin_tag, phutil_tag};
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -232,9 +233,45 @@ impl ObjectCurtain {
         vec![subscription, mute, flag]
     }
 
-    /// The "Referenced Files" and "Subscribers" panels, as
-    /// [`crate::phui::views::curtain()`] takes them.
-    pub(crate) fn panels(&self, resources: &mut Resources) -> Vec<(String, String)> {
+    /// `PHUICurtainView`: the action list with its ID, then the
+    /// controller's panels (header text and HTML body), then the
+    /// extensions'.
+    pub(crate) fn render(
+        &self,
+        resources: &mut Resources,
+        action_list_id: &str,
+        actions: &[Action],
+        mut panels: Vec<(String, String)>,
+    ) -> String {
+        resources.require("phui-curtain-view-css");
+        let list =
+            crate::phui::views::action_list_with_id(resources, actions, Some(action_list_id));
+        panels.extend(self.panels(resources));
+        let mut panels_html = String::new();
+        for (header, body) in panels {
+            let content = format!(
+                "{}{}",
+                div("phui-curtain-panel-header", &escape(&header)),
+                div("phui-curtain-panel-body", &body)
+            );
+            panels_html.push_str(&TagView::default().render(
+                resources,
+                "div",
+                Attrs::new().with("class", "phui-curtain-panel"),
+                Some(&content),
+            ));
+        }
+        let mut curtain_box = ObjectBox::new();
+        curtain_box
+            .classes
+            .push("phui-two-column-properties".to_owned());
+        curtain_box.children = Box::new(move |_| format!("{list}{panels_html}"));
+        let rendered = curtain_box.render(resources);
+        TagView::default().render(resources, "div", Attrs::new(), Some(&rendered))
+    }
+
+    /// The "Referenced Files" and "Subscribers" panels.
+    fn panels(&self, resources: &mut Resources) -> Vec<(String, String)> {
         resources.require("phui-curtain-object-ref-view-css");
         let files = TagView::default().render(
             resources,

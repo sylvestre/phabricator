@@ -1844,3 +1844,82 @@ async fn repository_refs_render_in_both_styles() {
     }
     test_db.drop_databases().await;
 }
+
+/// Files without an author: an image (2), a binary (3), text (4), a file
+/// attached to D1 (5) and one alice uploaded (6), with their blobs.
+async fn insert_files(test_db: &TestDatabase) {
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_file`.file_storageblob (id, data, dateCreated, dateModified) \
+             VALUES (2, X'89504e470d0a1a0a00', 1, 1), (3, X'00010203', 1, 1), \
+               (4, 'hello', 1, 1), (5, X'00', 1, 1), (6, X'00', 1, 1); \
+             INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, secretKey, metadata, \
+               mailKey, viewPolicy, authorPHID) VALUES \
+             (2, 'PHID-FILE-pixel', 'pixel <1>.png', 'image/png', 1536, 'blob', 'raw', '2', 1, \
+               1, 'keypxxxxxxxxxxxxxxxx', '{{\"width\":1200,\"height\":3,\"canCDN\":1}}', 'k', \
+               'users', NULL), \
+             (3, 'PHID-FILE-blob', 'blob.bin', 'application/octet-stream', 4, 'blob', 'raw', \
+               '3', 1, 1, 'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', NULL), \
+             (4, 'PHID-FILE-text', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '4', 1, 1, \
+               'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', NULL), \
+             (5, 'PHID-FILE-attached', 'attached.bin', 'application/octet-stream', 1, 'blob', \
+               'raw', '5', 1, 1, 'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', NULL), \
+             (6, 'PHID-FILE-alice', 'alice.bin', 'application/octet-stream', 1, 'blob', 'raw', \
+               '6', 1, 1, 'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', '{ALICE_PHID}'); \
+             INSERT INTO `{{ns}}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
+               attachmentMode, dateCreated, dateModified) VALUES \
+             ('PHID-DREV-one', 'PHID-FILE-attached', NULL, 'attach', 1, 1)"
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn file_pages_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_files(&test_db).await;
+    assert_both_styles(
+        &test_db,
+        "/F2",
+        "\u{21ea} pixel &lt;1&gt;.png",
+        &[
+            r#"<a href="/F2" class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> F2</span> </a>"#,
+            r#"<a class="policy-link" href="/policy/explain/PHID-FILE-pixel/view/" data-sigil="workflow">All Users</a>"#,
+            r#"data-sigil="document-engine-view-dropdown""#,
+            r#"<div class="document-engine-image"><a href="http://phab-rust-1.tail153c3.ts.net/file/data/keypxxxxxxxxxxxxxxxx/PHID-FILE-pixel/pixel_1_.png" rel="noreferrer"><img alt="pixel &lt;1&gt;.png (3×1,200 px, 1 KB)""#,
+            r#"<dt class="phui-property-list-key">Attributes </dt><dd class="phui-property-list-value">Image, Can CDN </dd>"#,
+            r#"<tr class="no-data"><td colspan="3">No data available.</td></tr>"#,
+            r#"<div class="phui-curtain-panel-header">Dimensions</div><div class="phui-curtain-panel-body">1,200px × 3px</div>"#,
+            r#"<a href="/file/edit/2/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+            r#"<form class="" action="/file/edit/2/comment/" method="POST""#,
+            "phabricator-transaction-comment-form",
+        ],
+    )
+    .await;
+    assert_both_styles(
+        &test_db,
+        "/F3",
+        "\u{21ea} blob.bin",
+        &[
+            "<div class=\"document-engine-message\">No document engine can render the contents of this file.</div>",
+            r#"data-sigil="download""#,
+            "Download File",
+        ],
+    )
+    .await;
+    for (path, reason) in [
+        ("/F4", "text documents"),
+        ("/F5", "files attached to objects"),
+        ("/F6", "files with an author"),
+        ("/F2?x=1", "query parameters"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    // PHP draws its 404 page.
+    let response = get(&test_db, "/F99", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    test_db.drop_databases().await;
+}

@@ -602,7 +602,12 @@ pub(crate) async fn render<S: WebState>(
         },
     ];
     curtain_actions.extend(curtain.actions());
-    let side = curtain_view(&mut resources, &action_list_id, &curtain_actions, &curtain);
+    let side = curtain.render(
+        &mut resources,
+        &action_list_id,
+        &curtain_actions,
+        Vec::new(),
+    );
     let (status_icon, status_color, status_name) = if rule.is_disabled {
         ("fa-ban", "red", "Disabled")
     } else if !valid_author {
@@ -662,39 +667,6 @@ pub(crate) async fn render<S: WebState>(
         state.now(),
         html,
     ))
-}
-
-/// `PHUICurtainView`: the actions and the extensions' panels.
-fn curtain_view(
-    resources: &mut Resources,
-    action_list_id: &str,
-    actions: &[Action],
-    curtain: &ObjectCurtain,
-) -> String {
-    resources.require("phui-curtain-view-css");
-    let list = crate::phui::views::action_list_with_id(resources, actions, Some(action_list_id));
-    let panels = curtain.panels(resources);
-    let mut panels_html = String::new();
-    for (header, body) in panels {
-        let content = format!(
-            "{}{}",
-            div("phui-curtain-panel-header", &escape(&header)),
-            div("phui-curtain-panel-body", &body)
-        );
-        panels_html.push_str(&TagView::default().render(
-            resources,
-            "div",
-            Attrs::new().with("class", "phui-curtain-panel"),
-            Some(&content),
-        ));
-    }
-    let mut curtain_box = ObjectBox::new();
-    curtain_box
-        .classes
-        .push("phui-two-column-properties".to_owned());
-    curtain_box.children = Box::new(move |_| format!("{list}{panels_html}"));
-    let rendered = curtain_box.render(resources);
-    TagView::default().render(resources, "div", Attrs::new(), Some(&rendered))
 }
 
 #[cfg(test)]

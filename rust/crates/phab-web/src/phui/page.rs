@@ -470,6 +470,11 @@ pub(crate) fn form(
 
 impl Chrome {
     /// `phabricator_date()`: the date in the viewer's zone, as text.
+    /// The viewer's profile image.
+    pub(crate) fn profile_image(&self) -> &str {
+        &self.profile_image
+    }
+
     pub(crate) fn date(&self, epoch: i64) -> String {
         let Ok(timestamp) = jiff::Timestamp::from_second(epoch) else {
             return String::new();

@@ -26,7 +26,7 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 
 /// `PhabricatorFilesApplication`.
-const FILES: Application = Application {
+pub(super) const FILES: Application = Application {
     class: super::APPLICATION,
     name: "Files",
     icon: "fa-file",
@@ -36,7 +36,7 @@ const FILES: Application = Application {
 };
 
 /// `PhabricatorFileSearchEngine`.
-const ENGINE: Engine = Engine {
+pub(super) const ENGINE: Engine = Engine {
     class: "PhabricatorFileSearchEngine",
     base: "/file/",
     application: &FILES,
