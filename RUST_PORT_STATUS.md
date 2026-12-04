@@ -1821,3 +1821,60 @@ those partial rows: commit inline comments and the commit comment form, the 3 Co
   - A repository's home and commit pages: not started.
 - `page-compare.py` lists the new pages (`settings_pages()`, `LIST_PAGES`, in the default list
   and for emilio and valentin).
+
+## 2026-12-05: Herald rules and Git repository pages in the Phabricator style
+
+- **Herald rules** (`/H<id>`, `herald/rule_page.rs`): `HeraldRuleViewController` in PHP's order:
+  the description renders in the controller (`renderRuleAsText()`), the conditions' values as
+  `PHUIHandleListView`s after their item's icon, the actions' targets before it (PHP's
+  `HeraldAction::renderHandleList()` renders at once); then the main column (details,
+  description, timeline), the curtain and the header. New shared pieces:
+  - `page_handles.rs`: PHP's handles of users, projects and repositories (closed repositories,
+    "Restricted Project" with its lock icon), and handles callers add (Herald rules, for
+    "Another Herald rule", which only the Phabricator page renders).
+  - `object_curtain.rs`: the subscription, mute and flag actions of the event listeners and the
+    "Referenced Files" and "Subscribers" panels, for objects other than revisions.
+  - `phui/timeline.rs`: the timeline of minor events (titles grouped by author, content source
+    and two minutes), with `contentSource` now read by Harbormaster's transaction loader.
+- **Git repositories** (`diffusion/home_page.rs`, `refs_page.rs`, `phabricator.rs`): the
+  repository home when its default branch has no ref cursor or the repository no commits (the
+  profile header with its search form, the action bar with "Locate File", the actions menu and
+  "Clone", the description, the warning; the two-column view renders its footer before its
+  header), the branches (status icons, commit tags, summaries and dates of imported commits,
+  "Compare" and "Browse" buttons) and the tags. `phui` gained `PHUITagView`'s types, borders,
+  slim tags and links, header tags and action items, simple buttons with tooltips in a
+  `PHUIButtonBarView`, an item's side column, and the two-column view with tabs.
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database in a
+  separate MySQL, against PHP (and nginx with `rust/nginx`) served from the same copy, as alice,
+  emilio and valentin: the 27 rules H1–H28 (H16 doesn't exist), the homes of R2 and Fabrique
+  Contract, R2's branches and tags (on master and feature); also, on the copy only, rules with
+  subscribers, a muted rule, a personal rule's "Automatically Subscribed", and a branch whose
+  commit Diffusion imported. Full `page-compare.py --style phabricator` run: alice 152 same,
+  3 PHP's, 3 different; emilio and valentin 119 same, 1 PHP's, 3 different. The 3 differences
+  are the known D9115 emoji of the copy's data (2026-12-04 night). Administrators get PHP's pages
+  (the chrome counts setup issues).
+- Left to PHP, and why:
+  - Rules: object rules, other adapters, transactions other than the rule's own (subscriber
+    changes, policies), flagged rules, referenced files, more than eight or non-user subscribers.
+  - Repository home with content (the branch has a ref cursor): the browse table with its
+    `lastmodified` placeholders, the README, the branch menu. The dev stack's daemons never
+    imported R2's refs, so PHP shows "No Default Branch" there; the content needs the browse
+    pieces below.
+  - History (`/history/`): `DiffusionCommitGraphView` lays each commit out as a
+    `PHUIObjectItemView` with a `FuelGridView`, a `FuelMenuView` of "Browse Repository", builds
+    and audit, and an item map of the author and revisions; none of the Fuel views is in `phui`
+    yet (the graph rows themselves are ported, `diffusion/graph.rs`).
+  - Browse (`/browse/`): `DiffusionBrowseTableView`, "Recent Open Revisions" (revision items with
+    their size bars and status), the README box and, for files, the document engine.
+  - Commit pages: the commit's header, properties, audit and revision boxes, the changesets
+    (which could load like the revision page's) and the comment form.
+  - A file's page (`/F<id>`), not converted: (1) the document engine's view, whose "View
+    Options" metadata lists every engine which can render the file (image, PDF, hexdump, text,
+    source, Jupyter, ...) with each one's loading markup, so each engine's applicability and
+    order must be ported; (2) the comment form, `PhabricatorApplicationTransactionCommentView`
+    with its remarkup assist bar, draft and preview timeline, which only `revision_view/comment.rs`
+    renders today, bound to the revision's edit engine; (3) the "File Metadata" tab group
+    (Details with the storage attributes, Attached). The curtain (`object_curtain.rs`) and the
+    timeline of minor events are now there for it.
+- `page-compare.py` lists the rules (`HERALD_RULE_PAGES`) and repository pages
+  (`DIFFUSION_PAGES`) in the default list and for emilio and valentin.

@@ -423,7 +423,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | Route | Controller | Port | Note |
 |---|---|---|---|
 | `/r{repositoryCallsign}\|R{repositoryID}:{commit}` | `DiffusionCommitController` | Rust | commit page (Git) |
-| `/{repo}/` | `DiffusionRepositoryController` | Rust | repository home with "Locate File" (Git; Mercurial 421) |
+| `/{repo}/` | `DiffusionRepositoryController` | Rust | repository home with "Locate File" (Git; Mercurial 421). Phabricator style (`diffusion/home_page.rs`): PHP's page byte for byte, CSRF tokens and the brand aside, for repositories whose default branch has no ref cursor ("No Default Branch") or which have no commits ("Empty Repository"): the profile header with its search form, the action bar, the description; branches with content (browse table, README, branch menu), other branches, repositories importing, read-only, in spaces, with images, flagged or with other view policies, query strings and the chrome's fallbacks go to PHP |
 | `/{repo}/repository/{dblob...}` | `DiffusionRepositoryController` | Rust | Git only; Mercurial and unported views 421 |
 | `/{repo}/change/{dblob...}` | `DiffusionChangeController` | Rust | Git; binary and image changes 421 |
 | `/{repo}/clone/` | `DiffusionCloneController` | Rust | clone dialog (`uris.rs`, Git), with the ambiguous ref warning; URIs `PhutilURI` may read differently 421. Page compare: `/diffusion/2/clone/` |
@@ -433,8 +433,8 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/{repo}/blame/{dblob...}` | `DiffusionBlameController` | Rust | JSON of the browse pages; tooltips are `title`s, no profile pictures |
 | `/{repo}/lastmodified/{dblob...}` | `DiffusionLastModifiedController` | Rust | JSON of the browse pages; branches with lint and invalid CSRF tokens 421 |
 | `/{repo}/diff/` | `DiffusionDiffController` | partial | the "View Standalone" and "View Raw File" redirects; the Ajax inline diffs (ephemeral changesets PHP highlights with Pygments, uncached) 421. `parity/ajax/diffusion-services.json` |
-| `/{repo}/tags/{dblob...}` | `DiffusionTagListController` | Rust | Git only; Mercurial and unported views 421 |
-| `/{repo}/branches/{dblob...}` | `DiffusionBranchTableController` | Rust | Git only; Mercurial and unported views 421 |
+| `/{repo}/tags/{dblob...}` | `DiffusionTagListController` | Rust | Git only; Mercurial and unported views 421. Phabricator style (`diffusion/refs_page.rs`): PHP's page byte for byte, CSRF tokens and the brand aside, for tags whose commits Diffusion didn't import; the tags of a commit, tags of imported commits (the author line), no tags, more than a page, query strings and the chrome's fallbacks go to PHP |
+| `/{repo}/branches/{dblob...}` | `DiffusionBranchTableController` | Rust | Git only; Mercurial and unported views 421. Phabricator style (`diffusion/refs_page.rs`): PHP's page byte for byte, CSRF tokens and the brand aside, with the commits' summaries and dates; the branches of a commit, commits with builds, no branches, more than a page, query strings and the chrome's fallbacks go to PHP |
 | `/{repo}/refs/{dblob...}` | `DiffusionRefTableController` | Rust | refs table (`ref_table.rs`, Git): the cached and working copy resolutions of the ref. Page compare: `/diffusion/2/refs/master/` |
 | `/{repo}/lint/{dblob...}` | `DiffusionLintController` | partial | the lint codes of the branch and path (`global.rs`); the details of a code (`?lint=`), branches without lint or lint commit (PHP fails) 421 |
 | `/{repo}/commit/{commit}/` | `DiffusionCommitController` | Rust | commit page (Git) |
@@ -563,7 +563,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 
 | Route | Controller | Port | Note |
 |---|---|---|---|
-| `/H{id}` | `HeraldRuleViewController` | Rust | Herald rule |
+| `/H{id}` | `HeraldRuleViewController` | Rust | Herald rule. Phabricator style (`herald/rule_page.rs`): PHP's page byte for byte, CSRF tokens and the brand aside: the details, the description with the conditions' values and the actions' targets as handle lists (hovercards, "Restricted Project" with its lock, repositories, "Another Herald rule"; `page_handles.rs`), the curtain's rule actions, subscription, mute and flag actions, "Referenced Files" and "Subscribers" (`object_curtain.rs`) and the timeline of the rule's own transactions (`phui/timeline.rs`); object rules, other adapters, fields and actions not ported, transactions other than the rule's own (subscribers, policies), silent, MFA or lock override transactions, more than a page of them, referenced files, flagged rules, subscribers other than users or more than eight, users who aren't fully available, query strings and the chrome's fallbacks go to PHP |
 | `/herald/[query/{queryKey}/]` | `HeraldRuleListController` | partial | builtin queries; saved queries 421. Phabricator style (`herald/search.rs`, on `search_page.rs`): the builtin queries, PHP's page byte for byte, CSRF tokens and the brand aside (with the utilities and webhooks after the queries); more than a page of rules, authors the hovercard handles don't load, query strings and the chrome's fallbacks go to PHP |
 | `/herald/new/` | `HeraldNewController` | partial | the content type menu, the rule type menu, and the redirect to the editor for global and personal rules; object rules (their object form) 421 |
 | `/herald/create/` | `HeraldNewController` | partial | as `/herald/new/` |

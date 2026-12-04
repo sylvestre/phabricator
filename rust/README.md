@@ -68,6 +68,9 @@ of the applications, and one module per page):
 | `/file/`, `/file/query/<key>/` | The file list and its builtin queries (`authored`, `all`; `files/search.rs`) |
 | `/herald/`, `/herald/query/<key>/` | Herald's rule list and its builtin queries (`authored`, `active`, `all`; `herald/search.rs`) |
 | `/diffusion/`, `/diffusion/query/<key>/` | The repository list and its builtin queries (`active`, `all`), for viewers who can't create repositories (`diffusion/search.rs`) |
+| `/H<id>` | A Herald rule of revisions: its details, its conditions and actions with PHP's handle lists, its curtain and its timeline (`herald/rule_page.rs`, `page_handles.rs`, `object_curtain.rs`, `phui/timeline.rs`) |
+| `/source/<x>/`, `/diffusion/<x>/` | A Git repository's home, when its default branch has no content yet ("No Default Branch", "Empty Repository"; `diffusion/home_page.rs`) |
+| `/source/<x>/branches/`, `/source/<x>/tags/` | A Git repository's branches and tags (`diffusion/refs_page.rs`, `diffusion/phabricator.rs`) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and
 installs the chrome supports: administrators (whose menu counts setup
