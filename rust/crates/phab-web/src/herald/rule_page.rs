@@ -1,0 +1,802 @@
+//! `/H<id>` in the Phabricator style: `HeraldRuleViewController` as PHP
+//! renders it, in its order. The description (`renderRuleAsText()`)
+//! renders in the controller, with the conditions' values and the actions'
+//! targets as handle lists (`PHUIHandleListView`, with hovercards and the
+//! lock of restricted objects); the timeline's titles render with the main
+//! column, then the curtain (the rule's actions, then subscriptions, mute
+//! and flag, "Referenced Files" and "Subscribers") and the header.
+//!
+//! Left to PHP (`421`), on top of what the modern page leaves it (object
+//! rules, adapters other than revisions, fields and actions not ported)
+//! and what the chrome can't draw ([`crate::phui::page::Chrome`]): query
+//! strings, handles [`PageHandles`] doesn't render, what
+//! [`ObjectCurtain`] doesn't draw, transactions other than the rule's own
+//! (subscribers, policies), silent, MFA or lock override transactions,
+//! comments, and more than a page of transactions.
+
+use std::collections::HashSet;
+
+use axum::http::HeaderMap;
+use axum::response::Response;
+use phab_app_harbormaster::web::{Transaction, TransactionTable};
+use phab_app_herald::engine::{ActionRecord, Condition};
+use phab_app_herald::web::{self as herald, RuleFilter, RuleRow};
+use phab_core::{Phid, PhidType};
+use phab_db::phpser::Value as Php;
+use serde_json::{Value, json};
+
+use super::rule::{can_edit, has_valid_author, visible_rules};
+use super::search::{ENGINE, HERALD};
+use super::{
+    APPLICATION, Description, Kind, REVISIONS, action, adapter_name, as_list, condition_name,
+    content_source_name, field, rule_type_name, status_name, text,
+};
+use crate::diff_html::escape;
+use crate::error::PageError;
+use crate::harbormaster::Scope;
+use crate::object_curtain::ObjectCurtain;
+use crate::page_handles::PageHandles;
+use crate::phui::page::{self, Chrome, Page};
+use crate::phui::timeline::{self, Event, Title};
+use crate::phui::views::{Action, Crumb, Header, Icon, ObjectBox, Tag, property_list};
+use crate::phui::{Attrs, Resources, TagView, div, phutil_tag};
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// The most transactions the timeline shows (`AphrontCursorPagerView`).
+const TRANSACTION_PAGE: usize = 100;
+
+/// The PHIDs of a list value, or a fallback when it names something else.
+fn phid_list(values: &[String]) -> Result<Vec<Phid>, PageError> {
+    values
+        .iter()
+        .map(|value| {
+            if value.starts_with("PHID-") {
+                Ok(Phid::new(value.as_str()))
+            } else {
+                Err(PageError::Fallback("a Herald value Rust can't render"))
+            }
+        })
+        .collect()
+}
+
+/// The PHIDs the description names: the conditions' values and the
+/// actions' targets.
+fn description_phids(conditions: &[Condition], actions: &[ActionRecord]) -> Vec<Phid> {
+    let mut phids = Vec::new();
+    for condition in conditions {
+        if condition.field == ANOTHER_RULE {
+            phids.extend(super::phids_of(&as_list(&condition.value)));
+        } else if let Some((_, Kind::Phid | Kind::PhidList)) = field(&condition.field)
+            && !matches!(condition.condition.as_str(), "exists" | "!exists")
+        {
+            phids.extend(super::phids_of(&as_list(&condition.value)));
+        }
+    }
+    for record in actions {
+        if let (Some((_, Description::Targets(_), _)), Php::Array(_)) =
+            (action(&record.action), &record.target)
+        {
+            phids.extend(super::phids_of(&as_list(&record.target)));
+        }
+    }
+    phids
+}
+
+/// `HeraldField::renderConditionValue()`: a handle list renders with the
+/// item, after its icon.
+enum ConditionValue {
+    Html(String),
+    /// The handles, inline or one per line.
+    Handles(Vec<Phid>, bool),
+}
+
+/// `HeraldAnotherRuleField`, whose value is a rule's PHID.
+const ANOTHER_RULE: &str = "rule";
+
+/// `getHeraldFieldName()`, with "Another Herald rule".
+fn field_name(key: &str) -> Result<&'static str, PageError> {
+    if key == ANOTHER_RULE {
+        return Ok("Another Herald rule");
+    }
+    super::field_name(key)
+}
+
+fn condition_value(condition: &Condition) -> Result<ConditionValue, PageError> {
+    if condition.field == ANOTHER_RULE {
+        // `renderHandleList()` of `(array)$value`, not inline.
+        return Ok(ConditionValue::Handles(
+            phid_list(&as_list(&condition.value))?,
+            false,
+        ));
+    }
+    let (_, kind) =
+        field(&condition.field).ok_or(PageError::Fallback("a Herald field not ported"))?;
+    let empty = matches!(condition.condition.as_str(), "exists" | "!exists");
+    let value = &condition.value;
+    Ok(ConditionValue::Html(match kind {
+        Kind::Bool | Kind::Always => String::new(),
+        Kind::Text | Kind::TextList | Kind::TextMap => {
+            if empty {
+                String::new()
+            } else {
+                escape(&text(value))
+            }
+        }
+        Kind::Phid | Kind::PhidList | Kind::Status => {
+            if empty {
+                return Ok(ConditionValue::Html(String::new()));
+            }
+            let values = as_list(value);
+            if values.is_empty() {
+                "<em>None</em>".to_owned()
+            } else if kind == Kind::Status {
+                escape(
+                    &values
+                        .iter()
+                        .map(|value| status_name(value).unwrap_or(value).to_owned())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )
+            } else {
+                return Ok(ConditionValue::Handles(phid_list(&values)?, true));
+            }
+        }
+        Kind::ContentSource => {
+            let value = text(value);
+            escape(content_source_name(&value).unwrap_or(&value))
+        }
+    }))
+}
+
+/// `renderRuleAsText()`, as the controller renders it.
+fn description(
+    resources: &mut Resources,
+    handles: &PageHandles,
+    rule: &RuleRow,
+    conditions: &[Condition],
+    actions: &[ActionRecord],
+) -> Result<String, PageError> {
+    resources.require("herald-css");
+    let icon = Icon::new("fa-chevron-circle-right lightgreytext").class("herald-list-icon");
+    let item = |content: String| div("herald-list-item", &content);
+    let title = |text: &str| {
+        phutil_tag(
+            "p",
+            &Attrs::new().with("class", "herald-list-description"),
+            Some(text),
+        )
+    };
+    let mut html = title(if rule.must_match_all {
+        "When all of these conditions are met:"
+    } else {
+        "When any of these conditions are met:"
+    });
+    for condition in conditions {
+        let name = field_name(&condition.field)?;
+        let condition_text = condition_name(&condition.condition)
+            .ok_or(PageError::Fallback("a Herald condition not ported"))?;
+        let value = condition_value(condition)?;
+        // The value is a view, which renders after the icon.
+        let icon = icon.render(resources);
+        let value = match value {
+            ConditionValue::Html(html) => html,
+            ConditionValue::Handles(phids, inline) => handles.list(resources, &phids, inline)?,
+        };
+        html.push_str(&item(format!(
+            "{icon}{} {} {value}",
+            escape(name),
+            escape(condition_text)
+        )));
+    }
+    html.push_str(&title(match rule.repetition_policy.as_str() {
+        "first" => "Take these actions the first time this rule matches:",
+        "change" => "Take these actions if this rule did not match the last time:",
+        _ => "Take these actions every time this rule matches:",
+    }));
+    for record in actions {
+        let (_, description, _) =
+            action(&record.action).ok_or(PageError::Fallback("a Herald action not ported"))?;
+        // `renderActionDescription()` renders its handle list at once,
+        // before the item's icon.
+        let text = match description {
+            Description::Fixed(sentence) => escape(sentence),
+            Description::Targets(prefix) => {
+                let list = match &record.target {
+                    Php::Array(_) => {
+                        handles.list(resources, &phid_list(&as_list(&record.target))?, true)?
+                    }
+                    _ => "(Invalid List)".to_owned(),
+                };
+                format!("{}: {list}.", escape(prefix))
+            }
+            Description::Flag(prefix, suffix) => {
+                format!("{prefix} {} {suffix}", super::flag_color(&record.target))
+            }
+        };
+        let icon = icon.render(resources);
+        html.push_str(&item(format!("{icon}{text}")));
+    }
+    Ok(html)
+}
+
+/// A piece of a transaction's title, rendered when PHP renders it.
+enum Piece {
+    /// HTML.
+    Html(String),
+    /// A handle's hovercard link.
+    Link(Phid),
+    /// A hovercard link PHP renders and throws away (`renderObject()` of
+    /// "created this object.").
+    Discard(Phid),
+}
+
+/// `shouldHide()` of the rule's transactions.
+fn should_hide(transaction: &Transaction) -> bool {
+    let is_create = transaction.metadata_flag("core.create");
+    if !is_create {
+        return false;
+    }
+    if transaction.transaction_type != "core:create" {
+        let empty = match &transaction.old_value {
+            Value::Null => true,
+            Value::String(text) => text.is_empty(),
+            Value::Array(items) => items.is_empty(),
+            Value::Object(map) => map.is_empty(),
+            Value::Number(number) => number.as_i64() == Some(0),
+            Value::Bool(_) => false,
+        };
+        if empty {
+            return true;
+        }
+    }
+    transaction.metadata_flag("core.default")
+}
+
+/// `getTitle()` of the rule's transactions (`HeraldRuleTransactionType`
+/// and `PhabricatorCoreCreateTransaction`), with the "(Show Details)" link
+/// of edits.
+fn title(transaction: &Transaction, object: &Phid) -> Result<Vec<Piece>, PageError> {
+    let author = Piece::Link(transaction.author_phid.clone());
+    let text = |html: &str| Piece::Html(html.to_owned());
+    // `renderValue()`: `null` renders as an empty value.
+    let value = |value: &Value| match value {
+        Value::Null => Ok(Piece::Html(
+            "<span class=\"phui-timeline-value\"></span>".to_owned(),
+        )),
+        Value::String(text) => Ok(Piece::Html(format!(
+            "<span class=\"phui-timeline-value\">{}</span>",
+            escape(text)
+        ))),
+        _ => Err(PageError::Fallback("an unusual Herald rule transaction")),
+    };
+    Ok(match transaction.transaction_type.as_str() {
+        "core:create" => vec![
+            author,
+            Piece::Discard(object.clone()),
+            text(" created this object."),
+        ],
+        "herald:name" => vec![
+            author,
+            text(" renamed this rule from "),
+            value(&transaction.old_value)?,
+            text(" to "),
+            value(&transaction.new_value)?,
+            text("."),
+        ],
+        "herald:disable" => vec![
+            author,
+            text(if phab_core::php::is_truthy(&transaction.new_value) {
+                " disabled this rule."
+            } else {
+                " enabled this rule."
+            }),
+        ],
+        "herald:edit" => vec![
+            author,
+            text(" edited this rule."),
+            Piece::Html(format!(
+                " <a href=\"/transactions/detail/{}/\" data-sigil=\"workflow\">(Show Details)</a>",
+                escape(transaction.phid.as_str())
+            )),
+        ],
+        _ => return Err(PageError::Fallback("a Herald rule transaction not ported")),
+    })
+}
+
+/// A transaction of the timeline with its title.
+struct Shown<'a> {
+    transaction: &'a Transaction,
+    pieces: Vec<Piece>,
+}
+
+/// `groupDisplayTransactions()` of the shown transactions: by author and
+/// content source, within two minutes of each other; each group sorted by
+/// ID (every rule transaction has the same strength).
+fn group(shown: Vec<Shown<'_>>) -> Vec<Vec<Shown<'_>>> {
+    let mut groups: Vec<Vec<Shown<'_>>> = Vec::new();
+    for item in shown {
+        let joins = groups.last().is_some_and(|group| {
+            group.iter().all(|other| {
+                other.transaction.author_phid == item.transaction.author_phid
+                    && other.transaction.content_source == item.transaction.content_source
+                    && (other.transaction.date_created - item.transaction.date_created).abs() <= 120
+            })
+        });
+        match groups.last_mut() {
+            Some(last) if joins => last.push(item),
+            _ => groups.push(vec![item]),
+        }
+    }
+    for group in &mut groups {
+        group.sort_by_key(|item| item.transaction.id);
+    }
+    groups
+}
+
+/// The rule's transactions the viewer can see, oldest first, with their
+/// titles, in display groups.
+async fn load_timeline<'a, S: WebState>(
+    state: &S,
+    scope: &Scope,
+    object: &Phid,
+    transactions: &'a [Transaction],
+) -> Result<Vec<Vec<Shown<'a>>>, PageError> {
+    let subjects: Vec<_> = transactions.iter().map(Transaction::subject).collect();
+    let visible = phab_app_differential::storage::visible_subjects(
+        state.database(),
+        state.config(),
+        &scope.viewer(),
+        &subjects,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let visible: Vec<&Transaction> = transactions
+        .iter()
+        .zip(visible)
+        .filter_map(|(transaction, visible)| visible.then_some(transaction))
+        .collect();
+    if visible.len() > TRANSACTION_PAGE {
+        return Err(PageError::Fallback("a long Herald rule timeline"));
+    }
+    let mut shown = Vec::new();
+    for transaction in visible {
+        if transaction.comment_phid.is_some() {
+            return Err(PageError::Fallback("a comment on a Herald rule"));
+        }
+        if ["core.silent", "core.mfa", "core.lock-override"]
+            .iter()
+            .any(|key| transaction.metadata_flag(key))
+        {
+            return Err(PageError::Fallback(
+                "silent, MFA or lock override transactions",
+            ));
+        }
+        if transaction.author_phid.phid_type() != PhidType::USER {
+            return Err(PageError::Fallback("a transaction by an application"));
+        }
+        if timeline::source_name(&transaction.content_source).is_none() {
+            return Err(PageError::Fallback("unusual content sources"));
+        }
+        if should_hide(transaction) {
+            continue;
+        }
+        shown.push(Shown {
+            transaction,
+            pieces: title(transaction, object)?,
+        });
+    }
+    Ok(group(shown))
+}
+
+/// Renders a title's pieces, links in order.
+fn render_title(
+    resources: &mut Resources,
+    handles: &PageHandles,
+    pieces: &[Piece],
+) -> Result<String, PageError> {
+    let mut html = String::new();
+    for piece in pieces {
+        match piece {
+            Piece::Html(text) => html.push_str(text),
+            Piece::Link(phid) => html.push_str(&handles.link(resources, phid, true)?),
+            Piece::Discard(phid) => {
+                resources.init_behavior("phui-hovercards");
+                resources.add_metadata(json!({"hovercardSpec": {"objectPHID": phid.as_str()}}));
+            }
+        }
+    }
+    Ok(html)
+}
+
+/// `GET /H<id>` in the Phabricator style.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP renders it in one method, whose order the metadata follows"
+)]
+pub(crate) async fn render<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: i64,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    viewer.require_application(state, APPLICATION).await?;
+    let database = state.database();
+    let rule = herald::load_rules(
+        database,
+        &RuleFilter {
+            ids: Some(&[id]),
+            ..RuleFilter::default()
+        },
+    )
+    .await?
+    .pop()
+    .ok_or(PageError::NotFound)?;
+    if rule.is_object_rule() {
+        return Err(PageError::Fallback("an object Herald rule"));
+    }
+    let scope = Scope::new(state, viewer);
+    let rule = visible_rules(state, &scope, vec![rule])
+        .await?
+        .pop()
+        .ok_or(PageError::PolicyDenied)?;
+    if rule.content_type != REVISIONS {
+        return Err(PageError::Fallback(
+            "a Herald rule of an adapter not ported",
+        ));
+    }
+    let valid_author = has_valid_author(state, &rule).await?;
+    let (conditions, actions) = herald::load_conditions_and_actions(database, rule.id).await?;
+    let is_personal = rule.rule_type == "personal";
+    let can_edit = can_edit(state, &scope, &rule).await?;
+    let curtain = ObjectCurtain::load(
+        state,
+        viewer,
+        &rule.phid,
+        is_personal && rule.author_phid == viewer.user.phid,
+    )
+    .await?;
+    let transactions = phab_app_harbormaster::web::transactions(
+        database,
+        TransactionTable::HeraldRule,
+        &rule.phid,
+    )
+    .await?;
+    let groups = load_timeline(state, &scope, &rule.phid, &transactions).await?;
+    let mut phids = description_phids(&conditions, &actions);
+    if is_personal {
+        phids.push(rule.author_phid.clone());
+    }
+    let authors: HashSet<Phid> = groups
+        .iter()
+        .flatten()
+        .map(|item| item.transaction.author_phid.clone())
+        .collect();
+    phids.extend(authors.iter().cloned());
+    let (rules, others): (Vec<Phid>, Vec<Phid>) = phids
+        .into_iter()
+        .partition(|phid| phid.phid_type() == PhidType::HERALD_RULE);
+    let mut handles = PageHandles::load(state, viewer, &others).await?;
+    for (phid, handle) in super::load_handles(state, &scope, &rules).await? {
+        let link = match handle.uri {
+            Some(uri) => Some((handle.full_name, uri, handle.closed)),
+            None if handle.name == "Restricted Herald Rule" => None,
+            None => return Err(PageError::Fallback("handles of objects which don't exist")),
+        };
+        handles.insert(phid, link, "Restricted Herald Rule");
+    }
+    let mut author_images = std::collections::HashMap::new();
+    let author_list: Vec<Phid> = authors.into_iter().collect();
+    for user in phab_auth::user::load_users_by_phid(database, &author_list).await? {
+        let image = phab_app_people::profile_image::cached_uri(database, state.config(), &user)
+            .await?
+            .ok_or(PageError::Fallback("profile images PHP must cache"))?;
+        author_images.insert(user.phid.clone(), (user.user_name.clone(), image));
+    }
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    // `newCurtainView()` gives the action list its ID.
+    let action_list_id = resources.unique_id();
+    let description = description(&mut resources, &handles, &rule, &conditions, &actions)?;
+    // `buildEvents()`: the titles, group by group.
+    let mut events = Vec::new();
+    for group in &groups {
+        let mut titles = Vec::new();
+        for item in group {
+            titles.push(Title {
+                html: render_title(&mut resources, &handles, &item.pieces)?,
+                icon: "fa-pencil",
+                color: None,
+            });
+        }
+        let first = group[0].transaction;
+        events.push(Event {
+            anchor: first.id,
+            phid: first.phid.as_str().to_owned(),
+            date: group
+                .iter()
+                .map(|item| item.transaction.date_created)
+                .min()
+                .unwrap_or_default(),
+            source: timeline::source_name(&first.content_source).unwrap_or_default(),
+            author: author_images.get(&first.author_phid).cloned(),
+            titles,
+        });
+    }
+
+    // `PHUITwoColumnView`: the property sections and the timeline, the
+    // curtain, then the header.
+    let mut details = vec![(
+        "Rule Type",
+        escape(rule_type_name(&rule.rule_type).unwrap_or_default()),
+    )];
+    if is_personal {
+        details.push((
+            "Author",
+            handles.link(&mut resources, &rule.author_phid, false)?,
+        ));
+    }
+    details.push((
+        "Applies To",
+        escape(adapter_name(&rule.content_type).unwrap_or_default()),
+    ));
+    let mut details_box = ObjectBox::new();
+    details_box.header = Some(Header::new("Details"));
+    details_box.background = Some("phui-box-blue-property".to_owned());
+    details_box.children =
+        Box::new(move |resources: &mut Resources| property_list(resources, &details));
+    let mut main = details_box.render(&mut resources);
+    let mut description_box = ObjectBox::new();
+    description_box.header = Some(Header::new("Description"));
+    description_box.background = Some("phui-box-blue-property".to_owned());
+    description_box.children = Box::new(move |resources: &mut Resources| {
+        resources.require("phui-property-list-view-css");
+        div(
+            "phui-property-list-section",
+            &div("phui-property-list-text-content", &description),
+        )
+    });
+    main.push_str(&description_box.render(&mut resources));
+    main.push_str(&timeline::render(
+        &mut resources,
+        &chrome,
+        &events,
+        &json!([]),
+        true,
+    ));
+    // `buildCurtain()`, then the actions of the event listeners.
+    let (disable_uri, disable_icon, disable_name) = if rule.is_disabled {
+        (
+            format!("/herald/disable/{id}/enable/"),
+            "fa-check",
+            "Enable Rule",
+        )
+    } else {
+        (
+            format!("/herald/disable/{id}/disable/"),
+            "fa-ban",
+            "Disable Rule",
+        )
+    };
+    let mut curtain_actions = vec![
+        Action {
+            icon: Some("fa-pencil".to_owned()),
+            disabled: !can_edit,
+            workflow: !can_edit,
+            ..Action::link("Edit Rule", format!("/herald/edit/{id}/"))
+        },
+        Action {
+            icon: Some(disable_icon.to_owned()),
+            disabled: !can_edit,
+            workflow: true,
+            ..Action::link(disable_name, disable_uri)
+        },
+    ];
+    curtain_actions.extend(curtain.actions());
+    let side = curtain_view(&mut resources, &action_list_id, &curtain_actions, &curtain);
+    let (status_icon, status_color, status_name) = if rule.is_disabled {
+        ("fa-ban", "red", "Disabled")
+    } else if !valid_author {
+        ("fa-user", "red", "Author Not Active")
+    } else {
+        ("fa-check", "bluegrey", "Active")
+    };
+    let (policy_icon, policy_name) = if state.config().allow_public() {
+        ("fa-globe", "Public (No Login Required)")
+    } else {
+        ("fa-users", "All Users")
+    };
+    let header = Header {
+        icon: Some("fa-bullhorn".to_owned()),
+        action_list_id: Some(action_list_id),
+        status: Some(Tag {
+            name: status_name.to_owned(),
+            icon: Some(status_icon.to_owned()),
+            color: Some(status_color.to_owned()),
+            view: TagView::default(),
+        }),
+        policy: Some((
+            rule.phid.as_str().to_owned(),
+            policy_icon.to_owned(),
+            policy_name.to_owned(),
+        )),
+        ..Header::new(rule.name.clone())
+    }
+    .render(&mut resources);
+    let body = crate::phui::views::two_column(&mut resources, &[], &main, &side, &header);
+    let page = Page {
+        title: rule.name.clone(),
+        application: &HERALD,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: HERALD.name.to_owned(),
+                href: Some("/herald/".to_owned()),
+                icon: Some(HERALD.icon.to_owned()),
+            },
+            Crumb {
+                name: format!("H{id}"),
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: None,
+        application_menu: ENGINE.navigation(None),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
+/// `PHUICurtainView`: the actions and the extensions' panels.
+fn curtain_view(
+    resources: &mut Resources,
+    action_list_id: &str,
+    actions: &[Action],
+    curtain: &ObjectCurtain,
+) -> String {
+    resources.require("phui-curtain-view-css");
+    let list = crate::phui::views::action_list_with_id(resources, actions, Some(action_list_id));
+    let panels = curtain.panels(resources);
+    let mut panels_html = String::new();
+    for (header, body) in panels {
+        let content = format!(
+            "{}{}",
+            div("phui-curtain-panel-header", &escape(&header)),
+            div("phui-curtain-panel-body", &body)
+        );
+        panels_html.push_str(&TagView::default().render(
+            resources,
+            "div",
+            Attrs::new().with("class", "phui-curtain-panel"),
+            Some(&content),
+        ));
+    }
+    let mut curtain_box = ObjectBox::new();
+    curtain_box
+        .classes
+        .push("phui-two-column-properties".to_owned());
+    curtain_box.children = Box::new(move |_| format!("{list}{panels_html}"));
+    let rendered = curtain_box.render(resources);
+    TagView::default().render(resources, "div", Attrs::new(), Some(&rendered))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn transaction(kind: &str, old: Value, new: Value, metadata: Value) -> Transaction {
+        Transaction {
+            id: 1,
+            phid: Phid::new("PHID-XACT-HRUL-test000000001"),
+            author_phid: Phid::new("PHID-USER-test000000000001"),
+            view_policy: "public".to_owned(),
+            edit_policy: "PHID-USER-test000000000001".to_owned(),
+            comment_phid: None,
+            transaction_type: kind.to_owned(),
+            old_value: old,
+            new_value: new,
+            metadata: match metadata {
+                Value::Object(map) => map,
+                _ => serde_json::Map::new(),
+            },
+            content_source: "web".to_owned(),
+            date_created: 0,
+        }
+    }
+
+    #[test]
+    fn creation_values_are_hidden() {
+        let create = json!({"core.create": true});
+        assert!(should_hide(&transaction(
+            "herald:name",
+            Value::Null,
+            json!("Rule"),
+            create.clone()
+        )));
+        assert!(!should_hide(&transaction(
+            "herald:edit",
+            json!({"conditions": []}),
+            json!({"conditions": []}),
+            create.clone()
+        )));
+        assert!(!should_hide(&transaction(
+            "core:create",
+            Value::Null,
+            Value::Null,
+            create
+        )));
+        assert!(!should_hide(&transaction(
+            "herald:name",
+            json!("A"),
+            json!("B"),
+            json!({})
+        )));
+    }
+
+    #[test]
+    fn titles_render_values() {
+        let object = Phid::new("PHID-HRUL-test000000000001");
+        let pieces = title(
+            &transaction("herald:name", json!("<a>"), json!("b"), json!({})),
+            &object,
+        )
+        .unwrap();
+        let html: String = pieces
+            .iter()
+            .filter_map(|piece| match piece {
+                Piece::Html(html) => Some(html.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            html,
+            " renamed this rule from <span class=\"phui-timeline-value\">&lt;a&gt;</span> to \
+             <span class=\"phui-timeline-value\">b</span>."
+        );
+        assert!(
+            title(
+                &transaction("core:subscribers", json!([]), json!([]), json!({})),
+                &object
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn groups_split_by_author_and_time() {
+        let mut first = transaction("core:create", Value::Null, Value::Null, json!({}));
+        let mut second = first.clone();
+        second.id = 2;
+        second.date_created = 100;
+        let mut third = first.clone();
+        third.id = 3;
+        third.date_created = 400;
+        first.id = 1;
+        let shown = [&first, &second, &third]
+            .into_iter()
+            .map(|transaction| Shown {
+                transaction,
+                pieces: Vec::new(),
+            })
+            .collect();
+        let groups = group(shown);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].len(), 2);
+    }
+}

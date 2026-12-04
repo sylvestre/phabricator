@@ -14,6 +14,7 @@ mod forms;
 mod lists;
 mod rule;
 mod rule_edit;
+mod rule_page;
 mod search;
 mod test_console;
 mod transcript;
@@ -35,6 +36,7 @@ pub(crate) use lists::{
 };
 pub(crate) use rule::show as rule;
 pub(crate) use rule_edit::{create as rule_create, edit as rule_edit};
+pub(crate) use rule_page::render as rule_phabricator;
 pub(crate) use test_console::test_console;
 pub(crate) use transcript::{show as transcript, show_view as transcript_view};
 pub(crate) use webhook_edit::edit as webhook_edit;

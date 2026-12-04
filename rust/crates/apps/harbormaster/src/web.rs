@@ -808,6 +808,8 @@ pub struct Transaction {
     pub new_value: Value,
     /// The decoded metadata.
     pub metadata: Map<String, Value>,
+    /// The `source` of the decoded `contentSource`, like `web`.
+    pub content_source: String,
     /// `dateCreated`.
     pub date_created: i64,
 }
@@ -829,6 +831,15 @@ impl Transaction {
             old_value: rows::json(row, "oldValue").unwrap_or(Value::Null),
             new_value: rows::json(row, "newValue").unwrap_or(Value::Null),
             metadata,
+            content_source: rows::json(row, "contentSource")
+                .ok()
+                .and_then(|source| {
+                    source
+                        .get("source")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .unwrap_or_default(),
             date_created: rows::int(row, "dateCreated")?,
         })
     }
@@ -862,7 +873,8 @@ pub async fn transactions(
 ) -> Result<Vec<Transaction>, DbError> {
     let sql = format!(
         "SELECT id, phid, authorPHID, viewPolicy, editPolicy, commentPHID, transactionType, \
-         oldValue, newValue, metadata, dateCreated FROM {} WHERE objectPHID = ? ORDER BY id ASC",
+         oldValue, newValue, contentSource, metadata, dateCreated FROM {} WHERE objectPHID = ? \
+         ORDER BY id ASC",
         database.table(table.location().0, table.location().1),
     );
     phab_db::sqlx::query(&sql)

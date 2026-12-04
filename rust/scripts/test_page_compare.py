@@ -51,6 +51,12 @@ class PhabricatorPagesTest(unittest.TestCase):
         self.assertIn("/notification/", pages)
         self.assertIn("/flag/", page_compare.PHABRICATOR_PAGES)
 
+    def test_herald_rules_are_checked(self):
+        self.assertIn("/H1", page_compare.PHABRICATOR_PAGES)
+        self.assertNotIn("/H16", page_compare.HERALD_RULE_PAGES)
+        _, pages = page_compare.phabricator_pages(["--viewer-pages", "valentin", "s"])
+        self.assertIn("/H28", pages)
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

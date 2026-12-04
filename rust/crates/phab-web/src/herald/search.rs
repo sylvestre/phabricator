@@ -25,7 +25,7 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 
 /// `PhabricatorHeraldApplication`.
-const HERALD: Application = Application {
+pub(super) const HERALD: Application = Application {
     class: super::APPLICATION,
     name: "Herald",
     icon: "fa-bullhorn",
@@ -45,7 +45,7 @@ const HERALD: Application = Application {
 
 /// `HeraldRuleSearchEngine`, with the utilities and webhooks Herald lists
 /// after its queries.
-const ENGINE: Engine = Engine {
+pub(super) const ENGINE: Engine = Engine {
     class: "HeraldRuleSearchEngine",
     base: "/herald/",
     application: &HERALD,

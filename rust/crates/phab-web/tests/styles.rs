@@ -1581,3 +1581,129 @@ async fn settings_pages_php_draws_differently_go_to_php() {
     );
     test_db.drop_databases().await;
 }
+
+/// A global rule naming a project alice can't see and a repository,
+/// which bob subscribed to and alice muted, edited by bob; alice's
+/// personal rule; a rule with a transaction not ported; an object
+/// rule; a rule alice flagged.
+async fn insert_herald_rules(test_db: &TestDatabase) {
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (3, 'Hush', 'PHID-PROJ-hush', 'x', 1, 1, '0', 'no-one', 'users', 'users', \
+               'project', 'red', 'k', 0, 0, 0, 'c', 0, 'k003', '{{}}', 'default', 'hush'); \
+             INSERT INTO `{{ns}}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy) VALUES \
+             (1, 'PHID-REPO-parity', 'Parity', 'PAR', NULL, 'git', \
+               '{{\"tracking-enabled\":\"active\"}}', 1, 1, 'users', 'users', 'users'); \
+             INSERT INTO `{{ns}}_herald`.herald_rule (id, name, authorPHID, contentType, \
+               mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, \
+               phid, isDisabled, triggerObjectPHID) VALUES \
+             (1, 'Tag <b>', '{BOB_PHID}', 'differential', 1, 38, 1, 1, 'every', 'global', \
+               'PHID-HRUL-one', 0, NULL), \
+             (2, 'Mine', '{ALICE_PHID}', 'differential', 0, 38, 1, 1, 'first', 'personal', \
+               'PHID-HRUL-two', 0, NULL), \
+             (3, 'Subscribed', '{BOB_PHID}', 'differential', 1, 38, 1, 1, 'every', 'global', \
+               'PHID-HRUL-three', 0, NULL), \
+             (4, 'Object', '{BOB_PHID}', 'differential', 1, 38, 1, 1, 'every', 'object', \
+               'PHID-HRUL-four', 0, 'PHID-PROJ-alpha'), \
+             (5, 'Flagged', '{BOB_PHID}', 'differential', 1, 38, 1, 1, 'every', 'global', \
+               'PHID-HRUL-five', 0, NULL); \
+             INSERT INTO `{{ns}}_herald`.herald_condition (id, ruleID, fieldName, fieldCondition, \
+               value) VALUES \
+             (1, 1, 'differential.revision.title', 'contains', '\"zz<b>\"'), \
+             (2, 1, 'projects', 'any', '[\"PHID-PROJ-alpha\",\"PHID-PROJ-hush\"]'), \
+             (3, 1, 'differential.revision.repository', 'isany', '[\"PHID-REPO-parity\"]'), \
+             (4, 2, 'rule', 'conditions', '\"PHID-HRUL-one\"'), \
+             (5, 3, 'always', 'unconditionally', 'null'), \
+             (6, 5, 'always', 'unconditionally', 'null'); \
+             INSERT INTO `{{ns}}_herald`.herald_action (id, ruleID, action, target) VALUES \
+             (1, 1, 'subscribers.add', '[\"{ALICE_PHID}\"]'), \
+             (2, 2, 'differential.reviewers.self.add', 'null'), \
+             (3, 3, 'nothing', 'null'), \
+             (4, 5, 'nothing', 'null'); \
+             INSERT INTO `{{ns}}_herald`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-HRUL-one', 21, '{BOB_PHID}', 1, 0), \
+             ('PHID-HRUL-one', 68, '{ALICE_PHID}', 1, 0); \
+             INSERT INTO `{{ns}}_flag`.flag (ownerPHID, type, objectPHID, reasonPHID, color, \
+               note, dateCreated, dateModified) VALUES \
+             ('{ALICE_PHID}', 'HRUL', 'PHID-HRUL-five', '{ALICE_PHID}', 0, '', 1, 1); \
+             INSERT INTO `{{ns}}_herald`.herald_ruletransaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-HRUL-1', '{BOB_PHID}', 'PHID-HRUL-one', 'public', '{BOB_PHID}', NULL, \
+               0, 'core:create', 'null', 'null', '{{\"source\":\"web\",\"params\":[]}}', \
+               '{{\"core.create\":true}}', 10, 10), \
+             ('PHID-XACT-HRUL-2', '{BOB_PHID}', 'PHID-HRUL-one', 'public', '{BOB_PHID}', NULL, \
+               0, 'herald:name', 'null', '\"Tag\"', '{{\"source\":\"web\",\"params\":[]}}', \
+               '{{\"core.create\":true}}', 10, 10), \
+             ('PHID-XACT-HRUL-3', '{BOB_PHID}', 'PHID-HRUL-one', 'public', '{BOB_PHID}', NULL, \
+               0, 'herald:name', '\"Tag\"', '\"Tag <b>\"', \
+               '{{\"source\":\"web\",\"params\":[]}}', '{{}}', 1000, 1000), \
+             ('PHID-XACT-HRUL-4', '{BOB_PHID}', 'PHID-HRUL-three', 'public', '{BOB_PHID}', \
+               NULL, 0, 'core:subscribers', '[]', '[]', '{{\"source\":\"web\",\"params\":[]}}', \
+               '{{}}', 10, 10)"
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn herald_rules_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    insert_herald_rules(&test_db).await;
+    assert_both_styles(
+        &test_db,
+        "/H1",
+        "\u{263f} Tag &lt;b&gt;",
+        &[
+            r#"<span class="phui-crumb-name"> H1</span>"#,
+            r#"<span class="phui-header-header"><span class="visual-only phui-icon-view phui-font-fa fa-bullhorn phui-header-icon" data-meta="0_"#,
+            r#"<a class="policy-link" href="/policy/explain/PHID-HRUL-one/view/" data-sigil="workflow">All Users</a>"#,
+            "Revision title contains zz&lt;b&gt;</div>",
+            r#"Project tags include any of <span class=""><a href="/tag/alpha/" class="phui-handle" data-sigil="hovercard""#,
+            "aria-hidden=\"true\"></span>Restricted Project</span></span></div>",
+            r#"Repository is any of <span class=""><a href="/diffusion/PAR/" class="phui-handle" data-sigil="hovercard""#,
+            ">rPAR Parity</a></span></div>",
+            r#"Add subscribers: <span class=""><a href="/p/alice/" class="phui-handle phui-link-person" data-sigil="hovercard""#,
+            // Only administrators manage global rules.
+            r#"<a href="/herald/edit/1/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+            "Unmute Notifications",
+            "Subscribe</button>",
+            r#"<a href="/p/bob/" class="phui-handle phui-link-person">bob</a>"#,
+            "</a> created this object.",
+            r#"</a> renamed this rule from <span class="phui-timeline-value">Tag</span> to <span class="phui-timeline-value">Tag &lt;b&gt;</span>."#,
+            r#"<div class="phui-timeline-event-view the-worlds-end"></div>"#,
+        ],
+    )
+    .await;
+    // The modern page doesn't render "Another Herald rule".
+    assert_page_contains(
+        &test_db,
+        "/H2",
+        &[
+            r#"<dt class="phui-property-list-key">Author </dt><dd class="phui-property-list-value"><a href="/p/alice/" class="phui-handle phui-link-person">alice</a> </dd>"#,
+            r#"Another Herald rule matches: <span class=""><a href="/H1" class="phui-handle" data-sigil="hovercard""#,
+            "Take these actions the first time this rule matches:",
+            "Automatically Subscribed",
+            r#"<a href="/herald/edit/2/" class="phabricator-action-view-item">"#,
+        ],
+    )
+    .await;
+    for (path, reason) in [
+        ("/H3", "a Herald rule transaction not ported"),
+        ("/H4", "an object Herald rule"),
+        ("/H5", "flagged objects"),
+        ("/H1?x=1", "query parameters"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db.drop_databases().await;
+}

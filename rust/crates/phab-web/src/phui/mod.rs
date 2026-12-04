@@ -14,6 +14,7 @@
 pub(crate) mod form;
 pub(crate) mod layout;
 pub(crate) mod page;
+pub(crate) mod timeline;
 pub(crate) mod views;
 
 use std::fmt::Write as _;
