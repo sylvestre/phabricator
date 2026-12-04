@@ -1845,8 +1845,8 @@ async fn repository_refs_render_in_both_styles() {
     test_db.drop_databases().await;
 }
 
-/// Files without an author: an image (2), a binary (3), text (4), a file
-/// attached to D1 (5) and one alice uploaded (6), with their blobs.
+/// Files: without an author, an image (2), a binary (3), text (4) and a
+/// file attached to D1 (5); and one alice uploaded (6); with their blobs.
 async fn insert_files(test_db: &TestDatabase) {
     test_db
         .execute(&format!(
@@ -1909,10 +1909,25 @@ async fn file_pages_render_in_both_styles() {
         ],
     )
     .await;
+    // Her own file: she edits it and changes its subscribers.
+    assert_both_styles(
+        &test_db,
+        "/F6",
+        "\u{21ea} alice.bin",
+        &[
+            r#"<div class="phui-curtain-panel-header">Authored By</div>"#,
+            "phui-curtain-object-ref-view phui-curtain-object-ref-view-highlighted",
+            r#"<td class="phui-curtain-object-ref-view-title-cell"><a href="/p/alice/" class="phui-handle phui-link-person">alice</a></td>"#,
+            r#"<a href="/file/edit/6/" class="phabricator-action-view-item"><span"#,
+            "Automatically Subscribed",
+            r#"<option value="subscriberPHIDs">Change Subscribers</option>"#,
+            r#"<form class="phui-comment-has-actions" action="/file/edit/6/comment/""#,
+        ],
+    )
+    .await;
     for (path, reason) in [
         ("/F4", "text documents"),
         ("/F5", "files attached to objects"),
-        ("/F6", "files with an author"),
         ("/F2?x=1", "query parameters"),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;

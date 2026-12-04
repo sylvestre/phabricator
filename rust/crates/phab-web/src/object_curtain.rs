@@ -6,6 +6,8 @@
 //! (`PhabricatorSubscriptionsCurtainExtension`).
 //!
 //! The revision page draws its own (`crate::revision_view`), with tags.
+//! [`user_ref()`] and [`ref_list()`] draw the users of other panels, like
+//! a file's author.
 //!
 //! Left to PHP (`421`): objects with referenced files or flagged by the
 //! viewer, subscribers other than users who can be reached, more than
@@ -28,10 +30,138 @@ use crate::viewer::WebUser;
 /// `$max_visible` of the subscribers panel.
 const VISIBLE_SUBSCRIBERS: usize = 8;
 
-/// A subscriber the panel shows: their handle and profile image.
-struct Subscriber {
-    handle: Handle,
-    image: String,
+/// A user a curtain panel shows (`PHUICurtainObjectRefView`): their
+/// handle, profile image and account.
+pub(crate) struct UserRef {
+    pub(crate) handle: Handle,
+    pub(crate) image: String,
+    pub(crate) user: phab_auth::User,
+}
+
+/// The users' refs, in the order of `phids`: users Rust can't show, or
+/// whose profile image PHP must cache, go to PHP.
+pub(crate) async fn load_user_refs<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phids: &[Phid],
+) -> Result<Vec<UserRef>, PageError> {
+    let database = state.database();
+    let handles = crate::hovercard::load_handles(state, viewer, phids).await?;
+    let users: HashMap<Phid, phab_auth::User> =
+        phab_auth::user::load_users_by_phid(database, phids)
+            .await?
+            .into_iter()
+            .map(|user| (user.phid.clone(), user))
+            .collect();
+    let mut refs = Vec::new();
+    for phid in phids {
+        let (Some(handle), Some(user)) = (handles.get(phid), users.get(phid)) else {
+            return Err(PageError::Fallback("users Rust can't show in a curtain"));
+        };
+        let image = phab_app_people::profile_image::cached_uri(database, state.config(), user)
+            .await?
+            .ok_or(PageError::Fallback("profile images PHP must cache"))?;
+        refs.push(UserRef {
+            handle: handle.clone(),
+            image,
+            user: user.clone(),
+        });
+    }
+    Ok(refs)
+}
+
+/// `PHUICurtainObjectRefView` of a user, highlighted for the viewer, with
+/// the rendered date of `setEpoch()` under the name.
+pub(crate) fn user_ref(
+    resources: &mut Resources,
+    user_ref: &UserRef,
+    highlighted: bool,
+    epoch: Option<&str>,
+) -> String {
+    let handle = &user_ref.handle;
+    let class = if highlighted {
+        "phui-curtain-object-ref-view phui-curtain-object-ref-view-highlighted"
+    } else {
+        "phui-curtain-object-ref-view"
+    };
+    TagView::default().render_lazy(
+        resources,
+        "div",
+        Attrs::new().with("class", class),
+        |resources| {
+            resources.require("phui-curtain-object-ref-view-css");
+            let more_rows = epoch.map(|epoch| {
+                phutil_tag(
+                    "tr",
+                    &Attrs::new(),
+                    Some(&phutil_tag(
+                        "td",
+                        &Attrs::new().with("class", "phui-curtain-object-ref-view-epoch-cell"),
+                        Some(epoch),
+                    )),
+                )
+            });
+            let image = javelin_tag(
+                resources,
+                "a",
+                Attrs::new()
+                    .with(
+                        "style",
+                        format!("background-image: url({})", user_ref.image),
+                    )
+                    .with("href", &handle.uri)
+                    .with("aural", false),
+                None,
+            );
+            let title = crate::hovercard::handle_link(resources, handle, false);
+            let (rowspan, row_class) = if more_rows.is_some() {
+                (Some("2"), "phui-curtain-object-ref-view-with-content")
+            } else {
+                (None, "phui-curtain-object-ref-view-without-content")
+            };
+            let row = phutil_tag(
+                "tr",
+                &Attrs::new().with("class", row_class),
+                Some(&format!(
+                    "{}{}",
+                    phutil_tag(
+                        "td",
+                        &Attrs::new()
+                            .with("rowspan", rowspan)
+                            .with("class", "phui-curtain-object-ref-view-image-cell"),
+                        Some(&image),
+                    ),
+                    phutil_tag(
+                        "td",
+                        &Attrs::new().with("class", "phui-curtain-object-ref-view-title-cell"),
+                        Some(&title),
+                    ),
+                )),
+            );
+            let body = format!("{row}{}", more_rows.unwrap_or_default());
+            Some(phutil_tag(
+                "table",
+                &Attrs::new(),
+                Some(&phutil_tag("tbody", &Attrs::new(), Some(&body))),
+            ))
+        },
+    )
+}
+
+/// `PHUICurtainObjectRefListView` of rendered refs, "None" without any.
+pub(crate) fn ref_list(resources: &mut Resources, refs: &str) -> String {
+    resources.require("phui-curtain-object-ref-view-css");
+    let refs = if refs.is_empty() {
+        div("phui-curtain-object-ref-list-view-empty", "None")
+    } else {
+        refs.to_owned()
+    };
+    TagView::default().render(
+        resources,
+        "div",
+        Attrs::new().with("class", "phui-curtain-object-ref-list-view"),
+        Some(&refs),
+    )
 }
 
 /// Leaves to PHP the objects with referenced files and those the viewer
@@ -85,7 +215,9 @@ pub(crate) struct ObjectCurtain {
     subscribed: bool,
     muted: bool,
     /// Sorted as the panel shows them.
-    subscribers: Vec<Subscriber>,
+    subscribers: Vec<UserRef>,
+    /// The subscribers' PHIDs, as the edges list them.
+    subscriber_phids: Vec<Phid>,
 }
 
 impl ObjectCurtain {
@@ -139,27 +271,7 @@ impl ObjectCurtain {
             return Err(PageError::Fallback("subscribers other than users"));
         }
         let subscribed = subscriber_phids.contains(&viewer.user.phid);
-        let handles = crate::hovercard::load_handles(state, viewer, &subscriber_phids).await?;
-        let users: HashMap<Phid, phab_auth::User> =
-            phab_auth::user::load_users_by_phid(database, &subscriber_phids)
-                .await?
-                .into_iter()
-                .map(|user| (user.phid.clone(), user))
-                .collect();
-        let mut subscribers = Vec::new();
-        for subscriber in &subscriber_phids {
-            let (Some(handle), Some(user)) = (handles.get(subscriber), users.get(subscriber))
-            else {
-                return Err(PageError::Fallback("subscribers Rust can't show"));
-            };
-            let image = phab_app_people::profile_image::cached_uri(database, state.config(), user)
-                .await?
-                .ok_or(PageError::Fallback("profile images PHP must cache"))?;
-            subscribers.push(Subscriber {
-                handle: handle.clone(),
-                image,
-            });
-        }
+        let mut subscribers = load_user_refs(state, viewer, &subscriber_phids).await?;
         // `sortSubscriberPHIDs()` with handles: the viewer first, then
         // users by name.
         subscribers.sort_by_cached_key(|subscriber| {
@@ -176,7 +288,21 @@ impl ObjectCurtain {
             subscribed,
             muted,
             subscribers,
+            subscriber_phids,
         })
+    }
+
+    /// The subscribers' accounts, as the edges list them.
+    pub(crate) fn subscriber_users(&self) -> Vec<&phab_auth::User> {
+        self.subscriber_phids
+            .iter()
+            .filter_map(|phid| {
+                self.subscribers
+                    .iter()
+                    .find(|subscriber| subscriber.handle.phid == *phid)
+                    .map(|subscriber| &subscriber.user)
+            })
+            .collect()
     }
 
     /// The subscription, mute and flag actions, after the controller's.
@@ -272,72 +398,17 @@ impl ObjectCurtain {
 
     /// The "Referenced Files" and "Subscribers" panels.
     fn panels(&self, resources: &mut Resources) -> Vec<(String, String)> {
-        resources.require("phui-curtain-object-ref-view-css");
-        let files = TagView::default().render(
-            resources,
-            "div",
-            Attrs::new().with("class", "phui-curtain-object-ref-list-view"),
-            Some(&div("phui-curtain-object-ref-list-view-empty", "None")),
-        );
+        let files = ref_list(resources, "");
         let mut refs = String::new();
         for subscriber in &self.subscribers {
-            let handle = &subscriber.handle;
-            let image = javelin_tag(
+            refs.push_str(&user_ref(
                 resources,
-                "a",
-                Attrs::new()
-                    .with(
-                        "style",
-                        format!("background-image: url({})", subscriber.image),
-                    )
-                    .with("href", &handle.uri)
-                    .with("aural", false),
+                subscriber,
+                subscriber.handle.phid == self.viewer,
                 None,
-            );
-            let title = crate::hovercard::handle_link(resources, handle, false);
-            let row = phutil_tag(
-                "tr",
-                &Attrs::new().with("class", "phui-curtain-object-ref-view-without-content"),
-                Some(&format!(
-                    "{}{}",
-                    phutil_tag(
-                        "td",
-                        &Attrs::new().with("class", "phui-curtain-object-ref-view-image-cell"),
-                        Some(&image),
-                    ),
-                    phutil_tag(
-                        "td",
-                        &Attrs::new().with("class", "phui-curtain-object-ref-view-title-cell"),
-                        Some(&title),
-                    ),
-                )),
-            );
-            let table = phutil_tag(
-                "table",
-                &Attrs::new(),
-                Some(&phutil_tag("tbody", &Attrs::new(), Some(&row))),
-            );
-            let class = if handle.phid == self.viewer {
-                "phui-curtain-object-ref-view phui-curtain-object-ref-view-highlighted"
-            } else {
-                "phui-curtain-object-ref-view"
-            };
-            refs.push_str(&TagView::default().render(
-                resources,
-                "div",
-                Attrs::new().with("class", class),
-                Some(&table),
             ));
         }
-        if refs.is_empty() {
-            refs = div("phui-curtain-object-ref-list-view-empty", "None");
-        }
-        let subscribers = TagView::default().render(
-            resources,
-            "div",
-            Attrs::new().with("class", "phui-curtain-object-ref-list-view"),
-            Some(&refs),
-        );
+        let subscribers = ref_list(resources, &refs);
         vec![
             ("Referenced Files".to_owned(), files),
             ("Subscribers".to_owned(), subscribers),

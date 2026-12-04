@@ -6,14 +6,13 @@
 //! Metadata" box with its "Details" and "Attached" tabs, the empty timeline
 //! and the comment form ([`crate::phui::comment`]), the curtain (the file's
 //! actions, then subscriptions, mute and flag, and the "Size",
-//! "Dimensions", "Referenced Files" and "Subscribers" panels) and the
-//! header.
+//! "Dimensions", "Referenced Files" and "Subscribers" panels, after the
+//! author's) and the header. The author can edit the file, and changes its
+//! subscribers from the comment form.
 //!
 //! Left to PHP (`421`), on top of what the chrome can't draw
 //! ([`crate::phui::page::Chrome`]) and what [`ObjectCurtain`] doesn't draw:
-//! query strings, files with an author (the "Authored By" panel, the
-//! author's edit actions and comment actions), temporary and partial
-//! files, files attached to objects, files with transactions, chunked
+//! query strings, authors Rust can't show, temporary and partial files, files attached to objects, files with transactions, chunked
 //! files and storage Rust doesn't read, view policies other than global
 //! ones, text (the source engine highlights with Pygments), and PDFs (the
 //! PDF engine renders a `PhabricatorFileLinkView`).
@@ -30,8 +29,8 @@ use super::{APPLICATION, load_visible};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::method_error;
-use crate::object_curtain::ObjectCurtain;
-use crate::phui::comment::{self, CommentForm};
+use crate::object_curtain::{self, ObjectCurtain};
+use crate::phui::comment::{self, CommentActions, CommentForm, tokenizer_action};
 use crate::phui::layout::{self, Tab, Table};
 use crate::phui::page::{self, Chrome, Page};
 use crate::phui::views::{Action, Button, Crumb, Header, Icon, ObjectBox, property_list};
@@ -420,6 +419,30 @@ fn dimensions(file: &File) -> Result<Option<String>, PageError> {
     )))
 }
 
+/// `PhabricatorTypeaheadTokenView::getWireFormat()` of a user's token.
+fn user_token(user: &phab_auth::User) -> Value {
+    let name = if user.real_name.is_empty() {
+        user.user_name.clone()
+    } else {
+        format!("{} ({})", user.user_name, user.real_name)
+    };
+    json!([
+        null,
+        null,
+        user.phid.as_str(),
+        null,
+        name,
+        null,
+        null,
+        null,
+        "fa-user",
+        null,
+        null,
+        "blue",
+        "object"
+    ])
+}
+
 /// Whether the file is attached to, or referenced by, any object.
 async fn has_attachments<S: WebState>(state: &S, file: &File) -> Result<bool, PageError> {
     let database = state.database();
@@ -470,9 +493,6 @@ pub(crate) async fn render<S: WebState>(
         return Err(PageError::NotFound);
     }
     let file = load_visible(state, viewer, &phid).await?;
-    if file.author_phid.is_some() {
-        return Err(PageError::Fallback("files with an author"));
-    }
     if details.ttl.is_some() || file.is_partial {
         return Err(PageError::Fallback("temporary and partial files"));
     }
@@ -498,7 +518,16 @@ pub(crate) async fn render<S: WebState>(
     let kind = Kind::of(&file, config)?;
     let policy = view_policy(&file, config)?;
     let dimensions = dimensions(&file)?;
-    let curtain = ObjectCurtain::load(state, viewer, &phid, false).await?;
+    // `hasAutomaticCapability()` and `isAutomaticallySubscribed()`: the
+    // author.
+    let can_edit = file.author_phid.as_ref() == Some(&viewer.user.phid);
+    let author = match &file.author_phid {
+        Some(author) => object_curtain::load_user_refs(state, viewer, std::slice::from_ref(author))
+            .await?
+            .pop(),
+        None => None,
+    };
+    let curtain = ObjectCurtain::load(state, viewer, &phid, can_edit).await?;
     let draft = comment::load_draft(
         state,
         ("file", "file_transaction"),
@@ -564,6 +593,28 @@ pub(crate) async fn render<S: WebState>(
         &json!([]),
         false,
     ));
+    // `renderCommentPanel()`: the author changes the subscribers; the
+    // actions render with the form.
+    let comment_actions = can_edit.then(|| {
+        let values: Vec<(String, Value)> = curtain
+            .subscriber_users()
+            .into_iter()
+            .map(|user| (user.phid.as_str().to_owned(), user_token(user)))
+            .collect();
+        vec![(
+            "subscriberPHIDs".to_owned(),
+            tokenizer_action(
+                &mut resources,
+                "subscriberPHIDs",
+                "Change Subscribers",
+                "PhabricatorMetaMTAMailableDatasource",
+                "Type a user, project, package, or mailing list name...",
+                None,
+                &values,
+            ),
+        )]
+    });
+    let view_data = json!([]);
     main.push_str(&comment::render(
         &mut resources,
         &CommentForm {
@@ -575,7 +626,11 @@ pub(crate) async fn render<S: WebState>(
             draft: &draft,
             chunk_threshold,
             submit: "Submit",
-            actions: None,
+            actions: comment_actions.map(|actions| CommentActions {
+                actions,
+                groups: &[],
+                view_data: &view_data,
+            }),
         },
     ));
 
@@ -594,13 +649,13 @@ pub(crate) async fn render<S: WebState>(
     }];
     actions.push(Action {
         icon: Some("fa-pencil".to_owned()),
-        disabled: true,
-        workflow: true,
+        disabled: !can_edit,
+        workflow: !can_edit,
         ..Action::link("Edit File", format!("/file/edit/{id}/"))
     });
     actions.push(Action {
         icon: Some("fa-times".to_owned()),
-        disabled: true,
+        disabled: !can_edit,
         workflow: true,
         ..Action::link("Delete File", format!("/file/delete/{id}/"))
     });
@@ -609,10 +664,24 @@ pub(crate) async fn render<S: WebState>(
         ..Action::link("View Transforms", format!("/file/transforms/{id}/"))
     });
     actions.extend(curtain.actions());
-    let mut panels = vec![(
+    let mut panels = Vec::new();
+    if let Some(author) = &author {
+        let epoch = chrome.dual_datetime(&mut resources, details.date_created);
+        let author_ref = object_curtain::user_ref(
+            &mut resources,
+            author,
+            author.handle.phid == viewer.user.phid,
+            Some(&epoch),
+        );
+        panels.push((
+            "Authored By".to_owned(),
+            object_curtain::ref_list(&mut resources, &author_ref),
+        ));
+    }
+    panels.push((
         "Size".to_owned(),
         escape(&files::format_bytes(file.byte_size)),
-    )];
+    ));
     if let Some(dimensions) = dimensions {
         panels.push(("Dimensions".to_owned(), escape(&dimensions)));
     }
