@@ -61,6 +61,15 @@ class PhabricatorPagesTest(unittest.TestCase):
             self.assertTrue(all(page.startswith("/") for page in pages), name)
             self.assertEqual(len(pages), len(set(pages)), name)
 
+    def test_responses_split_on_crlf_as_bytes(self):
+        raw = (b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 421 Misdirected\r\n"
+               b"X-Phab-Style: phabricator\r\n\r\n<p>a\r\nb \xc3\xa9</p>")
+        status, head, body = page_compare.split_response(raw)
+        self.assertEqual(status, "421")
+        self.assertIn("X-Phab-Style: phabricator", head)
+        self.assertEqual(body, "<p>a\r\nb \u00e9</p>")
+        self.assertEqual(page_compare.split_response(b"")[0], "?")
+
     def test_the_brand_is_replaced(self):
         page = ('<a class="phabricator-main-menu-brand" href="/"><span>Fabrique</span></a>'
                 '<a href="/">x</a>')

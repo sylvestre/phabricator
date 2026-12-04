@@ -176,6 +176,20 @@ def fetch(path, phsid, rust):
     return status, body
 
 
+def split_response(raw):
+    """The status, headers and body of what `curl -D -` printed, as bytes:
+    the last response's (after `100 Continue` and the like).
+
+    The output is split as bytes: decoded as text, Python would turn the
+    CRLF separators into newlines and the body would never be found."""
+    head, _, body = raw.partition(b"\r\n\r\n")
+    while body.startswith(b"HTTP/"):
+        head, _, body = body.partition(b"\r\n\r\n")
+    head = head.decode("latin-1")
+    status = head.split(" ")[1] if " " in head else "?"
+    return status, head, body.decode("utf-8", errors="replace")
+
+
 def fetch_phabricator(path, phsid, rust):
     """The page and whether Rust drew it, in the default style."""
     headers = ["-b", f"phsid={phsid}" + ("; phab_ui=rust" if rust else "")]
@@ -183,11 +197,8 @@ def fetch_phabricator(path, phsid, rust):
         headers += ["-H", "X-Phab-Skip-Rust: 1"]
     done = subprocess.run(
         ["curl", "-s", "-D", "-", "-x", PROXY] + headers + [STACK + path],
-        capture_output=True, text=True, errors="replace")
-    head, _, body = done.stdout.partition("\r\n\r\n")
-    while body.startswith("HTTP/"):
-        head, _, body = body.partition("\r\n\r\n")
-    status = head.split(" ")[1] if " " in head else "?"
+        capture_output=True)
+    status, head, body = split_response(done.stdout)
     served = "x-phab-style: phabricator" in head.lower()
     body = BRAND.sub("BRAND", re.sub(r"B@[a-z0-9]+", "CSRF", body), count=1)
     return status, body, served
