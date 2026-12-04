@@ -11,6 +11,7 @@
 //! [`Resources`], which counts the IDs and collects the metadata, the
 //! behaviors and the resources the views require.
 
+pub(crate) mod comment;
 pub(crate) mod form;
 pub(crate) mod layout;
 pub(crate) mod page;
