@@ -840,6 +840,14 @@ pub(crate) async fn render<S: WebState>(
     if setting("nav-collapsed").is_some_and(|value| phab_core::php::is_truthy(&value)) {
         return Err(PageError::Fallback("the paths panel shown"));
     }
+    // `newEditorURIEngine()`: in a repository, the changesets carry the
+    // viewer's external editor links (`editorURITemplate`), from PHP's
+    // settings cache.
+    if repository.is_some()
+        && setting("editor").is_some_and(|value| phab_core::php::is_truthy(&value))
+    {
+        return Err(PageError::Fallback("an external editor setting"));
+    }
     let width = match setting("filetree.width") {
         None => 240,
         Some(Value::Number(number)) => number.as_i64().unwrap_or(0),

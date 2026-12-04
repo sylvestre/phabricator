@@ -1258,6 +1258,21 @@ async fn the_revision_page_renders_custom_policies_and_repositories() {
         ],
     )
     .await;
+    // In a repository, an external editor setting gives the changesets
+    // editor links.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user_preferences (phid, userPHID, preferences, \
+               dateCreated, dateModified, builtinKey) VALUES \
+             ('PHID-PSET-alice', '{ALICE_PHID}', '{{\"editor\":\"txmt://open/?url=%f\"}}', 1, \
+               1, NULL)"
+        ))
+        .await;
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "an external editor setting");
+    test_db
+        .execute("DELETE FROM `{ns}_user`.user_preferences")
+        .await;
     // Without changesets, the table of contents has no data.
     test_db
         .execute("DELETE FROM `{ns}_differential`.differential_changeset")
