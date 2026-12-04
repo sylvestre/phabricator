@@ -1734,3 +1734,22 @@ mute, custom policies, saved query order and builtin query removal and space cre
 those partial rows: commit inline comments and the commit comment form, the 3 Conduit methods (`conduit.connect`, `conduit.getcertificate`,
 `reviewhelper.request`), the admin and auth pages (behind the W7 review), and the user decisions
 (W7/MFA/settings review, the demo date, W15).
+
+## 2026-12-04 (evening): verified on the dev stack and routed
+
+- Close-on-commit against PHP on the dev stack (`/var/repo/2-binary` built with
+  `seed-dev-git-repo.sh --binary`): `update-after-commit.json` and `--update-after-commit` 20
+  same, 4 left to PHP, 0 different. Conduit writes touching diffs (`creatediff`, `mozphab`,
+  `mozphab-jj`, `stack`), after the `local:commits` change of `update.rs`: 75 same, 16 left
+  to PHP, 0 different.
+- The forms above against PHP: admin's session (`mute`, `policy-edit`,
+  `revision-edit-policies`, `saved-query-order`, `spaces-create`, `spaces`,
+  `harbormaster-edit-forms`, `herald-webhook-forms`, `people-admin`, `revision-edit`) 61 same,
+  55 left to PHP, 0 different; alice's (the `-alice` files) 23 same, 30 left to PHP, 0
+  different; Conduit (`revision-policies`, `policies`, `fields`, `creatediff`) 57 same, 13
+  left to PHP, 0 different.
+- Routed (`rust/nginx/rust-web.conf`, checks in `test-nginx-routing.sh`, 318 ok): muting
+  revisions, the custom policy dialog, ordering saved queries and disabling builtin ones by
+  key, creating, editing, archiving and activating spaces, the edit forms of build plans,
+  build steps and webhooks, disabling and disapproving users.
+- Inventory: web 63 Rust / 212 partial / 17 ported not routed / 80 not ported.
