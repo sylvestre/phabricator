@@ -1671,3 +1671,66 @@ it, so W13 no longer leaves close-on-commit to PHP.
   a revision), 0 different. Found by the comparison: the temporary file of a binary compared
   with the revision's shares the storage of the diff's file of the same content, so the files
   are stored one after the other rather than planned against the database as it was.
+
+## 2026-12-04 (later): the remaining user-facing web writes
+
+- **Mute** (`/subscriptions/mute/<phid>/`, `crates/phab-web/src/mute.rs`): the dialog (modern
+  style) and the post, a hidden `core:edge` transaction of `PhabricatorMutedByEdgeType` (68)
+  through the revision editor (`edit/mute.rs`, a new `Action::Mute`): the edge and its inverse
+  (67) in the user database, no inverse transaction (PHP records none for users), Herald, the
+  saved revision, and the publish task with `mailMutedPHIDs` as the edit leaves them. Other
+  objects, hidden revisions and workflow requests go to PHP.
+- **Custom policies** (`/policy/edit/...`, `policy_edit.rs`): the dialog as a modern page (the
+  rules as the JSON PHP's rule editor posts, `default`) and the post, a `PHID-PLCY` row stored as
+  `policy.create` stores it (`phab_app_policy::create::create()`, now shared), answered with
+  PHP's `AphrontAjaxResponse` for the Rust page and for the workflow posts of PHP's policy
+  controls alike. Revisions (an object the viewer sees, or the type), projects and users, with
+  the rules Mozilla uses (users, any/all projects, administrators, reviewers, subscribers,
+  project members; the dev stack's policies use projects, subscribers and reviewers). The lunar
+  phase, `select:project` (which saves the viewer's favorite projects), other types and what PHP
+  refuses go to PHP.
+- Forms which take custom policies now: the revision edit form, and `differential.revision.edit`,
+  change the view and edit policies (`edit/policies.rs`: `core:view-policy` and
+  `core:edit-policy` between the reviewers and the tags, `CAN_EDIT` required, the actor must keep
+  the capability under the new policy as `requireCapabilityWithForcedPolicy()` checks; object
+  policies, policies which don't exist, changes with subscriber or reviewer edits (PHP's rule
+  hints) and new view policies which would scramble attached files' secrets go to PHP);
+  `differential.createrawdiff` and the diff form take a custom view policy (checked by the policy
+  filter on the new diff); the space form keeps a space's custom policies.
+- **Saved query order and builtin queries** (`saved_queries.rs`): the engines of Rust's pages
+  share one list of their builtin queries (`search_engines.rs`, `getBuiltinQueryNames()` of a
+  logged-in viewer, the administrators' approval queue apart), which the search pages read too.
+  `/search/order/<engine>/` saves every query of `loadAllNamedQueries()` again with its new
+  sequence and stores the builtin queries without rows as global rows, for any viewer, as PHP
+  does; `/search/delete/key/<key>/<engine>/` stores a builtin query as a disabled global row, for
+  administrators; `/search/default/` pins builtin queries without rows too. Found while testing:
+  Mozilla's revision keys (`action-with-needs-changes`, `action-not-accepted`) are longer than
+  `queryKey` (`text12`), so PHP fails, under `STRICT_ALL_TABLES`, when it stores them (ordering
+  Differential's queries, disabling those two by key) after saving the queries before them:
+  left to PHP.
+- **Space creation** (`/spaces/create/`, `/spaces/edit/`): the form with the application's
+  default policies, and the post creating the space (`spaces:name`, `core:view-policy`,
+  `core:edit-policy`, `spaces:default` for the first space) for viewers with "Can Create Spaces".
+- **Not ported: commit inline comments** (`/diffusion/inline/edit/<phid>/`): the Ajax editor of
+  PHP's commit page, which the Rust commit page doesn't have. Its operations which answer with
+  the editor's or the comment's markup can't be answered exactly, and the others would need
+  `DiffusionDiffInlineCommentQuery`'s context cache, audit inline rows and the commit's draft
+  engine for drafts only the commit comment form (left to PHP) publishes; Mozilla audits no
+  commits (the dev stack has no audit comment).
+- Parity scenarios (to run against PHP, the `-alice` files with alice's session, the others
+  with admin's): `parity/web-writes/mute{,-alice}.json`, `policy-edit{,-alice}.json`,
+  `revision-edit-policies{,-alice}.json`, `saved-query-order{,-alice}.json`,
+  `spaces-create{,-alice}.json`, and the Conduit `parity/writes/revision-policies.json`.
+  Not run against PHP yet.
+- Routed already, so changed by this work once merged (verify first): the revision edit form
+  (policy changes), `differential.revision.edit` (`view`, `edit`), `differential.createrawdiff`
+  and the diff form (custom view policies), `/search/default/` (builtin queries without rows).
+- Inventory: web 63 Rust / 200 partial / 29 ported not routed / 80 not ported.
+
+The "What is left" list of 2026-11-25 is out of date: close-on-commit is done (2026-12-04);
+mute, custom policies, saved query order and builtin query removal and space creation are done
+(above); Herald rules, comment edits and dashboard edits are partly ported since (their rows in
+`rust/PORT_INVENTORY.md` say what each leaves to PHP). Left, besides routing what is ported and
+those partial rows: commit inline comments and the commit comment form, the 3 Conduit methods (`conduit.connect`, `conduit.getcertificate`,
+`reviewhelper.request`), the admin and auth pages (behind the W7 review), and the user decisions
+(W7/MFA/settings review, the demo date, W15).

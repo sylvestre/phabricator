@@ -87,6 +87,10 @@ Pages ported so far (modern style):
 | `/harbormaster/lint/<id>/`, `/harbormaster/unit/<id>/`, `/harbormaster/unit/view/<id>/` | All the lint messages and unit test results of a buildable, and one test result |
 | `/portal/view/<id>/`, `/project/<id>/item/`, `/home/menu/`, `/favorites/menu/` | Profile menus: an item's page (`view/<item>/`), the edit modes (`configure/`) and the items of a mode (`configure/{global,custom}/`) |
 | `/settings/user/<user>/page/<panel>/` | Own settings: Date and Time, Language, Diff and Display Preferences, Email Delivery, Format and Preferences (saved in Rust, as PHP's editor writes them), and the lists of email addresses, MFA factors, Conduit API tokens and sessions |
+| `/subscriptions/mute/<phid>/` | Muting and unmuting a revision (`mute.rs`, through the revision editor) |
+| `/policy/edit/{object,type,template}/<...>/` | The custom policy dialog (`policy_edit.rs`): the rules as JSON, as PHP's rule editor posts them; saving answers the new `PHID-PLCY` as PHP's dialog does, and the revision form, `differential.createrawdiff` and the space forms take such policies |
+| `/spaces/create/` | Creating a space, the default one first (`system/spaces_edit.rs`) |
+| `/search/order/<engine>/`, `/search/delete/key/<key>/<engine>/` | The order of saved and builtin queries, and disabling a builtin query, from the engines' one list of builtin queries (`search_engines.rs`) |
 
 Stories, transactions and parts of a page that aren't ported are left out
 with a link to the old interface.
