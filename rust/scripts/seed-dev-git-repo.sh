@@ -4,6 +4,7 @@
 # parity/diffusion-git.json replays against:
 #
 #   rust/scripts/seed-dev-git-repo.sh [directory]   # default /var/repo/2
+#   rust/scripts/seed-dev-git-repo.sh /var/repo/2-binary --binary
 #
 # Authors, committers and dates are fixed, so the commit hashes are the
 # same everywhere and the scenarios can name them. The directory must not
@@ -19,9 +20,15 @@
 #   |/
 #   * Add a.txt and a link               (tag v2, annotated)
 #   * Add the README                     (tag v1, lightweight)
+#
+# With --binary, master gets two more commits, "Add a binary" (blob.bin,
+# and a line of README) then "Change the binary": the working copy of the
+# binary scenarios of parity/workers/update-after-commit.json, which point
+# R2 at /var/repo/2-binary/.
 set -eu
 
 target=${1:-/var/repo/2}
+binary=${2:-}
 if [ -e "$target" ]; then
   echo "$target already exists" >&2
   exit 1
@@ -63,5 +70,15 @@ git rm --quiet dir/a.txt
 commit 1794600300 "Delete a.txt"
 GIT_AUTHOR_DATE="1794600400 +0000" GIT_COMMITTER_DATE="1794600400 +0000" \
   git merge --quiet --no-ff --no-gpg-sign -m "Merge branch 'feature'" feature
+
+if [ "$binary" = --binary ]; then
+  printf '\000\001\002binary\377' > blob.bin
+  printf 'Hello\nWorld\nAgain\n' > README
+  git add blob.bin README
+  commit 1794600500 "Add a binary"
+  printf '\000\001\002BINARY\377\376' > blob.bin
+  git add blob.bin
+  commit 1794600600 "Change the binary"
+fi
 
 git log --format='%H %s' --all

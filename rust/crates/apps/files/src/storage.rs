@@ -414,6 +414,13 @@ impl Prepared {
         &self.phid
     }
 
+    /// The file, which gets `phid` once written.
+    #[must_use]
+    pub fn with_phid(mut self, phid: Phid) -> Self {
+        self.phid = phid;
+        self
+    }
+
     /// `byteSize`.
     pub fn byte_size(&self) -> u64 {
         self.row.byte_size

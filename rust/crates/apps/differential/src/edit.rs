@@ -41,9 +41,10 @@
 //! `differential.updaterevision` (the diff and every field of the message)
 //! is ported when the fields with an effect are.
 //!
-//! The daemons' edits, by the omnipotent viewer acting as an application:
-//! the `harbormaster:buildable` transaction Harbormaster publishes
-//! ([`publish_buildable()`]).
+//! The daemons' edits, by the omnipotent viewer acting as an application
+//! or a user: the `harbormaster:buildable` transaction Harbormaster
+//! publishes ([`publish_buildable()`]), and the close of a revision by the
+//! commit which lands it ([`close_by_commit`], [`PlannedClose`]).
 //!
 //! Without `objectIdentifier`, a new revision (`core:create`): a diff, a
 //! title, a summary and a test plan, reviewers, subscribers, tags, the

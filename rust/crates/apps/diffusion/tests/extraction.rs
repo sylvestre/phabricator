@@ -1,6 +1,6 @@
 //! `DifferentialDiffExtractionEngine::newDiffFromCommit()` against a test
-//! database and the working copy `scripts/seed-dev-git-repo.sh` builds,
-//! with a commit of a binary file on top.
+//! database and the working copy `scripts/seed-dev-git-repo.sh --binary`
+//! builds.
 
 // One fixture, many scenarios: creating schemas is slow.
 #![allow(clippy::too_many_lines)]
@@ -22,6 +22,8 @@ const KEY: &str = "00112233445566778899aabbccddeeff";
 
 const C1: &str = "d61f24fe3e14bb3307532a9bc02968d7462cb336";
 const C2: &str = "85948bd7ad4beca2df6fabad0d7f08b90365eff5";
+/// "Add a binary", with `--binary`.
+const ADD_BINARY: &str = "f137cec34cc0dfe4e230fc3a19df3a3c1b177c05";
 
 /// The command PHP's answers come from, if this machine has it.
 fn mime_command() -> Option<MimeCommand> {
@@ -46,36 +48,15 @@ async fn rows(test_db: &TestDatabase, sql: &str) -> Vec<String> {
         .collect()
 }
 
-fn git(directory: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
-        .args(args)
-        .current_dir(directory)
-        .env("GIT_AUTHOR_NAME", "alice")
-        .env("GIT_AUTHOR_EMAIL", "alice@example.com")
-        .env("GIT_COMMITTER_NAME", "alice")
-        .env("GIT_COMMITTER_EMAIL", "alice@example.com")
-        .env("GIT_AUTHOR_DATE", "1794600500 +0000")
-        .env("GIT_COMMITTER_DATE", "1794600500 +0000")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("HOME", "/nonexistent")
-        .output()
-        .expect("running git");
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).expect("UTF-8")
-}
-
-/// The seeded history, then a commit changing README and adding a binary
-/// file on master. Returns that commit's hash.
-fn seed_repository(directory: &Path) -> String {
+/// The seeded history with `--binary`: two commits of a binary file
+/// (and a line of README) on master.
+fn seed_repository(directory: &Path) {
     let script =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/seed-dev-git-repo.sh");
     let output = std::process::Command::new("sh")
         .arg(script)
         .arg(directory)
+        .arg("--binary")
         .output()
         .expect("running seed-dev-git-repo.sh");
     assert!(
@@ -83,21 +64,13 @@ fn seed_repository(directory: &Path) -> String {
         "seed-dev-git-repo.sh: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    std::fs::write(directory.join("blob.bin"), b"\x00\x01\x02binary\xff").unwrap();
-    std::fs::write(directory.join("README"), b"Hello\nWorld\nAgain\n").unwrap();
-    git(directory, &["add", "blob.bin", "README"]);
-    git(
-        directory,
-        &["commit", "--quiet", "--no-gpg-sign", "-m", "Add a binary"],
-    );
-    git(directory, &["rev-parse", "HEAD"]).trim().to_owned()
 }
 
-async fn setup(directory: &Path) -> Option<(TestDatabase, Context, String)> {
+async fn setup(directory: &Path) -> Option<(TestDatabase, Context)> {
     let test_db =
         TestDatabase::create(&["repository", "differential", "file", "worker", "auth"]).await?;
     let copy = directory.join("2");
-    let binary = seed_repository(&copy);
+    seed_repository(&copy);
     let copy = format!("{}/", copy.display());
     test_db
         .execute(&format!(
@@ -112,7 +85,7 @@ async fn setup(directory: &Path) -> Option<(TestDatabase, Context, String)> {
                commitIdentifier, epoch, auditStatus, summary, importStatus) VALUES \
              (1, 2, 'PHID-CMIT-c1', '{C1}', 1794600000, 'none', 'Add the README', 1035), \
              (2, 2, 'PHID-CMIT-c2', '{C2}', 1794600100, 'none', 'Add a.txt', 1035), \
-             (3, 2, 'PHID-CMIT-c3', '{binary}', 1794600500, 'none', 'Add a binary', 1035); \
+             (3, 2, 'PHID-CMIT-c3', '{ADD_BINARY}', 1794600500, 'none', 'Add a binary', 1035); \
              INSERT INTO `{{ns}}_repository`.repository_commitdata (commitID, authorName, \
                commitMessage, commitDetails) VALUES \
              (1, 'alice <alice@example.com>', 'Add the README', '{{}}'), \
@@ -136,7 +109,7 @@ async fn setup(directory: &Path) -> Option<(TestDatabase, Context, String)> {
         config,
         hostname: "web1".to_owned(),
     };
-    Some((test_db, context, binary))
+    Some((test_db, context))
 }
 
 /// Plans and writes the diff of commit `id`; returns the diff's ID.
@@ -161,7 +134,7 @@ async fn extract(context: &Context, id: i64, mime: Option<&MimeCommand>) -> Plan
 #[tokio::test]
 async fn makes_diffs_of_commits() {
     let directory = tempfile::tempdir().expect("a temporary directory");
-    let Some((test_db, context, _)) = setup(directory.path()).await else {
+    let Some((test_db, context)) = setup(directory.path()).await else {
         return;
     };
     let Some(mime) = mime_command() else {
@@ -171,7 +144,10 @@ async fn makes_diffs_of_commits() {
     let Planned::New(planned) = extract(&context, 2, Some(&mime)).await else {
         panic!("a new diff");
     };
-    let id = planned.write(&context, "PHID-REPO-git", NOW).await.unwrap();
+    let id = planned
+        .write(&context, ("PHID-REPO-git", Some(&mime)), NOW)
+        .await
+        .unwrap();
     let diff = rows(
         &test_db,
         &format!(
@@ -254,7 +230,10 @@ async fn makes_diffs_of_commits() {
     let Planned::New(planned) = extract(&context, 3, Some(&mime)).await else {
         panic!("a new diff");
     };
-    let id = planned.write(&context, "PHID-REPO-git", NOW).await.unwrap();
+    let id = planned
+        .write(&context, ("PHID-REPO-git", Some(&mime)), NOW)
+        .await
+        .unwrap();
     let changesets = rows(
         &test_db,
         &format!(

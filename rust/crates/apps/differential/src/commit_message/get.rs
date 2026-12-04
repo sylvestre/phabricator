@@ -291,7 +291,7 @@ fn wire_value(field: Field, value: &Value) -> Result<FieldValue, MethodError> {
 }
 
 /// `PhabricatorEnv::getProductionURI()` of a path.
-pub(super) fn production_uri(request: &ApiRequest<'_>, path: &str) -> Result<String, MethodError> {
+pub(crate) fn production_uri(request: &ApiRequest<'_>, path: &str) -> Result<String, MethodError> {
     let config = &request.context.config;
     let base = match config.nonempty_string("phabricator.production-uri") {
         Some(uri) => uri,

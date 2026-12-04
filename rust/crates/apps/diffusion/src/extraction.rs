@@ -36,6 +36,7 @@ use phab_app_differential::commit_diff::{self, CommitDiff, CommitFields};
 use phab_app_files::mime::MimeCommand;
 use phab_app_files::storage::{self, Engines, Prepared, Properties};
 use phab_conduit::{ApiRequest, Context, MethodError};
+use phab_core::php;
 use phab_diff::arcanist::{self, ParseError, RawChange, change_type};
 use phab_diff::build::FileObject;
 use serde_json::{Map, Value, json};
@@ -82,11 +83,54 @@ pub enum Planned {
 /// A new diff of the commit and the temporary files made for it.
 pub struct NewDiff {
     /// The output of `diffusion.rawdiffquery`.
-    raw_file: Prepared,
+    raw_file: TemporaryFile,
     /// The binary files, in the order they are fetched.
-    binaries: Vec<Prepared>,
+    binaries: Vec<TemporaryFile>,
     /// The diff.
     pub diff: CommitDiff,
+}
+
+/// A temporary file to store: as planned, and its content and name, from
+/// which it is stored again once the files before it are, as PHP's would
+/// share the storage of an earlier one with the same content
+/// (`newFileFromContentHash()`).
+#[derive(Clone)]
+struct TemporaryFile {
+    planned: Prepared,
+    data: Vec<u8>,
+    name: String,
+}
+
+impl TemporaryFile {
+    /// The file of `data`, named `name`.
+    async fn plan(
+        request: &ApiRequest<'_>,
+        data: Vec<u8>,
+        name: &str,
+        mime: Option<&MimeCommand>,
+    ) -> Result<Self, MethodError> {
+        let planned = temporary_file(request, &data, name, mime).await?;
+        Ok(Self {
+            planned,
+            data,
+            name: name.to_owned(),
+        })
+    }
+
+    /// Stores the file with its planned PHID, committed before the next
+    /// one is prepared.
+    async fn write(
+        &self,
+        request: &ApiRequest<'_>,
+        mime: Option<&MimeCommand>,
+    ) -> Result<phab_core::Phid, MethodError> {
+        let database = &request.context.database;
+        let prepared = temporary_file(request, &self.data, &self.name, mime)
+            .await?
+            .with_phid(self.planned.phid().clone());
+        let mut connection = database.pool().acquire().await?;
+        prepared.write(&mut connection, database, request.now).await
+    }
 }
 
 fn unsupported(error: ImportError) -> MethodError {
@@ -228,14 +272,15 @@ async fn fetch_binary(
     change: &mut RawChange,
     (path, commit): (&str, &str),
     side: &str,
-) -> Result<Prepared, MethodError> {
+) -> Result<TemporaryFile, MethodError> {
     let data = file_content(copy, commit, path).await?;
-    let file = temporary_file(request, &data, file_future::basename(path), mime).await?;
+    let stored = TemporaryFile::plan(request, data, file_future::basename(path), mime).await?;
+    let file = &stored.planned;
     let metadata = change.metadata.get_or_insert_with(Map::new);
     metadata.insert(format!("{side}:binary-phid"), json!(file.phid().as_str()));
     metadata.insert(format!("{side}:file:size"), json!(file.byte_size()));
     metadata.insert(format!("{side}:file:mime-type"), json!(file.mime_type()));
-    Ok(file)
+    Ok(stored)
 }
 
 /// `attachBinaryFilesToChanges()`: the binary files of the changes, in the
@@ -244,7 +289,7 @@ async fn binary_files(
     tools: (&ApiRequest<'_>, &WorkingCopy, Option<&MimeCommand>),
     changes: &mut [RawChange],
     (identifier, parent): (&str, Option<&str>),
-) -> Result<Vec<Prepared>, MethodError> {
+) -> Result<Vec<TemporaryFile>, MethodError> {
     let mut files = Vec::new();
     for change in changes.iter_mut() {
         if change.file_type != arcanist::FILE_BINARY && change.file_type != FILE_IMAGE {
@@ -322,7 +367,7 @@ pub async fn plan(
     let copy = repository.working_copy().map_err(unsupported)?;
     let request = request(context, Map::new(), now);
     let raw = raw_diff(&copy, &commit.identifier).await?;
-    let raw_file = temporary_file(&request, &raw, "", mime).await?;
+    let raw_file = TemporaryFile::plan(&request, raw.clone(), "", mime).await?;
     let mut changes = parse(raw)?;
     let parents = crate::commit_parents_query::parents(&copy, &commit.identifier).await?;
     let parent = parents.first().map(String::as_str);
@@ -335,6 +380,7 @@ pub async fn plan(
     // `loadChangesetFiles()` reads the new files.
     let files: HashMap<String, FileObject> = binaries
         .iter()
+        .map(|file| &file.planned)
         .map(|file| {
             (
                 file.phid().as_str().to_owned(),
@@ -362,8 +408,8 @@ pub async fn plan(
 }
 
 impl NewDiff {
-    /// Writes the files, the diff and its property, in PHP's order.
-    /// Returns the diff's ID.
+    /// Writes the files, the diff and its property, in PHP's order;
+    /// `mime` detects the type of the files. Returns the diff's ID.
     ///
     /// # Errors
     ///
@@ -371,40 +417,30 @@ impl NewDiff {
     pub async fn write(
         &self,
         context: &Context,
-        repository_phid: &str,
+        (repository_phid, mime): (&str, Option<&MimeCommand>),
         now: i64,
     ) -> Result<i64, MethodError> {
         let database = &context.database;
         let request = request(context, Map::new(), now);
-        let mut transaction = database.pool().begin().await?;
-        let connection = &mut *transaction;
-        let raw_phid = self
-            .raw_file
-            .clone()
-            .write(connection, database, now)
-            .await?;
-        phab_db::sqlx::query(&format!(
-            "INSERT INTO {} (objectPHID, filePHID, attachmentMode, attacherPHID, dateCreated, \
-             dateModified) VALUES (?, ?, ?, NULL, ?, ?) ON DUPLICATE KEY UPDATE attachmentMode = \
-             VALUES(attachmentMode), attacherPHID = VALUES(attacherPHID), dateModified = \
-             VALUES(dateModified)",
-            database.table("file", "file_attachment")
-        ))
-        .bind(repository_phid)
-        .bind(raw_phid.as_str())
-        .bind(MODE_ATTACH)
-        .bind(now)
-        .bind(now)
-        .execute(&mut *connection)
+        let raw_phid = self.raw_file.write(&request, mime).await?;
+        let mut connection = database.pool().acquire().await?;
+        attach(
+            &mut connection,
+            database,
+            (repository_phid, raw_phid.as_str()),
+            now,
+        )
         .await?;
         for file in &self.binaries {
-            file.clone().write(connection, database, now).await?;
+            file.write(&request, mime).await?;
         }
+        let mut transaction = database.pool().begin().await?;
+        let connection = &mut *transaction;
         let id = self.diff.insert(&request, connection).await?;
         // PhabricatorFileQuery's order: the newest file first.
         let attached = self.diff.binary_file_phids();
         for file in self.binaries.iter().rev() {
-            let phid = file.phid().as_str();
+            let phid = file.planned.phid().as_str();
             if attached.iter().any(|known| known == phid) {
                 commit_diff::attach_binary_file(&request, connection, (phid, &self.diff.phid))
                     .await?;
@@ -416,6 +452,187 @@ impl NewDiff {
         transaction.commit().await?;
         Ok(id)
     }
+}
+
+/// What `isDiffChangedBeforeCommit()` found, and the temporary files its
+/// `diffusion.filecontentquery` calls stored (the new sides of the binary
+/// files it compared, until the first change).
+pub struct Comparison {
+    /// Whether the commit's diff differs from the revision's active diff.
+    pub changed: bool,
+    files: Vec<TemporaryFile>,
+}
+
+/// The `sourceControlPath` of the diff `id`.
+async fn source_control_path(context: &Context, id: i64) -> Result<Option<String>, MethodError> {
+    let database = &context.database;
+    let sql = format!(
+        "SELECT sourceControlPath FROM {} WHERE id = ?",
+        database.table("differential", "differential_diff")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(id)
+        .fetch_one(database.pool())
+        .await?;
+    Ok(phab_db::rows::opt_text(&row, "sourceControlPath")?)
+}
+
+/// The changesets of the saved diff `id`, with their hunks, in the order
+/// `DifferentialDiffQuery::needChangesets()` gives them.
+async fn saved_changesets(
+    context: &Context,
+    id: i64,
+) -> Result<Vec<phab_diff::Changeset>, MethodError> {
+    phab_diff::storage::load_changesets(&context.database, id)
+        .await
+        .map_err(|_| MethodError::Unsupported("changesets which don't load"))
+}
+
+/// `isDiffChangedBeforeCommit()` of the revision's active diff `old` (its
+/// ID and `sourceControlPath`) and the commit's diff: the same paths, the
+/// same contents of the binary files (`diffusion.filecontentquery` of the
+/// commit, compared with the active diff's file) and the same changes with
+/// their context. `mime` detects the type of the files stored.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`] for what is left to PHP.
+pub async fn compare(
+    context: &Context,
+    source: &Source<'_>,
+    (old, old_path): (i64, Option<&str>),
+    new: &Planned,
+    (mime, now): (Option<&MimeCommand>, i64),
+) -> Result<Comparison, MethodError> {
+    let unchanged = |files| {
+        Ok(Comparison {
+            changed: false,
+            files,
+        })
+    };
+    let changed = |files| {
+        Ok(Comparison {
+            changed: true,
+            files,
+        })
+    };
+    let old_changesets = saved_changesets(context, old).await?;
+    let (new_changesets, new_path) = match new {
+        Planned::Existing(id, _) => (
+            saved_changesets(context, *id).await?,
+            source_control_path(context, *id).await?,
+        ),
+        Planned::New(diff) => (diff.diff.as_changesets(), None),
+    };
+    let vs_changesets = commit_diff::repository_paths(&old_changesets, old_path)?;
+    let changesets = commit_diff::repository_paths(&new_changesets, new_path.as_deref())?;
+    let mut vs_paths: Vec<&str> = vs_changesets
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .collect();
+    let mut paths: Vec<&str> = changesets.iter().map(|(path, _)| path.as_str()).collect();
+    vs_paths.sort_unstable();
+    paths.sort_unstable();
+    if vs_paths != paths {
+        return changed(Vec::new());
+    }
+    let request = request(context, Map::new(), now);
+    let mut files = Vec::new();
+    for (path, changeset) in &changesets {
+        let Some((_, vs_changeset)) = vs_changesets.iter().find(|(known, _)| known == path) else {
+            return Err(MethodError::internal("a path compared which isn't there"));
+        };
+        let file_phid = match vs_changeset.metadata.get("new:binary-phid") {
+            Some(Value::String(phid)) if php::is_truthy_str(phid) => Some(phid.as_str()),
+            None | Some(Value::Null | Value::String(_) | Value::Bool(false)) => None,
+            Some(_) => return Err(MethodError::Unsupported("unusual binary file PHIDs")),
+        };
+        let Some(file_phid) = file_phid else {
+            if commit_diff::texts_differ(changeset, vs_changeset)? {
+                return changed(files);
+            }
+            continue;
+        };
+        let Some(stored) = storage::Storage::load(&context.database, file_phid).await? else {
+            return changed(files);
+        };
+        let copy = source.repository.working_copy().map_err(unsupported)?;
+        // "This call may fail if the diff deleted the file": a change.
+        let argv = vec![
+            "cat-file".to_owned(),
+            "blob".to_owned(),
+            "--".to_owned(),
+            format!("{}:{path}", source.commit.identifier),
+        ];
+        let output = copy
+            .exec_with_timeout(argv, None, file_future::DEFAULT_TIMEOUT)
+            .await?;
+        if !output.success() {
+            return changed(files);
+        }
+        let name = file_future::basename(path);
+        let data = output.stdout;
+        files.push(TemporaryFile::plan(&request, data.clone(), name, mime).await?);
+        let old_data = stored.load_data(&context.database).await?;
+        if commit_diff::loosely_differ(&old_data, &data)? {
+            return changed(files);
+        }
+    }
+    unchanged(files)
+}
+
+impl Comparison {
+    /// Writes the files, each attached to the repository; `mime` detects
+    /// their type.
+    ///
+    /// # Errors
+    ///
+    /// The database's.
+    pub async fn write(
+        &self,
+        context: &Context,
+        (repository_phid, mime): (&str, Option<&MimeCommand>),
+        now: i64,
+    ) -> Result<(), MethodError> {
+        let database = &context.database;
+        let request = request(context, Map::new(), now);
+        for file in &self.files {
+            let phid = file.write(&request, mime).await?;
+            let mut connection = database.pool().acquire().await?;
+            attach(
+                &mut connection,
+                database,
+                (repository_phid, phid.as_str()),
+                now,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+}
+
+/// `PhabricatorFile::attachToObject()`.
+async fn attach(
+    connection: &mut phab_db::sqlx::MySqlConnection,
+    database: &phab_db::Database,
+    (object_phid, file_phid): (&str, &str),
+    now: i64,
+) -> Result<(), MethodError> {
+    phab_db::sqlx::query(&format!(
+        "INSERT INTO {} (objectPHID, filePHID, attachmentMode, attacherPHID, dateCreated, \
+         dateModified) VALUES (?, ?, ?, NULL, ?, ?) ON DUPLICATE KEY UPDATE attachmentMode = \
+         VALUES(attachmentMode), attacherPHID = VALUES(attacherPHID), dateModified = \
+         VALUES(dateModified)",
+        database.table("file", "file_attachment")
+    ))
+    .bind(object_phid)
+    .bind(file_phid)
+    .bind(MODE_ATTACH)
+    .bind(now)
+    .bind(now)
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]

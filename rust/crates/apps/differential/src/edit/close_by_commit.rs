@@ -38,8 +38,8 @@ use crate::storage::Revision;
 /// The diff a commit's update attaches.
 pub enum CommitUpdate<'a> {
     /// An unattached diff of the commit, saved by an earlier attempt
-    /// (T10968): its PHID.
-    Stored(&'a str),
+    /// (T10968): its ID and PHID.
+    Stored(i64, &'a str),
     /// The new diff of the commit, saved before the edit is written.
     Unsaved(&'a CommitDiff),
 }
@@ -59,9 +59,10 @@ pub struct CommitClose<'a> {
     /// The concerning builds of the revision's active diff
     /// (`loadConcerningBuilds()`): their PHIDs and statuses.
     pub builds: Vec<(String, String)>,
-    /// `changedPriorToCommitURI`: where the diff and the commit's differ
-    /// (`isDiffChangedBeforeCommit()`).
-    pub changed_uri: Option<String>,
+    /// The ID of the revision's active diff when the commit's differs from
+    /// it (`isDiffChangedBeforeCommit()`), which `changedPriorToCommitURI`
+    /// compares to the commit's diff.
+    pub changed_from: Option<i64>,
 }
 
 /// The commit of an edit closing the revision.
@@ -97,7 +98,10 @@ pub struct PlannedClose {
     plan: Plan,
     revision_id: i64,
     now: i64,
-    unsaved: bool,
+    /// The ID of the commit's diff, when it was saved before.
+    stored_id: Option<i64>,
+    /// The active diff the commit's differs from.
+    changed_from: Option<i64>,
 }
 
 /// The update of a revision the diff doesn't need to be saved for, and
@@ -144,7 +148,8 @@ impl PlannedClose {
     }
 
     /// Writes the close; `diff_id` is the ID the commit's new diff got
-    /// once saved.
+    /// once saved, which `changedPriorToCommitURI` names
+    /// (`/D<id>?vs=<old>&id=<new>#toc`, a production URI).
     ///
     /// # Errors
     ///
@@ -154,13 +159,22 @@ impl PlannedClose {
         context: &Context,
         diff_id: Option<i64>,
     ) -> Result<(), MethodError> {
-        if let Some(update) = self.plan.actions.update.as_mut()
-            && self.unsaved
-        {
-            update.diff.id =
-                diff_id.ok_or_else(|| MethodError::internal("a commit's diff not saved"))?;
+        let diff_id = self
+            .stored_id
+            .or(diff_id)
+            .ok_or_else(|| MethodError::internal("a commit's diff not saved"))?;
+        if let Some(update) = self.plan.actions.update.as_mut() {
+            update.diff.id = diff_id;
         }
         let request = super::daemon_request(context, self.revision_id, self.now);
+        let changed_uri = match self.changed_from {
+            Some(old) => {
+                let path = format!("/D{}?vs={old}&id={diff_id}#toc", self.revision_id);
+                Some(crate::commit_message::get::production_uri(&request, &path)?)
+            }
+            None => None,
+        };
+        self.plan.worker_data["state"]["custom"]["changedPriorToCommitURI"] = json!(changed_uri);
         super::write(&request, &mut self.plan).await
     }
 }
@@ -190,7 +204,7 @@ async fn plan(
         )
     });
     let (diff_phid, given, changesets) = match &close.diff {
-        CommitUpdate::Stored(phid) => ((*phid).to_owned(), None, None),
+        CommitUpdate::Stored(_, phid) => ((*phid).to_owned(), None, None),
         CommitUpdate::Unsaved(diff) => {
             let (given, changesets) = given(diff)?;
             (diff.phid.clone(), Some(given), Some(changesets))
@@ -228,13 +242,17 @@ async fn plan(
             changesets,
         }),
     };
-    let mut plan = super::plan_wanted(&request, None, editor, (wanted, false)).await?;
-    plan.worker_data["state"]["custom"]["changedPriorToCommitURI"] = json!(close.changed_uri);
+    let plan = super::plan_wanted(&request, None, editor, (wanted, false)).await?;
+    let stored_id = match close.diff {
+        CommitUpdate::Stored(id, _) => Some(id),
+        CommitUpdate::Unsaved(_) => None,
+    };
     Ok(PlannedClose {
         plan,
         revision_id: close.revision_id,
         now,
-        unsaved: matches!(close.diff, CommitUpdate::Unsaved(_)),
+        stored_id,
+        changed_from: close.changed_from,
     })
 }
 
