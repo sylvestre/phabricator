@@ -1,4 +1,5 @@
-//! `/F<id>` in the Phabricator style: `PhabricatorFileViewController` as
+//! `/F<id>` and `/file/view/<id>/` in the Phabricator style:
+//! `PhabricatorFileViewController` as
 //! PHP renders it, in its order. The file's content is the first view of
 //! `PhabricatorFileDocumentRenderingEngine::newDocumentView()`, with the
 //! "View Options" of every document engine which can render the file
@@ -14,9 +15,10 @@
 //! ([`crate::phui::page::Chrome`]) and what [`ObjectCurtain`] doesn't draw:
 //! query strings, authors Rust can't show, temporary and partial files,
 //! files attached to objects other than revisions, files with
-//! transactions, chunked files and storage Rust doesn't read, view policies other than global
-//! ones, text (the source engine highlights with Pygments), and PDFs (the
-//! PDF engine renders a `PhabricatorFileLinkView`).
+//! transactions, chunked files and storage Rust doesn't read, view
+//! policies other than global ones, MIME types with capitals, text (the
+//! source engine highlights with Pygments), and PDFs (the PDF engine
+//! renders a `PhabricatorFileLinkView`).
 
 use axum::http::HeaderMap;
 use axum::response::Response;
