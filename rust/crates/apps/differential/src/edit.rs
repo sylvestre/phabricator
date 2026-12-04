@@ -59,6 +59,7 @@
 
 mod ai_change;
 mod bugzilla;
+mod close_by_commit;
 mod commits;
 mod custom_fields;
 mod dependencies;
@@ -77,6 +78,7 @@ mod subscribers;
 mod tags;
 mod update;
 
+pub use close_by_commit::{CommitClose, CommitUpdate, PlannedClose};
 pub use inlines::{decode_attributes, encode_attributes};
 use phab_app_herald::engine::{self, Adapter, Applied, Evaluation, Rule, Subject};
 use phab_conduit::{ApiRequest, Context, Method, MethodError, MethodFuture};
@@ -304,6 +306,14 @@ enum Action {
     Custom(custom_fields::Field),
     /// Mozilla's `ai-change.request` or `ai-change.approve`.
     AiChange,
+    /// `differential.revision.wrong`: a commit closed a revision which
+    /// wasn't accepted.
+    Wrong,
+    /// `differential.builds.wrong`: a commit closed a revision with
+    /// concerning builds.
+    WrongBuilds,
+    /// The "has commit" edge of a commit closing the revision.
+    CommitEdge,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -367,6 +377,12 @@ struct Wanted {
     /// Whether the edit comes from a web form, where drafts can't plan
     /// changes.
     from_web: bool,
+    /// The status of a revision a commit closes which wasn't accepted
+    /// (`differential.revision.wrong`).
+    wrong: Option<String>,
+    /// The concerning builds of a revision a commit closes
+    /// (`differential.builds.wrong`).
+    wrong_builds: Option<Value>,
 }
 
 /// The ported transactions of the `transactions` parameter: a comment, a
@@ -1446,6 +1462,15 @@ struct Actions {
     custom_fields: Vec<custom_fields::Planned>,
     /// The `mozilla.ai-change.request` or `.approve` transaction.
     ai_change: Option<ai_change::Planned>,
+    /// The `differential.revision.wrong` transaction and the status.
+    wrong: Option<(String, String)>,
+    /// The `differential.builds.wrong` transaction and the builds.
+    wrong_builds: Option<(String, Value)>,
+    /// The "has commit" edge transaction of a commit closing the revision.
+    commit_edge: Option<String>,
+    /// The metadata of a commit's close (`isCommitClose`,
+    /// `revisionMatchData`, `commitPHID`).
+    commit_close: Option<Value>,
 }
 
 /// The `harbormaster:buildable` transaction
@@ -1498,6 +1523,11 @@ impl Actions {
                         .map(|edit| &edit.phid),
                 ),
                 Action::AiChange => phids.extend(self.ai_change.iter().map(|edit| &edit.phid)),
+                Action::Wrong => phids.extend(self.wrong.iter().map(|(phid, _)| phid)),
+                Action::WrongBuilds => {
+                    phids.extend(self.wrong_builds.iter().map(|(phid, _)| phid));
+                }
+                Action::CommitEdge => phids.extend(self.commit_edge.iter()),
                 Action::Stack => {}
             }
         }
@@ -1575,6 +1605,9 @@ struct Plan {
     /// The revisions the edit links to, dependencies then mentions, and
     /// the publish tasks of their targets.
     links: Vec<(Link, Vec<String>)>,
+    /// The "has commit" edge of a commit closing the revision, and the
+    /// publish task of the commit's inverse edit.
+    commit_link: Option<(Link, Vec<String>)>,
     /// The implicit `core:file` transaction of the files the texts
     /// reference.
     file_edit: Option<files::Planned>,
@@ -1777,6 +1810,7 @@ pub async fn herald_dry_run(request: &ApiRequest<'_>, id: i64) -> Result<i64, Me
         removes_subscribers: false,
         subscribed: Vec::new(),
         tagged: Vec::new(),
+        diff: None,
     };
     let unsupported = |error: engine::HeraldError| match error {
         engine::HeraldError::Unsupported(what) => MethodError::Unsupported(what),
@@ -2275,19 +2309,38 @@ async fn plan_close(
     ])
 }
 
+/// Properties an edit sets, in order.
+type PropertyEdits = Vec<(String, Value)>;
+
 /// The revision's `properties` as the edit leaves them, encoded, if it
 /// sets any: those of the new diff, then `edits` in order (a key keeps its
-/// place).
+/// place). The `early` ones are set before the new diff's line counts.
 fn final_properties(
     facts: &Facts,
     update: Option<&update::Planned>,
-    edits: Vec<(String, Value)>,
+    (early, edits): (PropertyEdits, PropertyEdits),
 ) -> Result<Option<String>, MethodError> {
+    let unusual = || MethodError::Unsupported("unusual revision properties");
     let mut map = match (update, &facts.properties) {
-        (Some(update), _) => update.properties.clone(),
-        (None, _) if edits.is_empty() => return Ok(None),
-        (None, Some(properties)) => properties.clone(),
-        (None, None) => return Err(MethodError::Unsupported("unusual revision properties")),
+        (Some(update), _) if early.is_empty() => update.properties.clone(),
+        // The properties set before the update come before its line
+        // counts.
+        (Some(update), Some(properties)) => {
+            let mut map = properties.clone();
+            map.extend(early);
+            for key in ["lines.added", "lines.removed"] {
+                let value = update.properties.get(key).ok_or_else(unusual)?;
+                map.insert(key.to_owned(), value.clone());
+            }
+            map
+        }
+        (None, _) if early.is_empty() && edits.is_empty() => return Ok(None),
+        (None, Some(properties)) => {
+            let mut map = properties.clone();
+            map.extend(early);
+            map
+        }
+        (_, None) => return Err(unusual()),
     };
     for (key, value) in edits {
         map.insert(key, value);
@@ -2539,6 +2592,7 @@ fn herald_input<'a>(
             .collect(),
         removes_subscribers: subscription.is_some_and(removes)
             || actions.subscriber_edit.as_ref().is_some_and(removes),
+        diff: None,
     }
 }
 
@@ -2738,13 +2792,16 @@ async fn plan_fields(
 async fn plan_update(
     request: &ApiRequest<'_>,
     wanted: &Wanted,
-    revision: &mut Revision,
-    facts: &Facts,
+    (revision, facts): (&mut Revision, &Facts),
     actor: &str,
+    commit: Option<&close_by_commit::Commit>,
 ) -> Result<Option<update::Planned>, MethodError> {
     let Some(diff) = &wanted.update else {
         return Ok(None);
     };
+    if let Some(commit) = commit {
+        return close_by_commit::plan_update(request, diff, (revision, facts), commit).await;
+    }
     let is_new = revision.id == 0;
     let void = if is_new {
         None
@@ -2759,7 +2816,7 @@ async fn plan_update(
         }
         _ => None,
     };
-    let mut planned = update::plan(request, diff, revision, facts, is_new).await?;
+    let mut planned = update::plan(request, diff, revision, facts, (is_new, None)).await?;
     if let Some(status) = author_status {
         revision.status = status;
     }
@@ -3083,6 +3140,7 @@ async fn plan_states(
     wanted: &mut Wanted,
     (revision, facts): (&mut Revision, &Facts),
     (actor, is_new): (&str, bool),
+    commit: Option<&close_by_commit::Commit>,
 ) -> Result<StateEdits, MethodError> {
     // An inline state requires CAN_EDIT (`getLegacyRequiredCapabilities()`),
     // even without effect.
@@ -3105,11 +3163,15 @@ async fn plan_states(
     if wanted.author_action == Some(AuthorAction::RequestReview) {
         properties.push(("draft.broadcast".to_owned(), json!(true)));
     }
-    let close = if wanted.close {
-        properties.extend(plan_close(request, revision, facts, (actor, false)).await?);
-        Some(transaction_phid())
-    } else {
-        None
+    let close = match commit {
+        // Closing a closed revision has no effect.
+        Some(commit) if commit.was_closed => None,
+        _ if wanted.close => {
+            let by_commit = commit.is_some();
+            properties.extend(plan_close(request, revision, facts, (actor, by_commit)).await?);
+            Some(transaction_phid())
+        }
+        _ => None,
     };
     let buildable = match wanted.buildable.take() {
         Some((buildable_phid, new)) => {
@@ -3168,6 +3230,8 @@ struct Editor {
     drafts: bool,
     /// What the omnipotent actor acts as (`setActingAsPHID()`).
     acting_as: Option<String>,
+    /// The commit closing the revision (`setIsCloseByCommit()`).
+    commit: Option<close_by_commit::Commit>,
 }
 
 impl Editor {
@@ -3177,6 +3241,7 @@ impl Editor {
             source,
             drafts,
             acting_as: None,
+            commit: None,
         }
     }
 }
@@ -3198,9 +3263,8 @@ async fn plan_wanted(
     editor: Editor,
     (mut wanted, is_new): (Wanted, bool),
 ) -> Result<Plan, MethodError> {
-    let (source, drafts) = (editor.source, editor.drafts);
+    let (source, drafts, commit) = (editor.source, editor.drafts, editor.commit);
     let (actor, edit_policy) = actor_phid(request, editor.acting_as)?;
-    let database = &request.context.database;
     // The web forms' editor raises an error for what has no effect.
     wanted.continues = !matches!(source, Source::Web { .. });
     let (mut revision, mut facts, old_texts) =
@@ -3221,6 +3285,7 @@ async fn plan_wanted(
         &mut wanted,
         (&mut revision, &facts),
         (&actor, is_new),
+        commit.as_ref(),
     )
     .await?;
     let (title, texts) = plan_fields(request, &wanted, &mut revision, &old_texts).await?;
@@ -3237,9 +3302,19 @@ async fn plan_wanted(
         plan_custom_fields(request, &wanted, &revision, (&actor, reviewed, is_new)).await?;
     let (links, file_edit) =
         plan_remarkup(request, finder, (&wanted, &revision), &old_texts).await?;
+    let commit_link = close_by_commit::plan_link(request, &revision, commit.as_ref()).await?;
+    let (wrong, wrong_builds) = close_by_commit::plan_warnings(&wanted);
     // The update's internal effects come after every check of the edit.
-    let update = plan_update(request, &wanted, &mut revision, &facts, &actor).await?;
-    let properties = final_properties(&facts, update.as_ref(), property_edits)?;
+    let update = plan_update(
+        request,
+        &wanted,
+        (&mut revision, &facts),
+        &actor,
+        commit.as_ref(),
+    )
+    .await?;
+    let early = close_by_commit::early_properties(&wanted);
+    let properties = final_properties(&facts, update.as_ref(), (early, property_edits))?;
     let comment = wanted.comment.map(new_comment);
     let status = plan_status(request, &mut revision);
     let actions = Actions {
@@ -3258,38 +3333,104 @@ async fn plan_wanted(
         inline_state,
         custom_fields: custom,
         ai_change,
+        wrong,
+        wrong_builds,
+        commit_edge: commit_link.as_ref().map(|link| link.phid.clone()),
+        commit_close: commit.as_ref().map(close_by_commit::Commit::close_metadata),
     };
-    // The engine's `core:create` comes first.
-    let create = is_new.then(transaction_phid);
-    let applied_phids = applied_order(
-        (create.as_ref(), subscription.as_ref(), &actions),
-        (&links, file_edit.as_ref()),
-        (
-            comment.as_ref().map(|(_, phid, _)| phid),
-            inlines.phids(),
-            status.as_ref().map(|(phid, _)| phid),
-        ),
-    )?;
-    let merge_checks = plan_merge_checks(request, &revision, &actions, &links).await?;
-    let input = herald_input((&actor, is_new, &source), &actions, subscription.as_ref());
-    let published = publication(request, &mut revision, &mut facts, &input, &applied_phids).await?;
-    let via = (actor.as_str(), source.constant());
-    let tasks = link_tasks(database, links, via, &published.must_encrypt).await?;
-    Ok(Plan {
+    // Herald reads the new diff of a commit before it is saved.
+    let diff = commit
+        .as_ref()
+        .filter(|_| actions.update.is_some())
+        .and_then(close_by_commit::Commit::changesets);
+    let parts = Parts {
         source,
         actor,
         edit_policy,
         properties,
-        create,
-        group_id: random::random_characters(32),
+        is_new,
         subscription,
         actions,
-        links: tasks,
+        links,
+        commit_link,
         file_edit,
-        merge_checks,
         comment,
         inlines,
         status,
+    };
+    Box::pin(finish_plan(request, parts, (revision, facts), diff)).await
+}
+
+/// The planned edit, before its order, Herald and the publish tasks.
+struct Parts {
+    source: Source,
+    actor: String,
+    edit_policy: String,
+    properties: Option<String>,
+    is_new: bool,
+    subscription: Option<Subscription>,
+    actions: Actions,
+    links: Vec<Link>,
+    commit_link: Option<Link>,
+    file_edit: Option<files::Planned>,
+    comment: Option<(String, String, String)>,
+    inlines: inlines::Inlines,
+    status: Option<(String, String)>,
+}
+
+/// The order of the transactions, Herald (which reads `diff`, the changesets
+/// of a new diff not saved yet) and the publish tasks of the planned edit.
+async fn finish_plan(
+    request: &ApiRequest<'_>,
+    parts: Parts,
+    (mut revision, mut facts): (Revision, Facts),
+    diff: Option<&[(String, phab_diff::Changeset)]>,
+) -> Result<Plan, MethodError> {
+    let database = &request.context.database;
+    let (actor, source, is_new) = (parts.actor, parts.source, parts.is_new);
+    let (actions, links, comment) = (parts.actions, parts.links, parts.comment);
+    // The engine's `core:create` comes first.
+    let create = is_new.then(transaction_phid);
+    let applied_phids = applied_order(
+        (create.as_ref(), parts.subscription.as_ref(), &actions),
+        (&links, parts.file_edit.as_ref()),
+        (
+            comment.as_ref().map(|(_, phid, _)| phid),
+            parts.inlines.phids(),
+            parts.status.as_ref().map(|(phid, _)| phid),
+        ),
+    )?;
+    let merge_checks = plan_merge_checks(request, &revision, &actions, &links).await?;
+    let mut input = herald_input(
+        (&actor, is_new, &source),
+        &actions,
+        parts.subscription.as_ref(),
+    );
+    input.diff = diff;
+    let published = publication(request, &mut revision, &mut facts, &input, &applied_phids).await?;
+    let via = (actor.as_str(), source.constant());
+    let must_encrypt = &published.must_encrypt;
+    let tasks = link_tasks(database, links, via, must_encrypt).await?;
+    let commit_link = parts.commit_link.into_iter().collect();
+    let commit_link = link_tasks(database, commit_link, via, must_encrypt)
+        .await?
+        .pop();
+    Ok(Plan {
+        source,
+        actor,
+        edit_policy: parts.edit_policy,
+        properties: parts.properties,
+        create,
+        group_id: random::random_characters(32),
+        subscription: parts.subscription,
+        actions,
+        links: tasks,
+        commit_link,
+        file_edit: parts.file_edit,
+        merge_checks,
+        comment,
+        inlines: parts.inlines,
+        status: parts.status,
         applied_phids,
         rules: published.rules,
         transcript: published.transcript,
@@ -3501,7 +3642,7 @@ async fn write(request: &ApiRequest<'_>, plan: &mut Plan) -> Result<(), MethodEr
         files::write(request, plan, edit, connection).await?;
     }
     write_comments(request, plan, &metadata, connection).await?;
-    for (link, _) in &plan.links {
+    for (link, _) in plan.links.iter().chain(&plan.commit_link) {
         write_link(request, plan, link, connection).await?;
     }
     if let Some(update) = &plan.actions.update {
@@ -3619,7 +3760,17 @@ async fn write_text(
 /// value its `update` field starts with, a default transaction
 /// (`setIsDefaultTransaction()`).
 fn update_metadata(plan: &Plan, metadata: &str) -> String {
-    if plan.source == Source::EditForm {
+    let commit = plan
+        .actions
+        .update
+        .as_ref()
+        .and_then(|update| update.commit_phid.as_ref());
+    if let Some(commit) = commit {
+        group_metadata(
+            plan,
+            json!({"isCommitUpdate": true, "commitPHIDs": [commit]}),
+        )
+    } else if plan.source == Source::EditForm {
         group_metadata(plan, json!({"core.default": true}))
     } else {
         metadata.to_owned()
@@ -3664,6 +3815,9 @@ async fn write_action(
         }
         Action::Custom(_) | Action::Buildable | Action::Close | Action::AiChange => {
             write_metadata_action(request, plan, action, connection).await?;
+        }
+        Action::Wrong | Action::WrongBuilds | Action::CommitEdge => {
+            close_by_commit::write_action(request, plan, action, connection).await?;
         }
         Action::Title => {
             if let Some((phid, old)) = &actions.title {
@@ -3789,7 +3943,8 @@ async fn write_metadata_action(
         }
         Action::Close => {
             if let Some(close) = &actions.close {
-                let metadata = group_metadata(plan, json!({}));
+                let entries = actions.commit_close.clone().unwrap_or_else(|| json!({}));
+                let metadata = group_metadata(plan, entries);
                 let kind = "differential.revision.close";
                 let row = (close.as_str(), kind, "false", "true", &*metadata);
                 insert_transaction(request, plan, connection, row).await?;
@@ -3891,6 +4046,8 @@ fn inverse_edge_type(edge_type: i64) -> Result<i64, MethodError> {
         edges::REVISION_DEPENDED_ON_BY_REVISION => Ok(edges::REVISION_DEPENDS_ON_REVISION),
         reverts::REVERTS => Ok(reverts::REVERTED_BY),
         reverts::REVERTED_BY => Ok(reverts::REVERTS),
+        edges::REVISION_HAS_COMMIT => Ok(edges::COMMIT_HAS_REVISION),
+        edges::COMMIT_HAS_REVISION => Ok(edges::REVISION_HAS_COMMIT),
         _ => Err(MethodError::internal("an edge type without inverse")),
     }
 }
@@ -3999,7 +4156,7 @@ async fn queue_publishing(
     let revision = plan.revision.phid.as_str();
     let data = php::json_encode(&plan.worker_data);
     worker::schedule_task(connection, database, publish(&data, revision), request.now).await?;
-    for (link, data) in &plan.links {
+    for (link, data) in plan.links.iter().chain(&plan.commit_link) {
         for (target, data) in link.targets.iter().zip(data) {
             let target = target.phid();
             worker::schedule_task(connection, database, publish(data, target), request.now).await?;
@@ -4344,6 +4501,7 @@ async fn daemon_edit(
         source: Source::Daemon,
         drafts: false,
         acting_as: Some(acting_as.to_owned()),
+        commit: None,
     };
     let mut plan = plan_wanted(&request, None, editor, (wanted, false)).await?;
     if write_it {

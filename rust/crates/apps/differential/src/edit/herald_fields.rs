@@ -54,6 +54,9 @@ pub(super) struct Input<'a> {
     pub(super) subscribed: Vec<String>,
     /// The projects the edit tags, in the order of their edges.
     pub(super) tagged: Vec<String>,
+    /// The changesets of the diff the edit attaches when it isn't saved
+    /// yet (a commit's), with their paths, in the order they are saved.
+    pub(super) diff: Option<&'a [(String, Changeset)]>,
 }
 
 fn phid_list<'a>(phids: impl IntoIterator<Item = &'a String>) -> Php {
@@ -77,7 +80,10 @@ pub(super) async fn values(
     for field in used {
         if let Some(mask) = diff_field(field) {
             if diff.is_none() {
-                diff = Some(changesets(database, revision).await?);
+                diff = Some(match input.diff {
+                    Some(given) => given.to_vec(),
+                    None => changesets(database, revision).await?,
+                });
             }
             let value = diff_value(diff.as_deref().unwrap_or_default(), mask);
             values.push((field.clone(), value));

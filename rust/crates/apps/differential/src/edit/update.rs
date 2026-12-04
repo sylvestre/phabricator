@@ -11,6 +11,11 @@
 //! (`didCommitTransaction()`); and the merge conflict check of the new
 //! diff (`queueMergeConflictChecks()`).
 //!
+//! The update of a commit closing the revision (`isCommitUpdate`,
+//! [`super::close_by_commit`]) doesn't ask for review again, and has no
+//! effect on a revision closed already (`generateNewValue()` keeps the
+//! old diff, T13290); its diff may not be saved yet ([`Given`]).
+//!
 //! Left to PHP: diffs the actor can't see or which belong to a revision
 //! already (PHP refuses them, or drops the reattached active diff), diffs
 //! with buildables (Harbormaster is told the container changed),
@@ -67,6 +72,22 @@ pub(super) struct Planned {
     /// `updateRevisionHashTable()`'s hashes: `None` when the diff has no
     /// `local:commits`, which leaves the table alone.
     pub(super) hashes: Option<Vec<(&'static str, String)>>,
+    /// The commit of an update closing the revision (`isCommitUpdate`,
+    /// `commitPHIDs`).
+    pub(super) commit_phid: Option<String>,
+}
+
+/// The diff of a commit which isn't saved yet, as the update reads it once
+/// saved: its ID is known when it is.
+#[derive(Debug, Clone)]
+pub(super) struct Given {
+    pub(super) diff: Diff,
+    /// The changesets' file names, in the order they are saved.
+    pub(super) filenames: Vec<String>,
+    /// The lines the changesets add and remove.
+    pub(super) lines: (i64, i64),
+    /// The `local:commits` property.
+    pub(super) local_commits: Value,
 }
 
 /// The `update` transaction's value: a diff PHID.
@@ -209,26 +230,45 @@ async fn local_hashes(
     else {
         return Ok(None);
     };
-    let commits: Vec<Value> = match rows::json(&row, "data")? {
-        Value::Object(map) => map.into_iter().map(|(_, commit)| commit).collect(),
-        Value::Array(list) => list,
-        _ => return Err(MethodError::Unsupported("unusual local commits")),
-    };
+    let commits = local_commit_list(rows::json(&row, "data")?)?;
+    commit_hashes(&commits, is_git).map(Some)
+}
+
+/// The hashes of `local:commits` (`updateRevisionHashTable()`): `qsprintf()`
+/// writes a scalar as a string, null as an empty one.
+fn commit_hashes(
+    commits: &[Value],
+    is_git: bool,
+) -> Result<Vec<(&'static str, String)>, MethodError> {
     let mut hashes = Vec::new();
     if !is_git {
-        return Ok(Some(hashes));
+        return Ok(hashes);
     }
-    for commit in &commits {
+    for commit in commits {
         for (kind, key) in [(HASH_GIT_COMMIT, "commit"), (HASH_GIT_TREE, "tree")] {
-            match commit.get(key) {
-                Some(Value::String(hash)) if hash.len() <= HASH_LENGTH => {
-                    hashes.push((kind, hash.clone()));
-                }
+            let hash = match commit.get(key) {
+                Some(Value::String(hash)) => hash.clone(),
+                None | Some(Value::Null | Value::Bool(false)) => String::new(),
+                Some(Value::Bool(true)) => "1".to_owned(),
+                Some(Value::Number(number)) if number.is_i64() => number.to_string(),
                 _ => return Err(MethodError::Unsupported("unusual local commits")),
+            };
+            if hash.len() > HASH_LENGTH {
+                return Err(MethodError::Unsupported("unusual local commits"));
             }
+            hashes.push((kind, hash));
         }
     }
-    Ok(Some(hashes))
+    Ok(hashes)
+}
+
+/// The commits of a `local:commits` value, as `foreach` reads them.
+fn local_commit_list(data: Value) -> Result<Vec<Value>, MethodError> {
+    match data {
+        Value::Object(map) => Ok(map.into_iter().map(|(_, commit)| commit).collect()),
+        Value::Array(list) => Ok(list),
+        _ => Err(MethodError::Unsupported("unusual local commits")),
+    }
 }
 
 /// The revision's `properties` with the new line counts
@@ -272,16 +312,16 @@ async fn has_buildable(database: &Database, diff: &str) -> Result<bool, MethodEr
 /// Plans the transaction once PHP's validation and capability checks
 /// pass, and applies its internal effects to `revision`: the status, the
 /// repository and the active diff. The void is planned by the caller,
-/// which knows the reviewers.
+/// which knows the reviewers. `commit` is the commit of an update closing
+/// the revision.
 pub(super) async fn plan(
     request: &ApiRequest<'_>,
     diff_phid: &str,
     revision: &mut Revision,
     facts: &Facts,
-    is_new: bool,
+    (is_new, commit): (bool, Option<&str>),
 ) -> Result<Planned, MethodError> {
-    let context = request.context;
-    let database = &context.database;
+    let database = &request.context.database;
     if !is_new && !super::can_edit(request, revision).await? {
         return Err(MethodError::Unsupported("edits the actor may not make"));
     }
@@ -313,9 +353,55 @@ pub(super) async fn plan(
         return Err(MethodError::Unsupported("diffs with buildables"));
     }
     let (filenames, added, removed) = changesets(database, diff.id).await?;
-    let properties = properties(facts, is_new, (added, removed))?;
     let is_git = found.vcs.as_deref() == Some("git");
     let hashes = local_hashes(database, diff.id, is_git).await?;
+    let read = (filenames, (added, removed), hashes);
+    apply(request, (revision, facts), diff, read, (is_new, commit)).await
+}
+
+/// [`plan()`] of the diff of the commit closing the revision, not saved
+/// yet: a Git diff of the commit's repository, at its root, without
+/// buildables, which no revision has.
+pub(super) async fn plan_given(
+    request: &ApiRequest<'_>,
+    given: &Given,
+    revision: &mut Revision,
+    facts: &Facts,
+    commit: &str,
+) -> Result<Planned, MethodError> {
+    if !super::can_edit(request, revision).await? {
+        return Err(MethodError::Unsupported("edits the actor may not make"));
+    }
+    let commits = local_commit_list(given.local_commits.clone())?;
+    let hashes = commit_hashes(&commits, true)?;
+    // The changesets are read newest first.
+    let filenames = given.filenames.iter().rev().cloned().collect();
+    let read = (filenames, given.lines, Some(hashes));
+    apply(
+        request,
+        (revision, facts),
+        given.diff.clone(),
+        read,
+        (false, Some(commit)),
+    )
+    .await
+}
+
+/// The changesets' file names, newest first, the lines they add and
+/// remove, and the local hashes.
+type DiffRead = (Vec<String>, (i64, i64), Option<Vec<(&'static str, String)>>);
+
+/// The rest of [`plan()`], once the diff is read.
+async fn apply(
+    request: &ApiRequest<'_>,
+    (revision, facts): (&mut Revision, &Facts),
+    diff: Diff,
+    (filenames, lines, hashes): DiffRead,
+    (is_new, commit): (bool, Option<&str>),
+) -> Result<Planned, MethodError> {
+    let context = request.context;
+    let database = &context.database;
+    let properties = properties(facts, is_new, lines)?;
     let repository_id = match &diff.repository_phid {
         Some(phid) => {
             let found = crate::repository::load(database, &[Phid::new(phid.as_str())]).await?;
@@ -328,11 +414,14 @@ pub(super) async fn plan(
     };
 
     // applyInternalEffects(): updating a revision sent back to its author
-    // asks for review again; drafts stay drafts.
-    if matches!(
-        revision.status.as_str(),
-        "needs-revision" | "changes-planned" | "abandoned"
-    ) {
+    // asks for review again (a commit's update doesn't); drafts stay
+    // drafts.
+    if commit.is_none()
+        && matches!(
+            revision.status.as_str(),
+            "needs-revision" | "changes-planned" | "abandoned"
+        )
+    {
         let status = if facts.should_broadcast {
             "needs-review"
         } else {
@@ -372,6 +461,7 @@ pub(super) async fn plan(
         paths: affected_paths(&filenames),
         repository_id,
         hashes,
+        commit_phid: commit.map(str::to_owned),
     })
 }
 

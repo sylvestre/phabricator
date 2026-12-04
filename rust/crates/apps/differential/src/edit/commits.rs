@@ -65,6 +65,27 @@ pub(super) async fn load(
     Ok(linked)
 }
 
+/// The commit with PHID `phid`, if the viewer can see it.
+pub(super) async fn load_phid(
+    request: &ApiRequest<'_>,
+    phid: &str,
+) -> Result<Option<Linked>, MethodError> {
+    let context = &request.context;
+    let found = commit::load_visible_by_phids(
+        &context.database,
+        &context.config,
+        &request.viewer,
+        &[Phid::new(phid)],
+        request.now,
+    )
+    .await
+    .map_err(MethodError::internal)?;
+    match found.into_values().next() {
+        Some(commit) => Ok(Some(plan(&context.database, &commit).await?)),
+        None => Ok(None),
+    }
+}
+
 /// The commit's facts, when its inverse edit is one Rust ports.
 async fn plan(database: &Database, commit: &commit::Commit) -> Result<Linked, MethodError> {
     let repository = &commit.repository;
