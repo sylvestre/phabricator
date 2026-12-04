@@ -1846,7 +1846,8 @@ async fn insert_imported_commits(test_db: &TestDatabase) {
              (12, 'alice <alice@example.com>', 'Add a.txt and a link', '{{}}'), \
              (13, 'alice <alice@example.com>', 'Add b.txt', '{{}}'), \
              (14, 'alice <alice@example.com>', 'Delete a.txt', '{{}}'), \
-             (15, 'alice <alice@example.com>', 'Merge branch <feature>', '{{}}')"
+             (15, 'alice <alice@example.com>', 'Merge branch <feature>', '{{}}'); \
+             UPDATE `{{ns}}_repository`.repository_commit SET authorPHID = '{ALICE_PHID}'"
         ))
         .await;
 }
@@ -1876,6 +1877,17 @@ async fn repository_history_renders_in_both_styles() {
             r#"</table><div class="phui-box mlb"><div class="phui-pager-view"></div></div>"#,
             "&quot;diffusion-commit-graph&quot;:[{&quot;count&quot;:2,&quot;height&quot;:null}]",
             "{&quot;line&quot;:&quot;^&quot;,&quot;split&quot;:[1],&quot;join&quot;:[]}",
+        ],
+    )
+    .await;
+    // The tags of imported commits name their authors; a lightweight
+    // tag shows its commit's summary.
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/tags/",
+        &[
+            r#"<li class="phui-oi-attribute"><span class="phui-oi-attribute-spacer">·</span>Version 2</li><li class="phui-oi-attribute"><span class="phui-oi-attribute-spacer">·</span><strong class="diffusion-history-author-name"><a href="/p/alice/" class="phui-handle phui-link-person">alice</a></strong> on Nov 13 2026, 8:01 PM.</li>"#,
+            r#"<span class="phui-oi-attribute-spacer">·</span>Add the README</li>"#,
         ],
     )
     .await;

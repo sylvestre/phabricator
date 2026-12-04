@@ -40,6 +40,8 @@ pub(crate) struct Commit {
     pub(crate) epoch: i64,
     pub(crate) summary: String,
     pub(crate) audit_status: String,
+    /// The `authorPHID` column: the user the import matched.
+    pub(crate) author_phid: Option<Phid>,
     import_status: i64,
     author_identity: Option<(Phid, Identity)>,
     committer_identity: Option<(Phid, Identity)>,
@@ -315,7 +317,7 @@ pub(crate) async fn load(
 ) -> Result<Vec<Commit>, PageError> {
     let table = database.table("repository", "repository_commit");
     let columns = "id, phid, commitIdentifier, epoch, summary, auditStatus, importStatus, \
-         authorIdentityPHID, committerIdentityPHID";
+         authorIdentityPHID, committerIdentityPHID, authorPHID";
     let found = match identifiers {
         Identifiers::Exact([]) => return Ok(Vec::new()),
         Identifiers::Exact(hashes) => {
@@ -371,6 +373,9 @@ pub(crate) async fn load(
             epoch: rows::int(row, "epoch")?,
             summary: rows::text(row, "summary")?,
             audit_status: rows::text(row, "auditStatus")?,
+            author_phid: rows::opt_text(row, "authorPHID")?
+                .filter(|phid| !phid.is_empty())
+                .map(Phid::new),
             import_status: rows::int(row, "importStatus")?,
             author_identity: identity(rows::opt_text(row, "authorIdentityPHID")?),
             committer_identity: identity(rows::opt_text(row, "committerIdentityPHID")?),

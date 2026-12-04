@@ -6,8 +6,8 @@
 //!
 //! Left to PHP (`421`), on top of what [`super::phabricator::check()`]
 //! leaves it: more than a page of refs, the branches of a commit, refs
-//! whose commits have builds, tags whose commits Diffusion imported (the
-//! author line), and lists without refs.
+//! whose commits have builds, tags of imported commits whose authors
+//! aren't users, and lists without refs.
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -241,9 +241,24 @@ pub(super) async fn tags<S: WebState>(
         .iter()
         .map(|tag| text(tag, "commitIdentifier"))
         .collect();
-    let (commits, _) = super::refs::commits_and_builds(state, viewer, &context, &hashes).await?;
-    if !commits.is_empty() {
-        return Err(PageError::Fallback("tags of imported commits"));
+    let (commits, builds) =
+        super::refs::commits_and_builds(state, viewer, &context, &hashes).await?;
+    if !builds.is_empty() {
+        return Err(PageError::Fallback("tags whose commits have builds"));
+    }
+    // `renderAuthor()`: the users the import matched, as handles.
+    let mut authors = Vec::new();
+    for commit in commits.values() {
+        authors.push(commit.author_phid.clone().ok_or(PageError::Fallback(
+            "tags of commits without an author user",
+        ))?);
+    }
+    let author_handles = crate::hovercard::load_handles(state, viewer, &authors).await?;
+    if authors
+        .iter()
+        .any(|author| !author_handles.contains_key(author))
+    {
+        return Err(PageError::Fallback("commit authors Rust can't show"));
     }
     let chrome = phabricator::chrome(state, viewer, headers).await?;
 
@@ -266,21 +281,37 @@ pub(super) async fn tags<S: WebState>(
         };
         // `generateURI()` of the "commit" action: the commit's URI.
         let commit_href = repository.commit_uri(&hash);
-        let description = tag
-            .get("description")
-            .and_then(Value::as_str)
-            .map(escape)
-            .unwrap_or_default();
+        let commit = commits.get(&hash);
+        // A real tag's message, or else the commit's summary.
+        let description = match commit {
+            Some(commit) if text(tag, "type") != "git/tag" => escape(&commit.summary),
+            _ => tag
+                .get("description")
+                .and_then(Value::as_str)
+                .map(escape)
+                .unwrap_or_default(),
+        };
+        let mut attributes = vec![
+            Attribute::Deferred(vec![DeferredPiece::Tag(Box::new(phabricator::commit_tag(
+                &context,
+                &hash,
+                commit_href,
+            )))]),
+            Attribute::Html(description),
+        ];
+        if let Some(handle) = commit
+            .and_then(|commit| commit.author_phid.as_ref())
+            .and_then(|author| author_handles.get(author))
+        {
+            let author = crate::hovercard::handle_link(&mut resources, handle, false);
+            attributes.push(Attribute::Html(format!(
+                "<strong class=\"diffusion-history-author-name\">{author}</strong> on {}.",
+                escape(&chrome.datetime(commit.map_or(0, |commit| commit.epoch)))
+            )));
+        }
         items.push(ObjectItem {
             href: Some(link("history")),
-            attributes: vec![
-                Attribute::Deferred(vec![DeferredPiece::Tag(Box::new(phabricator::commit_tag(
-                    &context,
-                    &hash,
-                    commit_href,
-                )))]),
-                Attribute::Html(description),
-            ],
+            attributes,
             side_buttons: buttons(Some(context.compare_uri(Some(&name), None)), link("browse")),
             header: name,
             ..ObjectItem::default()
