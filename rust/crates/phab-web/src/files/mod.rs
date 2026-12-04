@@ -190,14 +190,20 @@ pub(crate) async fn info<S: WebState>(
     Ok(response)
 }
 
-/// `GET /file/view/<id>/`.
+/// `GET /file/view/<id>/`: the file's page, as `/F<id>`.
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(id): Path<i64>,
+    RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<FilePage>, PageError> {
-    show(state, viewer, id, uri).await
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return page::render(state.as_ref(), &viewer, &headers, id, query.as_deref()).await;
+    }
+    Ok(show(state, viewer, id, uri).await?.into_response())
 }
 
 /// The file the viewer can see with this PHID, unless it was deleted.

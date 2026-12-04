@@ -71,7 +71,7 @@ of the applications, and one module per page):
 | `/H<id>` | A Herald rule of revisions: its details, its conditions and actions with PHP's handle lists, its curtain and its timeline (`herald/rule_page.rs`, `page_handles.rs`, `object_curtain.rs`, `phui/timeline.rs`) |
 | `/source/<x>/`, `/diffusion/<x>/` | A Git repository's home, when its default branch has no content yet ("No Default Branch", "Empty Repository"; `diffusion/home_page.rs`) |
 | `/source/<x>/branches/`, `/source/<x>/tags/` | A Git repository's branches and tags (`diffusion/refs_page.rs`, `diffusion/phabricator.rs`) |
-| `/F<id>` | A file which isn't text: the document engine's first view (image, audio, video or none) with its "View Options", the "File Metadata" tabs, the curtain, the timeline and the comment form (`files/page.rs`, `phui/comment.rs`, which the revision page's form uses too) |
+| `/F<id>`, `/file/view/<id>/` | A file which isn't text: the document engine's first view (image, audio, video or none) with its "View Options", the "File Metadata" tabs, the curtain, the timeline and the comment form (`files/page.rs`, `phui/comment.rs`, which the revision page's form uses too) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and
 installs the chrome supports: administrators (whose menu counts setup

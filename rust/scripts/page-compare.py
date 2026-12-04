@@ -149,9 +149,10 @@ DIFFUSION_PAGES = ["/diffusion/2/", "/source/fabrique-contract/", "/diffusion/2/
 
 # Files of the development stack: profile images (F1, F57), builtin images
 # (F44, F52, F54, F56), favicons (F46, F147) and the two Harbormaster logs
-# (text, which the source engine renders: PHP's).
+# (text, which the source engine renders: PHP's), and F1 under its other
+# route.
 FILE_PAGES = ["/F1", "/F5", "/F42", "/F43", "/F44", "/F46", "/F52", "/F54", "/F56", "/F57",
-              "/F99", "/F147"]
+              "/F99", "/F147", "/file/view/1/"]
 
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [

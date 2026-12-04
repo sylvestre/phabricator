@@ -1902,6 +1902,14 @@ async fn file_pages_render_in_both_styles() {
         ],
     )
     .await;
+    // `/file/view/<id>/` is the same page.
+    assert_both_styles(
+        &test_db,
+        "/file/view/2/",
+        "\u{21ea} pixel &lt;1&gt;.png",
+        &[r#"<a href="/F2" class="phui-crumb-view phabricator-last-crumb">"#],
+    )
+    .await;
     assert_both_styles(
         &test_db,
         "/F3",
