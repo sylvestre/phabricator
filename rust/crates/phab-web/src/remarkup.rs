@@ -64,7 +64,32 @@ pub async fn render_all<S: WebState>(
     texts: &[&str],
     mode: Mode,
 ) -> Result<Vec<Markup>, PageError> {
-    let engine = state.remarkup();
+    render_all_with(state, state.remarkup(), viewer, texts, mode).await
+}
+
+/// Renders the instructions of forms (`appendRemarkupInstructions()`):
+/// PHP's `PHUIRemarkupView` with `OPTION_PRESERVE_LINEBREAKS` off, so
+/// single newlines stay newlines.
+pub async fn render_instructions<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    texts: &[&str],
+) -> Result<Vec<Markup>, PageError> {
+    let engine = phab_remarkup::phabricator::engine(phab_remarkup::Config {
+        preserve_linebreaks: false,
+        ..engine_config(state.config())
+    });
+    render_all_with(state, &engine, viewer, texts, Mode::Html).await
+}
+
+/// [`render_all()`] with `engine`.
+async fn render_all_with<S: WebState>(
+    state: &S,
+    engine: &Engine,
+    viewer: &Viewer,
+    texts: &[&str],
+    mode: Mode,
+) -> Result<Vec<Markup>, PageError> {
     let prepared: Vec<Prepared<'_>> = texts
         .iter()
         .map(|text| engine.prepare(text.as_bytes(), mode))

@@ -5,7 +5,6 @@ use axum::response::Response;
 use phab_app_settings::editor::{self, Change};
 use phab_app_settings::mail_tags::{self, CHOICES, EDITORS, Editor};
 use phab_app_settings::setting::MAIL_TAGS;
-use phab_remarkup::Mode;
 use serde_json::{Value, json};
 
 use super::{Content, PanelRequest, html};
@@ -122,13 +121,14 @@ pub(super) async fn handle<S: WebState>(panel: PanelRequest<'_, S>) -> Result<Re
     if !matches!(current, Value::Array(_) | Value::Object(_)) {
         return Err(PageError::Fallback("mail tags which are not an array"));
     }
-    let instructions = crate::remarkup::render(
+    let instructions = crate::remarkup::render_instructions(
         panel.state,
         &panel.viewer.user.viewer(),
-        INSTRUCTIONS,
-        Mode::Html,
+        &[INSTRUCTIONS],
     )
-    .await?;
+    .await?
+    .pop()
+    .unwrap_or_default();
     let groups = mail_tags::groups(&editors, &current)
         .into_iter()
         .map(|group| TagGroupView {

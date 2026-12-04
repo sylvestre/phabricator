@@ -8,7 +8,6 @@ use phab_app_settings::editor_uri;
 use phab_app_settings::preferences::Preferences;
 use phab_app_settings::setting::{self, Control, Setting};
 use phab_core::php;
-use phab_remarkup::Mode;
 use serde_json::{Map, Value};
 
 use super::{Content, PanelRequest, html};
@@ -165,11 +164,10 @@ async fn render<S: WebState>(
         .iter()
         .map(|setting| setting.instructions.unwrap_or_default())
         .collect();
-    let rendered = crate::remarkup::render_all(
+    let rendered = crate::remarkup::render_instructions(
         panel.state,
         &panel.viewer.user.viewer(),
         &instructions,
-        Mode::Html,
     )
     .await?;
     let context = panel.context();

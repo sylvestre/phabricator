@@ -148,7 +148,8 @@ fn field_control(field: &FieldView) -> Option<Control> {
 }
 
 /// The edit engine's form of a panel: the head content (the "Changes
-/// saved." notice), the box with the form, then the editor's tables.
+/// saved." notice), the box with the form (posted to the request's path,
+/// `action`), then the editor's tables.
 ///
 /// The editor's warning about a stored pattern which no longer validates
 /// goes to PHP: PHP reads the pattern from the viewer's settings cache,
@@ -158,6 +159,7 @@ fn edit_form(
     resources: &mut Resources,
     viewer: &WebUser,
     form: &FormView,
+    action: &str,
 ) -> Result<String, PageError> {
     if form
         .editor
@@ -188,7 +190,7 @@ fn edit_form(
         resources,
         &viewer.csrf_token,
         &viewer.user.user_name,
-        Some(&form.action),
+        Some(action),
         &[("editEngine", "true")],
         &controls,
     );
@@ -615,7 +617,7 @@ pub(super) async fn render<S: WebState>(
     let mut resources = Resources::new(0);
     let is_form = content.form.is_some();
     let footer = if let Some(form) = &content.form {
-        edit_form(&mut resources, viewer, form)?
+        edit_form(&mut resources, viewer, form, panel.request.uri.path())?
     } else if let Some(mail) = &content.mail {
         mail_form(&mut resources, viewer, mail)
     } else if let Some(emails) = &content.emails {
