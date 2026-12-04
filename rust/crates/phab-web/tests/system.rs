@@ -588,13 +588,23 @@ async fn post_as_alice(
     pairs: &[(&str, &str)],
     token: Option<&str>,
 ) -> Response {
+    post_as(test_db, "alice", path, pairs, token).await
+}
+
+async fn post_as(
+    test_db: &TestDatabase,
+    user: &str,
+    path: &str,
+    pairs: &[(&str, &str)],
+    token: Option<&str>,
+) -> Response {
     let Outcome::Done(key) = csrf::load_key(test_db.database()).await.unwrap() else {
         panic!("no CSRF key");
     };
     let secret = CsrfSecret::for_session(
-        &Phid::new("PHID-USER-alice"),
+        &Phid::new(format!("PHID-USER-{user}")),
         &"a".repeat(64),
-        &session_key("alice-token"),
+        &session_key(&format!("{user}-token")),
     );
     let valid = csrf::new_token(&secret, &key, NOW).unwrap();
     let mut all = vec![("__form__", "1"), ("__csrf__", token.unwrap_or(&valid))];
@@ -613,7 +623,7 @@ async fn post_as_alice(
         .with_state(state)
         .oneshot(
             Request::post(path)
-                .header(header::COOKIE, ALICE)
+                .header(header::COOKIE, format!("phsid={user}-token; phab_ui=rust"))
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .body(Body::from(body))
                 .unwrap(),
@@ -637,7 +647,7 @@ async fn small_system_pages(test_db: &TestDatabase) {
     // `accountSecret` is a `binary(64)`: the forms' CSRF tokens need all of it.
     test_db
         .execute(&format!(
-            "UPDATE `{{ns}}_user`.user SET accountSecret = '{}' WHERE userName = 'alice'",
+            "UPDATE `{{ns}}_user`.user SET accountSecret = '{}' WHERE userName IN ('alice', 'root')",
             "a".repeat(64)
         ))
         .await;
@@ -985,7 +995,105 @@ async fn space_forms(test_db: &TestDatabase) {
     let response = get(test_db, "/spaces/edit/99/", ALICE).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = get(test_db, "/spaces/create/", ALICE).await;
-    assert_eq!(fallback_reason(&response), "creating a space");
+    assert_eq!(
+        fallback_reason(&response),
+        "viewers who may not create spaces"
+    );
+    spaces_are_created(test_db).await;
+}
+
+/// Root creates a space: the row, its transactions and the publish task.
+async fn spaces_are_created(test_db: &TestDatabase) {
+    // Past the tasks the daemon console's check inserted with their IDs.
+    test_db
+        .execute(
+            "UPDATE `{ns}_worker`.lisk_counter SET counterValue = 100 \
+             WHERE counterName = 'worker_activetask'",
+        )
+        .await;
+    let form = page(test_db, "/spaces/create/", ROOT).await;
+    assert!(form.contains("<h1>Create Space</h1>"), "{form}");
+    assert!(form.contains("action=\"/spaces/create/\""), "{form}");
+    assert!(!form.contains("default space"), "{form}");
+    let fields = [
+        ("name", "Ops"),
+        ("description", ""),
+        ("viewPolicy", "users"),
+        ("editPolicy", "admin"),
+    ];
+    let response = post_as(test_db, "root", "/spaces/create/", &fields, None).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let location = response.headers()[header::LOCATION].to_str().unwrap();
+    let id = location.trim_start_matches("/S");
+    assert_eq!(
+        lines(
+            test_db,
+            &format!(
+                "SELECT CONCAT_WS(' ', namespaceName, viewPolicy, editPolicy, \
+                 IFNULL(isDefaultNamespace, 'null'), isArchived, dateCreated) AS line \
+                 FROM `{{ns}}_spaces`.spaces_namespace WHERE id = {id}"
+            ),
+        )
+        .await,
+        [format!("Ops users admin null 0 {NOW}")]
+    );
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', x.transactionType, x.oldValue, x.newValue, x.authorPHID) \
+               AS line FROM `{ns}_spaces`.spaces_namespacetransaction x \
+               JOIN `{ns}_spaces`.spaces_namespace s ON s.phid = x.objectPHID \
+             WHERE s.namespaceName = 'Ops' ORDER BY x.id",
+        )
+        .await,
+        [
+            "spaces:name null \"Ops\" PHID-USER-root",
+            "core:view-policy null \"users\" PHID-USER-root",
+            "core:edit-policy null \"admin\" PHID-USER-root",
+        ]
+    );
+    let refused: &[(&[(&str, &str)], &str)] = &[
+        (
+            &[
+                ("name", "No"),
+                ("description", ""),
+                ("viewPolicy", "no-one"),
+                ("editPolicy", "admin"),
+            ],
+            "policies which exclude the viewer",
+        ),
+        (
+            &[
+                ("name", "No"),
+                ("description", "Text."),
+                ("viewPolicy", "users"),
+                ("editPolicy", "admin"),
+            ],
+            "descriptions",
+        ),
+        (
+            &[
+                ("name", ""),
+                ("description", ""),
+                ("viewPolicy", "users"),
+                ("editPolicy", "admin"),
+            ],
+            "names PHP refuses",
+        ),
+        (
+            &[
+                ("name", "No"),
+                ("description", ""),
+                ("viewPolicy", "obj.x"),
+                ("editPolicy", "admin"),
+            ],
+            "policies not ported",
+        ),
+    ];
+    for (fields, reason) in refused {
+        let response = post_as(test_db, "root", "/spaces/create/", fields, None).await;
+        assert_eq!(fallback_reason(&response), *reason, "{fields:?}");
+    }
 }
 
 /// One set of databases for every page: creating them is what makes

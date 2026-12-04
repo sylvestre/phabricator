@@ -7,14 +7,23 @@
 //! runs no Herald rules).
 //!
 //! The edit form posts the name, the description and both policies; Rust
-//! saves renames and leaves the rest to PHP (`421`, before writing):
-//! creating spaces (`/spaces/create/`, `/spaces/edit/`, which create the
-//! default space first), description changes (remarkup, with its mentions
-//! and files), policy changes and spaces with policies other than the
-//! global ones, names PHP refuses (empty, too long), edits without effect
-//! (PHP saves the space anyway), spaces the viewer can't edit (PHP raises
-//! a policy exception), posts with invalid CSRF tokens, workflow requests
-//! and read-only installs.
+//! saves renames, of spaces with global or custom policies, and leaves the
+//! rest to PHP (`421`, before writing): description changes (remarkup,
+//! with its mentions and files), policy changes and spaces with user or
+//! project policies, names PHP refuses (empty, too long), edits without
+//! effect (PHP saves the space anyway), spaces the viewer can't edit (PHP
+//! raises a policy exception), posts with invalid CSRF tokens, workflow
+//! requests and read-only installs.
+//!
+//! Creating a space (`/spaces/create/`, `/spaces/edit/`): the form, with
+//! the application's default policies, and its post, the space and its
+//! `spaces:name`, `core:view-policy`, `core:edit-policy` and, for the first
+//! space, `spaces:default` transactions (the empty description has no
+//! effect); each policy must keep its capability for the viewer
+//! (`validatePolicyTransaction()`). Left to PHP: viewers without "Can
+//! Create Spaces" (PHP's policy page), descriptions, names PHP refuses,
+//! object policies, policies which don't exist or exclude the viewer
+//! (PHP's validation errors), and what the edit form leaves to PHP.
 
 use std::sync::Arc;
 
@@ -46,8 +55,23 @@ const SPACE: PhidType = PhidType::new(*b"SPCE");
 /// The byte length of `namespaceName` (`text255`).
 const NAME_LENGTH: usize = 255;
 
-/// The policies Rust shows and keeps (`getGlobalPolicies()`).
+/// The policies Rust shows and keeps (`getGlobalPolicies()`), with custom
+/// ones.
 const GLOBAL_POLICIES: [&str; 4] = ["public", "users", "admin", "no-one"];
+
+/// Whether a space's policy is one the edit form keeps as Rust shows it.
+fn is_shown(policy: &str) -> bool {
+    GLOBAL_POLICIES.contains(&policy) || policy.starts_with("PHID-PLCY-")
+}
+
+/// `PhabricatorSpacesCapabilityCreateSpaces`, "admin" by default.
+const CAN_CREATE: (&str, &str) = ("spaces.create", "admin");
+
+/// `PhabricatorSpacesCapabilityDefaultView`, "users" by default.
+const DEFAULT_VIEW: (&str, &str) = ("spaces.default.view", "users");
+
+/// `PhabricatorSpacesCapabilityDefaultEdit`, "admin" by default.
+const DEFAULT_EDIT: (&str, &str) = ("spaces.default.edit", "admin");
 
 fn current(uri: &Uri) -> &str {
     uri.path_and_query().map_or("/", |path| path.as_str())
@@ -186,7 +210,10 @@ async fn apply<S: WebState>(
 #[template(path = "spaces_edit.html")]
 pub(crate) struct EditPage {
     shell: Shell,
-    id: i64,
+    /// The space's ID; none when the form creates one.
+    id: Option<i64>,
+    /// Whether the form creates the default space.
+    make_default: bool,
     name: String,
     description: String,
     policies: Vec<PolicyField>,
@@ -204,8 +231,7 @@ pub(crate) async fn edit<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     let space = editable(state, &viewer, &id).await?;
-    let is_global = |policy: &str| GLOBAL_POLICIES.contains(&policy);
-    if !is_global(&space.view_policy) || !is_global(&space.edit_policy) {
+    if !is_shown(&space.view_policy) || !is_shown(&space.edit_policy) {
         return Err(PageError::Fallback("spaces with other policies"));
     }
     let (request, is_form_post) =
@@ -223,7 +249,8 @@ pub(crate) async fn edit<S: WebState>(
         .await?;
         return Ok(Page(EditPage {
             shell: Shell::for_user(state.config(), &viewer, "Edit Space", current(&uri)),
-            id: space.id,
+            id: Some(space.id),
+            make_default: false,
             name: space.name.clone(),
             description: space.description.clone(),
             policies,
@@ -311,4 +338,206 @@ pub(crate) async fn archive<S: WebState>(
     )
     .with_title(title)
     .into_response())
+}
+
+/// Whether the viewer keeps `capability` on a new space whose policy for it
+/// is `policy` (`requireCapabilityWithForcedPolicy()`): global policies,
+/// users, projects and custom policies which exist; the others are left to
+/// PHP, as are policies which exclude the viewer (PHP's validation error).
+async fn check_new_policy<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    capability: Capability,
+    policy: &str,
+) -> Result<(), PageError> {
+    let config = state.config();
+    let known = match policy {
+        "users" | "admin" | "no-one" => true,
+        "public" => config.allow_public(),
+        _ => {
+            let (database, table) = match phab_core::Phid::new(policy).phid_type() {
+                PhidType::USER => ("user", "user"),
+                PhidType::PROJECT => ("project", "project"),
+                PhidType::POLICY => ("policy", "policy"),
+                _ => return Err(PageError::Fallback("policies not ported")),
+            };
+            let handle = state.database();
+            let sql = format!(
+                "SELECT 1 FROM {} WHERE phid = ?",
+                handle.table(database, table)
+            );
+            phab_db::sqlx::query(&sql)
+                .bind(policy)
+                .fetch_optional(handle.pool())
+                .await
+                .map_err(phab_db::DbError::from)?
+                .is_some()
+        }
+    };
+    if !known {
+        return Err(PageError::Fallback("policies which don't exist"));
+    }
+    let subject = phab_policy::PolicySubject::new(None, phab_policy::ObjectKind::Other)
+        .with_policy(capability, policy.to_owned());
+    let viewer = viewer.user.viewer();
+    let facts = phab_policy::loader::load_facts(
+        state.database(),
+        config,
+        &viewer,
+        &[&subject],
+        &phab_policy::loader::NoExtendedObjects,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let keeps = phab_policy::has_capability(&viewer, &subject, capability, &facts)
+        .map_err(|error| PageError::Internal(Box::new(error)))?;
+    if !keeps {
+        return Err(PageError::Fallback("policies which exclude the viewer"));
+    }
+    Ok(())
+}
+
+/// The new space's row, its transactions and the publish task; returns
+/// its ID.
+async fn insert<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (name, view_policy, edit_policy): (&str, &str, &str),
+    make_default: bool,
+) -> Result<i64, PageError> {
+    let database = state.database();
+    let now = state.now();
+    let phid = phab_core::Phid::generate(SPACE, None).into_string();
+    let mut planned = vec![
+        Planned::new(SPACE, "spaces:name", (Value::Null, json!(name))),
+        Planned::new(SPACE, "core:view-policy", (Value::Null, json!(view_policy))),
+        Planned::new(SPACE, "core:edit-policy", (Value::Null, json!(edit_policy))),
+    ];
+    if make_default {
+        planned.push(Planned::new(
+            SPACE,
+            "spaces:default",
+            (Value::Null, json!(1)),
+        ));
+    }
+    let write = async {
+        let mut publication = Publication::new(
+            database,
+            viewer.user.phid.as_str().to_owned(),
+            phid.clone(),
+            planned,
+        )
+        .await?;
+        publication.content_source = WEB_SOURCE;
+        publication.is_new_object = true;
+        let mut transaction = database.pool().begin().await?;
+        let sql = format!(
+            "INSERT INTO {} (phid, namespaceName, viewPolicy, editPolicy, isDefaultNamespace, \
+             description, isArchived, dateCreated, dateModified) VALUES (?, ?, ?, ?, ?, '', 0, ?, \
+             ?)",
+            database.table("spaces", "spaces_namespace")
+        );
+        let inserted = phab_db::sqlx::query(&sql)
+            .bind(&phid)
+            .bind(name)
+            .bind(view_policy)
+            .bind(edit_policy)
+            .bind(make_default.then_some(1_i64))
+            .bind(now)
+            .bind(now)
+            .execute(&mut *transaction)
+            .await
+            .map_err(phab_db::DbError::from)?;
+        let table = database.table("spaces", "spaces_namespacetransaction");
+        publication
+            .write_transactions(&mut transaction, &table, now)
+            .await?;
+        publication
+            .schedule(&mut transaction, database, now)
+            .await?;
+        transaction.commit().await.map_err(phab_db::DbError::from)?;
+        i64::try_from(inserted.last_insert_id()).map_err(MethodError::internal)
+    };
+    write.await.map_err(method_error)
+}
+
+/// `GET|POST /spaces/create/` (and `/spaces/edit/`): creates a space, the
+/// default one when there is none yet.
+pub(crate) async fn create<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer.require_application(state, APPLICATION).await?;
+    let user = viewer.user.viewer();
+    if !crate::favorites::has_application_capability(state, &user, APPLICATION, CAN_CREATE).await? {
+        // PHP explains the capability.
+        return Err(PageError::Fallback("viewers who may not create spaces"));
+    }
+    let (request, is_form_post) =
+        form_request(state, &viewer, (method, uri.clone(), headers, body))?;
+    let make_default = load(state.database(), "WHERE isDefaultNamespace = 1")
+        .await?
+        .is_empty();
+    if !is_form_post {
+        let applications = phab_policy::ApplicationPolicies::from_config(state.config());
+        let default = |(capability, default): (&'static str, &'static str)| {
+            applications
+                .custom_policy(APPLICATION, Capability(capability), default)
+                .to_owned()
+        };
+        let policies = project_edit::policy_controls(
+            state,
+            &viewer,
+            None,
+            vec![
+                ("viewPolicy", "Visible To", default(DEFAULT_VIEW)),
+                ("editPolicy", "Editable By", default(DEFAULT_EDIT)),
+            ],
+        )
+        .await?;
+        return Ok(Page(EditPage {
+            shell: Shell::for_user(state.config(), &viewer, "Create Space", current(&uri)),
+            id: None,
+            make_default,
+            name: String::new(),
+            description: String::new(),
+            policies,
+        })
+        .into_response());
+    }
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    if request.str("description") != Some("") {
+        return Err(PageError::Fallback("descriptions"));
+    }
+    let name = request.str("name").unwrap_or_default();
+    if name.is_empty() || name.len() > NAME_LENGTH || name.contains('\r') {
+        // PHP shows the form again with its error.
+        return Err(PageError::Fallback("names PHP refuses"));
+    }
+    let (Some(view_policy), Some(edit_policy)) =
+        (request.str("viewPolicy"), request.str("editPolicy"))
+    else {
+        return Err(PageError::Fallback("a form post without its policies"));
+    };
+    check_new_policy(state, &viewer, Capability::VIEW, view_policy).await?;
+    check_new_policy(state, &viewer, Capability::EDIT, edit_policy).await?;
+    let id = insert(
+        state,
+        &viewer,
+        (name, view_policy, edit_policy),
+        make_default,
+    )
+    .await?;
+    Ok(crate::diffusion::redirect(
+        state.config(),
+        &format!("/S{id}"),
+    ))
 }

@@ -9,5 +9,5 @@
   {"name": "web: activate the active space S1 (left to PHP: no effect)", "path": "/spaces/activate/1/", "sql": ["INSERT INTO phabricator_spaces.spaces_namespace (id, phid, namespaceName, viewPolicy, editPolicy, isDefaultNamespace, description, isArchived, dateCreated, dateModified) VALUES (1, 'PHID-SPCE-parity000001', 'Default', 'users', 'users', 1, 'The default space.', 0, 1, 1)"], "fields": {}},
   {"name": "web: archive space S1, which no one may edit (left to PHP)", "path": "/spaces/archive/1/", "sql": ["INSERT INTO phabricator_spaces.spaces_namespace (id, phid, namespaceName, viewPolicy, editPolicy, isDefaultNamespace, description, isArchived, dateCreated, dateModified) VALUES (1, 'PHID-SPCE-parity000001', 'Default', 'users', 'no-one', 1, 'The default space.', 0, 1, 1)"], "fields": {}},
   {"name": "web: archive an unknown space", "path": "/spaces/archive/99999/", "fields": {}},
-  {"name": "web: create a space (left to PHP)", "path": "/spaces/create/", "fields": {"name": "New", "description": "", "viewPolicy": "users", "editPolicy": "users"}}
+  {"name": "web: create a space", "path": "/spaces/create/", "fields": {"name": "New", "description": "", "viewPolicy": "users", "editPolicy": "users"}}
 ]

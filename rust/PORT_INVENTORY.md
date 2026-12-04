@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 63 | – | 200 | 28 | 81 | 372 |
+| Web routes | 63 | – | 200 | 29 | 80 | 372 |
 
 All 3 methods not ported write.
 
@@ -457,7 +457,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/diffusion/identity/[query/{queryKey}/[{queryAction}/]]` | `DiffusionIdentityListController` | partial | the builtin query (All Identities, `identity.rs`) with its `?after=` pager; saved queries, viewers with saved queries, filters, names in other encodings and query actions 421 |
 | `/diffusion/identity/edit/[{id}/][{editAction}/]` | `DiffusionIdentityEditController` | partial | write: `/diffusion/identity/edit/{id}/`, the form ("Assigned To") and its posts, through the Rust identity editor (`repository:identity:assign`, the effective user and email address recomputed as `save()` does, `crates/apps/diffusion/src/identity_edit.rs`) with a web content source; new identities, other edit actions, assignees named by username, edits without effect and assignees who are not users 421 before writing; `rust/parity/web-writes/identity-edit.json` |
 | `/diffusion/identity/view/{id}/` | `DiffusionIdentityViewController` | partial | the identity, its email address and users (`identity.rs`); identities with transactions (the timeline) or referenced files and names in other encodings 421 |
-| `/diffusion/inline/edit/{phid}/` | `DiffusionInlineCommentController` | not ported | write: commit inline comments |
+| `/diffusion/inline/edit/{phid}/` | `DiffusionInlineCommentController` | not ported | write: commit inline comments, the Ajax editor of PHP's commit page (the Rust commit page has none): the operations which answer with the editor's or the comment's markup can't be answered exactly, and the others would need `DiffusionDiffInlineCommentQuery`'s context cache, `PhabricatorAuditInlineComment` rows and the commit's draft engine, for comments only the commit comment form (left to PHP) publishes; Mozilla audits no commits (no audit comment on the dev stack) |
 | `/diffusion/services/path/complete/` | `DiffusionPathCompleteController` | Rust | path typeahead of PHP forms (`services.rs`), byte for byte with the Diffusion stylesheet; requests without a repository, text `dirname()` reads differently (no slash, `//`, `..`), repositories the pages leave to PHP and other languages or postprocessors 421. `parity/ajax/diffusion-services.json` |
 | `/diffusion/services/path/validate/` | `DiffusionPathValidateController` | Rust | path validation of PHP forms (`services.rs`), byte for byte; as `complete/`, and Git failures PHP rethrows 421. `parity/ajax/diffusion-services.json` |
 | `/diffusion/symbol/{name}/` | `DiffusionSymbolController` | not ported | symbol search (no symbol index at Mozilla) |
@@ -708,8 +708,8 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 |---|---|---|---|
 | `/S{id}` | `PhabricatorSpacesViewController` | partial | space page; spaces with a history (their timeline) go to PHP |
 | `/spaces/[query/{queryKey}/]` | `PhabricatorSpacesListController` | partial | builtin queries (Active, All); saved queries go to PHP |
-| `/spaces/create/` | `PhabricatorSpacesEditController` | not ported | write: creates a space (the default one first, the application's default policies); the Rust route answers 421 |
-| `/spaces/edit/[{id}/]` | `PhabricatorSpacesEditController` | ported, not routed | write: the form, and renames through `PhabricatorSpacesNamespaceEditor`'s transactions with a web content source (`system/spaces_edit.rs`); description and policy changes, spaces with policies other than the global ones, names PHP refuses, edits without effect, spaces the viewer can't edit and creations (`edit/` without ID) 421 |
+| `/spaces/create/` | `PhabricatorSpacesEditController` | ported, not routed | write (`system/spaces_edit.rs`): the form, with the application's default policies, and its post creating the space through `PhabricatorSpacesNamespaceEditor`'s transactions (`spaces:name`, the view and edit policies, `spaces:default` for the first space) with a web content source, each policy checked as `validatePolicyTransaction()` does (global, user, project and custom policies); scenarios in `parity/web-writes/spaces-create.json` (admin) and `spaces-create-alice.json` (alice, who may not create spaces). Viewers without "Can Create Spaces", descriptions, names PHP refuses, object policies and policies which don't exist or exclude the viewer 421 |
+| `/spaces/edit/[{id}/]` | `PhabricatorSpacesEditController` | ported, not routed | write: the form, and renames through `PhabricatorSpacesNamespaceEditor`'s transactions with a web content source (`system/spaces_edit.rs`); spaces with custom policies too (`parity/web-writes/spaces-create.json`); creations (`edit/` without ID) as `/spaces/create/`; description and policy changes, spaces with user or project policies, names PHP refuses, edits without effect and spaces the viewer can't edit 421 |
 | `/spaces/{activate\|archive}/{id}/` | `PhabricatorSpacesArchiveController` | ported, not routed | write: the dialogs, and the posts archiving and activating spaces through the Rust editor; edits without effect and spaces the viewer can't edit 421 |
 
 ### Subscriptions (`PhabricatorSubscriptionsApplication`)

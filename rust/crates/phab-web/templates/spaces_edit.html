@@ -1,9 +1,12 @@
 {% extends "layout.html" %}
 {% block content %}
 <header class="settings-header">
-  <h1>Edit Space</h1>
+  <h1>{% if id.is_some() %}Edit Space{% else %}Create Space{% endif %}</h1>
 </header>
-<form class="settings-form" method="post" action="/spaces/edit/{{ id }}/">
+{%- if make_default %}
+<p class="muted">NOTE: You are creating the <strong>default space</strong>. All existing objects will be put into this space. You must create a default space before you can create other spaces.</p>
+{%- endif %}
+<form class="settings-form" method="post" action="{% if let Some(id) = id %}/spaces/edit/{{ id }}/{% else %}/spaces/create/{% endif %}">
   {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
   <input type="hidden" name="__form__" value="1">
   <div class="settings-field">
@@ -24,7 +27,12 @@
     </select>
   </div>
   {%- endfor %}
+  {%- if let Some(id) = id %}
   <button type="submit">Save Changes</button>
   <a href="/S{{ id }}">Cancel</a>
+  {%- else %}
+  <button type="submit">Create Space</button>
+  <a href="/spaces/">Cancel</a>
+  {%- endif %}
 </form>
 {% endblock %}

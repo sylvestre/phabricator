@@ -315,14 +315,8 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             "/spaces/{action}/{id}/",
             routing::any(spaces_edit::archive::<S>),
         )
-        .route(
-            "/spaces/create/",
-            routing::any(|| async { crate::fallback_response("creating a space") }),
-        )
-        .route(
-            "/spaces/edit/",
-            routing::any(|| async { crate::fallback_response("creating a space") }),
-        )
+        .route("/spaces/create/", routing::any(spaces_edit::create::<S>))
+        .route("/spaces/edit/", routing::any(spaces_edit::create::<S>))
         .route("/mail/detail/{id}/", read_only(mail::detail::<S>))
         .route("/mail/", read_only(mail::list::<S>))
         .route("/mail/query/{key}/", read_only(mail::query::<S>))
