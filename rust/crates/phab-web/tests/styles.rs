@@ -108,6 +108,7 @@ async fn setup() -> Option<TestDatabase> {
         "calendar",
         "dashboard",
         "draft",
+        "conduit",
     ])
     .await?;
     let favicons = FAVICONS
@@ -1275,5 +1276,141 @@ async fn the_revision_page_renders_custom_policies_and_repositories() {
         .await;
     let response = get(&test_db, "/D2", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "revisions not broadcasting");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn the_settings_pages_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_conduit`.conduit_token (objectPHID, tokenType, token, expires, \
+               dateCreated, dateModified) VALUES \
+             ('{ALICE_PHID}', 'api', 'api-abcdefghijklmnop', NULL, {created}, 1)",
+            created = NOW - 3_600,
+        ))
+        .await;
+    let selected = |panel: &str| {
+        format!(
+            "phui-list-item-selected\"><a href=\"/settings/user/alice/page/{panel}/\" \
+             class=\"phui-list-item-href\""
+        )
+    };
+    let header = r#"<span class="phui-header-header">Edit Settings: alice</span>"#;
+    for (path, title, expected) in [
+        (
+            "/settings/user/alice/",
+            "Date and Time",
+            vec![
+                header.to_owned(),
+                selected("datetime"),
+                r#"<optgroup label="UTC+1">"#.to_owned(),
+                r#"<option selected="selected" value="">Default (UTC)</option>"#.to_owned(),
+                r#"<span class="phui-crumb-name"> Personal Settings</span>"#.to_owned(),
+                r#"<input type="hidden" name="editEngine" value="true" />"#.to_owned(),
+            ],
+        ),
+        (
+            "/settings/user/alice/page/editor/",
+            "External Editor",
+            vec![
+                selected("editor"),
+                r#"<input type="text" name="editor" id="UQ0_0" />"#.to_owned(),
+                "phui-object-box-collapsed".to_owned(),
+                "<td class=\"center\"><tt>%f</tt></td>".to_owned(),
+                "has-icon has-text disabled phui-button-default".to_owned(),
+            ],
+        ),
+        (
+            "/settings/user/alice/page/emailpreferences/",
+            "Email Preferences",
+            vec![
+                r#"<form class="" method="POST">"#.to_owned(),
+                r#"<div class="psb"><select name="mailtags[differential-comment]">"#.to_owned(),
+                "aphront-form-control-static".to_owned(),
+                "Save Preferences".to_owned(),
+            ],
+        ),
+        (
+            "/settings/user/alice/page/email/",
+            "Email Addresses",
+            vec![
+                r#"<tr class="highlighted"><td class="wide">alice@example.com</td>"#.to_owned(),
+                r#"<a class="button small disabled">Primary</a>"#.to_owned(),
+                r#"<span class="phui-crumb-name"> Email Addresses</span>"#.to_owned(),
+            ],
+        ),
+        (
+            "/settings/user/alice/page/multifactor/",
+            "Multi-Factor Auth",
+            vec![
+                "<td colspan=\"7\">You haven&#039;t added any authentication factors to your \
+                 account yet.</td>"
+                    .to_owned(),
+            ],
+        ),
+        (
+            "/settings/user/alice/page/apitokens/",
+            "Conduit API Tokens",
+            vec![
+                r#"<a href="/conduit/token/edit/1/" data-sigil="workflow">api-abcd...</a>"#
+                    .to_owned(),
+                "<td class=\"right\">Never</td>".to_owned(),
+                r#"role="button" tabindex="-1" data-sigil="workflow">"#.to_owned(),
+            ],
+        ),
+        (
+            "/settings/user/alice/page/sessions/",
+            "Sessions",
+            vec![
+                r#"<a href="/p/alice/" class="phui-handle phui-link-person">alice</a>"#.to_owned(),
+                r#"<a class="small button button-grey disabled">Current</a>"#.to_owned(),
+            ],
+        ),
+    ] {
+        let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
+        assert_both_styles(&test_db, path, title, &expected).await;
+    }
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn settings_pages_php_draws_differently_go_to_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    // The panels' actions and other query strings go to PHP.
+    let response = get(
+        &test_db,
+        "/settings/user/alice/page/sessions/?x=1",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "a query string");
+    let response = get(
+        &test_db,
+        "/settings/user/alice/page/email/?new=true",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // An editor pattern which no longer validates: whether PHP warns
+    // depends on its settings cache.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user_preferences (phid, userPHID, preferences, \
+               dateCreated, dateModified, builtinKey) VALUES \
+             ('PHID-PSET-alice', '{ALICE_PHID}', '{{\"editor\":\"nope://%f\"}}', 1, 1, NULL)"
+        ))
+        .await;
+    let response = get(&test_db, "/settings/user/alice/page/editor/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "an editor pattern which doesn't validate"
+    );
     test_db.drop_databases().await;
 }

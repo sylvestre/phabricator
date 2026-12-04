@@ -156,8 +156,10 @@ pub(super) async fn handle<S: WebState>(panel: PanelRequest<'_, S>) -> Result<Re
         instructions: html(&instructions),
         groups,
     };
-    Ok(panel.render(Content {
-        mail: Some(view),
-        ..Content::default()
-    }))
+    panel
+        .render(Content {
+            mail: Some(view),
+            ..Content::default()
+        })
+        .await
 }

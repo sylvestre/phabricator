@@ -42,6 +42,13 @@ class PhabricatorPagesTest(unittest.TestCase):
         _, pages = page_compare.phabricator_pages(["--viewer-pages", "alice", "s"])
         self.assertIs(pages, page_compare.PHABRICATOR_PAGES)
 
+    def test_viewers_check_their_own_settings(self):
+        _, pages = page_compare.phabricator_pages(["--viewer-pages", "emilio", "s"])
+        self.assertIn("/settings/user/emilio/page/sessions/", pages)
+        self.assertNotIn("/settings/user/alice/", pages)
+        self.assertIn("/settings/user/alice/page/datetime/", page_compare.PHABRICATOR_PAGES)
+        self.assertEqual(page_compare.settings_pages("bob")[0], "/settings/user/bob/")
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

@@ -24,6 +24,7 @@ mod form;
 mod lists;
 mod mail;
 mod menus;
+mod phabricator;
 mod sessions;
 mod tokens;
 
@@ -47,6 +48,7 @@ use crate::login::request::LoginRequest;
 use crate::response;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// `PhabricatorSettingsApplication`.
@@ -225,6 +227,7 @@ struct PanelRequest<'a, S> {
     request: LoginRequest,
     panel: Panel,
     page: SettingsPage,
+    style: Style,
 }
 
 impl<S: WebState> PanelRequest<'_, S> {
@@ -276,11 +279,15 @@ impl<S: WebState> PanelRequest<'_, S> {
         Ok(())
     }
 
-    /// The page with `content`, and the cookies the request set.
-    fn render(mut self, content: Content) -> Response {
+    /// The page with `content` in the viewer's style, and the cookies the
+    /// request set.
+    async fn render(mut self, content: Content) -> Result<Response, PageError> {
+        if self.style == Style::Phabricator {
+            return phabricator::render(self, content).await;
+        }
         self.page.content = content;
         let response = response::render(axum::http::StatusCode::OK, &self.page);
-        self.request.finish(response)
+        Ok(self.request.finish(response))
     }
 }
 
@@ -383,8 +390,9 @@ pub(crate) async fn user_settings<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    let style = Style::from_headers(&headers);
     let request = LoginRequest::new(method, uri, headers, &body);
-    show(state.as_ref(), &viewer, &username, None, request).await
+    show(state.as_ref(), &viewer, style, &username, None, request).await
 }
 
 /// `/settings/user/{username}/page/{key}/`.
@@ -397,8 +405,17 @@ pub(crate) async fn user_panel<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    let style = Style::from_headers(&headers);
     let request = LoginRequest::new(method, uri, headers, &body);
-    show(state.as_ref(), &viewer, &username, Some(&key), request).await
+    show(
+        state.as_ref(),
+        &viewer,
+        style,
+        &username,
+        Some(&key),
+        request,
+    )
+    .await
 }
 
 /// The user whose settings these are: PHP requires `CAN_VIEW` and
@@ -432,6 +449,7 @@ async fn load_target<S: WebState>(
 async fn show<S: WebState>(
     state: &S,
     viewer: &WebUser,
+    style: Style,
     username: &str,
     key: Option<&str>,
     request: LoginRequest,
@@ -489,6 +507,7 @@ async fn show<S: WebState>(
         request,
         panel: selected,
         page,
+        style,
     };
     match selected.kind {
         Kind::Form => form::handle(panel_request).await,

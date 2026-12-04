@@ -235,6 +235,7 @@ pub(crate) fn tab_group(
 /// `AphrontTableView`: cells are HTML rendered by the caller; columns
 /// carry a class, whether they show at all, and whether they show on
 /// devices.
+#[derive(Default)]
 pub(crate) struct Table {
     pub(crate) headers: Vec<String>,
     pub(crate) column_classes: Vec<&'static str>,
@@ -244,6 +245,8 @@ pub(crate) struct Table {
     pub(crate) row_classes: Vec<Option<String>>,
     pub(crate) class_name: Option<&'static str>,
     pub(crate) zebra: bool,
+    /// `setNoDataString()`: the text of an empty table.
+    pub(crate) no_data: Option<String>,
 }
 
 impl Table {
@@ -327,7 +330,9 @@ impl Table {
                 Some(&phutil_tag(
                     "td",
                     &Attrs::new().with("colspan", colspan.to_string()),
-                    Some("No data available."),
+                    Some(&escape(
+                        self.no_data.as_deref().unwrap_or("No data available."),
+                    )),
                 )),
             ));
         }

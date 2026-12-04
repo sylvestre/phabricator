@@ -232,10 +232,12 @@ async fn render<S: WebState>(
         fields,
         editor,
     };
-    Ok(panel.render(Content {
-        form: Some(form),
-        ..Content::default()
-    }))
+    panel
+        .render(Content {
+            form: Some(form),
+            ..Content::default()
+        })
+        .await
 }
 
 /// `GET` shows the form, a post of it (`editEngine=true`) saves it and

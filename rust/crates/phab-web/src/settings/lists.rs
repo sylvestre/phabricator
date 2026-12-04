@@ -71,10 +71,12 @@ pub(super) async fn email_addresses<S: WebState>(
             })
             .collect(),
     };
-    Ok(panel.render(Content {
-        emails: Some(view),
-        ..Content::default()
-    }))
+    panel
+        .render(Content {
+            emails: Some(view),
+            ..Content::default()
+        })
+        .await
 }
 
 /// A factor of the list.
@@ -128,10 +130,12 @@ pub(super) async fn factors<S: WebState>(
             })
             .collect(),
     };
-    Ok(panel.render(Content {
-        factors: Some(view),
-        ..Content::default()
-    }))
+    panel
+        .render(Content {
+            factors: Some(view),
+            ..Content::default()
+        })
+        .await
 }
 
 /// A token of the list.
@@ -141,6 +145,8 @@ pub(crate) struct TokenView {
     pub(super) type_name: String,
     pub(super) created: String,
     pub(super) expires: String,
+    pub(super) created_epoch: i64,
+    pub(super) expires_epoch: Option<i64>,
 }
 
 /// `PhabricatorConduitTokensSettingsPanel`.
@@ -171,13 +177,17 @@ pub(super) async fn conduit_tokens<S: WebState>(
                 expires: token
                     .expires
                     .map_or_else(|| "Never".to_owned(), time::format_utc),
+                created_epoch: token.created,
+                expires_epoch: token.expires,
             })
             .collect(),
     };
-    Ok(panel.render(Content {
-        tokens: Some(view),
-        ..Content::default()
-    }))
+    panel
+        .render(Content {
+            tokens: Some(view),
+            ..Content::default()
+        })
+        .await
 }
 
 /// A session of the list.
@@ -188,6 +198,8 @@ pub(crate) struct SessionView {
     pub(super) high_security: Option<String>,
     pub(super) created: String,
     pub(super) expires: String,
+    pub(super) created_epoch: i64,
+    pub(super) expires_epoch: i64,
     pub(super) is_current: bool,
 }
 
@@ -227,11 +239,15 @@ pub(super) async fn sessions<S: WebState>(
                     .map(|remaining| relative_time(remaining, 1)),
                 created: time::format_utc(session.start),
                 expires: date(session.expires),
+                created_epoch: session.start,
+                expires_epoch: session.expires,
             })
             .collect(),
     };
-    Ok(panel.render(Content {
-        sessions: Some(view),
-        ..Content::default()
-    }))
+    panel
+        .render(Content {
+            sessions: Some(view),
+            ..Content::default()
+        })
+        .await
 }

@@ -362,6 +362,7 @@ fn table_of_contents(resources: &mut Resources, changesets: &[Changeset]) -> Str
         row_classes,
         class_name: Some("aphront-table-view-compact"),
         zebra: true,
+        no_data: None,
     }
     .render(resources)
 }
@@ -570,6 +571,7 @@ fn history(
         row_classes,
         class_name: None,
         zebra: true,
+        no_data: None,
     }
     .render(resources);
     let footer = div(

@@ -59,6 +59,10 @@ impl Token {
     }
 }
 
+/// Options of a select, in an `<optgroup>` when they have a label: their
+/// values and labels.
+pub(crate) type OptionGroup = (Option<String>, Vec<(String, String)>);
+
 /// A form control.
 #[derive(Debug, Clone)]
 pub(crate) enum Control {
@@ -107,6 +111,22 @@ pub(crate) enum Control {
     Submit {
         value: String,
     },
+    /// `AphrontFormSelectControl` whose options may sit in `<optgroup>`s:
+    /// the groups with a label are optgroups, the others options.
+    SelectGroups {
+        label: String,
+        name: String,
+        value: String,
+        groups: Vec<OptionGroup>,
+    },
+    /// `AphrontFormStaticControl`: HTML.
+    Static {
+        label: String,
+        html: String,
+    },
+    /// `appendRemarkupInstructions()`: the rendered remarkup, which takes
+    /// no ID.
+    Instructions(String),
 }
 
 /// The label of a checkbox, which renders with its row.
@@ -161,8 +181,10 @@ impl Control {
             | Self::Tokenizer { label, .. }
             | Self::Select { label, .. }
             | Self::Checkboxes { label, .. }
-            | Self::Date { label, .. } => Some(label),
-            Self::Submit { .. } => None,
+            | Self::Date { label, .. }
+            | Self::SelectGroups { label, .. }
+            | Self::Static { label, .. } => Some(label),
+            Self::Submit { .. } | Self::Instructions(_) => None,
         }
     }
 
@@ -170,7 +192,9 @@ impl Control {
         match self {
             Self::Text { .. } => "aphront-form-control-text",
             Self::Tokenizer { .. } => "aphront-form-control-tokenizer",
-            Self::Select { .. } => "aphront-form-control-select",
+            Self::Select { .. } | Self::SelectGroups { .. } => "aphront-form-control-select",
+            Self::Static { .. } => "aphront-form-control-static",
+            Self::Instructions(_) => "",
             Self::Checkboxes { .. } => "aphront-form-control-checkbox",
             Self::Date { .. } => "aphront-form-control-date",
             Self::Submit { .. } => "aphront-form-control-submit",
@@ -463,6 +487,58 @@ impl Control {
                     Some(&format!("{checkbox}{date_div}{calendar}{time_div}")),
                 )
             }
+            Self::SelectGroups {
+                name,
+                value,
+                groups,
+                ..
+            } => {
+                // `renderOptions()`: one selection per optgroup, and one
+                // among the options outside them.
+                let mut rendered = String::new();
+                let mut selected_already = false;
+                for (group, options) in groups {
+                    let mut group_selected = false;
+                    let flag = if group.is_some() {
+                        &mut group_selected
+                    } else {
+                        &mut selected_already
+                    };
+                    let mut tags = String::new();
+                    for (key, label) in options {
+                        let selected = (!*flag && key == value).then(|| {
+                            *flag = true;
+                            "selected"
+                        });
+                        tags.push_str(&phutil_tag(
+                            "option",
+                            &Attrs::new()
+                                .with("selected", selected)
+                                .with("value", key)
+                                .with("disabled", A::Null),
+                            Some(&escape(label)),
+                        ));
+                    }
+                    match group {
+                        Some(group) => rendered.push_str(&phutil_tag(
+                            "optgroup",
+                            &Attrs::new().with("label", group),
+                            Some(&tags),
+                        )),
+                        None => rendered.push_str(&tags),
+                    }
+                }
+                javelin_tag(
+                    resources,
+                    "select",
+                    Attrs::new()
+                        .with("name", name)
+                        .with("disabled", A::Null)
+                        .with("id", id),
+                    Some(&rendered),
+                )
+            }
+            Self::Static { html, .. } | Self::Instructions(html) => html.clone(),
             Self::Submit { value } => javelin_tag(
                 resources,
                 "button",
@@ -478,6 +554,13 @@ impl Control {
 
     /// `AphrontFormControl::render()`.
     fn render(&self, resources: &mut Resources, user_name: &str) -> String {
+        if let Self::Instructions(html) = self {
+            // `PHUIRemarkupView` in its `aphront-form-instructions` div.
+            return div(
+                "aphront-form-instructions",
+                &div("phabricator-remarkup", html),
+            );
+        }
         let id = resources.unique_id();
         let input = div("aphront-form-input", &self.input(resources, &id, user_name));
         let mut custom_class = self.custom_class().to_owned();
@@ -516,11 +599,44 @@ pub(crate) fn form_view(
     action: &str,
     controls: &[Control],
 ) -> String {
+    form_view_with(
+        resources,
+        csrf_token,
+        user_name,
+        Some(action),
+        &[],
+        controls,
+    )
+}
+
+/// `AphrontFormView::render()` of a form posted to `action` (its own URI
+/// without one), with hidden inputs (`addHiddenInput()`): names and
+/// values.
+pub(crate) fn form_view_with(
+    resources: &mut Resources,
+    csrf_token: &str,
+    user_name: &str,
+    action: Option<&str>,
+    hidden: &[(&str, &str)],
+    controls: &[Control],
+) -> String {
     resources.require("phui-form-view-css");
-    let rendered: String = controls
+    let mut rendered: String = hidden
         .iter()
-        .map(|control| control.render(resources, user_name))
+        .map(|(name, value)| {
+            phutil_tag(
+                "input",
+                &Attrs::new()
+                    .with("type", "hidden")
+                    .with("name", *name)
+                    .with("value", *value),
+                None,
+            )
+        })
         .collect();
+    for control in controls {
+        rendered.push_str(&control.render(resources, user_name));
+    }
     let layout = div("phui-form-view", &rendered);
     super::page::form(
         resources,

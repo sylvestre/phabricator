@@ -146,6 +146,10 @@ pub(crate) struct Button {
     pub(crate) has_caret: bool,
     pub(crate) no_css: bool,
     pub(crate) aural_label: Option<String>,
+    /// `setDisabled()`.
+    pub(crate) disabled: bool,
+    /// `setTabIndex()`.
+    pub(crate) tab_index: Option<&'static str>,
     pub(crate) view: TagView,
 }
 
@@ -162,6 +166,8 @@ impl Default for Button {
             has_caret: false,
             no_css: false,
             aural_label: None,
+            disabled: false,
+            tab_index: None,
             view: TagView::default(),
         }
     }
@@ -210,6 +216,9 @@ impl Button {
         if self.icon_last {
             classes.push("icon-last".to_owned());
         }
+        if self.disabled {
+            classes.push("disabled".to_owned());
+        }
         classes.push("phui-button-default".to_owned());
         if self.no_css {
             classes.clear();
@@ -223,7 +232,7 @@ impl Button {
             .with("sigil", A::Null)
             .with("meta", A::Null)
             .with("role", role)
-            .with("tabindex", A::Null);
+            .with("tabindex", self.tab_index);
         self.view
             .render_lazy(resources, self.tag, attributes, |resources| {
                 let aural = self.aural_label.as_ref().map(|label| {
@@ -1562,6 +1571,25 @@ pub(crate) fn two_column(
     side: &str,
     header: &str,
 ) -> String {
+    two_column_with_footer(resources, classes, main, side, header, "")
+}
+
+/// `PHUITwoColumnView` with a header and a footer only (the settings
+/// pages, the edit engine's forms), both rendered by the caller.
+pub(crate) fn two_column_footer(resources: &mut Resources, header: &str, footer: &str) -> String {
+    two_column_with_footer(resources, &[], "", "", header, footer)
+}
+
+/// `PHUITwoColumnView` with a footer: what [`two_column`] draws, the
+/// footer after the columns.
+fn two_column_with_footer(
+    resources: &mut Resources,
+    classes: &[&str],
+    main: &str,
+    side: &str,
+    header: &str,
+    footer: &str,
+) -> String {
     resources.require("phui-two-column-view-css");
     let main = div("phui-main-column", main);
     let side = div("phui-side-column", side);
@@ -1569,7 +1597,7 @@ pub(crate) fn two_column(
         "phui-two-column-content",
         &div("phui-two-column-row grouped", &format!("{side}{main}")),
     );
-    let footer = div("phui-two-column-content phui-two-column-footer", "");
+    let footer = div("phui-two-column-content phui-two-column-footer", footer);
     let container = div(
         "phui-two-column-container",
         &format!("{}{table}{footer}", div("phui-two-column-header", header)),
