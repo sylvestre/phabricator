@@ -76,3 +76,15 @@ pub(super) fn plan(
         targets: Vec::new(),
     }))
 }
+
+/// The edge transaction, if planned.
+pub(super) async fn write(
+    request: &ApiRequest<'_>,
+    plan: &super::Plan,
+    connection: &mut phab_db::sqlx::MySqlConnection,
+) -> Result<(), MethodError> {
+    if let Some(link) = &plan.actions.mute {
+        super::write_link_transaction(request, plan, link, connection).await?;
+    }
+    Ok(())
+}

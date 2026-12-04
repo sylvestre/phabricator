@@ -265,7 +265,9 @@ async fn the_form_shows_the_revision() {
         r#"<input type="checkbox" name="reviewers[]" value="PHID-USER-bob" checked> bob"#,
         r#"<input type="hidden" name="reviewers.initial[]" value="PHID-USER-bob">"#,
         r#"<input type="hidden" name="author[]" value="PHID-USER-alice">"#,
-        r#"<input type="hidden" name="policy.view" value="users">"#,
+        r#"<select id="revision-policy.view" name="policy.view">"#,
+        r#"<option value="users" selected>All Users</option>"#,
+        r#"href="/policy/edit/object/PHID-DREV-1/""#,
         r#"name="differential:bugzilla-bug-id" value="""#,
     ] {
         assert!(page.contains(expected), "{expected} in {page}");
@@ -366,6 +368,64 @@ async fn edits_are_written_as_php_form_writes_them() {
 }
 
 #[tokio::test]
+async fn policies_change_to_custom_ones() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            r#"INSERT INTO `{ns}_policy`.policy (phid, rules, defaultAction, dateCreated,
+               dateModified) VALUES
+             ('PHID-PLCY-bob',
+               '[{"action":"allow","rule":"PhabricatorUsersPolicyRule","value":["PHID-USER-bob"]}]',
+               'deny', 1, 1)"#,
+        )
+        .await;
+    let response = edit(
+        &test_db,
+        &[
+            ("policy.view", "PHID-PLCY-bob"),
+            ("policy.edit", "PHID-PLCY-bob"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::FOUND,
+        "{:?}",
+        response.headers()
+    );
+    assert_eq!(
+        transactions(&test_db).await,
+        vec![
+            format!(r#"core:view-policy {WEB_SOURCE} {{"core.groupID":"G"}}"#),
+            format!(r#"core:edit-policy {WEB_SOURCE} {{"core.groupID":"G"}}"#),
+            format!(
+                r#"core:customfield {WEB_SOURCE} {{"customfield:key":"differential:bugzilla-bug-id","core.groupID":"G"}}"#
+            ),
+        ]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', oldValue, newValue) AS line \
+             FROM `{ns}_differential`.differential_transaction ORDER BY id LIMIT 2"
+        )
+        .await,
+        vec![r#""users" "PHID-PLCY-bob""#, r#""users" "PHID-PLCY-bob""#]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', viewPolicy, editPolicy) AS line \
+             FROM `{ns}_differential`.differential_revision"
+        )
+        .await,
+        vec!["PHID-PLCY-bob PHID-PLCY-bob"]
+    );
+}
+
+#[tokio::test]
 async fn what_rust_does_not_write_goes_to_php() {
     let Some(test_db) = setup().await else {
         return;
@@ -382,11 +442,22 @@ async fn what_rust_does_not_write_goes_to_php() {
         (&[], "edits without effect"),
         (
             &[("author[0]", "PHID-USER-bob")],
-            "changes to the author, repository or policies",
+            "changes to the author or repository",
         ),
         (
             &[("policy.edit", "admin")],
-            "changes to the author, repository or policies",
+            "policies which exclude the actor",
+        ),
+        (
+            &[("policy.view", "PHID-PLCY-nope")],
+            "policies which don't exist",
+        ),
+        (
+            &[
+                ("policy.view", "PHID-PLCY-bob"),
+                ("subscriberPHIDs[0]", "PHID-USER-dave"),
+            ],
+            "policy changes with subscriber or reviewer changes",
         ),
         (&[("summary", "<none>")], "form posts without every field"),
         (&[("title", "")], "empty titles"),

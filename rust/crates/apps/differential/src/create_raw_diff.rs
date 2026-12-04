@@ -2,15 +2,16 @@
 //! a diff from the text of a Git diff.
 //!
 //! Ported: Git diffs ([`phab_diff::arcanist::parse_diff`]),
-//! `repositoryPHID` and the global and user `viewPolicy` values, which
-//! must let the actor view the diff. Left to PHP: other diff formats and
-//! the diffs arcanist's parser rejects, object, project and custom view
-//! policies, and what [`crate::diff_editor`] leaves to PHP.
+//! `repositoryPHID` and the global, user and custom (`PHID-PLCY`)
+//! `viewPolicy` values, which must let the actor view the diff. Left to
+//! PHP: other diff formats and the diffs arcanist's parser rejects, object
+//! and project view policies, custom policies which don't exist, and what
+//! [`crate::diff_editor`] leaves to PHP.
 
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::{Phid, PhidType, php};
 use phab_diff::arcanist::{self, ParseError};
-use phab_policy::Viewer;
+use phab_policy::{Capability, ObjectKind, PolicySubject, Viewer};
 use serde_json::{Value, json};
 
 use crate::diff_editor::{self, DiffFields, PlannedDiff};
@@ -75,7 +76,12 @@ impl CreateRawDiff {
         }
         // Herald's rules are left to PHP whatever the policy says.
         diff_editor::check_herald(request).await?;
-        let view_policy = view_policy(request.value("viewPolicy"), &request.viewer)?;
+        let view_policy = match view_policy(request.value("viewPolicy"), &request.viewer) {
+            Err(MethodError::Unsupported(CUSTOM)) => {
+                Some(custom_view_policy(request, request.value("viewPolicy")).await?)
+            }
+            other => other?,
+        };
         let planned = PlannedDiff {
             changesets,
             line_count,
@@ -97,6 +103,57 @@ impl CreateRawDiff {
         );
         Ok(json!({"id": id, "phid": phid, "uri": uri}))
     }
+}
+
+/// Why [`view_policy()`] leaves a custom policy to [`custom_view_policy()`].
+const CUSTOM: &str = "custom view policies";
+
+/// A custom view policy (`PHID-PLCY`), once the policy filter checked that
+/// the actor can view the new diff with it: a diff without a PHID, an
+/// author or a revision yet, which rules about revisions or subscribers
+/// don't apply to. Policies which don't exist are left to PHP.
+async fn custom_view_policy(
+    request: &ApiRequest<'_>,
+    value: Option<&Value>,
+) -> Result<String, MethodError> {
+    let Some(Value::String(policy)) = value else {
+        return Err(MethodError::Unsupported(CUSTOM));
+    };
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT phid FROM {} WHERE phid = ?",
+        database.table("policy", "policy")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(policy)
+        .fetch_optional(database.pool())
+        .await?;
+    if found.is_none() {
+        return Err(MethodError::Unsupported(
+            "custom policies which don't exist",
+        ));
+    }
+    let subject =
+        PolicySubject::new(None, ObjectKind::Other).with_policy(Capability::VIEW, policy.clone());
+    let refs = [&subject];
+    let facts = phab_policy::loader::load_facts(
+        database,
+        &request.context.config,
+        &request.viewer,
+        &refs,
+        &phab_policy::loader::NoExtendedObjects,
+        request.now,
+    )
+    .await?;
+    let allowed = phab_policy::filter(&request.viewer, &refs, &[Capability::VIEW], &facts)
+        .map_err(MethodError::internal)?
+        .first()
+        .copied()
+        .unwrap_or(false);
+    if !allowed {
+        return Err(exception(EXCLUDED.to_owned()));
+    }
+    Ok(policy.clone())
 }
 
 /// PHP's error when the view policy excludes the actor.
@@ -124,8 +181,11 @@ fn view_policy(value: Option<&Value>, viewer: &Viewer) -> Result<Option<String>,
         return Err(MethodError::Unsupported("object view policies"));
     }
     let phid_type = Phid::new(policy.as_str()).phid_type();
-    if phid_type == PhidType::PROJECT || phid_type == PhidType::POLICY {
-        return Err(MethodError::Unsupported("project and custom view policies"));
+    if phid_type == PhidType::PROJECT {
+        return Err(MethodError::Unsupported("project view policies"));
+    }
+    if phid_type == PhidType::POLICY {
+        return Err(MethodError::Unsupported(CUSTOM));
     }
     // The viewer is logged in: "public" is "users" or itself, which both
     // let them in. Unknown policies reject.

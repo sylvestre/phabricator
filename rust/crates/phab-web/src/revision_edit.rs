@@ -16,8 +16,13 @@
 //! validates even without effect: the bug ID, and the uplift request,
 //! which has no control and which PHP reads as `[]`.
 //!
-//! Left to PHP (`421`, before writing): changes to the author, the
-//! repository or the policies, a missing field, attached files, workflow
+//! The policies change through the editor's `view` and `edit`
+//! transactions, custom policies (`PHID-PLCY`, which the custom policy
+//! dialog makes: `policy_edit.rs`) included, between the reviewers and the
+//! tags as PHP's policy extension orders them.
+//!
+//! Left to PHP (`421`, before writing): changes to the author or the
+//! repository, policies the editor leaves to PHP, a missing field, attached files, workflow
 //! (Ajax) requests, invalid CSRF tokens, viewers who can't edit the
 //! revision, configured revision forms or `differential.fields` which add
 //! or remove fields of the form, revisions with an uplift request (which
@@ -61,6 +66,7 @@ use serde_json::{Value, json};
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
 use crate::login::request::LoginRequest;
+use crate::project_edit::{self, PolicyField};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
@@ -121,6 +127,10 @@ pub(crate) struct EditPage {
     update: Option<Update>,
     form: Form,
     lists: Vec<TokenField>,
+    /// The policy controls, with the values posted.
+    policies: Vec<PolicyField>,
+    /// The custom policy dialog of the revision.
+    custom_policy: String,
 }
 
 /// The values of the form's fields, as posted or as the revision has them.
@@ -461,13 +471,12 @@ fn transactions(
     else {
         return Err(fallback("form posts without every field"));
     };
-    if form.author != current.author
-        || form.repository != current.repository
-        || form.view_policy != current.view_policy
-        || form.edit_policy != current.edit_policy
-    {
-        return Err(fallback("changes to the author, repository or policies"));
+    if form.author != current.author || form.repository != current.repository {
+        return Err(fallback("changes to the author or repository"));
     }
+    let (Some(view_policy), Some(edit_policy)) = (&form.view_policy, &form.edit_policy) else {
+        return Err(fallback("form posts without every field"));
+    };
     if !is_empty_metadata(form.summary_metadata.as_deref())
         || !is_empty_metadata(form.test_plan_metadata.as_deref())
     {
@@ -510,11 +519,25 @@ fn transactions(
     if Some(test_plan) != current.test_plan.as_ref() {
         transactions.push(json!({"type": "testPlan", "value": test_plan}));
     }
-    for ((_, edit_type, ..), (posted, (current, _))) in
-        LISTS.iter().zip(form.lists.iter().zip(&current.lists))
+    for (index, ((_, edit_type, ..), (posted, (current_list, _)))) in LISTS
+        .iter()
+        .zip(form.lists.iter().zip(&current.lists))
+        .enumerate()
     {
-        if let Some(transaction) = list_change(edit_type, posted, current).map_err(fallback)? {
+        if let Some(transaction) = list_change(edit_type, posted, current_list).map_err(fallback)? {
             transactions.push(transaction);
+        }
+        // `PhabricatorPolicyEditEngineExtension` comes after the engine's
+        // fields, of which the reviewers are the last.
+        if index == 0 {
+            for (kind, posted, was) in [
+                ("view", view_policy, &current.view_policy),
+                ("edit", edit_policy, &current.edit_policy),
+            ] {
+                if Some(posted) != was.as_ref() {
+                    transactions.push(json!({"type": kind, "value": posted}));
+                }
+            }
         }
     }
     let bug_id = format_bug_id(form.bug_id.as_deref().unwrap_or_default());
@@ -633,7 +656,22 @@ async fn page<S: WebState>(
     };
     let heading = format!("{verb} Revision D{}: {}", revision.id, revision.title);
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
+    let values = vec![
+        (
+            "policy.view",
+            "Visible To",
+            form.view_policy.clone().unwrap_or_default(),
+        ),
+        (
+            "policy.edit",
+            "Editable By",
+            form.edit_policy.clone().unwrap_or_default(),
+        ),
+    ];
+    let policies = project_edit::policy_controls(state, viewer, None, values).await?;
     Ok(EditPage {
+        custom_policy: format!("/policy/edit/object/{}/", revision.phid),
+        policies,
         shell: Shell::for_user(state.config(), viewer, &heading, current),
         id: revision.id,
         action,

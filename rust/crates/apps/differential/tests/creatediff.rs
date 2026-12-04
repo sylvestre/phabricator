@@ -485,6 +485,51 @@ async fn creates_diffs_with_properties() {
 }
 
 #[tokio::test]
+async fn raw_diffs_take_custom_view_policies() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            r#"INSERT INTO `{ns}_policy`.policy (phid, rules, defaultAction, dateCreated,
+               dateModified) VALUES
+             ('PHID-PLCY-bobbobbobbobbobbobbo',
+               '[{"action":"allow","rule":"PhabricatorUsersPolicyRule","value":["PHID-USER-bob"]}]',
+               'deny', 1, 1),
+             ('PHID-PLCY-alicealicealicealic',
+               '[{"action":"allow","rule":"PhabricatorUsersPolicyRule","value":["PHID-USER-alice"]}]',
+               'deny', 1, 1)"#,
+        )
+        .await;
+    let diff = "diff --git a/README b/README\n--- a/README\n+++ b/README\n@@ -1 +1 @@\n-a\n+b\n";
+    let result = answer(
+        &context,
+        "differential.createrawdiff",
+        json!({"diff": diff, "viewPolicy": "PHID-PLCY-bobbobbobbobbobbobbo"}),
+    )
+    .await;
+    let id = result["id"].as_i64().unwrap();
+    let sql = format!(
+        "SELECT viewPolicy AS line FROM `{{ns}}_differential`.differential_diff WHERE id = {id}"
+    );
+    assert_eq!(
+        lines(&test_db, &sql).await,
+        ["PHID-PLCY-bobbobbobbobbobbobbo"]
+    );
+    assert_eq!(
+        error(
+            &context,
+            "differential.createrawdiff",
+            json!({"diff": diff, "viewPolicy": "PHID-PLCY-alicealicealicealic"})
+        )
+        .await
+        .1,
+        "Validation errors:\n  - You can not select this view policy, because you would no \
+         longer be able to view the object."
+    );
+}
+
+#[tokio::test]
 async fn creates_raw_diffs_like_php() {
     let Some((test_db, context)) = setup().await else {
         return;

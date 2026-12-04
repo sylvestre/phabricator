@@ -73,6 +73,7 @@ mod lists;
 mod merge_checks;
 mod monograms;
 pub mod mute;
+mod policies;
 mod reverts;
 mod reviewers;
 mod stack;
@@ -318,6 +319,8 @@ enum Action {
     CommitEdge,
     /// The viewer's "muted by" edge (`PhabricatorSubscriptionsMuteController`).
     Mute,
+    /// A new view or edit policy.
+    Policy(policies::Kind),
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -389,6 +392,8 @@ struct Wanted {
     wrong_builds: Option<Value>,
     /// Whether the actor mutes the revision or unmutes it.
     mute: Option<bool>,
+    /// The new view and edit policies.
+    policies: Vec<(policies::Kind, String)>,
 }
 
 /// The ported transactions of the `transactions` parameter: a comment, a
@@ -628,6 +633,14 @@ fn follows(order: &[Action], first: Action, then: Action) -> bool {
 /// A custom field, once each, an AI change transaction, or a list
 /// transaction.
 fn wanted_field(wanted: &mut Wanted, kind: &str, value: &Value) -> Result<(), MethodError> {
+    if let Some(policy) = policies::Kind::of_conduit_key(kind) {
+        if wanted.order.contains(&Action::Policy(policy)) {
+            return Err(MethodError::Unsupported("transactions not ported"));
+        }
+        wanted.policies.push((policy, policies::parse(value)?));
+        wanted.order.push(Action::Policy(policy));
+        return Ok(());
+    }
     if matches!(kind, "ai-change.request" | "ai-change.approve") {
         if wanted.ai_change.is_some() {
             return Err(MethodError::Unsupported("transactions not ported"));
@@ -1479,6 +1492,8 @@ struct Actions {
     commit_close: Option<Value>,
     /// The "muted by" edge of the actor, added or removed.
     mute: Option<Link>,
+    /// The `core:view-policy` and `core:edit-policy` transactions.
+    policies: Vec<policies::Planned>,
 }
 
 /// The `harbormaster:buildable` transaction
@@ -1537,6 +1552,12 @@ impl Actions {
                 }
                 Action::CommitEdge => phids.extend(self.commit_edge.iter()),
                 Action::Mute => phids.extend(self.mute.iter().map(|link| &link.phid)),
+                Action::Policy(kind) => phids.extend(
+                    self.policies
+                        .iter()
+                        .filter(|edit| edit.kind == *kind)
+                        .map(|edit| &edit.phid),
+                ),
                 Action::Stack => {}
             }
         }
@@ -3314,6 +3335,7 @@ async fn plan_wanted(
     let commit_link = close_by_commit::plan_link(request, &revision, commit.as_ref()).await?;
     let (wrong, wrong_builds) = close_by_commit::plan_warnings(&wanted);
     let mute = mute::plan(&wanted, &mut facts, &actor)?;
+    let policy_edits = policies::plan(request, &wanted, (&mut revision, &facts)).await?;
     // The update's internal effects come after every check of the edit.
     let update = plan_update(
         request,
@@ -3348,6 +3370,7 @@ async fn plan_wanted(
         commit_edge: commit_link.as_ref().map(|link| link.phid.clone()),
         commit_close: commit.as_ref().map(close_by_commit::Commit::close_metadata),
         mute,
+        policies: policy_edits,
     };
     // Herald reads the new diff of a commit before it is saved.
     let diff = commit
@@ -3604,12 +3627,14 @@ async fn write(request: &ApiRequest<'_>, plan: &mut Plan) -> Result<(), MethodEr
         set_monogram(&mut plan.worker_data, id);
     } else {
         phab_db::sqlx::query(&format!(
-            "UPDATE {} SET status = ?, title = ?, properties = COALESCE(?, properties), \
-             dateModified = ? WHERE id = ?",
+            "UPDATE {} SET status = ?, title = ?, viewPolicy = ?, editPolicy = ?, properties = \
+             COALESCE(?, properties), dateModified = ? WHERE id = ?",
             database.table("differential", "differential_revision")
         ))
         .bind(&plan.revision.status)
         .bind(&plan.revision.title)
+        .bind(&plan.revision.view_policy)
+        .bind(&plan.revision.edit_policy)
         .bind(&plan.properties)
         .bind(now)
         .bind(plan.revision.id)
@@ -3833,11 +3858,8 @@ async fn write_action(
         Action::Wrong | Action::WrongBuilds | Action::CommitEdge => {
             close_by_commit::write_action(request, plan, action, connection).await?;
         }
-        Action::Mute => {
-            if let Some(link) = &actions.mute {
-                write_link_transaction(request, plan, link, connection).await?;
-            }
-        }
+        Action::Mute => mute::write(request, plan, connection).await?,
+        Action::Policy(kind) => policies::write(request, plan, kind, connection).await?,
         Action::Title => {
             if let Some((phid, old)) = &actions.title {
                 let (old, new) = (

@@ -1,0 +1,9 @@
+[
+  {"name": "custom view policy of D1 (everyone, by default)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "view", "value": "PHID-PLCY-aaaparity"}]}},
+  {"name": "custom edit policy of D1 (everyone, by default)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "edit", "value": "PHID-PLCY-aaaparity"}]}},
+  {"name": "view policy of D1: the dev stack's custom policy, a comment after it", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "view", "value": "PHID-PLCY-ofzfbypnshhskeqnmwp4"}, {"type": "comment", "value": "Restricted."}]}},
+  {"name": "view policy of D1: administrators", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "view", "value": "admin"}]}},
+  {"name": "view policy of D1: a policy which doesn't exist", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "view", "value": "PHID-PLCY-parity000404"}]}},
+  {"name": "raw diff with a custom view policy (everyone, by default)", "method": "differential.createrawdiff", "params": {"diff": "diff --git a/README b/README\n--- a/README\n+++ b/README\n@@ -1 +1 @@\n-a\n+b\n", "viewPolicy": "PHID-PLCY-aaaparity"}},
+  {"name": "raw diff with the dev stack's custom view policy", "method": "differential.createrawdiff", "params": {"diff": "diff --git a/README b/README\n--- a/README\n+++ b/README\n@@ -1 +1 @@\n-a\n+b\n", "viewPolicy": "PHID-PLCY-ofzfbypnshhskeqnmwp4"}}
+]

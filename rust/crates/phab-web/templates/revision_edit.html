@@ -25,8 +25,17 @@
   {%- for repository in form.repository %}
   <input type="hidden" name="repositoryPHID[]" value="{{ repository }}">
   {%- endfor %}
-  {%- if let Some(policy) = form.view_policy %}<input type="hidden" name="policy.view" value="{{ policy }}">{% endif %}
-  {%- if let Some(policy) = form.edit_policy %}<input type="hidden" name="policy.edit" value="{{ policy }}">{% endif %}
+  {%- for field in policies %}
+  <div class="settings-field">
+    <label for="revision-{{ field.key }}">{{ field.label }}</label>
+    <select id="revision-{{ field.key }}" name="{{ field.key }}">
+      {%- for option in field.options %}
+      <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+      {%- endfor %}
+    </select>
+  </div>
+  {%- endfor %}
+  <p class="muted">A new custom policy comes from the <a href="{{ custom_policy }}">custom policy dialog</a>, which answers its PHID.</p>
   <div class="settings-field">
     <label for="revision-title">Title</label>
     <input type="text" id="revision-title" name="title" value="{% if let Some(title) = form.title %}{{ title }}{% endif %}" required>
