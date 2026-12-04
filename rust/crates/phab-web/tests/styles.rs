@@ -1845,14 +1845,15 @@ async fn repository_refs_render_in_both_styles() {
     test_db.drop_databases().await;
 }
 
-/// Files: without an author, an image (2), a binary (3), text (4) and a
-/// file attached to D1 (5); and one alice uploaded (6); with their blobs.
+/// Files: without an author, an image (2), a binary (3), text (4), a file
+/// attached to D1 (5) and one attached to a build log (7); and one alice
+/// uploaded (6); with their blobs.
 async fn insert_files(test_db: &TestDatabase) {
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_file`.file_storageblob (id, data, dateCreated, dateModified) \
              VALUES (2, X'89504e470d0a1a0a00', 1, 1), (3, X'00010203', 1, 1), \
-               (4, 'hello', 1, 1), (5, X'00', 1, 1), (6, X'00', 1, 1); \
+               (4, 'hello', 1, 1), (5, X'00', 1, 1), (6, X'00', 1, 1), (7, X'00', 1, 1); \
              INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
                storageFormat, storageHandle, dateCreated, dateModified, secretKey, metadata, \
                mailKey, viewPolicy, authorPHID) VALUES \
@@ -1866,10 +1867,13 @@ async fn insert_files(test_db: &TestDatabase) {
              (5, 'PHID-FILE-attached', 'attached.bin', 'application/octet-stream', 1, 'blob', \
                'raw', '5', 1, 1, 'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', NULL), \
              (6, 'PHID-FILE-alice', 'alice.bin', 'application/octet-stream', 1, 'blob', 'raw', \
-               '6', 1, 1, 'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', '{ALICE_PHID}'); \
+               '6', 1, 1, 'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', '{ALICE_PHID}'), \
+             (7, 'PHID-FILE-log', 'log.bin', 'application/octet-stream', 1, 'blob', 'raw', \
+               '7', 1, 1, 'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', NULL); \
              INSERT INTO `{{ns}}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
                attachmentMode, dateCreated, dateModified) VALUES \
-             ('PHID-DREV-one', 'PHID-FILE-attached', NULL, 'attach', 1, 1)"
+             ('PHID-DREV-one', 'PHID-FILE-attached', NULL, 'attach', 1, 1), \
+             ('PHID-HMCL-log', 'PHID-FILE-log', NULL, 'attach', 1, 1)"
         ))
         .await;
 }
@@ -1909,6 +1913,15 @@ async fn file_pages_render_in_both_styles() {
         ],
     )
     .await;
+    assert_both_styles(
+        &test_db,
+        "/F5",
+        "\u{21ea} attached.bin",
+        &[
+            r#"<tr><td class="pri wide"><a href="/D1" class="phui-handle">D1: One &lt;b&gt;</a></td><td>Attached</td><td><a class="button button-grey small has-text icon-last phui-button-default " href="/file/ui/detach/PHID-DREV-one/PHID-FILE-attached/" role="button" data-sigil="workflow"><div class="phui-button-text">Detach File</div></a></td></tr>"#,
+        ],
+    )
+    .await;
     // Her own file: she edits it and changes its subscribers.
     assert_both_styles(
         &test_db,
@@ -1927,7 +1940,7 @@ async fn file_pages_render_in_both_styles() {
     .await;
     for (path, reason) in [
         ("/F4", "text documents"),
-        ("/F5", "files attached to objects"),
+        ("/F7", "files attached to other objects"),
         ("/F2?x=1", "query parameters"),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;

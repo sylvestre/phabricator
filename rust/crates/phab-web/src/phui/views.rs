@@ -157,6 +157,8 @@ pub(crate) struct Button {
     pub(crate) text: Option<String>,
     pub(crate) href: Option<String>,
     pub(crate) color: Option<&'static str>,
+    /// `setSize()`: `small` or `big`.
+    pub(crate) size: Option<&'static str>,
     pub(crate) icon: Option<Icon>,
     /// `setIcon($icon, false)`: the icon after the text.
     pub(crate) icon_last: bool,
@@ -182,6 +184,7 @@ impl Default for Button {
             text: None,
             href: None,
             color: None,
+            size: None,
             icon: None,
             icon_last: false,
             dropdown: false,
@@ -227,6 +230,9 @@ impl Button {
         let mut classes = vec!["button".to_owned()];
         if let Some(color) = self.color {
             classes.push(format!("button-{color}"));
+        }
+        if let Some(size) = self.size {
+            classes.push(size.to_owned());
         }
         if self.dropdown {
             classes.push("dropdown".to_owned());

@@ -12,8 +12,9 @@
 //!
 //! Left to PHP (`421`), on top of what the chrome can't draw
 //! ([`crate::phui::page::Chrome`]) and what [`ObjectCurtain`] doesn't draw:
-//! query strings, authors Rust can't show, temporary and partial files, files attached to objects, files with transactions, chunked
-//! files and storage Rust doesn't read, view policies other than global
+//! query strings, authors Rust can't show, temporary and partial files,
+//! files attached to objects other than revisions, files with
+//! transactions, chunked files and storage Rust doesn't read, view policies other than global
 //! ones, text (the source engine highlights with Pygments), and PDFs (the
 //! PDF engine renders a `PhabricatorFileLinkView`).
 
@@ -21,14 +22,15 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use phab_app_files::storage::{ENGINE_BLOB, FORMAT_RAW, Storage};
 use phab_app_files::{self as files, File};
-use phab_core::Config;
+use phab_core::{Config, Phid, PhidType};
 use serde_json::{Value, json};
 
 use super::search::{ENGINE, FILES};
 use super::{APPLICATION, load_visible};
 use crate::diff_html::escape;
 use crate::error::PageError;
-use crate::harbormaster::method_error;
+use crate::harbormaster::{Scope, method_error};
+use crate::hovercard::Handle;
 use crate::object_curtain::{self, ObjectCurtain};
 use crate::phui::comment::{self, CommentActions, CommentForm, tokenizer_action};
 use crate::phui::layout::{self, Tab, Table};
@@ -443,19 +445,111 @@ fn user_token(user: &phab_auth::User) -> Value {
     ])
 }
 
-/// Whether the file is attached to, or referenced by, any object.
-async fn has_attachments<S: WebState>(state: &S, file: &File) -> Result<bool, PageError> {
+/// A row of the "Attached" tab: the object's handle and the attachment's
+/// mode.
+struct Attachment {
+    object: Phid,
+    handle: Handle,
+    mode: String,
+}
+
+/// `PhabricatorFileAttachmentQuery` of the file, newest first: the
+/// attachments to objects the viewer can see. Objects other than
+/// revisions go to PHP.
+async fn load_attachments<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    file: &File,
+) -> Result<Vec<Attachment>, PageError> {
     let database = state.database();
     let sql = format!(
-        "SELECT 1 FROM {} WHERE filePHID = ? LIMIT 1",
+        "SELECT objectPHID, attachmentMode FROM {} WHERE filePHID = ? ORDER BY id DESC",
         database.table("file", "file_attachment")
     );
-    Ok(phab_db::sqlx::query(&sql)
+    let rows: Vec<(Phid, String)> = phab_db::sqlx::query(&sql)
         .bind(file.phid.as_str())
-        .fetch_optional(database.pool())
+        .fetch_all(database.pool())
         .await
         .map_err(phab_db::DbError::from)?
-        .is_some())
+        .iter()
+        .map(|row| {
+            Ok((
+                Phid::new(phab_db::rows::text(row, "objectPHID")?),
+                phab_db::rows::text(row, "attachmentMode")?,
+            ))
+        })
+        .collect::<Result<_, phab_db::DbError>>()?;
+    if rows
+        .iter()
+        .any(|(object, _)| object.phid_type() != PhidType::REVISION)
+    {
+        return Err(PageError::Fallback(
+            "files attached to objects other than revisions",
+        ));
+    }
+    let objects: Vec<Phid> = rows.iter().map(|(object, _)| object.clone()).collect();
+    let scope = Scope::new(state, viewer);
+    let handles = crate::harbormaster::load_handles(state, &scope, &objects).await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(object, mode)| {
+            let handle = handles.get(&object)?;
+            // Objects the viewer can't see are left out.
+            let uri = handle.uri.clone()?;
+            Some(Attachment {
+                handle: Handle {
+                    phid: object.clone(),
+                    name: handle.full_name.clone(),
+                    uri,
+                    closed: handle.closed,
+                    is_user: false,
+                },
+                object,
+                mode,
+            })
+        })
+        .collect())
+}
+
+/// `newAttachmentsView()`.
+fn attachments_table(resources: &mut Resources, file: &File, attachments: &[Attachment]) -> String {
+    let mut rows = Vec::new();
+    for attachment in attachments {
+        let mode = match attachment.mode.as_str() {
+            "attach" => "Attached".to_owned(),
+            "reference" => "Referenced".to_owned(),
+            other => format!("Unknown (\"{other}\")"),
+        };
+        let mut detach = Button {
+            text: Some("Detach File".to_owned()),
+            color: Some("grey"),
+            size: Some("small"),
+            icon_last: true,
+            disabled: attachment.mode != "attach",
+            ..Button::link(format!(
+                "/file/ui/detach/{}/{}/",
+                attachment.object, file.phid
+            ))
+        };
+        detach.view.workflow = true;
+        rows.push(vec![
+            Some(crate::hovercard::handle_link(
+                resources,
+                &attachment.handle,
+                false,
+            )),
+            Some(escape(&mode)),
+            Some(detach.render(resources)),
+        ]);
+    }
+    Table {
+        headers: vec!["Attached To".to_owned(), "Mode".to_owned(), String::new()],
+        column_classes: vec!["pri wide", "", ""],
+        rows,
+        zebra: true,
+        ..Table::default()
+    }
+    .render(resources)
 }
 
 /// `GET /F<id>` in the Phabricator style.
@@ -499,9 +593,7 @@ pub(crate) async fn render<S: WebState>(
     if files::has_transactions(database, &phid).await? {
         return Err(PageError::Fallback("a file with a timeline"));
     }
-    if has_attachments(state, &file).await? {
-        return Err(PageError::Fallback("files attached to objects"));
-    }
+    let attachments = load_attachments(state, viewer, &file).await?;
     let storage = Storage::load(database, phid.as_str())
         .await
         .map_err(method_error)?
@@ -553,14 +645,10 @@ pub(crate) async fn render<S: WebState>(
         .into_iter()
         .map(|property| (property.name, escape(&property.value)))
         .collect();
-    let attached = Table {
-        headers: vec!["Attached To".to_owned(), "Mode".to_owned(), String::new()],
-        column_classes: vec!["pri wide", "", ""],
-        ..Table::default()
-    };
     let mut metadata_box = ObjectBox::new();
     metadata_box.header_text = Some("File Metadata".to_owned());
     metadata_box.background = Some("phui-box-blue-property".to_owned());
+    let (file_ref, attachments_ref) = (&file, &attachments);
     metadata_box.children = Box::new(move |resources: &mut Resources| {
         let properties = std::mem::take(&mut properties);
         layout::tab_group(
@@ -577,7 +665,9 @@ pub(crate) async fn render<S: WebState>(
                 Tab {
                     key: "attached".to_owned(),
                     name: "Attached".to_owned(),
-                    content: Box::new(move |resources: &mut Resources| attached.render(resources)),
+                    content: Box::new(move |resources: &mut Resources| {
+                        attachments_table(resources, file_ref, attachments_ref)
+                    }),
                     color: None,
                 },
             ],
