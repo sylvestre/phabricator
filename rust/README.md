@@ -69,7 +69,9 @@ of the applications, and one module per page):
 | `/herald/`, `/herald/query/<key>/` | Herald's rule list and its builtin queries (`authored`, `active`, `all`; `herald/search.rs`) |
 | `/diffusion/`, `/diffusion/query/<key>/` | The repository list and its builtin queries (`active`, `all`), for viewers who can't create repositories (`diffusion/search.rs`) |
 | `/H<id>` | A Herald rule of revisions: its details, its conditions and actions with PHP's handle lists, its curtain and its timeline (`herald/rule_page.rs`, `page_handles.rs`, `object_curtain.rs`, `phui/timeline.rs`) |
-| `/source/<x>/`, `/diffusion/<x>/` | A Git repository's home, when its default branch has no content yet ("No Default Branch", "Empty Repository"; `diffusion/home_page.rs`) |
+| `/source/<x>/`, `/diffusion/<x>/`, `/source/<x>/repository/<branch>/` | A Git repository's home: the listing of the branch's root, its README and the branch menu, or why there is nothing to browse ("No Default Branch", "No Such Branch", "Empty Repository"; `diffusion/home_page.rs`) |
+| `/source/<x>/history/<branch>/` | The history of a Git branch: the commit graph and the commits with their Fuel menus and authors (`diffusion/history_page.rs`, `phui/fuel.rs`) |
+| `/source/<x>/browse/<branch>/[<path>/]` | A directory of a Git repository: the browse table, the recent open revisions touching it and its README (`diffusion/browse_page.rs`) |
 | `/source/<x>/branches/`, `/source/<x>/tags/` | A Git repository's branches and tags (`diffusion/refs_page.rs`, `diffusion/phabricator.rs`) |
 | `/F<id>`, `/file/view/<id>/` | A file which isn't text: the document engine's first view (image, audio, video or none) with its "View Options", the "File Metadata" tabs, the curtain, the timeline and the comment form (`files/page.rs`, `phui/comment.rs`, which the revision page's form uses too) |
 
