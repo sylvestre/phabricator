@@ -1878,3 +1878,58 @@ those partial rows: commit inline comments and the commit comment form, the 3 Co
     timeline of minor events are now there for it.
 - `page-compare.py` lists the rules (`HERALD_RULE_PAGES`) and repository pages
   (`DIFFUSION_PAGES`) in the default list and for emilio and valentin.
+
+## 2026-12-05 (later): the comment form and file pages in the Phabricator style
+
+- **The comment form** (`phui/comment.rs`): `PhabricatorApplicationTransactionCommentView` out of
+  `revision_view/comment.rs`: the viewer's versioned draft and the form's version (from the
+  object's transaction table), the remarkup control with its assist bar, the submit button,
+  the preview panel and the `editengine` comment URI; with comment actions (`comment-actions`,
+  the "Add Action..." menu with its groups, `tokenizer_action()`) or without them
+  (`phabricator-transaction-comment-form`, whose preview IDs come in the other order). The
+  revision page builds its actions and renders through it, unchanged byte for byte.
+- **File pages** (`/F<id>`, `/file/view/<id>/`, `files/page.rs`): `PhabricatorFileViewController`
+  in PHP's order. The document view is the first engine of `getEnginesForRef()` for files which
+  aren't text: each engine's applicability (Mozilla's PDF engine takes any viewable MIME
+  type), byte limits, partial rendering and content score, sorted stably in the class map's
+  order (depth first: audio, hexdump, image, jupyter, PDF, remarkup, JSON, source, video,
+  void); the "View Options" metadata lists every engine with a label and its loading markup.
+  Rust renders the image, audio, video and void engines' documents. Then the "File Metadata"
+  box (Details; Attached, with the revisions the viewer can see, newest first, their modes and
+  "Detach File" buttons), the empty timeline and the comment form; the curtain with the file's
+  actions, "Authored By" (`object_curtain::user_ref()`, with the upload date), "Size" and
+  "Dimensions" before the extensions' panels (`ObjectCurtain::render()`, now shared with
+  Herald rules); the header with the view policy (builtin and profile images take the most
+  open one). The author edits the file, is automatically subscribed and gets the "Change
+  Subscribers" comment action.
+- Found on the way: the header's policy of installs which allow public access is "Public"
+  (`getShortName()`), not "Public (No Login Required)": fixed on Herald rules and repository
+  homes (checked with `policy.allow-public` on the copy).
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database in a
+  separate MySQL, against PHP and nginx with `rust/nginx` served from the same copy, as alice,
+  emilio, valentin and bob: the stack's 111 image files (profile images, builtins, favicons),
+  and, on the copy only, files without an author (a binary, the void engine's message; a PDF
+  and audio and video files, which aren't viewable on Mozilla's config: void; with audio,
+  video and PDFs made viewable in both configs, the audio and video engines), an image alice
+  subscribes to, mutes and drafts a comment on, files bob uploaded (as bob and as others, with
+  subscribers), files attached to and referenced by revisions some viewers can't see, and a
+  "No One" file visible through a revision. Full `page-compare.py --style phabricator` run:
+  alice 164 same, 4 PHP's, 3 different; emilio and valentin 131 same, 2 PHP's, 3 different.
+  The 3 differences are the known D9115 emoji of the copy's data (2026-12-04 night); PHP's
+  are the two Harbormaster logs (text) and, for alice, two notification queries the panel
+  doesn't render.
+- Left to PHP, and why:
+  - Text files: the source engine comes first and highlights them with Pygments by file name
+    (`.log` goes to Pygments too), and renders `PhabricatorSourceCodeView`.
+  - PDFs shown first (`PhabricatorFileLinkView`), files with transactions (the file timeline's
+    titles and comments), temporary, partial or chunked files, other storage, policies other
+    than global ones, files attached to objects other than revisions, MIME types with
+    capitals (the document ref lowercases them, the file's checks don't).
+  - Commit pages (`/r<CALLSIGN><hash>`, `/diffusion/<id>/commit/<hash>/`), not started: the
+    stack's Git commits aren't in its repositories ("This commit no longer exists"), and the
+    page needs the commit's property list (provenance with the author's status list, audits,
+    revisions), the "Edit Related Objects..." submenu, the Tags panel, the unreachable and
+    empty-commit notices, the changesets, and the audit comment actions (accept, concern,
+    auditors, projects, subscribers), which the new comment form takes once they are built.
+- `page-compare.py` lists the stack's files (`FILE_PAGES`) in the default list and for emilio
+  and valentin.
