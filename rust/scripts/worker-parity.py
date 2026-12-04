@@ -59,7 +59,20 @@ stores it), then the build worker of the build, as `sendmessage` queues it
 `--update-after-commit` adds `DiffusionUpdateObjectAfterCommitWorker`
 scenarios: tasks without a commit or an object, or whose commit or
 revision doesn't exist (PHP fails them for good), and the closing of D1 by
-the newest commit (left to PHP).
+the newest commit (whose hash isn't in R2's working copy: PHP fails, Rust
+leaves it to PHP).
+
+`parity/workers/update-after-commit.json` closes D1 and D2 with commits
+101 and 102 of R2, pointed at commits of `scripts/seed-dev-git-repo.sh`
+(the diff of the commit, the comparison with the revision's diff, the
+warnings, the edit): needing review, accepted, changes planned, published
+or abandoned already, a draft (left to PHP), with a diff the commit's
+matches or not, with the commit's unattached diff an earlier attempt
+made, with builds whose plans warn when landing, with inline comments
+marked done in a draft, acting as alice or as Diffusion. Its binary
+scenarios point R2 at `/var/repo/2-binary/`, which
+`scripts/seed-dev-git-repo.sh /var/repo/2-binary --binary` builds, and
+which both containers must see.
 
 `parity/workers/RevisionMergeConflictWorker.json` checks D1, and revisions
 stacked on it, against R2's working copy (`/var/repo/2`, the history of
@@ -944,7 +957,8 @@ def harbormaster_scenarios():
 
 def update_after_commit_scenarios():
     """`DiffusionUpdateObjectAfterCommitWorker` tasks: those PHP fails for
-    good, and the closing of D1 by the newest commit, left to PHP."""
+    good, and the closing of D1 by the newest commit, whose hash Git
+    doesn't have (left to PHP)."""
     commit = query("SELECT phid FROM phabricator_repository.repository_commit "
                    "ORDER BY id DESC LIMIT 1")[0][0]
     revision = query("SELECT phid FROM "

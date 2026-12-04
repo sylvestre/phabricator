@@ -34,7 +34,7 @@ pub fn registry() -> Registry {
     registry.register(review_helper::ReviewHelperWorker::default());
     registry.register(search::SearchWorker);
     registry.register(test_worker::TestWorker);
-    registry.register(update_after_commit::UpdateObjectAfterCommitWorker);
+    registry.register(update_after_commit::UpdateObjectAfterCommitWorker::from_env());
     registry.register(webhook::WebhookWorker::default());
     registry
 }
