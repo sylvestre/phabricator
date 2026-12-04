@@ -1,0 +1,8 @@
+[
+  {"name": "web: admin mutes D50", "path": "/subscriptions/mute/{D50}/", "fields": {}},
+  {"name": "web: admin unmutes D50", "path": "/subscriptions/mute/{D50}/", "sql": ["INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D50}', 68, '{@admin}', 1, 0)", "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@admin}', 67, '{D50}', 1, 0)"], "fields": {}},
+  {"name": "web: admin mutes D2", "path": "/subscriptions/mute/{D2}/", "fields": {}},
+  {"name": "web: admin mutes D9113", "path": "/subscriptions/mute/{D9113}/", "fields": {}},
+  {"name": "web: admin mutes D54, a draft", "path": "/subscriptions/mute/{D54}/", "fields": {}},
+  {"name": "web: admin mutes an unknown revision (left to PHP)", "path": "/subscriptions/mute/PHID-DREV-parity000404/", "fields": {}}
+]

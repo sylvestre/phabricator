@@ -1,0 +1,12 @@
+[
+  {"name": "web: alice mutes D7", "path": "/subscriptions/mute/{D7}/", "fields": {}},
+  {"name": "web: alice unmutes D7", "path": "/subscriptions/mute/{D7}/", "sql": ["INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D7}', 68, '{@alice}', 1, 0)", "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 67, '{D7}', 1, 0)"], "fields": {}},
+  {"name": "web: alice mutes D7, which bob muted", "path": "/subscriptions/mute/{D7}/", "sql": ["INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D7}', 68, '{@bob}', 1, 0)", "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@bob}', 67, '{D7}', 1, 0)"], "fields": {}},
+  {"name": "web: alice mutes her own D1", "path": "/subscriptions/mute/{D1}/", "fields": {}},
+  {"name": "web: alice mutes D3, which she reviews", "path": "/subscriptions/mute/{D3}/", "fields": {}},
+  {"name": "web: alice mutes D50", "path": "/subscriptions/mute/{D50}/", "fields": {}},
+  {"name": "web: alice mutes D9112", "path": "/subscriptions/mute/{D9112}/", "fields": {}},
+  {"name": "web: alice mutes D4, which she can't see (left to PHP)", "path": "/subscriptions/mute/{D4}/", "fields": {}},
+  {"name": "web: alice mutes a project (left to PHP)", "path": "/subscriptions/mute/PHID-PROJ-cvurjiwfvh756mv2vhvi/", "fields": {}},
+  {"name": "web: alice mutes D7 from a workflow (left to PHP)", "path": "/subscriptions/mute/{D7}/", "fields": {"__ajax__": "true", "__wflow__": "true"}}
+]

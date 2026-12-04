@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 63 | – | 200 | 24 | 85 | 372 |
+| Web routes | 63 | – | 200 | 25 | 84 | 372 |
 
 All 3 methods not ported write.
 
@@ -717,7 +717,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | Route | Controller | Port | Note |
 |---|---|---|---|
 | `/subscriptions/{add\|delete}/{phid}/` | `PhabricatorSubscriptionsEditController` | partial | revisions only (`PHID-DREV-`), written by Rust; other objects stay with PHP |
-| `/subscriptions/mute/{phid}/` | `PhabricatorSubscriptionsMuteController` | not ported | write: mute notifications; a `core:edge` transaction (`PhabricatorMutedByEdgeType`) through the object's full editor (Herald, feed and mail decisions), which the Rust revision editor doesn't write yet |
+| `/subscriptions/mute/{phid}/` | `PhabricatorSubscriptionsMuteController` | ported, not routed | write: the dialog (modern style) and the post muting or unmuting a revision, a hidden `core:edge` transaction (`PhabricatorMutedByEdgeType`) through the Rust revision editor with a web content source (`mute.rs`, `edit/mute.rs`): the edge and its inverse, no inverse transaction (users get none), Herald, the publish task with the muted users as the edit leaves them; scenarios in `parity/web-writes/mute-alice.json` (alice) and `mute.json` (admin). Other objects, revisions the viewer can't see, workflow requests, invalid CSRF tokens and what the editor leaves to PHP 421 |
 | `/subscriptions/list/{phid}/` | `PhabricatorSubscriptionsListController` | partial | revisions, as a page; the dialog (Ajax) and other objects 421 |
 | `/subscriptions/transaction/{add\|rem}/{phid}/` | `PhabricatorSubscriptionsTransactionController` | partial | the subscribers a revision transaction added or removed, as a page (`subscriptions.rs`); the dialog (Ajax), transactions of other objects and values which aren't lists 421 |
 

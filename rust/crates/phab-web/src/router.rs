@@ -8,7 +8,7 @@ use crate::state::WebState;
 use crate::{
     actions, assets, changeset_view, comment_edit, dashboards, datasource, diff_create, diff_page,
     diffusion, edit_engines, favorites, feed, files, flags, harbormaster, herald, hovercard,
-    inline_edit, login, notification_panel, notifications, opt_in, people, people_admin,
+    inline_edit, login, mute, notification_panel, notifications, opt_in, people, people_admin,
     people_lists, people_logs, preview, profile_menu, project_edit, project_manage,
     project_members, projects, queue, relationships, review_helper, revision, revision_edit,
     revision_pages, saved_queries, settings, style, subscriptions, transactions, typeahead,
@@ -777,6 +777,7 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .merge(crate::system::routes::<S>())
         .merge(differential::<S>())
         .merge(web_edit::routes::<S>())
+        .merge(mute::routes::<S>())
         .merge(revision_edit::routes::<S>())
         .merge(relationships::routes::<S>())
         .merge(diff_create::routes::<S>())

@@ -174,6 +174,32 @@ async fn post(
         .unwrap()
 }
 
+async fn get(test_db: &TestDatabase, path: &str, cookie: &str) -> String {
+    let config = config();
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    let response = phab_web::router::<State>()
+        .layer(axum::middleware::map_request(modern_style))
+        .with_state(state)
+        .oneshot(
+            Request::get(path)
+                .header(header::COOKIE, cookie)
+                .header(header::HOST, "phabricator.test")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{path}");
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8(body.to_vec()).unwrap()
+}
+
 /// Posts the comment form of D1 as Bob.
 async fn comment(test_db: &TestDatabase, actions: &str, extra: &[(&str, &str)]) -> Response {
     let token = csrf_token(test_db, "PHID-USER-bob", "bob-token").await;
@@ -467,6 +493,90 @@ async fn subscribing_writes_a_web_transaction() {
     assert_eq!(fallback_reason(&response), "automatic subscriptions");
     let response = post(&test_db, "/subscriptions/add/PHID-TASK-1/", BOB, &form).await;
     assert_eq!(fallback_reason(&response), "subscriptions to other objects");
+}
+
+#[tokio::test]
+async fn muting_writes_the_muted_by_edge() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let dialog = get(&test_db, "/subscriptions/mute/PHID-DREV-1/", DAVE).await;
+    assert!(dialog.contains("Mute this object? You will no longer receive notifications"));
+    let token = csrf_token(&test_db, "PHID-USER-dave", "dave-token").await;
+    let form = [("__form__", "1"), ("__csrf__", token.as_str())];
+    let response = post(&test_db, "/subscriptions/mute/PHID-DREV-1/", DAVE, &form).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "http://phabricator.test/D1"
+    );
+    let dialog = get(&test_db, "/subscriptions/mute/PHID-DREV-1/", DAVE).await;
+    assert!(dialog.contains("Unmute this object? You will receive notifications"));
+    assert_eq!(
+        transactions(&test_db).await,
+        vec![format!(
+            r#"core:edge {WEB_SOURCE} {{"edge:type":68,"core.groupID":"G"}}"#
+        )]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', oldValue, newValue) AS line \
+             FROM `{ns}_differential`.differential_transaction"
+        )
+        .await,
+        vec![r#"[] ["PHID-USER-dave"]"#]
+    );
+    let edges = "SELECT CONCAT_WS(' ', src, type, dst) AS line FROM `{ns}_differential`.edge \
+                 WHERE type = 68 UNION ALL SELECT CONCAT_WS(' ', src, type, dst) AS line \
+                 FROM `{ns}_user`.edge WHERE type = 67";
+    assert_eq!(
+        lines(&test_db, edges).await,
+        vec![
+            "PHID-DREV-1 68 PHID-USER-dave",
+            "PHID-USER-dave 67 PHID-DREV-1"
+        ]
+    );
+    // The publish task reads the muted users once the edge is written.
+    let data = lines(
+        &test_db,
+        "SELECT data AS line FROM `{ns}_worker`.worker_taskdata ORDER BY id",
+    )
+    .await;
+    let data: serde_json::Value = serde_json::from_str(&data[0]).unwrap();
+    assert_eq!(data["state"]["mailMutedPHIDs"], json!(["PHID-USER-dave"]));
+    assert_eq!(via_stamp(&test_db).await, json!("web"));
+
+    // Posting again unmutes.
+    let response = post(&test_db, "/subscriptions/mute/PHID-DREV-1/", DAVE, &form).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(lines(&test_db, edges).await, Vec::<String>::new());
+    let data = lines(
+        &test_db,
+        "SELECT data AS line FROM `{ns}_worker`.worker_taskdata ORDER BY id",
+    )
+    .await;
+    let data: serde_json::Value = serde_json::from_str(&data[1]).unwrap();
+    assert_eq!(data["state"]["mailMutedPHIDs"], json!([]));
+
+    let response = post(&test_db, "/subscriptions/mute/PHID-TASK-1/", DAVE, &form).await;
+    assert_eq!(fallback_reason(&response), "muting other objects");
+    let workflow = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        ("__wflow__", "true"),
+    ];
+    let response = post(
+        &test_db,
+        "/subscriptions/mute/PHID-DREV-1/",
+        DAVE,
+        &workflow,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "a workflow request");
+    let invalid = [("__form__", "1"), ("__csrf__", "B@nope")];
+    let response = post(&test_db, "/subscriptions/mute/PHID-DREV-1/", DAVE, &invalid).await;
+    assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
 }
 
 #[tokio::test]

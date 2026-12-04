@@ -72,6 +72,7 @@ mod inlines;
 mod lists;
 mod merge_checks;
 mod monograms;
+pub mod mute;
 mod reverts;
 mod reviewers;
 mod stack;
@@ -315,6 +316,8 @@ enum Action {
     WrongBuilds,
     /// The "has commit" edge of a commit closing the revision.
     CommitEdge,
+    /// The viewer's "muted by" edge (`PhabricatorSubscriptionsMuteController`).
+    Mute,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -384,6 +387,8 @@ struct Wanted {
     /// The concerning builds of a revision a commit closes
     /// (`differential.builds.wrong`).
     wrong_builds: Option<Value>,
+    /// Whether the actor mutes the revision or unmutes it.
+    mute: Option<bool>,
 }
 
 /// The ported transactions of the `transactions` parameter: a comment, a
@@ -1472,6 +1477,8 @@ struct Actions {
     /// The metadata of a commit's close (`isCommitClose`,
     /// `revisionMatchData`, `commitPHID`).
     commit_close: Option<Value>,
+    /// The "muted by" edge of the actor, added or removed.
+    mute: Option<Link>,
 }
 
 /// The `harbormaster:buildable` transaction
@@ -1529,6 +1536,7 @@ impl Actions {
                     phids.extend(self.wrong_builds.iter().map(|(phid, _)| phid));
                 }
                 Action::CommitEdge => phids.extend(self.commit_edge.iter()),
+                Action::Mute => phids.extend(self.mute.iter().map(|link| &link.phid)),
                 Action::Stack => {}
             }
         }
@@ -3305,6 +3313,7 @@ async fn plan_wanted(
         plan_remarkup(request, finder, (&wanted, &revision), &old_texts).await?;
     let commit_link = close_by_commit::plan_link(request, &revision, commit.as_ref()).await?;
     let (wrong, wrong_builds) = close_by_commit::plan_warnings(&wanted);
+    let mute = mute::plan(&wanted, &mut facts, &actor)?;
     // The update's internal effects come after every check of the edit.
     let update = plan_update(
         request,
@@ -3338,6 +3347,7 @@ async fn plan_wanted(
         wrong_builds,
         commit_edge: commit_link.as_ref().map(|link| link.phid.clone()),
         commit_close: commit.as_ref().map(close_by_commit::Commit::close_metadata),
+        mute,
     };
     // Herald reads the new diff of a commit before it is saved.
     let diff = commit
@@ -3646,6 +3656,9 @@ async fn write(request: &ApiRequest<'_>, plan: &mut Plan) -> Result<(), MethodEr
     for (link, _) in plan.links.iter().chain(&plan.commit_link) {
         write_link(request, plan, link, connection).await?;
     }
+    if let Some(link) = &plan.actions.mute {
+        write_link(request, plan, link, connection).await?;
+    }
     if let Some(update) = &plan.actions.update {
         update::write_final(request, plan, update, connection).await?;
     }
@@ -3819,6 +3832,11 @@ async fn write_action(
         }
         Action::Wrong | Action::WrongBuilds | Action::CommitEdge => {
             close_by_commit::write_action(request, plan, action, connection).await?;
+        }
+        Action::Mute => {
+            if let Some(link) = &actions.mute {
+                write_link_transaction(request, plan, link, connection).await?;
+            }
         }
         Action::Title => {
             if let Some((phid, old)) = &actions.title {
@@ -4049,6 +4067,8 @@ fn inverse_edge_type(edge_type: i64) -> Result<i64, MethodError> {
         reverts::REVERTED_BY => Ok(reverts::REVERTS),
         edges::REVISION_HAS_COMMIT => Ok(edges::COMMIT_HAS_REVISION),
         edges::COMMIT_HAS_REVISION => Ok(edges::REVISION_HAS_COMMIT),
+        edges::MUTED_BY => Ok(edges::MUTED),
+        edges::MUTED => Ok(edges::MUTED_BY),
         _ => Err(MethodError::internal("an edge type without inverse")),
     }
 }

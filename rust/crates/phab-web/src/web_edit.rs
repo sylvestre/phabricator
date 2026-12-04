@@ -53,7 +53,7 @@ const ENGINE_KEY: &str = "differential.revision";
 const OBJECT_HAS_DRAFT: i64 = 64;
 
 /// `PhabricatorSubscriptionsApplication`.
-const SUBSCRIPTIONS: &str = "PhabricatorSubscriptionsApplication";
+pub(crate) const SUBSCRIPTIONS: &str = "PhabricatorSubscriptionsApplication";
 
 /// The `ACTIONKEY`s of the revision actions the editor may apply, and
 /// whether they are review actions (`ACTIONGROUP_REVIEW`), which don't need
@@ -348,19 +348,21 @@ pub(crate) async fn apply<S: WebState>(
     } else {
         edit::apply(&request, Some(files), source).await
     };
-    match applied {
-        Ok(_) => Ok(()),
-        Err(MethodError::Unsupported(reason)) => Err(PageError::Fallback(reason)),
-        // PHP explains its refusals in a dialog.
-        Err(MethodError::Conduit { .. }) => Err(PageError::Fallback("edits PHP refuses")),
-        Err(MethodError::Internal(error)) => {
-            Err(PageError::Internal(Box::new(std::io::Error::other(error))))
-        }
+    applied.map(|_| ()).map_err(editor_error)
+}
+
+/// What an editor's error means for a web form: what it leaves to PHP (and
+/// what PHP refuses, which it explains in a dialog) is a fallback.
+pub(crate) fn editor_error(error: MethodError) -> PageError {
+    match error {
+        MethodError::Unsupported(reason) => PageError::Fallback(reason),
+        MethodError::Conduit { .. } => PageError::Fallback("edits PHP refuses"),
+        MethodError::Internal(error) => PageError::Internal(Box::new(std::io::Error::other(error))),
     }
 }
 
 /// The revision `id`, if the viewer sees it; PHP answers the others.
-async fn load_revision<S: WebState>(
+pub(crate) async fn load_revision<S: WebState>(
     state: &S,
     viewer: &WebUser,
     revision: Option<Revision>,
