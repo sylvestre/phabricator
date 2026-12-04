@@ -57,6 +57,11 @@ class PhabricatorPagesTest(unittest.TestCase):
         _, pages = page_compare.phabricator_pages(["--viewer-pages", "valentin", "s"])
         self.assertIn("/H28", pages)
 
+    def test_repository_pages_are_checked(self):
+        self.assertIn("/diffusion/2/", page_compare.PHABRICATOR_PAGES)
+        _, pages = page_compare.phabricator_pages(["--viewer-pages", "emilio", "s"])
+        self.assertIn("/source/fabrique-contract/", pages)
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

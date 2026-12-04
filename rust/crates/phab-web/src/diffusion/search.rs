@@ -21,7 +21,7 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 
 /// `PhabricatorDiffusionApplication`.
-const DIFFUSION: Application = Application {
+pub(super) const DIFFUSION: Application = Application {
     class: super::APPLICATION,
     name: "Diffusion",
     icon: "fa-code",

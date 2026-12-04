@@ -56,7 +56,10 @@ pub(crate) struct BranchMenu {
 }
 
 /// Whether the branch has a ref cursor with positions.
-async fn branch_exists<S: WebState>(state: &S, context: &Context) -> Result<bool, PageError> {
+pub(super) async fn branch_exists<S: WebState>(
+    state: &S,
+    context: &Context,
+) -> Result<bool, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT 1 FROM {} c JOIN {} p ON p.cursorID = c.id WHERE c.repositoryPHID = ? \
@@ -75,7 +78,10 @@ async fn branch_exists<S: WebState>(state: &S, context: &Context) -> Result<bool
 }
 
 /// Whether the repository has any commit.
-async fn has_commits<S: WebState>(state: &S, context: &Context) -> Result<bool, PageError> {
+pub(super) async fn has_commits<S: WebState>(
+    state: &S,
+    context: &Context,
+) -> Result<bool, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT 1 FROM {} WHERE repositoryID = ? LIMIT 1",

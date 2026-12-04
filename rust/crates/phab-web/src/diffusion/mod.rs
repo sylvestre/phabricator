@@ -27,6 +27,7 @@ mod global;
 mod graph;
 mod history;
 mod home;
+mod home_page;
 mod identity;
 mod identity_edit;
 pub(crate) mod list;
@@ -60,6 +61,7 @@ pub(crate) use list::{list, list_query};
 use crate::error::PageError;
 use crate::harbormaster::{Scope, method_error};
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{diff_html, harbormaster};
 use uri::{Blob, Target};
@@ -603,6 +605,8 @@ fn ajax_params(query: Option<&str>) -> Vec<(String, String)> {
 /// A request to a repository URI.
 struct RepositoryRequest {
     uri: Uri,
+    /// The style of the pages.
+    style: Style,
     headers: HeaderMap,
     query: Option<String>,
     /// The body of a `POST`.
@@ -857,6 +861,9 @@ async fn dispatch<S: WebState>(
         Err(response) => return Ok(*response),
     };
     match action {
+        "repository" if request.style == Style::Phabricator => {
+            home_page::render(&*state, &viewer, &request.headers, context, query).await
+        }
         "repository" => home::page(&*state, &viewer, context, offset).await,
         "clone" => uris::clone(&*state, &viewer, context).await,
         "refs" => ref_table::page(&*state, &viewer, context).await,
@@ -909,6 +916,7 @@ pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
 pub(crate) async fn source_root<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(short): Path<String>,
     uri: Uri,
     headers: HeaderMap,
@@ -922,6 +930,7 @@ pub(crate) async fn source_root<S: WebState>(
         "",
         RepositoryRequest {
             uri,
+            style,
             headers,
             query,
             body: None,
@@ -934,6 +943,7 @@ pub(crate) async fn source_root<S: WebState>(
 pub(crate) async fn source<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path((short, rest)): Path<(String, String)>,
     uri: Uri,
     headers: HeaderMap,
@@ -947,6 +957,7 @@ pub(crate) async fn source<S: WebState>(
         &rest,
         RepositoryRequest {
             uri,
+            style,
             headers,
             query,
             body: None,
@@ -959,6 +970,7 @@ pub(crate) async fn source<S: WebState>(
 pub(crate) async fn diffusion_root<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(identifier): Path<String>,
     uri: Uri,
     headers: HeaderMap,
@@ -972,6 +984,7 @@ pub(crate) async fn diffusion_root<S: WebState>(
         "",
         RepositoryRequest {
             uri,
+            style,
             headers,
             query,
             body: None,
@@ -984,6 +997,7 @@ pub(crate) async fn diffusion_root<S: WebState>(
 pub(crate) async fn diffusion<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path((identifier, rest)): Path<(String, String)>,
     uri: Uri,
     headers: HeaderMap,
@@ -997,6 +1011,7 @@ pub(crate) async fn diffusion<S: WebState>(
         &rest,
         RepositoryRequest {
             uri,
+            style,
             headers,
             query,
             body: None,
@@ -1023,6 +1038,7 @@ pub(crate) async fn source_post<S: WebState>(
         &rest,
         RepositoryRequest {
             uri,
+            style: Style::from_headers(&headers),
             headers,
             query,
             body: Some(body),
@@ -1050,6 +1066,7 @@ pub(crate) async fn diffusion_post<S: WebState>(
         &rest,
         RepositoryRequest {
             uri,
+            style: Style::from_headers(&headers),
             headers,
             query,
             body: Some(body),

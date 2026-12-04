@@ -140,6 +140,10 @@ LIST_PAGES = [
 # The Herald rules of the development stack (H16 was deleted).
 HERALD_RULE_PAGES = [f"/H{id}" for id in (*range(1, 16), *range(17, 29))]
 
+# The pages of the Git repositories: R2 (no default branch: the stack's
+# daemons never imported its refs) and Fabrique Contract (empty).
+DIFFUSION_PAGES = ["/diffusion/2/", "/source/fabrique-contract/"]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -156,16 +160,16 @@ PHABRICATOR_PAGES = [
     # D51 has a custom policy which only alice passes.
     "/D51",
 ] + (REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("alice") + LIST_PAGES
-     + HERALD_RULE_PAGES)
+     + HERALD_RULE_PAGES + DIFFUSION_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
     "alice": PHABRICATOR_PAGES,
     "emilio": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("emilio") + LIST_PAGES
-    + HERALD_RULE_PAGES,
+    + HERALD_RULE_PAGES + DIFFUSION_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
-    + HERALD_RULE_PAGES,
+    + HERALD_RULE_PAGES + DIFFUSION_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

@@ -780,6 +780,8 @@ pub(crate) struct Header {
     /// `setProfileHeader()`.
     pub(crate) profile: bool,
     pub(crate) action_links: Vec<Button>,
+    /// `addActionItem()`: rendered HTML, listed after the action links.
+    pub(crate) action_items: Vec<String>,
     /// `setHeaderIcon()`.
     pub(crate) icon: Option<String>,
     /// `setActionListID()`: the curtain's actions, which the "Actions"
@@ -847,6 +849,24 @@ impl Header {
                 actions.push_str(&button.render(resources));
             }
             right = div("phui-header-action-links", &actions);
+        }
+        if !self.action_items.is_empty() {
+            let items: String = self
+                .action_items
+                .iter()
+                .map(|item| {
+                    phutil_tag(
+                        "li",
+                        &Attrs::new().with("class", "phui-header-action-item"),
+                        Some(item),
+                    )
+                })
+                .collect();
+            right.push_str(&phutil_tag(
+                "ul",
+                &Attrs::new().with("class", "phui-header-action-list"),
+                Some(&items),
+            ));
         }
         let icon = self.icon.as_ref().map(|icon| {
             Icon::new(icon.clone())

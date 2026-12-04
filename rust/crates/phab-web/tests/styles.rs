@@ -1707,3 +1707,79 @@ async fn herald_rules_render_in_both_styles() {
     }
     test_db.drop_databases().await;
 }
+
+/// Git repositories without branches: R1, with a commit and a description
+/// (no default branch), and `empty`, without commits; the builtin image of
+/// repositories.
+async fn insert_repositories(test_db: &TestDatabase) {
+    let code = phab_app_project::typeahead::builtin_file_key("repo/code.png").unwrap();
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy, localPath) VALUES \
+             (1, 'PHID-REPO-parity', 'Parity <i>', NULL, NULL, 'git', \
+               '{{\"tracking-enabled\":\"inactive\",\"description\":\"A **git** mirror\"}}', 1, \
+               1, 'users', 'users', 'users', '/nowhere/1/'), \
+             (2, 'PHID-REPO-empty', 'Empty', NULL, 'empty', 'git', \
+               '{{\"tracking-enabled\":\"active\"}}', 1, 1, 'users', 'users', 'users', \
+               '/nowhere/2/'); \
+             INSERT INTO `{{ns}}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES \
+             (1, 1, 'PHID-CMIT-one', '9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c', 1, 'none', \
+               'One', 1035, NULL); \
+             INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, secretKey, metadata, \
+               mailKey, viewPolicy, builtinKey) VALUES \
+             (2, 'PHID-FILE-code', 'repo_code.png', 'image/png', 1, 'blob', 'raw', '2', 1, 1, \
+               'keycxxxxxxxxxxxxxxxx', '{{\"builtin\":\"{code}\",\"canCDN\":true}}', 'k', \
+               'public', '{code}')"
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn repository_homes_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    let header = r#"<div class="phui-header-shell phui-profile-header phui-header-tall diffusion-profile-header"><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col1"><a href="/diffusion/picture/1/" class="phui-header-image-href"><span class="phui-header-image" style="background-image: url(http://phab-rust-1.tail153c3.ts.net/file/data/keycxxxxxxxxxxxxxxxx/PHID-FILE-code/repo_code.png)"></span><span class="phui-header-image-edit">Edit</span></a></div><div class="phui-header-col2"><span class="phui-header-header">Parity &lt;i&gt;</span>"#;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/",
+        &[
+            "<title>Parity &lt;i&gt; \u{b7} R1</title>",
+            r#"<span class="phui-crumb-name"> Parity &lt;i&gt; (master)</span>"#,
+            header,
+            r#"<span class="phui-tag-view phui-tag-type-shade phui-tag-indigo phui-tag-shade phui-tag-icon-view "><span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-ban" data-meta="0_8" aria-hidden="true"></span>Inactive</span></span>"#,
+            r#"<form method="GET" action="/diffusion/1/browse/master/" class="diffusion-search-form" id="diffusion-search-form" data-sigil="diffusion-search-form">"#,
+            r#"<div style="position: relative;" id="locate-control"><input type="text" placeholder="Locate File" autocomplete="off" id="locate-input" /></div>"#,
+            r#"<a class="button button-green has-icon has-text phui-button-default " href="/diffusion/1/clone/" role="button" data-sigil="workflow">"#,
+            "<div class=\"phabricator-remarkup\"><p>A <strong>git</strong> mirror</p></div>",
+            r#"<h1 class="phui-info-view-head">No Default Branch</h1><div class="phui-info-view-body">This repository is configured with default branch &quot;master&quot;  but there is no branch with that name in this repository.</div>"#,
+            "&quot;browseBaseURI&quot;:&quot;\\/diffusion\\/1\\/browse\\/master\\/&quot;",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/source/empty/",
+        &[
+            "fa-check\" data-meta=\"0_8\" aria-hidden=\"true\"></span>Active</span>",
+            r#"<h1 class="phui-info-view-head">Empty Repository</h1><div class="phui-info-view-body">This repository does not have any commits yet.</div>"#,
+        ],
+    )
+    .await;
+    for (path, reason) in [
+        ("/diffusion/1/?x=1", "a query string the pages don't read"),
+        (
+            "/diffusion/1/repository/feature/",
+            "a branch other than the default one",
+        ),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db.drop_databases().await;
+}
