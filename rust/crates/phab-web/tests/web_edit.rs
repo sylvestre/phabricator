@@ -580,6 +580,135 @@ async fn muting_writes_the_muted_by_edge() {
 }
 
 #[tokio::test]
+async fn the_custom_policy_dialog_saves_a_policy() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let dialog = get(
+        &test_db,
+        "/policy/edit/object/PHID-DREV-1/?capability=view",
+        DAVE,
+    )
+    .await;
+    assert!(
+        dialog.contains("Custom &#34;Can View&#34; Policy")
+            || dialog.contains("Custom &quot;Can View&quot; Policy"),
+        "{dialog}"
+    );
+    assert!(dialog.contains("PhabricatorDifferentialReviewersPolicyRule"));
+    let token = csrf_token(&test_db, "PHID-USER-dave", "dave-token").await;
+    let rules = r#"[{"action":"allow","rule":"PhabricatorUsersPolicyRule","value":["PHID-USER-bob"]},
+        {"action":"deny","rule":"PhabricatorUsersPolicyRule","value":[]},
+        {"action":"allow","rule":"PhabricatorSubscriptionsSubscribersPolicyRule"}]"#;
+    let form = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        ("rules", rules),
+        ("default", "deny"),
+    ];
+    let response = post(
+        &test_db,
+        "/policy/edit/object/PHID-DREV-1/select:custom/",
+        DAVE,
+        &form,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    let answer: serde_json::Value =
+        serde_json::from_str(body.strip_prefix("for (;;);").unwrap()).unwrap();
+    let phid = answer["payload"]["phid"].as_str().unwrap().to_owned();
+    assert!(phid.starts_with("PHID-PLCY-"));
+    assert_eq!(
+        answer["payload"]["info"],
+        json!({"name": "Custom Policy", "full": "Custom Policy", "icon": "fa-certificate"})
+    );
+    // The rule without effect is dropped.
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', phid, rules, defaultAction, dateCreated) AS line \
+             FROM `{ns}_policy`.policy"
+        )
+        .await,
+        vec![format!(
+            r#"{phid} [{{"action":"allow","rule":"PhabricatorUsersPolicyRule","value":["PHID-USER-bob"]}},{{"action":"allow","rule":"PhabricatorSubscriptionsSubscribersPolicyRule","value":null}}] deny {NOW}"#
+        )]
+    );
+
+    // Starting from that policy, for the type.
+    let dialog = get(&test_db, &format!("/policy/edit/type/DREV/{phid}/"), DAVE).await;
+    assert!(dialog.contains("PHID-USER-bob"));
+}
+
+#[tokio::test]
+async fn custom_policies_php_refuses_go_to_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let token = csrf_token(&test_db, "PHID-USER-dave", "dave-token").await;
+    let path = "/policy/edit/type/DREV/";
+    let lunar = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        (
+            "rules",
+            r#"[{"action":"allow","rule":"PhabricatorLunarPhasePolicyRule","value":"full"}]"#,
+        ),
+        ("default", "deny"),
+    ];
+    assert_eq!(
+        fallback_reason(&post(&test_db, path, DAVE, &lunar).await),
+        "rule types not ported"
+    );
+    let empty = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        (
+            "rules",
+            r#"[{"action":"allow","rule":"PhabricatorUsersPolicyRule","value":[]}]"#,
+        ),
+        ("default", "deny"),
+    ];
+    assert_eq!(
+        fallback_reason(&post(&test_db, path, DAVE, &empty).await),
+        "edits PHP refuses"
+    );
+    let reviewers = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        (
+            "rules",
+            r#"[{"action":"allow","rule":"PhabricatorDifferentialReviewersPolicyRule"}]"#,
+        ),
+        ("default", "deny"),
+    ];
+    assert_eq!(
+        fallback_reason(&post(&test_db, "/policy/edit/type/PROJ/", DAVE, &reviewers).await),
+        "rule types not ported"
+    );
+    assert_eq!(
+        fallback_reason(&post(&test_db, "/policy/edit/type/REPO/", DAVE, &reviewers).await),
+        "policies of other object types"
+    );
+    assert_eq!(
+        fallback_reason(
+            &post(
+                &test_db,
+                "/policy/edit/type/DREV/select:project/",
+                DAVE,
+                &reviewers
+            )
+            .await
+        ),
+        "the project selection"
+    );
+}
+
+#[tokio::test]
 async fn drafts_go_to_php() {
     let Some(test_db) = setup().await else {
         return;

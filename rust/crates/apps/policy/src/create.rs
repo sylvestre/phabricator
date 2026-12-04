@@ -8,6 +8,9 @@
 //! doesn't expect), values PHP checks with `PhutilTypeSpec` (whose
 //! exceptions it words), values with floats, which PHP encodes its own
 //! way, and default actions the column refuses.
+//!
+//! The same rules and storage serve the custom policy dialog of the web
+//! interface (`PhabricatorPolicyEditController`), through [`create()`].
 
 use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture};
 use phab_core::{Phid, PhidType, php};
@@ -65,7 +68,7 @@ const RULES: &[(&str, Storage, Option<&[&str]>)] = &[
 ];
 
 /// The object types ported, with the application of their PHID type.
-const OBJECT_TYPES: &[(&str, &str)] = &[
+pub const OBJECT_TYPES: &[(&str, &str)] = &[
     ("DREV", "PhabricatorDifferentialApplication"),
     ("PROJ", "PhabricatorProjectApplication"),
     ("USER", "PhabricatorPeopleApplication"),
@@ -138,9 +141,72 @@ fn text_field<'a>(rule: &'a Value, key: &str) -> Result<&'a str, MethodError> {
     }
 }
 
+/// The rule classes which can apply to objects of `object_type`, by
+/// `getRuleOrder()` then name, with their `getRuleDescription()` and
+/// their value control (`getValueControlType()`). The lunar phase rule,
+/// which Mozilla doesn't use, is left out: policies with it go to PHP.
+#[must_use]
+pub fn rule_classes(object_type: &str) -> Vec<(&'static str, &'static str, &'static str)> {
+    const DESCRIPTIONS: &[(&str, &str, &str, i64)] = &[
+        ("PhabricatorUsersPolicyRule", "users", "tokenizer", 100),
+        (
+            "PhabricatorProjectsPolicyRule",
+            "members of any project",
+            "tokenizer",
+            200,
+        ),
+        (
+            "PhabricatorProjectsAllPolicyRule",
+            "members of all projects",
+            "tokenizer",
+            205,
+        ),
+        (
+            "PhabricatorAdministratorsPolicyRule",
+            "administrators",
+            "none",
+            500,
+        ),
+        (
+            "PhabricatorDifferentialReviewersPolicyRule",
+            "reviewers",
+            "none",
+            500,
+        ),
+        (
+            "PhabricatorProjectMembersPolicyRule",
+            "members of project",
+            "none",
+            500,
+        ),
+        (
+            "PhabricatorSubscriptionsSubscribersPolicyRule",
+            "subscribers",
+            "none",
+            500,
+        ),
+    ];
+    let mut classes: Vec<&(&str, &str, &str, i64)> = DESCRIPTIONS
+        .iter()
+        .filter(|(class, ..)| {
+            RULES.iter().any(|(name, _, types)| {
+                name == class && types.is_none_or(|types| types.contains(&object_type))
+            })
+        })
+        .collect();
+    classes.sort_by_key(|(class, _, _, order)| (*order, *class));
+    classes
+        .into_iter()
+        .map(|(class, description, control, _)| (*class, *description, *control))
+        .collect()
+}
+
 /// Whether the viewer can see the application of the object type
 /// (`PhabricatorPHIDType::getAllInstalledTypes()`).
-async fn can_see_application(request: &ApiRequest<'_>, class: &str) -> Result<bool, MethodError> {
+pub async fn can_see_application(
+    request: &ApiRequest<'_>,
+    class: &str,
+) -> Result<bool, MethodError> {
     let context = request.context;
     let subject = phab_policy::ApplicationPolicies::from_config(&context.config)
         .subject(class, context.config.allow_public());
@@ -213,36 +279,7 @@ impl PolicyCreate {
         let Some(Value::Array(given)) = request.value("policy") else {
             return Err(unsupported("policies which are not lists"));
         };
-        let valid: Vec<Value> = rules(object_type, given)?
-            .into_iter()
-            .filter(|(_, effect)| *effect)
-            .map(|(rule, _)| rule)
-            .collect();
-        if valid.is_empty() {
-            return Err(invalid("Rules do not have any effect.".to_owned()));
-        }
-
-        // `setDefaultAction()` takes anything; the column doesn't.
-        let default = match request.value("default") {
-            Some(Value::String(text)) if text.is_ascii() && text.len() <= DEFAULT_ACTION_LENGTH => {
-                text
-            }
-            _ => return Err(unsupported("default actions the column refuses")),
-        };
-        let phid = Phid::generate(PhidType::POLICY, None).into_string();
-        let database = &request.context.database;
-        phab_db::sqlx::query(&format!(
-            "INSERT INTO {} (phid, rules, defaultAction, dateCreated, dateModified) VALUES (?, ?, \
-             ?, ?, ?)",
-            database.table("policy", "policy")
-        ))
-        .bind(&phid)
-        .bind(php::json_encode(&Value::Array(valid)))
-        .bind(default)
-        .bind(request.now)
-        .bind(request.now)
-        .execute(database.pool())
-        .await?;
+        let phid = create(request, object_type, given, request.value("default")).await?;
         Ok(json!({
             "phid": phid,
             "name": "Custom Policy",
@@ -250,6 +287,53 @@ impl PolicyCreate {
             "icon": "fa-certificate",
         }))
     }
+}
+
+/// Saves a new custom policy for objects of `object_type` with the rules
+/// `given` and the `default` action, as both `policy.create` and the custom
+/// policy dialog do: the rules checked and stored as `getValueForStorage()`
+/// stores them, without those which have no effect. Returns its PHID.
+///
+/// # Errors
+///
+/// [`MethodError::Conduit`] for what PHP refuses (an invalid action or
+/// rule class: an exception; no rule with an effect), with `policy.create`'s
+/// words; [`MethodError::Unsupported`] for what is left to PHP.
+pub async fn create(
+    request: &ApiRequest<'_>,
+    object_type: &str,
+    given: &[Value],
+    default: Option<&Value>,
+) -> Result<String, MethodError> {
+    let valid: Vec<Value> = rules(object_type, given)?
+        .into_iter()
+        .filter(|(_, effect)| *effect)
+        .map(|(rule, _)| rule)
+        .collect();
+    if valid.is_empty() {
+        return Err(invalid("Rules do not have any effect.".to_owned()));
+    }
+
+    // `setDefaultAction()` takes anything; the column doesn't.
+    let default = match default {
+        Some(Value::String(text)) if text.is_ascii() && text.len() <= DEFAULT_ACTION_LENGTH => text,
+        _ => return Err(unsupported("default actions the column refuses")),
+    };
+    let phid = Phid::generate(PhidType::POLICY, None).into_string();
+    let database = &request.context.database;
+    phab_db::sqlx::query(&format!(
+        "INSERT INTO {} (phid, rules, defaultAction, dateCreated, dateModified) VALUES (?, ?, ?, \
+         ?, ?)",
+        database.table("policy", "policy")
+    ))
+    .bind(&phid)
+    .bind(php::json_encode(&Value::Array(valid)))
+    .bind(default)
+    .bind(request.now)
+    .bind(request.now)
+    .execute(database.pool())
+    .await?;
+    Ok(phid)
 }
 
 impl Method for PolicyCreate {
@@ -300,6 +384,37 @@ mod tests {
             (json!([]), true)
         );
         assert!(store_value(Storage::AsGiven, &json!(1.5)).is_err());
+    }
+
+    #[test]
+    fn lists_the_rules_of_an_object_type_in_order() {
+        let classes = |object_type| -> Vec<&str> {
+            rule_classes(object_type)
+                .into_iter()
+                .map(|(class, ..)| class)
+                .collect()
+        };
+        assert_eq!(
+            classes("DREV"),
+            [
+                "PhabricatorUsersPolicyRule",
+                "PhabricatorProjectsPolicyRule",
+                "PhabricatorProjectsAllPolicyRule",
+                "PhabricatorAdministratorsPolicyRule",
+                "PhabricatorDifferentialReviewersPolicyRule",
+                "PhabricatorSubscriptionsSubscribersPolicyRule",
+            ]
+        );
+        assert_eq!(
+            classes("PROJ"),
+            [
+                "PhabricatorUsersPolicyRule",
+                "PhabricatorProjectsPolicyRule",
+                "PhabricatorProjectsAllPolicyRule",
+                "PhabricatorAdministratorsPolicyRule",
+                "PhabricatorProjectMembersPolicyRule",
+            ]
+        );
     }
 
     #[test]

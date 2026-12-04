@@ -50,6 +50,7 @@ mod people_search;
 pub mod php;
 mod php_headers;
 mod phui;
+mod policy_edit;
 mod preview;
 mod profile_menu;
 mod project_edit;

@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+{% block content %}
+<section class="dialog" aria-labelledby="dialog-title">
+  <h1 id="dialog-title">{{ title }}</h1>
+  <form class="settings-form" method="post" action="{{ action }}">
+    {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+    <input type="hidden" name="__form__" value="1">
+    <div class="settings-field">
+      <label for="policy-rules">Rules</label>
+      <textarea id="policy-rules" name="rules" rows="8" spellcheck="false">{{ rules_json }}</textarea>
+      <p class="muted">These rules are processed in order. JSON, as PHP's rule editor posts it: <code>[{"action": "allow", "rule": class, "value": [PHIDs]}, ...]</code>; rules about users and projects take a list of PHIDs, the others no value.</p>
+      <ul class="muted">
+        {%- for (class, description, control) in rules %}
+        <li><code>{{ class }}</code>: {{ description }}{% if *control == "tokenizer" %} (a list of PHIDs){% endif %}</li>
+        {%- endfor %}
+      </ul>
+    </div>
+    <div class="settings-field">
+      <label for="policy-default">If No Rules Match</label>
+      <select id="policy-default" name="default">
+        <option value="allow"{% if default_allow %} selected{% endif %}>Allow</option>
+        <option value="deny"{% if !default_allow %} selected{% endif %}>Deny</option>
+      </select>
+      all other users.
+    </div>
+    <p class="muted">Saving answers with the new policy's PHID, as PHP's dialog does for its policy control.</p>
+    <button type="submit">Save Policy</button>
+    <a href="{{ cancel }}">Cancel</a>
+  </form>
+</section>
+{% endblock %}

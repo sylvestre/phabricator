@@ -27,6 +27,7 @@ phab-app-herald.workspace = true
 phab-app-metamta.workspace = true
 phab-app-people.workspace = true
 phab-app-phid.workspace = true
+phab-app-policy.workspace = true
 phab-app-project.workspace = true
 phab-app-settings.workspace = true
 phab-auth.workspace = true
