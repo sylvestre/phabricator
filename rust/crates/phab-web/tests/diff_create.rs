@@ -624,7 +624,7 @@ async fn what_the_attach_form_does_not_write_goes_to_php() {
         (
             ATTACH,
             &[("author[0]", "PHID-USER-alice")],
-            "changes to the author, repository or policies",
+            "changes to the author or repository",
         ),
         (
             "/differential/revision/attach/1/to/1/",
