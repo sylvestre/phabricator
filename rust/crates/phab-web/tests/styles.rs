@@ -1783,3 +1783,64 @@ async fn repository_homes_render_in_both_styles() {
     }
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn repository_refs_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    // R1's working copy: the dev stack's R2, with branches master and
+    // feature and tags v1 and v2.
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let copy = directory.path().join("1");
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/seed-dev-git-repo.sh");
+    let output = std::process::Command::new("sh")
+        .arg(script)
+        .arg(&copy)
+        .output()
+        .expect("running seed-dev-git-repo.sh");
+    assert!(output.status.success(), "{output:?}");
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_repository`.repository SET localPath = '{}/' WHERE id = 1",
+            copy.display()
+        ))
+        .await;
+    assert_both_styles(
+        &test_db,
+        "/diffusion/1/branches/",
+        "Branches \u{b7} R1",
+        &[
+            r#"<a href="/diffusion/1/repository/master/" class="phui-crumb-view"><span class="phui-crumb-name"> Parity &lt;i&gt;</span> </a>"#,
+            r#"<div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header"><span class="visual-only phui-icon-view phui-font-fa fa-code-fork phui-header-icon" data-meta="0_10" aria-hidden="true"></span>Branches</span><div class="phui-header-subheader"><span class="phui-tag-view phui-tag-type-outline phui-tag-indigo phui-tag-border-none diffusion-header-branch-tag"><span class="phui-tag-core ">master</span></span></div>"#,
+            r#"<li class="phui-list-item-view phui-list-item-type-link phui-list-item-has-icon phui-list-item-selected "><a href="/diffusion/1/branches/master/" class="phui-list-item-href" data-sigil="">"#,
+            r#"<div class="phui-oi-status-icon" data-sigil="has-tooltip" data-meta="0_0"><span class="visual-only phui-icon-view phui-font-fa fa-star" data-meta="0_1" aria-hidden="true"></span></div>"#,
+            r#"<a href="/diffusion/1/history/feature/" class="phui-oi-link" title="feature">feature</a>"#,
+            r#"<span class="phui-button-bar "><a class="button has-icon phui-button-simple phui-button-bar-first" href="/diffusion/1/compare/?head=feature" role="button" data-sigil="has-tooltip workflow" data-meta="0_6">"#,
+        ],
+    )
+    .await;
+    assert_both_styles(
+        &test_db,
+        "/diffusion/1/tags/",
+        "Tags \u{b7} R1",
+        &[
+            r#"<body class="device-desktop phui-theme-blindigo diffusion-history-view">"#,
+            r#"<ul class="phui-oi-list-view phui-oi-list-flush diffusion-history-list">"#,
+            r#"<a href="/diffusion/1/history/master/;v2" class="phui-oi-link" title="v2">v2</a>"#,
+            r#"<li class="phui-oi-attribute"><span class="phui-oi-attribute-spacer">·</span>Version 2</li>"#,
+            r#"href="/diffusion/1/browse/master/;v1" role="button" data-sigil="has-tooltip" data-meta="0_6">"#,
+        ],
+    )
+    .await;
+    for (path, reason) in [
+        ("/diffusion/1/branches/?offset=100", "query parameters"),
+        ("/diffusion/1/tags/master/;v1", "the tags of a commit"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db.drop_databases().await;
+}

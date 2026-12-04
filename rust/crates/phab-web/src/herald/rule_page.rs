@@ -623,6 +623,7 @@ pub(crate) async fn render<S: WebState>(
             icon: Some(status_icon.to_owned()),
             color: Some(status_color.to_owned()),
             view: TagView::default(),
+            ..Tag::default()
         }),
         policy: Some((
             rule.phid.as_str().to_owned(),

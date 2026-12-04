@@ -32,8 +32,10 @@ mod identity;
 mod identity_edit;
 pub(crate) mod list;
 pub(crate) mod manage;
+mod phabricator;
 mod ref_table;
 mod refs;
+mod refs_page;
 mod search;
 mod services;
 pub(crate) mod uri;
@@ -868,6 +870,12 @@ async fn dispatch<S: WebState>(
         "clone" => uris::clone(&*state, &viewer, context).await,
         "refs" => ref_table::page(&*state, &viewer, context).await,
         "history" => history::page(&*state, &viewer, context, offset).await,
+        "branches" if request.style == Style::Phabricator => {
+            refs_page::branches(&*state, &viewer, &request.headers, context, query).await
+        }
+        "tags" if request.style == Style::Phabricator => {
+            refs_page::tags(&*state, &viewer, &request.headers, context, query).await
+        }
         "branches" => refs::branches(&*state, &viewer, context, offset).await,
         "change" => change::page(&*state, &viewer, context, offset).await,
         _ => refs::tags(&*state, &viewer, context, offset).await,

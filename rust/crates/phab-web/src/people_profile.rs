@@ -413,6 +413,7 @@ pub(crate) async fn render<S: WebState>(
             icon: Some(status_icon),
             color: Some(status_color.to_owned()),
             view: TagView::default(),
+            ..Tag::default()
         }),
         ..Header::new(full_name)
     }

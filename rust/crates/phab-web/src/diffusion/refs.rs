@@ -50,7 +50,7 @@ pub(crate) struct RefsPage {
 }
 
 /// The commits of these hashes, and their buildables, by hash.
-async fn commits_and_builds<S: WebState>(
+pub(super) async fn commits_and_builds<S: WebState>(
     state: &S,
     viewer: &WebUser,
     context: &Context,

@@ -87,31 +87,49 @@ impl Icon {
     }
 }
 
-/// `PHUITagView` of the shade type: a name, with an icon and a color.
+/// `PHUITagView`: a name, with an icon and a color, of the shade type
+/// unless `kind` says otherwise.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Tag {
     pub(crate) name: String,
     pub(crate) icon: Option<String>,
     pub(crate) color: Option<String>,
+    /// `setType()` other than shade: `outline`.
+    pub(crate) kind: Option<&'static str>,
+    /// `setSlimShady()`.
+    pub(crate) slim: bool,
+    /// `setBorder()`: `border-none`.
+    pub(crate) border: Option<&'static str>,
+    /// `setHref()`: the tag is a link.
+    pub(crate) href: Option<String>,
     pub(crate) view: TagView,
 }
 
 impl Tag {
     pub(crate) fn render(&self, resources: &mut Resources) -> String {
         resources.require("phui-tag-view-css");
-        let mut classes = vec!["phui-tag-view".to_owned(), "phui-tag-type-shade".to_owned()];
+        let kind = self.kind.unwrap_or("shade");
+        let mut classes = vec!["phui-tag-view".to_owned(), format!("phui-tag-type-{kind}")];
         if let Some(color) = &self.color {
             classes.push(format!("phui-tag-{color}"));
         }
-        classes.push("phui-tag-shade".to_owned());
+        if self.slim {
+            classes.push("phui-tag-slim".to_owned());
+        }
+        if kind == "shade" {
+            classes.push("phui-tag-shade".to_owned());
+        }
         if self.icon.is_some() {
             classes.push("phui-tag-icon-view".to_owned());
         }
+        if let Some(border) = self.border {
+            classes.push(format!("phui-tag-{border}"));
+        }
         self.view.render_lazy(
             resources,
-            "span",
+            if self.href.is_some() { "a" } else { "span" },
             Attrs::new()
-                .with("href", A::Null)
+                .with("href", self.href.clone())
                 .with("class", classes.join(" ")),
             |resources| {
                 let icon = self
@@ -150,6 +168,10 @@ pub(crate) struct Button {
     pub(crate) disabled: bool,
     /// `setTabIndex()`.
     pub(crate) tab_index: Option<&'static str>,
+    /// `setTooltip()`.
+    pub(crate) tooltip: Option<String>,
+    /// `setButtonType(BUTTONTYPE_SIMPLE)`.
+    pub(crate) simple: bool,
     pub(crate) view: TagView,
 }
 
@@ -168,6 +190,8 @@ impl Default for Button {
             aural_label: None,
             disabled: false,
             tab_index: None,
+            tooltip: None,
+            simple: false,
             view: TagView::default(),
         }
     }
@@ -219,7 +243,22 @@ impl Button {
         if self.disabled {
             classes.push("disabled".to_owned());
         }
-        classes.push("phui-button-default".to_owned());
+        classes.push(
+            if self.simple {
+                "phui-button-simple"
+            } else {
+                "phui-button-default"
+            }
+            .to_owned(),
+        );
+        let (sigil, meta) = match &self.tooltip {
+            Some(tip) => {
+                resources.init_behavior("phabricator-tooltips");
+                resources.require("aphront-tooltip-css");
+                (A::from("has-tooltip"), A::Meta(json!({ "tip": tip })))
+            }
+            None => (A::Null, A::Null),
+        };
         if self.no_css {
             classes.clear();
         }
@@ -229,8 +268,8 @@ impl Button {
             .with("href", self.href.clone())
             .with("name", A::Null)
             .with("title", A::Null)
-            .with("sigil", A::Null)
-            .with("meta", A::Null)
+            .with("sigil", sigil)
+            .with("meta", meta)
             .with("role", role)
             .with("tabindex", self.tab_index);
         self.view
@@ -791,6 +830,8 @@ pub(crate) struct Header {
     pub(crate) text_tag: Option<Tag>,
     /// `setStatus()`.
     pub(crate) status: Option<Tag>,
+    /// `addTag()`: tags after the status and the policy.
+    pub(crate) tags: Vec<Tag>,
     /// `setPolicyObject()`: the object's PHID, and the icon and short name
     /// of its view policy.
     pub(crate) policy: Option<(String, String, String)>,
@@ -884,7 +925,7 @@ impl Header {
             &Attrs::new().with("class", "phui-header-header"),
             Some(&format!("{}{text}", icon.unwrap_or_default())),
         );
-        if self.status.is_some() || self.policy.is_some() {
+        if self.status.is_some() || self.policy.is_some() || !self.tags.is_empty() {
             // `renderPolicyProperty()` renders now; the status renders with
             // the subheader.
             let policy = self.policy.as_ref().map(|(phid, icon, name)| {
@@ -910,10 +951,11 @@ impl Header {
                 )
             });
             let status = self.status.as_ref().map(|tag| tag.render(resources));
+            let tags: String = self.tags.iter().map(|tag| tag.render(resources)).collect();
             left.push_str(&div(
                 "phui-header-subheader",
                 &format!(
-                    "{}{}",
+                    "{}{}{tags}",
                     status.unwrap_or_default(),
                     policy.unwrap_or_default()
                 ),
@@ -1055,6 +1097,8 @@ pub(crate) struct ObjectItem {
     /// `addAction()`: list items, shown as icons with their name as a
     /// tooltip.
     pub(crate) actions: Vec<ListItem>,
+    /// `setSideColumn()` of a `PHUIButtonBarView`: its buttons.
+    pub(crate) side_buttons: Vec<Button>,
 }
 
 /// An attribute of an object item: HTML rendered before the item
@@ -1074,6 +1118,8 @@ pub(crate) enum DeferredPiece {
     Icon(Box<Icon>),
     /// A hovercard link of a handle.
     Handle(crate::hovercard::Handle),
+    /// A tag.
+    Tag(Box<Tag>),
 }
 
 impl ObjectItem {
@@ -1194,6 +1240,7 @@ impl ObjectItem {
                             DeferredPiece::Handle(handle) => {
                                 crate::hovercard::handle_link(resources, handle, true)
                             }
+                            DeferredPiece::Tag(tag) => tag.render(resources),
                         })
                         .collect(),
                 };
@@ -1250,14 +1297,21 @@ impl ObjectItem {
                 &format!("{icons}{}", bylines.unwrap_or_default()),
             )
         });
+        let column3 = (!self.side_buttons.is_empty()).then(|| {
+            div(
+                "phui-oi-col2 phui-oi-side-column",
+                &button_bar(resources, &self.side_buttons),
+            )
+        });
         let table = div(
             "phui-oi-table",
             &div(
                 "phui-oi-table-row",
                 &format!(
-                    "{}{column1}{}",
+                    "{}{column1}{}{}",
                     column0.unwrap_or_default(),
-                    column2.unwrap_or_default()
+                    column2.unwrap_or_default(),
+                    column3.unwrap_or_default()
                 ),
             ),
         );
@@ -1297,6 +1351,36 @@ impl ObjectItem {
         };
         view.render(resources, "li", tag_attributes, Some(&frame))
     }
+}
+
+/// `PHUIButtonBarView`: the buttons, the first, middle and last ones
+/// marked when there are several.
+pub(crate) fn button_bar(resources: &mut Resources, buttons: &[Button]) -> String {
+    resources.require("phui-button-bar-css");
+    let count = buttons.len();
+    let rendered: String = buttons
+        .iter()
+        .enumerate()
+        .map(|(index, button)| {
+            let mut button = button.clone();
+            if count > 1 {
+                button = button.class(if index == 0 {
+                    "phui-button-bar-first"
+                } else if index + 1 == count {
+                    "phui-button-bar-last"
+                } else {
+                    "phui-button-bar-middle"
+                });
+            }
+            button.render(resources)
+        })
+        .collect();
+    TagView::default().render(
+        resources,
+        "span",
+        Attrs::new().with("class", "phui-button-bar"),
+        Some(&rendered),
+    )
 }
 
 /// `PHUIObjectItemListView`.
@@ -1614,6 +1698,41 @@ pub(crate) fn two_column(
 /// pages, the edit engine's forms), both rendered by the caller.
 pub(crate) fn two_column_footer(resources: &mut Resources, header: &str, footer: &str) -> String {
     two_column_with_footer(resources, &[], "", "", header, footer)
+}
+
+/// `PHUITwoColumnView` with a header, tabs and a footer (Diffusion's
+/// pages), all rendered by the caller.
+pub(crate) fn two_column_tabs(
+    resources: &mut Resources,
+    header: &str,
+    tabs: &str,
+    footer: &str,
+) -> String {
+    resources.require("phui-two-column-view-css");
+    let main = div("phui-main-column", "");
+    let side = div("phui-side-column", "");
+    let table = div(
+        "phui-two-column-content",
+        &div("phui-two-column-row grouped", &format!("{side}{main}")),
+    );
+    let footer = div("phui-two-column-content phui-two-column-footer", footer);
+    let container = div(
+        "phui-two-column-container",
+        &format!(
+            "{}{}{table}{footer}",
+            div("phui-two-column-header", header),
+            div("phui-two-column-tabs", tabs)
+        ),
+    );
+    TagView::default().render(
+        resources,
+        "div",
+        Attrs::new().with(
+            "class",
+            "phui-two-column-view phui-side-column-right with-tabs",
+        ),
+        Some(&container),
+    )
 }
 
 /// `PHUITwoColumnView` with a footer: what [`two_column`] draws, the

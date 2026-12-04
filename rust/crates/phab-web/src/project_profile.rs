@@ -744,12 +744,14 @@ pub(crate) async fn profile<S: WebState>(
                 classes: vec!["project-view-header-tag".to_owned()],
                 ..TagView::default()
             },
+            ..Tag::default()
         }),
         status: Some(Tag {
             name: status_name.to_owned(),
             icon: Some(status_icon.to_owned()),
             color: Some(status_color.to_owned()),
             view: TagView::default(),
+            ..Tag::default()
         }),
         policy: Some((phid.clone(), "fa-users".to_owned(), policy_name.to_owned())),
         ..Header::new(project.name.clone())

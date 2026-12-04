@@ -1,0 +1,174 @@
+//! What the pages of a repository share in the Phabricator style
+//! (`DiffusionController`): the crumbs (`buildCrumbList()`), the tabs
+//! (`buildTabsView()`), the branch tag of the header (`renderBranchTag()`),
+//! the commit tags of the lists, and the page around the two-column view.
+
+use axum::http::HeaderMap;
+use axum::response::Response;
+
+use super::search::DIFFUSION;
+use super::{Context, Link, local_name, truncate};
+use crate::error::PageError;
+use crate::phui::page::{self, Chrome, Page};
+use crate::phui::views::{Crumb, ListItem, Tag, list_view};
+use crate::phui::{Resources, TagView};
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// The last crumb of a page (`buildCrumbList()`'s spec).
+pub(super) enum Last<'a> {
+    /// The repository's home: the repository and its branch, unlinked.
+    Home,
+    /// The branches or tags: the repository, linked, then the list.
+    List(&'a str),
+}
+
+/// The crumbs of a repository's page.
+pub(super) fn crumbs(context: &Context, last: &Last<'_>) -> Vec<Crumb> {
+    let repository = &context.repository;
+    let mut crumbs = vec![Crumb {
+        name: DIFFUSION.name.to_owned(),
+        href: Some("/diffusion/".to_owned()),
+        icon: Some(DIFFUSION.icon.to_owned()),
+    }];
+    let with_branch = format!("{} ({})", repository.name, context.branch);
+    let home = context.uri(
+        "branch",
+        Link {
+            path: Some("/"),
+            ..Link::default()
+        },
+    );
+    match last {
+        Last::Home => crumbs.push(Crumb {
+            name: with_branch,
+            href: None,
+            icon: None,
+        }),
+        Last::List(name) => {
+            crumbs.push(Crumb {
+                name: repository.name.clone(),
+                href: Some(home),
+                icon: None,
+            });
+            crumbs.push(Crumb {
+                name: (*name).to_owned(),
+                href: None,
+                icon: None,
+            });
+        }
+    }
+    crumbs
+}
+
+/// `buildTabsView()`: Code, Branches, Tags and History, with `selected`
+/// selected.
+pub(super) fn tabs(resources: &mut Resources, context: &Context, selected: &str) -> String {
+    let items: Vec<ListItem> = context
+        .tabs(selected)
+        .into_iter()
+        .map(|tab| {
+            let mut item = ListItem {
+                icon: Some(tab.icon.to_owned()),
+                selected: tab.selected,
+                ..ListItem::link(tab.name, tab.href)
+            };
+            item.view.sigils.clear();
+            item
+        })
+        .collect();
+    list_view(
+        resources,
+        &items,
+        &TagView::default(),
+        Some("phui-list-tabbar"),
+    )
+}
+
+/// `renderBranchTag()`.
+pub(super) fn branch_tag(context: &Context) -> Tag {
+    Tag {
+        name: truncate(&context.branch, 24),
+        color: Some("indigo".to_owned()),
+        kind: Some("outline"),
+        border: Some("border-none"),
+        view: TagView {
+            classes: vec!["diffusion-header-branch-tag".to_owned()],
+            ..TagView::default()
+        },
+        ..Tag::default()
+    }
+}
+
+/// The slim tag of a commit in a list, linked to the commit.
+pub(super) fn commit_tag(context: &Context, hash: &str, href: String) -> Tag {
+    Tag {
+        name: local_name(&context.repository, hash),
+        color: Some("indigo".to_owned()),
+        slim: true,
+        border: Some("border-none"),
+        href: Some(href),
+        ..Tag::default()
+    }
+}
+
+/// The page around `body`, titled `title` and the repository's display
+/// name, with the crumbs and the page's classes.
+pub(super) fn render<S: WebState>(
+    state: &S,
+    headers: &HeaderMap,
+    chrome: &Chrome,
+    resources: &mut Resources,
+    (context, title, crumbs, classes): (&Context, &str, Vec<Crumb>, Vec<String>),
+    body: &str,
+) -> Result<Response, PageError> {
+    let page = Page {
+        title: format!("{title} \u{b7} {}", context.repository.display_name()),
+        application: &DIFFUSION,
+        crumb_actions: Vec::new(),
+        crumbs,
+        crumbs_border: true,
+        nav: None,
+        application_menu: Vec::new(),
+        classes,
+    };
+    let html = chrome.render(resources, state.config(), &page, body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
+/// The checks of the pages of a repository in the Phabricator style:
+/// query strings but a first page go to PHP, as do repositories in a
+/// space.
+pub(super) fn check(context: &Context, query: Option<&str>) -> Result<(), PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    if context
+        .repository
+        .subject()
+        .space
+        .clone()
+        .flatten()
+        .is_some()
+    {
+        return Err(PageError::Fallback("repositories in spaces"));
+    }
+    Ok(())
+}
+
+/// Loads the chrome of a repository's page for the viewer.
+pub(super) async fn chrome<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+) -> Result<Chrome, PageError> {
+    Chrome::load(state, viewer, headers).await
+}

@@ -19,11 +19,11 @@ use axum::response::Response;
 use phab_core::php as core_php;
 use serde_json::{Value, json};
 
-use super::search::DIFFUSION;
+use super::phabricator::{self, Last};
 use super::{Context, Link};
 use crate::error::PageError;
-use crate::phui::page::{self, Chrome, Page};
-use crate::phui::views::{Action, Button, Crumb, Header, Icon, ObjectBox, Tag};
+use crate::phui::page::{self, Chrome};
+use crate::phui::views::{Action, Button, Header, Icon, ObjectBox, Tag};
 use crate::phui::{Attrs, Resources, TagView, div, javelin_tag, phutil_tag};
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -377,6 +377,7 @@ pub(crate) async fn render<S: WebState>(
             icon: Some(status.0.to_owned()),
             color: Some(status.1.to_owned()),
             view: TagView::default(),
+            ..Tag::default()
         }),
         policy: Some((
             repository.phid.as_str().to_owned(),
@@ -388,32 +389,14 @@ pub(crate) async fn render<S: WebState>(
     }
     .render(&mut resources);
     let body = crate::phui::views::two_column_footer(&mut resources, &header, &footer);
-    let page = Page {
-        title: format!("{} \u{b7} {}", repository.name, repository.display_name()),
-        application: &DIFFUSION,
-        crumb_actions: Vec::new(),
-        crumbs: vec![
-            Crumb {
-                name: DIFFUSION.name.to_owned(),
-                href: Some("/diffusion/".to_owned()),
-                icon: Some(DIFFUSION.icon.to_owned()),
-            },
-            Crumb {
-                name: format!("{} ({})", repository.name, context.branch),
-                href: None,
-                icon: None,
-            },
-        ],
-        crumbs_border: true,
-        nav: None,
-        application_menu: Vec::new(),
-        classes: Vec::new(),
-    };
-    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
-    Ok(page::html_response(
-        state.config(),
+    let crumbs = phabricator::crumbs(&context, &Last::Home);
+    let title = repository.name.clone();
+    phabricator::render(
+        state,
         headers,
-        state.now(),
-        html,
-    ))
+        &chrome,
+        &mut resources,
+        (&context, &title, crumbs, Vec::new()),
+        &body,
+    )
 }
