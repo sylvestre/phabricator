@@ -302,9 +302,11 @@ pub(crate) async fn rules_query<S: WebState>(
         "all" => "all",
         _ => return Err(PageError::Fallback("a saved search query")),
     };
-    Ok(rule_list(state.as_ref(), &viewer, key, query.as_deref(), &uri)
-        .await?
-        .into_response())
+    Ok(
+        rule_list(state.as_ref(), &viewer, key, query.as_deref(), &uri)
+            .await?
+            .into_response(),
+    )
 }
 
 /// `GET /herald/transcript/` and `/herald/transcript/query/all/`.

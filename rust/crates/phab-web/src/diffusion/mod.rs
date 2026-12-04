@@ -33,6 +33,7 @@ pub(crate) mod list;
 pub(crate) mod manage;
 mod ref_table;
 mod refs;
+mod search;
 mod services;
 pub(crate) mod uri;
 mod uris;

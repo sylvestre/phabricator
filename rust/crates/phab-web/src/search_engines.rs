@@ -41,6 +41,12 @@ pub(crate) const HERALD_RULES: &[Builtin] = &[
     ("all", "All"),
 ];
 
+/// `PhabricatorRepositorySearchEngine`.
+pub(crate) const REPOSITORIES: &[Builtin] = &[
+    ("active", "Active Repositories"),
+    ("all", "All Repositories"),
+];
+
 /// `PhabricatorPeopleSearchEngine`, for viewers who aren't administrators.
 pub(crate) const PEOPLE: &[Builtin] = &[("active", "Active"), ("all", "All")];
 
@@ -175,10 +181,7 @@ pub(crate) const ENGINES: &[SearchEngine] = &[
     engine(
         "PhabricatorRepositorySearchEngine",
         "/diffusion/",
-        &[
-            ("active", "Active Repositories"),
-            ("all", "All Repositories"),
-        ],
+        REPOSITORIES,
     ),
     engine(
         "PhabricatorCommitSearchEngine",

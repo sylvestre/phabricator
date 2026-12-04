@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_differential::repository::{self, Repository};
 use phab_core::Phid;
 use phab_db::{edges, rows};
@@ -20,6 +21,7 @@ use crate::harbormaster::{self, Scope, internal};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::time;
 use crate::viewer::WebUser;
 
@@ -171,11 +173,11 @@ async fn latest_commits<S: WebState>(
     Ok(commits)
 }
 
-/// The "Active Repositories" panel of the home page
-/// (`renderResultList()` of the `active` query): the first `limit`
-/// repositories as `PHUIObjectItemView`s, and whether there are more.
-/// Repositories with projects or a custom image, or still importing, go
-/// to PHP.
+/// `renderResultList()` of the `active` query (the "Active Repositories"
+/// panel of the home page), or of the `all` query when `include_inactive`:
+/// the first `limit` repositories as `PHUIObjectItemView`s, and whether
+/// there are more. Repositories with projects or a custom image, or still
+/// importing, go to PHP.
 #[expect(
     clippy::too_many_lines,
     reason = "the query, then `renderResultList()`, in PHP's order"
@@ -186,6 +188,7 @@ pub(crate) async fn panel_items<S: WebState>(
     resources: &mut crate::phui::Resources,
     chrome: &crate::phui::page::Chrome,
     limit: usize,
+    include_inactive: bool,
 ) -> Result<(Vec<crate::phui::views::ObjectItem>, bool), PageError> {
     use crate::phui::views::{Attribute, ObjectItem};
 
@@ -209,7 +212,7 @@ pub(crate) async fn panel_items<S: WebState>(
     let mut shown: Vec<(Repository, Summary)> = ordered
         .iter()
         .filter_map(|(id, summary)| Some((visible.remove(id)?, *summary)))
-        .filter(|(repository, _)| repository.is_tracked())
+        .filter(|(repository, _)| include_inactive || repository.is_tracked())
         .collect();
     let has_more = shown.len() > limit;
     shown.truncate(limit);
@@ -223,10 +226,12 @@ pub(crate) async fn panel_items<S: WebState>(
     {
         return Err(PageError::Fallback("repositories with projects"));
     }
+    // An inactive repository shows "Inactive", whether importing or not.
     if shown.iter().any(|(repository, _)| {
-        repository
-            .detail("importing")
-            .is_some_and(phab_core::php::is_truthy)
+        repository.is_tracked()
+            && repository
+                .detail("importing")
+                .is_some_and(phab_core::php::is_truthy)
     }) {
         return Err(PageError::Fallback("repositories still importing"));
     }
@@ -292,6 +297,11 @@ pub(crate) async fn panel_items<S: WebState>(
         }
         item.icons
             .push(("none".to_owned(), vcs_name(&repository.vcs).to_owned()));
+        if !repository.is_tracked() {
+            item.disabled = true;
+            item.icons
+                .push(("disable-grey".to_owned(), "Inactive".to_owned()));
+        }
         if summary.size > 0 {
             let label = if summary.size == 1 {
                 "1 Commit".to_owned()
@@ -445,9 +455,22 @@ async fn list_page<S: WebState>(
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<ListPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     if phab_app_harbormaster::web::has_named_queries(
         state.database(),
@@ -458,24 +481,45 @@ pub(crate) async fn list<S: WebState>(
     {
         return Err(PageError::Fallback("saved search queries"));
     }
-    list_page(state.as_ref(), &viewer, "active", query.as_deref(), &uri).await
+    Ok(
+        list_page(state.as_ref(), &viewer, "active", query.as_deref(), &uri)
+            .await?
+            .into_response(),
+    )
 }
 
 /// `GET /diffusion/query/{key}/`: a builtin query.
 pub(crate) async fn list_query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<ListPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator && key != "advanced" {
+        return super::search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     let key = match key.as_str() {
         "active" => "active",
         "all" => "all",
         _ => return Err(PageError::Fallback("a saved search query")),
     };
-    list_page(state.as_ref(), &viewer, key, query.as_deref(), &uri).await
+    Ok(
+        list_page(state.as_ref(), &viewer, key, query.as_deref(), &uri)
+            .await?
+            .into_response(),
+    )
 }
 
 #[cfg(test)]

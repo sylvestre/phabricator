@@ -144,6 +144,7 @@ pub(crate) async fn render<S: WebState>(
                 &mut resources,
                 &chrome,
                 REPOSITORY_LIMIT,
+                false,
             )
             .await?,
         )

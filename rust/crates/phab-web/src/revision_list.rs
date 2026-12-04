@@ -699,6 +699,7 @@ pub(crate) async fn render<S: WebState>(
             href: "/differential/diff/create/".to_owned(),
             icon: Some("fa-plus-square".to_owned()),
             workflow: false,
+            disabled: false,
         }],
         pager: None,
         results: children,

@@ -44,7 +44,8 @@ pub(crate) struct Engine {
     pub(crate) menu_crumb_actions: bool,
     /// The navigation groups the application adds after the engine's
     /// (`buildSideNavView()`): a label and its links.
-    pub(crate) more_navigation: &'static [(&'static str, &'static [(&'static str, &'static str)])],
+    pub(crate) more_navigation:
+        &'static [(&'static str, &'static [(&'static str, &'static str)])],
 }
 
 impl Engine {

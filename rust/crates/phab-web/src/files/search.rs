@@ -17,10 +17,10 @@ use serde_json::{Value, json};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::{Scope, method_error};
+use crate::phui::Resources;
 use crate::phui::form::{Control, Token};
 use crate::phui::page::Application;
 use crate::phui::views::{Attribute, CrumbAction, ObjectItem, ObjectList};
-use crate::phui::Resources;
 use crate::search_page::{self, Engine, Pager};
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -99,7 +99,8 @@ fn controls(viewer: &WebUser, key: &str) -> Vec<Control> {
             label: "Subscribers".to_owned(),
             name: "subscriberPHIDs".to_owned(),
             datasource: "PhabricatorMetaMTAMailableFunctionDatasource".to_owned(),
-            placeholder: "Type a username, project, mailing list, package, or function...".to_owned(),
+            placeholder: "Type a username, project, mailing list, package, or function..."
+                .to_owned(),
             tokens: Vec::new(),
         },
         Control::Select {
@@ -216,7 +217,10 @@ pub(crate) async fn render<S: WebState>(
             }
             None => format!("Uploaded on {date}"),
         };
-        let mut icons = vec![("none".to_owned(), escape(&files::format_bytes(file.byte_size)))];
+        let mut icons = vec![(
+            "none".to_owned(),
+            escape(&files::format_bytes(file.byte_size)),
+        )];
         if details.ttl.is_some() {
             icons.push(("blame".to_owned(), "Temporary".to_owned()));
         }
@@ -248,6 +252,7 @@ pub(crate) async fn render<S: WebState>(
             href: "/file/upload/".to_owned(),
             icon: Some("fa-upload".to_owned()),
             workflow: false,
+            disabled: false,
         }],
         result_actions: Vec::new(),
         pager,

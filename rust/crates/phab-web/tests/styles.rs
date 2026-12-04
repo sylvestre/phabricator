@@ -109,6 +109,7 @@ async fn setup() -> Option<TestDatabase> {
         "dashboard",
         "draft",
         "conduit",
+        "herald",
     ])
     .await?;
     let favicons = FAVICONS
@@ -1446,6 +1447,85 @@ async fn notifications_and_flags_render_in_both_styles() {
         fallback_reason(&response),
         "flags of objects other than revisions"
     );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn file_herald_and_repository_lists_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    let upload_target = r#"<div id="phabricator-global-drag-and-drop-upload-instructions" class="phabricator-global-upload-instructions" style="display: none;">"#;
+    assert_both_styles(
+        &test_db,
+        "/file/",
+        "\u{21ea} Query: Authored",
+        &[
+            "<div class=\"phui-info-view-body\">No data.</div>",
+            upload_target,
+            r#"<span class="phui-crumbs-action-name">Upload File</span>"#,
+            r#"<option selected="selected" value="true">Show Only Manually Uploaded Files</option>"#,
+        ],
+    )
+    .await;
+    assert_both_styles(
+        &test_db,
+        "/file/query/all/",
+        "\u{21ea} Query: All",
+        &[
+            r#"<span class="phui-oi-objname" data-sigil="ungrabbable">F1</span> <a href="/file/info/PHID-FILE-brief/" class="phui-oi-link" title="briefcase.png">briefcase.png</a>"#,
+            "Uploaded on ",
+            upload_target,
+        ],
+    )
+    .await;
+    for path in ["/herald/", "/herald/query/all/"] {
+        let title = if path == "/herald/" {
+            "\u{263f} Query: Authored"
+        } else {
+            "\u{263f} Query: All"
+        };
+        assert_both_styles(
+            &test_db,
+            path,
+            title,
+            &[
+                "<div class=\"phui-info-view-body\">No rules found.</div>",
+                r#"<span class="phui-crumbs-action-name">Create Herald Rule</span>"#,
+                r#"<span class="phui-list-item-name">Test Console</span>"#,
+                r#"name="contentTypes[]" value="differential""#,
+            ],
+        )
+        .await;
+    }
+    for path in ["/diffusion/", "/diffusion/query/all/"] {
+        let title = if path == "/diffusion/" {
+            "Query: Active Repositories"
+        } else {
+            "Query: All Repositories"
+        };
+        assert_both_styles(
+            &test_db,
+            path,
+            title,
+            &[
+                "<div class=\"phui-info-view-body\">No repositories found for this query.</div>",
+                r#"<a href="/diffusion/edit/nocreate/" class="phui-crumbs-action phui-crumbs-action-disabled" data-sigil="workflow">"#,
+                "fa-plus-square lightgreytext",
+                r#"<span class="phui-list-item-name">Browse Identities</span>"#,
+            ],
+        )
+        .await;
+    }
+    for path in [
+        "/file/?after=1",
+        "/herald/?order=oldest",
+        "/diffusion/?status=open",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    }
     test_db.drop_databases().await;
 }
 

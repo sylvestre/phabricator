@@ -674,6 +674,8 @@ pub(crate) struct CrumbAction {
     pub(crate) href: String,
     pub(crate) icon: Option<String>,
     pub(crate) workflow: bool,
+    /// `setDisabled()`: greyed out.
+    pub(crate) disabled: bool,
 }
 
 /// `PHUICrumbsView`.
@@ -688,10 +690,14 @@ pub(crate) fn crumbs(
     if !actions.is_empty() {
         let mut rendered = String::new();
         for action in actions {
-            let icon = action
-                .icon
-                .as_ref()
-                .map(|icon| Icon::new(icon.clone()).render(resources));
+            let icon = action.icon.as_ref().map(|icon| {
+                let icon = if action.disabled {
+                    format!("{icon} lightgreytext")
+                } else {
+                    icon.clone()
+                };
+                Icon::new(icon).render(resources)
+            });
             let name = phutil_tag(
                 "span",
                 &Attrs::new().with("class", "phui-crumbs-action-name"),
@@ -699,7 +705,14 @@ pub(crate) fn crumbs(
             );
             let attributes = Attrs::new()
                 .with("href", &action.href)
-                .with("class", "phui-crumbs-action")
+                .with(
+                    "class",
+                    if action.disabled {
+                        "phui-crumbs-action phui-crumbs-action-disabled"
+                    } else {
+                        "phui-crumbs-action"
+                    },
+                )
                 .with("sigil", if action.workflow { "workflow" } else { "" })
                 .with("style", A::Null)
                 .with("meta", A::Null);

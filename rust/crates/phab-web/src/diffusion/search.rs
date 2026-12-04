@@ -1,0 +1,200 @@
+//! `/diffusion/` and its builtin queries in the Phabricator style:
+//! `PhabricatorRepositorySearchEngine` on [`crate::search_page`], with the
+//! repositories as `renderResultList()` lists them
+//! ([`super::list::panel_items`]).
+//!
+//! Left to PHP (`421`), on top of what [`crate::search_page`] and the
+//! list's items leave it: any query string, more than a page of
+//! repositories, configured repository forms, and viewers who can create
+//! repositories (the crumb's form link).
+
+use axum::http::HeaderMap;
+use axum::response::Response;
+
+use crate::error::PageError;
+use crate::phui::Resources;
+use crate::phui::form::{CheckboxLabel, Control};
+use crate::phui::page::Application;
+use crate::phui::views::{CrumbAction, ObjectList};
+use crate::search_page::{self, Engine};
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// `PhabricatorDiffusionApplication`.
+const DIFFUSION: Application = Application {
+    class: super::APPLICATION,
+    name: "Diffusion",
+    icon: "fa-code",
+    glyph: "",
+    searchable: true,
+    help: &[
+        (
+            "Diffusion User Guide",
+            "https://secure.phabricator.com/diviner/find/?name=Diffusion%20User%20Guide&type=article&jump=1",
+        ),
+        (
+            "Audit User Guide",
+            "https://secure.phabricator.com/diviner/find/?name=Audit%20User%20Guide&type=article&jump=1",
+        ),
+    ],
+};
+
+/// `PhabricatorRepositorySearchEngine`, with the commits and identities
+/// Diffusion lists after its queries.
+const ENGINE: Engine = Engine {
+    class: "PhabricatorRepositorySearchEngine",
+    base: "/diffusion/",
+    application: &DIFFUSION,
+    builtins: crate::search_engines::REPOSITORIES,
+    can_export: false,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
+    more_navigation: &[
+        ("Commits", &[("Browse Commits", "/diffusion/commit/")]),
+        (
+            "Identities",
+            &[("Browse Identities", "/diffusion/identity/")],
+        ),
+    ],
+};
+
+/// The page size of `PhabricatorApplicationSearchEngine`.
+const PAGE_SIZE: usize = 100;
+
+/// `buildSearchForm()` of a builtin query.
+fn controls(key: &str) -> Vec<Control> {
+    let text = |label: &str, name: &str| Control::Text {
+        label: label.to_owned(),
+        name: name.to_owned(),
+        value: Some(String::new()),
+        placeholder: None,
+    };
+    let options = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(key, name)| ((*key).to_owned(), (*name).to_owned()))
+            .collect()
+    };
+    vec![
+        text("Query", "query"),
+        text("Callsigns", "callsigns"),
+        text("Short Names", "shortNames"),
+        Control::Select {
+            label: "Status".to_owned(),
+            name: "status".to_owned(),
+            value: Some(if key == "active" { "open" } else { "" }.to_owned()),
+            options: options(&[
+                ("", "Active and Inactive Repositories"),
+                ("open", "Active Repositories"),
+                ("closed", "Inactive Repositories"),
+            ]),
+        },
+        Control::Checkboxes {
+            label: "Types".to_owned(),
+            name: "types[]".to_owned(),
+            boxes: vec![
+                (
+                    "git".to_owned(),
+                    CheckboxLabel::Text("Git".to_owned()),
+                    false,
+                ),
+                (
+                    "hg".to_owned(),
+                    CheckboxLabel::Text("Mercurial".to_owned()),
+                    false,
+                ),
+            ],
+        },
+        text("URIs", "uris"),
+        Control::Tokenizer {
+            label: "Tags".to_owned(),
+            name: "projectPHIDs".to_owned(),
+            datasource: "PhabricatorProjectLogicalDatasource".to_owned(),
+            placeholder: "Type a project name or function...".to_owned(),
+            tokens: Vec::new(),
+        },
+        Control::Select {
+            label: "Order By".to_owned(),
+            name: "order".to_owned(),
+            value: None,
+            options: options(&[
+                ("committed", "Most Recent Commit"),
+                ("name", "Name"),
+                ("callsign", "Callsign"),
+                ("size", "Size"),
+                ("newest", "Creation (Newest First)"),
+                ("oldest", "Creation (Oldest First)"),
+                ("relevance", "Relevance"),
+            ]),
+        },
+        Control::Submit {
+            value: "Search".to_owned(),
+        },
+    ]
+}
+
+/// `/diffusion/` (`key` is `None`) or `/diffusion/query/<key>/` in the
+/// Phabricator style.
+pub(crate) async fn render<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    key: Option<&str>,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    if crate::favorites::has_configured_forms(state).await? {
+        return Err(PageError::Fallback("configured repository forms"));
+    }
+    let form = &crate::favorites::QUICK_CREATE[1];
+    if crate::favorites::has_application_capability(
+        state,
+        &viewer.user.viewer(),
+        form.application,
+        form.capability,
+    )
+    .await?
+    {
+        return Err(PageError::Fallback("a viewer who can create repositories"));
+    }
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let (items, has_more) = super::list::panel_items(
+        state,
+        viewer,
+        &mut resources,
+        &frame.chrome,
+        PAGE_SIZE,
+        key == "all",
+    )
+    .await?;
+    if has_more {
+        return Err(PageError::Fallback("more than a page of repositories"));
+    }
+    let query = search_page::Query {
+        key,
+        title,
+        controls: controls(key),
+        crumb_actions: vec![CrumbAction {
+            name: "Create Repository".to_owned(),
+            href: "/diffusion/edit/nocreate/".to_owned(),
+            icon: Some("fa-plus-square".to_owned()),
+            workflow: true,
+            disabled: true,
+        }],
+        result_actions: Vec::new(),
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| {
+            ObjectList {
+                items,
+                no_data: Some("No repositories found for this query.".to_owned()),
+                ..ObjectList::default()
+            }
+            .render(resources)
+        }),
+    };
+    search_page::render(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query,
+    )
+}

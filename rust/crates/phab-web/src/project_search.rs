@@ -319,6 +319,7 @@ pub(crate) async fn render<S: WebState>(
             href: form.uri.to_owned(),
             icon: Some("fa-plus".to_owned()),
             workflow: false,
+            disabled: false,
         }],
         pager: None,
         results: Box::new(move |resources: &mut Resources| {

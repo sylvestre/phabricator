@@ -128,10 +128,13 @@ def settings_pages(name):
             "sessions")]
 
 
-# The viewer's notifications and flags.
+# The viewer's notifications and flags, and the lists of files, Herald rules
+# and repositories.
 LIST_PAGES = [
     "/notification/", "/notification/query/all/", "/notification/query/unread/", "/flag/",
-    "/flag/query/all/", "/flag/view/all/",
+    "/flag/query/all/", "/flag/view/all/", "/file/", "/file/query/authored/",
+    "/file/query/all/", "/herald/", "/herald/query/authored/", "/herald/query/active/",
+    "/herald/query/all/", "/diffusion/", "/diffusion/query/active/", "/diffusion/query/all/",
 ]
 
 # The pages Rust draws in the Phabricator style.

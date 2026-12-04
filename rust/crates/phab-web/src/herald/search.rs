@@ -16,10 +16,10 @@ use super::{adapter_name, rule_type_name};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::Scope;
+use crate::phui::Resources;
 use crate::phui::form::{CheckboxLabel, Control};
 use crate::phui::page::Application;
 use crate::phui::views::{Attribute, CrumbAction, ObjectItem, ObjectList};
-use crate::phui::Resources;
 use crate::search_page::{self, Engine};
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -80,18 +80,24 @@ const ADAPTERS: [(&str, &str); 7] = [
         "PhabricatorMailOutboundMailHeraldAdapter",
         "PhabricatorMetaMTAApplication",
     ),
-    ("PhabricatorProjectHeraldAdapter", "PhabricatorProjectApplication"),
+    (
+        "PhabricatorProjectHeraldAdapter",
+        "PhabricatorProjectApplication",
+    ),
 ];
 
-/// `buildSearchForm()` of a builtin query.
-async fn controls<S: WebState>(
+/// The content types of `getEnabledAdapterMap()`: the adapters of the
+/// applications the viewer can use, as checkboxes.
+async fn content_types<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    key: &str,
-) -> Result<Vec<Control>, PageError> {
-    let classes: Vec<&str> = ADAPTERS.iter().map(|(_, application)| *application).collect();
+) -> Result<Vec<(String, CheckboxLabel, bool)>, PageError> {
+    let classes: Vec<&str> = ADAPTERS
+        .iter()
+        .map(|(_, application)| *application)
+        .collect();
     let installed = viewer.can_see_applications(state, &classes).await?;
-    let content_types = ADAPTERS
+    Ok(ADAPTERS
         .iter()
         .zip(installed)
         .filter(|(_, installed)| *installed)
@@ -102,7 +108,16 @@ async fn controls<S: WebState>(
                 false,
             )
         })
-        .collect();
+        .collect())
+}
+
+/// `buildSearchForm()` of a builtin query.
+async fn controls<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    key: &str,
+) -> Result<Vec<Control>, PageError> {
+    let content_types = content_types(state, viewer).await?;
     let rule_types = ["personal", "object", "global"]
         .iter()
         .map(|rule_type| {
@@ -276,6 +291,7 @@ pub(crate) async fn render<S: WebState>(
             href: "/herald/create/".to_owned(),
             icon: Some("fa-plus-square".to_owned()),
             workflow: false,
+            disabled: false,
         }],
         result_actions: Vec::new(),
         pager: None,
