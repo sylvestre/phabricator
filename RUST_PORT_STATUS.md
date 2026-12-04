@@ -1753,3 +1753,71 @@ those partial rows: commit inline comments and the commit comment form, the 3 Co
   key, creating, editing, archiving and activating spaces, the edit forms of build plans,
   build steps and webhooks, disabling and disapproving users.
 - Inventory: web 63 Rust / 212 partial / 17 ported not routed / 80 not ported.
+
+## 2026-12-04 (night): settings, lists and the fixed page compare in the Phabricator style
+
+- **The page compare compared nothing.** `page-compare.py --style phabricator` decoded curl's
+  output as text, which turned the CRLFs ending the headers into newlines: the body was never
+  found, both sides were empty strings, and every page Rust served came out "same" since the
+  script was written (2026-12-02). It now splits the output as bytes (`split_response()`,
+  tested). Run again on a copy of the development database (PHP and nginx with `rust/nginx`
+  on the copy, the Rust service of this branch): the default list as alice 120 same, 2 PHP's,
+  3 different; `--viewer-pages emilio` 84 same, 3 PHP's, 3 different; valentin likewise. The
+  3 differences are D9115 and two of its older diffs: a comment's emoji is a `?` in the
+  database (the import of the Mozilla sample wrote it through a 3-byte connection) while PHP
+  renders it from its markup cache, filled from the original text; that is the copy's data,
+  not the port. The earlier claims were otherwise right.
+- Found by it: the revision page in a repository gives each changeset the viewer's external
+  editor links (`editorURITemplate`, from PHP's settings cache); viewers with an editor setting
+  now go to PHP there.
+- **Settings** (`settings/phabricator.rs`): `/settings/user/<user>/` and the panels Rust serves
+  (Date and Time, Language, Diff and Display Preferences, External Editor with its variable and
+  protocol tables, Email Delivery and Format, Email Preferences, and the lists of addresses,
+  factors when there are none, Conduit API tokens and sessions), with the side navigation,
+  the edit engine's crumbs and "Changes saved." notice, and the forms posted to the request's
+  path. Form instructions render without preserved line breaks, as `PHUIRemarkupView` does
+  for them (`remarkup::render_instructions()`, both styles). Left to PHP: authentication
+  factors, stored editor patterns which no longer validate (PHP's settings cache drops them,
+  so whether it warns depends on the cache), viewers who are away, query strings but `?saved=`
+  and `?id=`.
+- **Notifications** (`notification_search.rs`): `/notification/`, `all` and `unread`, with the
+  panel's rendering of each notification, the comments of the loaded stories rendered first
+  (their mentions take the first metadata IDs, as in feed) and "Mark All Read" among the
+  result actions (`search_page::Query::result_actions`). More than a page of notifications and
+  the stories the panel doesn't render go to PHP.
+- **Flags** (`flag_search.rs`): `/flag/`, `/flag/query/all/`, `/flag/view/<view>/`, with the
+  color control (`Control::FlagColors`, Celerity's flag images) and the flags of revisions the
+  viewer can see; flags of other objects go to PHP.
+- **Files** (`files/search.rs`): `/file/`, `authored` and `all`, with the global upload target
+  after the files (`home_page::global_upload_target()`, shared) and the next page's link.
+  Files' crumb actions are listed under "Create" in the mobile menu
+  (`Engine::menu_crumb_actions`), and "Add to Dashboard" is offered only for engines usable in
+  panels (`Engine::can_use_in_panel`).
+- **Herald** (`herald/search.rs`): `/herald/`, `authored`, `active`, `all`, with the utilities
+  and webhooks after the queries (`Engine::more_navigation` takes several groups now) and the
+  content types of the applications the viewer can use.
+- **Diffusion** (`diffusion/search.rs`): `/diffusion/`, `active` and `all` (inactive repositories
+  greyed with "Inactive"), with the commits and identities after the queries and the disabled
+  "Create Repository" crumb (`CrumbAction::disabled`); viewers who can create repositories go
+  to PHP.
+- Checked byte for byte (CSRF tokens and brand aside) as alice, emilio, valentin and, for the
+  notifications, tschuster, florian, farre, jgraham, smaug, mak and mayankleoboy1: every page
+  above "same" where Rust serves it, also with non-default settings (time zone, formats,
+  pronoun, editor pattern, mail tags and delivery), "Changes saved.", unverified and
+  secondary addresses, a session in high security, unread notifications and flags (a note,
+  a closed revision). Alice's and bob's notifications include titles the panel doesn't
+  render: PHP's.
+- Not converted, and why:
+  - The global search results (`/search/query/<key>/`): Rust has no results page (its
+    `/search/` only jumps), and they need Ferret queries over every document type.
+  - A file's page (`/F<id>`): the document engine's views with their "View Options" menu, the
+    metadata tabs, the curtain's subscription, mute and flag items and the comment form of
+    `PhabricatorApplicationTransactionCommentView`, which only the revision page's code
+    renders today (tied to revisions).
+  - A Herald rule (`/H<id>`): the description renders every condition's value as PHP's handle
+    lists (hovercards, "Restricted Project" with its lock icon, repositories), which the modern
+    page renders as plain links; with the curtain and the empty timeline it is the next page to
+    convert.
+  - A repository's home and commit pages: not started.
+- `page-compare.py` lists the new pages (`settings_pages()`, `LIST_PAGES`, in the default list
+  and for emilio and valentin).
