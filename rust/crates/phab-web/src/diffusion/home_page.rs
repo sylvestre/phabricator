@@ -46,7 +46,8 @@ fn status(context: &Context) -> Result<(&'static str, &'static str, &'static str
     })
 }
 
-/// `renderPolicyName()` of the view policies Rust names.
+/// The icon and short name (`getShortName()`) of the view policies Rust
+/// names in the header.
 fn view_policy(context: &Context) -> Result<(&'static str, &'static str), PageError> {
     match context
         .repository
@@ -56,7 +57,7 @@ fn view_policy(context: &Context) -> Result<(&'static str, &'static str), PageEr
         .map(String::as_str)
     {
         Some("users") | None => Ok(("fa-users", "All Users")),
-        Some("public") => Ok(("fa-globe", "Public (No Login Required)")),
+        Some("public") => Ok(("fa-globe", "Public")),
         _ => Err(PageError::Fallback("view policies Rust can't describe")),
     }
 }

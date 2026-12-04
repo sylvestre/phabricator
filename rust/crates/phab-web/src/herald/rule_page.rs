@@ -616,7 +616,7 @@ pub(crate) async fn render<S: WebState>(
         ("fa-check", "bluegrey", "Active")
     };
     let (policy_icon, policy_name) = if state.config().allow_public() {
-        ("fa-globe", "Public (No Login Required)")
+        ("fa-globe", "Public")
     } else {
         ("fa-users", "All Users")
     };
