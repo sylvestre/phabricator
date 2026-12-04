@@ -519,8 +519,8 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 
 | Route | Controller | Port | Note |
 |---|---|---|---|
-| `/flag/[query/{queryKey}/]` | `PhabricatorFlagListController` | partial | the Flagged query; saved queries, filters and more than a page 421 |
-| `/flag/view/{view}/` | `PhabricatorFlagListController` | partial | the default query, as `/flag/` (PHP ignores the view); saved queries, filters and more than a page 421 |
+| `/flag/[query/{queryKey}/]` | `PhabricatorFlagListController` | partial | the Flagged query; saved queries, filters and more than a page 421. Phabricator style (`flag_search.rs`, on `search_page.rs`): PHP's page byte for byte, CSRF tokens and the brand aside, with the flags of revisions the viewer can see (head icon, note, date, edit and remove actions); flags of other objects, query strings, more than a page of flags and the chrome's fallbacks go to PHP |
+| `/flag/view/{view}/` | `PhabricatorFlagListController` | partial | the default query, as `/flag/` (PHP ignores the view); saved queries, filters and more than a page 421. Phabricator style: as `/flag/` |
 | `/flag/edit/{phid}/` | `PhabricatorFlagEditController` | partial | write: the dialog (a Rust page; 404 for objects the viewer can't see), and its posts (`__dialog__`) saved with `flag.edit`'s code; workflow requests, objects whose handles aren't ported, colors which aren't numbers, posts without a note and invalid CSRF tokens 421. `parity/web-writes/flags-alice.json` (alice) |
 | `/flag/delete/{id}/` | `PhabricatorFlagDeleteController` | partial | write: a Rust confirmation (PHP has none: it deletes on any request with a CSRF token), and form posts deleting with `flag.delete`'s code; 404 for unknown flags; other users' flags (PHP's 400), workflow requests and invalid CSRF tokens 421. `parity/web-writes/flags-alice.json` (alice) |
 
@@ -606,7 +606,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 
 | Route | Controller | Port | Note |
 |---|---|---|---|
-| `/notification/[query/{queryKey}/]` | `PhabricatorNotificationListController` | partial | new: `all` and `unread`; saved queries and `?unread=` 421 |
+| `/notification/[query/{queryKey}/]` | `PhabricatorNotificationListController` | partial | new: `all` and `unread`; saved queries and `?unread=` 421. Phabricator style (`notification_search.rs`, on `search_page.rs` and the panel's rendering): `all` and `unread`, PHP's page byte for byte, CSRF tokens and the brand aside, with the "Mark All Read" button and the comments of the loaded stories rendered first (their mentions' metadata); the notifications the panel doesn't render, more than a page of notifications, query strings and the chrome's fallbacks go to PHP |
 | `/notification/panel/` | `PhabricatorNotificationPanelController` | partial | the JSON of the notification menu of PHP's pages, byte for byte (`notification_panel.rs`): the ten newest notifications about revisions whose titles name their author and the revision, in the types `titles.expected` pins down (with the metadata of the links `DifferentialTransaction` renders and throws away), dates in the viewer's zone and time format; phantom notifications PHP would discard (it writes), an uncached unread count, other stories and titles, comments which may render links or embeds, authors who are away or can't be reached, hidden tags and what `/search/hovercard/` leaves to PHP 421. `parity/ajax/notifications.json` |
 | `/notification/clear/` | `PhabricatorNotificationClearController` | partial | write: the dialog (a Rust page), and form posts marking the notifications up to `chronoKey` read and clearing the unread count cache; workflow requests, links carrying a CSRF token and invalid tokens 421. `parity/web-writes/notifications-alice.json` (alice) |
 

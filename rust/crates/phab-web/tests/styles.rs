@@ -246,7 +246,7 @@ async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
         return;
     };
     for cookie in [ALICE, "phsid=alice-token; phab_style=phabricator"] {
-        let response = get(&test_db, "/flag/", Some(cookie)).await;
+        let response = get(&test_db, "/harbormaster/", Some(cookie)).await;
         assert_eq!(
             fallback_reason(&response),
             "a page without its Phabricator style"
@@ -259,16 +259,16 @@ async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
         "a page without its Phabricator style"
     );
     // Other fallbacks keep their reason.
-    let response = get(&test_db, "/flag/", None).await;
+    let response = get(&test_db, "/harbormaster/", None).await;
     assert_eq!(fallback_reason(&response), "logged out");
 
-    let response = get(&test_db, "/flag/", Some(ALICE_MODERN)).await;
+    let response = get(&test_db, "/harbormaster/", Some(ALICE_MODERN)).await;
     let status = response.status();
     let page = text(response).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(
         page.contains(
-            r#"<a href="/rust-ui/style/phabricator?next=%2Fflag%2F">Switch to the Phabricator style</a>"#
+            r#"<a href="/rust-ui/style/phabricator?next=%2Fharbormaster%2F">Switch to the Phabricator style</a>"#
         ),
         "{page}"
     );
@@ -1374,6 +1374,78 @@ async fn the_settings_pages_render_in_both_styles() {
         let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
         assert_both_styles(&test_db, path, title, &expected).await;
     }
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn notifications_and_flags_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    for path in ["/notification/", "/notification/query/unread/"] {
+        let title = if path.ends_with("unread/") {
+            "Query: Unread Notifications"
+        } else {
+            "Query: All Notifications"
+        };
+        let no_data = if path.ends_with("unread/") {
+            "You have no unread notifications."
+        } else {
+            "You have no notifications."
+        };
+        assert_both_styles(
+            &test_db,
+            path,
+            title,
+            &[
+                &format!(
+                    r#"<div class="phui-box pm phabricator-notification-list"><div class="phabricator-notification no-notifications">{no_data}</div></div>"#
+                ),
+                r#"has-icon has-text disabled phui-button-default msl phui-header-action-link" href="/notification/clear/" role="button" data-sigil="workflow">"#,
+                r#"type="checkbox" name="unread" value="1""#,
+            ],
+        )
+        .await;
+    }
+    let response = get(&test_db, "/notification/?unread=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a search query");
+
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_flag`.flag (ownerPHID, type, objectPHID, reasonPHID, color, \
+               note, dateCreated, dateModified) VALUES \
+             ('{ALICE_PHID}', 'DREV', 'PHID-DREV-one', '{ALICE_PHID}', 3, 'Read <this>', {NOW}, \
+               {NOW})"
+        ))
+        .await;
+    for path in ["/flag/", "/flag/view/all/"] {
+        assert_both_styles(
+            &test_db,
+            path,
+            "\u{2690} Query: Flagged",
+            &[
+                r#"<div class="phabricator-flag-icon phabricator-flag-color-3"></div>"#,
+                "D1: One &lt;b&gt;",
+                "Read &lt;this&gt;",
+                r#"<label class="phabricator-flag-select-label"><span style="background-image: url("#,
+                r#"<option selected="selected" value="0">All Object Types</option>"#,
+            ],
+        )
+        .await;
+    }
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_flag`.flag (ownerPHID, type, objectPHID, reasonPHID, color, \
+               note, dateCreated, dateModified) VALUES \
+             ('{ALICE_PHID}', 'PROJ', 'PHID-PROJ-alpha', '{ALICE_PHID}', 1, '', {NOW}, {NOW})"
+        ))
+        .await;
+    let response = get(&test_db, "/flag/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "flags of objects other than revisions"
+    );
     test_db.drop_databases().await;
 }
 

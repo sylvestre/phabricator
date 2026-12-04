@@ -153,6 +153,9 @@ pub(crate) struct Query<'a> {
     pub(crate) controls: Vec<Control>,
     /// The crumb actions of `buildApplicationCrumbs()`.
     pub(crate) crumb_actions: Vec<CrumbAction>,
+    /// The actions of the result list (`PhabricatorApplicationSearchResultView::addAction()`),
+    /// before "Use Results".
+    pub(crate) result_actions: Vec<Button>,
     /// The results, which render in the box after its header.
     pub(crate) results: Render<'a>,
     /// The links of the cursor pager, when it shows.
@@ -215,6 +218,7 @@ pub(crate) fn render<S: WebState>(
         title,
         controls,
         crumb_actions,
+        result_actions,
         results,
         pager,
     } = query;
@@ -237,7 +241,7 @@ pub(crate) fn render<S: WebState>(
             ..Action::link("Export Data", format!("{}query/{key}/export/", engine.base))
         });
     }
-    let mut action_links = Vec::new();
+    let mut action_links = result_actions;
     if !use_actions.is_empty() {
         action_links.push(
             Button {

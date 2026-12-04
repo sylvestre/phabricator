@@ -63,6 +63,8 @@ of the applications, and one module per page):
 | `/project/members/<id>/` | A project's members and watchers, with its profile menu (`project_profile.rs`) |
 | `/D<id>`, `/D<id>?id=<diff>` | A revision, its latest or an older diff, for every viewer (the author's and reviewers' actions included): the paths panel, header, curtain, details, timeline (with inline comments moved from older diffs, and code blocks and navigation sequences as PHP's markup cache holds them), revision contents and comment form, in Git repositories too; the changesets load later from `/differential/changeset/` (`revision_view/`) |
 | `/settings/user/<user>/`, `/settings/user/<user>/page/<panel>/` | The viewer's own settings: the forms of Date and Time, Language, Diff and Display Preferences, External Editor, Email Delivery and Format, Email Preferences, and the lists of email addresses, authentication factors (when there are none), Conduit API tokens and sessions (`settings/phabricator.rs`) |
+| `/notification/`, `/notification/query/<key>/` | The viewer's notifications and their builtin queries (`all`, `unread`), when the notification menu's rendering draws them all (`notification_search.rs`) |
+| `/flag/`, `/flag/query/all/`, `/flag/view/<view>/` | The viewer's flags, of revisions (`flag_search.rs`) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and
 installs the chrome supports: administrators (whose menu counts setup

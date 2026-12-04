@@ -87,7 +87,8 @@ pub(crate) enum Control {
         options: Vec<(String, String)>,
     },
     /// `AphrontFormCheckboxControl`: value, label and whether it is
-    /// checked, for each box.
+    /// checked, for each box, all named `name` (`colors[]` for the
+    /// checkboxes of a search field, `unread` for one box).
     Checkboxes {
         label: String,
         name: String,
@@ -127,6 +128,13 @@ pub(crate) enum Control {
     /// `appendRemarkupInstructions()`: the rendered remarkup, which takes
     /// no ID.
     Instructions(String),
+    /// `PhabricatorFlagSelectControl`: a checkbox per color, its value and
+    /// the URI of its flag's image, none checked.
+    FlagColors {
+        label: String,
+        name: String,
+        colors: Vec<(String, String)>,
+    },
 }
 
 /// The label of a checkbox, which renders with its row.
@@ -183,7 +191,8 @@ impl Control {
             | Self::Checkboxes { label, .. }
             | Self::Date { label, .. }
             | Self::SelectGroups { label, .. }
-            | Self::Static { label, .. } => Some(label),
+            | Self::Static { label, .. }
+            | Self::FlagColors { label, .. } => Some(label),
             Self::Submit { .. } | Self::Instructions(_) => None,
         }
     }
@@ -194,6 +203,7 @@ impl Control {
             Self::Tokenizer { .. } => "aphront-form-control-tokenizer",
             Self::Select { .. } | Self::SelectGroups { .. } => "aphront-form-control-select",
             Self::Static { .. } => "aphront-form-control-static",
+            Self::FlagColors { .. } => "phabricator-flag-select-control",
             Self::Instructions(_) => "",
             Self::Checkboxes { .. } => "aphront-form-control-checkbox",
             Self::Date { .. } => "aphront-form-control-date",
@@ -360,7 +370,7 @@ impl Control {
                         &Attrs::new()
                             .with("id", &id)
                             .with("type", "checkbox")
-                            .with("name", format!("{name}[]"))
+                            .with("name", name)
                             .with("value", value)
                             .with("checked", checked.then_some("checked"))
                             .with("disabled", A::Null),
@@ -539,6 +549,29 @@ impl Control {
                 )
             }
             Self::Static { html, .. } | Self::Instructions(html) => html.clone(),
+            Self::FlagColors { name, colors, .. } => {
+                resources.require("phabricator-flag-css");
+                let mut labels = String::new();
+                for (value, uri) in colors {
+                    let icon = Icon::image(uri.clone(), None).render(resources);
+                    let input = phutil_tag(
+                        "input",
+                        &Attrs::new()
+                            .with("type", "checkbox")
+                            .with("name", format!("{name}[]"))
+                            .with("value", value)
+                            .with("checked", A::Null)
+                            .with("class", "phabricator-flag-select-checkbox"),
+                        None,
+                    );
+                    labels.push_str(&phutil_tag(
+                        "label",
+                        &Attrs::new().with("class", "phabricator-flag-select-label"),
+                        Some(&format!("{icon}{input}")),
+                    ));
+                }
+                labels
+            }
             Self::Submit { value } => javelin_tag(
                 resources,
                 "button",

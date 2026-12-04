@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_feed::listing::{self, Cursor, NotificationQuery};
 
 use crate::error::PageError;
@@ -15,6 +16,7 @@ use crate::feed::{self, StoryItem};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// `PhabricatorNotificationsApplication`.
@@ -178,17 +180,31 @@ async fn render<S: WebState>(
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<NotificationsPage>, PageError> {
-    render(
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return crate::notification_search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            query.as_deref(),
+        )
+        .await;
+    }
+    Ok(render(
         state.as_ref(),
         &viewer,
         Builtin::All,
         query.as_deref(),
         &uri,
     )
-    .await
+    .await?
+    .into_response())
 }
 
 /// `GET /notification/query/{key}/`: the builtin queries; saved ones go to
@@ -196,13 +212,30 @@ pub(crate) async fn show<S: WebState>(
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<NotificationsPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator && key != "advanced" {
+        return crate::notification_search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     let builtin =
         Builtin::from_key(&key).ok_or(PageError::Fallback("a saved notification query"))?;
-    render(state.as_ref(), &viewer, builtin, query.as_deref(), &uri).await
+    Ok(
+        render(state.as_ref(), &viewer, builtin, query.as_deref(), &uri)
+            .await?
+            .into_response(),
+    )
 }
 
 #[cfg(test)]

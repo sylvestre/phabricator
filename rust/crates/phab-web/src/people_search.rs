@@ -282,6 +282,7 @@ pub(crate) async fn render<S: WebState>(
 
     let resources = Resources::new(0);
     let query = search_page::Query {
+        result_actions: Vec::new(),
         key,
         title,
         controls: controls(key),

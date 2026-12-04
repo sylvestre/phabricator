@@ -48,6 +48,8 @@ class PhabricatorPagesTest(unittest.TestCase):
         self.assertNotIn("/settings/user/alice/", pages)
         self.assertIn("/settings/user/alice/page/datetime/", page_compare.PHABRICATOR_PAGES)
         self.assertEqual(page_compare.settings_pages("bob")[0], "/settings/user/bob/")
+        self.assertIn("/notification/", pages)
+        self.assertIn("/flag/", page_compare.PHABRICATOR_PAGES)
 
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):

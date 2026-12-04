@@ -26,7 +26,7 @@ same placeholder on both sides before comparing, and only it.
 The default list is checked as alice. `--viewer-pages <name>` compares the
 pages listed for another viewer instead (`VIEWER_PAGES`): the revision pages
 as their author, a reviewer or someone who commented, and their own settings,
-with `<phsid>` that viewer's session.
+notifications and flags, with `<phsid>` that viewer's session.
 """
 
 import html
@@ -128,6 +128,12 @@ def settings_pages(name):
             "sessions")]
 
 
+# The viewer's notifications and flags.
+LIST_PAGES = [
+    "/notification/", "/notification/query/all/", "/notification/query/unread/", "/flag/",
+    "/flag/query/all/", "/flag/view/all/",
+]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -143,14 +149,14 @@ PHABRICATOR_PAGES = [
     "/p/florian/", "/p/emilio/", "/p/tmarble/", "/p/reviewbot/", "/", "/home/",
     # D51 has a custom policy which only alice passes.
     "/D51",
-] + REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("alice")
+] + REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("alice") + LIST_PAGES
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
     "alice": PHABRICATOR_PAGES,
-    "emilio": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("emilio"),
-    "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin"),
+    "emilio": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("emilio") + LIST_PAGES,
+    "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

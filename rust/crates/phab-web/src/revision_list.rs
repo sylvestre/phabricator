@@ -688,6 +688,7 @@ pub(crate) async fn render<S: WebState>(
         }
     });
     let query = search_page::Query {
+        result_actions: Vec::new(),
         key,
         title,
         controls,

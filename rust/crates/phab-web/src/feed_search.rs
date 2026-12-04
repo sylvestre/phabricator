@@ -67,7 +67,7 @@ fn controls(chrome: &crate::phui::page::Chrome, key: &str) -> Vec<Control> {
         chrome.date_control("Occurs Before", "rangeEnd"),
         Control::Checkboxes {
             label: String::new(),
-            name: "viewerProjects".to_owned(),
+            name: "viewerProjects[]".to_owned(),
             boxes: vec![(
                 "self".to_owned(),
                 CheckboxLabel::Text("Include stories about projects I am a member of.".to_owned()),
@@ -140,6 +140,7 @@ pub(crate) async fn render<S: WebState>(
     let pager =
         (pager.first.is_some() || pager.prev.is_some() || pager.next.is_some()).then_some(pager);
     let query = search_page::Query {
+        result_actions: Vec::new(),
         key,
         title,
         controls: controls(&frame.chrome, key),

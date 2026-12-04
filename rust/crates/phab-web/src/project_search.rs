@@ -156,12 +156,12 @@ fn controls(viewer: &WebUser, key: &str, icons: &Icons) -> Result<Vec<Control>, 
         ),
         Control::Checkboxes {
             label: "Icons".to_owned(),
-            name: "icons".to_owned(),
+            name: "icons[]".to_owned(),
             boxes: icon_boxes,
         },
         Control::Checkboxes {
             label: "Colors".to_owned(),
-            name: "colors".to_owned(),
+            name: "colors[]".to_owned(),
             boxes: color_boxes,
         },
         Control::Select {
@@ -308,6 +308,7 @@ pub(crate) async fn render<S: WebState>(
 
     let resources = Resources::new(0);
     let query = search_page::Query {
+        result_actions: Vec::new(),
         key,
         title,
         controls,

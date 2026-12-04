@@ -225,7 +225,7 @@ fn discarded_links(transaction: &Transaction) -> Option<usize> {
 }
 
 /// A notification the panel shows.
-struct Notification<'a> {
+pub(crate) struct Notification<'a> {
     story: &'a VisibleStory,
     transaction: &'a Transaction,
     title: Title,
@@ -235,7 +235,10 @@ struct Notification<'a> {
 
 /// The title of a story the panel can render: text, the author and the
 /// revision.
-fn notification(story: &VisibleStory, unread: bool) -> Result<Notification<'_>, PageError> {
+pub(crate) fn notification(
+    story: &VisibleStory,
+    unread: bool,
+) -> Result<Notification<'_>, PageError> {
     let unsupported = PageError::Fallback("notifications Rust doesn't render");
     if story.object.phid_type() != PhidType::REVISION {
         return Err(unsupported);
@@ -271,7 +274,7 @@ fn notification(story: &VisibleStory, unread: bool) -> Result<Notification<'_>, 
 
 /// The handles the titles link to: users who can be reached and aren't
 /// away, and the revisions.
-async fn load_handles<S: WebState>(
+pub(crate) async fn load_handles<S: WebState>(
     state: &S,
     viewer: &WebUser,
     notifications: &[Notification<'_>],
@@ -375,7 +378,10 @@ async fn check_tags<S: WebState>(
 
 /// `getUserSetting('time-format')`, as a `strftime()` format; `None` for
 /// formats other than PHP's two choices.
-async fn time_format<S: WebState>(state: &S, viewer: &WebUser) -> Result<&'static str, PageError> {
+pub(crate) async fn time_format<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<&'static str, PageError> {
     let database = state.database();
     let user = phab_app_settings::preferences::load(database, &viewer.user.phid)
         .await
@@ -447,15 +453,15 @@ fn discard_link(resources: &mut Resources, phid: &Phid) {
 }
 
 /// What `renderNotification()` needs beyond the stories.
-struct Context<'a> {
-    handles: &'a HashMap<Phid, Handle>,
-    zone: &'a jiff::tz::TimeZone,
-    time: &'a str,
-    now: i64,
+pub(crate) struct Context<'a> {
+    pub(crate) handles: &'a HashMap<Phid, Handle>,
+    pub(crate) zone: &'a jiff::tz::TimeZone,
+    pub(crate) time: &'a str,
+    pub(crate) now: i64,
 }
 
 /// `renderView()` and `renderNotification()` of a story.
-fn render_notification(
+pub(crate) fn render_notification(
     resources: &mut Resources,
     item: &Notification<'_>,
     context: &Context<'_>,
@@ -559,6 +565,70 @@ async fn load_notifications<S: WebState>(
     }
     if shown.len() < PANEL_SIZE && !exhausted {
         return Err(PageError::Fallback("more than a page of notifications"));
+    }
+    Ok((shown, loaded))
+}
+
+/// The viewer's notifications (the unread ones only when `unread`), when
+/// they fit on one page of `limit` (`/notification/`'s list): the shown
+/// ones with whether they are unread, and every story PHP loads (all of
+/// them, as one page holds every row). More rows go to PHP, which pages
+/// them.
+pub(crate) async fn load_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    unread: bool,
+    limit: usize,
+) -> Result<(Vec<(VisibleStory, bool)>, Vec<VisibleStory>), PageError> {
+    let database = state.database();
+    let rows = story::load_notification_page(
+        database,
+        NotificationPage {
+            user: &viewer.user.phid,
+            unread,
+            after: None,
+            order: Order::Newest,
+            limit: limit + 1,
+        },
+    )
+    .await?;
+    if rows.len() > limit {
+        return Err(PageError::Fallback("more than a page of notifications"));
+    }
+    let has_viewed: HashMap<u64, bool> = rows
+        .iter()
+        .map(|(row, viewed)| (row.chronological_key, *viewed))
+        .collect();
+    let keys: Vec<u64> = rows.iter().map(|(row, _)| row.chronological_key).collect();
+    let stories = story::load_visible(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        rows.into_iter().map(|(row, _)| row).collect(),
+        state.now(),
+        story::Unported::Fail,
+    )
+    .await
+    .map_err(story_error)?;
+    let mut visible: HashMap<u64, VisibleStory> = stories
+        .visible
+        .into_iter()
+        .map(|story| (story.row.chronological_key, story))
+        .collect();
+    let mut hidden: HashMap<u64, VisibleStory> = stories
+        .hidden
+        .into_iter()
+        .map(|story| (story.row.chronological_key, story))
+        .collect();
+    let mut shown = Vec::new();
+    let mut loaded = Vec::new();
+    for key in keys {
+        if let Some(story) = visible.remove(&key) {
+            loaded.push(story.clone());
+            shown.push((story, !has_viewed[&key]));
+        } else if let Some(story) = hidden.remove(&key) {
+            loaded.push(story);
+        }
     }
     Ok((shown, loaded))
 }

@@ -184,7 +184,7 @@ async fn query<S: WebState>(
 
 /// `getMarkupTextForFeed()`: `PhabricatorMarkupEngine::summarize()`, the
 /// first paragraph with words in it which isn't a header or an embed.
-fn summarize(corpus: &str) -> &str {
+pub(crate) fn summarize(corpus: &str) -> &str {
     let mut best: Option<&str> = None;
     for block in split_blocks(corpus) {
         let bytes = block.as_bytes();

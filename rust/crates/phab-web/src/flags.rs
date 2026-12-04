@@ -24,6 +24,7 @@ use crate::login::request::LoginRequest;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{time, web_edit};
 
@@ -57,9 +58,22 @@ pub(crate) struct FlagList {
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<FlagList>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return crate::flag_search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            query.as_deref(),
+        )
+        .await;
+    }
     if phab_app_harbormaster::web::has_named_queries(
         state.database(),
         &viewer.user.phid,
@@ -69,21 +83,34 @@ pub(crate) async fn list<S: WebState>(
     {
         return Err(PageError::Fallback("saved search queries"));
     }
-    show(state, viewer, query, uri).await
+    Ok(show(state, viewer, query, uri).await?.into_response())
 }
 
 /// `GET /flag/query/<key>/`: the builtin query.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<FlagList>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator && key != "advanced" {
+        return crate::flag_search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     if key != "all" {
         return Err(PageError::Fallback("a saved flag query"));
     }
-    show(state, viewer, query, uri).await
+    Ok(show(state, viewer, query, uri).await?.into_response())
 }
 
 async fn show<S: WebState>(
@@ -146,11 +173,13 @@ async fn show<S: WebState>(
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(_view): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<FlagList>, PageError> {
-    list(State(state), viewer, RawQuery(query), uri).await
+) -> Result<Response, PageError> {
+    list(State(state), viewer, style, headers, RawQuery(query), uri).await
 }
 
 /// `PhabricatorFlagColor::getColorNameMap()`, in order.

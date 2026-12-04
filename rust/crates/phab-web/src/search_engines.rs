@@ -22,6 +22,15 @@ pub(crate) const REVISIONS: &[Builtin] = &[
 /// `PhabricatorFeedSearchEngine`.
 pub(crate) const FEED: &[Builtin] = &[("all", "All Stories"), ("projects", "Tags")];
 
+/// `PhabricatorNotificationSearchEngine`.
+pub(crate) const NOTIFICATIONS: &[Builtin] = &[
+    ("all", "All Notifications"),
+    ("unread", "Unread Notifications"),
+];
+
+/// `PhabricatorFlagSearchEngine`.
+pub(crate) const FLAGS: &[Builtin] = &[("all", "Flagged")];
+
 /// `PhabricatorPeopleSearchEngine`, for viewers who aren't administrators.
 pub(crate) const PEOPLE: &[Builtin] = &[("active", "Active"), ("all", "All")];
 
@@ -107,16 +116,9 @@ pub(crate) const ENGINES: &[SearchEngine] = &[
     engine(
         "PhabricatorNotificationSearchEngine",
         "/notification/",
-        &[
-            ("all", "All Notifications"),
-            ("unread", "Unread Notifications"),
-        ],
+        NOTIFICATIONS,
     ),
-    engine(
-        "PhabricatorFlagSearchEngine",
-        "/flag/",
-        &[("all", "Flagged")],
-    ),
+    engine("PhabricatorFlagSearchEngine", "/flag/", FLAGS),
     engine(
         "PhabricatorDashboardSearchEngine",
         "/dashboard/",
