@@ -1136,6 +1136,25 @@ impl Chrome {
 
     /// `PhabricatorStandardPageView::render()` of a page whose content
     /// `body` already rendered (`willRenderPage()` renders it first).
+    /// `willRenderPage()`: the page's own resources, which PHP requires
+    /// after the controller built the page and before the body renders.
+    /// Pages whose body renders views requiring resources which aren't in
+    /// these packages call it before rendering their body, so that the
+    /// packages come first, as on PHP's pages.
+    pub(crate) fn will_render(resources: &mut Resources) {
+        for symbol in [
+            "phabricator-core-css",
+            "phabricator-zindex-css",
+            "phui-button-css",
+            "phui-spacing-css",
+            "phui-form-css",
+            "phabricator-standard-page-view",
+            "font-lato",
+        ] {
+            resources.require(symbol);
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "PHP renders it in one method, whose order the metadata follows"
@@ -1149,18 +1168,9 @@ impl Chrome {
         headers: &HeaderMap,
     ) -> Result<String, PageError> {
         let missing = || PageError::Fallback("resources missing from the Celerity map");
-        for symbol in [
-            "phabricator-core-css",
-            "phabricator-zindex-css",
-            "phui-button-css",
-            "phui-spacing-css",
-            "phui-form-css",
-            "phabricator-standard-page-view",
-            "font-lato",
-            "mozilla-motd-css",
-        ] {
-            resources.require(symbol);
-        }
+        Self::will_render(resources);
+        // Mozilla's message of the day renders with the page's frame.
+        resources.require("mozilla-motd-css");
         resources.init_behavior("workflow");
         resources.init_behavior_with(
             "detect-timezone",

@@ -367,6 +367,34 @@ pub(crate) async fn render_phui_marked<S: WebState>(
     early: bool,
     code: Option<&CachedCode>,
 ) -> Result<Vec<String>, PageError> {
+    let config = phab_app_differential::markup::engine_config(state.config());
+    render_phui_with(state, viewer, texts, (early, code), config).await
+}
+
+/// [`render_phui()`] of a README, with the `diffusion-readme` ruleset:
+/// without preserved line breaks, and with the headers' anchors.
+pub(crate) async fn render_phui_readme<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    text: &str,
+) -> Result<String, PageError> {
+    let config = phab_remarkup::Config {
+        preserve_linebreaks: false,
+        generate_toc: true,
+        ..phab_app_differential::markup::engine_config(state.config())
+    };
+    let mut outputs = render_phui_with(state, viewer, &[text], (false, None), config).await?;
+    Ok(outputs.pop().unwrap_or_default())
+}
+
+/// [`render_phui_marked()`] with the engine's configuration.
+async fn render_phui_with<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    texts: &[&str],
+    (early, code): (bool, Option<&CachedCode>),
+    config: phab_remarkup::Config,
+) -> Result<Vec<String>, PageError> {
     let unsupported = || PageError::Fallback("remarkup Rust can't render like PHP");
     if texts
         .iter()
@@ -391,7 +419,7 @@ pub(crate) async fn render_phui_marked<S: WebState>(
     let engine = phab_remarkup::phabricator::engine(phab_remarkup::Config {
         phui_tags: true,
         highlighter: Some(highlighter),
-        ..phab_app_differential::markup::engine_config(state.config())
+        ..config
     });
     let prepared: Vec<Prepared<'_>> = texts
         .iter()

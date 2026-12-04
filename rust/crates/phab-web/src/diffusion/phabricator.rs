@@ -8,10 +8,11 @@ use axum::response::Response;
 
 use super::search::DIFFUSION;
 use super::{Context, Link, local_name, truncate};
+use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::phui::page::{self, Chrome, Page};
 use crate::phui::views::{Crumb, Header, ListItem, Tag, list_view};
-use crate::phui::{Resources, TagView};
+use crate::phui::{Attrs, Resources, TagView, phutil_tag};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -123,6 +124,65 @@ pub(super) fn header(context: &Context, title: &str, icon: &str) -> Header {
         tags: vec![branch_tag(context)],
         ..Header::new(title)
     }
+}
+
+/// `renderCommitHashTag()`: the stable commit, linked.
+pub(super) fn commit_hash_tag(context: &Context, hash: &str) -> Tag {
+    // `generateURI()` of the "commit" action: the commit's URI.
+    let href = context.repository.commit_uri(hash);
+    Tag {
+        name_html: Some(phutil_tag(
+            "a",
+            &Attrs::new().with("href", href),
+            Some(&escape(&local_name(&context.repository, hash))),
+        )),
+        color: Some("indigo".to_owned()),
+        border: Some("border-none"),
+        ..Tag::default()
+    }
+}
+
+/// `renderPathLinks()`: the repository and each directory of the path,
+/// linked to `action`, with PHP's dividers.
+pub(super) fn path_links(context: &Context, action: &str) -> String {
+    let divider = phutil_tag(
+        "span",
+        &Attrs::new().with("class", "phui-header-divider"),
+        Some("/"),
+    );
+    let name = escape(&context.repository.display_name());
+    // `array_filter()` drops the empty parts, and "0".
+    let parts: Vec<&str> = context
+        .path
+        .trim_matches('/')
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != "0")
+        .collect();
+    if parts.is_empty() {
+        return format!("{name}{divider}");
+    }
+    let link = |path: &str, text: &str| {
+        let href = context.uri(
+            action,
+            Link {
+                path: Some(path),
+                ..Link::default()
+            },
+        );
+        phutil_tag("a", &Attrs::new().with("href", href), Some(text))
+    };
+    let mut html = format!("{}{divider}", link("", &name));
+    let mut accumulated = String::new();
+    for (index, part) in parts.iter().enumerate() {
+        accumulated = format!("{accumulated}/{part}");
+        if index + 1 == parts.len() {
+            html.push_str(&escape(part));
+        } else {
+            html.push_str(&link(&format!("{accumulated}/"), &escape(part)));
+            html.push_str(&divider);
+        }
+    }
+    html
 }
 
 /// The slim tag of a commit in a list, linked to the commit.

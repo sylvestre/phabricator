@@ -92,6 +92,8 @@ impl Icon {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Tag {
     pub(crate) name: String,
+    /// `setName()` with HTML instead of text.
+    pub(crate) name_html: Option<String>,
     pub(crate) icon: Option<String>,
     pub(crate) color: Option<String>,
     /// `setType()` other than shade: `outline`.
@@ -142,7 +144,7 @@ impl Tag {
                     Some(&format!(
                         "{}{}",
                         icon.unwrap_or_default(),
-                        escape(&self.name)
+                        self.name_html.clone().unwrap_or_else(|| escape(&self.name))
                     )),
                 ))
             },

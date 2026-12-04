@@ -154,7 +154,11 @@ DIFFUSION_PAGES = ["/diffusion/2/", "/source/fabrique-contract/", "/diffusion/2/
 # imported its refs, so they are only checked with `--imported`, once
 # `bin/repository discover R2`, `bin/repository refs R2` and the import
 # workers ran (`bin/phd debug taskmaster` until the queue is empty).
-IMPORTED_DIFFUSION_PAGES = ["/diffusion/2/history/master/", "/diffusion/2/history/feature/"]
+IMPORTED_DIFFUSION_PAGES = [
+    "/diffusion/2/history/master/", "/diffusion/2/history/feature/", "/diffusion/2/browse/master/",
+    "/diffusion/2/browse/master/dir/", "/diffusion/2/browse/feature/", "/diffusion/2/browse/feature/dir/",
+    "/diffusion/2/repository/feature/",
+]
 
 # Files of the development stack: profile images (F1, F57), builtin images
 # (F44, F52, F54, F56), favicons (F46, F147) and the two Harbormaster logs

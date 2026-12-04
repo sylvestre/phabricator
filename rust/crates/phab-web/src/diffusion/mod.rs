@@ -15,6 +15,7 @@
 mod ajax;
 pub(crate) use ajax::response as ajax_response;
 mod browse;
+mod browse_page;
 mod change;
 mod commit;
 mod commit_edit;
@@ -847,6 +848,13 @@ async fn dispatch<S: WebState>(
                 Err(response) => return Ok(*response),
             };
             return compare::page(&*state, &viewer, context, query).await;
+        }
+        "browse" if request.style == Style::Phabricator => {
+            let context = match load(blob).await {
+                Ok(context) => context,
+                Err(response) => return Ok(*response),
+            };
+            return browse_page::render(&*state, &viewer, &request.headers, context, query).await;
         }
         "browse" => {
             let (offset, blame) = browse::params(query)?;

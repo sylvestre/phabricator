@@ -709,6 +709,36 @@ pub(crate) async fn render<S: WebState>(
     )
 }
 
+/// `DifferentialRevisionListView` of revisions without a header
+/// (`setNoBox(true)`), as Diffusion's "Recent Open Revisions" show them.
+pub(crate) struct RevisionList {
+    revisions: Vec<Revision>,
+    facts: Facts,
+}
+
+impl RevisionList {
+    /// Loads what the list shows of `revisions`, or a fallback for what
+    /// Rust can't show like PHP.
+    pub(crate) async fn load<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        revisions: Vec<Revision>,
+    ) -> Result<Self, PageError> {
+        let facts = load_facts(state, viewer, &revisions).await?;
+        Ok(Self { revisions, facts })
+    }
+
+    /// `render()`: the sizes and dates render, then the list.
+    pub(crate) fn render(&self, resources: &mut Resources, chrome: &Chrome) -> String {
+        let items = build_items(resources, chrome, &self.revisions, &self.facts);
+        ObjectList {
+            items,
+            ..ObjectList::default()
+        }
+        .render(resources)
+    }
+}
+
 /// The "Active Revisions" panel of the home page: the `active` query's
 /// groups which have revisions (`renderResultList()` in a panel context
 /// shows no empty group), with what their lists show.

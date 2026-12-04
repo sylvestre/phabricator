@@ -26,6 +26,7 @@ use super::{Context, Link, PAGE_SIZE, local_name};
 use crate::error::PageError;
 use crate::harbormaster::{self, status};
 use crate::phui::fuel::{HandleItem, MapItem, MapValue, MenuItem};
+use crate::phui::page::Chrome;
 use crate::phui::views::{Icon, ObjectItem, ObjectList};
 use crate::phui::{Attrs, Resources, TagView, javelin_tag, phutil_tag};
 use crate::state::WebState;
@@ -212,6 +213,7 @@ pub(super) async fn render<S: WebState>(
     // `loadDiffusionContext()`, then the controller.
     resources.require("diffusion-repository-css");
     resources.require("diffusion-css");
+    Chrome::will_render(&mut resources);
 
     // `newObjectItemViews()`.
     let mut items = Vec::new();

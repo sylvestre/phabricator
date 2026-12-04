@@ -165,7 +165,7 @@ pub(crate) fn params(query: Option<&str>) -> Result<(i64, bool), PageError> {
 }
 
 /// `getIconForFileType()`.
-fn file_icon(file_type: i64) -> &'static str {
+pub(super) fn file_icon(file_type: i64) -> &'static str {
     match file_type {
         1 | 7 => "fa-file-text-o",
         2 => "fa-file-image-o",
@@ -257,7 +257,7 @@ pub(crate) fn table(context: &Context, stable: &Stable, paths: &[Value]) -> Tabl
 }
 
 /// `getReadmePriority()`.
-fn readme_priority(name: &str) -> Option<i32> {
+pub(super) fn readme_priority(name: &str) -> Option<i32> {
     let lower = name.to_lowercase();
     if !(lower == "readme" || lower.starts_with("readme.")) {
         return None;
@@ -275,7 +275,7 @@ fn readme_priority(name: &str) -> Option<i32> {
 }
 
 /// The content of `path` at `commit`, or `None` when it is too large.
-async fn file_content(
+pub(super) async fn file_content(
     context: &Context,
     commit: &str,
     path: &str,
@@ -381,6 +381,23 @@ pub(crate) async fn open_revisions<S: WebState>(
     viewer: &WebUser,
     context: &Context,
 ) -> Result<Vec<OpenRevision>, PageError> {
+    Ok(open_revision_list(state, viewer, context)
+        .await?
+        .into_iter()
+        .map(|revision| OpenRevision {
+            id: revision.id,
+            status: crate::revision::status_name(&revision.status),
+            title: revision.title,
+        })
+        .collect())
+}
+
+/// The revisions of [`open_revisions()`], most recently modified first.
+pub(crate) async fn open_revision_list<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    context: &Context,
+) -> Result<Vec<phab_app_differential::storage::Revision>, PageError> {
     let database = state.database();
     let normal = history::normalize_path(&context.path);
     let Some(path_id) = history::path_id(database, &normal)
@@ -419,14 +436,7 @@ pub(crate) async fn open_revisions<S: WebState>(
     .map_err(internal)?;
     revisions.sort_by_key(|revision| std::cmp::Reverse((revision.date_modified, revision.id)));
     revisions.truncate(10);
-    Ok(revisions
-        .into_iter()
-        .map(|revision| OpenRevision {
-            id: revision.id,
-            status: crate::revision::status_name(&revision.status),
-            title: revision.title,
-        })
-        .collect())
+    Ok(revisions)
 }
 
 /// Whether the page's branch has lint messages, which PHP's table shows

@@ -1,18 +1,19 @@
 //! The repository home (`/source/<x>/`, `/diffusion/<x>/`) in the
-//! Phabricator style: `DiffusionRepositoryController` as PHP renders it,
-//! for repositories whose page shows why there is nothing to browse ("No
-//! Default Branch", "No Such Branch", "Empty Repository"): the profile
-//! header with the search form, the action bar ("Locate File", the
-//! actions and "Clone"), the description and the warning. The two-column
-//! view renders its footer before its header, so the header's metadata
-//! comes last.
+//! Phabricator style: `DiffusionRepositoryController` as PHP renders it:
+//! the profile header with the search form (and the branch tag of a
+//! branch other than the default one), the action bar ("Locate File", the
+//! branch menu, the actions and "Clone") and the description; then, for a
+//! branch with content, the listing of its root in a box
+//! ([`super::browse_page`]) and its README, with the tabs, or else why
+//! there is nothing to browse ("No Default Branch", "No Such Branch",
+//! "Empty Repository"). The two-column view renders its footer before its
+//! header, so the header's metadata comes last.
 //!
-//! Left to PHP (`421`), on top of what [`super::Context`] and the chrome
-//! leave it: query strings, branches with content (the browse table, the
-//! README and the branch menu), branches other than the default one (the
-//! header's branch tag), repositories importing, in read-only mode, in a
-//! space, with a profile image or a view policy other than "All Users" or
-//! public, and repositories the viewer flagged.
+//! Left to PHP (`421`), on top of what [`super::Context`], the chrome and
+//! the listing ([`super::browse_page::listing()`]) leave it: query
+//! strings, repositories importing, in read-only mode, in a space, with a
+//! profile image or a view policy other than "All Users" or public, and
+//! repositories the viewer flagged.
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -146,14 +147,20 @@ async fn is_flagged<S: WebState>(
         .is_some())
 }
 
-/// `renderSearchForm()`: the "Pattern Search" form of the header.
-fn search_form(resources: &mut Resources, viewer: &WebUser, context: &Context) -> String {
+/// `renderSearchForm()`: the "Pattern Search" form of the header, which
+/// searches `path`.
+pub(super) fn search_form(
+    resources: &mut Resources,
+    viewer: &WebUser,
+    context: &Context,
+    path: &str,
+) -> String {
     resources.require("diffusion-icons-css");
     resources.require("diffusion-css");
     let action = context.uri(
         "browse",
         Link {
-            path: Some("/"),
+            path: Some(path),
             ..Link::default()
         },
     );
@@ -224,6 +231,153 @@ fn locate_file(resources: &mut Resources, context: &Context) -> String {
     )
 }
 
+/// What `buildNormalContent()` shows of a branch with content: the
+/// listing of its root, its README and its branches.
+struct Content {
+    stable: super::Stable,
+    paths: Vec<Value>,
+    readme: Option<super::browse_page::Readme>,
+    /// The open branches, and whether there are more than the menu
+    /// shows.
+    branches: (Vec<String>, bool),
+}
+
+/// `getBranchLimit()`.
+const BRANCH_LIMIT: usize = 15;
+
+impl Content {
+    async fn load<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        context: &Context,
+    ) -> Result<Self, PageError> {
+        let stable = context.stable().await?;
+        let result = context
+            .call(
+                &phab_app_diffusion::query::Query(phab_app_diffusion::browse_query::BrowseQuery),
+                json!({
+                    "commit": context.commit().await?,
+                    "path": context.path,
+                    "limit": super::PAGE_SIZE + 1,
+                }),
+            )
+            .await?;
+        let paths = super::browse_page::listing(state, context, &result).await?;
+        let readme = super::browse_page::readme(state, viewer, context, &stable, &paths).await?;
+        let found = context
+            .call(
+                &phab_app_diffusion::query::Query(phab_app_diffusion::branch_query::BranchQuery),
+                json!({"closed": false, "limit": BRANCH_LIMIT + 1}),
+            )
+            .await?;
+        let mut branches: Vec<String> = found
+            .as_array()
+            .map(|found| {
+                found
+                    .iter()
+                    .filter_map(|branch| branch.get("shortName")?.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let more = branches.len() > BRANCH_LIMIT;
+        branches.truncate(BRANCH_LIMIT);
+        Ok(Self {
+            stable,
+            paths,
+            readme,
+            branches: (branches, more),
+        })
+    }
+
+    /// `buildBranchList()`: the "Branch" menu, none without branches.
+    fn branch_button(&self, resources: &mut Resources, context: &Context) -> Option<Button> {
+        let (branches, more) = &self.branches;
+        if branches.is_empty() {
+            return None;
+        }
+        let mut actions: Vec<Action> = branches
+            .iter()
+            .map(|branch| Action {
+                icon: Some("fa-code-fork".to_owned()),
+                ..Action::link(
+                    branch.clone(),
+                    context.uri(
+                        "browse",
+                        Link {
+                            branch: Some(branch),
+                            ..Link::default()
+                        },
+                    ),
+                )
+            })
+            .collect();
+        if *more {
+            actions.push(Action {
+                kind: Some("type-divider"),
+                ..Action::default()
+            });
+            actions.push(Action {
+                icon: Some("fa-external-link".to_owned()),
+                ..Action::link(
+                    "See More Branches",
+                    context.uri("branches", Link::default()),
+                )
+            });
+        }
+        Some(
+            Button {
+                tag: "a",
+                text: Some(format!("Branch: {}", context.branch)),
+                icon: Some(Icon::new("fa-code-fork")),
+                color: Some("grey"),
+                ..Button::default()
+            }
+            .class("mmr")
+            .dropdown_menu(resources, &actions),
+        )
+    }
+
+    /// The browse table in its box, then the README.
+    fn render(self, resources: &mut Resources, context: &Context) -> String {
+        let repository = &context.repository;
+        let browse_uri = context.uri("browse", Link::default());
+        let name = if context.branch.is_empty() {
+            repository.name.clone()
+        } else {
+            format!("{} ({})", repository.name, context.branch)
+        };
+        let header = phutil_tag(
+            "a",
+            &Attrs::new()
+                .with("href", browse_uri)
+                .with("class", "diffusion-view-browse-header"),
+            Some(&crate::diff_html::escape(&name)),
+        );
+        let mut browse_box = ObjectBox::new();
+        browse_box.header = Some(Header {
+            text_html: Some(header),
+            ..Header::default()
+        });
+        browse_box.background = Some("phui-box-blue-property".to_owned());
+        browse_box.collapsed = true;
+        browse_box.classes.push("diffusion-mobile-view".to_owned());
+        let Self {
+            stable,
+            paths,
+            readme,
+            ..
+        } = self;
+        browse_box.children = Box::new(move |resources: &mut Resources| {
+            super::browse_page::browse_table(resources, context, &stable, &paths)
+        });
+        let mut html = browse_box.render(resources);
+        if let Some(readme) = readme {
+            html.push_str(&super::browse_page::readme_box(resources, readme));
+        }
+        html
+    }
+}
+
 /// The repository home in the Phabricator style.
 #[expect(
     clippy::too_many_lines,
@@ -248,11 +402,10 @@ pub(crate) async fn render<S: WebState>(
     }
     let status = status(&context)?;
     let policy = view_policy(&context)?;
-    if context.default_branch() != context.branch {
-        return Err(PageError::Fallback("a branch other than the default one"));
-    }
-    let Some((empty_title, empty_message)) = empty_reason(state, &context).await? else {
-        return Err(PageError::Fallback("a repository home with content"));
+    let empty = empty_reason(state, &context).await?;
+    let normal = match empty {
+        Some(_) => None,
+        None => Some(Content::load(state, viewer, &context).await?),
     };
     if is_flagged(state, viewer, &context).await? {
         return Err(PageError::Fallback("flagged objects"));
@@ -283,8 +436,14 @@ pub(crate) async fn render<S: WebState>(
     // `loadDiffusionContext()`, then the controller.
     resources.require("diffusion-repository-css");
     resources.require("diffusion-css");
-    let search = search_form(&mut resources, viewer, &context);
+    let search = search_form(&mut resources, viewer, &context, "/");
     let locate = locate_file(&mut resources, &context);
+    // `buildNormalContent()`: the branch menu renders now.
+    let branch_button = normal.as_ref().and_then(|normal| {
+        resources.require("diffusion-icons-css");
+        normal.branch_button(&mut resources, &context)
+    });
+    Chrome::will_render(&mut resources);
 
     // `PHUITwoColumnView`: the (empty) columns, the footer, the header.
     let base = repository.uri();
@@ -319,7 +478,10 @@ pub(crate) async fn render<S: WebState>(
     };
     clone_button.view.workflow = true;
     let right = format!(
-        "{}{}",
+        "{}{}{}",
+        branch_button
+            .map(|button| button.render(&mut resources))
+            .unwrap_or_default(),
         actions_button.render(&mut resources),
         clone_button.render(&mut resources)
     );
@@ -360,12 +522,16 @@ pub(crate) async fn render<S: WebState>(
         });
         footer.push_str(&description_box.render(&mut resources));
     }
-    footer.push_str(&crate::phui::layout::info_view_icon(
-        &mut resources,
-        "warning",
-        Some(empty_title),
-        Some(&crate::diff_html::escape(&empty_message)),
-    ));
+    match (&empty, normal) {
+        (Some((title, message)), _) => footer.push_str(&crate::phui::layout::info_view_icon(
+            &mut resources,
+            "warning",
+            Some(title),
+            Some(&crate::diff_html::escape(message)),
+        )),
+        (None, Some(normal)) => footer.push_str(&normal.render(&mut resources, &context)),
+        (None, None) => {}
+    }
     let header = Header {
         profile: true,
         image: Some((
@@ -385,11 +551,22 @@ pub(crate) async fn render<S: WebState>(
             policy.0.to_owned(),
             policy.1.to_owned(),
         )),
+        tags: if context.default_branch() == context.branch {
+            Vec::new()
+        } else {
+            vec![phabricator::branch_tag(&context)]
+        },
         classes: vec!["diffusion-profile-header".to_owned()],
         ..Header::new(repository.name.clone())
     }
     .render(&mut resources);
-    let body = crate::phui::views::two_column_footer(&mut resources, &header, &footer);
+    // The tabs show only when the page has content.
+    let body = if empty.is_none() {
+        let tabs = phabricator::tabs(&mut resources, &context, "code");
+        crate::phui::views::two_column_tabs(&mut resources, &header, &tabs, &footer)
+    } else {
+        crate::phui::views::two_column_footer(&mut resources, &header, &footer)
+    };
     let crumbs = phabricator::crumbs(&context, &Last::Home);
     let title = repository.name.clone();
     phabricator::render(

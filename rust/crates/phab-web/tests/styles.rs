@@ -1771,13 +1771,17 @@ async fn repository_homes_render_in_both_styles() {
         ],
     )
     .await;
-    for (path, reason) in [
-        ("/diffusion/1/?x=1", "a query string the pages don't read"),
-        (
-            "/diffusion/1/repository/feature/",
-            "a branch other than the default one",
-        ),
-    ] {
+    // Another branch: its tag in the header.
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/repository/feature/",
+        &[
+            r#"<span class="phui-tag-view phui-tag-type-outline phui-tag-indigo phui-tag-border-none diffusion-header-branch-tag"><span class="phui-tag-core ">feature</span></span>"#,
+            r#"<h1 class="phui-info-view-head">No Such Branch</h1><div class="phui-info-view-body">There is no branch named &quot;feature&quot; in this repository.</div>"#,
+        ],
+    )
+    .await;
+    for (path, reason) in [("/diffusion/1/?x=1", "a query string the pages don't read")] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
@@ -1912,6 +1916,99 @@ async fn repository_history_renders_in_both_styles() {
         fallback_reason(&response),
         "commits Diffusion hasn't imported"
     );
+    test_db.drop_databases().await;
+}
+
+/// The branches of R1 as `bin/repository refs` imports them.
+async fn insert_branch_cursors(test_db: &TestDatabase) {
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository_refcursor (id, phid, repositoryPHID, \
+               refType, refNameHash, refNameRaw, refNameEncoding, isPermanent) VALUES \
+             (1, 'PHID-RREF-master', 'PHID-REPO-parity', 'branch', '{master}', 'master', \
+               'utf8', 1), \
+             (2, 'PHID-RREF-feature', 'PHID-REPO-parity', 'branch', '{feature}', 'feature', \
+               'utf8', 1); \
+             INSERT INTO `{{ns}}_repository`.repository_refposition (cursorID, \
+               commitIdentifier, isClosed) VALUES \
+             (1, '81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4', 0), \
+             (2, '59965686ade70d003a571d2352862b01b4c3c3b8', 0)",
+            master = hash::digest_for_index(b"master"),
+            feature = hash::digest_for_index(b"feature"),
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn repository_browse_pages_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    let _directory = insert_working_copy(&test_db).await;
+    insert_imported_commits(&test_db).await;
+    insert_branch_cursors(&test_db).await;
+    let table = r#"<div class="diffusion-browse-table"><div class="aphront-table-wrap"><table class="aphront-table-view"><tr><td><a href="/diffusion/1/browse/master/README" class="diffusion-link-icon"><span class="visual-only phui-icon-view phui-font-fa fa-file-text-o bluetext" data-meta="0_"#;
+    let readme = r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-box-blue-property diffusion-mobile-view diffusion-readme-view"><div class="phui-header-shell diffusion-panel-header-view"><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">README</span></div><div class="phui-header-col3"></div></div></h1></div><div class="ml"><div class="phabricator-remarkup"><p>Hello
+World</p></div></div></div>"#;
+    assert_both_styles(
+        &test_db,
+        "/diffusion/1/browse/master/",
+        "/ \u{b7} R1",
+        &[
+            r#"<div class="phui-header-shell diffusion-browse-header"><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header"><span class="visual-only phui-icon-view phui-font-fa fa-folder-open phui-header-icon" data-meta="0_12" aria-hidden="true"></span>R1<span class="phui-header-divider">/</span></span><div class="phui-header-subheader"><span class="phui-tag-view phui-tag-type-shade phui-tag-indigo phui-tag-shade phui-tag-border-none "><span class="phui-tag-core "><a href="/R1:81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4">81bcc2f65c2b</a></span></span>"#,
+            r#"<span class="phui-crumb-name"> Browse</span>"#,
+            r#"<a class="button button-grey has-icon has-text phui-button-default " href="/diffusion/1/compare/?head=master" role="button" data-sigil="workflow">"#,
+            table,
+            r#"<tr class="alt"><td><strong><a href="/diffusion/1/browse/master/dir/" class="diffusion-link-icon">"#,
+            r#"<td class="wide commit-detail aphront-table-view-nodevice"><span id="UQ0_2"></span></td><td class="right aphront-table-view-nodevice"><span id="UQ0_1"></span></td><td class="right narrow aphront-table-view-nodevice"><a href="/diffusion/1/history/master/README" class="diffusion-link-icon" data-sigil="has-tooltip" data-meta="0_4">"#,
+            "&quot;diffusion-pull-lastmodified&quot;:[{&quot;uri&quot;:&quot;\\/diffusion\\/1\\/lastmodified\\/master\\/;81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4&quot;,&quot;map&quot;:{&quot;README&quot;:{&quot;lint&quot;:&quot;UQ0_0&quot;,&quot;date&quot;:&quot;UQ0_1&quot;,&quot;details&quot;:&quot;UQ0_2&quot;}",
+            readme,
+        ],
+    )
+    .await;
+    assert_both_styles(
+        &test_db,
+        "/diffusion/1/browse/feature/dir/",
+        "dir \u{b7} R1",
+        &[
+            r#"<a href="/diffusion/1/browse/feature/">R1</a><span class="phui-header-divider">/</span>dir</span>"#,
+            r#"<a href="/diffusion/1/browse/feature/dir/b.txt" class="diffusion-link-icon">"#,
+        ],
+    )
+    .await;
+    // The home of a branch with content: the branch menu, the listing and
+    // the README, with the tabs.
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/",
+        &[
+            r#"<div class="phui-button-text">Branch: master</div>"#,
+            r#"<a href="/diffusion/1/browse/master/" class="diffusion-view-browse-header">Parity &lt;i&gt; (master)</a>"#,
+            r#"<ul class="phui-list-view phui-list-tabbar ">"#,
+            table,
+            readme,
+        ],
+    )
+    .await;
+    for (path, reason) in [
+        (
+            "/diffusion/1/browse/master/README",
+            "files (the document engines)",
+        ),
+        (
+            "/diffusion/1/browse/master/;v1",
+            "browsing a symbolic commit",
+        ),
+        (
+            "/diffusion/1/browse/master/nowhere/",
+            "a Git failure PHP rethrows",
+        ),
+        ("/diffusion/1/browse/master/?grep=x", "query parameters"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
     test_db.drop_databases().await;
 }
 
