@@ -44,7 +44,7 @@ const ENGINE: Engine = Engine {
     can_export: false,
     can_use_in_panel: false,
     menu_crumb_actions: true,
-    more_navigation: None,
+    more_navigation: &[],
 };
 
 /// The placeholder of `PhabricatorSearchDateField`.

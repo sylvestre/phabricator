@@ -44,7 +44,7 @@ const ENGINE: Engine = Engine {
     can_export: true,
     can_use_in_panel: true,
     menu_crumb_actions: false,
-    more_navigation: None,
+    more_navigation: &[],
 };
 
 /// The three-state fields of the engine: key, label and options.

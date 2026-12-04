@@ -42,9 +42,9 @@ pub(crate) struct Engine {
     /// `buildApplicationCrumbs()`, which `PHUIApplicationMenuView` lists
     /// under "Create" in the mobile menu.
     pub(crate) menu_crumb_actions: bool,
-    /// The navigation items the application adds after the engine's
+    /// The navigation groups the application adds after the engine's
     /// (`buildSideNavView()`): a label and its links.
-    pub(crate) more_navigation: Option<(&'static str, &'static [(&'static str, &'static str)])>,
+    pub(crate) more_navigation: &'static [(&'static str, &'static [(&'static str, &'static str)])],
 }
 
 impl Engine {
@@ -80,9 +80,9 @@ impl Engine {
             "Advanced Search",
             format!("{}query/advanced/", self.base),
         ));
-        if let Some((label, links)) = self.more_navigation {
-            items.push(ListItem::label(label));
-            for (name, href) in links {
+        for (label, links) in self.more_navigation {
+            items.push(ListItem::label(*label));
+            for (name, href) in *links {
                 items.push(ListItem::link(*name, *href));
             }
         }

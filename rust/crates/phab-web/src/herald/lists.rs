@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web as harbormaster_web;
 use phab_app_herald::web::{self as herald, RuleFilter, RuleRow};
 use phab_core::Phid;
@@ -19,6 +20,7 @@ use crate::harbormaster::{self, Scope};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// `PhabricatorApplicationSearchEngine` shows this many results a page.
@@ -109,14 +111,31 @@ fn builtin(key: &str) -> Option<&'static str> {
     })
 }
 
-async fn rule_list<S: WebState>(
+/// A page of rules of a builtin query: the rules, the personal rules
+/// whose author is active (`validateRuleAuthors()`), and the cursor of
+/// the next page.
+pub(super) struct RulePage {
+    pub(super) rules: Vec<RuleRow>,
+    pub(super) active_authors: HashSet<Phid>,
+    pub(super) next: Option<i64>,
+}
+
+impl RulePage {
+    /// Whether `rule` has a valid author: any rule but a personal one
+    /// whose author isn't active.
+    pub(super) fn has_valid_author(&self, rule: &RuleRow) -> bool {
+        rule.rule_type != "personal" || self.active_authors.contains(&rule.author_phid)
+    }
+}
+
+/// The rules of the builtin query `key` the viewer can see, after `after`.
+pub(super) async fn load_rule_page<S: WebState>(
     state: &S,
+    scope: &Scope,
     viewer: &WebUser,
-    key: &'static str,
-    query: Option<&str>,
-    uri: &Uri,
-) -> Result<Page<RuleList>, PageError> {
-    let after = cursor(query)?;
+    key: &str,
+    after: Option<i64>,
+) -> Result<RulePage, PageError> {
     let database = state.database();
     let viewer_phid = [viewer.user.phid.clone()];
     let filter = match key {
@@ -131,13 +150,12 @@ async fn rule_list<S: WebState>(
         },
         _ => RuleFilter::default(),
     };
-    let scope = Scope::new(state, viewer);
     let rules: Vec<RuleRow> = herald::load_rules(database, &filter)
         .await?
         .into_iter()
         .filter(|rule| after.is_none_or(|after| rule.id < after))
         .collect();
-    let rules = super::rule::visible_rules(state, &scope, rules).await?;
+    let rules = super::rule::visible_rules(state, scope, rules).await?;
 
     // `validateRuleAuthors()`: personal rules need an active author.
     let authors: Vec<Phid> = rules
@@ -145,19 +163,40 @@ async fn rule_list<S: WebState>(
         .filter(|rule| rule.rule_type == "personal")
         .map(|rule| rule.author_phid.clone())
         .collect();
-    let active: HashSet<Phid> = phab_auth::user::load_users_by_phid(database, &authors)
+    let active_authors: HashSet<Phid> = phab_auth::user::load_users_by_phid(database, &authors)
         .await?
         .into_iter()
         .filter(|user| user.is_activated(state.config()))
         .map(|user| user.phid)
         .collect();
-    let valid = |rule: &RuleRow| rule.rule_type != "personal" || active.contains(&rule.author_phid);
+    let mut page = RulePage {
+        rules: Vec::new(),
+        active_authors,
+        next: None,
+    };
     let mut rules: Vec<RuleRow> = rules
         .into_iter()
-        .filter(|rule| key != "active" || valid(rule))
+        .filter(|rule| key != "active" || page.has_valid_author(rule))
         .collect();
-    let next = (rules.len() > PAGE_SIZE).then(|| rules[PAGE_SIZE - 1].id);
+    page.next = (rules.len() > PAGE_SIZE).then(|| rules[PAGE_SIZE - 1].id);
     rules.truncate(PAGE_SIZE);
+    page.rules = rules;
+    Ok(page)
+}
+
+async fn rule_list<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    key: &'static str,
+    query: Option<&str>,
+    uri: &Uri,
+) -> Result<Page<RuleList>, PageError> {
+    let after = cursor(query)?;
+    let scope = Scope::new(state, viewer);
+    let page = load_rule_page(state, &scope, viewer, key, after).await?;
+    let valid = |rule: &RuleRow| page.has_valid_author(rule);
+    let next = page.next;
+    let rules = &page.rules;
 
     let shown_authors: Vec<Phid> = rules
         .iter()
@@ -202,9 +241,22 @@ async fn rule_list<S: WebState>(
 pub(crate) async fn rules<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<RuleList>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     if harbormaster_web::has_named_queries(
         state.database(),
@@ -215,17 +267,34 @@ pub(crate) async fn rules<S: WebState>(
     {
         return Err(PageError::Fallback("saved search queries"));
     }
-    rule_list(state.as_ref(), &viewer, "authored", query.as_deref(), &uri).await
+    Ok(
+        rule_list(state.as_ref(), &viewer, "authored", query.as_deref(), &uri)
+            .await?
+            .into_response(),
+    )
 }
 
 /// `GET /herald/query/{key}/`: a builtin query.
 pub(crate) async fn rules_query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<RuleList>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator && key != "advanced" {
+        return super::search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     let key = match key.as_str() {
         "authored" => "authored",
@@ -233,7 +302,9 @@ pub(crate) async fn rules_query<S: WebState>(
         "all" => "all",
         _ => return Err(PageError::Fallback("a saved search query")),
     };
-    rule_list(state.as_ref(), &viewer, key, query.as_deref(), &uri).await
+    Ok(rule_list(state.as_ref(), &viewer, key, query.as_deref(), &uri)
+        .await?
+        .into_response())
 }
 
 /// `GET /herald/transcript/` and `/herald/transcript/query/all/`.

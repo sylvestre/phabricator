@@ -1,0 +1,294 @@
+//! `/herald/` and its builtin queries in the Phabricator style:
+//! `HeraldRuleSearchEngine` on [`crate::search_page`], with the rules as
+//! `HeraldRuleListView` lists them.
+//!
+//! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it:
+//! any query string (the pager's next pages too), more than a page of
+//! rules, and authors whose handles [`crate::hovercard::load_handles`]
+//! doesn't load (disabled, unreachable or away users).
+
+use axum::http::HeaderMap;
+use axum::response::Response;
+use phab_core::Phid;
+
+use super::lists::load_rule_page;
+use super::{adapter_name, rule_type_name};
+use crate::diff_html::escape;
+use crate::error::PageError;
+use crate::harbormaster::Scope;
+use crate::phui::form::{CheckboxLabel, Control};
+use crate::phui::page::Application;
+use crate::phui::views::{Attribute, CrumbAction, ObjectItem, ObjectList};
+use crate::phui::Resources;
+use crate::search_page::{self, Engine};
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// `PhabricatorHeraldApplication`.
+const HERALD: Application = Application {
+    class: super::APPLICATION,
+    name: "Herald",
+    icon: "fa-bullhorn",
+    glyph: "\u{263f}",
+    searchable: false,
+    help: &[
+        (
+            "Herald User Guide",
+            "https://secure.phabricator.com/diviner/find/?name=Herald%20User%20Guide&type=article&jump=1",
+        ),
+        (
+            "User Guide: Webhooks",
+            "https://secure.phabricator.com/diviner/find/?name=User%20Guide%3A%20Webhooks&type=article&jump=1",
+        ),
+    ],
+};
+
+/// `HeraldRuleSearchEngine`, with the utilities and webhooks Herald lists
+/// after its queries.
+const ENGINE: Engine = Engine {
+    class: "HeraldRuleSearchEngine",
+    base: "/herald/",
+    application: &HERALD,
+    builtins: crate::search_engines::HERALD_RULES,
+    can_export: false,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
+    more_navigation: &[
+        (
+            "Utilities",
+            &[
+                ("Test Console", "/herald/test/"),
+                ("Transcripts", "/herald/transcript/"),
+            ],
+        ),
+        ("Webhooks", &[("Webhooks", "/herald/webhook/")]),
+    ],
+};
+
+/// The adapters of `getEnabledAdapterMap()` and their application, by
+/// name.
+const ADAPTERS: [(&str, &str); 7] = [
+    (
+        "PhabricatorCalendarEventHeraldAdapter",
+        "PhabricatorCalendarApplication",
+    ),
+    ("commit", "PhabricatorDiffusionApplication"),
+    ("differential.diff", "PhabricatorDifferentialApplication"),
+    ("differential", "PhabricatorDifferentialApplication"),
+    ("HeraldRuleAdapter", "PhabricatorHeraldApplication"),
+    (
+        "PhabricatorMailOutboundMailHeraldAdapter",
+        "PhabricatorMetaMTAApplication",
+    ),
+    ("PhabricatorProjectHeraldAdapter", "PhabricatorProjectApplication"),
+];
+
+/// `buildSearchForm()` of a builtin query.
+async fn controls<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    key: &str,
+) -> Result<Vec<Control>, PageError> {
+    let classes: Vec<&str> = ADAPTERS.iter().map(|(_, application)| *application).collect();
+    let installed = viewer.can_see_applications(state, &classes).await?;
+    let content_types = ADAPTERS
+        .iter()
+        .zip(installed)
+        .filter(|(_, installed)| *installed)
+        .map(|((content_type, _), _)| {
+            (
+                (*content_type).to_owned(),
+                CheckboxLabel::Text(adapter_name(content_type).unwrap_or_default().to_owned()),
+                false,
+            )
+        })
+        .collect();
+    let rule_types = ["personal", "object", "global"]
+        .iter()
+        .map(|rule_type| {
+            (
+                (*rule_type).to_owned(),
+                CheckboxLabel::Text(rule_type_name(rule_type).unwrap_or_default().to_owned()),
+                false,
+            )
+        })
+        .collect();
+    let three_state = |label: &str, name: &str, value: &str, options: [&str; 3]| Control::Select {
+        label: label.to_owned(),
+        name: name.to_owned(),
+        value: Some(value.to_owned()),
+        options: ["", "true", "false"]
+            .iter()
+            .zip(options)
+            .map(|(key, name)| ((*key).to_owned(), name.to_owned()))
+            .collect(),
+    };
+    let active = if key == "active" { "true" } else { "" };
+    let disabled = if key == "authored" { "false" } else { "" };
+    let authors = if key == "authored" {
+        vec![crate::phui::form::Token {
+            key: viewer.user.phid.as_str().to_owned(),
+            value: format!("{} ({})", viewer.user.user_name, viewer.user.real_name),
+            icon: Some("fa-user".to_owned()),
+            color: Some("blue".to_owned()),
+            kind: "object",
+        }]
+    } else {
+        Vec::new()
+    };
+    Ok(vec![
+        Control::Tokenizer {
+            label: "Authors".to_owned(),
+            name: "authorPHIDs".to_owned(),
+            datasource: "PhabricatorPeopleUserFunctionDatasource".to_owned(),
+            placeholder: "Type a username or function...".to_owned(),
+            tokens: authors,
+        },
+        Control::Checkboxes {
+            label: "Rule Type".to_owned(),
+            name: "ruleTypes[]".to_owned(),
+            boxes: rule_types,
+        },
+        Control::Checkboxes {
+            label: "Content Type".to_owned(),
+            name: "contentTypes[]".to_owned(),
+            boxes: content_types,
+        },
+        three_state(
+            "Active Rules",
+            "active",
+            active,
+            [
+                "(Show All)",
+                "Show Only Active Rules",
+                "Show Only Inactive Rules",
+            ],
+        ),
+        three_state(
+            "Disabled Rules",
+            "disabled",
+            disabled,
+            [
+                "(Show All)",
+                "Show Only Disabled Rules",
+                "Show Only Enabled Rules",
+            ],
+        ),
+        Control::Tokenizer {
+            label: "Subscribers".to_owned(),
+            name: "subscriberPHIDs".to_owned(),
+            datasource: "PhabricatorMetaMTAMailableFunctionDatasource".to_owned(),
+            placeholder: "Type a username, project, mailing list, package, or function..."
+                .to_owned(),
+            tokens: Vec::new(),
+        },
+        Control::Select {
+            label: "Order By".to_owned(),
+            name: "order".to_owned(),
+            value: None,
+            options: vec![
+                ("newest".to_owned(), "Creation (Newest First)".to_owned()),
+                ("oldest".to_owned(), "Creation (Oldest First)".to_owned()),
+            ],
+        },
+        Control::Submit {
+            value: "Search".to_owned(),
+        },
+    ])
+}
+
+/// `/herald/` (`key` is `None`) or `/herald/query/<key>/` in the
+/// Phabricator style.
+pub(crate) async fn render<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    key: Option<&str>,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    let scope = Scope::new(state, viewer);
+    let page = load_rule_page(state, &scope, viewer, key, None).await?;
+    if page.next.is_some() {
+        return Err(PageError::Fallback("more than a page of rules"));
+    }
+    let authors: Vec<Phid> = page
+        .rules
+        .iter()
+        .filter(|rule| rule.rule_type == "personal")
+        .map(|rule| rule.author_phid.clone())
+        .collect();
+    let handles = crate::hovercard::load_handles(state, viewer, &authors).await?;
+    if authors.iter().any(|author| !handles.contains_key(author)) {
+        return Err(PageError::Fallback("rule authors Rust can't render"));
+    }
+    let controls = controls(state, viewer, key).await?;
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    let mut items = Vec::new();
+    for rule in &page.rules {
+        let mut item = ObjectItem {
+            object_name: Some(rule.monogram()),
+            header: rule.name.clone(),
+            href: Some(format!("/{}", rule.monogram())),
+            ..ObjectItem::default()
+        };
+        match rule.rule_type.as_str() {
+            "personal" => {
+                item.icons
+                    .push(("fa-user".to_owned(), "Personal Rule".to_owned()));
+                let link = handles
+                    .get(&rule.author_phid)
+                    .map(|handle| crate::hovercard::handle_link(&mut resources, handle, false))
+                    .unwrap_or_default();
+                item.bylines.push(format!("Authored by {link}"));
+            }
+            "object" => item
+                .icons
+                .push(("fa-briefcase".to_owned(), "Object Rule".to_owned())),
+            _ => item
+                .icons
+                .push(("fa-globe".to_owned(), "Global Rule".to_owned())),
+        }
+        if rule.is_disabled {
+            item.disabled = true;
+            item.icons
+                .push(("fa-lock grey".to_owned(), "Disabled".to_owned()));
+        } else if !page.has_valid_author(rule) {
+            item.disabled = true;
+            item.icons
+                .push(("fa-user grey".to_owned(), "Author Not Active".to_owned()));
+        }
+        item.attributes.push(Attribute::Html(escape(&format!(
+            "Affects: {}",
+            adapter_name(&rule.content_type).unwrap_or_default()
+        ))));
+        items.push(item);
+    }
+    let query = search_page::Query {
+        key,
+        title,
+        controls,
+        crumb_actions: vec![CrumbAction {
+            name: "Create Herald Rule".to_owned(),
+            href: "/herald/create/".to_owned(),
+            icon: Some("fa-plus-square".to_owned()),
+            workflow: false,
+        }],
+        result_actions: Vec::new(),
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| {
+            ObjectList {
+                items,
+                no_data: Some("No rules found.".to_owned()),
+                ..ObjectList::default()
+            }
+            .render(resources)
+        }),
+    };
+    search_page::render(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query,
+    )
+}

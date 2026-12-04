@@ -34,6 +34,13 @@ pub(crate) const FLAGS: &[Builtin] = &[("all", "Flagged")];
 /// `PhabricatorFileSearchEngine`.
 pub(crate) const FILES: &[Builtin] = &[("authored", "Authored"), ("all", "All")];
 
+/// `HeraldRuleSearchEngine`.
+pub(crate) const HERALD_RULES: &[Builtin] = &[
+    ("authored", "Authored"),
+    ("active", "Active"),
+    ("all", "All"),
+];
+
 /// `PhabricatorPeopleSearchEngine`, for viewers who aren't administrators.
 pub(crate) const PEOPLE: &[Builtin] = &[("active", "Active"), ("all", "All")];
 
@@ -154,15 +161,7 @@ pub(crate) const ENGINES: &[SearchEngine] = &[
         "/harbormaster/plan/",
         &[("active", "Active Plans"), ("all", "All Plans")],
     ),
-    engine(
-        "HeraldRuleSearchEngine",
-        "/herald/",
-        &[
-            ("authored", "Authored"),
-            ("active", "Active"),
-            ("all", "All"),
-        ],
-    ),
+    engine("HeraldRuleSearchEngine", "/herald/", HERALD_RULES),
     engine(
         "HeraldTranscriptSearchEngine",
         "/herald/transcript/",

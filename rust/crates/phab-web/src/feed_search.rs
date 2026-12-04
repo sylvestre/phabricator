@@ -38,10 +38,10 @@ const ENGINE: Engine = Engine {
     can_export: false,
     can_use_in_panel: true,
     menu_crumb_actions: false,
-    more_navigation: Some((
+    more_navigation: &[(
         "Transactions",
         &[("Transaction Logs", "/feed/transactions/")],
-    )),
+    )],
 };
 
 /// `PhabricatorFeedSearchEngine` shows this many stories a page.
