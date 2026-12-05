@@ -2498,3 +2498,61 @@ doesn't reimplement Pygments, and neither does Rust: both run `pygmentize`.
   (the remarkup engine still takes them from the cache), the source engine's Ajax answer
   (`/file/document/source/...`, whose resources the Ajax answer lists) and the inline diffs of
   Diffusion's commit pages (ephemeral changesets, next to port with `changeset_parse.rs`).
+
+## 2026-12-07: inline comments in the changeset Ajax answers, the unified renderer, code blocks PHP hasn't cached
+
+The changeset Ajax (`/differential/changeset/`, a changeset alone and comparisons with `vs`) left
+every changeset with an inline comment to PHP (237 of the 507 comparison changesets of the dev
+data, most changesets of the Mozilla sample with review comments).
+
+- **Inline comments** (`changeset_inlines.rs`): `DifferentialDiffInlineCommentQuery` as the
+  controller runs it (the revision's published comments and the viewer's drafts which aren't
+  void, with the versioned drafts of those being edited; `needHidden()`), then
+  `PhabricatorInlineCommentAdjustmentEngine` with the controller's sides (one changeset as old
+  and new; both new files of a comparison; a file against its own old file), the ghosts' reasons,
+  links and line maps (PHP's cached `diffadjust` maps), `parseInlineComment()`'s sides, the void
+  drafts `render()` drops, the shields of files whose comments are all collapsed ("This file has
+  N collapsed inline comment(s)."), comments on lines a side doesn't have moved back to the
+  nearest line (with the ghost's extra reason), the feedback mask around them,
+  `PHUIDiffInlineThreader`, and `PHUIDiffInlineCommentDetailView` in the scaffolds of either
+  renderer (pairs of compatible comments in the two-up one): done states (the author's checkbox,
+  drafts' done states), replies, ghosts, the "Author" and "Unsubmitted" tags, the menu items,
+  the metadata with PHP's types (columns read from MySQL are strings, lines PHP computes are
+  integers: `PhpInt`, and the parse cache's lines keep their type, `LineSpec::line_is_text`), and
+  the Ajax answer's `javelin_resources`. PHP renders the scaffolds when it joins the rows: their
+  metadata come after the rows' (copy gutters, "show more" links). The comments' markup is the
+  controller's engine's (`digestRemarkupContent()` of a `DifferentialInlineComment`, PHP's markup
+  cache for published ones), rendered before the parser, for every comment of the revision.
+- **No parse cache**: a changeset without a cache PHP would use (none yet, a shielded file's
+  partial cache with comments, files Pygments fails on, which PHP never caches) is parsed and
+  highlighted as PHP does (`changeset_parse.rs`), without writing the cache; the oracle's cases
+  are checked without their cache too.
+- **The unified renderer** (`DifferentialChangesetOneUpRenderer`): `buildPrimitives()`,
+  `processPrimitivesForOneUp()`, `renderPrimitives()` (aural signs, "Context not available."),
+  its scaffolds and undo templates, for the viewer's setting, the view state and the device.
+- **Code blocks PHP hasn't cached** (`remarkup.rs`): drafts and comments missing from the markup
+  cache get their code blocks highlighted as `PhutilRemarkupCodeBlockRule::highlightSource()`
+  does (`phab_remarkup::syntax`, Pygments), in a blocking task, then render again; in the
+  changesets' comments and the revision timeline.
+- Checked byte for byte on a copy of the development database (its own MySQL, PHP and nginx
+  with `rust/nginx`, the Rust service with Pygments 2.19.2), as alice, emilio, valentin and bob:
+  the 811 changesets of every revision with inline comments (as alice 705 same, 0 different
+  after the fixes, the rest PHP's: document engines, property changes, suggestions, contexts PHP
+  throws on, line maps PHP hasn't cached), and on the copy only
+  drafts, replies (published and draft), done, undone and draft-done states, collapsed comments
+  (and a deleted file whose only comment is collapsed), drafts being edited with and without a
+  versioned draft, a void draft, mentions and code blocks (guessed, console, `lang=text`, named,
+  counterexample, unknown lexer, `lines=`); `ajax-compare.py` on
+  `parity/ajax/comparison-changesets.json` and the new `parity/ajax/inline-changesets.json`:
+  alice 869, emilio and valentin 866, bob 868 same of 950, 0 different (comparisons alone: 688
+  same of 749, up from 348); `parity/ajax/unified-changesets.json` (the same scenarios with
+  `device=1up`): alice 869, emilio and valentin 866, bob 868 same of 950, 0 different. Full `page-compare.py --style phabricator`: alice 381 same, 16 PHP's,
+  emilio 262/75, valentin 263/74, bob 169/58, with only the known D9115 emoji differences (bob's
+  one more PHP page is a comparison with his draft on the copy).
+- `ajax-compare.py` takes `PHAB_COMPARE_RUST`, where another stack's nginx reaches Rust.
+- Left to PHP, and why: lint messages and coverage, document engines (JSON, Jupyter), property
+  changes, suggestions (`newSuggestionView()` renders a diff), comments with custom policies or
+  deleted published ones, comments whose context PHP throws on (a comment on the new side of a
+  deleted file of one hunk: PHP answers an error), navigation sequences PHP hasn't cached, line
+  maps PHP hasn't cached, the standalone page with comments, and Diffusion's file browse pages
+  (not started).
