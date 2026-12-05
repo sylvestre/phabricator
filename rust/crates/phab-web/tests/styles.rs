@@ -3613,3 +3613,50 @@ async fn change_details_render_in_the_phabricator_style() {
     assert_eq!(fallback_reason(&response), "change details not ported");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn the_flag_dialog_renders_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // A new flag: the intro, blue checked, "Create Flag".
+    assert_page_contains(
+        &test_db,
+        "/flag/edit/PHID-DREV-two/",
+        &[
+            "<title>Flag Differential Revision</title>",
+            r#"<a href="/flag/" class="phui-crumb-view phui-crumb-has-icon"><span class="visual-only phui-icon-view phui-font-fa fa-flag""#,
+            r#"<form method="POST" class="aphront-dialog-view " role="dialog" data-sigil="jx-dialog">"#,
+            "<div class=\"aphront-dialog-body grouped\"><div class=\"phui-form-view\"><p>You can flag this Differential Revision if you want to remember to look at it later.</p><br /><div class=\"aphront-form-control grouped aphront-form-control-radio\"><label class=\"aphront-form-label\" for=\"UQ0_0\">Flag Color</label>",
+            r#"<input id="UQ0_5" type="radio" name="color" value="4" checked="checked" /></td><th><label for="UQ0_5" class="phabricator-flag-radio phabricator-flag-color-4">Blue</label>"#,
+            "<textarea name=\"note\" class=\"aphront-textarea-very-short\" id=\"UQ0_9\">\n</textarea>",
+            r#"<button name="__submit__" type="submit" data-sigil="__default__" data-meta="0_0">Create Flag</button><a href="/D2" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_1">Cancel</a>"#,
+        ],
+    )
+    .await;
+    // The viewer's flag: its color and note, "Save".
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_flag`.flag (ownerPHID, type, objectPHID, reasonPHID, color, \
+               note, dateCreated, dateModified) VALUES \
+             ('{ALICE_PHID}', 'DREV', 'PHID-DREV-two', '{ALICE_PHID}', 6, 'Look <here>', 1, 1)"
+        ))
+        .await;
+    let page = text(get(&test_db, "/flag/edit/PHID-DREV-two/", Some(ALICE)).await).await;
+    assert!(!page.contains("You can flag this"), "{page}");
+    assert!(
+        page.contains(
+            r#"<input id="UQ0_7" type="radio" name="color" value="6" checked="checked" />"#
+        ),
+        "{page}"
+    );
+    assert!(
+        page.contains("id=\"UQ0_9\">\nLook &lt;here&gt;</textarea>"),
+        "{page}"
+    );
+    assert!(page.contains(">Save</button>"), "{page}");
+    let response = get(&test_db, "/flag/edit/PHID-DREV-two/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+    test_db.drop_databases().await;
+}

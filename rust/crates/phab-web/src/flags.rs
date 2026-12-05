@@ -265,6 +265,7 @@ fn posted_color(value: Option<&str>) -> Result<i64, PageError> {
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(phid): Path<String>,
     method: Method,
     uri: Uri,
@@ -321,6 +322,24 @@ pub(crate) async fn edit<S: WebState>(
         return Ok(request.redirect(state.config(), "/flag/"));
     }
     let is_new = existing.is_none();
+    if style == Style::Phabricator {
+        if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
+            return Err(PageError::Fallback(reason));
+        }
+        if uri.query().is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("query parameters"));
+        }
+        // A new flag is blue (`PhabricatorFlag`'s default color).
+        let (color, note) = existing.map_or((4, String::new()), |flag| (flag.color, flag.note));
+        return phabricator_dialog(
+            state,
+            &viewer,
+            request.headers(),
+            (type_name, is_new, handle.uri),
+            (color, note),
+        )
+        .await;
+    }
     let (color, note) =
         existing.map_or((None, String::new()), |flag| (Some(flag.color), flag.note));
     let title = format!("Flag {type_name}");
@@ -343,6 +362,83 @@ pub(crate) async fn edit<S: WebState>(
         cancel: handle.uri,
     })
     .into_response())
+}
+
+/// `PhabricatorFlagsApplication`, as the chrome of its dialogs' pages,
+/// whose titles name no application.
+const FLAGS_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
+    class: APPLICATION,
+    name: "",
+    icon: "fa-flag",
+    glyph: "",
+    searchable: false,
+    help: &[],
+};
+
+/// The edit dialog in the Phabricator style, as a page: the intro of a new
+/// flag, the color radio buttons and the note.
+async fn phabricator_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (type_name, is_new, cancel_uri): (&str, bool, String),
+    (color, note): (i64, String),
+) -> Result<Response, PageError> {
+    use crate::phui::form::{self, Control};
+    use crate::phui::views::{Crumb, Dialog, LazyHtml};
+    let mut controls = Vec::new();
+    if is_new {
+        controls.push(Control::Html(format!(
+            "<p>You can flag this {} if you want to remember to look at it later.</p><br />",
+            crate::diff_html::escape(type_name)
+        )));
+    }
+    controls.push(Control::Radio {
+        label: "Flag Color".to_owned(),
+        name: "color".to_owned(),
+        value: color.to_string(),
+        buttons: COLORS
+            .iter()
+            .map(|(value, name)| {
+                (
+                    value.to_string(),
+                    (*name).to_owned(),
+                    format!("phabricator-flag-radio phabricator-flag-color-{value}"),
+                )
+            })
+            .collect(),
+    });
+    controls.push(Control::TextArea {
+        label: "Note".to_owned(),
+        name: "note".to_owned(),
+        value: note,
+        height: Some("very-short"),
+    });
+    let user_name = viewer.user.user_name.clone();
+    let dialog = Dialog {
+        title: format!("Flag {type_name}"),
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            resources.require("phabricator-flag-css");
+            form::layout_view(resources, &user_name, &controls)
+        }))),
+        submit: Some(if is_new { "Create Flag" } else { "Save" }.to_owned()),
+        cancel_uri,
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
+    let crumbs = vec![Crumb {
+        name: "Flags".to_owned(),
+        href: Some("/flag/".to_owned()),
+        icon: Some(FLAGS_DIALOG.icon.to_owned()),
+    }];
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        headers,
+        &dialog,
+        (&FLAGS_DIALOG, crumbs),
+    )
+    .await
 }
 
 /// `GET|POST /flag/delete/{id}/` (`PhabricatorFlagDeleteController`):

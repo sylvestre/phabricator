@@ -150,6 +150,11 @@ class PhabricatorPagesTest(unittest.TestCase):
         _, pages = page_compare.phabricator_pages(["--viewer-pages", "bob", "s"])
         self.assertIn("/transactions/detail/PHID-XACT-DREV-7x3jqc3xgwnijda/", pages)
 
+    def test_flag_dialogs_are_checked(self):
+        self.assertIn("/flag/edit/PHID-DREV-paritypublic00/", page_compare.PHABRICATOR_PAGES)
+        _, pages = page_compare.phabricator_pages(["--viewer-pages", "valentin", "s"])
+        self.assertIn("/flag/edit/PHID-USER-smtgbo5evsea6efnaz7m/", pages)
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

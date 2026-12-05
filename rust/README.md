@@ -84,6 +84,7 @@ of the applications, and one module per page):
 | `/project/{watch,unwatch,silence,archive,lock,warning}/<id>/`, `/project/update/<id>/{join,leave}/`, `/project/members/<id>/add/`, `/project/{members,watchers}/<id>/remove/` | The dialogs of the project controllers, as pages (`project_edit_page.rs`, `phui/views.rs`'s `Dialog`) |
 | `/project/manage/<id>/`, `/project/view/<id>/`, `/tag/<slug>/` | A project's "Manage" page, which the project's view shows without a default menu item, for projects whose timeline shows their creation only (`project_manage_page.rs`) |
 | `/subscriptions/list/<phid>/` | A revision's subscribers dialog, as a page (`subscriptions.rs`) |
+| `/flag/edit/<phid>/` | The flag dialog of an object, as a page (`flags.rs`, `phui/form.rs`'s radio buttons and text area) |
 | `/transactions/detail/<phid>/` | The change details of a revision's summary or test plan edit: the old and new texts and their prose diff (`transactions.rs`, `phab_diff::prose`) |
 | `/B<id>` | A buildable: its properties, lint messages, unit test results and builds, without transactions (`harbormaster/phabricator.rs`) |
 | `/harbormaster/lint/<id>/`, `/harbormaster/unit/<id>/`, `/harbormaster/unit/view/<id>/` | A buildable's lint messages and unit test results, and one result (`harbormaster/phabricator.rs`) |

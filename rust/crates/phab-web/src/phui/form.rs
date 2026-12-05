@@ -208,6 +208,24 @@ pub(crate) enum Control {
         name: String,
         colors: Vec<(String, String)>,
     },
+    /// `AphrontFormRadioButtonControl`: each button's value, label (text)
+    /// and class, the one of `value` checked.
+    Radio {
+        label: String,
+        name: String,
+        value: String,
+        buttons: Vec<(String, String, String)>,
+    },
+    /// `AphrontFormTextAreaControl`, with its height (`very-short`...).
+    TextArea {
+        label: String,
+        name: String,
+        value: String,
+        height: Option<&'static str>,
+    },
+    /// HTML appended to the form as it is (`appendChild()`), which takes
+    /// no ID.
+    Html(String),
 }
 
 /// The label of a checkbox, which renders with its row.
@@ -271,8 +289,13 @@ impl Control {
             | Self::Static { label, .. }
             | Self::Markup { label, .. }
             | Self::IconSet { label, .. }
-            | Self::FlagColors { label, .. } => Some(label),
-            Self::Submit { .. } | Self::SubmitCancel { .. } | Self::Instructions(_) => None,
+            | Self::FlagColors { label, .. }
+            | Self::Radio { label, .. }
+            | Self::TextArea { label, .. } => Some(label),
+            Self::Submit { .. }
+            | Self::SubmitCancel { .. }
+            | Self::Instructions(_)
+            | Self::Html(_) => None,
         }
     }
 
@@ -287,7 +310,9 @@ impl Control {
             Self::Markup { .. } => "aphront-form-control-markup",
             Self::FlagColors { .. } => "phabricator-flag-select-control",
             Self::IconSet { .. } => "phui-form-iconset-control",
-            Self::Instructions(_) => "",
+            Self::Instructions(_) | Self::Html(_) => "",
+            Self::Radio { .. } => "aphront-form-control-radio",
+            Self::TextArea { .. } => "aphront-form-control-textarea",
             Self::Checkboxes { .. } => "aphront-form-control-checkbox",
             Self::Date { .. } => "aphront-form-control-date",
             Self::Submit { .. } | Self::SubmitCancel { .. } => "aphront-form-control-submit",
@@ -316,6 +341,55 @@ impl Control {
     )]
     fn input(&self, resources: &mut Resources, id: &str, user_name: &str) -> String {
         match self {
+            Self::Radio {
+                name,
+                value,
+                buttons,
+                ..
+            } => {
+                let mut rows = String::new();
+                for (button, label, class) in buttons {
+                    let button_id = resources.unique_id();
+                    let radio = phutil_tag(
+                        "input",
+                        &Attrs::new()
+                            .with("id", &button_id)
+                            .with("type", "radio")
+                            .with("name", name)
+                            .with("value", button)
+                            .with("checked", (button == value).then_some("checked")),
+                        None,
+                    );
+                    let label = phutil_tag(
+                        "label",
+                        &Attrs::new().with("for", &button_id).with("class", class),
+                        Some(&escape(label)),
+                    );
+                    rows.push_str(&format!("<tr><td>{radio}</td><th>{label}</th></tr>"));
+                }
+                phutil_tag(
+                    "table",
+                    &Attrs::new().with("class", "aphront-form-control-radio-layout"),
+                    Some(&rows),
+                )
+            }
+            Self::TextArea {
+                name,
+                value,
+                height,
+                ..
+            } => javelin_tag(
+                resources,
+                "textarea",
+                Attrs::new()
+                    .with("name", name)
+                    .with(
+                        "class",
+                        height.map(|height| format!("aphront-textarea-{height}")),
+                    )
+                    .with("id", id),
+                Some(&format!("\n{}", escape(value))),
+            ),
             Self::EditText { name, value, .. } => javelin_tag(
                 resources,
                 "input",
@@ -714,9 +788,10 @@ impl Control {
                     Some(&rendered),
                 )
             }
-            Self::Static { html, .. } | Self::Markup { html, .. } | Self::Instructions(html) => {
-                html.clone()
-            }
+            Self::Static { html, .. }
+            | Self::Markup { html, .. }
+            | Self::Instructions(html)
+            | Self::Html(html) => html.clone(),
             Self::IconSet {
                 name,
                 value,
@@ -829,6 +904,9 @@ impl Control {
 
     /// `AphrontFormControl::render()`.
     fn render(&self, resources: &mut Resources, user_name: &str) -> String {
+        if let Self::Html(html) = self {
+            return html.clone();
+        }
         if let Self::Instructions(html) = self {
             // `PHUIRemarkupView` in its `aphront-form-instructions` div.
             return div(
