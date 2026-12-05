@@ -365,6 +365,8 @@ pub(crate) enum MenuView {
         external: bool,
         disabled: bool,
         selected: bool,
+        /// `newAction()`: the pencil's link, of dashboard items.
+        action: Option<String>,
     },
 }
 
@@ -378,6 +380,7 @@ impl MenuView {
             external: false,
             disabled: false,
             selected: false,
+            action: None,
         }
     }
 
@@ -648,6 +651,7 @@ fn resolve_item(
                 external: true,
                 disabled: false,
                 selected: false,
+                action: None,
             };
             simple("Link", Some("fa-link"), name, Some(view))
         }
@@ -686,11 +690,13 @@ fn resolve_item(
                 Some(dashboard) if dashboard.is_archived() => "Archived Dashboard".to_owned(),
                 Some(dashboard) => named(&dashboard.name),
             };
-            let (icon, disabled) = match dashboard {
-                Some(dashboard) if !dashboard.is_archived() => {
-                    (dashboard_icon(&dashboard.icon).to_owned(), false)
-                }
-                _ => ("fa-ban".to_owned(), true),
+            let (icon, disabled, action) = match dashboard {
+                Some(dashboard) if !dashboard.is_archived() => (
+                    dashboard_icon(&dashboard.icon).to_owned(),
+                    false,
+                    Some(format!("/dashboard/view/{}/", dashboard.id)),
+                ),
+                _ => ("fa-ban".to_owned(), true, None),
             };
             Resolved {
                 name: name.clone(),
@@ -705,6 +711,7 @@ fn resolve_item(
                     external: false,
                     disabled,
                     selected: false,
+                    action,
                 }),
                 content: ItemContent::Dashboard(dashboard.cloned().map(Box::new)),
             }
@@ -742,6 +749,7 @@ fn resolve_item(
                 external: false,
                 disabled: false,
                 selected: false,
+                action: None,
             });
             simple("Application", Some("fa-globe"), name, view)
         }

@@ -553,6 +553,8 @@ pub(crate) struct ListItem {
     pub(crate) children: String,
     /// `setKeyCommand()`: the key shown after the name.
     pub(crate) key_command: Option<&'static str>,
+    /// `setActionIcon()`: the icon and the link after the item's.
+    pub(crate) action_icon: Option<(&'static str, String)>,
     pub(crate) view: TagView,
 }
 
@@ -591,6 +593,9 @@ impl ListItem {
         }
         if self.disabled {
             classes.push("phui-list-item-disabled".to_owned());
+        }
+        if self.action_icon.is_some() {
+            classes.push("phui-list-item-has-action-icon".to_owned());
         }
         let attributes = Attrs::new()
             .with("class", classes.join(" "))
@@ -651,6 +656,22 @@ impl ListItem {
                 Some(&escape(key)),
             )
         });
+        // `newActionIconView()`, which renders before the item's tag.
+        let action = self.action_icon.as_ref().map(|(icon, href)| {
+            let icon = Icon::new(*icon)
+                .class("phui-list-item-action-icon")
+                .render(resources);
+            javelin_tag(
+                resources,
+                "a",
+                Attrs::new()
+                    .with("href", href.clone())
+                    .with("class", "phui-list-item-action-href")
+                    .with("sigil", A::Null)
+                    .with("meta", A::Null),
+                Some(&icon),
+            )
+        });
         let item_attributes = Attrs::new()
             .with("href", self.href.clone())
             .with(
@@ -689,6 +710,7 @@ impl ListItem {
                 ))
             },
         );
+        let item = format!("{item}{}", action.unwrap_or_default());
         self.view.render(resources, "li", attributes, Some(&item))
     }
 }

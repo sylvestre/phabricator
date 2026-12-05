@@ -178,6 +178,7 @@ pub(crate) fn menu_list_items(
                 tooltip,
                 external,
                 disabled,
+                action,
                 ..
             } => {
                 // Link items only take URIs PHP links (`isValidURIForLink()`).
@@ -185,6 +186,7 @@ pub(crate) fn menu_list_items(
                     icon: (!icon.is_empty()).then_some(icon),
                     disabled,
                     tooltip,
+                    action_icon: action.map(|href| ("fa-pencil", href)),
                     rel: external.then_some("noreferrer"),
                     ..ListItem::link(name, uri)
                 };

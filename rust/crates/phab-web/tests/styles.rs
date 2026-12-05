@@ -1026,6 +1026,45 @@ async fn the_home_page_renders_in_both_styles() {
     );
     let response = get(&test_db, "/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a query string");
+
+    // A dashboard item links to its page, with a pencil to the dashboard;
+    // a favorite dashboard to its item's page.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_dashboard`.dashboard (id, phid, name, layoutConfig, viewPolicy, \
+               editPolicy, dateCreated, dateModified, status, authorPHID, icon) VALUES \
+             (2, 'PHID-DSHB-notes', 'Notes', '{{}}', 'users', 'users', 1, 1, 'active', \
+               '{ALICE_PHID}', 'fa-book'), \
+             (3, 'PHID-DSHB-old', 'Old', '{{}}', 'users', 'users', 1, 1, 'archived', \
+               '{ALICE_PHID}', 'fa-book'); \
+             INSERT INTO `{{ns}}_search`.search_profilepanelconfiguration (id, phid, \
+               profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, \
+               menuItemProperties, dateCreated, dateModified, customPHID) VALUES \
+             (22, 'PHID-PANL-22', 'PHID-APPS-PhabricatorHomeApplication', 'dashboard', NULL, \
+               NULL, 'visible', '{{\"dashboardPHID\":\"PHID-DSHB-notes\",\"name\":\"\"}}', \
+               1, 1, NULL), \
+             (24, 'PHID-PANL-24', 'PHID-APPS-PhabricatorFavoritesApplication', 'dashboard', \
+               NULL, NULL, 'visible', '{{\"dashboardPHID\":\"PHID-DSHB-old\"}}', 1, 1, \
+               '{ALICE_PHID}')"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/",
+        &[
+            concat!(
+                r#"<li class="phui-list-item-view phui-list-item-type-link phui-list-item-has-icon phui-list-item-has-action-icon "><a href="/home/menu/view/22/" class="phui-list-item-href" data-sigil="">"#,
+                r#"<span class="visual-only phui-icon-view phui-font-fa fa-book phui-list-item-icon" data-meta="0_"#,
+            ),
+            concat!(
+                r#"<span class="phui-list-item-name">Notes</span></a><a href="/dashboard/view/2/" class="phui-list-item-action-href">"#,
+                r#"<span class="visual-only phui-icon-view phui-font-fa fa-pencil phui-list-item-action-icon" data-meta="0_"#,
+            ),
+            r#"\u003ca href=\&quot;\/favorites\/menu\/view\/24\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003e\u003cspan class=\&quot;visual-only phui-icon-view phui-font-fa fa-ban phabricator-action-view-icon\&quot;"#,
+            r#"\u003c\/span\u003eArchived Dashboard\u003c\/a\u003e"#,
+        ],
+    )
+    .await;
     test_db.drop_databases().await;
 }
 

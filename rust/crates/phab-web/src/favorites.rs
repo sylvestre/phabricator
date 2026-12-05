@@ -171,14 +171,25 @@ async fn entries<S: WebState>(
                 let phid = Phid::new(item.property("dashboardPHID").unwrap_or_default());
                 let found =
                     dashboard::load_dashboards(database, std::slice::from_ref(&phid)).await?;
+                let exists = !found.is_empty();
                 let visible =
                     dashboard::visible(database, state.config(), &as_viewer, found, state.now())
                         .await
                         .map_err(harbormaster::internal)?;
-                visible.first().map(|found| Entry::Link {
-                    name: named(item, &found.name),
-                    icon: found.icon.clone(),
-                    uri: found.uri(),
+                // `newMenuItemViewList()`: the item's own page, whatever
+                // the dashboard's state.
+                let (name, icon) = match visible.first() {
+                    Some(found) if found.is_archived() => {
+                        ("Archived Dashboard".to_owned(), "fa-ban".to_owned())
+                    }
+                    Some(found) => (named(item, &found.name), found.icon.clone()),
+                    None if exists => ("Restricted Dashboard".to_owned(), "fa-ban".to_owned()),
+                    None => ("Invalid Dashboard".to_owned(), "fa-ban".to_owned()),
+                };
+                Some(Entry::Link {
+                    name,
+                    icon,
+                    uri: format!("/favorites/menu/view/{}/", item.identifier()),
                 })
             }
             PROJECT => {
