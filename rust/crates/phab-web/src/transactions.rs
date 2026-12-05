@@ -16,7 +16,8 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_differential::storage::{self, Revision, Transaction};
 use phab_core::Phid;
 use phab_remarkup::Mode;
@@ -108,16 +109,151 @@ pub(crate) async fn load<S: WebState>(
     Ok((transaction, revision))
 }
 
+/// `PhabricatorTransactionsApplication`, as the chrome of its dialogs'
+/// pages, whose titles name no application.
+const TRANSACTIONS_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
+    class: "PhabricatorTransactionsApplication",
+    name: "",
+    icon: "fa-puzzle-piece",
+    glyph: "",
+    searchable: false,
+    help: &[],
+};
+
+/// The old or new text of a summary or test plan edit.
+fn detail_text(value: &Value) -> Result<String, PageError> {
+    match value {
+        Value::Null => Ok(String::new()),
+        Value::String(text) => Ok(text.clone()),
+        _ => Err(PageError::Fallback("change details which are not text")),
+    }
+}
+
+/// `GET /transactions/detail/<phid>/` in the Phabricator style: the dialog
+/// of `PhabricatorApplicationTransactionTextDiffDetailView` as a page, its
+/// "Old", "New" and "Diff" tabs, the last the prose diff of the texts
+/// ([`phab_diff::prose`]).
+async fn detail_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (phid, path): (&str, &str),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    use crate::phui::views::{Crumb, Dialog, LazyHtml};
+    if let Some(reason) = crate::phui::page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    let (transaction, revision) = load(state, viewer, phid).await?;
+    if !matches!(
+        transaction.transaction_type.as_str(),
+        "differential.revision.summary" | "differential.revision.testplan"
+    ) {
+        return Err(PageError::Fallback("change details not ported"));
+    }
+    let old = detail_text(&transaction.old_value)?;
+    let new = detail_text(&transaction.new_value)?;
+    let diff = {
+        let (old, new) = (old.clone(), new.clone());
+        tokio::task::spawn_blocking(move || {
+            phab_diff::prose::diff(&old, &new, &crate::revision::diff_command())
+        })
+        .await
+        .map_err(|error| PageError::Internal(Box::new(error)))?
+        .map_err(|_| PageError::Fallback("a prose diff which failed"))?
+    };
+    let diff_html: String = diff
+        .parts()
+        .iter()
+        .map(|part| match part.kind {
+            '-' => format!(
+                "<span class=\"old\">{}</span>",
+                crate::diff_html::escape(&part.text)
+            ),
+            '+' => format!(
+                "<span class=\"new\">{}</span>",
+                crate::diff_html::escape(&part.text)
+            ),
+            _ => crate::diff_html::escape(&part.text),
+        })
+        .collect();
+    let details = LazyHtml(Arc::new(move |resources| {
+        resources.require("differential-changeset-view-css");
+        let prose = |html: &str| crate::phui::div("prose-diff", html);
+        let tabs = [
+            ("old", "Old", prose(&crate::diff_html::escape(&old))),
+            ("new", "New", prose(&crate::diff_html::escape(&new))),
+            ("diff", "Diff", prose(&diff_html)),
+        ]
+        .into_iter()
+        .map(|(key, name, html)| crate::phui::layout::Tab {
+            key: key.to_owned(),
+            name: name.to_owned(),
+            content: Box::new(move |_: &mut crate::phui::Resources| html),
+            color: None,
+        })
+        .collect();
+        crate::phui::layout::tab_group(resources, tabs, "diff", false)
+    }));
+    let revision_uri = format!("/D{}", revision.id);
+    let dialog = Dialog {
+        title: "Change Details".to_owned(),
+        submit_uri: Some(path.to_owned()),
+        width_form: true,
+        class: Some("aphront-dialog-tab-group"),
+        children: Some(details),
+        cancel_uri: revision_uri.clone(),
+        cancel_text: "Continue".to_owned(),
+        ..Dialog::default()
+    };
+    // The application has no URI: its crumb is a `span`; the object's
+    // follows.
+    let crumbs = vec![
+        Crumb {
+            name: "Transactions".to_owned(),
+            href: Some(String::new()),
+            icon: Some(TRANSACTIONS_DIALOG.icon.to_owned()),
+        },
+        Crumb {
+            name: format!("D{}", revision.id),
+            href: Some(revision_uri),
+            icon: None,
+        },
+    ];
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        headers,
+        &dialog,
+        (&TRANSACTIONS_DIALOG, crumbs),
+    )
+    .await
+}
+
 /// `GET /transactions/detail/<phid>/`.
 pub(crate) async fn detail<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
     Path(phid): Path<String>,
+    (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<DetailPage>, PageError> {
+) -> Result<Response, PageError> {
     if is_ajax(query.as_deref()) {
         return Err(PageError::Fallback("a transaction dialog"));
+    }
+    if style == crate::style::Style::Phabricator {
+        return detail_phabricator(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            (&phid, uri.path()),
+            query.as_deref(),
+        )
+        .await;
     }
     let (transaction, revision) = load(state.as_ref(), &viewer, &phid).await?;
     if !matches!(
@@ -126,13 +262,7 @@ pub(crate) async fn detail<S: WebState>(
     ) {
         return Err(PageError::Fallback("change details not ported"));
     }
-    let text = |value: &Value| -> Result<String, PageError> {
-        match value {
-            Value::Null => Ok(String::new()),
-            Value::String(text) => Ok(text.clone()),
-            _ => Err(PageError::Fallback("change details which are not text")),
-        }
-    };
+    let text = detail_text;
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
     Ok(Page(DetailPage {
         shell: Shell::for_user(state.config(), &viewer, "Change Details", current),
@@ -140,7 +270,8 @@ pub(crate) async fn detail<S: WebState>(
         revision_name: format!("D{}: {}", revision.id, revision.title),
         old_text: text(&transaction.old_value)?,
         new_text: text(&transaction.new_value)?,
-    }))
+    })
+    .into_response())
 }
 
 /// `GET /transactions/history/<phid>/`.

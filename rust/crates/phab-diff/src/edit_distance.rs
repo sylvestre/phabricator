@@ -90,6 +90,12 @@ impl<'a, T: PartialEq> EditDistance<'a, T> {
             .is_some_and(|maximum| self.x.len() > maximum || self.y.len() > maximum)
     }
 
+    /// `didReachMaximumLength()` after `getEditString()`: the sequences
+    /// differ and one of them is longer than the maximum.
+    pub fn reached_maximum_length(&self) -> bool {
+        !self.x.is_empty() && !self.y.is_empty() && self.x != self.y && self.too_long()
+    }
+
     /// `getEditDistance()`.
     #[allow(clippy::cast_precision_loss)]
     pub fn distance(&self) -> f64 {

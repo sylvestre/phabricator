@@ -3567,3 +3567,49 @@ async fn buildable_results_and_builds_render_in_the_phabricator_style() {
     assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn change_details_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (40, 'PHID-XACT-DREV-summary01', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', NULL, 0, 'differential.revision.summary', \
+               '\"They say the shark has nine lives.\\\\n\\\\nSecond <paragraph>.\"', \
+               '\"They say the cat has nine lives.\\\\n\\\\nSecond <paragraph>.\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 1000, 1000), \
+             (41, 'PHID-XACT-DREV-title001', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', NULL, 0, 'differential.revision.title', '\"A\"', '\"B\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 1000, 1000)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/transactions/detail/PHID-XACT-DREV-summary01/",
+        &[
+            "<title>Change Details</title>",
+            r#"<span href="" class="phui-crumb-view phui-crumb-has-icon"><span class="visual-only phui-icon-view phui-font-fa fa-puzzle-piece""#,
+            r#"<a href="/D2" class="phui-crumb-view"><span class="phui-crumb-name"> D2</span> </a>"#,
+            r#"<form action="/transactions/detail/PHID-XACT-DREV-summary01/" method="POST" class="aphront-dialog-view aphront-dialog-tab-group aphront-dialog-view-width-form" role="dialog" data-sigil="jx-dialog">"#,
+            r#"<div style="display: none;" id="UQ0_0"><div class=""><div class="prose-diff">They say the shark has nine lives."#,
+            "<div id=\"UQ0_2\"><div class=\"\"><div class=\"prose-diff\">They say the <span class=\"old\">shark</span><span class=\"new\">cat</span> has nine lives.\n\nSecond &lt;paragraph&gt;.</div></div></div>",
+            r#"<a href="/D2" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Continue</a>"#,
+        ],
+    )
+    .await;
+    // Titles have no change details here: PHP's.
+    let response = get(
+        &test_db,
+        "/transactions/detail/PHID-XACT-DREV-title001/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "change details not ported");
+    test_db.drop_databases().await;
+}

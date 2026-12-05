@@ -144,6 +144,12 @@ class PhabricatorPagesTest(unittest.TestCase):
             self.assertIn("/harbormaster/step/view/2/", pages)
             self.assertIn("/harbormaster/plan/1/", pages)
 
+    def test_change_details_are_checked(self):
+        self.assertIn("/transactions/detail/PHID-XACT-DREV-eyziyfo52uxfxjs/",
+                      page_compare.PHABRICATOR_PAGES)
+        _, pages = page_compare.phabricator_pages(["--viewer-pages", "bob", "s"])
+        self.assertIn("/transactions/detail/PHID-XACT-DREV-7x3jqc3xgwnijda/", pages)
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

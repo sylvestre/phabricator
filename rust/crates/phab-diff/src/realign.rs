@@ -103,7 +103,13 @@ pub fn normalized_raw_diff(
     new: &str,
     command: &DiffCommand,
 ) -> Result<String, RealignError> {
-    let (old, new) = (normalize(old), normalize(new));
+    raw_diff(&normalize(old), &normalize(new), command)
+}
+
+/// `PhabricatorDifferenceEngine::generateRawDiffFromFileContent()`: a
+/// full-context diff of the files as they are, or a changeless one when
+/// they are the same. Runs a process and waits for it.
+pub fn raw_diff(old: &str, new: &str, command: &DiffCommand) -> Result<String, RealignError> {
     let mut old_file = tempfile::NamedTempFile::new()?;
     let mut new_file = tempfile::NamedTempFile::new()?;
     old_file.write_all(old.as_bytes())?;

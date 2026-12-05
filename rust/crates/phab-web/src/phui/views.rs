@@ -843,6 +843,8 @@ pub(crate) struct Dialog {
     pub(crate) width_form: bool,
     /// `setObjectList()`: the children hold an object list.
     pub(crate) object_list: bool,
+    /// `setClass()`.
+    pub(crate) class: Option<&'static str>,
     pub(crate) cancel_uri: String,
     pub(crate) cancel_text: String,
 }
@@ -932,8 +934,8 @@ impl Dialog {
                 .with("method", "POST")
                 .with("id", A::Null)
                 .with("class", {
-                    // The view's own class, none, comes second.
-                    let mut classes = vec!["aphront-dialog-view", ""];
+                    // The view's own class comes second.
+                    let mut classes = vec!["aphront-dialog-view", self.class.unwrap_or("")];
                     if self.width_form {
                         classes.push("aphront-dialog-view-width-form");
                     }
