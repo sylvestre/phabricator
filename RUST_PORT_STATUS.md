@@ -2569,3 +2569,66 @@ data, most changesets of the Mozilla sample with review comments).
   cache was last filled: Rust's rendering of a comment PHP hasn't cached yet (or of its Review
   Helper labels, whose metadata IDs depend on PHP's cache) can differ from PHP's first render.
   To reproduce: empty the markup cache rows of a few comments on a copy, then compare once.
+
+## 2026-12-07 (later): suggestions, lint, coverage, property changes and JSON documents in changesets; the standalone changeset page with comments
+
+- **The open point of the coordinator's run** (comments PHP hasn't cached). Checked on a copy of
+  the development database with its markup cache emptied (all of it, then the comments of a
+  few changesets of D9112–D9161: code blocks, Review Helper labels, mentions, links, navigation
+  sequences), asking Rust before PHP re-caches (`ajax-compare.py --rust-first`, new): Rust's
+  uncached renderings equal PHP's first render (alice, `inline-changesets.json`: 181 same, 0
+  different with an empty cache). The coordinator's 9 differences came from the order of the
+  comparison: PHP answered first, numbering metadata for the Review Helper icons it rendered
+  and caching them; Rust then read that cache, which a render after PHP's would also do (PHP
+  against PHP shows the same). Reproduced on the copy (PHP first, cache emptied: 2 different;
+  Rust first: 0). Navigation sequences PHP hasn't cached no longer go to PHP: the rule renders
+  PHP's shade `PHUITagView`s (grey, indigo for instructions, external links) with their icons'
+  metadata numbered as the text is marked up (`early` marks, the tag's CSS before the icon's),
+  in the changesets' comments and the revision timeline.
+- **Suggestions** (`newSuggestionView()`): the comment's context (`needInlineContext()`, from its
+  own changeset before the adjustment engine moves it: one hunk from the first lines, the
+  commented lines with the closest useful line before and after them) with the commented lines,
+  against the same context with the suggestion, as a changeset
+  (`generateChangesetFromFileContent()`, named after the file), from PHP's parse cache of the
+  suggestion (`inline(<phid>).suggestion-view(v1, <digest>)`) or parsed and highlighted as PHP
+  does, drawn by the unified renderer's simple mode (only the text, `diff-1up-simple-table`)
+  above the comment's text. Suggestions changing nothing and comments without context show none.
+- **The standalone changeset page** (`/differential/changeset/?ref=`): its inline comments (marked
+  up before the page renders), without PHP's parse cache, and in the unified renderer the
+  viewer picked, as the Ajax answer renders them.
+- **Lint messages and coverage**: the build targets' lint messages on the file as synthetic
+  comments (`buildLintInlineComments()`: "Lint: <name>", no anchor, ID, PHID, done state or
+  actions, after the revision's comments, first in the threaded order; void ones without a
+  description dropped as PHP does; both sides of a comparison), and the unit results' coverage
+  merged (`mergeCoverage()`, newest first) in the side by side renderer's `cov` column and the
+  modified coverage of the answer (PHP's float percentage, truncated).
+- **Property changes** (`renderPropertyChangeHeader()`): file modes (without the default on both
+  sides), MIME types and sizes from the metadata, in PHP's order and types, above top-level
+  renders (a mode change alone has no "not modified" notice).
+- **Document engines**: `newDocumentEngine()` for text changesets: only the Jupyter engine can
+  diff, and only JSON (`isProbablyJSON()` of both sides); the state lists `jupyter` and `source`
+  then, and JSON files (or JSON in other files, or `.ini` files starting with a bracket, which
+  aren't JSON) render as text. Notebooks (the Jupyter engine first, `.ipynb`) stay PHP's.
+- Checked byte for byte on the copy (its own MySQL, PHP and nginx with `rust/nginx`, the Rust
+  service with Pygments 2.19.2), with cases created through PHP's own inline comment controller
+  and Conduit (`differential.createcomment`, `harbormaster.sendmessage`,
+  `differential.createrawdiff`): new scenario files `parity/ajax/suggestion-changesets.json`,
+  `lint-changesets.json`, `property-changesets.json` and `document-changesets.json` (both
+  renderers). All Ajax scenario files (comparison, inline, unified and the new ones): alice 1960
+  same, 14 left to PHP; emilio and valentin 1904/70; bob 1914/60; 0 different (the cases are
+  alice's or on revisions others can't see: PHP's 404). Standalone pages of the 203 changesets
+  with comments: alice 184 same, 19 PHP's (document engines then, now 2), also without parse
+  cache and unified. Full `page-compare.py --style phabricator` (R2 imported on the copy):
+  alice 393 same / 15 PHP's (407 with `--imported`), emilio and valentin 272/76 (286), bob
+  180/58 (194), with only the known D9115 emoji differences of the copy's data (now also on
+  `/D9115/new/`). Workspace tests with MySQL: 1896 passed.
+- `page-compare.py`'s standalone changesets include changesets with inline comments.
+- Left to PHP, and why:
+  - **Diffusion's file browse pages**: each PHP render uploads the file's content as a new
+    temporary file (`diffusion.filecontentquery`), whose PHID the document engines' render URIs
+    (`filePHID=`) and embeds (the PDF engine's link to `/file/data/...`) carry: two renders of
+    PHP differ, and Rust doesn't write files. Checked on the copy with R2 imported.
+  - Jupyter notebooks, changesets with file objects, lint messages of diffs without a revision
+    (the views' context comes from the revision), suggestions on lines before the first (PHP's
+    `array_slice()` counts from the end), comments whose context PHP fails to read, and line
+    maps PHP hasn't cached.
