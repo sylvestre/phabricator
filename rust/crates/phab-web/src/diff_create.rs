@@ -297,6 +297,176 @@ async fn page<S: WebState>(
     })
 }
 
+/// The form in the Phabricator style (`DifferentialDiffCreateController`
+/// on a `GET`): the Lando warning, the object box of the form (the
+/// revision's handle for an update, the raw diff, its file, the
+/// repository tokenizer, the view policy control) and Arcanist's notice,
+/// in a two column view's footer.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's form and views, in the order PHP renders them"
+)]
+async fn phabricator_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    revision: Option<&Revision>,
+) -> Result<Response, PageError> {
+    use crate::phui::Resources;
+    use crate::phui::form::Control;
+    use crate::phui::page::{self, Chrome, DIFFERENTIAL};
+    use crate::phui::views::{Crumb, ObjectBox};
+    let config = state.config();
+    // `initializeNewDiff()`: only the viewer sees it.
+    let view_policy = viewer.user.phid.as_str().to_owned();
+    let policies =
+        crate::policy_control::Policies::load(state, viewer, &[view_policy.as_str()], &[]).await?;
+    let groups = policies.groups("view", &view_policy)?;
+    let repository: Vec<String> = revision
+        .and_then(|revision| revision.repository_phid.as_ref())
+        .map(|phid| vec![phid.as_str().to_owned()])
+        .unwrap_or_default();
+    let tokens = crate::revision_edit_page::tokens(state, viewer, &repository).await?;
+    let handles = match revision {
+        Some(revision) => Some(
+            crate::revision_view::load_handles(state, viewer, std::slice::from_ref(&revision.phid))
+                .await?,
+        ),
+        None => None,
+    };
+    // The option's default is an empty string.
+    let lando_url = match config.value("lando.url") {
+        Some(serde_json::Value::String(url)) => Some(url.clone()),
+        None => Some(String::new()),
+        Some(serde_json::Value::Null) => None,
+        Some(_) => return Err(PageError::Fallback("an unusual Lando URL")),
+    };
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let application_menu = crate::revision_list::application_menu(state, viewer).await?;
+    let (title, button) = match revision {
+        Some(_) => ("Update Diff", "Continue"),
+        None => ("Create Diff", "Create Diff"),
+    };
+
+    let mut resources = Resources::new(0);
+    let mut controls = Vec::new();
+    if let (Some(handles), Some(revision)) = (&handles, revision) {
+        // `renderHandle()`: a link without hovercard.
+        controls.push(Control::Markup {
+            label: "Updating Revision".to_owned(),
+            html: handles.plain(&mut resources, &revision.phid)?,
+        });
+    }
+    controls.extend([
+        Control::TextArea {
+            label: "Raw Diff".to_owned(),
+            name: Some("diff".to_owned()),
+            value: String::new(),
+            height: Some("very-tall"),
+            read_only: false,
+        },
+        Control::File {
+            label: "Raw Diff From File".to_owned(),
+            name: "diff-file".to_owned(),
+        },
+        Control::EditTokenizer {
+            label: "Repository".to_owned(),
+            name: REPOSITORY_KEY.to_owned(),
+            datasource: "DiffusionRepositoryDatasource".to_owned(),
+            placeholder: "Type a repository name...".to_owned(),
+            tokens,
+            limit: Some(1),
+            initial: Vec::new(),
+        },
+        Control::Policy {
+            label: "Visible To".to_owned(),
+            name: "viewPolicy".to_owned(),
+            value: view_policy,
+            capability: "view".to_owned(),
+            groups,
+            edit_uri: "/policy/edit/type/DIFF/".to_owned(),
+        },
+        Control::SubmitCancel {
+            value: button.to_owned(),
+            cancel_uri: "/differential/".to_owned(),
+        },
+    ]);
+    // The Lando warning renders first, then the box, then the notice.
+    let lando = crate::phui::layout::info_view_icon(
+        &mut resources,
+        "warning",
+        None,
+        Some(&format!(
+            "Please use moz-phab, arc, or another Phabricator client to submit patches if you \
+             want them to be landable using {}.",
+            crate::phui::phutil_tag(
+                "a",
+                &crate::phui::Attrs::new()
+                    .with("href", lando_url)
+                    .with("target", "_blank"),
+                Some("Lando"),
+            )
+        )),
+    );
+    let mut form_box = ObjectBox::new();
+    form_box.header_text = Some(title.to_owned());
+    form_box.background = Some("phui-box-white-config".to_owned());
+    let user_name = viewer.user.user_name.clone();
+    let csrf = viewer.csrf_token.clone();
+    form_box.children = Box::new(move |resources: &mut Resources| {
+        crate::phui::form::form_view_encoded(
+            resources,
+            (&csrf, &user_name),
+            (None, Some("multipart/form-data")),
+            &[],
+            &controls,
+        )
+    });
+    let form_box = form_box.render(&mut resources);
+    // `getDoclink()`, whose query encodes spaces as `%20`.
+    let arcanist = "<ul class=\"phui-info-view-list\"><li>The best way to create a diff is to \
+                    use the Arcanist command-line tool. <a href=\"https://secure.phabricator.com/\
+                    diviner/find/?name=Arcanist%20User%20Guide&amp;type=article&amp;jump=1\" \
+                    target=\"_blank\">Learn More</a></li><li>You can also paste a diff above, \
+                    or upload a file containing a diff (for example, from <tt>svn diff</tt>, \
+                    <tt>git diff</tt> or <tt>hg diff --git</tt>).</li></ul>";
+    let notice =
+        crate::phui::layout::info_view_icon(&mut resources, "notice", None, Some(arcanist));
+    let body = crate::phui::views::two_column_without_header(
+        &mut resources,
+        &format!("{lando}{form_box}{notice}"),
+    );
+    let mut crumbs = vec![Crumb {
+        name: DIFFERENTIAL.name.to_owned(),
+        href: Some("/differential/".to_owned()),
+        icon: Some(DIFFERENTIAL.icon.to_owned()),
+    }];
+    if let Some(revision) = revision {
+        crumbs.push(Crumb {
+            name: format!("D{}", revision.id),
+            href: Some(format!("/D{}", revision.id)),
+            icon: None,
+        });
+    }
+    crumbs.push(Crumb {
+        name: title.to_owned(),
+        href: None,
+        icon: None,
+    });
+    let page = page::Page {
+        title: title.to_owned(),
+        application: &DIFFERENTIAL,
+        crumb_actions: Vec::new(),
+        crumbs,
+        crumbs_border: true,
+        nav: None,
+        application_menu,
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(page::html_response(config, headers, state.now(), html))
+}
+
 /// Creates the diff as `differential.createrawdiff` does for the viewer,
 /// and returns its ID.
 async fn create_diff<S: WebState>(
@@ -331,10 +501,20 @@ async fn create_diff<S: WebState>(
 async fn respond<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    revision: Option<&Revision>,
-    request: LoginRequest,
+    (revision, style): (Option<&Revision>, crate::style::Style),
+    (request, headers): (LoginRequest, &HeaderMap),
 ) -> Result<Response, PageError> {
     let uri = request.uri.clone();
+    let phabricator = style == crate::style::Style::Phabricator;
+    if phabricator && !request.is_post() {
+        if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
+            return Err(PageError::Fallback(reason));
+        }
+        if uri.query().is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("query parameters"));
+        }
+        return phabricator_page(state, viewer, headers, revision).await;
+    }
     let mut form = Form {
         repository_phid: revision
             .and_then(|revision| revision.repository_phid.as_ref())
@@ -363,6 +543,12 @@ async fn respond<S: WebState>(
         .unwrap_or_default()
         .trim()
         .to_owned();
+    if phabricator && (!typed.is_empty() || form.diff.as_deref().unwrap_or_default().is_empty()) {
+        // PHP's form with its errors, before anything is written.
+        return Err(PageError::Fallback(
+            "the form's errors in the Phabricator style",
+        ));
+    }
     if !typed.is_empty() {
         // The Rust form's repository: shown, not written.
         let (error, adding) = match find_repository(state, viewer, &typed).await? {
@@ -409,6 +595,7 @@ async fn respond<S: WebState>(
 pub(crate) async fn create<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -418,14 +605,16 @@ pub(crate) async fn create<S: WebState>(
     viewer
         .require_application(state, application::DIFFERENTIAL)
         .await?;
-    let request = LoginRequest::new(method, uri, headers, &body);
-    respond(state, &viewer, None, request).await
+    let request = LoginRequest::new(method, uri, headers.clone(), &body);
+    respond(state, &viewer, (None, style), (request, &headers)).await
 }
 
 /// `GET|POST /differential/revision/update/{revisionID}/`.
+#[expect(clippy::too_many_arguments, reason = "the request's extractors")]
 pub(crate) async fn update<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
@@ -437,8 +626,14 @@ pub(crate) async fn update<S: WebState>(
         .require_application(state, application::DIFFERENTIAL)
         .await?;
     let revision = editable_revision(state, &viewer, &id).await?;
-    let request = LoginRequest::new(method, uri, headers, &body);
-    respond(state, &viewer, Some(&revision), request).await
+    let request = LoginRequest::new(method, uri, headers.clone(), &body);
+    respond(
+        state,
+        &viewer,
+        (Some(&revision), style),
+        (request, &headers),
+    )
+    .await
 }
 
 /// PHP's routes of the form.

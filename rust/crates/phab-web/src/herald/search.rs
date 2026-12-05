@@ -311,6 +311,8 @@ pub(crate) async fn render<S: WebState>(
             disabled: false,
         }],
         result_actions: Vec::new(),
+        table: false,
+        application_menu: None,
         pager: None,
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {
@@ -457,6 +459,8 @@ pub(crate) async fn render_transcripts<S: WebState>(
         ],
         crumb_actions: Vec::new(),
         result_actions: Vec::new(),
+        table: false,
+        application_menu: None,
         pager,
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {

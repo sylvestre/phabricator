@@ -186,6 +186,8 @@ pub(crate) async fn render<S: WebState>(
             disabled: true,
         }],
         result_actions: Vec::new(),
+        table: false,
+        application_menu: None,
         pager: None,
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {

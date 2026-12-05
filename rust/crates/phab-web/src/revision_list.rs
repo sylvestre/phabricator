@@ -703,6 +703,8 @@ pub(crate) async fn render<S: WebState>(
             workflow: false,
             disabled: false,
         }],
+        table: false,
+        application_menu: None,
         pager: None,
         results: children,
     };

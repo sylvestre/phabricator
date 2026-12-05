@@ -23,13 +23,15 @@ use crate::phui::{Resources, form};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
-/// A search engine, as its pages show it.
+/// A search engine, as its pages show it: the engines of an application
+/// are constants, those of an object (a diff's changesets) are built for
+/// it.
 #[derive(Debug)]
-pub(crate) struct Engine {
+pub(crate) struct Engine<'a> {
     /// The engine's class.
     pub(crate) class: &'static str,
     /// `getQueryBaseURI()`'s application URI: `/differential/`.
-    pub(crate) base: &'static str,
+    pub(crate) base: &'a str,
     /// The controller's application URI (`getApplicationURI()`), which
     /// the application's crumb and "Edit Query" link to: the engine's
     /// base, but for engines of a part of an application (Herald's
@@ -37,7 +39,7 @@ pub(crate) struct Engine {
     pub(crate) application_uri: &'static str,
     /// The crumbs the controller adds after the application's
     /// (`buildApplicationCrumbs()`): names and links.
-    pub(crate) parent_crumbs: &'static [(&'static str, &'static str)],
+    pub(crate) parent_crumbs: &'a [(&'a str, &'a str)],
     pub(crate) application: &'static Application,
     /// `getBuiltinQueryNames()`, for a logged-in viewer who isn't an
     /// administrator: key and name.
@@ -56,7 +58,7 @@ pub(crate) struct Engine {
         &'static [(&'static str, &'static [(&'static str, &'static str)])],
 }
 
-impl Engine {
+impl Engine<'_> {
     /// The builtin query `key`, or the default (the first) one.
     pub(crate) fn builtin(&self, key: Option<&str>) -> Option<(&'static str, &'static str)> {
         match key {
@@ -173,6 +175,12 @@ pub(crate) struct Query<'a> {
     pub(crate) result_actions: Vec<Button>,
     /// The results, which render in the box after its header.
     pub(crate) results: Render<'a>,
+    /// Whether the results are a table (`setTable()`), which collapses
+    /// the box.
+    pub(crate) table: bool,
+    /// The application menu of a controller which builds its own
+    /// (`buildApplicationMenu()`), instead of the engine's navigation.
+    pub(crate) application_menu: Option<Vec<ListItem>>,
     /// The links of the cursor pager, when it shows.
     pub(crate) pager: Option<Pager>,
 }
@@ -223,7 +231,7 @@ pub(crate) fn render<S: WebState>(
     viewer: &WebUser,
     headers: &HeaderMap,
     path: &str,
-    engine: &Engine,
+    engine: &Engine<'_>,
     frame: &Frame,
     mut resources: Resources,
     query: Query<'_>,
@@ -235,6 +243,8 @@ pub(crate) fn render<S: WebState>(
         crumb_actions,
         result_actions,
         results,
+        table,
+        application_menu: controller_menu,
         pager,
     } = query;
     // "Use Results" (`newBuiltinUseActions()`).
@@ -294,6 +304,7 @@ pub(crate) fn render<S: WebState>(
         }),
     ));
     search_box.children = results;
+    search_box.collapsed = table;
     let mut body = search_box.render(&mut resources);
     if let Some(pager) = pager {
         // `AphrontCursorPagerView` in a grey `PHUIBoxView`.
@@ -336,7 +347,10 @@ pub(crate) fn render<S: WebState>(
             application_menu.push(ListItem::link(action.name.clone(), action.href.clone()));
         }
     }
-    application_menu.extend(engine.navigation(None));
+    match controller_menu {
+        Some(menu) => application_menu.extend(menu),
+        None => application_menu.extend(engine.navigation(None)),
+    }
     let page = Page {
         title: format!("Query: {title}"),
         application,

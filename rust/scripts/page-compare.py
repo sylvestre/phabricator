@@ -335,6 +335,17 @@ COMMENT_DIALOG_PAGES = [f"/transactions/{kind}/PHID-XACT-DREV-{phid}/"
     "/transactions/new/PHID-XACT-APPS-cxtyouf3bdhuewp/",
     "/transactions/old/PHID-XACT-APPS-cxtyouf3bdhuewp/"]
 
+# The revision authors' pages: creating a diff, updating revisions with
+# one (the development and imported ones), a diff's changesets (diff 9 has
+# no revision: PHP fails), and attaching alice's and bob's diffs to
+# revisions.
+AUTHOR_PAGES = ["/differential/diff/create/"] + [
+    f"/differential/revision/update/{id}/" for id in (1, 2, 50, 54, 9112, 9115, 9158)] + [
+    f"/differential/diff/{id}/changesets/" for id in (1, 9, 9114, 9120, 9149)] + [
+    "/differential/diff/1/changesets/query/all/"] + [
+    f"/differential/revision/attach/{path}/" for path in (
+        "8/to/1", "9/to/50", "954/to/54", "9111/to/9158", "9003/to/1", "9003/to/9126")]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -361,7 +372,8 @@ PHABRICATOR_PAGES = [
      + CHANGE_DETAIL_PAGES + FLAG_EDIT_PAGES + SUBSCRIBER_TRANSACTION_PAGES
      + HANDLE_PAGES + COMPARISON_PAGES + STACK_DIALOG_PAGES + HARBORMASTER_LIST_PAGES
      + FEED_STORY_PAGES + USER_REVISION_PAGES
-     + COMMENT_DIALOG_PAGES)
+     + COMMENT_DIALOG_PAGES
+     + AUTHOR_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -373,14 +385,16 @@ VIEWER_PAGES = {
     + NEW_CHANGES_PAGES + HARBORMASTER_PAGES + CHANGE_DETAIL_PAGES
     + FLAG_EDIT_PAGES + SUBSCRIBER_TRANSACTION_PAGES + HANDLE_PAGES + COMPARISON_PAGES
     + STACK_DIALOG_PAGES + HARBORMASTER_LIST_PAGES + FEED_STORY_PAGES + USER_REVISION_PAGES
-    + COMMENT_DIALOG_PAGES,
+    + COMMENT_DIALOG_PAGES
+    + AUTHOR_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
     + NEW_CHANGES_PAGES + HARBORMASTER_PAGES + CHANGE_DETAIL_PAGES
     + FLAG_EDIT_PAGES + SUBSCRIBER_TRANSACTION_PAGES + HANDLE_PAGES + COMPARISON_PAGES
     + STACK_DIALOG_PAGES + HARBORMASTER_LIST_PAGES + FEED_STORY_PAGES + USER_REVISION_PAGES
-    + COMMENT_DIALOG_PAGES,
+    + COMMENT_DIALOG_PAGES
+    + AUTHOR_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
@@ -389,7 +403,8 @@ VIEWER_PAGES = {
     + CHANGE_DETAIL_PAGES + FLAG_EDIT_PAGES + SUBSCRIBER_TRANSACTION_PAGES + HANDLE_PAGES
     + COMPARISON_PAGES + STACK_DIALOG_PAGES + HARBORMASTER_LIST_PAGES + FEED_STORY_PAGES
     + USER_REVISION_PAGES
-    + COMMENT_DIALOG_PAGES,
+    + COMMENT_DIALOG_PAGES
+    + AUTHOR_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

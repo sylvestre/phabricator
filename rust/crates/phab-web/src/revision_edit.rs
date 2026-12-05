@@ -795,7 +795,8 @@ pub(crate) async fn edit_form<S: WebState>(
     }
     let revision = editable(state, &viewer, &id).await?;
     if style == Style::Phabricator && method == Method::GET {
-        return crate::revision_edit_page::render(state, &viewer, &headers, &revision).await;
+        return crate::revision_edit_page::render(state, &viewer, &headers, (&revision, None))
+            .await;
     }
     let request = LoginRequest::new(method, uri, headers, &body);
     respond(state, &viewer, (revision, None), request).await
@@ -868,6 +869,15 @@ pub(crate) async fn attach_form<S: WebState>(
         return Err(PageError::Fallback("new revisions from a diff"));
     }
     let revision = editable(state, &viewer, &id).await?;
+    if style == Style::Phabricator && method == Method::GET {
+        return crate::revision_edit_page::render(
+            state,
+            &viewer,
+            &headers,
+            (&revision, Some((&update.diff_phid, uri.path()))),
+        )
+        .await;
+    }
     let request = LoginRequest::new(method, uri, headers, &body);
     respond(state, &viewer, (revision, Some(update)), request).await
 }

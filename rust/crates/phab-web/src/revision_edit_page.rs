@@ -61,7 +61,7 @@ fn datasource(key: &str) -> (&'static str, &'static str) {
     clippy::too_many_lines,
     reason = "the handles of each type, then the tokens in the values' order"
 )]
-async fn tokens<S: WebState>(
+pub(crate) async fn tokens<S: WebState>(
     state: &S,
     viewer: &WebUser,
     values: &[String],
@@ -391,7 +391,7 @@ pub(crate) async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
-    revision: &Revision,
+    (revision, update): (&Revision, Option<(&str, &str)>),
 ) -> Result<Response, PageError> {
     let config = state.config();
     let can_manage = crate::favorites::has_application_capability(
@@ -472,7 +472,32 @@ pub(crate) async fn render<S: WebState>(
     let projects = list_control(1);
     let subscribers = list_control(2);
     let edit_uri = format!("/policy/edit/object/{}/", revision.phid);
-    let controls = vec![
+    let mut controls = Vec::new();
+    if let Some((diff_phid, _)) = update {
+        // The update's fields (`DifferentialRevisionUpdateTransaction`'s
+        // and the comment), then a divider before the edit fields.
+        controls.extend([
+            Control::Handles {
+                name: "update".to_owned(),
+                values: vec![diff_phid.to_owned()],
+            },
+            Control::Instructions(
+                "<p>Describe the updates you have made to the diff.</p>".to_owned(),
+            ),
+            Control::Remarkup {
+                label: "Comment".to_owned(),
+                name: "update.comment".to_owned(),
+                value: String::new(),
+                required: false,
+                chunk_threshold,
+            },
+            Control::Submit {
+                value: "Save Changes".to_owned(),
+            },
+            Control::Divider,
+        ]);
+    }
+    controls.extend([
         Control::EditText {
             label: "Title".to_owned(),
             name: "title".to_owned(),
@@ -532,8 +557,11 @@ pub(crate) async fn render<S: WebState>(
             value: "Save Changes".to_owned(),
             cancel_uri: format!("/D{id}"),
         },
-    ];
-    let heading = format!("Edit Revision D{id}: {}", revision.title);
+    ]);
+    let heading = match update {
+        Some(_) => format!("Update Revision D{id}: {}", revision.title),
+        None => format!("Edit Revision D{id}: {}", revision.title),
+    };
     let mut form_box = ObjectBox::new();
     form_box.header = Some(Header {
         action_links: vec![configure],
@@ -542,7 +570,10 @@ pub(crate) async fn render<S: WebState>(
     form_box.background = Some("phui-box-white-config".to_owned());
     let user_name = viewer.user.user_name.clone();
     let csrf = viewer.csrf_token.clone();
-    let action = format!("/differential/revision/edit/{id}/");
+    let action = match update {
+        Some((_, path)) => path.to_owned(),
+        None => format!("/differential/revision/edit/{id}/"),
+    };
     form_box.children = Box::new(move |resources: &mut Resources| {
         crate::phui::form::form_view_with(
             resources,

@@ -4244,3 +4244,96 @@ async fn comment_dialogs_render_in_the_phabricator_style() {
     }
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn the_authors_pages_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // A diff of D1 with two files, and one of alice's without a revision.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, lintStatus, unitStatus, lineCount, dateCreated, dateModified, \
+               viewPolicy) VALUES \
+             (30, 'PHID-DIFF-thirty', 1, '{ALICE_PHID}', 0, 0, 3, 1, 1, 'users'), \
+             (31, 'PHID-DIFF-thirtyone', NULL, '{ALICE_PHID}', 0, 0, 3, 1, 1, '{ALICE_PHID}'); \
+             INSERT INTO `{{ns}}_differential`.differential_changeset (id, phid, diffID, oldFile, \
+               filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, \
+               addLines, delLines, dateCreated, dateModified) VALUES \
+             (301, 'PHID-DCHG-thirtyone', 30, 'src/a.c', 'src/a.c', '[]', 2, 1, '{{}}', '[]', \
+               '[]', 1, 1, 1, 1), \
+             (302, 'PHID-DCHG-thirtytwo', 30, NULL, 'src/<b>.h', '[]', 1, 1, '{{}}', '[]', '[]', \
+               1, 0, 1, 1)"
+        ))
+        .await;
+    let crumbs = r#"<div class="phui-crumbs-view phui-crumbs-border"><a href="/differential/" class="phui-crumb-view phui-crumb-has-icon">"#;
+    assert_page_contains(
+        &test_db,
+        "/differential/diff/create/",
+        &[
+            "<title>\u{2699} Create Diff</title>",
+            crumbs,
+            r#"<div class="phui-info-view-body">Please use moz-phab, arc, or another Phabricator client to submit patches if you want them to be landable using <a href="" target="_blank">Lando</a>.</div>"#,
+            r#"<form class="" method="POST" enctype="multipart/form-data">"#,
+            "<textarea name=\"diff\" class=\"aphront-textarea-very-tall\" id=\"UQ0_0\">\n</textarea>",
+            r#"<div class="aphront-form-control grouped aphront-form-file-text"><label class="aphront-form-label" for="UQ0_1">Raw Diff From File</label><div class="aphront-form-input"><input type="file" name="diff-file" /></div></div>"#,
+            r#"<input name="differential:repository" class="jx-tokenizer-input""#,
+            r#"<input type="hidden" id="UQ0_5" name="viewPolicy" value="PHID-USER-smtgbo5evsea6efnaz7m" />"#,
+            "&quot;editURI&quot;:&quot;\\/policy\\/edit\\/type\\/DIFF\\/&quot;",
+            r#"<button type="submit" name="__submit__">Create Diff</button>"#,
+            "<tt>hg diff --git</tt>",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/differential/revision/update/1/",
+        &[
+            "<title>\u{2699} Update Diff</title>",
+            r#"<a href="/D1" class="phui-crumb-view"><span class="phui-crumb-name"> D1</span> </a>"#,
+            r#"<label class="aphront-form-label" for="UQ0_0">Updating Revision</label><div class="aphront-form-input"><a href="/D1" class="phui-handle">D1: One &lt;b&gt;</a></div>"#,
+            r#"<button type="submit" name="__submit__">Continue</button>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/differential/diff/30/changesets/",
+        &[
+            "<title>\u{2699} Query: All Changesets</title>",
+            r#"<a href="/D1" class="phui-crumb-view"><span class="phui-crumb-name"> D1</span> </a>"#,
+            r#"<a href="/differential/diff/30/" class="phui-crumb-view"><span class="phui-crumb-name"> Diff 30</span> </a>"#,
+            r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-object-box-collapsed application-search-results">"#,
+            r#"href="/differential/query/advanced/?query=all""#,
+            r#"<form class="" action="/differential/diff/30/changesets/" method="POST">"#,
+            r#"<option selected="selected" value="oldest">Creation (Oldest First)</option>"#,
+            r#"<a href="/differential/diff/30/changesets/query/all/" class="phui-list-item-href" data-sigil=""><span class="phui-list-item-name">All Changesets</span></a>"#,
+            r#"<td>Modified</td><td class="pri wide"><a href="/differential/changeset/?ref=301">src/a.c</a></td>"#,
+            r#"<tr class="alt"><td><span class="visual-only phui-icon-view phui-font-fa fa-plus create-color""#,
+            r#"<a href="/differential/changeset/?ref=302">src/&lt;b&gt;.h</a>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/differential/revision/attach/31/to/1/",
+        &[
+            "<span class=\"phui-header-header\">Update Revision D1: One &lt;b&gt;</span>",
+            r#"<form class="" action="/differential/revision/attach/31/to/1/" method="POST">"#,
+            r#"<div class="aphront-form-control grouped aphront-form-control-handles aphront-form-control-nolabel"><div class="aphront-form-input"><input type="hidden" name="update[]" value="PHID-DIFF-thirtyone" /></div></div><div class="aphront-form-instructions"><div class="phabricator-remarkup"><p>Describe the updates you have made to the diff.</p></div></div>"#,
+            r#"<textarea name="update.comment" class="remarkup-assist-textarea""#,
+            r#"<button type="submit" name="__submit__">Save Changes</button></div></div><div class="aphront-form-control grouped aphront-form-control-divider aphront-form-control-nolabel"><div class="aphront-form-input"><hr /></div></div>"#,
+        ],
+    )
+    .await;
+    // PHP fails on a diff without a revision; parameters are PHP's.
+    let response = get(&test_db, "/differential/diff/31/changesets/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the changesets of a diff without a revision"
+    );
+    let response = get(&test_db, "/differential/diff/create/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+    test_db.drop_databases().await;
+}

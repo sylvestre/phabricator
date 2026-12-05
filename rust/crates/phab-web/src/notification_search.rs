@@ -157,6 +157,8 @@ pub(crate) async fn render<S: WebState>(
         controls: controls(key),
         crumb_actions: Vec::new(),
         result_actions: vec![button],
+        table: false,
+        application_menu: None,
         pager: None,
         results: Box::new(move |_: &mut Resources| list),
     };

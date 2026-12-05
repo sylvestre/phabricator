@@ -257,6 +257,8 @@ pub(crate) async fn render<S: WebState>(
             disabled: false,
         }],
         result_actions: Vec::new(),
+        table: false,
+        application_menu: None,
         pager,
         results: Box::new(move |resources: &mut Resources| {
             let children = crate::home_page::global_upload_target(resources, config, storage);

@@ -237,6 +237,19 @@ pub(crate) enum Control {
         height: Option<&'static str>,
         read_only: bool,
     },
+    /// `AphrontFormFileControl`: a file upload.
+    File {
+        label: String,
+        name: String,
+    },
+    /// `AphrontFormHandlesControl` without a label: the values as hidden
+    /// inputs (`<name>[]`).
+    Handles {
+        name: String,
+        values: Vec<String>,
+    },
+    /// `AphrontFormDividerControl`: a rule.
+    Divider,
     /// HTML appended to the form as it is (`appendChild()`), which takes
     /// no ID.
     Html(String),
@@ -305,9 +318,12 @@ impl Control {
             | Self::IconSet { label, .. }
             | Self::FlagColors { label, .. }
             | Self::Radio { label, .. }
+            | Self::File { label, .. }
             | Self::TextArea { label, .. } => Some(label),
             Self::Submit { .. }
             | Self::SubmitCancel { .. }
+            | Self::Handles { .. }
+            | Self::Divider
             | Self::Instructions(_)
             | Self::Html(_) => None,
         }
@@ -326,6 +342,9 @@ impl Control {
             Self::IconSet { .. } => "phui-form-iconset-control",
             Self::Instructions(_) | Self::Html(_) => "",
             Self::Radio { .. } => "aphront-form-control-radio",
+            Self::File { .. } => "aphront-form-file-text",
+            Self::Handles { .. } => "aphront-form-control-handles",
+            Self::Divider => "aphront-form-control-divider",
             Self::Checkboxes { .. } => "aphront-form-control-checkbox",
             Self::Date { .. } => "aphront-form-control-date",
             Self::Submit { .. } | Self::SubmitCancel { .. } => "aphront-form-control-submit",
@@ -354,6 +373,25 @@ impl Control {
     )]
     fn input(&self, resources: &mut Resources, id: &str, user_name: &str) -> String {
         match self {
+            Self::File { name, .. } => phutil_tag(
+                "input",
+                &Attrs::new().with("type", "file").with("name", name),
+                None,
+            ),
+            Self::Handles { name, values } => values
+                .iter()
+                .map(|value| {
+                    phutil_tag(
+                        "input",
+                        &Attrs::new()
+                            .with("type", "hidden")
+                            .with("name", format!("{name}[]"))
+                            .with("value", value),
+                        None,
+                    )
+                })
+                .collect(),
+            Self::Divider => phutil_tag("hr", &Attrs::new(), None),
             Self::Radio {
                 name,
                 value,
@@ -1240,6 +1278,24 @@ pub(crate) fn form_view_with(
     hidden: &[(&str, &str)],
     controls: &[Control],
 ) -> String {
+    form_view_encoded(
+        resources,
+        (csrf_token, user_name),
+        (action, None),
+        hidden,
+        controls,
+    )
+}
+
+/// [`form_view_with()`] of a form with an encoding (`setEncType()`):
+/// `multipart/form-data` for file uploads.
+pub(crate) fn form_view_encoded(
+    resources: &mut Resources,
+    (csrf_token, user_name): (&str, &str),
+    (action, enctype): (Option<&str>, Option<&str>),
+    hidden: &[(&str, &str)],
+    controls: &[Control],
+) -> String {
     resources.require("phui-form-view-css");
     let mut rendered: String = hidden
         .iter()
@@ -1265,7 +1321,7 @@ pub(crate) fn form_view_with(
             .with("class", "")
             .with("action", action)
             .with("method", "POST")
-            .with("enctype", A::Null)
+            .with("enctype", enctype)
             .with("sigil", A::Null)
             .with("meta", A::Null)
             .with("id", A::Null),

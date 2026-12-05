@@ -435,6 +435,148 @@ fn cursor(query: Option<&str>) -> Result<Option<i64>, PageError> {
     crate::herald::cursor(query)
 }
 
+/// `DifferentialChangesetListController` in the Phabricator style: the
+/// "All Changesets" query of `DifferentialChangesetSearchEngine`, whose
+/// URIs are the diff's (`/differential/diff/<id>/changesets/`), its
+/// "Edit Query" Differential's, with the revision and the diff in the
+/// crumbs, and its results a table of the changesets' icons, change types
+/// and paths. More than a page of changesets is PHP's.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the engine of the diff, then its results, in PHP's order"
+)]
+async fn changeset_list_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (id, path): (&str, &str),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    use crate::phui::layout::Table;
+    use crate::search_page;
+    let id = parse_id(id)?;
+    let diff = load_diff(state, viewer, id).await?;
+    let base = format!("/differential/diff/{}/changesets/", diff.id);
+    // PHP fails on the crumbs of a diff without a revision.
+    let revision = diff
+        .revision_id
+        .filter(|id| *id != 0)
+        .ok_or(PageError::Fallback(
+            "the changesets of a diff without a revision",
+        ))?;
+    let crumbs = [
+        (format!("D{revision}"), format!("/D{revision}")),
+        (
+            format!("Diff {}", diff.id),
+            format!("/differential/diff/{}/", diff.id),
+        ),
+    ];
+    let crumbs: Vec<(&str, &str)> = crumbs
+        .iter()
+        .map(|(name, href)| (name.as_str(), href.as_str()))
+        .collect();
+    let engine = search_page::Engine {
+        class: "DifferentialChangesetSearchEngine",
+        base: &base,
+        application_uri: "/differential/",
+        parent_crumbs: &crumbs,
+        application: &DIFFERENTIAL,
+        builtins: &[("all", "All Changesets")],
+        can_export: false,
+        can_use_in_panel: false,
+        menu_crumb_actions: false,
+        more_navigation: &[],
+    };
+    let key = path
+        .strip_prefix(base.as_str())
+        .and_then(|rest| rest.strip_prefix("query/"))
+        .and_then(|rest| rest.strip_suffix('/'));
+    let (key, title) = engine.check(state, viewer, key, query).await?;
+    let changesets = phab_diff::storage::load_changeset_list(state.database(), diff.id)
+        .await
+        .map_err(harbormaster::internal)?;
+    if changesets.len() > PAGE_SIZE {
+        return Err(PageError::Fallback("more than a page of changesets"));
+    }
+    let rows: Vec<(&'static str, &'static str, &'static str, i64, String)> = changesets
+        .iter()
+        .map(|changeset| {
+            let (icon, color) = contents::path_icon(changeset);
+            (
+                icon,
+                color,
+                change_name(changeset.change_type),
+                changeset.id,
+                changeset.display_filename(),
+            )
+        })
+        .collect();
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    // `DifferentialController::buildApplicationMenu()`: the revisions'.
+    let application_menu = crate::revision_list::application_menu(state, viewer).await?;
+    let query = search_page::Query {
+        key,
+        title,
+        controls: vec![
+            Control::Select {
+                label: "Order By".to_owned(),
+                name: "order".to_owned(),
+                value: Some("oldest".to_owned()),
+                options: vec![
+                    ("newest".to_owned(), "Creation (Newest First)".to_owned()),
+                    ("oldest".to_owned(), "Creation (Oldest First)".to_owned()),
+                ],
+            },
+            Control::Submit {
+                value: "Search".to_owned(),
+            },
+        ],
+        crumb_actions: Vec::new(),
+        result_actions: Vec::new(),
+        table: true,
+        application_menu: Some(application_menu),
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| {
+            let rows = rows
+                .iter()
+                .map(|(icon, color, change, id, filename)| {
+                    vec![
+                        Some(
+                            crate::phui::views::Icon::new(format!("{icon} {color}"))
+                                .render(resources),
+                        ),
+                        Some((*change).to_owned()),
+                        Some(phutil_tag(
+                            "a",
+                            &Attrs::new()
+                                .with("href", format!("/differential/changeset/?ref={id}")),
+                            Some(&crate::diff_html::escape(filename)),
+                        )),
+                    ]
+                })
+                .collect();
+            Table {
+                headers: vec![String::new(), "Change".to_owned(), "Path".to_owned()],
+                column_classes: vec!["", "", "pri wide"],
+                rows,
+                zebra: true,
+                ..Table::default()
+            }
+            .render(resources)
+        }),
+    };
+    search_page::render(
+        state,
+        viewer,
+        headers,
+        path,
+        &engine,
+        &frame,
+        Resources::new(0),
+        query,
+    )
+}
+
 async fn changeset_list<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -478,10 +620,21 @@ async fn changeset_list<S: WebState>(
 pub(crate) async fn changesets<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(id): Path<String>,
-    uri: Uri,
+    (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return changeset_list_phabricator(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            (&id, uri.path()),
+            query.as_deref(),
+        )
+        .await;
+    }
     changeset_list(state.as_ref(), &viewer, &id, &uri, query.as_deref()).await
 }
 
@@ -490,12 +643,23 @@ pub(crate) async fn changesets<S: WebState>(
 pub(crate) async fn changeset_query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path((id, key)): Path<(String, String)>,
-    uri: Uri,
+    (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
     if key != "all" {
         return Err(PageError::Fallback("saved changeset queries"));
+    }
+    if style == Style::Phabricator {
+        return changeset_list_phabricator(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            (&id, uri.path()),
+            query.as_deref(),
+        )
+        .await;
     }
     changeset_list(state.as_ref(), &viewer, &id, &uri, query.as_deref()).await
 }
