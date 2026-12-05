@@ -32,6 +32,7 @@ pub(crate) async fn load_changesets<S: WebState>(
     changesets.reverse();
     changesets.sort_by_cached_key(Changeset::sort_key);
     for changeset in &changesets {
+        check_changeset(changeset)?;
         let simple = matches!(
             changeset.change_type,
             ChangeType::Add | ChangeType::Change | ChangeType::Delete
@@ -44,18 +45,24 @@ pub(crate) async fn load_changesets<S: WebState>(
         {
             return Err(PageError::Fallback("moved and copied files"));
         }
-        if changeset
-            .metadata
-            .as_object()
-            .is_some_and(|metadata| metadata.keys().any(|key| key.starts_with("attributes")))
-        {
-            return Err(PageError::Fallback("changesets with attributes"));
-        }
-        if changeset.filename.is_empty() || changeset.filename.starts_with('/') {
-            return Err(PageError::Fallback("unusual paths"));
-        }
     }
     Ok(changesets)
+}
+
+/// What a changeset's view can't show like PHP: attributes (generated
+/// files, whose icon and importance differ) and unusual paths.
+pub(crate) fn check_changeset(changeset: &Changeset) -> Result<(), PageError> {
+    if changeset
+        .metadata
+        .as_object()
+        .is_some_and(|metadata| metadata.keys().any(|key| key.starts_with("attributes")))
+    {
+        return Err(PageError::Fallback("changesets with attributes"));
+    }
+    if changeset.filename.is_empty() || changeset.filename.starts_with('/') {
+        return Err(PageError::Fallback("unusual paths"));
+    }
+    Ok(())
 }
 
 /// `getPathIconDetails()`.
@@ -63,6 +70,8 @@ pub(crate) fn path_icon(changeset: &Changeset) -> (&'static str, &'static str) {
     match changeset.change_type {
         ChangeType::Delete => ("fa-times", "delete-color"),
         ChangeType::Add => ("fa-plus", "create-color"),
+        ChangeType::MoveAway | ChangeType::Multicopy => ("fa-circle-o", "grey"),
+        ChangeType::MoveHere | ChangeType::CopyHere => ("fa-plus-circle", "create-color"),
         _ => {
             let icon = match changeset.file_type {
                 FileType::Text | FileType::Normal => "fa-file-text-o",
@@ -836,13 +845,22 @@ pub(crate) enum ListSource<'a> {
     /// A diff without a revision (`/differential/diff/<id>/`): no
     /// formation, no inline comments.
     Diff { id: i64 },
+    /// A changeset alone (`/differential/changeset/?ref=<id>`,
+    /// `setParser()`): its rendering and state from
+    /// `newChangesetResponse()`, the inline comment endpoint of its diff's
+    /// revision, no view URIs and no formation.
+    Standalone {
+        revision_id: Option<i64>,
+        rendered: String,
+        state: Value,
+    },
 }
 
 impl ListSource<'_> {
     /// The changeset's reference and the left and right of its metadata.
     fn reference(&self, index: usize, changeset: &Changeset) -> (String, Value) {
         match self {
-            Self::Revision { .. } | Self::Diff { .. } => {
+            Self::Revision { .. } | Self::Diff { .. } | Self::Standalone { .. } => {
                 let reference = changeset.id.to_string();
                 (reference.clone(), json!(reference))
             }
@@ -858,6 +876,8 @@ impl ListSource<'_> {
     fn view_uris(&self, reference: &str, changeset: &Changeset) -> Vec<(&'static str, String)> {
         let mut uris = Vec::new();
         match self {
+            // No standalone URI, no raw files.
+            Self::Standalone { .. } => {}
             // No raw files (`setRawFileURIs()`).
             Self::Diff { .. } => uris.push((
                 "standaloneURI",
@@ -903,7 +923,9 @@ impl ListSource<'_> {
 
     fn render_uri(&self) -> &str {
         match self {
-            Self::Revision { .. } | Self::Diff { .. } => "/differential/changeset/",
+            Self::Revision { .. } | Self::Diff { .. } | Self::Standalone { .. } => {
+                "/differential/changeset/"
+            }
             Self::Commit { render_uri, .. } => render_uri,
         }
     }
@@ -912,6 +934,7 @@ impl ListSource<'_> {
         match self {
             Self::Revision { target, .. } => format!("Diff {}", target.id),
             Self::Diff { id } => format!("Diff {id}"),
+            Self::Standalone { .. } => "Standalone View".to_owned(),
             Self::Commit { title, .. } => title.clone(),
         }
     }
@@ -927,6 +950,10 @@ impl ListSource<'_> {
                 (Some(format!("/diffusion/inline/edit/{commit_phid}/")), None)
             }
             Self::Diff { .. } => (None, None),
+            Self::Standalone { revision_id, .. } => (
+                revision_id.map(|id| format!("/differential/comment/inline/edit/{id}/")),
+                None,
+            ),
         }
     }
 }
@@ -1096,11 +1123,22 @@ pub(crate) fn changeset_list(
                 .with("sigil", "changeset-header"),
             Some(&format!("{copy_span}{name}")),
         );
-        let loading = phutil_tag(
-            "div",
-            &Attrs::new().with("id", &id),
-            Some(&div("differential-loading", "Loading...")),
-        );
+        // `setChangesetResponse()`, or the placeholder.
+        let (loading, autoload, loaded, state) = match source {
+            ListSource::Standalone {
+                rendered, state, ..
+            } => (rendered.clone(), Value::Null, true, state.clone()),
+            _ => (
+                phutil_tag(
+                    "div",
+                    &Attrs::new().with("id", &id),
+                    Some(&div("differential-loading", "Loading...")),
+                ),
+                json!(true),
+                false,
+                Value::Null,
+            ),
+        };
         let content = javelin_tag(
             resources,
             "div",
@@ -1139,7 +1177,7 @@ pub(crate) fn changeset_list(
                         "right": side,
                         "renderURI": source.render_uri(),
                         "ref": reference,
-                        "autoload": true,
+                        "autoload": autoload,
                         "displayPath": display_parts,
                         "icon": file_icon,
                         "pathParts": path_parts,
@@ -1149,8 +1187,8 @@ pub(crate) fn changeset_list(
                         "isLowImportance": is_low_importance(changeset),
                         "editorURITemplate": null,
                         "editorConfigureURI": "/settings/panel/editor/",
-                        "loaded": false,
-                        "changesetState": null,
+                        "loaded": loaded,
+                        "changesetState": state,
                         "showPathURI": show_path,
                         "showDirectoryURI": show_directory,
                     }),
@@ -1165,7 +1203,7 @@ pub(crate) fn changeset_list(
     resources.require("aphront-tooltip-css");
     // A list outside a formation view has none.
     let formation = match source {
-        ListSource::Diff { .. } => Value::Null,
+        ListSource::Diff { .. } | ListSource::Standalone { .. } => Value::Null,
         _ => json!(
             formation_id
                 .get_or_insert_with(|| resources.unique_id())
@@ -1184,7 +1222,7 @@ pub(crate) fn changeset_list(
             "formationViewID": formation,
             "inlineURI": inline_uri,
             "inlineListURI": inline_list_uri,
-            "isStandalone": null,
+            "isStandalone": matches!(source, ListSource::Standalone { .. }).then_some(true),
             "pht": strings,
         }),
     );

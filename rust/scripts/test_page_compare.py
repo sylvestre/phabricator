@@ -101,6 +101,11 @@ class PhabricatorPagesTest(unittest.TestCase):
         self.assertIn("/differential/revision/edit/", pages)
         self.assertNotIn("/differential/revision/edit/51/", pages)
 
+    def test_standalone_changesets_are_checked(self):
+        self.assertIn("/differential/changeset/?ref=8", page_compare.PHABRICATOR_PAGES)
+        _, pages = page_compare.phabricator_pages(["--viewer-pages", "emilio", "s"])
+        self.assertIn("/differential/changeset/?ref=91131", pages)
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

@@ -2707,3 +2707,118 @@ async fn the_revision_edit_form_renders_in_the_phabricator_style() {
     assert_eq!(fallback_reason(&response), "favorite policy projects");
     test_db.drop_databases().await;
 }
+
+/// The first case of the changeset oracle (`src/main.c`, changeset 101,
+/// with its hunks and PHP's parse cache) in diff 7 of D1.
+async fn insert_oracle_changeset(test_db: &TestDatabase) {
+    use base64::Engine as _;
+    let oracle: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("oracle/changeset.json")).unwrap();
+    let case = &oracle[0];
+    let changeset = &case["changeset"];
+    test_db
+        .execute(
+            "DROP TABLE IF EXISTS `{ns}_differential`.differential_changeset_parse_cache; \
+             CREATE TABLE `{ns}_differential`.differential_changeset_parse_cache ( \
+               id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, \
+               cacheIndex BINARY(12) NOT NULL, cache LONGBLOB NOT NULL, \
+               dateCreated INT UNSIGNED NOT NULL, UNIQUE KEY `key_cacheIndex` (cacheIndex)); \
+             INSERT INTO `{ns}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, lintStatus, unitStatus, lineCount, dateCreated, dateModified, \
+               viewPolicy) VALUES \
+             (7, 'PHID-DIFF-seven', 1, 'PHID-USER-smtgbo5evsea6efnaz7m', 0, 0, 3, 1, 1, \
+               'users')",
+        )
+        .await;
+    let database = test_db.database();
+    phab_db::sqlx::query(&format!(
+        "INSERT INTO {} (id, phid, diffID, oldFile, filename, awayPaths, changeType, fileType, \
+         metadata, oldProperties, newProperties, addLines, delLines, dateCreated, dateModified) \
+         VALUES (101, 'PHID-DCHG-oracle101', 7, ?, ?, ?, ?, 1, ?, '[]', '[]', ?, ?, 1, 1)",
+        database.table("differential", "differential_changeset")
+    ))
+    .bind(changeset["oldFile"].as_str())
+    .bind(changeset["filename"].as_str().unwrap())
+    .bind(changeset["awayPaths"].to_string())
+    .bind(changeset["changeType"].as_i64().unwrap())
+    .bind(changeset["metadata"].to_string())
+    .bind(changeset["addLines"].as_i64().unwrap())
+    .bind(changeset["delLines"].as_i64().unwrap())
+    .execute(database.pool())
+    .await
+    .unwrap();
+    for hunk in case["hunks"].as_array().unwrap() {
+        phab_db::sqlx::query(&format!(
+            "INSERT INTO {} (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, \
+             dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES (101, ?, ?, ?, \
+             ?, 'text', ?, 'byte', ?, 1, 1)",
+            database.table("differential", "differential_hunk")
+        ))
+        .bind(hunk["oldOffset"].as_i64().unwrap())
+        .bind(hunk["oldLen"].as_i64().unwrap())
+        .bind(hunk["newOffset"].as_i64().unwrap())
+        .bind(hunk["newLen"].as_i64().unwrap())
+        .bind(hunk["dataEncoding"].as_str())
+        .bind(hunk["changes"].as_str().unwrap().as_bytes())
+        .execute(database.pool())
+        .await
+        .unwrap();
+    }
+    let cache = base64::engine::general_purpose::STANDARD
+        .decode(case["cache"].as_str().unwrap())
+        .unwrap();
+    phab_db::sqlx::query(&format!(
+        "INSERT INTO {} (cacheIndex, cache, dateCreated) VALUES (?, ?, 1)",
+        database.table("differential", "differential_changeset_parse_cache")
+    ))
+    .bind(hash::digest_for_index(b"101"))
+    .bind(cache)
+    .execute(database.pool())
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn changesets_alone_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_oracle_changeset(&test_db).await;
+    assert_page_contains(
+        &test_db,
+        "/differential/changeset/?ref=101",
+        &[
+            "<title>\u{2699} Changeset View</title>",
+            r#"<a href="/D1" class="phui-crumb-view"><span class="phui-crumb-name"> D1</span> </a>"#,
+            r#"<a href="/differential/diff/7" class="phui-crumb-view"><span class="phui-crumb-name"> Diff 7</span> </a>"#,
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> src/main.c</span> </span>"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-gear phui-header-icon""#,
+            r#"<span class="phui-header-header">Standalone View</span>"#,
+            r#"<div class="changeset-view-content" data-sigil="changeset-view-content"><table class="differential-diff remarkup-code PhabricatorMonospaced diff-2up" data-sigil="differential-diff intercept-copy">"#,
+            // The parser's metadata come first.
+            r#"data-meta="0_0""#,
+            "&quot;autoload&quot;:null",
+            "&quot;loaded&quot;:true,&quot;changesetState&quot;:{&quot;undoTemplates&quot;",
+            "&quot;rendererKey&quot;:&quot;2up&quot;",
+            "&quot;inlineURI&quot;:&quot;\\/differential\\/comment\\/inline\\/edit\\/1\\/&quot;,&quot;inlineListURI&quot;:null,&quot;isStandalone&quot;:true",
+        ],
+    )
+    .await;
+    // What the Ajax answer leaves to PHP goes to PHP here too.
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_changeset_parse_cache")
+        .await;
+    let response = get(&test_db, "/differential/changeset/?ref=101", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "changesets PHP has not rendered yet"
+    );
+    let response = get(
+        &test_db,
+        "/differential/changeset/?ref=101&x=1",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+    test_db.drop_databases().await;
+}

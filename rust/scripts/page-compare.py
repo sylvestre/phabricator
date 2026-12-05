@@ -203,6 +203,13 @@ REVISION_EDIT_PAGES = [
     "/differential/revision/edit/", "/differential/revision/attach/1/to/1/",
 ]
 
+# Changesets alone: of dev revisions (D7), of diffs without a revision
+# (diff 9's moved files) and of the imported Mozilla revisions; those with
+# inline comments are PHP's. PHP fills their parse caches as it renders
+# them, which Rust reads: its pages come first here.
+CHANGESET_PAGES = [f"/differential/changeset/?ref={id}" for id in (
+    8, 9, 11, 12, 91021, 91131, 91200, 91300, 91400, 91500)]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -223,20 +230,21 @@ PHABRICATOR_PAGES = [
     "/D51",
 ] + (REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("alice") + LIST_PAGES
      + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_ADJACENT_PAGES
-     + STORY_PAGES + REVISION_EDIT_PAGES + ["/differential/revision/edit/51/"])
+     + STORY_PAGES + REVISION_EDIT_PAGES + ["/differential/revision/edit/51/"]
+     + CHANGESET_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
     "alice": PHABRICATOR_PAGES,
     "emilio": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("emilio") + LIST_PAGES
-    + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES,
+    + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
-    + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES,
+    + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
-    + REVISION_EDIT_PAGES,
+    + REVISION_EDIT_PAGES + CHANGESET_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

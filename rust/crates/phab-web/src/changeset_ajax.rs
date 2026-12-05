@@ -1085,6 +1085,26 @@ pub(crate) fn response(rendering: &Rendering<'_>, block: i64) -> Result<Value, P
     Ok(Value::Object(answer))
 }
 
+/// `newChangesetResponse()` of a changeset shown alone: the rendering,
+/// whose metadata are the page's first (`0_<n>`), the metadata, and the
+/// state the changeset view keeps (`changesetState`).
+pub(crate) fn standalone(
+    rendering: &Rendering<'_>,
+) -> Result<(String, Vec<Value>, Value), PageError> {
+    let mut meta = Metadata::new(0);
+    let changeset = render(rendering, &mut meta)?;
+    let mut state = Map::new();
+    state.insert("undoTemplates".to_owned(), Value::Object(undo_templates()));
+    state.insert("rendererKey".to_owned(), json!("2up"));
+    state.insert("highlight".to_owned(), Value::Null);
+    state.insert("characterEncoding".to_owned(), Value::Null);
+    state.insert("requestDocumentEngineKey".to_owned(), Value::Null);
+    state.insert("responseDocumentEngineKey".to_owned(), Value::Null);
+    state.insert("availableDocumentEngineKeys".to_owned(), json!(["source"]));
+    state.insert("isHidden".to_owned(), json!(rendering.is_hidden));
+    Ok((changeset, meta.entries, Value::Object(state)))
+}
+
 /// The text of the side, as the document engines get it
 /// (`getRawDocumentEngineData()`).
 fn document_data(side: &[(i64, Option<LineSpec>)]) -> String {
