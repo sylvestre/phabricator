@@ -172,6 +172,12 @@ class PhabricatorPagesTest(unittest.TestCase):
         for name in ("emilio", "valentin", "bob"):
             self.assertIn("/D9148?vs=9212", page_compare.VIEWER_PAGES[name])
 
+    def test_stack_dialogs_are_checked(self):
+        self.assertIn("/search/rel/revision.has-parent/PHID-DREV-pw4eh5zhfr66pkgngvgf/",
+                      page_compare.PHABRICATOR_PAGES)
+        self.assertIn("/search/rel/revision.has-child/PHID-DREV-edjtusnk22iepdwjfktk/",
+                      page_compare.VIEWER_PAGES["bob"])
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

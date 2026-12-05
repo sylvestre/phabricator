@@ -19,6 +19,11 @@
 //! without `__form__`, which PHP answers with the dialog again, and shows a
 //! confirmation whose post is PHP's form post.
 //!
+//! In the Phabricator style, the dialog is PHP's page
+//! (`PhabricatorObjectSelectorDialog`, a resizable dialog drawn as a `div`
+//! around its search form and its form of buttons), with the selector's
+//! behavior and the related revisions' handles; the posts are the same.
+//!
 //! Left to PHP (`421`, before writing): objects other than revisions,
 //! related commits (`revision.has-commit`, which the Rust editor doesn't
 //! write), workflow (Ajax) requests, invalid CSRF tokens, PHIDs which are
@@ -52,6 +57,7 @@ use crate::login::request::LoginRequest;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{datasource, revision_edit, system, transactions, web_edit};
 
@@ -346,9 +352,14 @@ async fn transaction<S: WebState>(
 }
 
 /// `GET|POST /search/rel/{relationshipKey}/{sourcePHID}/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the extractors of the route, with the page style"
+)]
 pub(crate) async fn dialog<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path((key, phid)): Path<(String, String)>,
     method: Method,
     uri: Uri,
@@ -360,6 +371,16 @@ pub(crate) async fn dialog<S: WebState>(
         return Err(PageError::Fallback("a workflow request"));
     }
     let (revision, relationship) = load(state, &viewer, (&key, &phid)).await?;
+    if style == Style::Phabricator && method == Method::GET {
+        return dialog_phabricator(
+            state,
+            &viewer,
+            &headers,
+            (&revision, relationship, &key),
+            uri.query(),
+        )
+        .await;
+    }
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let context = (&revision, relationship, &uri);
     if request.is_post() && request.exists("__form__") {
@@ -373,6 +394,10 @@ pub(crate) async fn dialog<S: WebState>(
     }
     if request.exists("__ajax__") || request.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));
+    }
+    // PHP's dialog posts its form; Rust's own posts are the modern page's.
+    if style == Style::Phabricator {
+        return Err(PageError::Fallback("posts without the form"));
     }
     if !request.is_post() {
         // `canUndoRelationship()`: the current revisions are selected.
@@ -418,6 +443,317 @@ pub(crate) async fn dialog<S: WebState>(
             page(state, &viewer, context, (&selected, &initial), shown).await
         }
     }
+}
+
+/// `getFilters()` of the relationship's source, and the one selected.
+const FILTERS: [(&str, &str); 4] = [
+    ("assigned", "Assigned to Me"),
+    ("created", "Created By Me"),
+    ("open", "All Open Objects"),
+    ("all", "All Objects"),
+];
+
+/// The related objects' data for the selector
+/// (`PhabricatorHandleObjectSelectorDataView`), in the edges' order: the
+/// revisions the viewer can't see are restricted, without a URI.
+async fn selector_handles<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    current: &[Phid],
+) -> Result<serde_json::Map<String, Value>, PageError> {
+    let handles = harbormaster::load_handles(state, &Scope::new(state, viewer), current).await?;
+    let hidden_phids: Vec<Phid> = current
+        .iter()
+        .filter(|phid| harbormaster::handle(&handles, phid).uri.is_none())
+        .cloned()
+        .collect();
+    let existing = if hidden_phids.is_empty() {
+        std::collections::HashSet::new()
+    } else {
+        phab_app_harbormaster::web::existing(state.database(), &hidden_phids)
+            .await?
+            .unwrap_or_default()
+    };
+    let mut selected = serde_json::Map::new();
+    for phid in current {
+        let handle = harbormaster::handle(&handles, phid);
+        let (name, uri) = match &handle.uri {
+            Some(uri) => (handle.full_name.clone(), json!(uri)),
+            None if phid.phid_type() == PhidType::REVISION && existing.contains(phid) => {
+                ("Restricted Differential Revision".to_owned(), Value::Null)
+            }
+            None => return Err(PageError::Fallback("related objects which don't exist")),
+        };
+        selected.insert(
+            phid.to_string(),
+            json!({ "phid": phid.as_str(), "name": name, "uri": uri }),
+        );
+    }
+    Ok(selected)
+}
+
+/// `GET /search/rel/<key>/<phid>/` in the Phabricator style: the
+/// controller's `PhabricatorObjectSelectorDialog` as a page, with the
+/// related revisions' handles.
+#[expect(
+    clippy::too_many_lines,
+    reason = "`buildDialog()`, then the dialog's `render()`, in PHP's order"
+)]
+async fn dialog_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (revision, relationship, key): (&Revision, Relationship, &str),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    use crate::phui::page::{self, Chrome};
+    use crate::phui::views::{Crumb, Header};
+    use crate::phui::{A, Attrs, Resources, div, javelin_tag, phutil_tag};
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    // `canUndoRelationship()`: the related revisions are selected.
+    let current = edges::load_destination_phids(
+        state.database(),
+        std::slice::from_ref(&revision.phid),
+        &[relationship.edge_type],
+        None,
+    )
+    .await?;
+    let selected = selector_handles(state, viewer, &current).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let escape = crate::diff_html::escape;
+
+    // `buildDialog()`: the nodes, the search form and the boxes.
+    let [
+        filter_id,
+        query_id,
+        results_id,
+        current_id,
+        search_id,
+        form_id,
+    ] = std::array::from_fn(|_| resources.unique_id());
+    resources.require("phabricator-object-selector-css");
+    let options: String = FILTERS
+        .iter()
+        .map(|(value, label)| {
+            phutil_tag(
+                "option",
+                &Attrs::new()
+                    .with("value", *value)
+                    .with("selected", (*value == "created").then_some("selected")),
+                Some(&escape(label)),
+            )
+        })
+        .collect();
+    let cells = format!(
+        "{}{}",
+        phutil_tag(
+            "td",
+            &Attrs::new().with("class", "phabricator-object-selector-search-filter"),
+            Some(&phutil_tag(
+                "select",
+                &Attrs::new().with("id", &filter_id),
+                Some(&options)
+            )),
+        ),
+        phutil_tag(
+            "td",
+            &Attrs::new().with("class", "phabricator-object-selector-search-text"),
+            Some(&phutil_tag(
+                "input",
+                &Attrs::new().with("id", &query_id).with("type", "text"),
+                None
+            )),
+        )
+    );
+    let search_box = page::form(
+        &mut resources,
+        &viewer.csrf_token,
+        Attrs::new()
+            .with("method", "POST")
+            .with("action", A::Null)
+            .with("id", &search_id),
+        &phutil_tag(
+            "table",
+            &Attrs::new().with("class", "phabricator-object-selector-search"),
+            Some(&phutil_tag("tr", &Attrs::new(), Some(&cells))),
+        ),
+    );
+    let result_box = phutil_tag(
+        "div",
+        &Attrs::new()
+            .with("class", "phabricator-object-selector-results")
+            .with("id", &results_id),
+        Some(""),
+    );
+    let attached_box = div(
+        "phabricator-object-selector-current",
+        &div(
+            "phabricator-object-selector-currently-attached",
+            &format!(
+                "{}{}",
+                div(
+                    "phabricator-object-selector-header",
+                    &escape(relationship.header)
+                ),
+                phutil_tag("div", &Attrs::new().with("id", &current_id), None)
+            ),
+        ),
+    );
+    let phids: Vec<&str> = selected.keys().map(String::as_str).collect();
+    let mut hidden = vec![("phids", phids.join(";"))];
+    if !current.is_empty() {
+        let initial: Vec<String> = current.iter().map(ToString::to_string).collect();
+        hidden.push(("initialPHIDs", initial.join(", ")));
+    }
+    resources.init_behavior_with(
+        "phabricator-object-selector",
+        json!({
+            "filter": filter_id,
+            "query": query_id,
+            "search": search_id,
+            "results": results_id,
+            "current": current_id,
+            "form": form_id,
+            "exclude": revision.phid.as_str(),
+            "uri": format!("/search/source/{key}/{}/", revision.phid),
+            "handles": if selected.is_empty() { json!([]) } else { Value::Object(selected) },
+            "maximum": null,
+        }),
+    );
+
+    // `AphrontDialogView::render()`, as a `div` (`setRenderDialogAsDiv()`):
+    // the buttons, the form around them, the header and the resize handle.
+    resources.require("aphront-dialog-view-css");
+    let submit = javelin_tag(
+        &mut resources,
+        "button",
+        Attrs::new()
+            .with("name", "__submit__")
+            .with("sigil", "__default__")
+            .with("type", "submit")
+            .with("meta", A::Meta(json!([]))),
+        Some(&escape(relationship.button)),
+    );
+    let cancel = javelin_tag(
+        &mut resources,
+        "a",
+        Attrs::new()
+            .with("href", format!("/D{}", revision.id))
+            .with("class", "button button-grey")
+            .with("name", "__cancel__")
+            .with("sigil", "jx-workflow-button")
+            .with("meta", A::Meta(json!([]))),
+        Some("Cancel"),
+    );
+    let mut inputs = phutil_tag(
+        "input",
+        &Attrs::new()
+            .with("type", "hidden")
+            .with("name", "__dialog__")
+            .with("value", "1"),
+        None,
+    );
+    for (name, value) in hidden {
+        inputs.push_str(&javelin_tag(
+            &mut resources,
+            "input",
+            Attrs::new()
+                .with("type", "hidden")
+                .with("name", name)
+                .with("value", value)
+                .with("sigil", "aphront-dialog-application-input"),
+            None,
+        ));
+    }
+    let buttons = page::form(
+        &mut resources,
+        &viewer.csrf_token,
+        Attrs::new()
+            .with("action", A::Null)
+            .with("method", "POST")
+            .with("id", &form_id),
+        &format!("{inputs}{submit}{cancel}"),
+    );
+    let header = Header::new(relationship.title).render(&mut resources);
+    let resize = javelin_tag(
+        &mut resources,
+        "div",
+        Attrs::new()
+            .with("class", "aphront-dialog-resize")
+            .with("sigil", "jx-dialog-resize")
+            .with(
+                "meta",
+                A::Meta(json!({ "resizeX": true, "resizeY": results_id })),
+            ),
+        None,
+    );
+    let content = format!(
+        "{}{}{}",
+        div("aphront-dialog-head", &header),
+        div(
+            "aphront-dialog-body grouped",
+            &format!("{search_box}{result_box}{attached_box}")
+        ),
+        div("aphront-dialog-tail grouped", &format!("{buttons}{resize}"))
+    );
+    let dialog = javelin_tag(
+        &mut resources,
+        "div",
+        Attrs::new()
+            .with(
+                "class",
+                "aphront-dialog-view phabricator-object-selector-dialog",
+            )
+            .with("sigil", "jx-dialog")
+            .with("role", "dialog"),
+        Some(&content),
+    );
+    let crumbs = crate::phui::views::crumbs(
+        &mut resources,
+        &[],
+        &[
+            Crumb {
+                name: "Search".to_owned(),
+                href: Some("/search/".to_owned()),
+                icon: Some(system::search::SEARCH_DIALOG.icon.to_owned()),
+            },
+            Crumb {
+                name: relationship.title.to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        false,
+    );
+    let page = page::Page {
+        title: relationship.title.to_owned(),
+        application: &system::search::SEARCH_DIALOG,
+        crumb_actions: Vec::new(),
+        crumbs: Vec::new(),
+        crumbs_border: false,
+        nav: None,
+        application_menu: Vec::new(),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(
+        &mut resources,
+        state.config(),
+        &page,
+        &format!("{crumbs}{dialog}"),
+        headers,
+    )?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 /// The filter of the selector (`getFilters()`): the Ferret document's

@@ -181,7 +181,7 @@ async fn names<S: WebState>(state: &S, viewer: &WebUser, phid: &Phid) -> Result<
 
 /// `PhabricatorSearchApplication`, as the chrome of its dialogs' pages,
 /// whose titles name no application.
-const SEARCH_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
+pub(crate) const SEARCH_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
     class: APPLICATION,
     name: "",
     icon: "fa-search",

@@ -3871,3 +3871,72 @@ async fn handle_dialogs_render_in_the_phabricator_style() {
     .await;
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn the_stack_dialogs_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // D2's parents: D3, which alice sees, and D4, which only bob sees.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
+             (3, 'Parent', 'PHID-DREV-three', 'published', '', '', '{BOB_PHID}', 1, 1, '{{}}', \
+               'k', 'users', 'users', '{{}}', 'PHID-DIFF-x'), \
+             (4, 'Hidden', 'PHID-DREV-four', 'needs-review', '', '', '{BOB_PHID}', 1, 1, \
+               '{{}}', 'k', '{BOB_PHID}', '{BOB_PHID}', '{{}}', 'PHID-DIFF-y'); \
+             INSERT INTO `{{ns}}_differential`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-DREV-two', 5, 'PHID-DREV-three', 1, 0), \
+             ('PHID-DREV-two', 5, 'PHID-DREV-four', 1, 1), \
+             ('PHID-DREV-three', 6, 'PHID-DREV-two', 1, 0), \
+             ('PHID-DREV-four', 6, 'PHID-DREV-two', 1, 0)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/search/rel/revision.has-parent/PHID-DREV-two/",
+        &[
+            "<title>Edit Parent Revisions</title>",
+            r#"<span class="phui-crumb-name"> Search</span>"#,
+            r#"<div class="aphront-dialog-view phabricator-object-selector-dialog" role="dialog" data-sigil="jx-dialog"><div class="aphront-dialog-head">"#,
+            r#"<form method="POST" id="UQ0_4"><input type="hidden" name="__csrf__""#,
+            r#"<select id="UQ0_0"><option value="assigned">Assigned to Me</option><option value="created" selected="selected">Created By Me</option>"#,
+            r#"<div class="phabricator-object-selector-header">Current Parent Revisions</div><div id="UQ0_3"></div>"#,
+            r#"name="initialPHIDs" value="PHID-DREV-"#,
+            "PHID-DREV-three",
+            "PHID-DREV-four",
+            r#"<button name="__submit__" type="submit" data-sigil="__default__" data-meta="0_0">Save Parent Revisions</button><a href="/D2" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_1">Cancel</a></form><div class="aphront-dialog-resize" data-sigil="jx-dialog-resize" data-meta="0_2"></div>"#,
+            "{&quot;resizeX&quot;:true,&quot;resizeY&quot;:&quot;UQ0_2&quot;}",
+            "&quot;name&quot;:&quot;Restricted Differential Revision&quot;,&quot;uri&quot;:null",
+            "&quot;name&quot;:&quot;D3: Parent&quot;,&quot;uri&quot;:&quot;\\/D3&quot;",
+        ],
+    )
+    .await;
+    // No child: no handles, no initial PHIDs.
+    let response = get(
+        &test_db,
+        "/search/rel/revision.has-child/PHID-DREV-two/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains("<title>Edit Child Revisions</title>"),
+        "{page}"
+    );
+    assert!(page.contains(r#"name="phids" value="""#), "{page}");
+    assert!(!page.contains("initialPHIDs"), "{page}");
+    assert!(page.contains("&quot;handles&quot;:[]"), "{page}");
+    let response = get(
+        &test_db,
+        "/search/rel/revision.has-child/PHID-DREV-two/?x=1",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+    test_db.drop_databases().await;
+}
