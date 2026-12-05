@@ -3733,3 +3733,37 @@ async fn close_details_render_in_the_phabricator_style() {
     .await;
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn handle_dialogs_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    assert_page_contains(
+        &test_db,
+        "/search/handle/PHID-DREV-two/",
+        &[
+            "<title>Handle: PHID-DREV-two</title>",
+            r#"<a href="/search/" class="phui-crumb-view phui-crumb-has-icon"><span class="visual-only phui-icon-view phui-font-fa fa-search""#,
+            r#"<form action="/search/handle/PHID-DREV-two/" method="POST" class="aphront-dialog-view  aphront-dialog-view-width-form" role="dialog" data-sigil="jx-dialog">"#,
+            r#"<tr><td class="header">PHID</td><td class="wide">PHID-DREV-two</td></tr><tr class="alt"><td class="header">PHID Type</td><td class="wide">DREV</td></tr>"#,
+            r#"<td class="header">Icon</td><td class="wide"><span class="visual-only phui-icon-view phui-font-fa fa-cog" data-meta="0_1" aria-hidden="true"></span></td>"#,
+            r#"<td class="header">Tag</td><td class="wide"><a href="/D2" class="phui-tag-view phui-tag-type-shade phui-tag-blue phui-tag-shade phui-tag-icon-view "><span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-cog" data-meta="0_2" aria-hidden="true"></span>D2: Bug 123 - Two</span></a></td>"#,
+            r#"<td class="header">Link</td><td class="wide"><a href="/D2" class="phui-handle">D2: Bug 123 - Two</a></td>"#,
+            r#"<a href="/D2" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Done</a>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/search/handle/PHID-USER-smtgbo5evsea6efnaz7m/",
+        &[
+            r#"<td class="header">Full Name</td><td class="wide">alice (Alice Liddell)</td>"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-user" data-meta="0_2" aria-hidden="true"></span>alice</span></a>"#,
+            r#"<a href="/p/alice/" class="phui-handle phui-link-person">alice</a>"#,
+        ],
+    )
+    .await;
+    test_db.drop_databases().await;
+}

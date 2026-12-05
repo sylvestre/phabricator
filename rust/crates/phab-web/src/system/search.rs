@@ -179,12 +179,186 @@ async fn names<S: WebState>(state: &S, viewer: &WebUser, phid: &Phid) -> Result<
     ))
 }
 
+/// `PhabricatorSearchApplication`, as the chrome of its dialogs' pages,
+/// whose titles name no application.
+const SEARCH_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
+    class: APPLICATION,
+    name: "",
+    icon: "fa-search",
+    glyph: "",
+    searchable: false,
+    help: &[],
+};
+
+/// `PHUITagView::getShadeMap()`: the colors a handle's tag may have
+/// (`setTagColor()` ignores the others).
+const SHADES: [&str; 11] = [
+    "red",
+    "orange",
+    "yellow",
+    "blue",
+    "indigo",
+    "violet",
+    "green",
+    "grey",
+    "pink",
+    "checkered",
+    "disabled",
+];
+
+/// The handle's icon and tag color (`getIcon()`, `getTagColor()`), as the
+/// PHID types' `loadHandles()` set them.
+async fn icon_and_color<S: WebState>(
+    state: &S,
+    phid: &Phid,
+) -> Result<(String, &'static str), PageError> {
+    let database = state.database();
+    Ok(match phid.phid_type() {
+        PhidType::USER => {
+            let users =
+                phab_auth::user::load_users_by_phid(database, std::slice::from_ref(phid)).await?;
+            if users.iter().any(|user| user.is_mailing_list) {
+                return Err(PageError::Fallback("handles of mailing lists"));
+            }
+            let profile = phab_app_people::profile::load_profile(database, phid).await?;
+            let icon = profile
+                .icon_class()
+                .ok_or(PageError::Fallback("unusual profile icons"))?;
+            (icon.to_owned(), "blue")
+        }
+        PhidType::PROJECT => {
+            let project =
+                phab_app_project::storage::load_by_phid(database, std::slice::from_ref(phid))
+                    .await?
+                    .pop()
+                    .ok_or(PageError::NotFound)?;
+            if project.is_milestone() {
+                return Err(PageError::Fallback("handles of milestones"));
+            }
+            let icons = phab_app_project::typeahead::Icons::load(state.config());
+            let icon = icons
+                .display_icon(&project)
+                .and_then(|icon| icon.as_str().map(str::to_owned))
+                .ok_or(PageError::Fallback("unusual project icons"))?;
+            let color = SHADES
+                .iter()
+                .find(|shade| **shade == project.color)
+                .copied()
+                .unwrap_or("blue");
+            (icon, color)
+        }
+        PhidType::REVISION => ("fa-cog".to_owned(), "blue"),
+        _ => return Err(PageError::Fallback("handles of other objects")),
+    })
+}
+
+/// `GET /search/handle/{phid}/` in the Phabricator style: the dialog as a
+/// page, the handle's properties in a table, with its icon, tag and link.
+async fn handle_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &axum::http::HeaderMap,
+    (phid, names, path): (&Phid, Names, &str),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    use crate::phui::views::{Crumb, Dialog, Icon, LazyHtml, Tag};
+    if let Some(reason) = crate::phui::page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    let (icon, color) = icon_and_color(state, phid).await?;
+    let is_user = phid.phid_type() == PhidType::USER;
+    let link = if is_user {
+        let handles =
+            crate::page_handles::PageHandles::load(state, viewer, std::slice::from_ref(phid))
+                .await?;
+        handles.link(&mut crate::phui::Resources::new(0), phid, false)?
+    } else {
+        crate::hovercard::handle_link(
+            &mut crate::phui::Resources::new(0),
+            &crate::hovercard::Handle {
+                phid: phid.clone(),
+                name: names.full_name.clone(),
+                uri: names.uri.clone(),
+                closed: names.closed,
+                is_user: false,
+            },
+            false,
+        )
+    };
+    let escape = crate::diff_html::escape;
+    let phid_text = phid.as_str().to_owned();
+    let link_name = if is_user {
+        names.name.clone()
+    } else {
+        names.full_name.clone()
+    };
+    let cancel_uri = names.uri.clone();
+    let table = LazyHtml(Arc::new(move |resources| {
+        let icon_html = Icon::new(icon.clone()).render(resources);
+        let tag = Tag {
+            name: link_name.clone(),
+            icon: Some(icon.clone()),
+            color: Some(color.to_owned()),
+            href: Some(names.uri.clone()),
+            ..Tag::default()
+        }
+        .render(resources);
+        let rows = [
+            ("PHID", escape(&phid_text)),
+            ("PHID Type", escape(phid_text.get(5..9).unwrap_or_default())),
+            ("URI", escape(&names.uri)),
+            ("Icon", icon_html),
+            ("Object Name", escape(&names.object_name)),
+            ("Name", escape(&names.name)),
+            ("Full Name", escape(&names.full_name)),
+            ("Tag", tag),
+            ("Link", link.clone()),
+        ];
+        crate::phui::layout::Table {
+            column_classes: vec!["header", "wide"],
+            rows: rows
+                .into_iter()
+                .map(|(key, value)| vec![Some(key.to_owned()), Some(value)])
+                .collect(),
+            zebra: true,
+            ..crate::phui::layout::Table::default()
+        }
+        .render(resources)
+    }));
+    let dialog = Dialog {
+        title: format!("Handle: {phid}"),
+        submit_uri: Some(path.to_owned()),
+        width_form: true,
+        children: Some(table),
+        cancel_uri,
+        cancel_text: "Done".to_owned(),
+        ..Dialog::default()
+    };
+    let crumbs = vec![Crumb {
+        name: "Search".to_owned(),
+        href: Some("/search/".to_owned()),
+        icon: Some(SEARCH_DIALOG.icon.to_owned()),
+    }];
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        headers,
+        &dialog,
+        (&SEARCH_DIALOG, crumbs),
+    )
+    .await
+}
+
 /// `GET /search/handle/{phid}/`.
 pub(crate) async fn handle<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
     Path(phid): Path<String>,
-    uri: Uri,
+    (uri, headers): (Uri, axum::http::HeaderMap),
 ) -> Result<Response, PageError> {
     if crate::transactions::is_ajax(uri.query()) {
         return Err(PageError::Fallback("a workflow request"));
@@ -193,6 +367,16 @@ pub(crate) async fn handle<S: WebState>(
     viewer.require_application(state, APPLICATION).await?;
     let phid = Phid::new(phid.as_str());
     let names = names(state, &viewer, &phid).await?;
+    if style == crate::style::Style::Phabricator {
+        return handle_phabricator(
+            state,
+            &viewer,
+            &headers,
+            (&phid, names, uri.path()),
+            uri.query(),
+        )
+        .await;
+    }
     let link = harbormaster::link_html(&names.full_name, Some(&names.uri), names.closed);
     let properties = vec![
         Property::text("PHID", phid.as_str()),
