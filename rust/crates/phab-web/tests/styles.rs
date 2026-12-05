@@ -3700,3 +3700,36 @@ async fn subscribers_of_a_transaction_render_in_the_phabricator_style() {
     .await;
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn close_details_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (43, 'PHID-XACT-DREV-close0001', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', NULL, 0, 'differential.revision.close', 'false', 'true', \
+               '{{\"source\":\"daemon\"}}', \
+               '{{\"revisionMatchData\":{{\"usedURI\":false,\"foundURI\":null,\
+                 \"matchHashType\":\"gtcm\",\"matchHashValue\":\"abc\"}}}}', 1000, 1000)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/differential/revision/closedetails/PHID-XACT-DREV-close0001/",
+        &[
+            "<title>Commit Close Explanation</title>",
+            r#"<a href="/differential/" class="phui-crumb-view phui-crumb-has-icon"><span class="visual-only phui-icon-view phui-font-fa fa-cog""#,
+            r#"<form method="POST" class="aphront-dialog-view " role="dialog" data-sigil="jx-dialog">"#,
+            "<p class=\"aphront-dialog-view-paragraph\">We didn&#039;t find a &quot;Differential Revision&quot; field in the commit message.\nThis commit and the active diff of <a href=\"/D2\">D2</a> had the same commit hash (abc) so we linked this commit to <a href=\"/D2\">D2</a>.</p>",
+            r#"<a href="/D2" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Cancel</a>"#,
+        ],
+    )
+    .await;
+    test_db.drop_databases().await;
+}

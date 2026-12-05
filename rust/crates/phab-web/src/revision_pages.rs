@@ -77,6 +77,7 @@ fn match_explanation(data: Option<&Value>, link: &str) -> Option<String> {
         Some(_) => return None,
     };
     let text = |key: &str| php_text(data.get(key)).map(|text| diff_html::escape(&text));
+    let raw = |key: &str| php_text(data.get(key));
     if data.get("usedURI").is_some_and(php::is_truthy) {
         return Some(format!(
             "We found a \"Differential Revision\" field with value \"{}\" in the commit message, \
@@ -84,20 +85,22 @@ fn match_explanation(data: Option<&Value>, link: &str) -> Option<String> {
             text("foundURI")?,
         ));
     }
+    // `phutil_implode_html()` escapes the sentences which are text; the
+    // one with the revision's link is HTML, whose values `pht()` escaped.
     let mut why = Vec::new();
     if data.get("foundURI").is_some_and(php::is_truthy) {
-        why.push(format!(
+        why.push(diff_html::escape(&format!(
             "We found a \"Differential Revision\" field with value \"{}\" in the commit message, \
              but the domain on this URI did not match the configured domain for this install, \
              \"{}\", so we ignored it under the assumption that it refers to some third-party \
              revision.",
-            text("foundURI")?,
-            text("validDomain")?,
-        ));
+            raw("foundURI")?,
+            raw("validDomain")?,
+        )));
     } else {
-        why.push(
-            "We didn't find a \"Differential Revision\" field in the commit message.".to_owned(),
-        );
+        why.push(diff_html::escape(
+            "We didn't find a \"Differential Revision\" field in the commit message.",
+        ));
     }
     // `switch` compares loosely: only strings and null compare as Rust does.
     let hash_type = match data.get("matchHashType") {
@@ -138,15 +141,52 @@ pub(crate) struct CloseDetailsPage {
 pub(crate) async fn close_details<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(phid): Path<String>,
+    (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<CloseDetailsPage>, PageError> {
+) -> Result<Response, PageError> {
     if transactions::is_ajax(query.as_deref()) {
         return Err(PageError::Fallback("a transaction dialog"));
     }
+    if style == Style::Phabricator {
+        if let Some(reason) = page::unsupported_request(query.as_deref()) {
+            return Err(PageError::Fallback(reason));
+        }
+        if query.as_deref().is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("query parameters"));
+        }
+    }
     let (transaction, revision) = transactions::load(state.as_ref(), &viewer, &phid).await?;
     let revision_uri = format!("/D{}", revision.id);
+    if style == Style::Phabricator {
+        // `phutil_tag('a', ...)` of the handle's name, without the closed
+        // object's class.
+        let link = format!("<a href=\"{revision_uri}\">D{}</a>", revision.id);
+        let explanation_html =
+            match_explanation(transaction.metadata_value("revisionMatchData"), &link)
+                .ok_or(PageError::Fallback("unusual revision match data"))?;
+        let dialog = crate::phui::views::Dialog {
+            title: "Commit Close Explanation".to_owned(),
+            paragraphs: vec![explanation_html],
+            cancel_uri: revision_uri,
+            cancel_text: "Cancel".to_owned(),
+            ..crate::phui::views::Dialog::default()
+        };
+        let crumbs = vec![Crumb {
+            name: DIFFERENTIAL.name.to_owned(),
+            href: Some("/differential/".to_owned()),
+            icon: Some(DIFFERENTIAL.icon.to_owned()),
+        }];
+        return crate::revision_edit_page::application_dialog_page(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            &dialog,
+            (&page::DIFFERENTIAL_DIALOG, crumbs),
+        )
+        .await;
+    }
     let link = harbormaster::link_html(
         &format!("D{}", revision.id),
         Some(&revision_uri),
@@ -164,7 +204,8 @@ pub(crate) async fn close_details<S: WebState>(
         ),
         explanation_html,
         revision_uri,
-    }))
+    })
+    .into_response())
 }
 
 /// The revision with this ID, if the viewer can see it: a policy
@@ -732,11 +773,24 @@ mod tests {
             LINK,
         )
         .unwrap();
+        // The sentence which is text is escaped, the one with the link is
+        // HTML.
         assert_eq!(
             hashed,
-            "We didn't find a \"Differential Revision\" field in the commit message.\nThis \
-             commit and the active diff of <a href=\"/D1\">D1</a> had the same tree hash (abc) so \
-             we linked this commit to <a href=\"/D1\">D1</a>."
+            "We didn&#039;t find a &quot;Differential Revision&quot; field in the commit \
+             message.\nThis commit and the active diff of <a href=\"/D1\">D1</a> had the same \
+             tree hash (abc) so we linked this commit to <a href=\"/D1\">D1</a>."
+        );
+        assert_eq!(
+            match_explanation(
+                Some(&json!({"usedURI": false, "foundURI": "https://x/<", "validDomain": "y"})),
+                LINK
+            )
+            .unwrap(),
+            "We found a &quot;Differential Revision&quot; field with value \
+             &quot;https://x/&lt;&quot; in the commit message, but the domain on this URI did not \
+             match the configured domain for this install, &quot;y&quot;, so we ignored it under \
+             the assumption that it refers to some third-party revision."
         );
         assert!(match_explanation(Some(&json!({"matchHashType": true})), LINK).is_none());
         assert!(match_explanation(Some(&json!("x")), LINK).is_none());
