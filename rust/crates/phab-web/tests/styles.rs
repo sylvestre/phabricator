@@ -2412,3 +2412,42 @@ async fn commit_and_application_stories_render_in_the_feed() {
     assert_eq!(fallback_reason(&response), "feed stories Rust can't render");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn affected_path_indexes_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_path (id, path, pathHash) VALUES \
+             (1, '/src/b.c', 'h1'), (2, '/src/a.c', 'h2'); \
+             INSERT INTO `{ns}_differential`.differential_affectedpath (repositoryID, pathID, \
+               revisionID) VALUES (1, 1, 1), (NULL, 2, 1), (9, 3, 1)",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/differential/revision/paths/1/",
+        &[
+            "<title>\u{2699} D1 \u{b7} Affected Path Index</title>",
+            r#"<div class="phui-crumbs-view"><a href="/differential/" class="phui-crumb-view phui-crumb-has-icon">"#,
+            r#"<a href="/D1" class="phui-crumb-view"><span class="phui-crumb-name"> D1</span> </a>"#,
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Affected Path Index</span> </span></div>"#,
+            concat!(
+                r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-object-box-collapsed "><div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">Affected Path Index</span></div><div class="phui-header-col3"></div></div></h1></div>"#,
+                r#"<div class="aphront-table-wrap"><table class="aphront-table-view"><tr><th>Repository ID</th><th>Repository</th><th>Path ID</th><th class="wide">Path</th></tr>"#,
+                // A path without a name, then the others by path; the
+                // repository the viewer sees as its handle's link.
+                r#"<tr><td>9</td><td></td><td>3</td><td class="wide"></td></tr>"#,
+                r#"<tr class="alt"><td></td><td></td><td>2</td><td class="wide">/src/a.c</td></tr>"#,
+                r#"<tr><td>1</td><td><a href="/diffusion/1/" class="phui-handle handle-status-closed">R1 Parity &lt;i&gt;</a></td><td>1</td><td class="wide">/src/b.c</td></tr></table></div></div>"#,
+            ),
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/differential/revision/paths/1/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+    test_db.drop_databases().await;
+}

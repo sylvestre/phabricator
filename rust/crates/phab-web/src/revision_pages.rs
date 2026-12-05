@@ -9,13 +9,18 @@
 //! PHP's revision page opens the close explanation as a dialog (an Ajax
 //! request), which stays with PHP, as do transactions of objects other
 //! than revisions and match data Rust doesn't read as PHP would.
+//!
+//! The affected path index renders in the Phabricator style too, as PHP
+//! draws it (its table in a box, under the revision's crumbs); query
+//! strings go to PHP.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_differential::storage::{self, Revision};
 use phab_app_differential::{diff_search, repository};
 use phab_core::{Phid, php};
@@ -24,9 +29,15 @@ use serde_json::Value;
 
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
+use crate::page_handles::PageHandles;
+use crate::phui::Resources;
+use crate::phui::layout::Table;
+use crate::phui::page::{self, Chrome, DIFFERENTIAL};
+use crate::phui::views::{Crumb, ObjectBox};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{diff_html, transactions};
 
@@ -370,8 +381,13 @@ pub(crate) async fn paths<S: WebState>(
     viewer: WebUser,
     Path(id): Path<i64>,
     uri: Uri,
-) -> Result<Page<PathsPage>, PageError> {
+    style: Style,
+    headers: HeaderMap,
+) -> Result<Response, PageError> {
     let state = state.as_ref();
+    if style == Style::Phabricator {
+        return paths_page(state, &viewer, id, &headers, uri.query()).await;
+    }
     let revision = visible_revision(state, &viewer, id).await?;
     let database = state.database();
     let affected = storage::load_affected_paths(database, revision.id).await?;
@@ -431,7 +447,129 @@ pub(crate) async fn paths<S: WebState>(
         revision_uri: format!("/D{}", revision.id),
         monogram,
         rows,
-    }))
+    })
+    .into_response())
+}
+
+/// `buildApplicationCrumbs()` of `DifferentialController`, the revision
+/// and the page.
+fn revision_crumbs(monogram: &str, page: &str) -> Vec<Crumb> {
+    vec![
+        Crumb {
+            name: DIFFERENTIAL.name.to_owned(),
+            href: Some("/differential/".to_owned()),
+            icon: Some(DIFFERENTIAL.icon.to_owned()),
+        },
+        Crumb {
+            name: monogram.to_owned(),
+            href: Some(format!("/{monogram}")),
+            icon: None,
+        },
+        Crumb {
+            name: page.to_owned(),
+            href: None,
+            icon: None,
+        },
+    ]
+}
+
+/// `DifferentialRevisionAffectedPathsController` in the Phabricator style:
+/// the repository, path IDs and names of the index, by path, in a box.
+async fn paths_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    let revision = visible_revision(state, viewer, id).await?;
+    let database = state.database();
+    let affected = storage::load_affected_paths(database, revision.id).await?;
+    let mut repository_ids: Vec<i64> = affected.iter().filter_map(|(id, _)| *id).collect();
+    repository_ids.sort_unstable();
+    repository_ids.dedup();
+    // `PhabricatorRepositoryQuery`: the repositories the viewer can see.
+    let repositories: HashMap<i64, Phid> = repository::visible(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        repository::load_by_ids(database, &repository_ids).await?,
+        state.now(),
+    )
+    .await
+    .map_err(harbormaster::internal)?
+    .into_iter()
+    .map(|repository| (repository.id, repository.phid))
+    .collect();
+    let phids: Vec<Phid> = repositories.values().cloned().collect();
+    let handles = PageHandles::load(state, viewer, &phids).await?;
+    let mut path_ids: Vec<i64> = affected.iter().map(|(_, path)| *path).collect();
+    path_ids.sort_unstable();
+    path_ids.dedup();
+    let names = storage::load_path_names(database, &path_ids).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let application_menu = crate::revision_list::application_menu(state, viewer).await?;
+
+    let mut resources = Resources::new(0);
+    let mut rows = Vec::with_capacity(affected.len());
+    for (repository_id, path_id) in affected {
+        // `renderLink()` of the repository's handle.
+        let repository = match repository_id.and_then(|id| repositories.get(&id)) {
+            Some(phid) => Some(handles.link(&mut resources, phid, false)?),
+            None => None,
+        };
+        let path = names.get(&path_id).cloned();
+        rows.push((
+            path.clone().unwrap_or_default(),
+            vec![
+                repository_id.map(|id| id.to_string()),
+                repository,
+                Some(path_id.to_string()),
+                path.map(|path| diff_html::escape(&path)),
+            ],
+        ));
+    }
+    // `isort()` by the path: paths begin with "/", so none compares as a
+    // number.
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    let table = Table {
+        headers: ["Repository ID", "Repository", "Path ID", "Path"]
+            .map(str::to_owned)
+            .to_vec(),
+        column_classes: vec!["", "", "", "wide"],
+        rows: rows.into_iter().map(|(_, row)| row).collect(),
+        no_data: Some("This revision has no indexed affected paths.".to_owned()),
+        zebra: true,
+        ..Table::default()
+    }
+    .render(&mut resources);
+    let mut table_box = ObjectBox::new();
+    table_box.header_text = Some("Affected Path Index".to_owned());
+    table_box.collapsed = true;
+    table_box.children = Box::new(move |_: &mut Resources| table);
+    let monogram = format!("D{}", revision.id);
+    let crumbs = revision_crumbs(&monogram, "Affected Path Index");
+    let body = table_box.render(&mut resources);
+    let page = page::Page {
+        title: format!("{monogram} \u{b7} Affected Path Index"),
+        application: &DIFFERENTIAL,
+        crumb_actions: Vec::new(),
+        crumbs,
+        crumbs_border: false,
+        nav: None,
+        application_menu,
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 #[cfg(test)]
