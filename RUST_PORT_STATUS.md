@@ -2433,3 +2433,68 @@ The survey's row 3 (the comparisons), the rest of rows 4 and 9, row 10 and part 
   comments when files would be hidden, the users' commits (`DiffusionCommitGraphView` across
   repositories, Mercurial ones included), "Manage" and subprojects (row 11); next in the survey
   are rows 11 to 13.
+
+## 2026-12-06 (evening): syntax highlighting as PHP does it, comparisons' changesets and text files
+
+Pages fell back to PHP only because PHP highlights code with Pygments at request time. PHP
+doesn't reimplement Pygments, and neither does Rust: both run `pygmentize`.
+
+- **The highlighter** (`phab_remarkup::syntax`): `PhutilDefaultSyntaxHighlighterEngine` as
+  `PhabricatorSyntaxHighlighter::newEngine()` sets it up (`pygments.enabled`, `syntax.filemap`
+  with its PHP patterns and group indexes, then the extension; `syntax-highlighter.engine`
+  other than the default goes to PHP), `PhutilLanguageGuesser` when there is no language, the
+  Diviner/Remarkup, rainbow and invisible highlighters, and `PhutilPygmentsSyntaxHighlighter`:
+  `pygmentize -O encoding=utf-8 -O stripnl=False [-O startinline=True] -f html -l <lexer>` with
+  its map of languages to lexers, no lexer for files with a bare `\r`, `0`, `text` or `txt`, the
+  source on standard input, the `<div class="highlight"><pre>` fluff stripped, and the source
+  escaped (`PhutilDefaultSyntaxHighlighter`) when the command can't start, fails, prints
+  nothing or runs longer than PHP's 15 seconds. `PHAB_PYGMENTS_COMMAND` names the binary (like
+  `PHAB_DIFF_COMMAND`); `rust/Dockerfile` installs Pygments 2.19.2, the PHP image's version
+  (Alpine's `py3-pygments`), at `/usr/local/bin/pygmentize`. `tests/syntax.rs` checks 146 cases
+  (40 languages and file names, guesses, fallbacks, CRLF, empty, unicode, invalid UTF-8, with
+  and without Pygments) against PHP's output (`tests/oracle/syntax.php` in the PHP container);
+  the Pygments cases run with `PHAB_TEST_PYGMENTS_COMMAND` (all same with the PHP container's
+  `pygmentize` and with the Rust image's).
+- **The changesets of comparisons** (`/differential/changeset/?ref=<id>/<vs>`, Ajax, and their
+  "show more" ranges; `changeset_parse.rs`, `changeset_view.rs`): `newComparisonChangeset()`
+  (the left side's new file against the right side's, or a file against its own old file with
+  `vs` `-1`; `generateChangesetFromFileContent()` with the system `diff`, the sides' state
+  metadata and the right side's shared metadata), the parser's `process()` without a cache
+  (realignment, special attributes, intraline runs, the visible lines; highlighting both
+  corpora with the engine, `HIGHLIGHT_BYTE_LIMIT`, `processHighlightedSource()`, then on each
+  line `DifferentialSourceLinkifier`, `applyIntralineDiff()` on the highlighted HTML and
+  `adjustRenderedLineForDisplay()`: tabs as spans, suspicious characters), `diffOriginals()`
+  (`parseHunksForHighlightMasks()`, the "rebase" lines) and the renderer's line ID prefixes
+  (`C<left>NL`, `C<right>NL`, `C<id>OL`). The comparison has no change or file type, so no
+  change header and no encoding message, as in PHP. Left to PHP: inline comments on either
+  side (237 of the 507 changesets of the dev data's comparisons), lint messages and coverage,
+  document engines (JSON, Jupyter: 26), property changes, the unified renderer, view state
+  changes and the standalone page of a comparison.
+- **Text files on `/F<id>`** (`files/page.rs`, `phui/source.rs`): the text engines join
+  `getEnginesForRef()` in the class map's order (Jupyter, Remarkup, then JSON and Source) with
+  their scores (by name, `isProbablyJSON()`), "View Options" with `canEncode`,
+  `canHighlight` and `canBlame`, and the source engine's document when it comes first:
+  `highlightWithFilename()` (or the "larger than 256 KB" message), `PhabricatorSourceCodeView`
+  with its behaviors and metadata, and the `document-engine` behavior's `next: blame`. Files
+  archiving build logs (F42, F43) are shown too: `HarbormasterBuildLogPHIDType` handles ("Build
+  Log N") and the logs granting the files (`phab_app_files::search::OtherObjects`). Text the
+  JSON, Jupyter, Remarkup or PDF engine shows first stays PHP's.
+- Checked byte for byte on a copy of the development database (its own MySQL, PHP from the
+  `phabricator-phabricator` image on the app volume, nginx with `rust/nginx`, the Rust service
+  with Pygments 2.19.2): the comparison Ajax answers of every multi-diff revision
+  (`parity/ajax/comparison-changesets.json`, 507 changesets and 242 of their ranges) as alice,
+  emilio, valentin and bob: 348 same, 401 left to PHP, 0 different each; F42 and F43, and on the
+  copy only 13 text files (Python, Rust, plain text, Makefile, a 400 KB log, an empty file, no
+  final newline, control characters, CRLF, no extension: all same; JSON and Remarkup: PHP's).
+  Full `page-compare.py --style phabricator` runs: alice 378 same, 19 PHP's, 4 different;
+  emilio and valentin 259 same, 78 PHP's, 4 different; bob 170 same, 57 PHP's, 1 different;
+  with `--imported` (R2 not imported on this copy) 379, 260, 260 and 171 same. The differences
+  are the known D9115 emoji of the copy's data (2026-12-04 night).
+- `page-compare.py`, `ajax-compare.py` and `write-parity.py` take another stack:
+  `PHAB_COMPARE_PROXY`, `PHAB_COMPARE_NGINX`, `PHAB_COMPARE_DB`, `PHAB_COMPARE_PHP`.
+- Left to PHP, and why: Diffusion's file browse pages (`DiffusionDocumentRenderingEngine` with
+  blame, symbols and the browse page's header, history and curtain around it; R2's history
+  isn't imported on this copy, so nothing was compared), code blocks not in PHP's markup cache
+  (the remarkup engine still takes them from the cache), the source engine's Ajax answer
+  (`/file/document/source/...`, whose resources the Ajax answer lists) and the inline diffs of
+  Diffusion's commit pages (ephemeral changesets, next to port with `changeset_parse.rs`).

@@ -61,7 +61,7 @@ of the applications, and one module per page):
 | `/p/<user>/` | A user's profile, with their recent activity and the header tags of administrators (`people_profile.rs`) |
 | `/feed/`, `/feed/query/<key>/` | The feed and its builtin queries (`all`, `projects`), with their next pages (`?after=`), when every story is one Rust draws like PHP: project stories (creations, renames, policies, members), revision stories with their comments (failed buildables included), the import's commit stories (by users or repository identities) and application policy changes (`feed_search.rs`, `feed_builder.rs`) |
 | `/project/members/<id>/` | A project's members and watchers, with its profile menu (`project_profile.rs`) |
-| `/D<id>`, `/D<id>?id=<diff>`, `/D<id>?vs=<diff>[&id=<diff>]`, `/D<id>/new/` | A revision, its latest or an older diff, or two diffs compared (the history's radios, the diff detail's tabs, the files of both diffs and those hidden as unchanged, `revision_view/versus.rs`; the changesets of a comparison are PHP's Ajax answers); its changes since the viewer's last action ("New Changes Shown", or all of them with the notice saying why: "No Actions", "No Recent Updates"), for every viewer (the author's and reviewers' actions included): the paths panel, header, curtain, details, timeline (with inline comments moved from older diffs, and code blocks and navigation sequences as PHP's markup cache holds them), revision contents and comment form, in Git repositories too; the changesets load later from `/differential/changeset/` (`revision_view/`) |
+| `/D<id>`, `/D<id>?id=<diff>`, `/D<id>?vs=<diff>[&id=<diff>]`, `/D<id>/new/` | A revision, its latest or an older diff, or two diffs compared (the history's radios, the diff detail's tabs, the files of both diffs and those hidden as unchanged, `revision_view/versus.rs`; the changesets of a comparison are Rust's Ajax answers when no inline comment shows on them); its changes since the viewer's last action ("New Changes Shown", or all of them with the notice saying why: "No Actions", "No Recent Updates"), for every viewer (the author's and reviewers' actions included): the paths panel, header, curtain, details, timeline (with inline comments moved from older diffs, and code blocks and navigation sequences as PHP's markup cache holds them), revision contents and comment form, in Git repositories too; the changesets load later from `/differential/changeset/` (`revision_view/`) |
 | `/settings/user/<user>/`, `/settings/user/<user>/page/<panel>/` | The viewer's own settings: the forms of Date and Time, Language, Diff and Display Preferences, External Editor, Email Delivery and Format, Email Preferences, and the lists of email addresses, authentication factors (when there are none), Conduit API tokens and sessions (`settings/phabricator.rs`) |
 | `/notification/`, `/notification/query/<key>/` | The viewer's notifications and their builtin queries (`all`, `unread`), with the feed builder's titles (`notification_search.rs`, `notification_panel.rs`) |
 | `/differential/diff/<id>/` | A diff without a revision: the properties box with the "Attach To" form, the table of contents and the changesets' placeholders (`diff_page.rs`, with the revision page's `revision_view/contents.rs`) |
@@ -78,6 +78,7 @@ of the applications, and one module per page):
 | `/source/<x>/branches/`, `/source/<x>/tags/` | A Git repository's branches and tags, with the authors of the tags' imported commits (`diffusion/refs_page.rs`, `diffusion/phabricator.rs`) |
 | `/differential/revision/edit/<id>/` | A revision's edit form: "Configure Form", the edit engine's text, tokenizer, remarkup and policy controls (`revision_edit_page.rs`, `policy_control.rs`, `phui/form.rs`); the create form's "Diff Required" dialog (`/differential/revision/edit/`) and the attach route's "Diff Already Attached" |
 | `/differential/changeset/?ref=<id>` | A changeset alone, the parser's rendering of PHP's parse cache in the changeset list (`changeset_view.rs`, `changeset_ajax.rs`, `revision_view/contents.rs`) |
+| `/differential/changeset/?ref=<id>/<vs>` (Ajax) | The changesets of a comparison of two diffs (and of a file against its own old version, `vs` of `-1`), with their "show more" ranges: parsed and highlighted with Pygments on every request as PHP does (`changeset_parse.rs`, `phab_remarkup::syntax`) |
 | `/herald/transcript/`, `/herald/transcript/query/all/` | Herald's transcripts, with the search form and the pager's next pages (`herald/search.rs`) |
 | `/herald/transcript/<id>/[fields/\|xactions/\|profile/]` | A transcript of a revision in every view: the rules with their conditions and the actions' effects, the field values, the transactions with their titles, and the profile; the transcripts whose details were garbage collected (`herald/transcript.rs`) |
 | `/project/edit/<id>/` | A project's edit form: the edit engine's name, description, icon set, color, hashtags and policy controls (`project_edit_page.rs`, `phui/form.rs`) |
@@ -95,7 +96,7 @@ of the applications, and one module per page):
 | `/harbormaster/`, `/harbormaster/query/<key>/`, `/harbormaster/build/[query/<key>/]`, `/harbormaster/plan/[query/<key>/]` | Harbormaster's lists of buildables, builds and build plans and their builtin queries (`harbormaster/list_pages.rs`) |
 | `/feed/<key>/` | A story alone (`feed_search.rs`, `feed_builder.rs`) |
 | `/people/revisions/<id>/` | A user's recent revisions, with the profile's header and menu (`people_profile.rs`, `revision_list.rs`) |
-| `/F<id>`, `/file/view/<id>/` | A file which isn't text: the document engine's first view (image, audio, video or none) with its "View Options", the "File Metadata" tabs, the curtain, the timeline and the comment form (`files/page.rs`, `phui/comment.rs`, which the revision page's form uses too) |
+| `/F<id>`, `/file/view/<id>/` | A file: the document engine's first view (image, audio, video, none, or text in the source engine, highlighted with Pygments, `phui/source.rs`) with its "View Options", the "File Metadata" tabs, the curtain, the timeline and the comment form (`files/page.rs`, `phui/comment.rs`, which the revision page's form uses too) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and
 installs the chrome supports: administrators (whose menu counts setup
@@ -230,7 +231,9 @@ The service reads the same configuration as PHP: `PHAB_CONFIG_DIR`
 `config_entry` table. `PHAB_LISTEN` sets the address (default
 `0.0.0.0:8080`), `SENTRY_DSN` enables error reporting, `RUST_LOG` the log
 level, `PHAB_DIFF_COMMAND` the `diff` used to realign changesets (the
-image uses `busybox diff`, like PHP's) and `PHAB_PHP_URL` where PHP answers,
+image uses `busybox diff`, like PHP's), `PHAB_PYGMENTS_COMMAND` the
+`pygmentize` that highlights code as PHP's `PhutilPygmentsSyntaxHighlighter`
+does (`phab_remarkup::syntax`; the image installs PHP's version, 2.19.2) and `PHAB_PHP_URL` where PHP answers,
 for shadow mode and the forms of the Rust pages. `PHAB_SEARCHFOX_TREES`
 maps repositories, by short name or callsign, to Searchfox trees
 (`mozilla-central=mozilla-central`): their files link to Searchfox, which

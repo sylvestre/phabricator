@@ -38,7 +38,11 @@ docker build -t mozilla/phabricator-rust rust
 
 The image (Debian trixie-slim, uid 10001) holds `phab-server` and
 `phab-worker`, and listens on 8080. Keep BusyBox in it: changesets are
-realigned with BusyBox `diff`, as in PHP's image.
+realigned with BusyBox `diff`, as in PHP's image. It also installs Pygments
+2.19.2 (`/usr/local/bin/pygmentize`, `PHAB_PYGMENTS_COMMAND`), the version of
+PHP's image (Alpine's `py3-pygments`): the pages Rust highlights (comparisons
+of diffs, text files) run it as PHP does, and another version highlights
+differently. Bump both images together.
 
 ## 3. Run phab-server
 
@@ -62,6 +66,7 @@ docker run -d --name phab-rust \
 | `PHAB_PHP_URL` | yes | PHP's URL, for shadow mode and the forms of Rust pages |
 | `PHAB_SHADOW_METHODS` | yes, at first | Methods PHP still answers; Rust only compares |
 | `PHAB_MIME_COMMAND` | for commit import | How file types are detected |
+| `PHAB_PYGMENTS_COMMAND` | set in the image | The `pygmentize` PHP's `PhutilPygmentsSyntaxHighlighter` runs (default `pygmentize`); a missing or failing one shows text unhighlighted, as PHP does |
 | `SENTRY_DSN`, `RUST_LOG` | recommended | Error reporting, log level |
 | `PHAB_RUST_LOGIN` | **no** | Rust's own login: off until its security review |
 

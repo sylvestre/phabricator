@@ -45,7 +45,9 @@ docker build -t mozilla/phabricator-rust rust
 The image is `debian:trixie-slim` with the `phab-server` binary, running as
 uid 10001 and listening on 8080. It installs BusyBox because PHP's image
 realigns changesets with BusyBox `diff`; don't drop it, or diff pages stop
-matching PHP.
+matching PHP. It installs Pygments 2.19.2 too, the version of PHP's image:
+comparisons of diffs and text files are highlighted with it as PHP does,
+and another version highlights differently.
 
 ## Development stack
 
@@ -79,6 +81,7 @@ docker compose -f docker-compose.yml -f rust/docker-compose.rust.yml \
 | `PHAB_PHP_URL` | none | PHP's base URL, for shadow mode and the forms of the Rust pages |
 | `PHAB_SHADOW_METHODS` | none | Comma-separated Conduit methods answered by PHP and only compared by Rust |
 | `PHAB_DIFF_COMMAND` | `busybox diff` in the image | `diff` used to realign changesets |
+| `PHAB_PYGMENTS_COMMAND` | `/usr/local/bin/pygmentize` in the image | The `pygmentize` code is highlighted with, Pygments 2.19.2 as in PHP's image |
 | `PHAB_SEARCHFOX_TREES` | none | `repo=tree` pairs whose files link to Searchfox |
 | `SENTRY_DSN` | none | Error reporting; off without it |
 | `RUST_LOG` | | Log level (`info`) |
@@ -228,7 +231,10 @@ requests PHP's revision and diff pages make to `/differential/changeset/`
 (each changeset and its "show more" context) are answered from the parse
 cache PHP stored when it rendered the changeset, with PHP's JSON
 (`crates/phab-web/src/changeset_ajax.rs`); Rust never writes that cache
-or the viewer's view state, and leaves the rest to PHP. When PHP's
+or the viewer's view state, and leaves the rest to PHP. Comparisons of two
+diffs (`ref=<id>/<vs>`), which PHP never caches, are parsed and highlighted
+with Pygments on every request, as PHP does
+(`crates/phab-web/src/changeset_parse.rs`). When PHP's
 changeset renderer changes, regenerate `crates/phab-web/tests/oracle/changeset.json`
 with `tests/oracle/changeset.php` (it needs Arcanist, see its header).
 
