@@ -236,6 +236,43 @@ fn review_helper_frontmatter() {
     );
 }
 
+/// Phabricator's rule renders each step as a shade `PHUITagView` as it
+/// marks the text up (PHP's markup cache holds this, with the icon's
+/// metadata ID).
+#[test]
+fn phui_navigation_sequences_render_tags_at_once() {
+    let engine = phabricator::engine(phab_remarkup::Config {
+        phui_tags: true,
+        ..config()
+    });
+    let markup = |text: &str| {
+        String::from_utf8(
+            engine
+                .markup(text.as_bytes(), Mode::Html)
+                .output
+                .into_bytes(),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        markup("{nav,  icon=info-circle, name=nitpick:} x"),
+        "<p><span class=\"remarkup-nav-sequence\">\x02earlytag\x02<span class=\"phui-tag-view \
+         phui-tag-type-shade phui-tag-grey phui-tag-shade phui-tag-icon-view \"><span \
+         class=\"phui-tag-core \"><span class=\"visual-only phui-icon-view phui-font-fa \
+         fa-info-circle\" data-meta=\"\x02early\x02\" aria-hidden=\"true\"></span>nitpick:\
+         </span></span></span> x</p>"
+    );
+    assert_eq!(
+        markup("{nav A > type=instructions, name=B, href=https://x.test/, icon=nope}"),
+        "<p><span class=\"remarkup-nav-sequence\">\x02earlytag\x02<span class=\"phui-tag-view \
+         phui-tag-type-shade phui-tag-grey phui-tag-shade \"><span class=\"phui-tag-core \">A\
+         </span></span><span class=\"remarkup-nav-sequence-arrow\"> \u{2192} </span>\
+         \x02earlytag\x02<a href=\"https://x.test/\" class=\"phui-tag-view phui-tag-type-shade \
+         phui-tag-indigo phui-tag-shade \" target=\"_blank\" rel=\"noreferrer\"><span \
+         class=\"phui-tag-core \"><em>B</em></span></a></span></p>"
+    );
+}
+
 #[test]
 fn phui_views_carry_metadata_marks() {
     let engine = phabricator::engine(phab_remarkup::Config {

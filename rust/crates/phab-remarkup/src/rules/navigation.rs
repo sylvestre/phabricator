@@ -44,7 +44,65 @@ fn parse_item(element: &[u8]) -> Item {
     }
 }
 
+/// The mark of a `PHUITagView` PHP renders as it marks the text up: it
+/// requires the tag's CSS then, before its icon's (see
+/// [`crate::rules::icon::render_phui_early()`]); the caller removes it.
+pub const EARLY_TAG_MARK: &[u8] = b"\x02earlytag\x02";
+
+/// A step as Phabricator's rule renders it: a shade `PHUITagView` (grey,
+/// or indigo for instructions), with its icon and its external link.
+fn render_phui_item(cx: &Context<'_>, item: &Item) -> Markup {
+    let name = Markup::text(item.name.clone());
+    let (name, color): (Markup, &[u8]) = if item.instructions {
+        (markup::tag("em", &[], Content::One(&name)), b"indigo")
+    } else {
+        (name, b"grey")
+    };
+    let icon = item
+        .icon
+        .as_deref()
+        .filter(|icon| icon::is_icon(icon))
+        .map(icon::render_phui_early);
+    let mut class = [
+        &b"phui-tag-view phui-tag-type-shade phui-tag-"[..],
+        color,
+        b" phui-tag-shade",
+    ]
+    .concat();
+    if icon.is_some() {
+        class.extend_from_slice(b" phui-tag-icon-view");
+    }
+    // `AphrontTagView` appends its own (empty) classes.
+    class.push(b' ');
+    let core = markup::tag(
+        "span",
+        &[("class", Some(b"phui-tag-core "))],
+        Content::List(&[icon, Some(name)]),
+    );
+    let tag = match item
+        .href
+        .as_deref()
+        .filter(|href| cx.config().is_valid_remote_uri_for_link(href))
+    {
+        Some(href) => markup::tag(
+            "a",
+            &[
+                ("href", Some(href)),
+                ("class", Some(&class)),
+                ("target", Some(b"_blank")),
+                ("rel", Some(b"noreferrer")),
+            ],
+            Content::One(&core),
+        ),
+        None => markup::tag("span", &[("class", Some(&class))], Content::One(&core)),
+    };
+    Markup::html([EARLY_TAG_MARK, tag.as_bytes()].concat())
+}
+
 fn render_item(cx: &Context<'_>, item: &Item) -> Markup {
+    if cx.config().phui_tags {
+        return render_phui_item(cx, item);
+    }
     let name = Markup::text(item.name.clone());
     let name = if item.instructions {
         markup::tag("em", &[], Content::One(&name))

@@ -793,13 +793,13 @@ pub(crate) async fn markup<S: WebState>(
             .await?
     };
     for (output, entry) in outputs.iter_mut().zip(&cached) {
-        if output.contains("remarkup-nav-sequence") {
-            let sequences = entry
-                .as_ref()
-                .map(CachedMarkup::nav_sequences)
-                .unwrap_or_default();
-            if !crate::remarkup::replace_nav_sequences(output, &sequences) {
-                return Err(unsupported("navigation sequences PHP hasn't cached"));
+        // Navigation sequences PHP hasn't cached render as PHP renders
+        // them anew.
+        if let Some(entry) = entry
+            && output.contains("remarkup-nav-sequence")
+        {
+            if !crate::remarkup::replace_nav_sequences(output, &entry.nav_sequences()) {
+                return Err(unsupported("navigation sequences unlike PHP's cached ones"));
             }
         }
         crate::revision_view::timeline::cached_early_ids(entry.as_ref(), output)?;

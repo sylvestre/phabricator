@@ -43,6 +43,17 @@ pub fn render(name: &[u8], color: Option<&[u8]>, spin: bool) -> Markup {
 /// it: its metadata is a mark ([`crate::storage::META_MARK`] around
 /// `icon`) the caller numbers.
 pub fn render_phui(name: &[u8], color: Option<&[u8]>, spin: bool) -> Markup {
+    render_phui_marked(name, color, spin, b"icon")
+}
+
+/// [`render_phui()`] of an icon PHP renders as it marks the text up
+/// (inside a view a rule renders at once, like a navigation sequence's
+/// tag): its mark is `early`, which the caller numbers before the others.
+pub fn render_phui_early(name: &[u8]) -> Markup {
+    render_phui_marked(name, None, false, b"early")
+}
+
+fn render_phui_marked(name: &[u8], color: Option<&[u8]>, spin: bool, mark: &[u8]) -> Markup {
     let mut class = [b"visual-only phui-icon-view phui-font-fa fa-", name].concat();
     let mut extra: Vec<&[u8]> = Vec::new();
     if let Some(color) = color {
@@ -57,13 +68,11 @@ pub fn render_phui(name: &[u8], color: Option<&[u8]>, spin: bool) -> Markup {
         class.extend_from_slice(&extra);
     }
     let meta = [
-        crate::storage::META_MARK,
-        b'i',
-        b'c',
-        b'o',
-        b'n',
-        crate::storage::META_MARK,
-    ];
+        &[crate::storage::META_MARK][..],
+        mark,
+        &[crate::storage::META_MARK],
+    ]
+    .concat();
     markup::tag(
         "span",
         &[

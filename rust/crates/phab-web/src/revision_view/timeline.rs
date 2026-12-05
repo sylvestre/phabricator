@@ -1066,15 +1066,13 @@ pub(super) async fn load<S: WebState>(
     };
     for (output, entry) in markup.iter_mut().zip(&cached) {
         // Navigation sequences render as PHP marks the text up: the
-        // cached ones, with their metadata IDs.
-        if output.contains("remarkup-nav-sequence") {
-            let sequences = entry
-                .as_ref()
-                .map(CachedMarkup::nav_sequences)
-                .unwrap_or_default();
-            if !crate::remarkup::replace_nav_sequences(output, &sequences) {
+        // cached ones, with their metadata IDs, or anew.
+        if let Some(entry) = entry
+            && output.contains("remarkup-nav-sequence")
+        {
+            if !crate::remarkup::replace_nav_sequences(output, &entry.nav_sequences()) {
                 return Err(PageError::Fallback(
-                    "navigation sequences PHP hasn't cached",
+                    "navigation sequences unlike PHP's cached ones",
                 ));
             }
         }

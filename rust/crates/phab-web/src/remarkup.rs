@@ -576,13 +576,25 @@ pub(crate) fn number_all_marks(
     context: Option<&Phid>,
 ) {
     const EARLY: &str = "\x02early\x02";
+    const EARLY_TAG: &str = "\x02earlytag\x02";
     for output in outputs.iter_mut() {
-        while output.contains(EARLY) {
-            resources.require("phui-icon-view-css");
-            resources.require("phui-font-icon-base-css");
-            resources.require("font-fontawesome");
-            let id = resources.add_metadata(serde_json::json!([]));
-            *output = output.replacen(EARLY, &id, 1);
+        loop {
+            let (icon, tag) = (output.find(EARLY), output.find(EARLY_TAG));
+            match (icon, tag) {
+                // A navigation sequence's tag, rendered at once.
+                (_, Some(tag)) if icon.is_none_or(|icon| tag < icon) => {
+                    resources.require("phui-tag-view-css");
+                    output.replace_range(tag..tag + EARLY_TAG.len(), "");
+                }
+                (Some(icon), _) => {
+                    resources.require("phui-icon-view-css");
+                    resources.require("phui-font-icon-base-css");
+                    resources.require("font-fontawesome");
+                    let id = resources.add_metadata(serde_json::json!([]));
+                    output.replace_range(icon..icon + EARLY.len(), &id);
+                }
+                _ => break,
+            }
         }
     }
     for output in outputs.iter_mut() {

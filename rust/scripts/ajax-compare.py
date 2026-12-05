@@ -14,7 +14,8 @@ A field which is a list or an object is sent JSON-encoded; `{D3}` and
 `{@alice}` are the PHIDs of revision D3 and user alice, as in
 `web-write-parity.py`, and `{csrf}` a CSRF token of the session (from
 PHP's `/D1`, for the form posts of PHP's dialogs, like the icon picker's).
-PHP answers through nginx with `X-Phab-Skip-Rust`;
+PHP answers through nginx with `X-Phab-Skip-Rust`, before Rust unless
+`--rust-first` (to see how Rust renders what PHP hasn't cached yet);
 Rust is asked directly (`http://phab-rust:8080`, from the stack's nginx
 container). A `421` from Rust is reported `left to PHP`. These requests
 don't write.
@@ -87,6 +88,9 @@ def rust(path, data, phsid):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--show", action="store_true")
+    # Asks Rust before PHP: PHP fills caches (markup, parse) as it
+    # answers, which Rust then reads.
+    parser.add_argument("--rust-first", action="store_true")
     parser.add_argument("phsid")
     parser.add_argument("files", nargs="+")
     args = parser.parse_args()
@@ -96,8 +100,12 @@ def main():
             for scenario in json.load(scenarios):
                 data = body(scenario, args.phsid)
                 url = WWP.expand(scenario["path"])
-                expected = php(url, data, args.phsid)
-                actual = rust(url, data, args.phsid)
+                if args.rust_first:
+                    actual = rust(url, data, args.phsid)
+                    expected = php(url, data, args.phsid)
+                else:
+                    expected = php(url, data, args.phsid)
+                    actual = rust(url, data, args.phsid)
                 if actual is None:
                     verdict = "left to PHP"
                 elif actual == expected:
