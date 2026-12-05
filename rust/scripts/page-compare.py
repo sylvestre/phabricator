@@ -346,6 +346,21 @@ AUTHOR_PAGES = ["/differential/diff/create/"] + [
     f"/differential/revision/attach/{path}/" for path in (
         "8/to/1", "9/to/50", "954/to/54", "9111/to/9158", "9003/to/1", "9003/to/9126")]
 
+# The policy explanations of applications (Differential's default view
+# policy is custom) and of revisions (D1 and D2 in R2, D51's custom
+# policy, an imported revision), as pages.
+POLICY_EXPLAIN_PAGES = [
+    f"/policy/explain/PHID-APPS-Phabricator{application}Application/{capability}/"
+    for application, capability in (
+        ("Differential", "view"), ("Differential", "edit"),
+        ("Differential", "differential.default.view"), ("Diffusion", "diffusion.create"),
+        ("Herald", "herald.global"), ("Project", "project.default.join"),
+        ("People", "people.browse"))] + [
+    f"/policy/explain/PHID-DREV-{phid}/{capability}/"
+    for phid in ("edjtusnk22iepdwjfktk", "pw4eh5zhfr66pkgngvgf", "hscfqol4k5fdjgiy6sel",
+                 "kfjm6nxt3s47z5w747zx")
+    for capability in ("view", "edit")]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -373,7 +388,8 @@ PHABRICATOR_PAGES = [
      + HANDLE_PAGES + COMPARISON_PAGES + STACK_DIALOG_PAGES + HARBORMASTER_LIST_PAGES
      + FEED_STORY_PAGES + USER_REVISION_PAGES
      + COMMENT_DIALOG_PAGES
-     + AUTHOR_PAGES)
+     + AUTHOR_PAGES
+     + POLICY_EXPLAIN_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -386,7 +402,8 @@ VIEWER_PAGES = {
     + FLAG_EDIT_PAGES + SUBSCRIBER_TRANSACTION_PAGES + HANDLE_PAGES + COMPARISON_PAGES
     + STACK_DIALOG_PAGES + HARBORMASTER_LIST_PAGES + FEED_STORY_PAGES + USER_REVISION_PAGES
     + COMMENT_DIALOG_PAGES
-    + AUTHOR_PAGES,
+    + AUTHOR_PAGES
+    + POLICY_EXPLAIN_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
@@ -394,7 +411,8 @@ VIEWER_PAGES = {
     + FLAG_EDIT_PAGES + SUBSCRIBER_TRANSACTION_PAGES + HANDLE_PAGES + COMPARISON_PAGES
     + STACK_DIALOG_PAGES + HARBORMASTER_LIST_PAGES + FEED_STORY_PAGES + USER_REVISION_PAGES
     + COMMENT_DIALOG_PAGES
-    + AUTHOR_PAGES,
+    + AUTHOR_PAGES
+    + POLICY_EXPLAIN_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
@@ -404,7 +422,8 @@ VIEWER_PAGES = {
     + COMPARISON_PAGES + STACK_DIALOG_PAGES + HARBORMASTER_LIST_PAGES + FEED_STORY_PAGES
     + USER_REVISION_PAGES
     + COMMENT_DIALOG_PAGES
-    + AUTHOR_PAGES,
+    + AUTHOR_PAGES
+    + POLICY_EXPLAIN_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

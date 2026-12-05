@@ -252,6 +252,28 @@ pub(crate) async fn application_dialog_page_titled<S: WebState>(
     viewer: &WebUser,
     headers: &HeaderMap,
     dialog: &Dialog,
+    application_crumbs: (&'static page::Application, Vec<Crumb>),
+    title_html: Option<&str>,
+) -> Result<Response, PageError> {
+    application_dialog_page_in(
+        state,
+        viewer,
+        headers,
+        (Resources::new(0), dialog),
+        application_crumbs,
+        title_html,
+    )
+    .await
+}
+
+/// [`application_dialog_page_titled()`] with `resources` in which the
+/// controller rendered views before the dialog (those `phutil_tag()`
+/// renders as it builds the dialog's children).
+pub(crate) async fn application_dialog_page_in<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (mut resources, dialog): (Resources, &Dialog),
     (application, mut crumbs): (&'static page::Application, Vec<Crumb>),
     title_html: Option<&str>,
 ) -> Result<Response, PageError> {
@@ -267,7 +289,6 @@ pub(crate) async fn application_dialog_page_titled<S: WebState>(
         None => dialog,
     };
     let chrome = Chrome::load(state, viewer, headers).await?;
-    let mut resources = Resources::new(0);
     let rendered = dialog.render(&mut resources, &viewer.csrf_token);
     crumbs.push(Crumb {
         name: dialog.title.clone(),

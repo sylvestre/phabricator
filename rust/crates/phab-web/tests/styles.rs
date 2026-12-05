@@ -4337,3 +4337,52 @@ async fn the_authors_pages_render_in_the_phabricator_style() {
     assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn policy_explanations_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let crumbs = r#"<div class="phui-crumbs-view"><span href="" class="phui-crumb-view phui-crumb-has-icon"><span class="visual-only phui-icon-view phui-font-fa fa-puzzle-piece" data-meta="0_2" aria-hidden="true"></span><span class="phui-crumb-name"> Policy</span> </span>"#;
+    assert_page_contains(
+        &test_db,
+        "/policy/explain/PHID-APPS-PhabricatorDifferentialApplication/view/",
+        &[
+            "<title>Policy Details: Differential</title>",
+            crumbs,
+            r#"<form method="POST" class="aphront-dialog-view aphront-access-dialog aphront-policy-explain-dialog" role="dialog" data-sigil="jx-dialog">"#,
+            r#"<div class="aphront-dialog-body grouped"><div class="phui-policy-section-view "><div class="phui-policy-section-view-header"><span class="visual-only phui-icon-view phui-font-fa fa-cog bluegrey" data-meta="0_1" aria-hidden="true"></span><span class="phui-policy-section-view-header-text">Object Policy</span></div><div class="phui-policy-section-view-body"><p><strong>Can View:</strong> All Users</p>"#,
+            r#"<ul class="remarkup-list"><li class="remarkup-list-item">Logged in users can take this action.</li></ul></div></div></div>"#,
+            r#"<a href="/differential/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Done</a>"#,
+        ],
+    )
+    .await;
+    // D1 (no repository): the owner's rule, and the repository's for
+    // viewing.
+    assert_page_contains(
+        &test_db,
+        "/policy/explain/PHID-DREV-one/view/",
+        &[
+            "<title>Policy Details: D1</title>",
+            r#"<span class="phui-policy-section-view-header-text">Special Rules</span></div><div class="phui-policy-section-view-body"><p>This object has special rules which override normal object policy rules:</p><ul class="remarkup-list"><li class="remarkup-list-item">The owner of a revision can always view and edit it.</li><li class="remarkup-list-item">If a revision belongs to a repository, other users must be able to view the repository in order to view the revision.</li></ul>"#,
+            "<p><strong>Can View:</strong> All Users</p>",
+            r#"<a href="/D1" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Done</a>"#,
+        ],
+    )
+    .await;
+    let edit = text(get(&test_db, "/policy/explain/PHID-DREV-one/edit/", Some(ALICE)).await).await;
+    assert!(
+        edit.contains("<strong>Can Edit:</strong> All Users"),
+        "{edit}"
+    );
+    assert!(!edit.contains("If a revision belongs"), "{edit}");
+    // The modern style has no page for a revision's policies.
+    let response = get(
+        &test_db,
+        "/policy/explain/PHID-DREV-one/view/",
+        Some(ALICE_MODERN),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    test_db.drop_databases().await;
+}
