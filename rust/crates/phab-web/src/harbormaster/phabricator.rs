@@ -2332,3 +2332,107 @@ pub(crate) async fn plan_page<S: WebState>(
         html,
     ))
 }
+
+/// `GET /harbormaster/log/view/<id>/` in the Phabricator style
+/// (`HarbormasterBuildLogViewController`): the log's box, whose lines its
+/// behavior loads from `/harbormaster/log/render/<id>/`.
+pub(crate) async fn log_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: i64,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    check_request(state, viewer, query).await?;
+    let scope = Scope::new(state, viewer);
+    let request = scope.request();
+    let log = match harbormaster::log(&request, id)
+        .await
+        .map_err(method_error)?
+    {
+        Lookup::Visible(log) => log,
+        Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
+    };
+    // Older logs without a line map: PHP's form errors.
+    let layout = harbormaster::log_layout(state.database(), log.id).await?;
+    if !phab_core::php::is_truthy(&layout.line_map) {
+        return Err(PageError::Fallback("logs without a line map"));
+    }
+    let target = harbormaster::targets_by_phid(&request, std::slice::from_ref(&log.target_phid))
+        .await
+        .map_err(method_error)?
+        .pop()
+        .ok_or(PageError::Fallback("a visible log without its target"))?;
+    let build_id = harbormaster::builds_by_phid(&request, &[target.build_phid])
+        .await
+        .map_err(method_error)?
+        .pop()
+        .ok_or(PageError::Fallback("a visible target without its build"))?
+        .id;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    // The view renders with the page, after its own resources.
+    Chrome::will_render(&mut resources);
+    // `HarbormasterBuildLogView::render()`.
+    let can_download = log
+        .file_phid
+        .as_deref()
+        .is_some_and(|phid| !phid.is_empty());
+    let mut download = view_all(
+        format!("/harbormaster/log/download/{id}/"),
+        "fa-download",
+        "Download Log",
+    );
+    download.disabled = !can_download;
+    if !can_download {
+        download.view.sigils.push("workflow".to_owned());
+    }
+    resources.init_behavior("phabricator-line-linker");
+    let content_id = resources.unique_id();
+    resources.require("harbormaster-css");
+    resources.init_behavior_with(
+        "harbormaster-log",
+        json!({
+            "contentNodeID": content_id,
+            "initialURI": format!("/harbormaster/log/render/{id}/"),
+            "renderURI": format!("/harbormaster/log/render/{id}/"),
+        }),
+    );
+    let mut log_box = ObjectBox::new();
+    log_box.header = Some(Header {
+        action_links: vec![download],
+        ..Header::new(format!("Build Log {id}"))
+    });
+    log_box.background = Some("phui-box-blue-property".to_owned());
+    log_box.children = Box::new(move |_: &mut Resources| {
+        format!("<div id=\"{content_id}\" class=\"harbormaster-log-view-loading\">Loading...</div>")
+    });
+    let footer = log_box.render(&mut resources);
+    let header = Header::new(format!("Build Log {id}")).render(&mut resources);
+    let body = crate::phui::views::two_column_footer(&mut resources, &header, &footer);
+    let page = Page {
+        title: format!("Build Log {id}"),
+        application: &HARBORMASTER,
+        crumb_actions: Vec::new(),
+        crumbs: crumbs(&[
+            ("Build Logs", None),
+            (
+                &format!("Build {build_id}"),
+                Some(format!("/harbormaster/build/{build_id}/")),
+            ),
+            (&format!("Build Log {id}"), None),
+        ]),
+        crumbs_border: true,
+        nav: None,
+        application_menu: ENGINE.navigation(None),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}

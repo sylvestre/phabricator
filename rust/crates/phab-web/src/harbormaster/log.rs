@@ -29,6 +29,7 @@ use crate::project_edit::DialogPage;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// Logs longer than this show their last lines unless `?l=0` asks for
@@ -51,10 +52,21 @@ pub(crate) struct LogPage {
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(id): Path<i64>,
+    (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<LogPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator::log_page(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            id,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, super::APPLICATION)
         .await?;
@@ -98,7 +110,8 @@ pub(crate) async fn show<S: WebState>(
         id,
         build_id,
         log: view,
-    }))
+    })
+    .into_response())
 }
 
 /// The file of `log`, if the viewer sees it (`PhabricatorFileQuery`): the

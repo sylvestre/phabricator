@@ -87,7 +87,7 @@ of the applications, and one module per page):
 | `/B<id>` | A buildable: its properties, lint messages, unit test results and builds, without transactions (`harbormaster/phabricator.rs`) |
 | `/harbormaster/lint/<id>/`, `/harbormaster/unit/<id>/`, `/harbormaster/unit/view/<id>/` | A buildable's lint messages and unit test results, and one result (`harbormaster/phabricator.rs`) |
 | `/harbormaster/build/<id>/[<run>/]` | A build and its runs: the targets with their tabs and logs, without transactions (`harbormaster/phabricator.rs`) |
-| `/harbormaster/plan/<id>/`, `/harbormaster/step/view/<id>/` | A build plan (its steps, behaviors, recent builds and creation) and an HTTP request build step with its timeline (`harbormaster/phabricator.rs`) |
+| `/harbormaster/plan/<id>/`, `/harbormaster/step/view/<id>/`, `/harbormaster/log/view/<id>/` | A build plan (its steps, behaviors, recent builds and creation) an HTTP request build step with its timeline, and a build log's page, whose lines load later (`harbormaster/phabricator.rs`) |
 | `/F<id>`, `/file/view/<id>/` | A file which isn't text: the document engine's first view (image, audio, video or none) with its "View Options", the "File Metadata" tabs, the curtain, the timeline and the comment form (`files/page.rs`, `phui/comment.rs`, which the revision page's form uses too) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and

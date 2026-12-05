@@ -262,6 +262,7 @@ HARBORMASTER_PAGES = [
     "/harbormaster/unit/2/", "/harbormaster/build/1/", "/harbormaster/build/2/",
     "/harbormaster/build/1/0/", "/harbormaster/build/1/?l=0", "/harbormaster/build/2/?l=50",
     "/harbormaster/step/view/1/", "/harbormaster/step/view/2/", "/harbormaster/plan/1/",
+    "/harbormaster/log/view/1/", "/harbormaster/log/view/2/",
 ] + [f"/harbormaster/unit/view/{id}/" for id in range(1, 13)]
 
 # The pages Rust draws in the Phabricator style.

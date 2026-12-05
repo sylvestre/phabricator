@@ -3533,6 +3533,33 @@ async fn buildable_results_and_builds_render_in_the_phabricator_style() {
     .await;
     let page = text(get(&test_db, "/harbormaster/plan/1/", Some(ALICE)).await).await;
     assert!(!page.contains("Flag For Later"), "{page}");
+    // A log, whose lines its behavior loads; older logs without a line
+    // map are PHP's.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_harbormaster`.harbormaster_buildlog (id, phid, logSource, \
+               logType, duration, live, dateCreated, dateModified, buildTargetPHID, filePHID, \
+               byteLength, chunkFormat, lineMap) VALUES \
+             (1, 'PHID-HMCL-one', 'ci', 'stdout', NULL, 0, 9, 10, 'PHID-HMBT-one', NULL, 2, \
+               'text', '[[],1,1,\"Cg==\"]'), \
+             (2, 'PHID-HMCL-two', 'ci', 'stderr', NULL, 0, 9, 10, 'PHID-HMBT-one', NULL, 2, \
+               'text', '[]')",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/log/view/1/",
+        &[
+            "<title>\u{267b} Build Log 1</title>",
+            r#"<span class="phui-crumb-view"><span class="phui-crumb-name"> Build Logs</span> </span>"#,
+            r#"<a class="button button-grey has-icon has-text disabled phui-button-default msl phui-header-action-link" href="/harbormaster/log/download/1/" role="button" data-sigil="workflow">"#,
+            r#"<div id="UQ0_0" class="harbormaster-log-view-loading">Loading...</div>"#,
+            "&quot;harbormaster-log&quot;:[{&quot;contentNodeID&quot;:&quot;UQ0_0&quot;,&quot;initialURI&quot;:&quot;\\/harbormaster\\/log\\/render\\/1\\/&quot;",
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/harbormaster/log/view/2/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "logs without a line map");
     // Runs are of the build's generations.
     let response = get(&test_db, "/harbormaster/build/1/0/", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
