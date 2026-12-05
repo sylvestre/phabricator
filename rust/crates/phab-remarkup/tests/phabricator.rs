@@ -577,3 +577,30 @@ fn phui_tag_mentions_number_their_hovercards_in_storage_order() {
         "{output:?}"
     );
 }
+
+/// With `phui_tags`, references to revisions are PHP's `PHUITagView`s
+/// (`renderHovertag()`), struck out when closed, whose hovercards number
+/// in the order `didMarkupText()` renders them, apart from `restore()`'s.
+#[test]
+fn phui_tags_render_revision_references_as_object_tags() {
+    let engine = phabricator::engine(Config {
+        phui_tags: true,
+        ..config()
+    });
+    let prepared = engine.prepare(b"See {D12} and D12#3, @alice.", Mode::Html);
+    let output = engine.finish(prepared, resolved()).output;
+    let output = String::from_utf8(output.into_bytes()).unwrap();
+    assert_eq!(
+        output,
+        "<p>See <a href=\"/D12\" class=\"phui-tag-view phui-tag-type-object \" \
+         data-sigil=\"hovercard\" data-meta=\"\x02object1:PHID-DREV-12\x02\"><span \
+         class=\"phui-tag-core-closed\"><span class=\"phui-tag-core phui-tag-color-object\">\
+         D12: Fix &lt;it&gt;</span></span></a> and <a href=\"/D12#3\" class=\"phui-tag-view \
+         phui-tag-type-object \" data-sigil=\"hovercard\" \
+         data-meta=\"\x02object2:PHID-DREV-12\x02\"><span class=\"phui-tag-core-closed\"><span \
+         class=\"phui-tag-core phui-tag-color-object\">D12#3</span></span></a>, <a \
+         href=\"/p/Alice/\" class=\"phui-tag-view phui-tag-type-person \" \
+         data-sigil=\"hovercard\" data-meta=\"\x021:PHID-USER-alice\x02\"><span \
+         class=\"phui-tag-core phui-tag-color-person\">@Alice</span></a>.</p>"
+    );
+}

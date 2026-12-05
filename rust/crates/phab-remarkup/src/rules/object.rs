@@ -155,10 +155,17 @@ impl ObjectRule {
         token
     }
 
+    /// Whether references render as PHP's `PHUITagView`s
+    /// (`renderHovertag()`): with `phui_tags`, for the rules whose handles
+    /// Rust names as PHP does (revisions).
+    fn renders_phui_tags(&self, cx: &Context<'_>) -> bool {
+        cx.config().phui_tags && self.prefix == "D"
+    }
+
     /// `renderObjectRefForAnyMedia()`.
     fn render_reference(
         &self,
-        cx: &Context<'_>,
+        cx: &mut Context<'_>,
         handle: &ObjectHandle,
         mention: &ObjectMention,
     ) -> Markup {
@@ -186,6 +193,9 @@ impl ObjectRule {
         if cx.is_html_mail_mode() {
             return mail_tag(&text, &config.production_uri(&href), handle);
         }
+        if self.renders_phui_tags(cx) {
+            return hovertag(cx, &text, &href, handle);
+        }
         match self.style {
             Style::Object => object_tag(&text, &href, handle),
             Style::Project => project_tag(handle),
@@ -194,7 +204,7 @@ impl ObjectRule {
 
     /// `renderObjectEmbedForAnyMedia()`: the default embed is a tag with
     /// the object's full name.
-    fn render_embed(cx: &Context<'_>, handle: &ObjectHandle) -> Markup {
+    fn render_embed(&self, cx: &mut Context<'_>, handle: &ObjectHandle) -> Markup {
         if cx.is_text_mode() {
             return Markup::Text(
                 [
@@ -213,8 +223,50 @@ impl ObjectRule {
                 handle,
             );
         }
+        if self.renders_phui_tags(cx) {
+            // `renderDefaultObjectEmbed()`.
+            return hovertag(cx, &handle.full_name, &handle.uri, handle);
+        }
         object_tag(&handle.full_name, &handle.uri, handle)
     }
+}
+
+/// `renderHovertag()`: a `PHUITagView` of type `object`, rendered at once
+/// (its hovercard is the next object mark of the text), its core struck
+/// out when the object is closed.
+fn hovertag(cx: &mut Context<'_>, text: &[u8], href: &[u8], handle: &ObjectHandle) -> Markup {
+    cx.metadata.object_tags += 1;
+    let core = markup::tag(
+        "span",
+        &[("class", Some(b"phui-tag-core phui-tag-color-object"))],
+        Content::One(&Markup::text(text)),
+    );
+    let core = if handle.closed {
+        markup::tag(
+            "span",
+            &[("class", Some(b"phui-tag-core-closed"))],
+            Content::One(&core),
+        )
+    } else {
+        core
+    };
+    let meta = format!(
+        "{mark}{}{}:{}{mark}",
+        crate::storage::OBJECT_MARK,
+        cx.metadata.object_tags,
+        handle.phid,
+        mark = char::from(crate::storage::META_MARK)
+    );
+    markup::tag(
+        "a",
+        &[
+            ("href", Some(href)),
+            ("class", Some(b"phui-tag-view phui-tag-type-object ")),
+            ("data-sigil", Some(b"hovercard")),
+            ("data-meta", Some(meta.as_bytes())),
+        ],
+        Content::One(&core),
+    )
 }
 
 /// `preg_quote()`.
@@ -348,7 +400,7 @@ impl InlineRule for ObjectRule {
                                 mention.options.as_deref().unwrap_or_default(),
                             )
                         }
-                        _ => Self::render_embed(cx, &handle),
+                        _ => self.render_embed(cx, &handle),
                     }
                 }
             };

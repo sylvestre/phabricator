@@ -188,6 +188,10 @@ pub struct Metadata {
     pub handles: IndexMap<String, Vec<Vec<u8>>>,
     /// The `{src}` links.
     pub source_links: Vec<SourceLink>,
+    /// How many object tags `didMarkupText()` rendered: with `phui_tags`,
+    /// their hovercards are marks the caller numbers in this order (see
+    /// [`crate::storage::OBJECT_MARK`]).
+    pub object_tags: usize,
 }
 
 /// What the rules see of the engine while marking up.

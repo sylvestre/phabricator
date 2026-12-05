@@ -394,6 +394,41 @@ pub(crate) async fn render_phui_readme<S: WebState>(
     Ok(outputs.pop().unwrap_or_default())
 }
 
+/// [`render_phui()`] of a `PhabricatorMarkupOneOff` without preserved
+/// line breaks (the `nolinebreaks` engine), whose markup engine has a
+/// context object everyone who can log in sees: mentions of disabled
+/// users, whom PHP's policy filter may mark as unable to see it, are
+/// PHP's.
+pub(crate) async fn render_phui_oneoff<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    text: &str,
+) -> Result<String, PageError> {
+    let config = phab_remarkup::Config {
+        preserve_linebreaks: false,
+        ..phab_app_differential::markup::engine_config(state.config())
+    };
+    let mentioned = phab_remarkup::phabricator::engine(config.clone())
+        .prepare(text.as_bytes(), Mode::Html)
+        .mentioned_usernames();
+    let names: Vec<String> = mentioned
+        .into_iter()
+        .filter_map(|name| String::from_utf8(name).ok())
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    if phab_auth::user::load_users_by_username(state.database(), &names)
+        .await?
+        .iter()
+        .any(|user| user.is_disabled)
+    {
+        return Err(PageError::Fallback(
+            "mentions of disabled users in a context",
+        ));
+    }
+    let mut outputs = render_phui_with(state, viewer, &[text], (false, None), config).await?;
+    Ok(outputs.pop().unwrap_or_default())
+}
+
 /// A code block: its language and its code.
 type CodeKey = (Vec<u8>, Vec<u8>);
 
@@ -464,7 +499,9 @@ async fn render_phui_with<S: WebState>(
         .map(|text| engine.prepare(text.as_bytes(), Mode::Html))
         .collect();
     let resolved = resolve(state, viewer, &prepared).await?;
-    if !resolved.objects.is_empty()
+    // References to revisions render as PHP's tags; other objects are
+    // PHP's.
+    if resolved.objects.keys().any(|(prefix, _)| *prefix != "D")
         || !resolved.handles.is_empty()
         || !resolved.files.is_empty()
         || !resolved.repositories.is_empty()
@@ -600,6 +637,28 @@ pub(crate) fn number_all_marks(
     for output in outputs.iter_mut() {
         if !output.contains('\x02') {
             continue;
+        }
+        // The object tags `didMarkupText()` rendered, before `restore()`
+        // renders the mentions' (`PHUITagView` without a context object).
+        let object_marks = format!("\x02{}", phab_remarkup::storage::OBJECT_MARK);
+        let mut count = 0;
+        while output.contains(&object_marks) {
+            count += 1;
+            let prefix = format!("{object_marks}{count}:");
+            let Some(start) = output.find(&prefix) else {
+                break;
+            };
+            let after = start + prefix.len();
+            let Some(end) = output[after..].find('\x02') else {
+                break;
+            };
+            let target = output[after..after + end].to_owned();
+            resources.require("phui-tag-view-css");
+            resources.init_behavior("phui-hovercards");
+            let id = resources.add_metadata(serde_json::json!({
+                "hovercardSpec": { "objectPHID": target },
+            }));
+            output.replace_range(start..=after + end, &id);
         }
         let mut marks: Vec<(usize, String, String)> = Vec::new();
         let mut rest = output.as_str();

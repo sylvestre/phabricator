@@ -16,6 +16,12 @@ pub const MAGIC_BYTE: u8 = 0x01;
 /// marked `\x02icon\x02`: their metadata is empty.
 pub const META_MARK: u8 = 0x02;
 
+/// The prefix of the marks of the `PHUITagView`s object rules render in
+/// `didMarkupText()` with `phui_tags`: `\x02object<n>:PHID-...\x02`, `<n>`
+/// counting the tags of a text in the order PHP renders them, before
+/// `restore()` renders the mentions. `restore()` leaves them alone.
+pub const OBJECT_MARK: &str = "object";
+
 static TOKEN: Pattern = Pattern::new(r"\x01\d+Z");
 static META: Pattern = Pattern::new(r"\x02((?:PHID-|icon)[^\x02:]*)\x02");
 
