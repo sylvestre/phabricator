@@ -5053,3 +5053,54 @@ async fn file_transforms_render_in_the_phabricator_style() {
     .await;
     test_db.drop_databases().await;
 }
+
+/// The standalone page of a document engine, and its errors.
+#[tokio::test]
+async fn standalone_documents_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_files(&test_db).await;
+    let frame = concat!(
+        r#"<div class="phui-two-column-content phui-two-column-footer">"#,
+        r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-box-blue-property ">"#,
+    );
+    assert_page_contains(
+        &test_db,
+        "/file/document/hexdump/PHID-FILE-blob/",
+        &[
+            "<title>\u{21ea} Document</title>",
+            r#"<a href="/file/" class="phui-crumb-view phui-crumb-has-icon phabricator-last-crumb">"#,
+            frame,
+            r#"<div class="document-engine-hexdump PhabricatorMonospaced">"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/file/document/nope/PHID-FILE-blob/",
+        &[
+            frame,
+            concat!(
+                r#"<div class="document-engine-error"><span class="visual-only phui-icon-view phui-font-fa fa-exclamation-triangle red" data-meta="0_0" aria-hidden="true"></span> "#,
+                "The engine (&quot;nope&quot;) is unknown, or unable to render this document.</div>",
+            ),
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/file/document/hexdump/PHID-FILE-missing/",
+        &["This file (&quot;PHID-FILE-missing&quot;) does not exist or could not be loaded."],
+    )
+    .await;
+    // Text documents go to PHP.
+    let response = get(
+        &test_db,
+        "/file/document/source/PHID-FILE-text/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "source documents");
+    test_db.drop_databases().await;
+}

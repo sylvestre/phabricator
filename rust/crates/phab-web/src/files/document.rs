@@ -33,6 +33,7 @@ use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::{Scope, method_error};
 use crate::state::WebState;
+use crate::style::Style;
 use crate::system::{Body, Link, PageBuilder, Section};
 use crate::viewer::WebUser;
 
@@ -167,6 +168,7 @@ enum Rendered {
 pub(crate) async fn document<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path((key, phid)): Path<(String, String)>,
     RawQuery(query): RawQuery,
     uri: Uri,
@@ -216,6 +218,9 @@ pub(crate) async fn document<S: WebState>(
     // `newContentResponse()`: the standalone page. PHP never sets the
     // rendering engine's ref, so the page is always "Document", with the
     // application's crumb alone.
+    if style == Style::Phabricator {
+        return phabricator_page(state, &viewer, &headers, query.as_deref(), rendered).await;
+    }
     let html = match rendered {
         Rendered::Markup(markup) => markup,
         Rendered::Text { messages, text } => {
@@ -236,6 +241,64 @@ pub(crate) async fn document<S: WebState>(
         .section(Section::untitled(Body::Html(html)))
         .build(state, &viewer, &uri)
         .into_response())
+}
+
+/// The standalone page in the Phabricator style: the document's markup, or
+/// PHP's error with its icon, in a blue box in the footer of a two column
+/// view, under the Files crumb. Text documents (the source engine's
+/// `PhabricatorSourceCodeView`) go to PHP.
+async fn phabricator_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    query: Option<&str>,
+    rendered: Rendered,
+) -> Result<Response, PageError> {
+    use crate::phui::page::{self, Chrome};
+    use crate::phui::views::{Crumb, Icon, ObjectBox, two_column_without_header};
+
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = crate::phui::Resources::new(0);
+    // `newErrorResponse()` renders its icon at once.
+    let content = match rendered {
+        Rendered::Markup(markup) => markup,
+        Rendered::Text { .. } => return Err(PageError::Fallback("source documents")),
+        Rendered::Error(error) => format!(
+            "<div class=\"document-engine-error\">{} {}</div>",
+            Icon::new("fa-exclamation-triangle red").render(&mut resources),
+            escape(&error)
+        ),
+    };
+    let mut frame = ObjectBox::new();
+    frame.background = Some("phui-box-blue-property".to_owned());
+    frame.children = Box::new(move |_: &mut crate::phui::Resources| content);
+    let frame = frame.render(&mut resources);
+    let body = two_column_without_header(&mut resources, &frame);
+    let files = &super::search::FILES;
+    let page = page::Page {
+        title: "Document".to_owned(),
+        application: files,
+        crumb_actions: Vec::new(),
+        crumbs: vec![Crumb {
+            name: files.name.to_owned(),
+            href: Some("/file/".to_owned()),
+            icon: Some(files.icon.to_owned()),
+        }],
+        crumbs_border: true,
+        nav: None,
+        application_menu: super::search::ENGINE.navigation(None),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 /// The markup an Ajax `newRenderResponse()` carries for the file `phid`

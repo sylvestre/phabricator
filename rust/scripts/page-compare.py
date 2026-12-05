@@ -416,8 +416,17 @@ HERALD_CREATE_PAGES = [
 # which can't be transformed.
 FILE_TRANSFORM_PAGES = [f"/file/transforms/{id}/" for id in (1, 42, 43, 45, 46, 47, 49)]
 
+# The standalone pages of document engines, and their errors (an unknown
+# engine or file).
+DOCUMENT_PAGES = [
+    f"/file/document/{engine}/{phid}/"
+    for phid in ("PHID-FILE-fm5c34wxzbuct5hw454h", "PHID-FILE-uchtnruhq3csyxq54zhy")
+    for engine in ("image", "hexdump", "void", "source", "nope")
+] + ["/file/document/hexdump/PHID-FILE-doesnotexist00000/"]
+
 # The survey's rows ported on 2026-12-09, for every viewer.
-LATER_SURVEY_PAGES = DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES
+LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES
+                      + DOCUMENT_PAGES)
 
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):
