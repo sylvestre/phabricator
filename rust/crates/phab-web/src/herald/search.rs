@@ -48,6 +48,8 @@ pub(super) const HERALD: Application = Application {
 pub(super) const ENGINE: Engine = Engine {
     class: "HeraldRuleSearchEngine",
     base: "/herald/",
+    application_uri: "/herald/",
+    parent_crumbs: &[],
     application: &HERALD,
     builtins: crate::search_engines::HERALD_RULES,
     can_export: false,
@@ -63,6 +65,21 @@ pub(super) const ENGINE: Engine = Engine {
         ),
         ("Webhooks", &[("Webhooks", "/herald/webhook/")]),
     ],
+};
+
+/// `HeraldTranscriptSearchEngine`, whose controller adds the
+/// "Transcripts" crumb.
+const TRANSCRIPT_ENGINE: Engine = Engine {
+    class: "HeraldTranscriptSearchEngine",
+    base: "/herald/transcript/",
+    application_uri: "/herald/",
+    parent_crumbs: &[("Transcripts", "/herald/transcript/")],
+    application: &HERALD,
+    builtins: &[("all", "All Transcripts")],
+    can_export: false,
+    can_use_in_panel: false,
+    menu_crumb_actions: false,
+    more_navigation: &[],
 };
 
 /// The adapters of `getEnabledAdapterMap()` and their application, by
@@ -306,5 +323,158 @@ pub(crate) async fn render<S: WebState>(
     };
     search_page::render(
         state, viewer, headers, path, &ENGINE, &frame, resources, query,
+    )
+}
+
+/// `PhabricatorObjectHandle::renderLink()`: the full name, struck when the
+/// object is closed.
+fn handle_link(handle: &crate::harbormaster::Handle) -> String {
+    let class = if handle.closed {
+        "phui-handle handle-status-closed"
+    } else {
+        "phui-handle"
+    };
+    format!(
+        "<a href=\"{}\" class=\"{class}\">{}</a>",
+        escape(handle.uri.as_deref().unwrap_or_default()),
+        escape(&handle.full_name)
+    )
+}
+
+/// `newInternalCursorFromExternalCursor()`, which loads the cursor's
+/// transcript as the viewer: PHP explains one they can't see.
+async fn check_cursor<S: WebState>(state: &S, scope: &Scope, after: i64) -> Result<(), PageError> {
+    let cursor = phab_app_herald::web::transcripts(state.database(), Some(after + 1), 1)
+        .await?
+        .into_iter()
+        .find(|row| row.id == after)
+        .ok_or(PageError::Fallback("cursors the viewer can't load"))?;
+    let object = Phid::new(cursor.object_phid.as_str());
+    let handles = super::load_handles(state, scope, std::slice::from_ref(&object)).await?;
+    if handles
+        .get(&object)
+        .is_none_or(|handle| handle.uri.is_none())
+    {
+        return Err(PageError::Fallback("cursors the viewer can't load"));
+    }
+    Ok(())
+}
+
+/// `renderResultList()`: an item per transcript.
+fn transcript_items(
+    chrome: &crate::phui::page::Chrome,
+    page: &super::lists::TranscriptPage,
+) -> Result<Vec<ObjectItem>, PageError> {
+    let mut items = Vec::new();
+    for row in &page.rows {
+        let handle = page
+            .handles
+            .get(&Phid::new(row.object_phid.as_str()))
+            .ok_or(PageError::Fallback(
+                "transcripts of objects Rust can't load",
+            ))?;
+        let mut item = ObjectItem {
+            object_name: Some(row.id.to_string()),
+            header_html: Some(format!(
+                "<a href=\"/herald/transcript/{}/\">View Full Transcript</a>",
+                row.id
+            )),
+            ..ObjectItem::default()
+        };
+        if row.dry_run {
+            item.attributes.push(Attribute::Html("Dry Run".to_owned()));
+        }
+        item.attributes.push(Attribute::Html(handle_link(handle)));
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "PHP's `(int)` of the milliseconds"
+        )]
+        let milliseconds = (1000.0 * row.duration) as i64;
+        item.attributes.push(Attribute::Html(format!(
+            "{} ms",
+            super::lists::thousands(milliseconds)
+        )));
+        item.icons
+            .push(("none".to_owned(), escape(&chrome.datetime(row.time))));
+        items.push(item);
+    }
+    Ok(items)
+}
+
+/// `/herald/transcript/` (`key` is `None`) or
+/// `/herald/transcript/query/all/` in the Phabricator style, with its next
+/// pages (`?after=`).
+pub(crate) async fn render_transcripts<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    key: Option<&str>,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if let Some(reason) = crate::phui::page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    let after = super::lists::cursor(query)?;
+    let (key, title) = TRANSCRIPT_ENGINE.check(state, viewer, key, None).await?;
+    let scope = Scope::new(state, viewer);
+    if let Some(after) = after {
+        check_cursor(state, &scope, after).await?;
+    }
+    let page = super::lists::load_transcript_page(state, &scope, after).await?;
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+
+    let resources = Resources::new(0);
+    let items = transcript_items(&frame.chrome, &page)?;
+    // `AphrontCursorPagerView`: the first and previous pages after the
+    // first, the next one when there is more.
+    let pager = (after.is_some() || page.next.is_some()).then(|| search_page::Pager {
+        first: after.map(|_| path.to_owned()),
+        prev: after
+            .and_then(|_| page.rows.first())
+            .map(|row| format!("{path}?before={}", row.id)),
+        next: page.next.map(|next| format!("{path}?after={next}")),
+    });
+    let query = search_page::Query {
+        key,
+        title,
+        controls: vec![
+            Control::Text {
+                label: "Object Monograms".to_owned(),
+                name: "objectMonograms".to_owned(),
+                value: Some(String::new()),
+                placeholder: None,
+            },
+            Control::Text {
+                label: "Transcript IDs".to_owned(),
+                name: "ids".to_owned(),
+                value: Some(String::new()),
+                placeholder: None,
+            },
+            Control::Submit {
+                value: "Search".to_owned(),
+            },
+        ],
+        crumb_actions: Vec::new(),
+        result_actions: Vec::new(),
+        pager,
+        results: Box::new(move |resources: &mut Resources| {
+            ObjectList {
+                items,
+                no_data: Some("No transcripts found.".to_owned()),
+                ..ObjectList::default()
+            }
+            .render(resources)
+        }),
+    };
+    search_page::render(
+        state,
+        viewer,
+        headers,
+        path,
+        &TRANSCRIPT_ENGINE,
+        &frame,
+        resources,
+        query,
     )
 }

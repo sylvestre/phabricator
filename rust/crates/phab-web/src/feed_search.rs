@@ -33,6 +33,8 @@ pub(crate) const FEED: Application = Application {
 const ENGINE: Engine = Engine {
     class: "PhabricatorFeedSearchEngine",
     base: "/feed/",
+    application_uri: "/feed/",
+    parent_crumbs: &[],
     application: &FEED,
     builtins: crate::search_engines::FEED,
     can_export: false,

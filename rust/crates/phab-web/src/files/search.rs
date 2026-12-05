@@ -39,6 +39,8 @@ pub(super) const FILES: Application = Application {
 pub(super) const ENGINE: Engine = Engine {
     class: "PhabricatorFileSearchEngine",
     base: "/file/",
+    application_uri: "/file/",
+    parent_crumbs: &[],
     application: &FILES,
     builtins: crate::search_engines::FILES,
     can_export: false,

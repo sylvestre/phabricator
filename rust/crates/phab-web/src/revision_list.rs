@@ -44,6 +44,8 @@ fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError 
 const ENGINE: Engine = Engine {
     class: "DifferentialRevisionSearchEngine",
     base: "/differential/",
+    application_uri: "/differential/",
+    parent_crumbs: &[],
     application: &DIFFERENTIAL,
     builtins: crate::search_engines::REVISIONS,
     can_export: true,

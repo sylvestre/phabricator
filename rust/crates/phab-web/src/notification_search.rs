@@ -38,6 +38,8 @@ const NOTIFICATIONS: Application = Application {
 const ENGINE: Engine = Engine {
     class: "PhabricatorNotificationSearchEngine",
     base: "/notification/",
+    application_uri: "/notification/",
+    parent_crumbs: &[],
     application: &NOTIFICATIONS,
     builtins: crate::search_engines::NOTIFICATIONS,
     can_export: false,

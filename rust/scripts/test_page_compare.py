@@ -106,6 +106,11 @@ class PhabricatorPagesTest(unittest.TestCase):
         _, pages = page_compare.phabricator_pages(["--viewer-pages", "emilio", "s"])
         self.assertIn("/differential/changeset/?ref=91131", pages)
 
+    def test_transcript_lists_are_checked(self):
+        self.assertIn("/herald/transcript/?after=624", page_compare.PHABRICATOR_PAGES)
+        _, pages = page_compare.phabricator_pages(["--viewer-pages", "bob", "s"])
+        self.assertIn("/herald/transcript/", pages)
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

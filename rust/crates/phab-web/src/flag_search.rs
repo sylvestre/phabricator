@@ -36,6 +36,8 @@ const FLAGS: Application = Application {
 const ENGINE: Engine = Engine {
     class: "PhabricatorFlagSearchEngine",
     base: "/flag/",
+    application_uri: "/flag/",
+    parent_crumbs: &[],
     application: &FLAGS,
     builtins: crate::search_engines::FLAGS,
     can_export: false,

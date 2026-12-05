@@ -2822,3 +2822,65 @@ async fn changesets_alone_render_in_the_phabricator_style() {
     assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn herald_transcript_lists_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // D1 is alice's and open, D2 bob's and accepted; a dry run, and a
+    // transcript of a revision nobody sees.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_differential`.differential_revision SET status = 'published' \
+             WHERE id = 2; \
+             INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
+             (3, 'Hidden', 'PHID-DREV-three', 'needs-review', '', '', '{BOB_PHID}', 1, 1, '{{}}', \
+               'k', 'no-one', 'no-one', '{{}}', ''); \
+             INSERT INTO `{{ns}}_herald`.herald_transcript (id, phid, time, host, duration, \
+               objectPHID, dryRun, objectTranscript, ruleTranscripts, conditionTranscripts, \
+               applyTranscripts, garbageCollected) VALUES \
+             (1, 'PHID-HLXS-1', {at}, 'web1', 1.2345, 'PHID-DREV-one', 0, '', '', '', '', 1), \
+             (2, 'PHID-HLXS-2', {at}, 'web1', 0.0123, 'PHID-DREV-two', 1, '', '', '', '', 1), \
+             (3, 'PHID-HLXS-3', {at}, 'web1', 0.5, 'PHID-DREV-three', 0, '', '', '', '', 1)",
+            at = NOW - 3_600,
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/herald/transcript/",
+        &[
+            "<title>\u{263f} Query: All Transcripts</title>",
+            r#"<a href="/herald/transcript/" class="phui-crumb-view"><span class="phui-crumb-name"> Transcripts</span> </a>"#,
+            r#"href="/herald/query/advanced/?query=all""#,
+            r#"<a href="/herald/transcript/query/all/" class="phui-list-item-href" data-sigil=""><span class="phui-list-item-name">All Transcripts</span></a>"#,
+            r#"<input type="text" name="objectMonograms" value="" id="UQ0_3" />"#,
+            r#"<span class="phui-oi-objname" data-sigil="ungrabbable">2</span> <div class="phui-oi-link"><a href="/herald/transcript/2/">View Full Transcript</a></div>"#,
+            r#"<li class="phui-oi-attribute">Dry Run</li><li class="phui-oi-attribute"><span class="phui-oi-attribute-spacer">·</span><a href="/D2" class="phui-handle handle-status-closed">D2: Bug 123 - Two</a></li><li class="phui-oi-attribute"><span class="phui-oi-attribute-spacer">·</span>12 ms</li>"#,
+            r#"<a href="/D1" class="phui-handle">D1: One &lt;b&gt;</a></li><li class="phui-oi-attribute"><span class="phui-oi-attribute-spacer">·</span>1,234 ms</li>"#,
+            r#"<span class="phui-oi-icon-label">Tue, Nov 14, 9:13 PM</span>"#,
+        ],
+    )
+    .await;
+    let page = text(get(&test_db, "/herald/transcript/", Some(ALICE)).await).await;
+    assert!(!page.contains("/herald/transcript/3/"), "{page}");
+    // A cursor the viewer can't load is PHP's policy exception.
+    let response = get(&test_db, "/herald/transcript/?after=3", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "cursors the viewer can't load");
+    assert_page_contains(
+        &test_db,
+        "/herald/transcript/?after=2",
+        &[
+            r#"<a href="/D1" class="phui-handle">"#,
+            r#"<a class="button button-grey has-icon has-text phui-button-default mml" href="/herald/transcript/" role="button">"#,
+            r#"href="/herald/transcript/?before=1" role="button">"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/herald/transcript/?before=2", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a search query");
+    test_db.drop_databases().await;
+}

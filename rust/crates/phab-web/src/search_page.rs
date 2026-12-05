@@ -30,6 +30,14 @@ pub(crate) struct Engine {
     pub(crate) class: &'static str,
     /// `getQueryBaseURI()`'s application URI: `/differential/`.
     pub(crate) base: &'static str,
+    /// The controller's application URI (`getApplicationURI()`), which
+    /// the application's crumb and "Edit Query" link to: the engine's
+    /// base, but for engines of a part of an application (Herald's
+    /// transcripts).
+    pub(crate) application_uri: &'static str,
+    /// The crumbs the controller adds after the application's
+    /// (`buildApplicationCrumbs()`): names and links.
+    pub(crate) parent_crumbs: &'static [(&'static str, &'static str)],
     pub(crate) application: &'static Application,
     /// `getBuiltinQueryNames()`, for a logged-in viewer who isn't an
     /// administrator: key and name.
@@ -278,7 +286,7 @@ pub(crate) fn render<S: WebState>(
         ShowHide {
             show: "Edit Query".to_owned(),
             hide: "Hide Query".to_owned(),
-            href: format!("{}query/advanced/?query={key}", engine.base),
+            href: format!("{}query/advanced/?query={key}", engine.application_uri),
             open: false,
         },
         Box::new(move |resources: &mut Resources| {
@@ -333,18 +341,22 @@ pub(crate) fn render<S: WebState>(
         title: format!("Query: {title}"),
         application,
         crumb_actions,
-        crumbs: vec![
-            Crumb {
-                name: application.name.to_owned(),
-                href: Some(engine.base.to_owned()),
-                icon: Some(application.icon.to_owned()),
-            },
-            Crumb {
-                name: title.to_owned(),
-                href: None,
-                icon: None,
-            },
-        ],
+        crumbs: std::iter::once(Crumb {
+            name: application.name.to_owned(),
+            href: Some(engine.application_uri.to_owned()),
+            icon: Some(application.icon.to_owned()),
+        })
+        .chain(engine.parent_crumbs.iter().map(|(name, href)| Crumb {
+            name: (*name).to_owned(),
+            href: Some((*href).to_owned()),
+            icon: None,
+        }))
+        .chain(std::iter::once(Crumb {
+            name: title.to_owned(),
+            href: None,
+            icon: None,
+        }))
+        .collect(),
         crumbs_border: true,
         nav: Some(SideNav {
             items: engine.navigation(Some(key)),

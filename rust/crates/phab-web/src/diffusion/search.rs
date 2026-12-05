@@ -44,6 +44,8 @@ pub(super) const DIFFUSION: Application = Application {
 const ENGINE: Engine = Engine {
     class: "PhabricatorRepositorySearchEngine",
     base: "/diffusion/",
+    application_uri: "/diffusion/",
+    parent_crumbs: &[],
     application: &DIFFUSION,
     builtins: crate::search_engines::REPOSITORIES,
     can_export: false,

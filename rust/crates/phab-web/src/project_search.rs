@@ -43,6 +43,8 @@ pub(crate) const PROJECTS: Application = Application {
 const ENGINE: Engine = Engine {
     class: "PhabricatorProjectSearchEngine",
     base: "/project/",
+    application_uri: "/project/",
+    parent_crumbs: &[],
     application: &PROJECTS,
     builtins: crate::search_engines::PROJECTS,
     can_export: false,

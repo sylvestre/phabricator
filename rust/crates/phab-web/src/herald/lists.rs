@@ -309,33 +309,23 @@ pub(crate) async fn rules_query<S: WebState>(
     )
 }
 
-/// `GET /herald/transcript/` and `/herald/transcript/query/all/`.
-pub(crate) async fn transcripts<S: WebState>(
-    State(state): State<Arc<S>>,
-    viewer: WebUser,
-    RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<TranscriptList>, PageError> {
-    viewer.require_application(&*state, APPLICATION).await?;
-    let path = uri.path();
-    if path != "/herald/transcript/" && path != "/herald/transcript/query/all/" {
-        return Err(PageError::Fallback("a saved search query"));
-    }
-    let after = cursor(query.as_deref())?;
-    if path == "/herald/transcript/"
-        && harbormaster_web::has_named_queries(
-            state.database(),
-            &viewer.user.phid,
-            "HeraldTranscriptSearchEngine",
-        )
-        .await?
-    {
-        return Err(PageError::Fallback("saved search queries"));
-    }
-    let state = state.as_ref();
-    let scope = Scope::new(state, &viewer);
-    // `PhabricatorCursorPagedPolicyAwareQuery`: pages of rows until enough
-    // of them are about objects the viewer can see.
+/// A page of transcripts about objects the viewer can see, newest first,
+/// after the cursor: the rows, their objects' handles, and the cursor of
+/// the next page.
+pub(crate) struct TranscriptPage {
+    pub(crate) rows: Vec<herald::TranscriptRow>,
+    pub(crate) handles: std::collections::HashMap<Phid, harbormaster::Handle>,
+    pub(crate) next: Option<i64>,
+}
+
+/// Loads the page of transcripts after `after`
+/// (`PhabricatorCursorPagedPolicyAwareQuery`: pages of rows until enough
+/// of them are about objects the viewer can see).
+pub(crate) async fn load_transcript_page<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    after: Option<i64>,
+) -> Result<TranscriptPage, PageError> {
     let mut shown = Vec::new();
     let mut handles = std::collections::HashMap::new();
     let mut before = after;
@@ -350,7 +340,7 @@ pub(crate) async fn transcripts<S: WebState>(
             .iter()
             .map(|row| Phid::new(row.object_phid.as_str()))
             .collect();
-        let found = load_handles(state, &scope, &objects).await?;
+        let found = load_handles(state, scope, &objects).await?;
         for row in rows {
             let object = Phid::new(row.object_phid.as_str());
             if found
@@ -367,6 +357,57 @@ pub(crate) async fn transcripts<S: WebState>(
     }
     let next = (shown.len() > PAGE_SIZE).then(|| shown[PAGE_SIZE - 1].id);
     shown.truncate(PAGE_SIZE);
+    Ok(TranscriptPage {
+        rows: shown,
+        handles,
+        next,
+    })
+}
+
+/// `GET /herald/transcript/` and `/herald/transcript/query/all/`.
+pub(crate) async fn transcripts<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+    uri: Uri,
+) -> Result<Response, PageError> {
+    let path = uri.path();
+    if style == Style::Phabricator {
+        let key = (path == "/herald/transcript/query/all/").then_some("all");
+        return super::search::render_transcripts(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            path,
+            key,
+            query.as_deref(),
+        )
+        .await;
+    }
+    viewer.require_application(&*state, APPLICATION).await?;
+    if path != "/herald/transcript/" && path != "/herald/transcript/query/all/" {
+        return Err(PageError::Fallback("a saved search query"));
+    }
+    let after = cursor(query.as_deref())?;
+    if path == "/herald/transcript/"
+        && harbormaster_web::has_named_queries(
+            state.database(),
+            &viewer.user.phid,
+            "HeraldTranscriptSearchEngine",
+        )
+        .await?
+    {
+        return Err(PageError::Fallback("saved search queries"));
+    }
+    let state = state.as_ref();
+    let scope = Scope::new(state, &viewer);
+    let TranscriptPage {
+        rows: shown,
+        handles,
+        next,
+    } = load_transcript_page(state, &scope, after).await?;
     let items = shown
         .iter()
         .map(|row| {
@@ -387,7 +428,8 @@ pub(crate) async fn transcripts<S: WebState>(
         shell: Shell::for_user(state.config(), &viewer, "Herald Transcripts", current),
         items,
         next,
-    }))
+    })
+    .into_response())
 }
 
 #[cfg(test)]

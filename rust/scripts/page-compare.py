@@ -210,6 +210,11 @@ REVISION_EDIT_PAGES = [
 CHANGESET_PAGES = [f"/differential/changeset/?ref={id}" for id in (
     8, 9, 11, 12, 91021, 91131, 91200, 91300, 91400, 91500)]
 
+# Herald's transcripts: the list and its next pages (a cursor the viewer
+# can't see is PHP's policy exception).
+TRANSCRIPT_LIST_PAGES = ["/herald/transcript/", "/herald/transcript/query/all/"] + [
+    f"/herald/transcript/?after={id}" for id in (624, 524, 424, 324, 224, 124, 1)]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -231,20 +236,22 @@ PHABRICATOR_PAGES = [
 ] + (REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("alice") + LIST_PAGES
      + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_ADJACENT_PAGES
      + STORY_PAGES + REVISION_EDIT_PAGES + ["/differential/revision/edit/51/"]
-     + CHANGESET_PAGES)
+     + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
     "alice": PHABRICATOR_PAGES,
     "emilio": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("emilio") + LIST_PAGES
-    + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES,
+    + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
+    + TRANSCRIPT_LIST_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
-    + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES,
+    + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
+    + TRANSCRIPT_LIST_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
-    + REVISION_EDIT_PAGES + CHANGESET_PAGES,
+    + REVISION_EDIT_PAGES + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

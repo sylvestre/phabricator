@@ -39,6 +39,8 @@ pub(crate) const PEOPLE: Application = Application {
 const ENGINE: Engine = Engine {
     class: "PhabricatorPeopleSearchEngine",
     base: "/people/",
+    application_uri: "/people/",
+    parent_crumbs: &[],
     application: &PEOPLE,
     builtins: crate::search_engines::PEOPLE,
     can_export: true,

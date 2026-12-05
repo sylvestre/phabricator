@@ -1156,6 +1156,8 @@ pub(crate) fn info_view(
 pub(crate) struct ObjectItem {
     pub(crate) object_name: Option<String>,
     pub(crate) header: String,
+    /// `setHeader()` with HTML instead of text.
+    pub(crate) header_html: Option<String>,
     pub(crate) href: Option<String>,
     pub(crate) disabled: bool,
     /// Head icons, rendered by the caller.
@@ -1256,7 +1258,12 @@ impl ObjectItem {
                 .with("href", self.href.clone())
                 .with("class", "phui-oi-link")
                 .with("title", self.href.as_ref().map(|_| self.header.clone())),
-            Some(&escape(&self.header)),
+            Some(
+                &self
+                    .header_html
+                    .clone()
+                    .unwrap_or_else(|| escape(&self.header)),
+            ),
         );
         let header = div(
             "phui-oi-name",
