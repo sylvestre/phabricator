@@ -617,12 +617,20 @@ pub(crate) async fn profile<S: WebState>(
     if config
         .value("projects.custom-field-definitions")
         .is_some_and(|value| !matches!(value, serde_json::Value::Object(map) if map.is_empty()))
-        || !phab_app_project::storage::load_description(database, &project.phid)
-            .await?
-            .is_empty()
     {
         return Err(PageError::Fallback("project details"));
     }
+    // `buildPropertyListView()`: the description field, the only one.
+    let description = phab_app_project::storage::load_description(database, &project.phid).await?;
+    let description = if description.is_empty() {
+        None
+    } else {
+        Some(
+            crate::remarkup::render_phui(state, &viewer.user.viewer(), &[description.as_str()])
+                .await?
+                .remove(0),
+        )
+    };
     let policy_name = match project.view_policy.as_str() {
         "users" => "All Users",
         _ => return Err(PageError::Fallback("view policies Rust can't describe")),
@@ -682,7 +690,30 @@ pub(crate) async fn profile<S: WebState>(
     });
     feed_box.classes.push("project-view-feed".to_owned());
     feed_box.children = Box::new(move |resources: &mut Resources| feed.render(resources));
-    let main = feed_box.render(&mut resources);
+    let mut main = String::new();
+    if let Some(mut description) = description {
+        let mut details = ObjectBox::new();
+        details.header = Some(Header::new("Details"));
+        details.background = Some("phui-box-blue-property".to_owned());
+        details.classes.push("project-view-properties".to_owned());
+        details.children = Box::new(move |resources: &mut Resources| {
+            resources.require("phui-property-list-view-css");
+            crate::remarkup::number_marks(resources, &mut description);
+            div(
+                "phui-property-list-section",
+                &format!(
+                    "{}{}",
+                    div("phui-property-list-section-header", "Description"),
+                    div(
+                        "phui-property-list-text-content",
+                        &div("phabricator-remarkup", &description)
+                    )
+                ),
+            )
+        });
+        main.push_str(&details.render(&mut resources));
+    }
+    main.push_str(&feed_box.render(&mut resources));
     let panel_uri = format!("/project/members/{id}/");
     let side = format!(
         "{}{}",

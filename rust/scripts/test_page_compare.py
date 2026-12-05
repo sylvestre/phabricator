@@ -88,6 +88,12 @@ class PhabricatorPagesTest(unittest.TestCase):
         self.assertIn("/notification/", pages)
         self.assertIn("/differential/diff/9003/", pages)
 
+    def test_project_descriptions_and_admin_tags_are_checked(self):
+        self.assertIn("/project/profile/1/", page_compare.PHABRICATOR_PAGES)
+        self.assertIn("/p/admin/", page_compare.PHABRICATOR_PAGES)
+        self.assertEqual(len(page_compare.PHABRICATOR_PAGES),
+                         len(set(page_compare.PHABRICATOR_PAGES)))
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

@@ -203,7 +203,10 @@ PHABRICATOR_PAGES = [
     "/project/members/2/", "/project/members/6/", "/project/members/7/",
     "/project/members/20/", "/project/profile/8/", "/project/profile/20/",
     "/project/profile/30/", "/project/profile/38/", "/project/profile/6/",
-    "/project/profile/7/", "/feed/", "/feed/query/all/", "/feed/query/projects/",
+    "/project/profile/7/",
+    # Projects with descriptions, and an administrator's profile.
+    "/project/profile/1/", "/project/profile/2/", "/p/admin/",
+    "/feed/", "/feed/query/all/", "/feed/query/projects/",
     "/p/florian/", "/p/emilio/", "/p/tmarble/", "/p/reviewbot/", "/", "/home/",
     # D51 has a custom policy which only alice passes.
     "/D51",

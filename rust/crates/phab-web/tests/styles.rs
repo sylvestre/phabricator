@@ -400,6 +400,26 @@ async fn project_profiles_render_in_both_styles() {
     )
     .await;
 
+    // The description renders in the "Details" box, before the activity.
+    let index = hash::digest_for_index(b"std:project:internal:description");
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project_customfieldstorage (objectPHID, fieldIndex, \
+               fieldValue) VALUES ('PHID-PROJ-alpha', '{index}', 'Hello @alice, **bold** <b>')"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/project/profile/1/",
+        &[concat!(
+            r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-box-blue-property project-view-properties">"#,
+            r#"<div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">Details</span></div><div class="phui-header-col3"></div></div></h1></div>"#,
+            r#"<div class="phui-property-list-section"><div class="phui-property-list-section-header">Description</div><div class="phui-property-list-text-content"><div class="phabricator-remarkup"><p>Hello <a href="/p/alice/" class="phui-tag-view phui-tag-type-person " data-sigil="hovercard" data-meta="0_4"><span class="phui-tag-core phui-tag-color-person">@alice</span></a>, <strong>bold</strong> &lt;b&gt;</p></div></div></div></div>"#,
+            r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr project-view-feed">"#,
+        )],
+    )
+    .await;
+
     // A story Rust doesn't draw like PHP sends the page to PHP: icons
     // read the configuration.
     test_db
@@ -825,6 +845,36 @@ async fn user_profiles_render_in_both_styles() {
         page.contains("To begin on such a grand journey, requires but just a single step."),
         "{page}"
     );
+
+    // Administrators get their header tag, after the status.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET isAdmin = 1 \
+             WHERE phid = '{BOB_PHID}'"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/p/bob/",
+        &[
+            r#"<span class="phui-tag-view phui-tag-type-shade phui-tag-blue phui-tag-shade "><span class="phui-tag-core ">Administrator</span></span></div>"#,
+            r#"<dt class="phui-property-list-key">Roles </dt><dd class="phui-property-list-value">Administrator </dd>"#,
+        ],
+    )
+    .await;
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET isAdmin = 0, isSystemAgent = 1 \
+             WHERE phid = '{BOB_PHID}'"
+        ))
+        .await;
+    let response = get(&test_db, "/p/bob/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "the header tags of a profile");
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET isSystemAgent = 0 WHERE phid = '{BOB_PHID}'"
+        ))
+        .await;
 
     // What the page can't draw like PHP goes to PHP.
     test_db

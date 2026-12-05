@@ -4,9 +4,8 @@
 //! ([`crate::feed_builder`]), projects and calendar.
 //!
 //! Left to PHP (`421`), on top of what the page's chrome and the feed
-//! builder can't draw: users who don't exist, users with header tags
-//! (administrators, bots, mailing lists, unapproved accounts, unverified
-//! addresses), a blurb, an away status, calendar invitations, profile
+//! builder can't draw: users who don't exist, bots, mailing lists and
+//! unapproved accounts (their header tags and roles), a blurb, an away status, calendar invitations, profile
 //! menus with custom items, and project images or icons Rust can't find.
 
 use axum::http::HeaderMap;
@@ -130,6 +129,24 @@ fn calendar_box(resources: &mut Resources, chrome: &Chrome, user_name: &str) -> 
     calendar.render(resources)
 }
 
+/// `buildProfileHeader()`'s tags of `user`, of the accounts Rust serves.
+fn header_tags(user: &phab_auth::User) -> Vec<Tag> {
+    let mut tags = Vec::new();
+    if user.is_admin {
+        tags.push(("Administrator", "blue"));
+    }
+    if !user.is_email_verified {
+        tags.push(("Email Not Verified", "violet"));
+    }
+    tags.into_iter()
+        .map(|(name, color)| Tag {
+            name: name.to_owned(),
+            color: Some(color.to_owned()),
+            ..Tag::default()
+        })
+        .collect()
+}
+
 /// `GET /p/<username>/` in the Phabricator style.
 #[expect(
     clippy::too_many_lines,
@@ -156,13 +173,9 @@ pub(crate) async fn render<S: WebState>(
         .into_iter()
         .next()
         .ok_or(PageError::Fallback("a user who doesn't exist"))?;
-    // `buildProfileHeader()`'s tags.
-    if user.is_admin
-        || !user.is_approved
-        || user.is_system_agent
-        || user.is_mailing_list
-        || !user.is_email_verified
-    {
+    // `buildProfileHeader()`'s tags: unapproved users, bots and mailing
+    // lists have other menus and details.
+    if !user.is_approved || user.is_system_agent || user.is_mailing_list {
         return Err(PageError::Fallback("the header tags of a profile"));
     }
     let user_profile = profile::load_profile(database, &user.phid).await?;
@@ -408,6 +421,7 @@ pub(crate) async fn render<S: WebState>(
             can_edit.then(|| format!("/people/picture/{}/", user.id)),
         )),
         classes: vec!["people-profile-header".to_owned()],
+        tags: header_tags(&user),
         status: Some(Tag {
             name: status_name,
             icon: Some(status_icon),
