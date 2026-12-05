@@ -76,6 +76,64 @@ async fn cached_markup<S: WebState>(
         .ok_or(PageError::Fallback("markup cache entries Rust can't read"))
 }
 
+/// The comments `texts` (of the comments `phids`) as PHP marks them up:
+/// with their code blocks as PHP highlighted them and the metadata IDs of
+/// their views, from its markup cache, or anew.
+async fn render_comments<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    texts: &[String],
+    phids: &[String],
+) -> Result<Vec<String>, PageError> {
+    // The comments as PHP cached them: their code blocks, highlighted,
+    // and the metadata IDs of their views.
+    let mut cached = Vec::with_capacity(phids.len());
+    let mut code = crate::remarkup::CachedCode::default();
+    for phid in phids {
+        let entry = cached_markup(state, phid).await?;
+        if let Some(entry) = &entry {
+            code.add(&entry.output);
+        }
+        cached.push(entry);
+    }
+    // Comments PHP hasn't cached yet are highlighted as PHP marks them up.
+    if let Ok(engine) = crate::syntax::engine(state.config()) {
+        code.highlight_missing(engine);
+    }
+    let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let mut markup: Vec<String> = if text_refs.is_empty() {
+        Vec::new()
+    } else {
+        crate::remarkup::render_phui_marked(
+            state,
+            &viewer.user.viewer(),
+            &text_refs,
+            true,
+            Some(&code),
+        )
+        .await?
+        .into_iter()
+        .map(|output| div("phabricator-remarkup", &output))
+        .collect()
+    };
+    for (output, entry) in markup.iter_mut().zip(&cached) {
+        // Navigation sequences render as PHP marks the text up: the
+        // cached ones, with their metadata IDs, or anew.
+        if let Some(entry) = entry
+            && output.contains("remarkup-nav-sequence")
+            && !crate::remarkup::replace_nav_sequences(output, &entry.nav_sequences())
+        {
+            return Err(PageError::Fallback(
+                "navigation sequences unlike PHP's cached ones",
+            ));
+        }
+        if output.contains(EARLY_MARK) {
+            cached_early_ids(entry.as_ref(), output)?;
+        }
+    }
+    Ok(markup)
+}
+
 /// The cached blocks keep the metadata IDs of the views block rules
 /// rendered when PHP filled the cache: a cached comment shows those IDs,
 /// and PHP numbers no metadata for them. Replaces the `early` marks of
@@ -872,6 +930,9 @@ pub(super) struct Timeline {
     /// `setRightDiff()`): the diff compared with and the diff shown.
     left_id: i64,
     right_id: i64,
+    /// The versions of a comment (`...CommentHistoryController`): without
+    /// edit actions (`setShowEditActions(false)`) or pager.
+    comment_history: bool,
 }
 
 /// An inline comment of a summary: its ID, line and length, rendered
@@ -1033,52 +1094,7 @@ pub(super) async fn load<S: WebState>(
         }
         loaded.push(transaction);
     }
-    // The comments as PHP cached them: their code blocks, highlighted,
-    // and the metadata IDs of their views.
-    let mut cached = Vec::with_capacity(text_phids.len());
-    let mut code = crate::remarkup::CachedCode::default();
-    for phid in &text_phids {
-        let entry = cached_markup(state, phid).await?;
-        if let Some(entry) = &entry {
-            code.add(&entry.output);
-        }
-        cached.push(entry);
-    }
-    // Comments PHP hasn't cached yet are highlighted as PHP marks them up.
-    if let Ok(engine) = crate::syntax::engine(state.config()) {
-        code.highlight_missing(engine);
-    }
-    let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-    let mut markup: Vec<String> = if text_refs.is_empty() {
-        Vec::new()
-    } else {
-        crate::remarkup::render_phui_marked(
-            state,
-            &viewer.user.viewer(),
-            &text_refs,
-            true,
-            Some(&code),
-        )
-        .await?
-        .into_iter()
-        .map(|output| div("phabricator-remarkup", &output))
-        .collect()
-    };
-    for (output, entry) in markup.iter_mut().zip(&cached) {
-        // Navigation sequences render as PHP marks the text up: the
-        // cached ones, with their metadata IDs, or anew.
-        if let Some(entry) = entry
-            && output.contains("remarkup-nav-sequence")
-            && !crate::remarkup::replace_nav_sequences(output, &entry.nav_sequences())
-        {
-            return Err(PageError::Fallback(
-                "navigation sequences unlike PHP's cached ones",
-            ));
-        }
-        if output.contains(EARLY_MARK) {
-            cached_early_ids(entry.as_ref(), output)?;
-        }
-    }
+    let markup = render_comments(state, viewer, &texts, &text_phids).await?;
 
     // The changesets of the inline comments: those of the sides (the
     // view data's), and the others' (`DifferentialRevisionTimelineEngine`).
@@ -1316,6 +1332,7 @@ pub(super) async fn load<S: WebState>(
         revision_id: revision.id,
         left_id: left.id,
         right_id: right.id,
+        comment_history: false,
     })
 }
 
@@ -1461,6 +1478,10 @@ impl Timeline {
     }
 
     /// `PhabricatorApplicationTransactionView::render()`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the events are built, then rendered, in one method as PHP does"
+    )]
     pub(super) fn render(
         &self,
         resources: &mut Resources,
@@ -1484,11 +1505,11 @@ impl Timeline {
                 };
                 if !engine_ready {
                     engine_ready = true;
-                    crate::remarkup::number_all_marks(
-                        resources,
-                        &mut markup,
-                        Some(&self.transactions[event.transaction].object),
-                    );
+                    // The history's view has no object (`setObject()`):
+                    // its engine marks up without a context.
+                    let context = (!self.comment_history)
+                        .then(|| &self.transactions[event.transaction].object);
+                    crate::remarkup::number_all_marks(resources, &mut markup, context);
                 }
                 let content = self.content(resources, &markup, event)?;
                 events.push((event, title, content));
@@ -1496,13 +1517,19 @@ impl Timeline {
             built.push(events);
         }
 
-        resources.init_behavior("phabricator-transaction-list");
-        // `PHUITimelineView::render()`.
-        let timeline_id = resources.unique_id();
-        resources.init_behavior_with(
-            "phabricator-show-older-transactions",
-            json!({ "timelineID": timeline_id, "viewData": view_data }),
-        );
+        // `PHUITimelineView::render()`: the pager's behavior, for the
+        // revision's timeline.
+        let timeline_id = if self.comment_history {
+            None
+        } else {
+            resources.init_behavior("phabricator-transaction-list");
+            let timeline_id = resources.unique_id();
+            resources.init_behavior_with(
+                "phabricator-show-older-transactions",
+                json!({ "timelineID": timeline_id, "viewData": view_data }),
+            );
+            Some(timeline_id)
+        };
         resources.require("phui-timeline-view-css");
         let spacer = div("phui-timeline-event-view phui-timeline-spacer", "");
         let mut rendered = Vec::new();
@@ -1595,7 +1622,7 @@ impl Timeline {
         let mut edited = false;
         for (event, _, _) in events {
             let transaction = &self.transactions[event.transaction];
-            if transaction.kind != "core:comment" {
+            if transaction.kind != "core:comment" || self.comment_history {
                 continue;
             }
             // The author's comments are editable and removable (the
@@ -1815,6 +1842,168 @@ impl Timeline {
             Some(&div(&format!("phui-timeline-event-view {class}"), &content)),
         )
     }
+}
+
+/// The versions of a comment, as `...CommentHistoryController` shows
+/// them: a timeline of the transaction cloned once per version, each with
+/// the version's comment, date and content source.
+pub(crate) struct CommentHistory {
+    timeline: Timeline,
+    handles: Handles,
+}
+
+impl CommentHistory {
+    /// `PhabricatorApplicationTransactionView::render()`, without edit
+    /// actions.
+    pub(crate) fn render(
+        &self,
+        resources: &mut Resources,
+        chrome: &Chrome,
+    ) -> Result<String, PageError> {
+        self.timeline
+            .render(resources, &self.handles, chrome, "", "", &Value::Null)
+    }
+}
+
+/// Loads the versions of the comment of `transaction`, a comment of
+/// `revision` (`PhabricatorApplicationTransactionTemplatedCommentQuery`,
+/// by version). Comments of other transactions, deleted or removed
+/// versions, versions with policies other than public or "All Users",
+/// silent, MFA and lock override transactions, and more versions than
+/// `buildEvents()` shows without hiding (four) go to PHP.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the transaction, then its versions, as the controller loads them"
+)]
+pub(crate) async fn comment_history<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Revision,
+    transaction: &Phid,
+) -> Result<CommentHistory, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT id, phid, authorPHID, viewPolicy, transactionType, oldValue, newValue, \
+           metadata FROM {} WHERE phid = ? AND objectPHID = ?",
+        database.table("differential", "differential_transaction")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(transaction.as_str())
+        .bind(revision.phid.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .ok_or(PageError::NotFound)?;
+    if !matches!(rows::text(&row, "viewPolicy")?.as_str(), "public" | "users") {
+        return Err(PageError::Fallback("transactions with custom policies"));
+    }
+    let template = Transaction {
+        id: rows::int(&row, "id")?,
+        phid: Phid::new(rows::text(&row, "phid")?),
+        author: Phid::new(rows::text(&row, "authorPHID")?),
+        object: revision.phid.clone(),
+        kind: rows::text(&row, "transactionType")?,
+        old: rows::json(&row, "oldValue")?,
+        new: rows::json(&row, "newValue")?,
+        metadata: rows::json(&row, "metadata")?,
+        source: String::new(),
+        date: 0,
+        comment_version: 0,
+        comment: None,
+    };
+    if template.kind != "core:comment" {
+        return Err(PageError::Fallback(
+            "the history of another transaction's comment",
+        ));
+    }
+    if template.flag("core.silent")
+        || template.flag("core.mfa")
+        || template.flag("core.lock-override")
+    {
+        return Err(PageError::Fallback("silent, MFA and lock override edits"));
+    }
+    let sql = format!(
+        "SELECT id, phid, viewPolicy, content, isDeleted, commentVersion, contentSource, \
+           dateCreated FROM {} WHERE transactionPHID = ? ORDER BY commentVersion, id",
+        database.table("differential", "differential_transaction_comment")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(transaction.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    if found.is_empty() {
+        return Err(PageError::NotFound);
+    }
+    if found.len() > 4 {
+        return Err(PageError::Fallback("comments with more than four versions"));
+    }
+    let mut transactions = Vec::new();
+    let mut texts = Vec::new();
+    let mut text_phids = Vec::new();
+    for row in &found {
+        if rows::int(row, "isDeleted")? != 0 {
+            return Err(PageError::Fallback("deleted comments"));
+        }
+        if !matches!(rows::text(row, "viewPolicy")?.as_str(), "public" | "users") {
+            return Err(PageError::Fallback("comments with custom policies"));
+        }
+        let source = rows::json(row, "contentSource")?;
+        let source = source
+            .get("source")
+            .and_then(Value::as_str)
+            .and_then(crate::phui::timeline::source_name)
+            .ok_or(PageError::Fallback("unusual content sources"))?;
+        let content = rows::text(row, "content")?;
+        let mut comment = Comment {
+            id: rows::int(row, "id")?,
+            content: content.clone(),
+            changeset: None,
+            is_new_file: false,
+            line: 0,
+            length: 0,
+            markup: 0,
+        };
+        if !content.trim().is_empty() {
+            comment.markup = texts.len();
+            texts.push(content);
+            text_phids.push(rows::text(row, "phid")?);
+        }
+        transactions.push(Transaction {
+            source: source.to_owned(),
+            date: rows::int(row, "dateCreated")?,
+            comment_version: rows::int(row, "commentVersion")?,
+            comment: Some(comment),
+            ..template.clone()
+        });
+    }
+    let markup = render_comments(state, viewer, &texts, &text_phids).await?;
+    // Comments never group: each version is its own event.
+    let mut groups = Vec::new();
+    for (index, transaction) in transactions.iter().enumerate() {
+        let (icon, color) = transaction.icon()?;
+        groups.push(vec![Event {
+            transaction: index,
+            title: Some(title(transaction)?),
+            icon,
+            color,
+            inlines: Vec::new(),
+        }]);
+    }
+    let timeline = Timeline {
+        transactions,
+        groups,
+        hidden: None,
+        markup,
+        paths: HashMap::new(),
+        viewer: viewer.user.phid.clone(),
+        revision_id: revision.id,
+        left_id: 0,
+        right_id: 0,
+        comment_history: true,
+    };
+    let handles = super::load_handles(state, viewer, &timeline.handles()).await?;
+    Ok(CommentHistory { timeline, handles })
 }
 
 /// Renders a title's pieces: links render (and discarded ones number

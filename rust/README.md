@@ -90,6 +90,7 @@ of the applications, and one module per page):
 | `/search/rel/revision.has-{parent,child}/<phid>/` | The stack dialogs, as pages: PHP's object selector with the related revisions' handles (`relationships.rs`) |
 | `/flag/edit/<phid>/` | The flag dialog of an object, as a page (`flags.rs`, `phui/form.rs`'s radio buttons and text area) |
 | `/transactions/detail/<phid>/` | The change details of a revision's summary or test plan edit: the old and new texts and their prose diff (`transactions.rs`, `phab_diff::prose`) |
+| `/transactions/{edit,remove,raw,history}/<phid>/`, `/transactions/{old,new}/<phid>/` | The dialogs of a revision comment, as pages: editing and removing it, its raw text and its versions (the revision timeline's events, `revision_view::timeline::comment_history()`), and the custom policy a policy transaction set (`transactions.rs`, `system::policy::RulesView`) |
 | `/B<id>` | A buildable: its properties, lint messages, unit test results and builds, without transactions (`harbormaster/phabricator.rs`) |
 | `/harbormaster/lint/<id>/`, `/harbormaster/unit/<id>/`, `/harbormaster/unit/view/<id>/` | A buildable's lint messages and unit test results, and one result (`harbormaster/phabricator.rs`) |
 | `/harbormaster/build/<id>/[<run>/]` | A build and its runs: the targets with their tabs and logs, without transactions (`harbormaster/phabricator.rs`) |

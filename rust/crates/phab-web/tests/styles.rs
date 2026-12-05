@@ -4119,3 +4119,128 @@ async fn harbormaster_lists_render_in_the_phabricator_style() {
     }
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+#[expect(clippy::too_many_lines, reason = "one fixture, each dialog of it")]
+async fn comment_dialogs_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // A comment of bob's edited once, and an edit policy change to a
+    // custom policy.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (42, 'PHID-XACT-DREV-edited001', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', 'PHID-XCMT-edited002', 2, 'core:comment', 'null', 'null', \
+               '{{\"source\":\"web\"}}', '{{}}', 1100, 1200), \
+             (43, 'PHID-XACT-DREV-policy001', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:edit-policy', '\"users\"', '\"PHID-PLCY-dialog\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 1300, 1300); \
+             INSERT INTO `{{ns}}_differential`.differential_transaction_comment (phid, \
+               transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+               contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, \
+               isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, \
+               attributes) VALUES \
+             ('PHID-XCMT-edited001', 'PHID-XACT-DREV-edited001', '{BOB_PHID}', 'public', \
+               '{BOB_PHID}', 1, 'First <take>', '{{\"source\":\"web\"}}', 0, 1100, 1100, \
+               'PHID-DREV-two', NULL, 0, 0, 0, NULL, 0, NULL, '{{}}'), \
+             ('PHID-XCMT-edited002', 'PHID-XACT-DREV-edited001', '{BOB_PHID}', 'public', \
+               '{BOB_PHID}', 2, 'Second **take**', '{{\"source\":\"conduit\"}}', 0, 1200, \
+               1200, 'PHID-DREV-two', NULL, 0, 0, 0, NULL, 0, NULL, '{{}}'); \
+             INSERT INTO `{{ns}}_policy`.policy (phid, rules, defaultAction, dateCreated, \
+               dateModified) VALUES \
+             ('PHID-PLCY-dialog', '[{{\"action\":\"allow\",\"rule\":\
+               \"PhabricatorUsersPolicyRule\",\"value\":[\"{BOB_PHID}\"]}},{{\"action\":\
+               \"deny\",\"rule\":\"PhabricatorDifferentialReviewersPolicyRule\",\
+               \"value\":null}}]', 'deny', 1, 1)"
+        ))
+        .await;
+    let crumbs = r#"<div class="phui-crumbs-view"><span href="" class="phui-crumb-view phui-crumb-has-icon"><span class="visual-only phui-icon-view phui-font-fa fa-puzzle-piece""#;
+    assert_page_contains(
+        &test_db,
+        "/transactions/edit/PHID-XACT-DREV-edited001/",
+        &[
+            "<title>Edit Comment</title>",
+            crumbs,
+            r#"<form action="/transactions/edit/PHID-XACT-DREV-edited001/" method="POST" class="aphront-dialog-view " role="dialog" data-sigil="jx-dialog">"#,
+            r#"<div class="phui-form-view phui-form-full-width"><div class="aphront-form-control grouped aphront-form-control-textarea aphront-form-control-nolabel">"#,
+            "<textarea name=\"text\" class=\"remarkup-assist-textarea\" id=\"UQ0_0\">\nSecond **take**</textarea>",
+            r#"data-meta="0_0">Save Changes</button><a href="/D2" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_1">Cancel</a>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/transactions/remove/PHID-XACT-DREV-edited001/",
+        &[
+            "<title>Remove Comment</title>",
+            "<p class=\"aphront-dialog-view-paragraph\">Removing a comment prevents anyone (including you) from reading it. Removing a comment also hides the comment&#039;s edit history and prevents it from being edited.</p>",
+            r#"data-meta="0_0">Remove Comment</button>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/transactions/raw/PHID-XACT-DREV-edited001/",
+        &[
+            "<title>Raw Comment</title>",
+            r#"<form method="POST" class="aphront-dialog-view " role="dialog" data-sigil="jx-dialog">"#,
+            r#"<input type="hidden" name="anchor" data-sigil="aphront-dialog-application-input" />"#,
+            "<textarea readonly=\"readonly\" class=\"\" id=\"UQ0_0\">\nSecond **take**</textarea>",
+        ],
+    )
+    .await;
+    // Each version is an event, with its date and content source, without
+    // the menu or "Edited".
+    assert_page_contains(
+        &test_db,
+        "/transactions/history/PHID-XACT-DREV-edited001/",
+        &[
+            "<title>Comment History</title>",
+            r#"<form method="POST" class="aphront-dialog-view  aphront-dialog-flush aphront-dialog-view-width-full" role="dialog" data-sigil="jx-dialog">"#,
+            r#"<div class="aphront-dialog-body grouped"><div class="phui-timeline-view"><h3 class="aural-only">Event Timeline</h3>"#,
+            "<p>First &lt;take&gt;</p>",
+            "<p>Second <strong>take</strong></p>",
+            r#"<a name="42" id="42" class="phabricator-anchor-view"></a>"#,
+            "&quot;tip&quot;:&quot;Via Web&quot;",
+            "&quot;tip&quot;:&quot;Via Conduit&quot;",
+        ],
+    )
+    .await;
+    let history = text(
+        get(
+            &test_db,
+            "/transactions/history/PHID-XACT-DREV-edited001/",
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    assert!(!history.contains("Edited"), "{history}");
+    assert!(!history.contains("phui-timeline-menu"), "{history}");
+    assert_page_contains(
+        &test_db,
+        "/transactions/new/PHID-XACT-DREV-policy001/",
+        &[
+            "<title>Custom Policy</title>",
+            r#"<form action="/transactions/new/PHID-XACT-DREV-policy001/" method="POST" class="aphront-dialog-view  aphront-dialog-view-width-form" role="dialog" data-sigil="jx-dialog">"#,
+            r#"<p class="policy-transaction-detail-intro">These rules are processed in order:</p><div class="policy-transaction-detail-row"><span class="visual-only phui-icon-view phui-font-fa fa-check-circle green phui-icon-has-text" data-meta="0_1" aria-hidden="true">Allow users</span><span class=""><a href="/p/bob/""#,
+            r#"<div class="policy-transaction-detail-row"><span class="visual-only phui-icon-view phui-font-fa fa-minus-circle red phui-icon-has-text" data-meta="0_3" aria-hidden="true">Deny reviewers</span></div><p class="policy-transaction-detail-end">If no rules match, <b>deny</b> all other users.</p>"#,
+            r#"<a href="/D2" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Close</a>"#,
+        ],
+    )
+    .await;
+    // Parameters, and the dialogs' Ajax requests, are PHP's.
+    for path in [
+        "/transactions/raw/PHID-XACT-DREV-edited001/?anchor=42",
+        "/transactions/history/PHID-XACT-DREV-edited001/?__ajax__=1",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    }
+    test_db.drop_databases().await;
+}

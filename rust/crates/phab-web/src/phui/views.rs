@@ -15,6 +15,8 @@ pub(crate) struct Icon {
     pub(crate) tooltip: Option<String>,
     /// `setHref()`: the icon is a link.
     pub(crate) href: Option<String>,
+    /// `setText()`: text after the icon, inside it.
+    pub(crate) text: Option<String>,
     pub(crate) view: TagView,
 }
 
@@ -67,6 +69,10 @@ impl Icon {
                 style = Some(format!("background-image: url({uri});"));
             }
         }
+        let text = self.text.as_deref().filter(|text| !text.is_empty());
+        if text.is_some() {
+            classes.push("phui-icon-has-text".to_owned());
+        }
         let (sigil, meta) = match &self.tooltip {
             Some(tip) => {
                 resources.init_behavior("phabricator-tooltips");
@@ -83,7 +89,9 @@ impl Icon {
             .with("sigil", sigil)
             .with("meta", meta);
         let tag = if self.href.is_some() { "a" } else { "span" };
-        self.view.render(resources, tag, attributes, Some(""))
+        let content = text.map(escape).unwrap_or_default();
+        self.view
+            .render(resources, tag, attributes, Some(content.as_str()))
     }
 }
 
@@ -841,6 +849,10 @@ pub(crate) struct Dialog {
     pub(crate) submit: Option<String>,
     /// `setWidth(WIDTH_FORM)`.
     pub(crate) width_form: bool,
+    /// `setWidth(WIDTH_FULL)`.
+    pub(crate) width_full: bool,
+    /// `setFlush(true)`.
+    pub(crate) flush: bool,
     /// `setObjectList()`: the children hold an object list.
     pub(crate) object_list: bool,
     /// `setClass()`.
@@ -936,8 +948,13 @@ impl Dialog {
                 .with("class", {
                     // The view's own class comes second.
                     let mut classes = vec!["aphront-dialog-view", self.class.unwrap_or("")];
+                    if self.flush {
+                        classes.push("aphront-dialog-flush");
+                    }
                     if self.width_form {
                         classes.push("aphront-dialog-view-width-form");
+                    } else if self.width_full {
+                        classes.push("aphront-dialog-view-width-full");
                     }
                     if self.object_list {
                         classes.push("aphront-dialog-object-list");

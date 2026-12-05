@@ -228,12 +228,14 @@ pub(crate) enum Control {
         value: String,
         buttons: Vec<(String, String, String)>,
     },
-    /// `AphrontFormTextAreaControl`, with its height (`very-short`...).
+    /// `AphrontFormTextAreaControl`, with its name (none for a text only
+    /// shown), height (`very-short`...) and whether it is read only.
     TextArea {
         label: String,
-        name: String,
+        name: Option<String>,
         value: String,
         height: Option<&'static str>,
+        read_only: bool,
     },
     /// HTML appended to the form as it is (`appendChild()`), which takes
     /// no ID.
@@ -388,15 +390,19 @@ impl Control {
                 name,
                 value,
                 height,
+                read_only,
                 ..
             } => javelin_tag(
                 resources,
                 "textarea",
                 Attrs::new()
-                    .with("name", name)
+                    .with("name", name.clone())
+                    .with("readonly", read_only.then_some("readonly"))
                     .with(
                         "class",
-                        height.map(|height| format!("aphront-textarea-{height}")),
+                        height.map_or_else(String::new, |height| {
+                            format!("aphront-textarea-{height}")
+                        }),
                     )
                     .with("id", id),
                 Some(&format!("\n{}", escape(value))),
@@ -1189,6 +1195,20 @@ pub(crate) fn layout_view(
         .map(|control| control.render(resources, user_name))
         .collect();
     div("phui-form-view", &rendered)
+}
+
+/// [`layout_view()`] of a full width form (`setFullWidth(true)`), or a
+/// `PHUIFormLayoutView` set so.
+pub(crate) fn full_width_layout_view(
+    resources: &mut Resources,
+    user_name: &str,
+    controls: &[Control],
+) -> String {
+    let rendered: String = controls
+        .iter()
+        .map(|control| control.render(resources, user_name))
+        .collect();
+    div("phui-form-view phui-form-full-width", &rendered)
 }
 
 /// `AphrontFormView::render()`: a form posted to `action`.

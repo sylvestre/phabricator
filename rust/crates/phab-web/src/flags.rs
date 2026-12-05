@@ -411,9 +411,10 @@ async fn phabricator_dialog<S: WebState>(
     });
     controls.push(Control::TextArea {
         label: "Note".to_owned(),
-        name: "note".to_owned(),
+        name: Some("note".to_owned()),
         value: note,
         height: Some("very-short"),
+        read_only: false,
     });
     let user_name = viewer.user.user_name.clone();
     let dialog = Dialog {

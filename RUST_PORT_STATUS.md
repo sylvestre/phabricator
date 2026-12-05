@@ -2272,7 +2272,7 @@ as the table says.
 | 17 | `/herald/{test,new,create}/`, `/herald/webhook/…` | Modern only: the test console, the rule creation forms and webhooks | Herald's administrators |
 | 18 | `/dashboard/…`, `/W<id>`, `/portal/…`, `/home/menu/view/<id>/`, `/project/<id>/item/view/…`, `/favorites/`, menu reordering | Modern only: dashboards, portals and profile menu items; the development database has none to compare against | custom menus |
 | 19 | `/file/{info,transforms}/…`, `/file/document/…`, `/file/ui/curtain/list/…`, `/file/iconset/…/select/`, `/file/upload/` | Modern only: file details, document engines and the icon chooser | file links and uploads |
-| 20 | `/transactions/{history,raw,edit,remove}/<xact>/`, `/transactions/{new,old}/…`, `/transactions/editengine/…` | Modern only: transaction dialogs and the form configurations | editing one's comments; administrators |
+| 20 | `/transactions/{history,raw,edit,remove}/<xact>/`, `/transactions/{new,old}/…`, `/transactions/editengine/…` | The comment dialogs and the custom policy values ported 2026-12-08 (revision comments; inline comments' histories, deleted comments and MFA are PHP's); `/transactions/showolder/` is an Ajax answer; the form configurations are modern only | editing one's comments; administrators |
 | 21 | `/applications/…`, `/conduit/…`, `/daemon/bulk/`, `/spaces/…`, `/S<id>`, `/mail/detail/<id>/`, `/readonly/…`, `/typeahead/help/…`, `/search/edit/…`, `/reviewhelper/request/<id>/`, `/auth/session/downgrade/`, `/people/logs/<id>/`, `/people/disapprove/<id>/`, `/harbormaster/` lists, plans and logs | Modern only | administrators and developers |
 
 ## 2026-12-06: the new changes, Harbormaster, change details and the revision's dialogs in the Phabricator style

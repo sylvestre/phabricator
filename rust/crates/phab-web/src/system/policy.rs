@@ -336,16 +336,10 @@ struct ShownRule<'a> {
     text: String,
 }
 
-/// `PhabricatorPolicyRulesView`: the rules of a custom policy, in order,
-/// with what they apply to, and its default action. Rules of classes PHP
-/// doesn't have (on which it fails) and values it would render other than
-/// as text go to PHP.
-pub(crate) async fn rules_html<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    rules: &Value,
-    default_action: &str,
-) -> Result<String, PageError> {
+/// The rules of a custom policy as the rules view shows them, or PHP's
+/// for rules of classes PHP doesn't have (on which it fails) and values it
+/// would render other than as text.
+fn shown_rules(rules: &Value) -> Result<Vec<ShownRule<'_>>, PageError> {
     let unusual = || PageError::Fallback("an unusual custom policy");
     let rules = rules.as_array().ok_or_else(unusual)?;
     let mut shown = Vec::with_capacity(rules.len());
@@ -384,6 +378,112 @@ pub(crate) async fn rules_html<S: WebState>(
             text,
         });
     }
+    Ok(shown)
+}
+
+/// `PhabricatorPolicyRulesView` in PHP's markup: the rules, their handle
+/// lists (inline `PHUIHandleListView`s) and the default action.
+pub(crate) struct RulesView {
+    rules: Vec<(String, &'static str, Option<Vec<Phid>>, String)>,
+    default_action: String,
+    handles: crate::revision_view::Handles,
+}
+
+impl RulesView {
+    /// Loads the handles of the rules.
+    pub(crate) async fn load<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        rules: &Value,
+        default_action: &str,
+    ) -> Result<Self, PageError> {
+        let shown = shown_rules(rules)?;
+        let objects: Vec<Phid> = shown
+            .iter()
+            .filter_map(|rule| rule.phids.as_ref())
+            .flatten()
+            .cloned()
+            .collect();
+        let handles = crate::revision_view::load_handles(state, viewer, &objects).await?;
+        Ok(Self {
+            rules: shown
+                .into_iter()
+                .map(|rule| {
+                    (
+                        rule.action.to_owned(),
+                        rule.description,
+                        rule.phids,
+                        rule.text,
+                    )
+                })
+                .collect(),
+            default_action: default_action.to_owned(),
+            handles,
+        })
+    }
+
+    /// `render()`.
+    pub(crate) fn render(
+        &self,
+        resources: &mut crate::phui::Resources,
+    ) -> Result<String, PageError> {
+        use crate::phui::views::Icon;
+        resources.require("policy-transaction-detail-css");
+        let mut html =
+            "<p class=\"policy-transaction-detail-intro\">These rules are processed in order:</p>"
+                .to_owned();
+        for (action, description, phids, text) in &self.rules {
+            let icon = if action == "allow" {
+                "fa-check-circle green"
+            } else {
+                "fa-minus-circle red"
+            };
+            // `ucfirst()`.
+            let mut verb = action.clone();
+            if let Some(first) = verb.get_mut(0..1) {
+                first.make_ascii_uppercase();
+            }
+            let icon = Icon {
+                text: Some(format!("{verb} {description}")),
+                ..Icon::new(icon)
+            }
+            .render(resources);
+            let value = match phids {
+                Some(phids) => {
+                    let links = phids
+                        .iter()
+                        .map(|phid| self.handles.hovercard(resources, phid, None))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    format!("<span class=\"\">{}</span>", links.join(", "))
+                }
+                None => text.clone(),
+            };
+            let _ = write!(
+                html,
+                "<div class=\"policy-transaction-detail-row\">{icon}{value}</div>"
+            );
+        }
+        let _ = write!(
+            html,
+            "<p class=\"policy-transaction-detail-end\">If no rules match, <b>{}</b> all other \
+             users.</p>",
+            escape(&self.default_action)
+        );
+        Ok(html)
+    }
+}
+
+/// `PhabricatorPolicyRulesView`: the rules of a custom policy, in order,
+/// with what they apply to, and its default action. Rules of classes PHP
+/// doesn't have (on which it fails) and values it would render other than
+/// as text go to PHP.
+pub(crate) async fn rules_html<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    rules: &Value,
+    default_action: &str,
+) -> Result<String, PageError> {
+    let shown = shown_rules(rules)?;
     let objects: Vec<Phid> = shown
         .iter()
         .filter_map(|rule| rule.phids.as_ref())

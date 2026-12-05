@@ -7,10 +7,17 @@
 //! `/transactions/{old|new}/<phid>/`, the rules of the custom policy a
 //! policy transaction changed.
 //!
+//! In the Phabricator style, each is PHP's dialog as a page
+//! (`PhabricatorController::willSendResponse()`), under the transactions'
+//! application crumb; the history's timeline is the revision timeline's
+//! (`revision_view::timeline::comment_history()`).
+//!
 //! PHP's pages open these as dialogs (Ajax requests), which stay with PHP,
 //! as do transactions of objects other than revisions, change details of
-//! transactions other than summary and test plan edits, removed comments,
-//! and the posts editing or removing a comment.
+//! transactions other than summary and test plan edits, removed or deleted
+//! comments, comments signed with MFA, the histories of inline comments,
+//! requests with parameters in the Phabricator style, and the posts
+//! editing or removing a comment.
 
 use std::sync::Arc;
 
@@ -119,6 +126,193 @@ const TRANSACTIONS_DIALOG: crate::phui::page::Application = crate::phui::page::A
     searchable: false,
     help: &[],
 };
+
+/// The crumbs of the comment dialogs' pages: the application's, a `span`
+/// (it has no URI).
+fn transactions_crumbs() -> Vec<crate::phui::views::Crumb> {
+    vec![crate::phui::views::Crumb {
+        name: "Transactions".to_owned(),
+        href: Some(String::new()),
+        icon: Some(TRANSACTIONS_DIALOG.icon.to_owned()),
+    }]
+}
+
+/// The request of a comment dialog's page in the Phabricator style: a
+/// plain `GET` without parameters, or PHP's.
+fn plain_request(query: Option<&str>) -> Result<(), PageError> {
+    if let Some(reason) = crate::phui::page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    Ok(())
+}
+
+/// A comment dialog as a page, in the chrome of the transactions'
+/// application.
+async fn comment_dialog_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    dialog: &crate::phui::views::Dialog,
+) -> Result<Response, PageError> {
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        headers,
+        dialog,
+        (&TRANSACTIONS_DIALOG, transactions_crumbs()),
+    )
+    .await
+}
+
+/// `GET /transactions/edit/<phid>/` in the Phabricator style
+/// (`...CommentEditController`): the dialog with the full width form of
+/// the comment's remarkup control, as a page. Comments signed with MFA
+/// (whose dialog warns first) go to PHP.
+async fn edit_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (phid, path): (&str, &str),
+) -> Result<Response, PageError> {
+    use crate::phui::form::{self, Control};
+    use crate::phui::views::{Dialog, LazyHtml};
+    let (transaction, revision) = load(state, viewer, phid).await?;
+    let comment = current_comment(state, viewer, &transaction).await?;
+    if transaction
+        .metadata_value("core.mfa")
+        .is_some_and(phab_core::php::is_truthy)
+    {
+        return Err(PageError::Fallback("a comment signed with MFA"));
+    }
+    let chunk_threshold = phab_app_files::storage::Engines::from_config(state.config())
+        .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
+        .chunk_threshold();
+    let controls = vec![Control::Remarkup {
+        label: String::new(),
+        name: "text".to_owned(),
+        value: comment.content,
+        required: false,
+        chunk_threshold,
+    }];
+    let user_name = viewer.user.user_name.clone();
+    let dialog = Dialog {
+        title: "Edit Comment".to_owned(),
+        submit_uri: Some(path.to_owned()),
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            form::full_width_layout_view(resources, &user_name, &controls)
+        }))),
+        submit: Some("Save Changes".to_owned()),
+        cancel_uri: format!("/D{}", revision.id),
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
+    comment_dialog_page(state, viewer, headers, &dialog).await
+}
+
+/// `GET /transactions/remove/<phid>/` in the Phabricator style
+/// (`...CommentRemoveController`): the confirmation, as a page.
+async fn remove_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (phid, path): (&str, &str),
+) -> Result<Response, PageError> {
+    use crate::phui::views::Dialog;
+    let (transaction, revision) = load(state, viewer, phid).await?;
+    current_comment(state, viewer, &transaction).await?;
+    let dialog = Dialog {
+        title: "Remove Comment".to_owned(),
+        submit_uri: Some(path.to_owned()),
+        paragraphs: vec![
+            "Removing a comment prevents anyone (including you) from reading it. Removing a \
+             comment also hides the comment&#039;s edit history and prevents it from being \
+             edited."
+                .to_owned(),
+            "Really remove this comment?".to_owned(),
+        ],
+        submit: Some("Remove Comment".to_owned()),
+        cancel_uri: format!("/D{}", revision.id),
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
+    comment_dialog_page(state, viewer, headers, &dialog).await
+}
+
+/// `GET /transactions/raw/<phid>/` in the Phabricator style
+/// (`...CommentRawController`): the `AphrontDialogView` (without a submit
+/// URI) of the comment's text in a read only text area, as a page.
+async fn raw_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    phid: &str,
+) -> Result<Response, PageError> {
+    use crate::phui::form::{self, Control};
+    use crate::phui::views::{Dialog, LazyHtml};
+    let (transaction, revision) = load(state, viewer, phid).await?;
+    let comment = current_comment(state, viewer, &transaction).await?;
+    let controls = vec![Control::TextArea {
+        label: String::new(),
+        name: None,
+        value: comment.content,
+        height: None,
+        read_only: true,
+    }];
+    let user_name = viewer.user.user_name.clone();
+    let dialog = Dialog {
+        title: "Raw Comment".to_owned(),
+        // `getStr('anchor')` of a request without one.
+        hidden: vec![("anchor".to_owned(), None)],
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            form::full_width_layout_view(resources, &user_name, &controls)
+        }))),
+        cancel_uri: format!("/D{}", revision.id),
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
+    comment_dialog_page(state, viewer, headers, &dialog).await
+}
+
+/// `GET /transactions/history/<phid>/` in the Phabricator style
+/// (`...CommentHistoryController`): the `AphrontDialogView` (full width,
+/// flush, without a submit URI) of the comment's versions as a timeline
+/// (`revision_view::timeline::comment_history()`), as a page.
+async fn history_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    phid: &str,
+) -> Result<Response, PageError> {
+    use crate::phui::views::{Dialog, LazyHtml};
+    let (transaction, revision) = load(state, viewer, phid).await?;
+    current_comment(state, viewer, &transaction).await?;
+    let history = crate::revision_view::timeline::comment_history(
+        state,
+        viewer,
+        &revision,
+        &transaction.phid,
+    )
+    .await?;
+    let chrome = crate::phui::page::Chrome::load(state, viewer, headers).await?;
+    // The timeline renders inside the dialog, after its buttons: rendered
+    // once first, so that what it can't render goes to PHP.
+    history.render(&mut crate::phui::Resources::new(0), &chrome)?;
+    let dialog = Dialog {
+        title: "Comment History".to_owned(),
+        width_full: true,
+        flush: true,
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            history.render(resources, &chrome).unwrap_or_default()
+        }))),
+        cancel_uri: format!("/D{}", revision.id),
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
+    comment_dialog_page(state, viewer, headers, &dialog).await
+}
 
 /// The old or new text of a summary or test plan edit.
 fn detail_text(value: &Value) -> Result<String, PageError> {
@@ -278,12 +472,17 @@ pub(crate) async fn detail<S: WebState>(
 pub(crate) async fn history<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
     Path(phid): Path<String>,
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<HistoryPage>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+) -> Result<Response, PageError> {
     if is_ajax(query.as_deref()) {
         return Err(PageError::Fallback("a transaction dialog"));
+    }
+    if style == crate::style::Style::Phabricator {
+        plain_request(query.as_deref())?;
+        return history_phabricator(state.as_ref(), &viewer, &headers, &phid).await;
     }
     let (transaction, revision) = load(state.as_ref(), &viewer, &phid).await?;
     if transaction.comment_phid.is_none() {
@@ -337,7 +536,8 @@ pub(crate) async fn history<S: WebState>(
         revision_uri: format!("/D{}", revision.id),
         revision_name: format!("D{}: {}", revision.id, revision.title),
         versions,
-    }))
+    })
+    .into_response())
 }
 
 /// The comment of the transaction (`getComment()`), if the viewer can see
@@ -388,12 +588,17 @@ pub(crate) struct RawPage {
 pub(crate) async fn raw<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
     Path(phid): Path<String>,
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<RawPage>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+) -> Result<Response, PageError> {
     if is_ajax(query.as_deref()) {
         return Err(PageError::Fallback("a transaction dialog"));
+    }
+    if style == crate::style::Style::Phabricator {
+        plain_request(query.as_deref())?;
+        return raw_phabricator(state.as_ref(), &viewer, &headers, &phid).await;
     }
     let (transaction, revision) = load(state.as_ref(), &viewer, &phid).await?;
     let comment = current_comment(state.as_ref(), &viewer, &transaction).await?;
@@ -403,7 +608,8 @@ pub(crate) async fn raw<S: WebState>(
         revision_uri: format!("/D{}", revision.id),
         revision_name: format!("D{}: {}", revision.id, revision.title),
         content: comment.content,
-    }))
+    })
+    .into_response())
 }
 
 #[derive(Template)]
@@ -424,12 +630,17 @@ pub(crate) struct EditPage {
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
     Path(phid): Path<String>,
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<EditPage>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+) -> Result<Response, PageError> {
     if is_ajax(query.as_deref()) {
         return Err(PageError::Fallback("a transaction dialog"));
+    }
+    if style == crate::style::Style::Phabricator {
+        plain_request(query.as_deref())?;
+        return edit_phabricator(state.as_ref(), &viewer, &headers, (&phid, uri.path())).await;
     }
     let (transaction, revision) = load(state.as_ref(), &viewer, &phid).await?;
     let comment = current_comment(state.as_ref(), &viewer, &transaction).await?;
@@ -442,7 +653,8 @@ pub(crate) async fn edit<S: WebState>(
         is_mfa: transaction
             .metadata_value("core.mfa")
             .is_some_and(phab_core::php::is_truthy),
-    }))
+    })
+    .into_response())
 }
 
 /// `GET /transactions/remove/<phid>/` (`...CommentRemoveController`): the
@@ -450,12 +662,17 @@ pub(crate) async fn edit<S: WebState>(
 pub(crate) async fn remove<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
     Path(phid): Path<String>,
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<DialogPage>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+) -> Result<Response, PageError> {
     if is_ajax(query.as_deref()) {
         return Err(PageError::Fallback("a transaction dialog"));
+    }
+    if style == crate::style::Style::Phabricator {
+        plain_request(query.as_deref())?;
+        return remove_phabricator(state.as_ref(), &viewer, &headers, (&phid, uri.path())).await;
     }
     let (transaction, revision) = load(state.as_ref(), &viewer, &phid).await?;
     current_comment(state.as_ref(), &viewer, &transaction).await?;
@@ -471,7 +688,8 @@ pub(crate) async fn remove<S: WebState>(
         uri.path().to_owned(),
         Some("Remove Comment"),
         format!("/D{}", revision.id),
-    )))
+    ))
+    .into_response())
 }
 
 /// The quoted text of a comment: each line behind `>`, under who wrote
@@ -627,12 +845,17 @@ async fn load_application_transaction<S: WebState>(
 pub(crate) async fn value<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
     Path(phid): Path<String>,
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<crate::system::SystemPage>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+) -> Result<Response, PageError> {
     if is_ajax(query.as_deref()) {
         return Err(PageError::Fallback("a transaction dialog"));
+    }
+    let phabricator = style == crate::style::Style::Phabricator;
+    if phabricator {
+        plain_request(query.as_deref())?;
     }
     let state = state.as_ref();
     let edit = if phid.starts_with("PHID-XACT-APPS-") {
@@ -671,6 +894,17 @@ pub(crate) async fn value<S: WebState>(
     let (rules, default_action) = crate::system::policy::load_custom(state, policy)
         .await?
         .ok_or(PageError::NotFound)?;
+    if phabricator {
+        return value_phabricator(
+            state,
+            &viewer,
+            &headers,
+            uri.path(),
+            (&rules, &default_action),
+            edit.object_uri,
+        )
+        .await;
+    }
     let html = crate::system::policy::rules_html(state, &viewer, &rules, &default_action).await?;
     Ok(crate::system::PageBuilder::new("Custom Policy")
         .icon("fa-certificate")
@@ -678,7 +912,38 @@ pub(crate) async fn value<S: WebState>(
             html,
         )))
         .side(crate::system::Link::new("Close", edit.object_uri).icon("fa-times"))
-        .build(state, &viewer, &uri))
+        .build(state, &viewer, &uri)
+        .into_response())
+}
+
+/// `GET /transactions/{old|new}/<phid>/` in the Phabricator style: the
+/// controller's dialog (`newDialog()`, form width) titled with the
+/// policy's full name ("Custom Policy"), with `PhabricatorPolicyRulesView`
+/// and the "Close" button to the object, as a page.
+async fn value_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    (rules, default_action): (&Value, &str),
+    cancel_uri: String,
+) -> Result<Response, PageError> {
+    use crate::phui::views::{Dialog, LazyHtml};
+    let view = crate::system::policy::RulesView::load(state, viewer, rules, default_action).await?;
+    // Rendered once first, so that what it can't render goes to PHP.
+    view.render(&mut crate::phui::Resources::new(0))?;
+    let dialog = Dialog {
+        title: "Custom Policy".to_owned(),
+        submit_uri: Some(path.to_owned()),
+        width_form: true,
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            view.render(resources).unwrap_or_default()
+        }))),
+        cancel_uri,
+        cancel_text: "Close".to_owned(),
+        ..Dialog::default()
+    };
+    comment_dialog_page(state, viewer, headers, &dialog).await
 }
 
 #[cfg(test)]
