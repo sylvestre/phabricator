@@ -30,10 +30,10 @@ use serde_json::Value;
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
 use crate::page_handles::PageHandles;
-use crate::phui::Resources;
 use crate::phui::layout::Table;
 use crate::phui::page::{self, Chrome, DIFFERENTIAL};
-use crate::phui::views::{Crumb, ObjectBox};
+use crate::phui::views::{Button, Crumb, Header, Icon, ObjectBox};
+use crate::phui::{Resources, phutil_tag};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
@@ -250,6 +250,7 @@ pub(crate) struct InlineRow {
     diff: Option<i64>,
     /// The icon and what it means.
     status: (&'static str, &'static str),
+    author: Phid,
     author_html: String,
     is_reply: bool,
     uri: String,
@@ -267,15 +268,15 @@ pub(crate) struct InlinesPage {
     rows: Vec<InlineRow>,
 }
 
-/// `GET /differential/revision/inlines/<id>/`.
-pub(crate) async fn inlines<S: WebState>(
-    State(state): State<Arc<S>>,
-    viewer: WebUser,
-    Path(id): Path<i64>,
-    uri: Uri,
-) -> Result<Page<InlinesPage>, PageError> {
-    let state = state.as_ref();
-    let revision = visible_revision(state, &viewer, id).await?;
+/// `renderInlineTable()`'s rows: the published inline comments of
+/// `revision` the viewer can see, threaded, with the diff each is on, its
+/// status and its author; authors which aren't users or projects go to
+/// PHP. The modern page links the authors (`author_html`).
+async fn inline_rows<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Revision,
+) -> Result<Vec<InlineRow>, PageError> {
     let database = state.database();
     let found = storage::load_revision_inlines(database, &revision.phid).await?;
     let subjects: Vec<_> = found.iter().map(storage::RevisionInline::subject).collect();
@@ -295,7 +296,7 @@ pub(crate) async fn inlines<S: WebState>(
         .collect();
     let shown = thread(shown);
 
-    let scope = Scope::new(state, &viewer);
+    let scope = Scope::new(state, viewer);
     let diffs = diff_search::revision_diffs(&scope.request(), revision.id)
         .await
         .map_err(harbormaster::method_error)?;
@@ -337,25 +338,147 @@ pub(crate) async fn inlines<S: WebState>(
             diff: (Some(diff_id) != newest).then_some(diff_id),
             status,
             author_html: harbormaster::handle(&handles, &inline.author_phid).link_html(),
+            author: inline.author_phid,
             is_reply: inline.reply_to.is_some(),
             uri: format!("/D{}#inline-{}", revision.id, inline.id),
             content: inline.content,
             age: crate::system::relative_time(state.now() - inline.date_modified),
         });
     }
+    Ok(rows)
+}
+
+/// `GET /differential/revision/inlines/<id>/`.
+pub(crate) async fn inlines<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<i64>,
+    uri: Uri,
+    style: Style,
+    headers: HeaderMap,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    if style == Style::Phabricator {
+        return inlines_page(state, &viewer, id, &headers, uri.query()).await;
+    }
+    let revision = visible_revision(state, &viewer, id).await?;
+    let rows = inline_rows(state, &viewer, &revision).await?;
     let monogram = format!("D{}", revision.id);
     Ok(Page(InlinesPage {
         shell: Shell::for_user(
             state.config(),
             &viewer,
-            &format!("{monogram} {} · Inlines", revision.title),
+            &format!("{monogram} {} \u{b7} Inlines", revision.title),
             current(&uri),
         ),
         revision_uri: format!("/D{}", revision.id),
         monogram,
         title: revision.title,
         rows,
-    }))
+    })
+    .into_response())
+}
+
+/// `DifferentialRevisionInlinesController` in the Phabricator style: the
+/// header with "Back to Revision", and the comments in a table.
+async fn inlines_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    let revision = visible_revision(state, viewer, id).await?;
+    let rows = inline_rows(state, viewer, &revision).await?;
+    let authors: Vec<Phid> = rows.iter().map(|row| row.author.clone()).collect();
+    let handles = PageHandles::load(state, viewer, &authors).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let application_menu = crate::revision_list::application_menu(state, viewer).await?;
+
+    let mut resources = Resources::new(0);
+    // The loop renders the authors' links and, through
+    // `renderSingleDisplayLine()`, the reply icons; the table the rest.
+    let mut cells = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let reviewer = handles.link(&mut resources, &row.author, false)?;
+        let mut comment = phutil_tag(
+            "a",
+            &crate::phui::Attrs::new().with("href", row.uri.as_str()),
+            Some(&diff_html::escape(&row.content)),
+        );
+        if row.is_reply {
+            let reply = Icon::new("fa-reply mmr darkgrey").render(&mut resources);
+            comment = format!("{reply}{comment}");
+        }
+        let comment = format!(
+            "<div class=\"single-display-line-bounds\"><span \
+             class=\"single-display-line-content\">{comment}</span>\u{a0}</div>"
+        );
+        cells.push((reviewer, comment));
+    }
+    let mut table_rows = Vec::with_capacity(rows.len());
+    for (row, (reviewer, comment)) in rows.iter().zip(cells) {
+        let diff = match row.diff {
+            None => "<strong>Current</strong>".to_owned(),
+            Some(diff) => format!("Diff {diff}"),
+        };
+        let status = Icon::new(row.status.0).class("mmr").render(&mut resources);
+        table_rows.push(vec![
+            Some(diff),
+            Some(status),
+            Some(reviewer),
+            Some(comment),
+            Some(diff_html::escape(&row.age)),
+        ]);
+    }
+    let table = Table {
+        headers: ["Diff", "Status", "Reviewer", "Comment", "Created"]
+            .map(str::to_owned)
+            .to_vec(),
+        column_classes: vec!["", "", "", "wide", "right"],
+        rows: table_rows,
+        zebra: true,
+        ..Table::default()
+    };
+    // `PHUITwoColumnView` renders its footer, then its header.
+    let mut table_box = ObjectBox::new();
+    table_box.header_text = Some("Inline Comments".to_owned());
+    table_box.background = Some("phui-box-blue-property".to_owned());
+    table_box.collapsed = true;
+    table_box.children = Box::new(move |resources: &mut Resources| table.render(resources));
+    let footer = table_box.render(&mut resources);
+    let header = Header {
+        icon: Some("fa-cog".to_owned()),
+        action_links: vec![Button {
+            text: Some("Back to Revision".to_owned()),
+            icon: Some(Icon::new("fa-chevron-left")),
+            ..Button::link(format!("/D{}", revision.id))
+        }],
+        ..Header::new(revision.title.clone())
+    }
+    .render(&mut resources);
+    let body = crate::phui::views::two_column_footer(&mut resources, &header, &footer);
+    let monogram = format!("D{}", revision.id);
+    let page = page::Page {
+        title: format!("{monogram} {} \u{b7} Inlines", revision.title),
+        application: &DIFFERENTIAL,
+        crumb_actions: Vec::new(),
+        crumbs: revision_crumbs(&monogram, "Inline Comments"),
+        crumbs_border: true,
+        nav: None,
+        application_menu,
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 /// A row of the affected path index.

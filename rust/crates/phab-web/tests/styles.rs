@@ -2451,3 +2451,75 @@ async fn affected_path_indexes_render_in_the_phabricator_style() {
     assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn inline_comment_lists_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // Alice's comment, done, and bob's reply to it.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (40, 'PHID-XACT-DREV-inline01', '{ALICE_PHID}', 'PHID-DREV-two', 'public', \
+               '{ALICE_PHID}', 'PHID-XCMT-inline01', 1, 'differential:inline', 'null', 'null', \
+               '{{}}', '{{}}', 1, 1), \
+             (41, 'PHID-XACT-DREV-inline02', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', 'PHID-XCMT-inline02', 1, 'differential:inline', 'null', 'null', \
+               '{{}}', '{{}}', 1, 1); \
+             INSERT INTO `{{ns}}_differential`.differential_transaction_comment (id, phid, \
+               transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+               contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, \
+               isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, \
+               attributes) VALUES \
+             (50, 'PHID-XCMT-inline01', 'PHID-XACT-DREV-inline01', '{ALICE_PHID}', 'public', \
+               '{ALICE_PHID}', 1, 'Why <this>?', '{{}}', 0, 1, {two_hours}, 'PHID-DREV-two', 21, \
+               1, 3, 0, 'done', 1, NULL, '{{}}'), \
+             (51, 'PHID-XCMT-inline02', 'PHID-XACT-DREV-inline02', '{BOB_PHID}', 'public', \
+               '{BOB_PHID}', 1, 'Because.', '{{}}', 0, 1, {two_hours}, 'PHID-DREV-two', 21, 1, 3, \
+               0, NULL, 0, 'PHID-XCMT-inline01', '{{}}')",
+            two_hours = NOW - 2 * 3600,
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/differential/revision/inlines/2/",
+        &[
+            "<title>\u{2699} D2 Bug 123 - Two \u{b7} Inlines</title>",
+            r#"<div class="phui-crumbs-view phui-crumbs-border"><a href="/differential/" class="phui-crumb-view phui-crumb-has-icon">"#,
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Inline Comments</span> </span></div>"#,
+            // The reply's icon renders with the rows, before the status
+            // icons, which render with the table.
+            concat!(
+                r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-object-box-collapsed phui-box-blue-property ">"#,
+                r#"<div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">Inline Comments</span></div><div class="phui-header-col3"></div></div></h1></div>"#,
+                r#"<div class="aphront-table-wrap"><table class="aphront-table-view"><tr><th>Diff</th><th>Status</th><th>Reviewer</th><th class="wide">Comment</th><th class="right">Created</th></tr>"#,
+                r#"<tr><td><strong>Current</strong></td><td><span class="visual-only phui-icon-view phui-font-fa fa-check green mmr" data-meta="0_1" aria-hidden="true"></span></td>"#,
+                r#"<td><a href="/p/alice/" class="phui-handle phui-link-person">alice</a></td>"#,
+                r#"<td class="wide"><div class="single-display-line-bounds"><span class="single-display-line-content"><a href="/D2#inline-50">Why &lt;this&gt;?</a></span>"#,
+                "\u{a0}</div></td><td class=\"right\">2 h</td></tr>",
+                r#"<tr class="alt"><td><strong>Current</strong></td><td><span class="visual-only phui-icon-view phui-font-fa fa-commenting-o blue mmr" data-meta="0_2" aria-hidden="true"></span></td>"#,
+                r#"<td><a href="/p/bob/" class="phui-handle phui-link-person">bob</a></td>"#,
+                r#"<td class="wide"><div class="single-display-line-bounds"><span class="single-display-line-content"><span class="visual-only phui-icon-view phui-font-fa fa-reply mmr darkgrey" data-meta="0_0" aria-hidden="true"></span><a href="/D2#inline-51">Because.</a></span>"#,
+            ),
+            // The header renders after the footer: the button's icon,
+            // then the header's.
+            concat!(
+                r#"<div class="phui-two-column-header"><div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header"><span class="visual-only phui-icon-view phui-font-fa fa-cog phui-header-icon" data-meta="0_4" aria-hidden="true"></span>Bug 123 - Two</span></div>"#,
+                r#"<div class="phui-header-col3"><div class="phui-header-action-links"><a class="button button-grey has-icon has-text phui-button-default msl phui-header-action-link" href="/D2" role="button"><span class="visual-only phui-icon-view phui-font-fa fa-chevron-left" data-meta="0_3" aria-hidden="true"></span><div class="phui-button-text">Back to Revision</div></a></div></div></div></h1></div></div>"#,
+            ),
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/differential/revision/inlines/2/?x=1",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+    test_db.drop_databases().await;
+}
