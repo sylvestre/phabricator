@@ -207,11 +207,13 @@ REVISION_EDIT_PAGES = [
 ]
 
 # Changesets alone: of dev revisions (D7), of diffs without a revision
-# (diff 9's moved files) and of the imported Mozilla revisions; those with
-# inline comments are PHP's. PHP fills their parse caches as it renders
-# them, which Rust reads: its pages come first here.
+# (diff 9's moved files) and of the imported Mozilla revisions, then
+# changesets with inline comments (replies, ghosts, drafts, Review Helper's
+# labels, navigation sequences, code blocks). PHP fills their parse caches
+# as it renders them, which Rust reads or parses again the same way.
 CHANGESET_PAGES = [f"/differential/changeset/?ref={id}" for id in (
-    8, 9, 11, 12, 91021, 91131, 91200, 91300, 91400, 91500)]
+    8, 9, 11, 12, 91021, 91131, 91200, 91300, 91400, 91500,
+    1, 3, 91279, 91281, 91374, 91473, 91611, 91618, 91620, 91631, 91699)]
 
 # Herald's transcripts: the list and its next pages (a cursor the viewer
 # can't see is PHP's policy exception), and transcript pages.

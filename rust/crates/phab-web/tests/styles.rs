@@ -2974,15 +2974,32 @@ async fn changesets_alone_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    // What the Ajax answer leaves to PHP goes to PHP here too.
+    // Without its parse cache, the changeset is parsed as PHP parses it;
+    // its inline comments show, as in the Ajax answer.
     test_db
-        .execute("DELETE FROM `{ns}_differential`.differential_changeset_parse_cache")
+        .execute(&format!(
+            "DELETE FROM `{{ns}}_differential`.differential_changeset_parse_cache; \
+             INSERT INTO `{{ns}}_differential`.differential_transaction_comment (id, phid, \
+               transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+               contentSource, isDeleted, dateCreated, dateModified, isNewFile, lineNumber, \
+               lineLength, fixedState, hasReplies, replyToCommentPHID, attributes, \
+               changesetID, revisionPHID) VALUES \
+             (1, 'PHID-XCMT-standalone', 'PHID-XACT-DREV-1', '{ALICE_PHID}', 'public', \
+               '{ALICE_PHID}', 1, 'Look **here**.', '{{}}', 0, 30, 30, 1, 2, 0, NULL, 0, NULL, \
+               '{{\"editing\":false}}', 101, (SELECT phid FROM \
+               `{{ns}}_differential`.differential_revision WHERE id = 1))"
+        ))
         .await;
-    let response = get(&test_db, "/differential/changeset/?ref=101", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "changesets PHP has not rendered yet"
-    );
+    assert_page_contains(
+        &test_db,
+        "/differential/changeset/?ref=101",
+        &[
+            r#"<div class="changeset-view-content" data-sigil="changeset-view-content"><table class="differential-diff remarkup-code PhabricatorMonospaced diff-2up" data-sigil="differential-diff intercept-copy">"#,
+            r#"<td colspan="2" id="anchor-inline-1"><a name="inline-1" id="inline-1" class="differential-inline-comment-anchor"></a>"#,
+            "<div class=\"phabricator-remarkup\"><p>Look <strong>here</strong>.</p></div>",
+        ],
+    )
+    .await;
     let response = get(
         &test_db,
         "/differential/changeset/?ref=101&x=1",

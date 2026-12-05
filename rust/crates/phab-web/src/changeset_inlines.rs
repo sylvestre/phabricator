@@ -934,9 +934,10 @@ async fn suggestion<S: WebState>(
         }
         None => None,
     };
-    let cache = match cached {
-        Some(cache) => cache,
-        None => {
+    let cache = if let Some(cache) = cached {
+        cache
+    } else {
+        {
             if state.config().truthy("events.listeners") {
                 return Err(unsupported("event listeners"));
             }
@@ -1091,10 +1092,9 @@ pub(crate) async fn markup<S: WebState>(
         // them anew.
         if let Some(entry) = entry
             && output.contains("remarkup-nav-sequence")
+            && !crate::remarkup::replace_nav_sequences(output, &entry.nav_sequences())
         {
-            if !crate::remarkup::replace_nav_sequences(output, &entry.nav_sequences()) {
-                return Err(unsupported("navigation sequences unlike PHP's cached ones"));
-            }
+            return Err(unsupported("navigation sequences unlike PHP's cached ones"));
         }
         crate::revision_view::timeline::cached_early_ids(entry.as_ref(), output)?;
     }
@@ -1305,6 +1305,27 @@ fn actions(resources: &mut Resources) -> String {
     )
 }
 
+/// `newSuggestionView()`: the suggestion as a unified diff, in the simple
+/// mode which shows only the text; nothing without one.
+fn suggestion_view(
+    resources: &mut Resources,
+    context: &Context,
+    inline: &Inline,
+) -> Result<String, PageError> {
+    let Some(suggestion) = context.suggestions.get(&inline.phid) else {
+        return Ok(String::new());
+    };
+    Ok(div(
+        "inline-suggestion-view PhabricatorMonospaced",
+        &crate::changeset_ajax::render_suggestion(
+            resources,
+            &suggestion.changeset,
+            &suggestion.cache,
+            suggestion.max,
+        )?,
+    ))
+}
+
 /// `PHUIDiffInlineCommentDetailView::render()`: the anchor, the comment
 /// and its summary.
 fn render_detail(
@@ -1377,20 +1398,7 @@ fn render_detail(
     let snippet = phab_core::text::truncate(&inline.content, None, Some(96));
     metadata.insert("snippet".to_owned(), json!(format!("{author}: {snippet}")));
     metadata.insert("menuItems".to_owned(), Value::Array(menu));
-    // `newSuggestionView()`: the suggestion as a unified diff, in the
-    // simple mode which shows only the text.
-    let suggestion = match context.suggestions.get(&inline.phid) {
-        Some(suggestion) => div(
-            "inline-suggestion-view PhabricatorMonospaced",
-            &crate::changeset_ajax::render_suggestion(
-                resources,
-                &suggestion.changeset,
-                &suggestion.cache,
-                suggestion.max,
-            )?,
-        ),
-        None => String::new(),
-    };
+    let suggestion = suggestion_view(resources, context, inline)?;
     let head = javelin_tag(
         resources,
         "div",
@@ -1690,7 +1698,7 @@ mod tests {
             lines(&["fn a() {\n", "}\n", "x();\n"])[2..].to_vec()
         );
         assert_eq!(context.body, lines(&["new();\n"]));
-        assert!(context.tail.is_empty());
+        assert_eq!(context.tail, Vec::<String>::new());
         let old = inline_context(&changeset, false, 4, 0).unwrap().unwrap();
         assert_eq!(old.body, lines(&["old();\n"]));
         assert!(inline_context(&changeset, true, 0, 0).is_err());

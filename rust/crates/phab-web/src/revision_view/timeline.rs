@@ -1069,12 +1069,11 @@ pub(super) async fn load<S: WebState>(
         // cached ones, with their metadata IDs, or anew.
         if let Some(entry) = entry
             && output.contains("remarkup-nav-sequence")
+            && !crate::remarkup::replace_nav_sequences(output, &entry.nav_sequences())
         {
-            if !crate::remarkup::replace_nav_sequences(output, &entry.nav_sequences()) {
-                return Err(PageError::Fallback(
-                    "navigation sequences unlike PHP's cached ones",
-                ));
-            }
+            return Err(PageError::Fallback(
+                "navigation sequences unlike PHP's cached ones",
+            ));
         }
         if output.contains(EARLY_MARK) {
             cached_early_ids(entry.as_ref(), output)?;

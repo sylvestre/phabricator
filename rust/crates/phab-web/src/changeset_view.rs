@@ -6,15 +6,15 @@
 //! The modern page is Rust's, with the changeset's published inline
 //! comments. In the Phabricator style the page is PHP's
 //! (`DifferentialChangesetListView` with the parser), around the
-//! rendering of the Ajax answer, from PHP's parse cache: what the Ajax
-//! answer leaves to PHP goes to PHP there too.
+//! rendering of the Ajax answer: what the Ajax answer leaves to PHP goes
+//! to PHP there too.
 //! The Ajax answers of comparisons between two changesets
 //! (`?ref=<id>/<vs>`), which PHP never caches, are computed as PHP does
 //! (`newComparisonChangeset()`, the parser's `process()` with Pygments,
 //! `diffOriginals()`; [`crate::changeset_parse`]), and so are those of
 //! changesets PHP has no parse cache of. Both show the inline comments
-//! the viewer sees on their sides ([`crate::changeset_inlines`]); the
-//! standalone page leaves changesets with inline comments to PHP.
+//! the viewer sees on their sides ([`crate::changeset_inlines`]), and so
+//! does the standalone page, in the renderer the viewer picked.
 //! Left to PHP (`421`): the standalone page of a comparison, ranges of the
 //! standalone page (`?range=`), view state changes
 //! (`?highlight=`, `?encoding=`, `?engine=`, `?renderer=`, `?hidden=`),
@@ -227,62 +227,6 @@ pub(crate) async fn view<S: WebState>(
     page(state, &viewer, changeset, diff, &uri).await
 }
 
-/// What PHP's parser can't render from its cache, as the Ajax answer
-/// leaves it to PHP: the changeset's parse cache and its view state.
-async fn cached_rendering<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    (changeset, diff): (&Changeset, &VisibleDiff),
-    revision: Option<&Revision>,
-    renderer: Option<&str>,
-) -> Result<(ParseCache, Option<String>, bool), PageError> {
-    if changeset.file_type != FileType::Text
-        || ["old:binary-phid", "new:binary-phid"].iter().any(|key| {
-            changeset
-                .metadata
-                .get(*key)
-                .is_some_and(|phid| !phid.is_null())
-        })
-    {
-        return Err(PageError::Fallback("changesets which aren't text"));
-    }
-    let container = revision.map_or_else(|| diff.phid.clone(), |revision| revision.phid.clone());
-    let view_state = view_state(state, viewer, &container, changeset).await?;
-    let renderer = match &view_state.renderer {
-        Some(renderer) => Some(renderer.clone()),
-        None if prefers_unified(state, viewer).await? => Some("1up".to_owned()),
-        None => renderer.map(str::to_owned),
-    };
-    if renderer.as_deref() == Some("1up") {
-        return Err(PageError::Fallback("the unified renderer"));
-    }
-    if has_lint_or_coverage(state, diff, changeset).await? {
-        return Err(PageError::Fallback(
-            "changesets with lint messages or coverage",
-        ));
-    }
-    if let Some(revision) = revision
-        && has_inlines(state, revision, changeset).await?
-    {
-        return Err(PageError::Fallback("changesets with inline comments"));
-    }
-    let data = parse_cache(state, changeset)
-        .await?
-        .ok_or(PageError::Fallback("changesets PHP has not rendered yet"))?;
-    let cache = ParseCache::decode(&data, true)?
-        .ok_or(PageError::Fallback("parse caches PHP would rebuild"))?;
-    if changeset_ajax::may_use_document_engine(changeset, &cache) {
-        return Err(PageError::Fallback(
-            "changesets a document engine may render",
-        ));
-    }
-    if has_property_changes(changeset) {
-        return Err(PageError::Fallback("changesets with property changes"));
-    }
-    let encoding = first_hunk_encoding(state, changeset).await?;
-    Ok((cache, encoding, view_state.is_hidden))
-}
-
 /// The standalone page in the Phabricator style
 /// (`DifferentialChangesetViewController`): the changeset list of the one
 /// changeset with the parser's rendering, under the "Changeset View"
@@ -295,29 +239,53 @@ async fn phabricator_page<S: WebState>(
     reference: String,
 ) -> Result<Response, PageError> {
     use crate::phui::page::{self, Chrome, DIFFERENTIAL};
-    use crate::phui::views::{Crumb, Header};
+    use crate::phui::views::Header;
 
     crate::revision_view::contents::check_changeset(&changeset)?;
+    if !is_text(&changeset, true) || !is_text(&changeset, false) {
+        return Err(PageError::Fallback("changesets which aren't text"));
+    }
     let revision = revision(state, viewer, &diff).await?;
-    let (cache, encoding, is_hidden) =
-        cached_rendering(state, viewer, (&changeset, &diff), revision.as_ref(), None).await?;
+    let container = revision
+        .as_ref()
+        .map_or_else(|| diff.phid.clone(), |revision| revision.phid.clone());
+    let view_state = view_state(state, viewer, &container, &changeset).await?;
+    // No device: the viewer's renderer, or the side by side one.
+    let one_up = is_one_up(state, viewer, &view_state, None).await?;
+    if has_lint_or_coverage(state, &diff, &changeset).await? {
+        return Err(PageError::Fallback(
+            "changesets with lint messages or coverage",
+        ));
+    }
+    let mut resources = crate::phui::Resources::new(0);
+    // The controller marks the comments up before the page renders: their
+    // views' metadata are the page's first.
+    let (comments, cache) =
+        comments_and_parse(state, viewer, revision.as_ref(), &changeset, &mut resources).await?;
+    check_rendering(&changeset, &cache, true)?;
+    let encoding = first_hunk_encoding(state, &changeset).await?;
     let request = changeset_ajax::Request {
         reference,
         range: (None, None, Vec::new()),
     };
+    let shown = comments
+        .as_ref()
+        .map(|(inlines, context)| changeset_ajax::Comments {
+            inlines: inlines.clone(),
+            context,
+        });
     let rendering = Rendering {
         changeset: &changeset,
         cache: &cache,
         request: &request,
         encoding: encoding.as_deref(),
-        is_hidden,
+        is_hidden: view_state.is_hidden,
         comparison: None,
-        comments: None,
-        one_up: false,
+        comments: shown.as_ref(),
+        one_up,
     };
-    let mut resources = crate::phui::Resources::new(0);
     // The list renders with the page (`willRenderPage()` first), the
-    // parser first: its metadata are the page's first.
+    // parser first: its metadata come after the comments' views'.
     Chrome::will_render(&mut resources);
     let (rendered, view_state) = changeset_ajax::standalone(&rendering, &mut resources)?;
     let chrome = Chrome::load(state, viewer, headers).await?;
@@ -340,28 +308,7 @@ async fn phabricator_page<S: WebState>(
     }
     .render(&mut resources);
     let body = crate::phui::views::two_column_footer(&mut resources, &header, &list);
-    let mut crumbs = vec![Crumb {
-        name: DIFFERENTIAL.name.to_owned(),
-        href: Some("/differential/".to_owned()),
-        icon: Some(DIFFERENTIAL.icon.to_owned()),
-    }];
-    if let Some(id) = revision_id {
-        crumbs.push(Crumb {
-            name: format!("D{id}"),
-            href: Some(format!("/D{id}")),
-            icon: None,
-        });
-    }
-    crumbs.push(Crumb {
-        name: format!("Diff {}", diff.id),
-        href: Some(format!("/differential/diff/{}", diff.id)),
-        icon: None,
-    });
-    crumbs.push(Crumb {
-        name: changeset.display_filename(),
-        href: None,
-        icon: None,
-    });
+    let crumbs = standalone_crumbs(revision_id, diff.id, &changeset);
     let page = page::Page {
         title: "Changeset View".to_owned(),
         application: &DIFFERENTIAL,
@@ -380,6 +327,88 @@ async fn phabricator_page<S: WebState>(
         html,
     ))
 }
+
+/// The crumbs of a changeset shown alone: Differential, the revision, the
+/// diff and the file.
+fn standalone_crumbs(
+    revision_id: Option<i64>,
+    diff_id: i64,
+    changeset: &Changeset,
+) -> Vec<crate::phui::views::Crumb> {
+    use crate::phui::page::DIFFERENTIAL;
+    use crate::phui::views::Crumb;
+
+    let mut crumbs = vec![Crumb {
+        name: DIFFERENTIAL.name.to_owned(),
+        href: Some("/differential/".to_owned()),
+        icon: Some(DIFFERENTIAL.icon.to_owned()),
+    }];
+    if let Some(id) = revision_id {
+        crumbs.push(Crumb {
+            name: format!("D{id}"),
+            href: Some(format!("/D{id}")),
+            icon: None,
+        });
+    }
+    crumbs.push(Crumb {
+        name: format!("Diff {diff_id}"),
+        href: Some(format!("/differential/diff/{diff_id}")),
+        icon: None,
+    });
+    crumbs.push(Crumb {
+        name: changeset.display_filename(),
+        href: None,
+        icon: None,
+    });
+    crumbs
+}
+
+/// The inline comments the viewer sees on a changeset shown alone, then
+/// its parse: PHP's cache, or the parse PHP makes (a top-level render
+/// without comments skips highlighting shielded files).
+async fn comments_and_parse<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: Option<&Revision>,
+    changeset: &Changeset,
+    resources: &mut crate::phui::Resources,
+) -> Result<(Option<ShownComments>, ParseCache), PageError> {
+    let comments = match revision {
+        Some(revision) => {
+            let side = [changeset_inlines::Side::of(changeset)];
+            Some(
+                inline_comments(
+                    state,
+                    viewer,
+                    revision,
+                    (&side, &side),
+                    ((changeset.id, false), (changeset.id, true)),
+                    resources,
+                )
+                .await?,
+            )
+        }
+        None => None,
+    };
+    let has_comments = comments
+        .as_ref()
+        .is_some_and(|(inlines, _)| !inlines.is_empty());
+    let cache = match parse_cache(state, changeset).await? {
+        Some(data) => ParseCache::decode(&data, !has_comments)?,
+        None => None,
+    };
+    let cache = match cache {
+        Some(cache) => cache,
+        None => process_changeset(state, changeset, !has_comments).await?,
+    };
+    Ok((comments, cache))
+}
+
+/// The inline comments shown, with their sides, and what their views need.
+type ShownComments = (
+    Vec<(changeset_inlines::Inline, bool)>,
+    changeset_inlines::Context,
+);
 
 /// An `AphrontRedirectResponse` to a local path.
 fn redirect<S: WebState>(state: &S, path: &str) -> Response {
@@ -603,38 +632,6 @@ async fn has_lint_or_coverage<S: WebState>(
         }
     }
     Ok(false)
-}
-
-/// Whether inline comments may show on the changeset: on it, or on a
-/// changeset of the revision with its path, which PHP ports to it
-/// (`PhabricatorInlineCommentAdjustmentEngine`).
-async fn has_inlines<S: WebState>(
-    state: &S,
-    revision: &Revision,
-    changeset: &Changeset,
-) -> Result<bool, PageError> {
-    let database = state.database();
-    let mut paths = vec![changeset.filename.as_str()];
-    if changeset.change_type == ChangeType::MoveHere
-        && let Some(old) = changeset.old_file.as_deref()
-    {
-        paths.push(old);
-    }
-    let sql = format!(
-        "SELECT 1 FROM {} c LEFT JOIN {} s ON s.id = c.changesetID WHERE c.revisionPHID = ? \
-         AND c.changesetID IS NOT NULL AND (c.changesetID = ? OR s.filename IN ({})) LIMIT 1",
-        database.table("differential", "differential_transaction_comment"),
-        database.table("differential", "differential_changeset"),
-        phab_db::placeholders(paths.len()),
-    );
-    let query = phab_db::sqlx::query(&sql)
-        .bind(revision.phid.as_str())
-        .bind(changeset.id);
-    Ok(phab_db::bind_all(query, paths.iter().copied())
-        .fetch_optional(database.pool())
-        .await
-        .map_err(phab_db::DbError::from)?
-        .is_some())
 }
 
 /// The stored parse of the changeset, if PHP rendered it already.
