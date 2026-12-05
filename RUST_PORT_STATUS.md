@@ -2247,22 +2247,23 @@ Every location of `rust/nginx/rust-web.conf`, probed with a sample URL as alice 
 `X-Phab-Fallback`), without the requests which are not pages (posts, Ajax endpoints,
 redirects, raw text) and the fallbacks which depend on the object or the viewer (stacks,
 policy exceptions). Ordered by how often a reviewer reaches them from a revision or the home
-page. The first two rows are ported now (above); rows 3 to 9 on 2026-12-06 (below), as the
-table says.
+page. The first two rows are ported now (above); rows 3 to 9 on 2026-12-06 (below), and the
+comparisons of row 3, the rest of rows 4 and 9, row 10 and part of row 11 on 2026-12-06 (later),
+as the table says.
 
 | # | Routes | Why the page goes to PHP | How reviewers reach it |
 |---|---|---|---|
 | 1 | `/tag/<slug>/`, `/project/view/<id>/`, `/project/manage/<id>/` | Ported now, for projects whose timeline shows their creation only; descriptions and other transactions are PHP's | every project tag on a revision |
 | 2 | `/subscriptions/list/<phid>/` | Ported now, for subscribers who are users | "View All" subscribers of a revision |
-| 3 | `/D<id>/new/` | Ported 2026-12-06, when it shows all the changes ("No Actions", "No Recent Updates"); the comparison with the diff of the viewer's last action (`?vs=`) is PHP's | "Show changes since your last action" when re-reviewing |
-| 4 | `/B<id>`, `/harbormaster/build/<id>/[<run>/]`, `/harbormaster/{lint,unit,unit/view}/<id>/`, `/harbormaster/{plan,step/view,log/view}/<id>/` | Ported 2026-12-06, without transactions in the timelines (but plans' creation and HTTP steps' own); plans run by Herald rules, artifacts other than URIs and deleted steps are PHP's. The lists (`/harbormaster/`, `/harbormaster/build/`, `/harbormaster/plan/`) are still modern only | a revision's build status and its "Lint" and "Unit" fields |
+| 3 | `/D<id>/new/` | Ported 2026-12-06, when it shows all the changes ("No Actions", "No Recent Updates"); the comparison with the diff of the viewer's last action ("New Changes Shown", as `?vs=`) 2026-12-06 (later); the changesets of a comparison are PHP's Ajax answers | "Show changes since your last action" when re-reviewing |
+| 4 | `/B<id>`, `/harbormaster/build/<id>/[<run>/]`, `/harbormaster/{lint,unit,unit/view}/<id>/`, `/harbormaster/{plan,step/view,log/view}/<id>/` | Ported 2026-12-06, without transactions in the timelines (but plans' creation and HTTP steps' own); plans run by Herald rules, artifacts other than URIs and deleted steps are PHP's. The lists (`/harbormaster/`, `/harbormaster/build/`, `/harbormaster/plan/` and their builtin queries) ported 2026-12-06 (later) | a revision's build status and its "Lint" and "Unit" fields |
 | 5 | `/transactions/detail/<xact>/` | Ported 2026-12-06 for summary and test plan edits (`phab_diff::prose`); the details of other transactions (Herald rule edits...) are PHP's | "(Show Details)" in a revision's timeline |
 | 6 | `/flag/edit/<phid>/`, `/flag/delete/<id>/` | The dialog ported 2026-12-06; `/flag/delete/` is a write PHP does on any request (Rust's confirmation page is modern only) | "Flag For Later" on every revision |
 | 7 | `/subscriptions/transaction/{add,rem}/<xact>/` | Ported 2026-12-06 (subscribers who are users) | "N others" in a timeline title |
 | 8 | `/differential/revision/closedetails/<xact>/` | Ported 2026-12-06 (checked on the copy: the development database has no close transaction) | a closed revision's "closed by commit" details |
-| 9 | `/search/rel/revision.has-{parent,child}/<phid>/`, `/search/handle/<phid>/` | Handle pages ported 2026-12-06 (users, projects, revisions); the stack dialogs (`PhabricatorObjectSelectorDialog`: a resizable dialog outside a form, the selector's behavior with the attached handles) are still modern only, not started | "Edit Parent/Child Revisions" in a revision's curtain |
-| 10 | `/feed/<id>/` | Modern only: a single story | a story's date in the feed |
-| 11 | `/people/{revisions,commits,manage}/<id>/`, `/project/subprojects/<id>/` | Modern only: profile menu items other than the profile and members | a user's or project's menu |
+| 9 | `/search/rel/revision.has-{parent,child}/<phid>/`, `/search/handle/<phid>/` | Handle pages ported 2026-12-06 (users, projects, revisions); the stack dialogs (`PhabricatorObjectSelectorDialog`) 2026-12-06 (later) | "Edit Parent/Child Revisions" in a revision's curtain |
+| 10 | `/feed/<id>/` | Ported 2026-12-06 (later), for the stories the feed builder draws | a story's date in the feed |
+| 11 | `/people/{revisions,commits,manage}/<id>/`, `/project/subprojects/<id>/` | `/people/revisions/<id>/` ported 2026-12-06 (later); the commits (`DiffusionCommitGraphView` of every repository, Mercurial ones included), "Manage" and subprojects are modern only | a user's or project's menu |
 | 12 | `/differential/diff/<id>/changesets/`, `/differential/revision/update/<id>/`, `/differential/revision/attach/<diff>/to/<id>/` (but "Diff Already Attached"), `/differential/diff/create/` | Modern only: author flows, which moz-phab does | authors updating a revision by hand |
 | 13 | `/policy/explain/PHID-APPS-…/<capability>/`, `/policy/edit/…/` | Modern only: application policy dialogs and the custom policy dialog | an application's policies; custom policies on edit forms |
 | 14 | `/help/keyboardshortcut/`, `/help/documentation/<application>/` | Modern only | "?" and the help menu |
@@ -2360,3 +2361,75 @@ row left.
   every viewer.
 - Left to PHP, and why: see the survey's rows 3 to 9 above; next in the survey are the stack
   dialogs (row 9), single feed stories (row 10) and the profile menu items (row 11).
+
+## 2026-12-06 (later): comparisons of diffs, the stack dialogs, Harbormaster's lists, single stories and users' revisions in the Phabricator style
+
+The survey's row 3 (the comparisons), the rest of rows 4 and 9, row 10 and part of row 11
+(2026-12-05 evening); the table says what each row leaves.
+
+- **Comparing two diffs** (`revision_view/versus.rs`): `/D<id>?vs=<a>[&id=<b>]`, and `/D<id>/new/`
+  when the diff changed since the viewer's last action ("New Changes Shown", a notice, with the
+  diff of that action as `vs`). `loadChangesetsAndVsMap()`: the changesets of the diff shown
+  paired by absolute path with those of the other diff, the files the other diff had alone
+  added (`vs` `-1`), sorted as `msort()` does; the files both diffs change the same way
+  (`hasSameEffectAs()`: the effect hash and the new properties, `ksort()`ed, `[]` and `{}`
+  alike) hidden behind "Showing Only Differences" when there are two or more, unless an inline
+  comment shows on them (the controller's adjustment engine with its own sides: comments on
+  other diffs move to the first file of the name, then only those on a side the file is shown
+  on count; the viewer's draft inline comments are PHP's). The page: the download link keeps the
+  request's query, the diff detail has the "Left (Diff a)" and "Right (Diff b)" tabs (the tab
+  keys are PHP's integers in `tabKey`), the history checks the `vs` radio, the table of contents
+  and the changeset list show the files left, each changeset's reference is `<id>/<vs>` (or
+  `<id>/-1`, with `left`/`right` metadata as `DifferentialChangesetDetailView` sets them and
+  URL-encoded view URIs), and the timeline's view data and inline comments follow both sides
+  (`PhabricatorInlineCommentAdjustmentEngine` with distinct old and new changesets, the
+  "(On Diff #N)" link of a comment whose side shows another diff, and `addCommentGroup()`
+  merging the groups of one file name). The changesets of a comparison
+  (`/differential/changeset/?ref=<id>/<vs>`) stay PHP's: PHP never caches them, it highlights
+  the interdiff with Pygments on every request, so Rust has no cache to answer from. The raw
+  diff of a comparison and the modern page's comparisons stay PHP's too.
+- **The stack dialogs** (`relationships.rs`): `/search/rel/revision.has-{parent,child}/<phid>/`
+  as `PhabricatorObjectSelectorDialog`'s page: the filters' select, the search form, the boxes,
+  the dialog drawn as a `div` with its own form of buttons and the resize handle, the
+  `phabricator-object-selector` behavior with the related revisions' data
+  (`PhabricatorHandleObjectSelectorDataView`, "Restricted Differential Revision" without a URI for
+  those the viewer can't see), `phids` and `initialPHIDs`. Posts are unchanged; Rust's own posts
+  (the modern dialog's) go to PHP in this style.
+- **Harbormaster's lists** (`harbormaster/list_pages.rs`, on `search_page.rs`): the buildables
+  (`/harbormaster/`, and `/harbormaster/query/<key>/`, now routed in `rust/nginx/rust-web.conf`
+  with a check in `test-nginx-routing.sh`) with the navigation the list controller adds; the
+  builds and every builtin query (the statuses' tokens, whose type is `null`: `Token::kind`
+  empty, `HarbormasterBuildView`'s items); the plans (`active`, `all`), by name as the query's
+  default order sorts them, with the disabled "Create Build Plan" crumb and "No Projects".
+- **A story alone** (`/feed/<key>/`, `feed_search.rs`): the builder's view of one chronological
+  key (`feed_builder::Query::keys`), titled "Story", without an application menu.
+- **A user's recent revisions** (`/people/revisions/<id>/`, `people_profile.rs`): the profile's
+  header and menu (now `ProfileFrame`, shared with `/p/<user>/`), "Revisions" selected, the
+  people queries as the application menu, and `DifferentialRevisionListView`
+  (`RevisionList`, without the search engine's "Open Dependencies").
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database (a
+  separate MySQL, PHP and nginx with `rust/nginx` on it), as alice, emilio, valentin and bob:
+  every comparison of the multi-diff revisions (each older diff against the latest, the latest
+  against the first, the first against the one before the latest) and the `/new/` page of all 67
+  revisions (alice 193, the others 192 same of 213, the D9115 emoji of the copy's data aside,
+  the rest revisions the page leaves to PHP; 64 or 65 of them hide unchanged files); on the copy
+  only, "New Changes Shown" for alice, bob, emilio (D9127) and alice, valentin (D9117) after they
+  commented and the author updated the revision (through PHP's `differential.revision.edit`);
+  the stack dialogs of all 67 revisions (alice 130, emilio and valentin 112, bob 115 same; the
+  others are PHP's policy pages), and on the copy stacks with several parents, a child, a closed
+  one and one only alice sees; the Harbormaster lists for each viewer, and on the copy a
+  disabled plan, a manual buildable, a diff without a revision and builds pending, building and
+  paused; all 553 stories (alice 545, emilio and valentin 515, bob 529 same; the others are
+  PHP's 404s); the profile and revisions page of all 92 users for each viewer (184 same each).
+  Full `page-compare.py --style phabricator` runs: without R2 imported, alice 357 same, 40
+  PHP's, 4 different; emilio and valentin 242 same, 95 PHP's, 4 different; bob 160 same, 67
+  PHP's, 1 different; with `--imported`, alice 371, emilio and valentin 256, bob 174 same, with
+  the same PHP's and differences. The differences are the known D9115 emoji of the copy's data
+  (2026-12-04 night); PHP's are as on 2026-12-06, plus `/D9127?vs=9148&id=9149` on the copy
+  only (the stack the copy's checks added to D9117 and D9127).
+- `page-compare.py` lists the new pages (`COMPARISON_PAGES`, `STACK_DIALOG_PAGES`,
+  `HARBORMASTER_LIST_PAGES`, `FEED_STORY_PAGES`, `USER_REVISION_PAGES`), for every viewer.
+- Left to PHP, and why: the changesets of comparisons (Pygments, no cache), draft inline
+  comments when files would be hidden, the users' commits (`DiffusionCommitGraphView` across
+  repositories, Mercurial ones included), "Manage" and subprojects (row 11); next in the survey
+  are rows 11 to 13.

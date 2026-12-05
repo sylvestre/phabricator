@@ -79,7 +79,7 @@ placeholder, and nothing else. Its default list is checked as alice; `--viewer-p
 <name>` checks the revision pages as their authors and reviewers, and the viewer's own
 settings, notifications and flags (bob: his notifications, whose stories the feed builder draws, and
 his diff), and for emilio, valentin and bob the revision edit forms, standalone changesets,
-Herald transcripts, project edit forms, dialogs and "Manage" pages, subscriber lists, the new changes of revisions (`/D<id>/new/`), Harbormaster's pages, change details, flag dialogs, the subscribers of transactions and handle dialogs too (PHP fills the parse caches of changesets as it renders them, so the
+Herald transcripts, project edit forms, dialogs and "Manage" pages, subscriber lists, the new changes of revisions (`/D<id>/new/`), Harbormaster's pages, change details, flag dialogs, the subscribers of transactions, handle dialogs, comparisons of two diffs (`?vs=`), the stack dialogs, Harbormaster's lists, single feed stories and users' recent revisions too (PHP fills the parse caches of changesets as it renders them, so the
 script fetches PHP's page first); `--imported` adds the pages of R2 which only exist once
 its history is imported (`bin/repository discover` and `refs`, then the import workers), its
 history, directories and commits (`test_page_compare.py` tests the script's arguments
