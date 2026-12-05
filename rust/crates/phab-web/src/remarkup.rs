@@ -8,8 +8,7 @@
 //! files; other objects stay as written.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use phab_app_differential::repository::{self, Repository};
 use phab_app_differential::{commit, storage};
@@ -282,9 +281,11 @@ pub(crate) fn replace_nav_sequences(output: &mut String, cached: &[&str]) -> boo
 
 /// The code blocks PHP highlighted (Pygments), as its markup cache keeps
 /// them: the highlighted code by language and code. Rust's engine draws
-/// the blocks around it like PHP.
+/// the blocks around it like PHP. With a highlighter, the code PHP hasn't
+/// cached is highlighted as PHP's code block rule would
+/// (`PhutilRemarkupCodeBlockRule::highlightSource()`, Pygments).
 #[derive(Debug, Default)]
-pub(crate) struct CachedCode(CodeMap);
+pub(crate) struct CachedCode(CodeMap, Option<phab_remarkup::syntax::Engine>);
 
 /// Highlighted code, by language and code.
 type CodeMap = HashMap<(Vec<u8>, Vec<u8>), String>;
@@ -318,6 +319,12 @@ impl CachedCode {
                 content.to_owned(),
             );
         }
+    }
+
+    /// Highlights the code PHP hasn't cached with `engine`, as PHP would
+    /// render it again.
+    pub(crate) fn highlight_missing(&mut self, engine: phab_remarkup::syntax::Engine) {
+        self.1 = Some(engine);
     }
 
     /// The code PHP highlighted for `code` in `language`.
@@ -402,16 +409,20 @@ async fn render_phui_with<S: WebState>(
     {
         return Err(unsupported());
     }
-    // The highlighter answers from PHP's cache, and counts the code it
+    // The highlighter answers from PHP's cache, and keeps the code it
     // doesn't know.
-    let missed = Arc::new(AtomicUsize::new(0));
-    let known: Arc<CodeMap> = Arc::new(code.map(|code| code.0.clone()).unwrap_or_default());
+    let missed: Arc<Mutex<Vec<(Vec<u8>, Vec<u8>)>>> = Arc::default();
+    let known: Arc<Mutex<CodeMap>> =
+        Arc::new(Mutex::new(code.map(|code| code.0.clone()).unwrap_or_default()));
     let highlighter = {
-        let missed = Arc::clone(&missed);
+        let (missed, known) = (Arc::clone(&missed), Arc::clone(&known));
         Highlighter(Arc::new(move |language: &[u8], source: &[u8]| {
+            let known = known.lock().ok()?;
             let cached = CachedCode::get_in(&known, language, source);
-            if cached.is_none() {
-                missed.fetch_add(1, Ordering::Relaxed);
+            if cached.is_none()
+                && let Ok(mut missed) = missed.lock()
+            {
+                missed.push((language.to_vec(), source.to_vec()));
             }
             cached.map(|html| Markup::html(html.clone()))
         }))
@@ -447,9 +458,47 @@ async fn render_phui_with<S: WebState>(
     {
         return Err(PageError::Fallback("mentions of users PHP marks"));
     }
+    let mut finished: Vec<Markup> = prepared
+        .into_iter()
+        .map(|prepared| engine.finish(prepared, resolved.clone()).output)
+        .collect();
+    let misses = std::mem::take(&mut *missed.lock().map_err(|_| unsupported())?);
+    let mut missing = !misses.is_empty();
+    if let Some(syntax) = code.and_then(|code| code.1.clone())
+        && missing
+    {
+        // PHP highlights the code it hasn't cached as it renders: so does
+        // Rust, then renders the texts again with it.
+        let highlighted = tokio::task::spawn_blocking(move || {
+            misses
+                .into_iter()
+                .map(|(language, source)| {
+                    let html = syntax.highlight_source(Some(&language), &source)?;
+                    let html = rtrim_whitespace(html.as_bytes()).to_vec();
+                    Ok(((language, rtrim_whitespace(&source).to_vec()), html))
+                })
+                .collect::<Result<Vec<_>, phab_remarkup::syntax::Unsupported>>()
+        })
+        .await
+        .map_err(|error| PageError::Internal(Box::new(error)))?
+        .map_err(|unsupported| PageError::Fallback(unsupported.0))?;
+        {
+            let mut known = known.lock().map_err(|_| unsupported())?;
+            for (key, html) in highlighted {
+                known.insert(key, String::from_utf8(html).map_err(|_| unsupported())?);
+            }
+        }
+        finished = texts
+            .iter()
+            .map(|text| {
+                let prepared = engine.prepare(text.as_bytes(), Mode::Html);
+                engine.finish(prepared, resolved.clone()).output
+            })
+            .collect();
+        missing = !missed.lock().map_err(|_| unsupported())?.is_empty();
+    }
     let mut outputs = Vec::with_capacity(texts.len());
-    for prepared in prepared {
-        let output = engine.finish(prepared, resolved.clone()).output;
+    for output in finished {
         let output = String::from_utf8(output.into_bytes()).map_err(|_| unsupported())?;
         let unported = [
             // Views block and navigation rules render as they mark text up:
@@ -478,7 +527,7 @@ async fn render_phui_with<S: WebState>(
             if code.is_none() {
                 return Err(unsupported());
             }
-            if missed.load(Ordering::Relaxed) > 0 {
+            if missing {
                 return Err(PageError::Fallback("code blocks PHP hasn't highlighted"));
             }
         }

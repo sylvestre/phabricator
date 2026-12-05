@@ -756,7 +756,10 @@ async fn insert_inline_comments(test_db: &TestDatabase) {
                'PHID-DREV-one'), \
              (4, 'PHID-XCMT-carol', NULL, 'PHID-USER-carol', 'public', 'PHID-USER-carol', 1, \
                'Not mine.', '{}', 0, 33, 33, 1, 4, 0, NULL, 0, NULL, '{\"editing\":false}', \
-               101, 'PHID-DREV-one')",
+               101, 'PHID-DREV-one'), \
+             (5, 'PHID-XCMT-code', NULL, 'PHID-USER-alice', 'public', 'PHID-USER-alice', 1, \
+               'Like this:\n```lang=c\nint x = <1>;\n```', '{}', 0, 34, 34, 1, 5, 0, 'draft', \
+               0, NULL, '{\"editing\":false}', 101, 'PHID-DREV-one')",
         )
         .await;
 }
@@ -823,6 +826,17 @@ async fn inline_comments_show_like_php() {
     );
     assert!(!changeset.contains("inline-3\""), "{changeset}");
     assert!(!changeset.contains("Not mine"), "{changeset}");
+    // A draft's code block, which PHP highlights as it marks the draft
+    // up (Pygments is off here).
+    assert!(
+        changeset.contains(
+            "<div class=\"phabricator-remarkup\"><p>Like this:</p>\n\n<div \
+             class=\"remarkup-code-block\" data-code-lang=\"c\" \
+             data-sigil=\"remarkup-code-block\"><pre class=\"remarkup-code\">int x = \
+             &lt;1&gt;;</pre></div></div>"
+        ),
+        "{changeset}"
+    );
     // The comments render after the rows (the "show more" links are the
     // first metadata), and their metadata keep PHP's types: strings read
     // from MySQL.

@@ -780,6 +780,11 @@ pub(crate) async fn markup<S: WebState>(
     for entry in cached.iter().flatten() {
         code.add(&entry.output);
     }
+    // Drafts, and comments whose cache was collected, are highlighted as
+    // PHP marks them up again.
+    if let Ok(engine) = crate::syntax::engine(state.config()) {
+        code.highlight_missing(engine);
+    }
     let refs: Vec<&str> = texts.iter().map(|(text, _)| *text).collect();
     let mut outputs = if refs.is_empty() {
         Vec::new()

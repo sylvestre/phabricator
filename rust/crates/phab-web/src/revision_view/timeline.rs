@@ -1044,6 +1044,10 @@ pub(super) async fn load<S: WebState>(
         }
         cached.push(entry);
     }
+    // Comments PHP hasn't cached yet are highlighted as PHP marks them up.
+    if let Ok(engine) = crate::syntax::engine(state.config()) {
+        code.highlight_missing(engine);
+    }
     let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
     let mut markup: Vec<String> = if text_refs.is_empty() {
         Vec::new()
