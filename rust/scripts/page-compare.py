@@ -433,7 +433,8 @@ EMPTY_LIST_PAGES = [
 
 # The survey's rows ported on 2026-12-09, for every viewer.
 LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES
-                      + DOCUMENT_PAGES + EMPTY_LIST_PAGES)
+                      + DOCUMENT_PAGES + EMPTY_LIST_PAGES
+                      + ["/diffusion/external/?id=0123456789ab"])
 
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):

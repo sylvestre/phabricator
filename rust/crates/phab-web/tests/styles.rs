@@ -5173,3 +5173,32 @@ async fn space_and_bulk_job_lists_render_in_the_phabricator_style() {
     }
     test_db.drop_databases().await;
 }
+
+/// An external hash no tracked repository has.
+#[tokio::test]
+async fn unknown_externals_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    assert_page_contains(
+        &test_db,
+        "/diffusion/external/?id=abc%3Cdef",
+        &[
+            "<title>Unresolvable External</title>",
+            r#"<div class="phui-crumbs-view"><a href="/diffusion/" class="phui-crumb-view phui-crumb-has-icon">"#,
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> External</span> </span></div>"#,
+            concat!(
+                r#"<div class="phui-info-view phui-info-severity-warning grouped phui-info-has-icon "><div class="phui-info-view-icon">"#,
+                r#"<span class="visual-only phui-icon-view phui-font-fa fa-exclamation-triangle phui-info-icon" data-meta="0_0" aria-hidden="true"></span></div>"#,
+                r#"<h1 class="phui-info-view-head">Unknown External</h1><div class="phui-info-view-body"><p>This external (&quot;abc&lt;def&quot;) does not appear in any tracked repository."#,
+            ),
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/diffusion/external/?id=abc&uri=x", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "an external with a repository URI"
+    );
+    test_db.drop_databases().await;
+}

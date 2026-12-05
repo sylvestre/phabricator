@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::{RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_differential::repository::{self, Repository};
 use phab_db::rows;
@@ -21,6 +21,7 @@ use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope, internal};
 use crate::state::WebState;
+use crate::style::Style;
 use crate::system::{Body, Link, PageBuilder, Property, Section, Table};
 use crate::viewer::WebUser;
 
@@ -339,11 +340,70 @@ pub(crate) async fn repository_lint<S: WebState>(
     Ok(page.build(state, viewer, &current).into_response())
 }
 
+/// "Unresolvable External" in the Phabricator style: the warning that no
+/// commit has the hash, under the "External" crumb.
+async fn phabricator_unknown_external<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: &str,
+) -> Result<Response, PageError> {
+    use crate::phui::page::{self, Chrome};
+    use crate::phui::views::Crumb;
+
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = crate::phui::Resources::new(0);
+    let body = format!(
+        "<p>{}</p>",
+        crate::diff_html::escape(&format!(
+            "This external (\"{id}\") does not appear in any tracked repository. It may exist \
+             in an untracked repository that Diffusion does not know about."
+        ))
+    );
+    let content = crate::phui::layout::info_view_icon(
+        &mut resources,
+        "warning",
+        Some("Unknown External"),
+        Some(&body),
+    );
+    let diffusion = &super::search::DIFFUSION;
+    let page = page::Page {
+        title: "Unresolvable External".to_owned(),
+        application: diffusion,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: diffusion.name.to_owned(),
+                href: Some("/diffusion/".to_owned()),
+                icon: Some(diffusion.icon.to_owned()),
+            },
+            Crumb {
+                name: "External".to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: false,
+        nav: None,
+        application_menu: Vec::new(),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &content, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
 /// `GET /diffusion/external/`: the commit with the hash `id`, as a
 /// redirect to its browse page, or the commits sharing it.
 pub(crate) async fn external<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
@@ -401,6 +461,13 @@ pub(crate) async fn external<S: WebState>(
             repository.commit_uri(&identifier),
             rows::text(row, "summary")?,
         ));
+    }
+    if style == Style::Phabricator {
+        return match found.as_slice() {
+            [] => phabricator_unknown_external(state, &viewer, &headers, &id).await,
+            [(browse, ..)] => Ok(super::redirect(state.config(), browse)),
+            _ => Err(PageError::Fallback("an external matching several commits")),
+        };
     }
     let page = PageBuilder::new("Unresolvable External");
     let page = match found.as_slice() {
