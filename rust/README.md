@@ -83,7 +83,7 @@ of the applications, and one module per page):
 | `/project/edit/<id>/` | A project's edit form: the edit engine's name, description, icon set, color, hashtags and policy controls (`project_edit_page.rs`, `phui/form.rs`) |
 | `/project/{watch,unwatch,silence,archive,lock,warning}/<id>/`, `/project/update/<id>/{join,leave}/`, `/project/members/<id>/add/`, `/project/{members,watchers}/<id>/remove/` | The dialogs of the project controllers, as pages (`project_edit_page.rs`, `phui/views.rs`'s `Dialog`) |
 | `/project/manage/<id>/`, `/project/view/<id>/`, `/tag/<slug>/` | A project's "Manage" page, which the project's view shows without a default menu item, for projects whose timeline shows their creation only (`project_manage_page.rs`) |
-| `/subscriptions/list/<phid>/` | A revision's subscribers dialog, as a page (`subscriptions.rs`) |
+| `/subscriptions/list/<phid>/`, `/subscriptions/transaction/{add,rem}/<xact>/` | A revision's subscribers dialog, and the subscribers a transaction added or removed, as pages (`subscriptions.rs`) |
 | `/flag/edit/<phid>/` | The flag dialog of an object, as a page (`flags.rs`, `phui/form.rs`'s radio buttons and text area) |
 | `/transactions/detail/<phid>/` | The change details of a revision's summary or test plan edit: the old and new texts and their prose diff (`transactions.rs`, `phab_diff::prose`) |
 | `/B<id>` | A buildable: its properties, lint messages, unit test results and builds, without transactions (`harbormaster/phabricator.rs`) |

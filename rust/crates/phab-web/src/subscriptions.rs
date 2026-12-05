@@ -53,7 +53,7 @@ async fn phabricator_list<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
-    object_uri: String,
+    (object_uri, title_html): (String, Option<String>),
     subscribers: &[Phid],
 ) -> Result<Response, PageError> {
     use crate::phui::views::{Crumb, Dialog, LazyHtml, ObjectBox, ObjectItem, ObjectList};
@@ -113,12 +113,13 @@ async fn phabricator_list<S: WebState>(
         href: Some(String::new()),
         icon: Some(SUBSCRIPTIONS_DIALOG.icon.to_owned()),
     }];
-    crate::revision_edit_page::application_dialog_page(
+    crate::revision_edit_page::application_dialog_page_titled(
         state,
         viewer,
         headers,
         &dialog,
         (&SUBSCRIPTIONS_DIALOG, crumbs),
+        title_html.as_deref(),
     )
     .await
 }
@@ -181,7 +182,7 @@ pub(crate) async fn list<S: WebState>(
             state.as_ref(),
             &viewer,
             &headers,
-            format!("/D{}", revision.id),
+            (format!("/D{}", revision.id), None),
             &subscribers,
         )
         .await;
@@ -268,12 +269,22 @@ fn phid_values(value: &Value) -> Option<Vec<String>> {
 pub(crate) async fn transaction<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
     Path((kind, phid)): Path<(String, String)>,
+    (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<SubscriberList>, PageError> {
+) -> Result<Response, PageError> {
     if crate::transactions::is_ajax(query.as_deref()) {
         return Err(PageError::Fallback("the subscribers dialog"));
+    }
+    let is_phabricator = style == crate::style::Style::Phabricator;
+    if is_phabricator {
+        if let Some(reason) = crate::phui::page::unsupported_request(query.as_deref()) {
+            return Err(PageError::Fallback(reason));
+        }
+        if query.as_deref().is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("query parameters"));
+        }
     }
     let (transaction, revision) = crate::transactions::load(state.as_ref(), &viewer, &phid).await?;
     let (Some(old), Some(new)) = (
@@ -299,6 +310,37 @@ pub(crate) async fn transaction<S: WebState>(
         .iter()
         .map(|phid| Phid::new(phid.as_str()))
         .collect();
+    if is_phabricator {
+        // `array_diff()` keeps duplicates, the handles don't.
+        let mut unique = subscribers.clone();
+        let mut seen = std::collections::HashSet::new();
+        unique.retain(|phid| seen.insert(phid.clone()));
+        let handles = crate::page_handles::PageHandles::load(
+            state.as_ref(),
+            &viewer,
+            std::slice::from_ref(&transaction.author_phid),
+        )
+        .await?;
+        let author = handles.link(
+            &mut crate::phui::Resources::new(0),
+            &transaction.author_phid,
+            false,
+        )?;
+        return phabricator_list(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            (
+                format!("/D{}", revision.id),
+                Some(format!(
+                    "All {} subscribers {verb} by {author}",
+                    subscribers.len()
+                )),
+            ),
+            &unique,
+        )
+        .await;
+    }
     let mut phids = subscribers.clone();
     phids.push(transaction.author_phid.clone());
     let scope = Scope::new(state.as_ref(), &viewer);
@@ -311,5 +353,6 @@ pub(crate) async fn transaction<S: WebState>(
         object_uri: format!("/D{}", revision.id),
         object_name: format!("D{}: {}", revision.id, revision.title),
         subscribers: subscriber_links(state.as_ref(), &handles, &subscribers).await?,
-    }))
+    })
+    .into_response())
 }

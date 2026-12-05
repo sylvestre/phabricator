@@ -3660,3 +3660,43 @@ async fn the_flag_dialog_renders_in_the_phabricator_style() {
     assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn subscribers_of_a_transaction_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (42, 'PHID-XACT-DREV-subs00001', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:subscribers', '[]', '[\"{ALICE_PHID}\"]', \
+               '{{\"source\":\"web\"}}', '{{}}', 1000, 1000)"
+        ))
+        .await;
+    // The title is HTML, which PHP renders as it is, even in `<title>`.
+    let title = r#"All 1 subscribers added by <a href="/p/bob/" class="phui-handle phui-link-person">bob</a>"#;
+    assert_page_contains(
+        &test_db,
+        "/subscriptions/transaction/add/PHID-XACT-DREV-subs00001/",
+        &[
+            &format!("<title>{title}</title>"),
+            &format!("<span class=\"phui-crumb-name\"> {title}</span>"),
+            &format!("<span class=\"phui-header-header\">{title}</span>"),
+            r#"<a href="/p/alice/" class="phui-oi-link" title="alice (Alice Liddell)">alice (Alice Liddell)</a>"#,
+            r#"<a href="/D2" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Close</a>"#,
+        ],
+    )
+    .await;
+    // Nobody removed: an empty list.
+    assert_page_contains(
+        &test_db,
+        "/subscriptions/transaction/rem/PHID-XACT-DREV-subs00001/",
+        &["All 0 subscribers removed by", "No data."],
+    )
+    .await;
+    test_db.drop_databases().await;
+}

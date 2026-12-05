@@ -236,8 +236,36 @@ pub(crate) async fn application_dialog_page<S: WebState>(
     viewer: &WebUser,
     headers: &HeaderMap,
     dialog: &Dialog,
-    (application, mut crumbs): (&'static page::Application, Vec<Crumb>),
+    application_crumbs: (&'static page::Application, Vec<Crumb>),
 ) -> Result<Response, PageError> {
+    application_dialog_page_titled(state, viewer, headers, dialog, application_crumbs, None).await
+}
+
+/// What stands for a dialog's HTML title until the page renders.
+const TITLE_HTML: &str = "PHAB-RUST-DIALOG-TITLE-HTML";
+
+/// [`application_dialog_page()`] of a dialog whose title is HTML (a
+/// `PhutilSafeHTML`, which PHP renders as it is in the page's `<title>`,
+/// the last crumb and the dialog's header); `dialog.title` is ignored.
+pub(crate) async fn application_dialog_page_titled<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    dialog: &Dialog,
+    (application, mut crumbs): (&'static page::Application, Vec<Crumb>),
+    title_html: Option<&str>,
+) -> Result<Response, PageError> {
+    let titled;
+    let dialog = match title_html {
+        Some(_) => {
+            titled = Dialog {
+                title: TITLE_HTML.to_owned(),
+                ..dialog.clone()
+            };
+            &titled
+        }
+        None => dialog,
+    };
     let chrome = Chrome::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
     let rendered = dialog.render(&mut resources, &viewer.csrf_token);
@@ -258,13 +286,16 @@ pub(crate) async fn application_dialog_page<S: WebState>(
         application_menu: Vec::new(),
         classes: Vec::new(),
     };
-    let html = chrome.render(
+    let mut html = chrome.render(
         &mut resources,
         state.config(),
         &page,
         &format!("{crumbs}{rendered}"),
         headers,
     )?;
+    if let Some(title_html) = title_html {
+        html = html.replace(TITLE_HTML, title_html);
+    }
     Ok(page::html_response(
         state.config(),
         headers,

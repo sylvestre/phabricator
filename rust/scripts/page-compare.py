@@ -275,6 +275,11 @@ CHANGE_DETAIL_PAGES = [f"/transactions/detail/PHID-XACT-DREV-{phid}/" for phid i
 FLAG_EDIT_PAGES = ["/flag/edit/PHID-DREV-paritypublic00/", "/flag/edit/PHID-DREV-hscfqol4k5fdjgiy6sel/",
                    "/flag/edit/PHID-USER-smtgbo5evsea6efnaz7m/"]
 
+# The subscribers a revision transaction added or removed.
+SUBSCRIBER_TRANSACTION_PAGES = [f"/subscriptions/transaction/{kind}/PHID-XACT-DREV-{phid}/"
+                                for phid in ("pjbvxqe74uacnf3", "al7lztvfqzw55hx")
+                                for kind in ("add", "rem")]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -298,7 +303,7 @@ PHABRICATOR_PAGES = [
      + STORY_PAGES + REVISION_EDIT_PAGES + ["/differential/revision/edit/51/"]
      + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES
      + SUBSCRIBER_LIST_PAGES + NEW_CHANGES_PAGES + ["/D51/new/"] + HARBORMASTER_PAGES
-     + CHANGE_DETAIL_PAGES + FLAG_EDIT_PAGES)
+     + CHANGE_DETAIL_PAGES + FLAG_EDIT_PAGES + SUBSCRIBER_TRANSACTION_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -308,18 +313,18 @@ VIEWER_PAGES = {
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
     + NEW_CHANGES_PAGES + HARBORMASTER_PAGES + CHANGE_DETAIL_PAGES
-    + FLAG_EDIT_PAGES,
+    + FLAG_EDIT_PAGES + SUBSCRIBER_TRANSACTION_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
     + NEW_CHANGES_PAGES + HARBORMASTER_PAGES + CHANGE_DETAIL_PAGES
-    + FLAG_EDIT_PAGES,
+    + FLAG_EDIT_PAGES + SUBSCRIBER_TRANSACTION_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
     + REVISION_EDIT_PAGES + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES
     + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES + NEW_CHANGES_PAGES + HARBORMASTER_PAGES
-    + CHANGE_DETAIL_PAGES + FLAG_EDIT_PAGES,
+    + CHANGE_DETAIL_PAGES + FLAG_EDIT_PAGES + SUBSCRIBER_TRANSACTION_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,
