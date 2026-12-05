@@ -2076,3 +2076,88 @@ those partial rows: commit inline comments and the commit comment form, the 3 Co
   - `/differential/revision/edit/`, dashboards and portals, project edit pages: not started.
 - `page-compare.py` lists the new pages (`REVISION_ADJACENT_PAGES`, `STORY_PAGES`) and bob's
   (`--viewer-pages bob`: his notifications and diff 9003).
+
+## 2026-12-05 (day): the revision edit form, changesets alone and Herald transcripts in the Phabricator style
+
+- **Profiles left to PHP** (`project_profile.rs`, `people_profile.rs`): a project's description
+  renders in the "Details" box (`buildPropertyListView()`: the property list's "Description"
+  section with the remarkup `render_phui()` draws, its mentions numbered when the box renders,
+  after the feed's), so projects 1 and 2 are Rust's; administrators get their "Administrator"
+  header tag (and unverified addresses "Email Not Verified", whose handles go to PHP anyway).
+  Still PHP's: projects 3–5, which alice can't see (PHP's policy exception page), descriptions
+  naming objects (`D1`, `#project`: the remarkup engine leaves them to PHP), bots, mailing lists
+  and unapproved accounts.
+- **The revision edit form** (`/differential/revision/edit/<id>/`, `revision_edit_page.rs`):
+  `buildEditResponse()` in PHP's order: the "Configure Form" menu (before the form), then the
+  engine's fields (title and test plan "Required", the author and repository tokenizers with
+  `limit: 1`, the summary and test plan remarkup controls, reviewers with "Blocking:" functions,
+  the policy extension's "Visible To" and "Editable By", tags, subscribers and Mozilla's Bugzilla
+  bug ID with its caption) in a white box, the two-column view without a header. New shared
+  pieces:
+  - `phui/form.rs`: `EditText` (the error span in and after the label, the caption),
+    `EditTokenizer` (`<name>.initial[]`, disabled tokens of closed objects), `Remarkup`
+    (`comment.rs`'s control, now `remarkup_input()` with `RemarkupInput`, without the pin),
+    `Policy` (`AphrontFormPolicyControl` and its `policy-control` behavior) and `SubmitCancel`;
+  - `policy_control.rs`: `PhabricatorPolicyQuery` for an object (the viewer's five newest active
+    projects, the viewer, the object's policies, the global policies, the object policies of
+    Mozilla's reviewers rule and the subscribers rule, sorted by `getSortKey()`) and each
+    control's `getOptions()` (public only for viewing, the custom group with the control's own
+    value or "Custom Policy...", projects sorted, "Other Project...");
+  - `phui/views.rs`: `Dialog` (`AphrontDialogView` as a page) and `two_column_without_header()`.
+  The create form without a diff (`/differential/revision/edit/`, newly routed: a read page) is
+  PHP's "Diff Required" dialog, and the attach route's diff already attached is "Diff Already
+  Attached" (dialog pages name no application in their title and have no application menu).
+  Posts are unchanged: the edit route writes as before in both styles.
+- **A changeset alone** (`/differential/changeset/?ref=<id>`, `changeset_view.rs`): the
+  changeset list of `revision_view/contents.rs` with `ListSource::Standalone`: the parser's
+  rendering (`changeset_ajax::standalone()`, the Ajax answer's table, whose metadata are the
+  page's first) inside the detail view (`loaded`, the `changesetState` of the answer, no
+  `autoload`), no view URIs, the inline comment URI of the diff's revision, `isStandalone`; the
+  "Changeset View" header after the box. The page requires its packages first
+  (`Chrome::will_render()`). Found on the way: the path icons of moved and copied files
+  (`getPathIconDetails()`: `fa-circle-o grey` away, `fa-plus-circle create-color` here) were the
+  generic file's; fixed (the revision and diff pages still leave moves to PHP).
+- **Herald transcripts**: the list (`/herald/transcript/`, `/herald/transcript/query/all/`,
+  `herald/search.rs`) on `search_page`, whose engines now say their controller's application
+  URI and parent crumbs (`Engine::application_uri`, `parent_crumbs`: the transcript engine's
+  "Edit Query" links to `/herald/query/advanced/`, its crumbs name "Transcripts"); its next
+  pages (`?after=`) with "First", "Prev" and "Next". A cursor the viewer can't see is PHP's
+  policy exception ("You Shall Not Pass: Restricted Herald Transcript"): PHP loads the cursor's
+  transcript as the viewer (`newInternalCursorFromExternalCursor()`), so Rust checks it and
+  leaves those pages to PHP. The transcript page (`herald/transcript.rs`): the profile view
+  (field names of the revision and diff adapters, and "Another Herald rule") and the
+  transcripts whose details were garbage collected, in every view, with the side navigation
+  (the page's application menu too) and the "Dry Run" tag.
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database (a
+  separate MySQL, PHP and nginx with `rust/nginx` on it), as alice, emilio, valentin and bob:
+  the edit forms of all 67 revisions (alice 65 same, emilio and valentin 56, bob 58; the others
+  are revisions they can't see or edit: PHP's), and, on the copy only, disabled subscribers,
+  archived tags and an inactive repository, a description with mentions, bold text, links and
+  lists; the 914 changesets alone (alice 568 same, emilio and valentin 555, bob 554; the rest are
+  PHP's for the reasons the Ajax answer has: inline comments, no parse cache yet, document
+  engines, lint, property changes, or changesets they can't see); every page of the transcript
+  list and the profile view of all 723 transcripts (634 same as alice; the others are adapters
+  other than revisions or objects alice can't see), garbage-collected transcripts in every view
+  as emilio and alice. Full `page-compare.py --style phabricator` runs: without R2
+  imported, alice 224 same, 4 PHP's, 3 different; emilio and valentin 156 same, 13 PHP's, 3
+  different; bob 50 same, 9 PHP's; with `--imported` (R2 imported on the copy as in the
+  2026-12-05 (night) section), alice 238, emilio and valentin 170, bob 64 same, with the same
+  PHP's and differences. The differences are the known D9115 emoji of the copy's data
+  (2026-12-04 night); PHP's are the two Harbormaster logs (text), diff 9 (a moved file), the
+  transcript list after a cursor alice can't see and, for the others, the edit forms of
+  revisions they can't edit and the changesets of revisions they can't see (PHP's 404 and
+  policy pages).
+- Left to PHP, and why:
+  - Transcripts' rules, field values and transactions views: their conditions, values and
+    effects render handle lists with hovercards (`PHUIHandleListView`) as the controller builds
+    the page, before the list, so their metadata come first; `transcript.rs` has the logic in
+    the modern page's markup, the Phabricator one needs those lists from `page_handles.rs`.
+  - Dashboards and portals (`/dashboard/view/<id>/`, `/portal/view/<id>/`): not started. The
+    development database has no dashboard, panel or portal to compare against, and panels
+    render through `PhabricatorDashboardPanelRenderingEngine` (asynchronous panels load later,
+    query panels render their engine's results with a "View All" header).
+  - Project edit pages (`/project/edit/<id>/`): not started; nginx doesn't send them to Rust.
+    The edit engine's controls now exist (`phui/form.rs`, `policy_control.rs`), with
+    "Joinable By", the icon and color selects and the hashtags tokenizer to add.
+- `page-compare.py` lists the new pages (`REVISION_EDIT_PAGES`, `CHANGESET_PAGES`,
+  `TRANSCRIPT_LIST_PAGES`), for alice and, but D51, for emilio, valentin and bob.

@@ -56,9 +56,9 @@ of the applications, and one module per page):
 | `/differential/`, `/differential/query/<key>/` | The revision list and its builtin queries (`active`, `action-with-needs-changes`, `action-not-accepted`, `authored`, `all`; `revision_list.rs`) |
 | `/people/`, `/people/query/<key>/` | The people list and its builtin queries (`active`, `all`; `people_search.rs`) |
 | `/project/`, `/project/query/<key>/`, `/project/filter/<filter>/` | The project list and its builtin queries (`joined`, `watching`, `active`, `all`; `project_search.rs`) |
-| `/project/profile/<id>/` | A project's profile, when its recent activity holds only stories Rust draws like PHP (`project_profile.rs`, `feed_builder.rs`) |
+| `/project/profile/<id>/` | A project's profile, with its description, when its recent activity holds only stories Rust draws like PHP (`project_profile.rs`, `feed_builder.rs`) |
 | `/`, `/home/` | The home page: the home menu and the builtin home page's panels, the active revisions, repositories and recent activity (`home_page.rs`) |
-| `/p/<user>/` | A user's profile, with their recent activity (`people_profile.rs`) |
+| `/p/<user>/` | A user's profile, with their recent activity and the header tags of administrators (`people_profile.rs`) |
 | `/feed/`, `/feed/query/<key>/` | The feed and its builtin queries (`all`, `projects`), with their next pages (`?after=`), when every story is one Rust draws like PHP: project stories (creations, renames, policies, members), revision stories with their comments (failed buildables included), the import's commit stories (by users or repository identities) and application policy changes (`feed_search.rs`, `feed_builder.rs`) |
 | `/project/members/<id>/` | A project's members and watchers, with its profile menu (`project_profile.rs`) |
 | `/D<id>`, `/D<id>?id=<diff>` | A revision, its latest or an older diff, for every viewer (the author's and reviewers' actions included): the paths panel, header, curtain, details, timeline (with inline comments moved from older diffs, and code blocks and navigation sequences as PHP's markup cache holds them), revision contents and comment form, in Git repositories too; the changesets load later from `/differential/changeset/` (`revision_view/`) |
@@ -76,6 +76,10 @@ of the applications, and one module per page):
 | `/source/<x>/browse/<branch>/[<path>/]` | A directory of a Git repository: the browse table, the recent open revisions touching it and its README (`diffusion/browse_page.rs`) |
 | `/R<id>:<hash>`, `/r<CALLSIGN><hash>`, `/diffusion/<x>/commit/<hash>/` | An imported Git commit without audits: its curtain, description, details, timeline, merged changes, table of contents, changesets (which load later, from `diff/`) and the comment form with the audit actions (`diffusion/commit_page.rs`, with the revision page's table of contents, changeset list and formation) |
 | `/source/<x>/branches/`, `/source/<x>/tags/` | A Git repository's branches and tags, with the authors of the tags' imported commits (`diffusion/refs_page.rs`, `diffusion/phabricator.rs`) |
+| `/differential/revision/edit/<id>/` | A revision's edit form: "Configure Form", the edit engine's text, tokenizer, remarkup and policy controls (`revision_edit_page.rs`, `policy_control.rs`, `phui/form.rs`); the create form's "Diff Required" dialog (`/differential/revision/edit/`) and the attach route's "Diff Already Attached" |
+| `/differential/changeset/?ref=<id>` | A changeset alone, the parser's rendering of PHP's parse cache in the changeset list (`changeset_view.rs`, `changeset_ajax.rs`, `revision_view/contents.rs`) |
+| `/herald/transcript/`, `/herald/transcript/query/all/` | Herald's transcripts, with the search form and the pager's next pages (`herald/search.rs`) |
+| `/herald/transcript/<id>/profile/` | A transcript's profile, and the transcripts whose details were garbage collected in every view (`herald/transcript.rs`) |
 | `/F<id>`, `/file/view/<id>/` | A file which isn't text: the document engine's first view (image, audio, video or none) with its "View Options", the "File Metadata" tabs, the curtain, the timeline and the comment form (`files/page.rs`, `phui/comment.rs`, which the revision page's form uses too) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and
