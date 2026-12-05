@@ -6,13 +6,15 @@
 //!
 //! A changeset shown alone is answered from the parse cache PHP stored
 //! when it rendered the changeset (`differential_changeset_parse_cache`),
-//! whose lines are highlighted already; Rust never writes it. Comparisons
-//! between two changesets (`ref=<id>/<vs>`), which PHP never caches, are
-//! parsed and highlighted with Pygments on every request, as PHP does
-//! ([`crate::changeset_parse`], [`Comparison`]). What isn't ported is left
-//! to PHP (`421`), before anything is written: no cache yet, other
-//! versions of it, view state the request changes or the cache doesn't
-//! hold (highlighting, encodings, document engines), inline comments, lint
+//! whose lines are highlighted already; Rust never writes it. Without a
+//! cache PHP would use, and for comparisons between two changesets
+//! (`ref=<id>/<vs>`), which PHP never caches, the changeset is parsed and
+//! highlighted with Pygments, as PHP does ([`crate::changeset_parse`],
+//! [`Comparison`]). The inline comments of either side show in their
+//! scaffolds after the rows ([`crate::changeset_inlines`], [`Comments`]).
+//! What isn't ported is left to PHP (`421`), before anything is written:
+//! other versions of the cache, view state the request changes or the
+//! cache doesn't hold (highlighting, encodings, document engines), lint
 //! messages and coverage, document engines (Jupyter notebooks, JSON),
 //! property changes, binary and other non-text changesets, the unified
 //! renderer, and text which isn't UTF-8.

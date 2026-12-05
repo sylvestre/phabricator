@@ -11,7 +11,10 @@
 //! The Ajax answers of comparisons between two changesets
 //! (`?ref=<id>/<vs>`), which PHP never caches, are computed as PHP does
 //! (`newComparisonChangeset()`, the parser's `process()` with Pygments,
-//! `diffOriginals()`; [`crate::changeset_parse`]).
+//! `diffOriginals()`; [`crate::changeset_parse`]), and so are those of
+//! changesets PHP has no parse cache of. Both show the inline comments
+//! the viewer sees on their sides ([`crate::changeset_inlines`]); the
+//! standalone page leaves changesets with inline comments to PHP.
 //! Left to PHP (`421`): the standalone page of a comparison, ranges of the
 //! standalone page (`?range=`), view state changes
 //! (`?highlight=`, `?encoding=`, `?engine=`, `?renderer=`, `?hidden=`),
@@ -724,14 +727,7 @@ async fn ajax<S: WebState>(
         .as_ref()
         .map_or_else(|| diff.phid.clone(), |revision| revision.phid.clone());
     let view_state = view_state(state, viewer, &container, &changeset).await?;
-    let renderer = match &view_state.renderer {
-        Some(renderer) => Some(renderer.clone()),
-        None if prefers_unified(state, viewer).await? => Some("1up".to_owned()),
-        None => request.str("device").map(str::to_owned),
-    };
-    if renderer.as_deref() == Some("1up") {
-        return Err(PageError::Fallback("the unified renderer"));
-    }
+    check_renderer(state, viewer, &view_state, request.str("device")).await?;
     if has_lint_or_coverage(state, &diff, &changeset).await? {
         return Err(PageError::Fallback(
             "changesets with lint messages or coverage",
@@ -772,14 +768,7 @@ async fn ajax<S: WebState>(
         // Pygments highlighted it): so does Rust, without the cache.
         None => process_changeset(state, &changeset, is_top_level && !has_comments).await?,
     };
-    if changeset_ajax::may_use_document_engine(&changeset, &cache) {
-        return Err(PageError::Fallback(
-            "changesets a document engine may render",
-        ));
-    }
-    if is_top_level && has_property_changes(&changeset) {
-        return Err(PageError::Fallback("changesets with property changes"));
-    }
+    check_rendering(&changeset, &cache, is_top_level)?;
     let encoding = first_hunk_encoding(state, &changeset).await?;
     let request = changeset_ajax::Request { reference, range };
     let shown = comments
@@ -828,6 +817,44 @@ async fn process_changeset<S: WebState>(
     })
     .await
     .map_err(|error| PageError::Internal(Box::new(error)))?
+}
+
+/// The renderer PHP picks (`newRenderer()`): the viewer's for the
+/// changeset, unified diffs everywhere, or the device's; the unified one
+/// is left to PHP.
+async fn check_renderer<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    view_state: &ViewState,
+    device: Option<&str>,
+) -> Result<(), PageError> {
+    let renderer = match &view_state.renderer {
+        Some(renderer) => Some(renderer.clone()),
+        None if prefers_unified(state, viewer).await? => Some("1up".to_owned()),
+        None => device.map(str::to_owned),
+    };
+    if renderer.as_deref() == Some("1up") {
+        return Err(PageError::Fallback("the unified renderer"));
+    }
+    Ok(())
+}
+
+/// What the parse shows Rust doesn't render: document engines, and the
+/// property changes of a top-level render.
+fn check_rendering(
+    changeset: &Changeset,
+    cache: &ParseCache,
+    is_top_level: bool,
+) -> Result<(), PageError> {
+    if changeset_ajax::may_use_document_engine(changeset, cache) {
+        return Err(PageError::Fallback(
+            "changesets a document engine may render",
+        ));
+    }
+    if is_top_level && has_property_changes(changeset) {
+        return Err(PageError::Fallback("changesets with property changes"));
+    }
+    Ok(())
 }
 
 /// The Ajax answer of a payload, with the metadata and the resources the
@@ -1098,11 +1125,35 @@ fn parse_comparison(
     Ok((comparison, cache, Some(highlights)))
 }
 
+/// [`parse_comparison()`] in a blocking task, with the highlighter and
+/// the generated paths of the configuration; a top-level render
+/// (`top_level`, without comments) skips highlighting shielded files.
+async fn spawn_comparison<S: WebState>(
+    state: &S,
+    (left, right): (&Changeset, Option<&Changeset>),
+    top_level: bool,
+) -> Result<ParsedComparison, PageError> {
+    let engine = crate::syntax::engine(state.config())?;
+    let command = crate::revision::diff_command();
+    let filename = right.unwrap_or(left).filename.clone();
+    let generated_path = is_generated_path(state, &filename)?;
+    let (left, right) = (left.clone(), right.cloned());
+    tokio::task::spawn_blocking(move || {
+        parse_comparison(
+            &left,
+            right.as_ref(),
+            (&engine, &command),
+            (generated_path, top_level),
+        )
+    })
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?
+}
+
 /// What PHP shows on the sides of a comparison which Rust doesn't render:
-/// lint messages, coverage and inline comments.
+/// lint messages and coverage.
 async fn check_comparison_sides<S: WebState>(
     state: &S,
-    revision: Option<&Revision>,
     (left, left_diff): (&Changeset, &VisibleDiff),
     right: Option<(&Changeset, &VisibleDiff)>,
 ) -> Result<(), PageError> {
@@ -1112,13 +1163,41 @@ async fn check_comparison_sides<S: WebState>(
                 "changesets with lint messages or coverage",
             ));
         }
-        if let Some(revision) = revision
-            && has_inlines(state, revision, side).await?
-        {
-            return Err(PageError::Fallback("changesets with inline comments"));
-        }
     }
     Ok(())
+}
+
+/// The inline comments of both sides of a comparison: against its own old
+/// file, the changeset shows its new file on the left and its old one on
+/// the right; against another, both new files, which the adjustment
+/// engine gets as new changesets only.
+async fn comparison_comments<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Revision,
+    (left, right): (&Changeset, Option<&Changeset>),
+    resources: &mut crate::phui::Resources,
+) -> Result<
+    (
+        Vec<(changeset_inlines::Inline, bool)>,
+        changeset_inlines::Context,
+    ),
+    PageError,
+> {
+    let left_side = changeset_inlines::Side::of(left);
+    let (old, new, mapping) = match right {
+        None => (
+            vec![left_side.clone()],
+            vec![left_side],
+            ((left.id, true), (left.id, false)),
+        ),
+        Some(right) => (
+            Vec::new(),
+            vec![left_side, changeset_inlines::Side::of(right)],
+            ((left.id, true), (right.id, true)),
+        ),
+    };
+    inline_comments(state, viewer, revision, (&old, &new), mapping, resources).await
 }
 
 /// The Ajax answer of a comparison (`ref=<id>/<vs>`): the changeset `id`
@@ -1160,62 +1239,56 @@ async fn comparison_ajax<S: WebState>(
     let revision = revision(state, viewer, &left_diff).await?;
     check_comparison_sides(
         state,
-        revision.as_ref(),
         (&left, &left_diff),
         right.as_ref().map(|(right, diff)| (right, diff)),
     )
     .await?;
+    let mut resources = crate::phui::Resources::new(block);
+    let comments = match &revision {
+        Some(revision) => Some(
+            comparison_comments(
+                state,
+                viewer,
+                revision,
+                (&left, right.as_ref().map(|(right, _)| right)),
+                &mut resources,
+            )
+            .await?,
+        ),
+        None => None,
+    };
+    let has_comments = comments
+        .as_ref()
+        .is_some_and(|(inlines, _)| !inlines.is_empty());
     let prefixes = match &right {
         Some((right, _)) => (format!("C{}NL", left.id), format!("C{}NL", right.id)),
         None => (format!("C{}NL", left.id), format!("C{}OL", left.id)),
     };
-    let engine = crate::syntax::engine(state.config())?;
-    let command = crate::revision::diff_command();
     let range = changeset_ajax::parse_range(request.str("range"));
     let is_top_level = range.0.is_none() && range.1.is_none();
-    let right_changeset = right.as_ref().map(|(right, _)| right.clone());
-    let left_changeset = left.clone();
-    let filename = right_changeset
-        .as_ref()
-        .unwrap_or(&left_changeset)
-        .filename
-        .clone();
-    let generated_path = is_generated_path(state, &filename)?;
-    let (comparison, cache, highlights) = tokio::task::spawn_blocking(move || {
-        parse_comparison(
-            &left_changeset,
-            right_changeset.as_ref(),
-            (&engine, &command),
-            (generated_path, is_top_level),
-        )
-    })
-    .await
-    .map_err(|error| PageError::Internal(Box::new(error)))??;
+    let (comparison, cache, highlights) = spawn_comparison(
+        state,
+        (&left, right.as_ref().map(|(right, _)| right)),
+        is_top_level && !has_comments,
+    )
+    .await?;
     let container = revision
         .as_ref()
         .map_or_else(|| left_diff.phid.clone(), |revision| revision.phid.clone());
     let view_state = view_state(state, viewer, &container, &comparison).await?;
-    let renderer = match &view_state.renderer {
-        Some(renderer) => Some(renderer.clone()),
-        None if prefers_unified(state, viewer).await? => Some("1up".to_owned()),
-        None => request.str("device").map(str::to_owned),
-    };
-    if renderer.as_deref() == Some("1up") {
-        return Err(PageError::Fallback("the unified renderer"));
-    }
-    if changeset_ajax::may_use_document_engine(&comparison, &cache) {
-        return Err(PageError::Fallback(
-            "changesets a document engine may render",
-        ));
-    }
-    if is_top_level && has_property_changes(&comparison) {
-        return Err(PageError::Fallback("changesets with property changes"));
-    }
+    check_renderer(state, viewer, &view_state, request.str("device")).await?;
+    check_rendering(&comparison, &cache, is_top_level)?;
     let request = changeset_ajax::Request { reference, range };
     let comparison_view = changeset_ajax::Comparison {
         prefixes,
         highlights,
     };
+    let shown = comments
+        .as_ref()
+        .map(|(inlines, context)| changeset_ajax::Comments {
+            inlines: inlines.clone(),
+            context,
+        });
     let rendering = Rendering {
         changeset: &comparison,
         cache: &cache,
@@ -1223,9 +1296,8 @@ async fn comparison_ajax<S: WebState>(
         encoding: None,
         is_hidden: view_state.is_hidden,
         comparison: Some(&comparison_view),
-        comments: None,
+        comments: shown.as_ref(),
     };
-    let mut resources = crate::phui::Resources::new(block);
     let payload = changeset_ajax::response(&rendering, &mut resources)?;
     ajax_answer(state, request_headers, &resources, payload)
 }

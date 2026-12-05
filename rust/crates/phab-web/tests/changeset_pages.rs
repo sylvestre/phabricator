@@ -922,22 +922,36 @@ async fn comparisons_are_parsed_like_php() {
     assert!(changeset.contains("id=\\\"C12OL2\\\""), "{changeset}");
     assert!(!changeset.contains("rebase"), "{changeset}");
 
-    // What isn't ported goes to PHP: inline comments on either side,
-    // changesets which don't load, the standalone page.
+    // Alice's draft on the new file of diff 7 shows on the left of the
+    // comparison, whose line IDs are diff 7's new lines.
     test_db
         .execute(
-            "INSERT INTO `{ns}_differential`.differential_transaction_comment (phid, \
+            "INSERT INTO `{ns}_differential`.differential_transaction_comment (id, phid, \
                transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
                contentSource, isDeleted, dateCreated, dateModified, isNewFile, lineNumber, \
                lineLength, hasReplies, attributes, changesetID, revisionPHID) VALUES \
-             ('PHID-XCMT-1', NULL, 'PHID-USER-alice', 'public', 'PHID-USER-alice', 1, 'Hm', \
+             (5, 'PHID-XCMT-1', NULL, 'PHID-USER-alice', 'public', 'PHID-USER-alice', 1, 'Hm', \
                '{}', 0, 30, 30, 1, 2, 0, 0, '{}', 10, 'PHID-DREV-one')",
         )
         .await;
-    assert_eq!(
-        fallback_reason(&get(&test_db, &ajax_path("12/10", None)).await),
-        "changesets with inline comments"
+    let (changeset, answer) = ajax_answer(&test_db, &ajax_path("12/10", None)).await;
+    assert!(
+        changeset.contains(
+            "</td></tr><tr class=\"inline\" data-sigil=\"inline-row\" data-meta=\"3_2\"><td \
+             class=\"n\"><a href=\"#\" class=\"reveal-inline\""
+        ),
+        "{changeset}"
     );
+    assert!(
+        changeset.contains("<td class=\"left\" id=\"anchor-inline-5\">"),
+        "{changeset}"
+    );
+    assert_eq!(answer["javelin_metadata"][1]["on_right"], json!(false));
+    assert_eq!(answer["javelin_metadata"][1]["changesetID"], json!("10"));
+    assert_eq!(answer["javelin_metadata"][1]["isGhost"], Value::Null);
+
+    // What isn't ported goes to PHP: changesets which don't load, the
+    // standalone page.
     assert_eq!(
         fallback_reason(&get(&test_db, &ajax_path("12/99", None)).await),
         "Ajax requests for changesets not found"
