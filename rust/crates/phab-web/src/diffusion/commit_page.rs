@@ -10,7 +10,8 @@
 //! formation (`DifferentialFileTreeEngine`).
 //!
 //! Left to PHP (`421`), on top of what [`super::Context`] and the chrome
-//! leave it: query strings (`?diff=`, `?show_all=`), Bugtraq links,
+//! leave it: abbreviated hashes shorter than 12 characters (PHP resolves
+//! them through Git), query strings (`?diff=`, `?show_all=`), Bugtraq links,
 //! ambiguous, unimported, unreachable or unpublished commits, commits
 //! with audits or an audit status, with revisions, reverts, a reviewer,
 //! projects, comments or other transactions, authors and committers who

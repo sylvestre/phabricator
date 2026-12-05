@@ -72,7 +72,8 @@ of the applications, and one module per page):
 | `/source/<x>/`, `/diffusion/<x>/`, `/source/<x>/repository/<branch>/` | A Git repository's home: the listing of the branch's root, its README and the branch menu, or why there is nothing to browse ("No Default Branch", "No Such Branch", "Empty Repository"; `diffusion/home_page.rs`) |
 | `/source/<x>/history/<branch>/` | The history of a Git branch: the commit graph and the commits with their Fuel menus and authors (`diffusion/history_page.rs`, `phui/fuel.rs`) |
 | `/source/<x>/browse/<branch>/[<path>/]` | A directory of a Git repository: the browse table, the recent open revisions touching it and its README (`diffusion/browse_page.rs`) |
-| `/source/<x>/branches/`, `/source/<x>/tags/` | A Git repository's branches and tags (`diffusion/refs_page.rs`, `diffusion/phabricator.rs`) |
+| `/R<id>:<hash>`, `/r<CALLSIGN><hash>`, `/diffusion/<x>/commit/<hash>/` | An imported Git commit without audits: its curtain, description, details, timeline, merged changes, table of contents, changesets (which load later, from `diff/`) and the comment form with the audit actions (`diffusion/commit_page.rs`, with the revision page's table of contents, changeset list and formation) |
+| `/source/<x>/branches/`, `/source/<x>/tags/` | A Git repository's branches and tags, with the authors of the tags' imported commits (`diffusion/refs_page.rs`, `diffusion/phabricator.rs`) |
 | `/F<id>`, `/file/view/<id>/` | A file which isn't text: the document engine's first view (image, audio, video or none) with its "View Options", the "File Metadata" tabs, the curtain, the timeline and the comment form (`files/page.rs`, `phui/comment.rs`, which the revision page's form uses too) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and

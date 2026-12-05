@@ -77,7 +77,9 @@ logo and name where PHP shows Phabricator's eye and wordmark, so the script
 replaces the `phabricator-main-menu-brand` link of both pages with the same
 placeholder, and nothing else. Its default list is checked as alice; `--viewer-pages
 <name>` checks the revision pages as their authors and reviewers, and the viewer's own
-settings, notifications and flags (`test_page_compare.py` tests the script's arguments
+settings, notifications and flags; `--imported` adds the pages of R2 which only exist once
+its history is imported (`bin/repository discover` and `refs`, then the import workers), its
+history, directories and commits (`test_page_compare.py` tests the script's arguments
 and how it splits curl's output: as bytes, since a text decoding turns the CRLFs which
 end the headers into newlines, and until 2026-12-04 every page compared as two empty
 bodies). The modern pages don't reproduce PHP's HTML, so they are

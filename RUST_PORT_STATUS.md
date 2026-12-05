@@ -1933,3 +1933,79 @@ those partial rows: commit inline comments and the commit comment form, the 3 Co
     auditors, projects, subscribers), which the new comment form takes once they are built.
 - `page-compare.py` lists the stack's files (`FILE_PAGES`) in the default list and for emilio
   and valentin.
+
+## 2026-12-05 (night): Diffusion's history, directories and commits in the Phabricator style
+
+- **R2 imported, on a copy only.** The dev stack's R2 has no refs (its daemons never ran on it),
+  so PHP shows "No Default Branch" there. On a copy of the development database (a separate
+  MySQL, PHP and nginx with `rust/nginx`, the working copy of `rust/scripts/seed-dev-git-repo.sh`
+  at `/var/repo/2/`), in the PHP container: `bin/repository discover --verbose R2`, then
+  `bin/repository refs R2` (it refuses to run before discovery), then
+  `timeout 90 bin/phd debug taskmaster` until the queue is empty (the message, change and publish
+  workers of the five commits, which also write their "committed" transactions, alice's
+  repository identity and commit stories in the feed). The same commands on the dev stack would
+  give it the pages below; its feed, home page and notifications then show commit stories, which
+  the feed builder leaves to PHP.
+- **Fuel views** (`phui/fuel.rs`): `FuelGridView`, `FuelMenuView` (and its items), `FuelMapView`
+  and `FuelHandleListView`, rendering their children after requiring their CSS, and
+  `PHUIObjectItemView`'s `newMenuItem()` (the item in a "tablet" grid next to its menu) and
+  `newMapView()` (a property grid after the attributes).
+- **History** (`diffusion/history_page.rs`): `DiffusionCommitGraphView` of a branch: the graph's
+  rows render first (`commit-graph` metadata, `diffusion-commit-graph`), then one flush list per
+  commit with the day's header, each item with "Browse Repository", the buildable's status (or
+  "No Builds") and the audit status in its menu, and its author (`FuelHandleListView` of the user's
+  handle and profile image); the single page's empty pager.
+- **Directories** (`diffusion/browse_page.rs`): `browseDirectory()`: the header with the path
+  links, the commit and branch tags and the search form; "Compare" and "History"; the browse
+  table (`DiffusionBrowseTableView`, its last-modified placeholders and their behavior); the recent
+  open revisions touching the path (`DifferentialRevisionListView` without a box, from
+  `revision_list.rs`); the README (`DiffusionReadmeView`: remarkup with the `diffusion-readme`
+  ruleset, `remarkup::render_phui_readme()`, or text).
+- **Repository homes with content** (`diffusion/home_page.rs`): the listing of the branch's root
+  and its README with the tabs, the branch menu (`buildBranchList()`, with "See More Branches"
+  past 15), and other branches (their tag in the header, "No Such Branch").
+- **Tags of imported commits** (`diffusion/refs_page.rs`): the author line ("**alice** on ...")
+  and the commit's summary for lightweight tags.
+- **Commits** (`diffusion/commit_page.rs`): `DiffusionCommitController` for imported, published
+  commits without audits, by both routes, as alice (the author: "Automatically Subscribed", no
+  audit actions) and others ("Accept Commit" and "Raise Concern"): the header with the commit tag,
+  the curtain ("Edit Commit", "Download Raw Diff" with PHP's encoding of the request path, "Edit
+  Related Objects..." with "Edit Revisions", subscription, mute and flag; the Tags, Referenced
+  Files and Subscribers panels), the description, the details (provenance, the parents with
+  their hovercards one per line, branches and tags loaded later, references), the timeline of the
+  import's "committed" transaction (its author's unused hovercard included), the merged changes,
+  the table of contents with Diffusion's history and browse links (the revision page's
+  `table_of_contents()` with a context column), the changesets' placeholders (the revision page's
+  `changeset_list()` with a `ListSource` for commits: rendering refs, `diff/` URIs, path IDs) and
+  the comment form, in the paths panel's formation.
+- The page's own resources (`Chrome::will_render()`, `willRenderPage()`) can now be required
+  before the body renders, as PHP does, so the packages a page's views require later come after
+  `core.pkg.css`.
+- Checked byte for byte (CSRF tokens and brand aside) on the copy, against PHP and nginx with
+  `rust/nginx` served from it, as alice, emilio, valentin and bob: R2's history (master, feature),
+  directories (`/`, `dir/` on both branches), homes (master, feature, "No Such Branch"), branches
+  and tags, the five commits by `/R2:<hash>`, `/R2:<12 characters>` and
+  `/diffusion/2/commit/<hash>/`; also, on the copy only, audit statuses and a passed buildable in
+  the history, an unreachable commit, subscribers, a muted commit and drafts on a commit. Full
+  `page-compare.py --style phabricator --imported` run: alice 174 same, 8 PHP's, 3 different;
+  emilio and valentin 145 same, 2 PHP's, 3 different. The 3 differences are the known D9115 emoji
+  of the copy's data (2026-12-04 night); PHP's are the two Harbormaster logs and, for alice, the
+  feed, home and notification pages which now hold commit stories.
+- Left to PHP, and why:
+  - History: paths (the header's path links and no graph), symbolic commits, more than a page,
+    commits Diffusion hasn't imported or still importing ("Discovering...", "Importing..."),
+    commits with revisions (the "Revisions" map item), authors who aren't users (identities and
+    raw names).
+  - Directories: files (the document engines: source code with Pygments, images...), symbolic
+    commits ("Back to HEAD", the tag's properties), deleted, empty or missing paths
+    (`DiffusionEmptyResultView`), more than a page, submodules, branches with lint, READMEs which
+    are highlighted (`.rainbow`) or larger than PHP reads at once.
+  - Commits: audits and audit statuses (the "Auditors" properties, the header's status, the other
+    audit actions), revisions, reverts and reviewers, projects (the Tags panel's list), comments
+    and other transactions, unpublished, unreachable or unimported commits, empty commits and
+    more than 100 paths ("Show All Changes"), moves and copies, more than 50 merged commits,
+    committers other than the author when they aren't users, `?diff=`, Bugtraq links, abbreviated
+    hashes shorter than 12 characters (PHP resolves them through Git, which refuses short or
+    ambiguous ones), and viewers with the paths panel shown.
+- `page-compare.py --imported` adds the pages which only exist once R2 is imported
+  (`IMPORTED_DIFFUSION_PAGES`: history, directories, the feature branch's home and the commits).
