@@ -19,6 +19,7 @@ mod forms;
 mod lists;
 mod log;
 mod log_render;
+mod phabricator;
 mod plan;
 mod results;
 mod revision;
@@ -52,6 +53,7 @@ pub(crate) use lists::{
 };
 pub(crate) use log::{download as log_download, show as log};
 pub(crate) use log_render::{show as log_render, show_lines as log_render_lines};
+pub(crate) use phabricator::buildable_page as buildable_phabricator;
 pub(crate) use plan::show as plan;
 pub(crate) use results::{
     lint_page as lint_messages, unit_page as unit_messages, unit_view as unit_message,

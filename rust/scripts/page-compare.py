@@ -253,6 +253,10 @@ SUBSCRIBER_LIST_PAGES = [f"/subscriptions/list/PHID-DREV-{phid}/" for phid in (
 NEW_CHANGES_PAGES = [f"/D{id}/new/" for id in (
     50, 9102, 9103, 9111, 9112, 9113, 9114, 9115, 9117, 9126, 9127, 9152, 9158, 9161)]
 
+# Harbormaster's pages: the buildables of the development stack (D52's
+# and D53's diffs, which only alice sees).
+HARBORMASTER_PAGES = ["/B1", "/B2"]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -275,7 +279,7 @@ PHABRICATOR_PAGES = [
      + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_ADJACENT_PAGES
      + STORY_PAGES + REVISION_EDIT_PAGES + ["/differential/revision/edit/51/"]
      + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES
-     + SUBSCRIBER_LIST_PAGES + NEW_CHANGES_PAGES + ["/D51/new/"])
+     + SUBSCRIBER_LIST_PAGES + NEW_CHANGES_PAGES + ["/D51/new/"] + HARBORMASTER_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -284,16 +288,16 @@ VIEWER_PAGES = {
     "emilio": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("emilio") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
-    + NEW_CHANGES_PAGES,
+    + NEW_CHANGES_PAGES + HARBORMASTER_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
-    + NEW_CHANGES_PAGES,
+    + NEW_CHANGES_PAGES + HARBORMASTER_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
     + REVISION_EDIT_PAGES + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES
-    + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES + NEW_CHANGES_PAGES,
+    + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES + NEW_CHANGES_PAGES + HARBORMASTER_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

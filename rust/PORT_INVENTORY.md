@@ -528,7 +528,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 
 | Route | Controller | Port | Note |
 |---|---|---|---|
-| `/B{id}` | `HarbormasterBuildableViewController` | Rust | buildable |
+| `/B{id}` | `HarbormasterBuildableViewController` | Rust | buildable. Phabricator style (`harbormaster/phabricator.rs`): PHP's page byte for byte, CSRF tokens and the brand aside: the properties (container and buildable handles, origin), the first lint messages (`HarbormasterLintPropertyView`), the unit test summary (`HarbormasterUnitSummaryView`, text and Remarkup details), the builds with their current targets, the empty timeline and the curtain's commands and "Referenced Files"; transactions, referenced files, objects the viewer can't see, other policies, query strings and the chrome's fallbacks go to PHP |
 | `/harbormaster/[query/{queryKey}/]` | `HarbormasterBuildableListController` | partial | the default list only |
 | `/harbormaster/step/add/[{id}/]` | `HarbormasterStepAddController` | ported, not routed | the step implementations of this install by group, for the plan's editors (`harbormaster/step_forms.rs`); read-only, it links to the creation forms |
 | `/harbormaster/step/new/{plan}/{class}/` | `HarbormasterStepEditController` | not ported | write: creates a step (`TYPE_CREATE`, a new row in the plan's sequence), which the Rust step editor doesn't do; the Rust route answers 421 |

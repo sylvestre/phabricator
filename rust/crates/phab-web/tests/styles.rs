@@ -3304,3 +3304,97 @@ async fn subscriber_lists_render_in_the_phabricator_style() {
     assert_eq!(fallback_reason(&response), "Quicksand and Ajax requests");
     test_db.drop_databases().await;
 }
+
+/// A buildable of D2's diff, with a build of the "Try" plan, two targets
+/// (one of an older run), lint messages and unit test results.
+async fn insert_buildable(test_db: &TestDatabase) {
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildable (id, phid, buildablePHID, \
+               containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) \
+             VALUES (1, 'PHID-HMBB-one', 'PHID-DIFF-twenty', 'PHID-DREV-two', 'failed', 10, 11, \
+               0); \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildplan (id, phid, name, \
+               planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, \
+               properties) VALUES \
+             (1, 'PHID-HMCP-try', 'Try <b>', 'active', 100, 101, NULL, 'users', 'admin', '[]'); \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_build (id, phid, buildablePHID, \
+               buildPlanPHID, buildStatus, dateCreated, dateModified, buildGeneration, \
+               planAutoKey, buildParameters, initiatorPHID) VALUES \
+             (1, 'PHID-HMBD-one', 'PHID-HMBB-one', 'PHID-HMCP-try', 'failed', 1000, 1001, 1, \
+               NULL, '{{}}', '{BOB_PHID}'); \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildtarget (id, phid, buildPHID, \
+               buildStepPHID, className, details, variables, dateCreated, dateModified, \
+               targetStatus, name, dateStarted, dateCompleted, buildGeneration) VALUES \
+             (1, 'PHID-HMBT-one', 'PHID-HMBD-one', 'PHID-HMCS-one', \
+               'HarbormasterHTTPRequestBuildStepImplementation', '{{}}', '{{}}', 1, 2, \
+               'target/failed', 'Run the tests', NULL, NULL, 1), \
+             (2, 'PHID-HMBT-two', 'PHID-HMBD-one', 'PHID-HMCS-one', \
+               'HarbormasterHTTPRequestBuildStepImplementation', '{{}}', '{{}}', 1, 2, \
+               'target/passed', 'Older run', NULL, NULL, 0); \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildlintmessage (buildTargetPHID, \
+               path, line, characterOffset, code, severity, name, properties, dateCreated, \
+               dateModified) VALUES \
+             ('PHID-HMBT-one', 'b.c', 7, 0, 'W1', 'warning', 'Meh', '{{}}', 1, 1), \
+             ('PHID-HMBT-one', 'a.c', 3, 0, 'E1', 'error', 'Bad <thing>', '{{}}', 1, 1); \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildunitmessage (buildTargetPHID, \
+               engine, namespace, name, result, duration, properties, dateCreated, dateModified, \
+               nameIndex) VALUES \
+             ('PHID-HMBT-one', 'gtest', '', 'test_a', 'pass', 1.25, '{{}}', 1, 1, 'aaaaaaaaaaaa'), \
+             ('PHID-HMBT-one', 'gtest', '', 'test_b', 'fail', 0.5, \
+               '{{\"details\":\"Expected <3>.\\\\nStack\"}}', 1, 1, 'bbbbbbbbbbbb')"
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn buildables_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    assert_page_contains(
+        &test_db,
+        "/B1",
+        &[
+            "<title>\u{267b} Buildable 1</title>",
+            r#"<span class="phui-crumb-name"> Harbormaster</span>"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-recycle phui-header-icon" data-meta="0_"#,
+            r#"<a class="policy-link" href="/policy/explain/PHID-HMBB-one/view/" data-sigil="workflow">All Users</a>"#,
+            r#"<dt class="phui-property-list-key">Container </dt><dd class="phui-property-list-value"><a href="/D2" class="phui-handle">D2: Bug 123 - Two</a> </dd>"#,
+            r#"<dd class="phui-property-list-value">Automatic Buildable </dd>"#,
+            r#"<tr><td>Error</td><td class="pri">a.c:3</td><td>E1</td><td class="wide">Bad &lt;thing&gt;</td></tr><tr class="alt"><td>Warning</td>"#,
+            r#"<table class="aphront-table-view aphront-table-view-fixed"><tr><th class="top center" style="width: 32px;"></th><th class="top right" style="width: 64px;">Time</th>"#,
+            r#"<td class="top right">500 ms</td><td class="top wide"><a href="/harbormaster/unit/view/2/">gtest &gt; Unknown Unit Message (&quot;bbbbbbbbbbbb&quot;)</a><div class="harbormaster-unit-details harbormaster-unit-details-text PhabricatorMonospaced">Expected &lt;3&gt;.
+Stack</div>"#,
+            r#"<span class="phui-oi-objname" data-sigil="ungrabbable">Build 1</span> <a href="/harbormaster/build/1/" class="phui-oi-link" title="Try &lt;b&gt;">Try &lt;b&gt;</a>"#,
+            r#"Target 1</td><td class="phui-status-item-note">Run the tests</td>"#,
+            r#"<a href="/harbormaster/buildable/1/restart/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+            r#"<div class="phui-curtain-panel-header">Referenced Files</div>"#,
+            r#"<div class="phui-timeline-event-view the-worlds-end"></div>"#,
+        ],
+    )
+    .await;
+    let page = text(get(&test_db, "/B1", Some(ALICE)).await).await;
+    assert!(!page.contains("Older run"), "{page}");
+    let response = get(&test_db, "/B1?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+    // Transactions are PHP's.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildabletransaction (phid, \
+               authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+               dateModified) VALUES \
+             ('PHID-XACT-HMBB-one', '{ALICE_PHID}', 'PHID-HMBB-one', 'users', 'users', NULL, 0, \
+               'harbormaster:buildable:command', 'null', '\"restart\"', '{{}}', '{{}}', 60, 60)"
+        ))
+        .await;
+    let response = get(&test_db, "/B1", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a Harbormaster timeline with transactions"
+    );
+    test_db.drop_databases().await;
+}

@@ -382,6 +382,7 @@ pub(crate) fn table_of_contents(
         class_name: Some("aphront-table-view-compact"),
         zebra: true,
         no_data: None,
+        widths: Vec::new(),
     }
     .render(resources)
 }
@@ -591,6 +592,7 @@ fn history(
         class_name: None,
         zebra: true,
         no_data: None,
+        widths: Vec::new(),
     }
     .render(resources);
     let footer = div(

@@ -134,6 +134,12 @@ class PhabricatorPagesTest(unittest.TestCase):
             self.assertIn("/D9112/new/", pages)
             self.assertNotIn("/D51/new/", pages)
 
+    def test_harbormaster_pages_are_checked(self):
+        self.assertIn("/B1", page_compare.PHABRICATOR_PAGES)
+        for name in ("emilio", "valentin", "bob"):
+            _, pages = page_compare.phabricator_pages(["--viewer-pages", name, "s"])
+            self.assertIn("/B2", pages)
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

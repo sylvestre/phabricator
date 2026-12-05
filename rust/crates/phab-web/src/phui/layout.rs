@@ -251,6 +251,9 @@ pub(crate) struct Table {
     pub(crate) zebra: bool,
     /// `setNoDataString()`: the text of an empty table.
     pub(crate) no_data: Option<String>,
+    /// `setColumnWidths()`: the headers' widths, by position; a table
+    /// with widths is fixed.
+    pub(crate) widths: Vec<&'static str>,
 }
 
 impl Table {
@@ -278,9 +281,13 @@ impl Table {
                     classes.push("aphront-table-view-nodevice");
                 }
                 let class = (!classes.is_empty()).then(|| classes.join(" "));
+                let style = self
+                    .widths
+                    .get(index)
+                    .map(|width| format!("width: {width};"));
                 cells.push_str(&phutil_tag(
                     "th",
-                    &Attrs::new().with("class", class),
+                    &Attrs::new().with("class", class).with("style", style),
                     Some(header),
                 ));
             }
@@ -343,6 +350,9 @@ impl Table {
         let mut classes = vec!["aphront-table-view"];
         if let Some(class) = self.class_name {
             classes.push(class);
+        }
+        if !self.widths.is_empty() {
+            classes.push("aphront-table-view-fixed");
         }
         let html = phutil_tag(
             "table",

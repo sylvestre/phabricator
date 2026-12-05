@@ -84,6 +84,7 @@ of the applications, and one module per page):
 | `/project/{watch,unwatch,silence,archive,lock,warning}/<id>/`, `/project/update/<id>/{join,leave}/`, `/project/members/<id>/add/`, `/project/{members,watchers}/<id>/remove/` | The dialogs of the project controllers, as pages (`project_edit_page.rs`, `phui/views.rs`'s `Dialog`) |
 | `/project/manage/<id>/`, `/project/view/<id>/`, `/tag/<slug>/` | A project's "Manage" page, which the project's view shows without a default menu item, for projects whose timeline shows their creation only (`project_manage_page.rs`) |
 | `/subscriptions/list/<phid>/` | A revision's subscribers dialog, as a page (`subscriptions.rs`) |
+| `/B<id>` | A buildable: its properties, lint messages, unit test results and builds, without transactions (`harbormaster/phabricator.rs`) |
 | `/F<id>`, `/file/view/<id>/` | A file which isn't text: the document engine's first view (image, audio, video or none) with its "View Options", the "File Metadata" tabs, the curtain, the timeline and the comment form (`files/page.rs`, `phui/comment.rs`, which the revision page's form uses too) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and

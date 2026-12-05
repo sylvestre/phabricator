@@ -179,11 +179,14 @@ pub(crate) async fn full_details<S: WebState>(
     ))
 }
 
-/// `newUnitMessageDetailsView($viewer, true)`: the details, shortened.
+/// `newUnitMessageDetailsView($viewer, true)`: the details, shortened;
+/// Remarkup renders as `PHUIRemarkupView` does in the Phabricator style
+/// (`phui`).
 async fn details<S: WebState>(
     state: &S,
     viewer: &phab_policy::Viewer,
     message: &UnitMessage,
+    phui: bool,
 ) -> Result<(Option<String>, bool), PageError> {
     let details = string_property(message, "details")?.unwrap_or("");
     let is_remarkup = string_property(message, "format")? == Some("remarkup");
@@ -208,6 +211,12 @@ async fn details<S: WebState>(
             false,
         ));
     }
+    if phui {
+        let html = remarkup::render_phui(state, viewer, &[details])
+            .await?
+            .remove(0);
+        return Ok((Some(crate::phui::div("phabricator-remarkup", &html)), false));
+    }
     let markup = remarkup::render(state, viewer, details, Mode::Html).await?;
     Ok((
         Some(String::from_utf8_lossy(markup.as_bytes()).into_owned()),
@@ -222,8 +231,20 @@ pub(crate) async fn summary<S: WebState>(
     state: &S,
     viewer: &phab_policy::Viewer,
     buildable_id: i64,
-    mut messages: Vec<UnitMessage>,
+    messages: Vec<UnitMessage>,
     limit: Option<usize>,
+) -> Result<UnitSummary, PageError> {
+    summary_with(state, viewer, buildable_id, messages, (limit, false)).await
+}
+
+/// [`summary()`], with the Remarkup details as the Phabricator style
+/// renders them when `phui`.
+pub(crate) async fn summary_with<S: WebState>(
+    state: &S,
+    viewer: &phab_policy::Viewer,
+    buildable_id: i64,
+    mut messages: Vec<UnitMessage>,
+    (limit, phui): (Option<usize>, bool),
 ) -> Result<UnitSummary, PageError> {
     sort(&mut messages)?;
     let status = messages.first().map_or_else(
@@ -249,7 +270,7 @@ pub(crate) async fn summary<S: WebState>(
             }
         });
         any_duration |= duration.is_some();
-        let (details_html, is_text) = details(state, viewer, message).await?;
+        let (details_html, is_text) = details(state, viewer, message, phui).await?;
         rows.push(UnitRow {
             status: result_status(&message.result),
             duration,

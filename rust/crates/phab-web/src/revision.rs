@@ -708,6 +708,16 @@ pub(crate) async fn by_monogram<S: WebState>(
         .await;
     }
     if let Some(id) = crate::harbormaster::parse_buildable_monogram(&monogram) {
+        if style == Style::Phabricator {
+            return crate::harbormaster::buildable_phabricator(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                id,
+                query.0.as_deref(),
+            )
+            .await;
+        }
         return Ok(crate::harbormaster::buildable(state, viewer, id, uri)
             .await?
             .into_response());
