@@ -57,7 +57,7 @@ pub fn highlight(language: &[u8], source: &[u8], highlighter: Option<&Highlighte
 
 /// `PhutilInvisibleSyntaxHighlighter`: control characters as visible
 /// symbols (U+2400 and on).
-fn invisible(source: &[u8]) -> Markup {
+pub(crate) fn invisible(source: &[u8]) -> Markup {
     let mut parts: Vec<Option<Markup>> = Vec::new();
     for &byte in source {
         if byte < 0x20 {

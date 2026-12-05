@@ -21,6 +21,7 @@ pub mod preg;
 pub mod rule;
 pub mod rules;
 pub mod storage;
+pub mod syntax;
 pub mod uri;
 
 pub use engine::{Config, Context, Engine, Highlighter, Mode, Prepared, Rendered};

@@ -2114,12 +2114,14 @@ dependencies = [
 name = "phab-remarkup"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "indexmap",
  "pcre2",
  "rstest",
  "serde",
  "serde_json",
  "tracing",
+ "wait-timeout",
 ]
 
 [[package]]
