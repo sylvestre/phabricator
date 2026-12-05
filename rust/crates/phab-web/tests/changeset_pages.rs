@@ -671,17 +671,17 @@ async fn ajax_requests_rust_cannot_answer_go_to_php() {
         reason(ajax_path("101", None)).await,
         "deleted inline comments"
     );
-    // A suggestion, which PHP renders as a diff.
+    // A suggestion on line 0, whose context PHP reads from the end.
     test_db
         .execute(
             "UPDATE `{ns}_differential`.differential_transaction_comment SET isDeleted = 0, \
-             attributes = '{\"inline.state\":{\"text\":\"Hm\",\"hasSuggestion\":true,\
-             \"suggestionText\":\"int y;\"}}'",
+             lineNumber = 0, attributes = '{\"inline.state\":{\"text\":\"Hm\",\
+             \"hasSuggestion\":true,\"suggestionText\":\"int y;\"}}'",
         )
         .await;
     assert_eq!(
         reason(ajax_path("101", None)).await,
-        "inline comments with suggestions"
+        "inline comments on unusual lines"
     );
     test_db
         .execute("DELETE FROM `{ns}_differential`.differential_transaction_comment")
@@ -887,6 +887,57 @@ async fn inline_comments_show_like_php() {
         "{changeset}"
     );
     assert_eq!(answer["javelin_metadata"][8], json!({"hidden": true}));
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn suggestions_show_as_unified_diffs() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_inline_comments(&test_db).await;
+    // Bob suggests another line 2: the diff of the lines around it, with
+    // the context PHP keeps (the closest line saying something on either
+    // side), in the unified renderer's simple mode.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction_comment SET attributes = \
+             '{\"editing\":false,\"inline.state\":{\"text\":\"Why **this**?\",\
+             \"hasSuggestion\":true,\"suggestionText\":\"// header two\\\\n\"}}' WHERE id = 1",
+        )
+        .await;
+    let (changeset, _) = ajax_answer(&test_db, &ajax_path("101", None)).await;
+    let view = "<div class=\"differential-inline-comment-content\"><div \
+                class=\"inline-suggestion-view PhabricatorMonospaced\"><table \
+                class=\"diff-1up-simple-table\"><tr><td class=\"right\" \
+                data-copy-mode=\"copy-unified\">#include &lt;stdio.h&gt;\n</td></tr><tr><td \
+                class=\"left old\"><span data-aural=\"1\" class=\"aural-only\">- </span>";
+    assert!(changeset.contains(view), "{changeset}");
+    assert!(
+        changeset.contains(
+            "<td class=\"right new\" data-copy-mode=\"copy-unified\"><span data-aural=\"1\" \
+             class=\"aural-only\">+ </span>"
+        ),
+        "{changeset}"
+    );
+    assert!(
+        changeset.contains(
+            "<tr><td class=\"right\" data-copy-mode=\"copy-unified\">// header comment \
+             3\n</td></tr></table></div><div class=\"phabricator-remarkup\"><p>Why \
+             <strong>this</strong>?</p></div>"
+        ),
+        "{changeset}"
+    );
+    // A suggestion which changes nothing shows no diff.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction_comment SET attributes = \
+             '{\"inline.state\":{\"text\":\"Why **this**?\",\"hasSuggestion\":true,\
+             \"suggestionText\":\"// header comment 2\\\\n\"}}' WHERE id = 1",
+        )
+        .await;
+    let (changeset, _) = ajax_answer(&test_db, &ajax_path("101", None)).await;
+    assert!(!changeset.contains("inline-suggestion-view"), "{changeset}");
     test_db.drop_databases().await;
 }
 

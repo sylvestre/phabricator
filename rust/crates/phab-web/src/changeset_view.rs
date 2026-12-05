@@ -924,10 +924,11 @@ async fn inline_comments<S: WebState>(
     let visible: Vec<changeset_inlines::Inline> =
         shown.iter().map(|(inline, _)| inline.clone()).collect();
     let drafts = changeset_inlines::versioned_drafts(state, viewer, &visible).await?;
-    let shown = shown
+    let shown: Vec<(changeset_inlines::Inline, bool)> = shown
         .into_iter()
         .filter(|(inline, _)| !changeset_inlines::is_void(inline, viewer, &drafts))
         .collect();
+    let suggestions = changeset_inlines::suggestions(state, &shown).await?;
     let owner = revision.author_phid.clone();
     let context = changeset_inlines::Context {
         viewer: viewer.user.phid.clone(),
@@ -935,6 +936,7 @@ async fn inline_comments<S: WebState>(
         owner,
         names,
         markup,
+        suggestions,
     };
     Ok((shown, context))
 }
@@ -1055,7 +1057,7 @@ fn comparison_changeset(
 }
 
 /// Whether `differential.generated-paths` matches the path.
-fn is_generated_path<S: WebState>(state: &S, path: &str) -> Result<bool, PageError> {
+pub(crate) fn is_generated_path<S: WebState>(state: &S, path: &str) -> Result<bool, PageError> {
     let patterns = match state.config().value("differential.generated-paths") {
         None | Some(Value::Null) => return Ok(false),
         Some(Value::Array(patterns)) => patterns,

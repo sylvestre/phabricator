@@ -399,6 +399,9 @@ pub(crate) struct TwoUp<'a> {
     /// The unified renderer (`DifferentialChangesetOneUpRenderer`)
     /// instead of the side by side one.
     one_up: bool,
+    /// The unified renderer's simple mode (`setSimpleMode()`): only the
+    /// text of each line, in a plain table (inline suggestions).
+    simple: bool,
     /// The inline comments shown, in threaded order, with the side they
     /// show on (`true`: the right), and the views' context.
     comments: Vec<(Inline, bool)>,
@@ -1156,10 +1159,12 @@ impl TwoUp<'_> {
         if primitive.is_new {
             attributes.push(("data-copy-mode", Some("copy-unified".to_owned())));
         }
-        cells.push_str(&one_up_cell(
-            &attributes,
-            Some(render.as_deref().unwrap_or("")),
-        ));
+        let text = one_up_cell(&attributes, Some(render.as_deref().unwrap_or("")));
+        // In simple mode, only the text.
+        if self.simple {
+            return format!("<tr>{text}</tr>");
+        }
+        cells.push_str(&text);
         format!("<tr>{cells}</tr>")
     }
 
@@ -1212,6 +1217,11 @@ impl TwoUp<'_> {
                     )?);
                 }
             }
+        }
+        if self.simple {
+            return Ok(format!(
+                "<table class=\"diff-1up-simple-table\">{html}</table>"
+            ));
         }
         Ok(self.wrap_change_in_table(&html))
     }
@@ -1575,6 +1585,40 @@ fn shield(changeset: &Changeset, cache: &ParseCache, rows: i64) -> Option<(Strin
 
 /// The changeset's markup, as `render()` makes it.
 fn render(rendering: &Rendering<'_>, meta: &mut Resources) -> Result<String, PageError> {
+    render_in_mode(rendering, meta, false)
+}
+
+/// `newSuggestionView()`'s rendering of a suggestion's changeset: every
+/// row up to `max` (no gaps), in the unified renderer's simple mode.
+pub(crate) fn render_suggestion(
+    meta: &mut Resources,
+    changeset: &Changeset,
+    cache: &ParseCache,
+    max: i64,
+) -> Result<String, PageError> {
+    let request = Request {
+        reference: String::new(),
+        range: (Some(0), Some(max), (0..max).collect()),
+    };
+    let rendering = Rendering {
+        changeset,
+        cache,
+        request: &request,
+        encoding: None,
+        is_hidden: false,
+        comparison: None,
+        comments: None,
+        one_up: true,
+    };
+    render_in_mode(&rendering, meta, true)
+}
+
+/// [`render()`], in the unified renderer's simple mode when `simple`.
+fn render_in_mode(
+    rendering: &Rendering<'_>,
+    meta: &mut Resources,
+    simple: bool,
+) -> Result<String, PageError> {
     let Rendering {
         changeset,
         cache,
@@ -1617,6 +1661,7 @@ fn render(rendering: &Rendering<'_>, meta: &mut Resources) -> Result<String, Pag
         gaps: Vec::new(),
         mask: HashSet::new(),
         one_up: rendering.one_up,
+        simple,
         comments: Vec::new(),
         inline_context: rendering.comments.map(|comments| comments.context),
         old_comments: HashMap::new(),

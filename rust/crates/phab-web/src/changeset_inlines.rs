@@ -12,10 +12,16 @@
 //! line numbers keep the type PHP gives them ([`PhpInt`]), which their
 //! metadata shows.
 //!
+//! Suggestions show as PHP's `newSuggestionView()` renders them: the
+//! comment's context (`needInlineContext()`, from its own changeset) with
+//! the commented lines, against the same context with the suggestion,
+//! parsed like a changeset (PHP's parse cache of the suggestion, or Pygments)
+//! and drawn by the unified renderer in its simple mode.
+//!
 //! Left to PHP: comments with policies other than public or "All Users",
-//! deleted published comments, suggestions (`newSuggestionView()` renders
-//! a diff), document engines' comments, lint messages (synthetic authors),
-//! line maps PHP hasn't cached, and remarkup Rust can't render like PHP.
+//! deleted published comments, document engines' comments, lint messages
+//! (synthetic authors), line maps PHP hasn't cached, suggestions on lines
+//! before the first, and remarkup Rust can't render like PHP.
 
 use std::collections::{HashMap, HashSet};
 
@@ -87,9 +93,177 @@ pub(crate) struct Inline {
     attributes: Map<String, Value>,
     pub(crate) is_hidden: bool,
     pub(crate) ghost: Option<Ghost>,
+    /// The lines around the comment on its own changeset, for a comment
+    /// with a suggestion (`needInlineContext()`).
+    pub(crate) context: Option<InlineContext>,
+}
+
+/// `PhabricatorDiffInlineCommentContext`: the file name, and the lines a
+/// comment is on, with a little context before and after them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InlineContext {
+    pub(crate) filename: String,
+    pub(crate) head: Vec<String>,
+    pub(crate) body: Vec<String>,
+    pub(crate) tail: Vec<String>,
+}
+
+/// `simplifyContext()`: the lines up to the first one which says
+/// something (more than 3 characters, trimmed), counting from the comment.
+fn simplify_context(lines: &[String], is_head: bool) -> Vec<String> {
+    let mut ordered: Vec<&String> = lines.iter().collect();
+    if is_head {
+        ordered.reverse();
+    }
+    let mut kept = Vec::new();
+    for line in ordered {
+        kept.push(line.clone());
+        if line
+            .trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B'])
+            .len()
+            > 3
+        {
+            break;
+        }
+    }
+    if is_head {
+        kept.reverse();
+    }
+    kept
+}
+
+/// `DifferentialDiffInlineCommentQuery::newInlineContextMap()` for one
+/// comment: only changesets of one hunk from the files' first lines have a
+/// context. Lines before the first, which PHP's `array_slice()` would
+/// count from the end, go to PHP.
+fn inline_context(
+    changeset: &phab_diff::Changeset,
+    is_new_file: bool,
+    line: i64,
+    length: i64,
+) -> Result<Option<InlineContext>, PageError> {
+    let [hunk] = changeset.hunks.as_slice() else {
+        return Ok(None);
+    };
+    if hunk.old_offset > 1 || hunk.new_offset > 1 {
+        return Ok(None);
+    }
+    let (path, corpus) = if is_new_file {
+        if !changeset.has_new_state() {
+            return Err(unsupported("inline comments PHP can't read the context of"));
+        }
+        (changeset.filename.clone(), changeset.make_new_file())
+    } else {
+        let path = changeset
+            .old_file
+            .clone()
+            .filter(|path| !path.is_empty())
+            .unwrap_or_else(|| changeset.filename.clone());
+        (path, changeset.make_old_file())
+    };
+    let filename = path
+        .trim_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let corpus: Vec<String> = phab_diff::lines::split_lines(&corpus)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let offset = line - 1;
+    let count = length + 1;
+    if offset < 0 || count < 0 {
+        return Err(unsupported("inline comments on unusual lines"));
+    }
+    let slice = |from: i64, len: i64| -> Vec<String> {
+        let from = usize::try_from(from)
+            .unwrap_or(usize::MAX)
+            .min(corpus.len());
+        let len = usize::try_from(len).unwrap_or(0);
+        corpus[from..(from.saturating_add(len)).min(corpus.len())].to_vec()
+    };
+    let head_min = (offset - 3).max(0);
+    let head = simplify_context(&slice(head_min, offset - head_min), true);
+    let body = slice(offset, count);
+    let tail = simplify_context(&slice(offset + count, 3), false);
+    Ok(Some(InlineContext {
+        filename,
+        head,
+        body,
+        tail,
+    }))
+}
+
+/// Attaches their context to the comments with a suggestion, from their
+/// own changesets (before the adjustment engine moves them).
+async fn attach_contexts<S: WebState>(state: &S, inlines: &mut [Inline]) -> Result<(), PageError> {
+    let wanted: Vec<usize> = inlines
+        .iter()
+        .enumerate()
+        .filter(|(_, inline)| inline.has_suggestion() && !inline.has_document_engine())
+        .map(|(index, _)| index)
+        .collect();
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let mut ids: Vec<i64> = wanted
+        .iter()
+        .map(|index| inlines[*index].changeset_id)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let changesets = phab_diff::storage::load_changesets_by_id(state.database(), &ids)
+        .await
+        .map_err(|_| unsupported("hunks Rust can't read"))?;
+    for index in wanted {
+        let inline = &mut inlines[index];
+        let Some(changeset) = changesets
+            .iter()
+            .find(|changeset| changeset.id == inline.changeset_id)
+        else {
+            continue;
+        };
+        inline.context = inline_context(
+            changeset,
+            inline.is_new_file,
+            inline.line.value(),
+            inline.length.value(),
+        )?;
+    }
+    Ok(())
 }
 
 impl Inline {
+    /// The active state has a suggestion (`getContentHasSuggestion()`).
+    pub(crate) fn has_suggestion(&self) -> bool {
+        self.content_state()["hasSuggestion"] == json!(true)
+    }
+
+    fn has_document_engine(&self) -> bool {
+        self.attributes
+            .get("documentEngineKey")
+            .is_some_and(|key| !key.is_null())
+    }
+
+    /// `newSuggestionView()`'s old and new texts: the context with the
+    /// commented lines, or with the suggestion instead; `None` when there
+    /// is no context or the suggestion changes nothing.
+    pub(crate) fn suggestion_texts(&self) -> Option<(String, String)> {
+        let context = self.context.as_ref()?;
+        let state = self.content_state();
+        let suggestion = state["suggestionText"].as_str().unwrap_or("");
+        let (head, tail) = (context.head.concat(), context.tail.concat());
+        let close = |mut text: String| {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text
+        };
+        let old = close(format!("{head}{}{tail}", context.body.concat()));
+        let new = close(format!("{head}{suggestion}{tail}"));
+        (old != new).then_some((old, new))
+    }
     pub(crate) fn is_draft(&self) -> bool {
         self.transaction_phid.is_none()
     }
@@ -287,6 +461,7 @@ async fn query<S: WebState>(
             attributes,
             is_hidden: false,
             ghost: None,
+            context: None,
         });
     }
     // `willFilterPage()`: drafts which are void, with the versioned
@@ -484,8 +659,9 @@ pub(crate) async fn load<S: WebState>(
     if viewer.user.phid.as_str().is_empty() {
         return Err(unsupported("inline comments of logged-out viewers"));
     }
-    let inlines = query(state, viewer, revision).await?;
+    let mut inlines = query(state, viewer, revision).await?;
     check_contexts(state, &inlines).await?;
+    attach_contexts(state, &mut inlines).await?;
     if ghosts_disabled(state, viewer).await? {
         return Ok(inlines);
     }
@@ -679,6 +855,131 @@ pub(crate) struct Context {
     pub(crate) names: HashMap<Phid, String>,
     /// The comments' markup, by text.
     pub(crate) markup: HashMap<String, String>,
+    /// The diffs of the comments' suggestions, by comment PHID.
+    pub(crate) suggestions: HashMap<String, Suggestion>,
+}
+
+/// What `newSuggestionView()` renders: the changeset of the context's
+/// lines against the suggestion's, parsed, and the rows it shows.
+#[derive(Debug)]
+pub(crate) struct Suggestion {
+    pub(crate) changeset: phab_diff::Changeset,
+    pub(crate) cache: crate::changeset_ajax::ParseCache,
+    /// `count()` of the old and the new lines: no more rows than that.
+    pub(crate) max: i64,
+}
+
+/// The parse of a comment's suggestion: PHP's parse cache of it
+/// (`inline(<phid>).suggestion-view(v1, <digest>)`), or the parse PHP
+/// makes (with Pygments) before it caches it.
+async fn suggestion<S: WebState>(
+    state: &S,
+    inline: &Inline,
+    (old, new): (String, String),
+) -> Result<Suggestion, PageError> {
+    let filename = inline
+        .context
+        .as_ref()
+        .map(|context| context.filename.clone())
+        .unwrap_or_default();
+    let max = i64::try_from(
+        phab_diff::lines::split_lines(&old).len() + phab_diff::lines::split_lines(&new).len(),
+    )
+    .map_err(|_| unsupported("huge suggestions"))?;
+    let command = crate::revision::diff_command();
+    let (diff_old, diff_new, diff_command) = (old.clone(), new.clone(), command.clone());
+    let hunks = tokio::task::spawn_blocking(move || {
+        phab_diff::realign::changeset_hunks(&diff_old, &diff_new, &diff_command)
+    })
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?
+    .map_err(|_| unsupported("suggestions whose diff fails"))?;
+    // `generateChangesetFromFileContent()`: an ephemeral text change.
+    let changeset = phab_diff::Changeset {
+        id: 0,
+        phid: None,
+        diff_id: 0,
+        old_file: None,
+        filename,
+        away_paths: Vec::new(),
+        change_type: phab_diff::ChangeType::Change,
+        file_type: phab_diff::FileType::Text,
+        metadata: Value::Null,
+        old_properties: Value::Null,
+        new_properties: Value::Null,
+        add_lines: 0,
+        del_lines: 0,
+        hunks,
+    };
+    let key = format!(
+        "inline({}).suggestion-view(v1, {})",
+        inline.phid,
+        phab_core::hash::digest_for_index(new.as_bytes())
+    );
+    let database = state.database();
+    let sql = format!(
+        "SELECT cache FROM {} WHERE cacheIndex = ?",
+        database.table("differential", "differential_changeset_parse_cache")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(phab_core::hash::digest_for_index(key.as_bytes()).as_bytes())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    let cached = match row {
+        Some(row) => {
+            let data: Vec<u8> = phab_db::sqlx::Row::try_get(&row, "cache")
+                .map_err(|error| PageError::from(DbError::from(error)))?;
+            crate::changeset_ajax::ParseCache::decode(&data, false)?
+        }
+        None => None,
+    };
+    let cache = match cached {
+        Some(cache) => cache,
+        None => {
+            if state.config().truthy("events.listeners") {
+                return Err(unsupported("event listeners"));
+            }
+            let engine = crate::syntax::engine(state.config())?;
+            let generated_path =
+                crate::changeset_view::is_generated_path(state, &changeset.filename)?;
+            let parsed = changeset.clone();
+            tokio::task::spawn_blocking(move || {
+                let parse = crate::changeset_parse::Parse {
+                    changeset: &parsed,
+                    is_text: true,
+                    generated_path,
+                    top_level: false,
+                };
+                crate::changeset_parse::process(&parse, &engine, &command)
+            })
+            .await
+            .map_err(|error| PageError::Internal(Box::new(error)))??
+        }
+    };
+    Ok(Suggestion {
+        changeset,
+        cache,
+        max,
+    })
+}
+
+/// The suggestions of the comments shown which have one that changes
+/// something, by comment PHID.
+pub(crate) async fn suggestions<S: WebState>(
+    state: &S,
+    shown: &[(Inline, bool)],
+) -> Result<HashMap<String, Suggestion>, PageError> {
+    let mut found = HashMap::new();
+    for (inline, _) in shown {
+        if !inline.has_suggestion() {
+            continue;
+        }
+        if let Some(texts) = inline.suggestion_texts() {
+            found.insert(inline.phid.clone(), suggestion(state, inline, texts).await?);
+        }
+    }
+    Ok(found)
 }
 
 /// `PhabricatorHash::digestWithNamedKey()`'s key, if PHP has made it.
@@ -748,14 +1049,7 @@ pub(crate) async fn markup<S: WebState>(
     // they were first added; a published comment uses the cache.
     let mut texts: Vec<(&str, bool)> = Vec::new();
     for inline in inlines {
-        if inline.content_state()["hasSuggestion"] == json!(true) {
-            return Err(unsupported("inline comments with suggestions"));
-        }
-        if inline
-            .attributes
-            .get("documentEngineKey")
-            .is_some_and(|key| !key.is_null())
-        {
+        if inline.has_document_engine() {
             return Err(unsupported("inline comments of document engines"));
         }
         match texts.iter_mut().find(|(text, _)| *text == inline.content) {
@@ -1083,6 +1377,20 @@ fn render_detail(
     let snippet = phab_core::text::truncate(&inline.content, None, Some(96));
     metadata.insert("snippet".to_owned(), json!(format!("{author}: {snippet}")));
     metadata.insert("menuItems".to_owned(), Value::Array(menu));
+    // `newSuggestionView()`: the suggestion as a unified diff, in the
+    // simple mode which shows only the text.
+    let suggestion = match context.suggestions.get(&inline.phid) {
+        Some(suggestion) => div(
+            "inline-suggestion-view PhabricatorMonospaced",
+            &crate::changeset_ajax::render_suggestion(
+                resources,
+                &suggestion.changeset,
+                &suggestion.cache,
+                suggestion.max,
+            )?,
+        ),
+        None => String::new(),
+    };
     let head = javelin_tag(
         resources,
         "div",
@@ -1093,7 +1401,7 @@ fn render_detail(
     );
     let body = div(
         "differential-inline-comment-content",
-        &div("phabricator-remarkup", body_html),
+        &format!("{suggestion}{}", div("phabricator-remarkup", body_html)),
     );
     let markup = javelin_tag(
         resources,
@@ -1307,6 +1615,7 @@ mod tests {
             attributes: Map::new(),
             is_hidden: false,
             ghost: None,
+            context: None,
         }
     }
 
@@ -1337,6 +1646,54 @@ mod tests {
         let keys: Vec<&String> = metadata.keys().collect();
         assert_eq!(keys.first().map(|key| key.as_str()), Some("id"));
         assert_eq!(keys.last().map(|key| key.as_str()), Some("state"));
+    }
+
+    #[test]
+    fn contexts_keep_the_closest_useful_lines() {
+        let lines = |texts: &[&str]| -> Vec<String> {
+            texts.iter().map(|text| (*text).to_owned()).collect()
+        };
+        assert_eq!(
+            simplify_context(&lines(&["far away\n", "  }\n", "\n"]), true),
+            lines(&["far away\n", "  }\n", "\n"])
+        );
+        assert_eq!(
+            simplify_context(&lines(&["useful line\n", "}\n", "\n"]), false),
+            lines(&["useful line\n"])
+        );
+        let changeset = phab_diff::Changeset {
+            id: 1,
+            phid: None,
+            diff_id: 1,
+            old_file: None,
+            filename: "/a/b.rs".to_owned(),
+            away_paths: Vec::new(),
+            change_type: phab_diff::ChangeType::Change,
+            file_type: phab_diff::FileType::Text,
+            metadata: Value::Null,
+            old_properties: Value::Null,
+            new_properties: Value::Null,
+            add_lines: 0,
+            del_lines: 0,
+            hunks: vec![phab_diff::Hunk {
+                old_offset: 1,
+                old_len: 5,
+                new_offset: 1,
+                new_len: 5,
+                changes: " fn a() {\n }\n x();\n-old();\n+new();\n".to_owned(),
+            }],
+        };
+        let context = inline_context(&changeset, true, 4, 0).unwrap().unwrap();
+        assert_eq!(context.filename, "b.rs");
+        assert_eq!(
+            context.head,
+            lines(&["fn a() {\n", "}\n", "x();\n"])[2..].to_vec()
+        );
+        assert_eq!(context.body, lines(&["new();\n"]));
+        assert!(context.tail.is_empty());
+        let old = inline_context(&changeset, false, 4, 0).unwrap().unwrap();
+        assert_eq!(old.body, lines(&["old();\n"]));
+        assert!(inline_context(&changeset, true, 0, 0).is_err());
     }
 
     #[test]

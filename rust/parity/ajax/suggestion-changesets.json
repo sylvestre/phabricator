@@ -1,0 +1,242 @@
+[
+ {
+  "name": "D3 diff 3: 4 (a suggestion without context: several hunks)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "4",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9132 diff 9168: 91425 (suggestions on both sides)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91425",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9132 diff 9170: 91445 (ghosts of suggestions, one changing nothing)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91445",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9132 diff 9171: 91450 (a suggestion deleting the line)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91450",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9158 diff 9240: 91894 (alice's draft suggestion)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91894",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9158 diff 9239: 91862 (alice's draft suggestion with a tab)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91862",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D7 diff 7: 8 (a suggestion on a CSS file)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "8",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D1 diff 1: 2 (alice's draft suggestion without a final newline)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "2",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9132 diffs 9168 and 9170: 91425/91445",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91425/91445",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9132 diff 9168 against its old file: 91425/-1",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91425/-1",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D3 diff 3: 4 (a suggestion without context: several hunks), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "4",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9132 diff 9168: 91425 (suggestions on both sides), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91425",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9132 diff 9170: 91445 (ghosts of suggestions, one changing nothing), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91445",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9132 diff 9171: 91450 (a suggestion deleting the line), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91450",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9158 diff 9240: 91894 (alice's draft suggestion), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91894",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9158 diff 9239: 91862 (alice's draft suggestion with a tab), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91862",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D7 diff 7: 8 (a suggestion on a CSS file), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "8",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D1 diff 1: 2 (alice's draft suggestion without a final newline), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "2",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9132 diffs 9168 and 9170: 91425/91445, unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91425/91445",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9132 diff 9168 against its old file: 91425/-1, unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91425/-1",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ }
+]
