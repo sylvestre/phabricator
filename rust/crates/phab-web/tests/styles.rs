@@ -2643,6 +2643,55 @@ async fn identity_lists_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// Herald's webhooks the viewer can see, active ones first.
+#[tokio::test]
+async fn webhook_lists_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_herald`.herald_webhook (id, phid, name, webhookURI, viewPolicy, \
+               editPolicy, status, hmacKey, dateCreated, dateModified) VALUES \
+             (1, 'PHID-HWBH-1', 'CI <x>', 'https://ci.example/?a=1&b=2', 'users', 'admin', \
+               'firehose', 'k', 1, 1), \
+             (2, 'PHID-HWBH-2', 'Old', 'https://old.example/', 'users', 'admin', 'disabled', \
+               'k', 1, 1), \
+             (3, 'PHID-HWBH-3', 'Secret', 'https://secret.example/', 'no-one', 'no-one', \
+               'enabled', 'k', 1, 1)",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/herald/webhook/",
+        &[
+            "<title>\u{263f} Query: Active</title>",
+            r#"<a href="/herald/webhook/" class="phui-crumb-view"><span class="phui-crumb-name"> Webhooks</span> </a>"#,
+            r#"<a href="/herald/webhook/edit/nocreate/" class="phui-crumbs-action phui-crumbs-action-disabled" data-sigil="workflow">"#,
+            r#"title="CI &lt;x&gt;">CI &lt;x&gt;</a>"#,
+            r#"<li class="phui-oi-attribute">https://ci.example/?a=1&amp;b=2</li>"#,
+            r#"<span class="phui-oi-icon-label">Firehose</span>"#,
+            r#"<input id="UQ0_6" type="checkbox" name="statuses[]" value="firehose" checked="checked" />"#,
+            r#"href="/herald/query/advanced/?query=active""#,
+        ],
+    )
+    .await;
+    let page = text(get(&test_db, "/herald/webhook/", Some(ALICE)).await).await;
+    assert!(
+        !page.contains("Webhook 2") && !page.contains("Secret"),
+        "{page}"
+    );
+    let page = text(get(&test_db, "/herald/webhook/query/all/", Some(ALICE)).await).await;
+    assert!(
+        page.contains("Webhook 2") && !page.contains("Secret"),
+        "{page}"
+    );
+    assert!(page.contains("phui-oi-disabled"), "{page}");
+    let response = get(&test_db, "/herald/webhook/?statuses[]=x", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    test_db.drop_databases().await;
+}
+
 /// A notebook renders later, from the Jupyter engine's Ajax answer.
 #[tokio::test]
 async fn notebooks_render_later_in_the_phabricator_style() {

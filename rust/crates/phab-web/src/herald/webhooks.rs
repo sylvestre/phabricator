@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse as _, Response};
 use phab_app_harbormaster::web as harbormaster_web;
 use phab_app_herald::web::{self as herald, WebhookRow};
 use phab_policy::loader::NoExtendedObjects;
@@ -19,6 +20,7 @@ use crate::harbormaster::internal;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// `PhabricatorApplicationSearchEngine` shows this many results a page.
@@ -47,7 +49,7 @@ pub(crate) struct WebhookList {
 }
 
 /// `getStatusSpecifications()`: the icon and name of a status.
-fn status(status: &str) -> (&'static str, &'static str) {
+pub(super) fn status(status: &str) -> (&'static str, &'static str) {
     match status {
         "firehose" => ("fa-star-o", "Firehose"),
         "enabled" => ("fa-check", "Enabled"),
@@ -57,7 +59,7 @@ fn status(status: &str) -> (&'static str, &'static str) {
 }
 
 /// The webhooks of `rows` the viewer can see.
-async fn visible<S: WebState>(
+pub(super) async fn visible<S: WebState>(
     state: &S,
     viewer: &WebUser,
     rows: Vec<WebhookRow>,
@@ -151,9 +153,22 @@ async fn list<S: WebState>(
 pub(crate) async fn webhooks<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<WebhookList>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::webhook_search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     if harbormaster_web::has_named_queries(
         state.database(),
@@ -164,22 +179,41 @@ pub(crate) async fn webhooks<S: WebState>(
     {
         return Err(PageError::Fallback("saved search queries"));
     }
-    list(state.as_ref(), &viewer, "active", query.as_deref(), &uri).await
+    Ok(
+        list(state.as_ref(), &viewer, "active", query.as_deref(), &uri)
+            .await?
+            .into_response(),
+    )
 }
 
 /// `GET /herald/webhook/query/{key}/`: a builtin query.
 pub(crate) async fn webhooks_query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<WebhookList>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::webhook_search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     let key = match key.as_str() {
         "active" => "active",
         "all" => "all",
         _ => return Err(PageError::Fallback("a saved search query")),
     };
-    list(state.as_ref(), &viewer, key, query.as_deref(), &uri).await
+    Ok(list(state.as_ref(), &viewer, key, query.as_deref(), &uri)
+        .await?
+        .into_response())
 }
