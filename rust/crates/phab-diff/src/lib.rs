@@ -8,6 +8,7 @@
 //! changes in both interfaces.
 
 pub mod arcanist;
+pub mod blocks;
 pub mod build;
 mod changeset;
 pub mod deflate;

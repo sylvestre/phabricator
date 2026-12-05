@@ -286,6 +286,7 @@ async fn phabricator_page<S: WebState>(
         comments: shown.as_ref(),
         one_up,
         coverage: results.coverage.as_deref(),
+        notebook: None,
     };
     // The list renders with the page (`willRenderPage()` first), the
     // parser first: its metadata come after the comments' views'.
@@ -800,7 +801,17 @@ async fn ajax<S: WebState>(
         &mut resources,
     )
     .await?;
-    check_rendering(&changeset, &cache)?;
+    let notebook = match changeset_ajax::notebook_sides(&changeset, &cache)? {
+        Some(_)
+            if comments
+                .as_ref()
+                .is_some_and(|(inlines, _)| !inlines.is_empty()) =>
+        {
+            return Err(PageError::Fallback("inline comments on notebooks"));
+        }
+        Some(sides) => Some(load_notebook(state, sides).await?),
+        None => None,
+    };
     let encoding = first_hunk_encoding(state, &changeset).await?;
     let request = changeset_ajax::Request { reference, range };
     let shown = comments
@@ -819,6 +830,7 @@ async fn ajax<S: WebState>(
         comments: shown.as_ref(),
         one_up,
         coverage: results.coverage.as_deref(),
+        notebook: notebook.as_ref(),
     };
     let payload = changeset_ajax::response(&rendering, &mut resources)?;
     ajax_answer(state, request_headers, &resources, payload)
@@ -867,6 +879,21 @@ async fn is_one_up<S: WebState>(
         None => device.map(str::to_owned),
     };
     Ok(renderer.as_deref() == Some("1up"))
+}
+
+/// The blocks of a notebook the Jupyter engine renders, from the texts
+/// of its sides: highlighted with Pygments and aligned with `diff`.
+async fn load_notebook<S: WebState>(
+    state: &S,
+    (old, new): (Option<String>, Option<String>),
+) -> Result<changeset_ajax::Notebook, PageError> {
+    let engine = crate::syntax::engine(state.config())?;
+    let command = crate::revision::diff_command();
+    tokio::task::spawn_blocking(move || {
+        changeset_ajax::notebook(&engine, &command, (old.as_deref(), new.as_deref()))
+    })
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?
 }
 
 /// What the parse shows Rust doesn't render: document engines (Jupyter
@@ -1332,6 +1359,7 @@ async fn comparison_ajax<S: WebState>(
         comments: shown.as_ref(),
         one_up,
         coverage: coverage.as_deref(),
+        notebook: None,
     };
     let payload = changeset_ajax::response(&rendering, &mut resources)?;
     ajax_answer(state, request_headers, &resources, payload)

@@ -1,0 +1,126 @@
+[
+ {
+  "name": "diff 9250: 92011 (a notebook changed: prose and line diffs, outputs, a raw cell, gaps), 2up",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92011",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9250: 92012 (a notebook added), 2up",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92012",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9250: 92013 (a notebook deleted), 2up",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92013",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9250: 92011 (a notebook changed: prose and line diffs, outputs, a raw cell, gaps), 1up",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92011",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9250: 92012 (a notebook added), 1up",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92012",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9250: 92013 (a notebook deleted), 1up",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92013",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9250: 92011, the first gap shown (13-5/13-5)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92011",
+   "device": "2up",
+   "__csrf__": "{csrf}",
+   "range": "13-5/13-5"
+  }
+ },
+ {
+  "name": "diff 9250: 92011, a range of blocks (10-12)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92011",
+   "device": "2up",
+   "__csrf__": "{csrf}",
+   "range": "10-12"
+  }
+ },
+ {
+  "name": "diff 9250: 92011, one block of the first gap (13-5/15-1)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92011",
+   "device": "2up",
+   "__csrf__": "{csrf}",
+   "range": "13-5/15-1"
+  }
+ },
+ {
+  "name": "diff 9250: 92011, a range in the unified renderer (left to PHP)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92011",
+   "device": "1up",
+   "__csrf__": "{csrf}",
+   "range": "13-5/13-5"
+  }
+ }
+]

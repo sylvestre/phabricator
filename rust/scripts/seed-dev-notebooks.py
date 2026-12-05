@@ -2,9 +2,13 @@
 """Uploads Jupyter notebooks through PHP's `file.upload`, as the owner of
 an API token, and prints their PHIDs: the files of
 `rust/parity/ajax/file-notebooks.json` and the notebook pages of
-`page-compare.py` (F149 to F153 on the copy they were checked on).
+`page-compare.py` (F149 to F153 on the copy they were checked on). With
+`--diff`, creates the diff of notebooks of
+`rust/parity/ajax/notebook-changesets.json` instead
+(`differential.createrawdiff`: diff 9250, changesets 92011 to 92013 there).
 
     rust/scripts/seed-dev-notebooks.py <api-token> [name...]
+    rust/scripts/seed-dev-notebooks.py <api-token> --diff
 
 `PHAB_COMPARE_PROXY` names another stack, as in `page-compare.py`.
 """
@@ -13,6 +17,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 
 PROXY = os.environ.get("PHAB_COMPARE_PROXY", "http://localhost:1090")
 
@@ -75,7 +80,98 @@ def upload(name, data):
     return json.loads(out)["result"]
 
 
+def nb(cells):
+    return json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": cells},
+                      indent=1) + "\n"
+
+
+def diff_code(source, count=None, outputs=()):
+    return {"cell_type": "code", "execution_count": count, "metadata": {}, "source": source,
+            "outputs": list(outputs)}
+
+
+def md(source):
+    return {"cell_type": "markdown", "metadata": {}, "source": source}
+
+
+def stream(text, name="stdout"):
+    return {"output_type": "stream", "name": name, "text": text}
+
+
+OLD = nb([
+    md(["# Title\n", "\n", "Intro paragraph about <data>.\n", "\n", "Second paragraph."]),
+    diff_code(["import numpy as np\n", "x = np.arange(10)\n", "print(x)"], 1, [stream(["[0 1]\n"])]),
+    diff_code(["y = 2\n", "z = y * 3"], 2, []),
+    md(["Unchanged words here."]),
+    diff_code(["a = 1\n", "b = 2\n", "c = 3\n", "d = 4\n", "e = 5\n", "f = 6\n", "g = 7"], 3, []),
+    md(["Untouched one."]),
+    md(["Untouched two."]),
+    md(["Untouched three."]),
+    md(["Untouched four."]),
+    md(["Untouched five."]),
+    md(["Untouched six."]),
+    diff_code(["%%bash\n", "ls -la"], 4, [stream("err\n", "stderr")]),
+    md(["Removed cell."]),
+])
+
+NEW = nb([
+    md(["# Title\n", "\n", "Intro paragraph about <new data>.\n", "\n", "Second paragraph."]),
+    diff_code(["import numpy as np\n", "x = np.arange(20)\n", "print(x)"], 1, [stream(["[0 1 2]\n"])]),
+    diff_code(["y = 2\n", "z = y * 3"], 2, []),
+    md(["Unchanged words here."]),
+    diff_code(["a = 1\n", "b = 2\n", "c = 3\n", "d = 4\n", "e = 5\n", "f = 6\n", "g = 8"], 3, []),
+    md(["Untouched one."]),
+    md(["Untouched two."]),
+    md(["Untouched three."]),
+    md(["Untouched four."]),
+    md(["Untouched five."]),
+    md(["Untouched six."]),
+    diff_code(["%%bash\n", "ls -l"], 5, [stream("err\n", "stderr")]),
+    {"cell_type": "raw", "metadata": {}, "source": ["raw text"]},
+    md(["An added cell."]),
+])
+
+CREATED = nb([md(["A new notebook."]), diff_code(["print(1)"], 1, [stream("1\n")])])
+
+
+def git_diff(files):
+    """A git diff of `files`: name -> (old text or None, new text or None)."""
+    with tempfile.TemporaryDirectory() as root:
+        run = lambda *args: subprocess.run(["git", "-C", root] + list(args), check=True,
+                                           capture_output=True, text=True).stdout
+        run("init", "-q")
+        run("config", "user.email", "a@b.c")
+        run("config", "user.name", "a")
+        for name, (old, _) in files.items():
+            if old is not None:
+                open(os.path.join(root, name), "w").write(old)
+        run("add", "-A")
+        run("commit", "-q", "--allow-empty", "-m", "old")
+        for name, (_, new) in files.items():
+            path = os.path.join(root, name)
+            if new is None:
+                os.unlink(path)
+            else:
+                open(path, "w").write(new)
+        run("add", "-A")
+        return run("diff", "--cached", "-U32767", "HEAD")
+
+
+def create(diff):
+    params = {"diff": diff, "viewPolicy": "users", "__conduit__": {"token": sys.argv[1]}}
+    out = subprocess.run(["curl", "-s", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
+                          "--data-urlencode", "params=" + json.dumps(params),
+                          "--data-urlencode", "output=json",
+                          "http://phabricator.test/api/differential.createrawdiff"],
+                         capture_output=True, text=True).stdout
+    return json.loads(out)["result"]
+
+
 def main():
+    if sys.argv[2:] == ["--diff"]:
+        print(create(git_diff({"analysis.ipynb": (OLD, NEW), "fresh.ipynb": (None, CREATED),
+                               "gone.ipynb": (CREATED, None)})))
+        return
     names = sys.argv[2:] or list(NOTEBOOKS)
     for name in names:
         data = json.dumps(NOTEBOOKS[name], indent=1).encode()

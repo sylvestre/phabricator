@@ -16,12 +16,15 @@
 //! test coverage shows in the side by side renderer's last column, and
 //! the property changes (file modes, MIME types, sizes) in a table above
 //! a top-level render. Both renderers are ported, the unified one with
-//! its simple mode (inline suggestions).
+//! its simple mode (inline suggestions). Notebooks render as the Jupyter
+//! engine's blocks (`renderDocumentEngineBlocks()`, [`Notebook`]), without
+//! inline comments.
 //! What isn't ported is left to PHP (`421`), before anything is written:
 //! other versions of the cache, view state the request changes or the
-//! cache doesn't hold (highlighting, encodings, document engines),
-//! document engines (Jupyter notebooks, JSON), binary and other non-text
-//! changesets, and text which isn't UTF-8.
+//! cache doesn't hold (highlighting, encodings, document engines), other
+//! document engines (JSON), notebooks with inline comments, in
+//! comparisons or alone on a page, binary and other non-text changesets,
+//! and text which isn't UTF-8.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -416,6 +419,9 @@ pub(crate) struct TwoUp<'a> {
     /// The comments by the line they display on, on each side.
     old_comments: HashMap<i64, Vec<usize>>,
     new_comments: HashMap<i64, Vec<usize>>,
+    /// Whether a document engine renders the blocks: its messages replace
+    /// the highlighting one (none for notebooks Rust renders).
+    document_blocks: bool,
 }
 
 /// A piece of the table: a row, or the comments of a scaffold, which PHP
@@ -509,15 +515,30 @@ impl TwoUp<'_> {
         len: i64,
         changeset_length: i64,
     ) -> String {
+        Self::render_show_context_links_of(meta, (top, len, changeset_length), false)
+    }
+
+    /// `renderShowContextLinks()` for lines, or for the blocks of a
+    /// document engine (`$is_blocks`).
+    fn render_show_context_links_of(
+        meta: &mut Resources,
+        (top, len, changeset_length): (i64, i64, i64),
+        is_blocks: bool,
+    ) -> String {
+        let (one, many) = if is_blocks {
+            ("Block", "Blocks")
+        } else {
+            ("Line", "Lines")
+        };
         let end = (top + len) - BLOCK_SIZE;
         let is_large_block = len > BLOCK_SIZE * 2;
         let block = number(BLOCK_SIZE);
         let mut links = Vec::new();
         if is_large_block {
             let text = if top == 0 {
-                format!("Show First {block} Lines")
+                format!("Show First {block} {many}")
             } else {
-                format!("\u{25B2} Show {block} Lines")
+                format!("\u{25B2} Show {block} {many}")
             };
             links.push(Self::render_show_context_link(
                 meta,
@@ -527,9 +548,9 @@ impl TwoUp<'_> {
             ));
         }
         let text = if len == 1 {
-            "Show Line".to_owned()
+            format!("Show {one}")
         } else {
-            format!("Show All {} Lines", number(len))
+            format!("Show All {} {many}", number(len))
         };
         links.push(Self::render_show_context_link(
             meta,
@@ -539,9 +560,9 @@ impl TwoUp<'_> {
         ));
         if is_large_block {
             let text = if top + len >= changeset_length {
-                format!("Show Last {block} Lines")
+                format!("Show Last {block} {many}")
             } else {
-                format!("\u{25BC} Show {block} Lines")
+                format!("\u{25BC} Show {block} {many}")
             };
             links.push(Self::render_show_context_link(
                 meta,
@@ -931,7 +952,7 @@ impl TwoUp<'_> {
                 _ => "This file uses an unknown character encoding.".to_owned(),
             });
         }
-        if self.cache.highlighting_disabled {
+        if self.cache.highlighting_disabled && !self.document_blocks {
             messages.push(format!(
                 "This file is larger than {}, so syntax highlighting is disabled by default.",
                 escape(&phab_app_files::format_bytes(HIGHLIGHT_BYTE_LIMIT))
@@ -1567,6 +1588,8 @@ pub(crate) struct Rendering<'a> {
     /// The right side's test coverage (`loadCoverage()`), which the side
     /// by side renderer shows.
     pub(crate) coverage: Option<&'a str>,
+    /// The blocks of a notebook the Jupyter engine renders.
+    pub(crate) notebook: Option<&'a Notebook>,
 }
 
 /// The inline comments the parser shows (`parseInlineComment()`), with
@@ -1824,6 +1847,7 @@ pub(crate) fn render_suggestion(
         comments: None,
         one_up: true,
         coverage: None,
+        notebook: None,
     };
     render_in_mode(&rendering, meta, true)
 }
@@ -1882,7 +1906,16 @@ fn render_in_mode(
         coverage: rendering.coverage.map(str::as_bytes),
         old_comments: HashMap::new(),
         new_comments: HashMap::new(),
+        document_blocks: rendering.notebook.is_some(),
     };
+    if let Some(notebook) = rendering.notebook {
+        // Without shields; the comments' blocks aren't ported.
+        if !comments.is_empty() {
+            return Err(unsupported("inline comments on notebooks"));
+        }
+        renderer.is_undershield = mask_force.is_empty() || is_top_level;
+        return renderer.render_notebook(meta, notebook, &request.range);
+    }
     if is_top_level && expanded == 0 {
         if cache.special("attr:moveaway") {
             return renderer.render_changeset_table(meta, "");
@@ -1931,7 +1964,7 @@ fn render_in_mode(
 
 /// `newChangesetResponse()`'s state of the changeset view.
 fn changeset_state(rendering: &Rendering<'_>) -> Result<Map<String, Value>, PageError> {
-    let engines = document_engine_keys(rendering.changeset, rendering.cache)?;
+    let (engines, _) = document_engine(rendering.changeset, rendering.cache)?;
     let mut state = Map::new();
     state.insert(
         "undoTemplates".to_owned(),
@@ -1944,7 +1977,10 @@ fn changeset_state(rendering: &Rendering<'_>) -> Result<Map<String, Value>, Page
     state.insert("highlight".to_owned(), Value::Null);
     state.insert("characterEncoding".to_owned(), Value::Null);
     state.insert("requestDocumentEngineKey".to_owned(), Value::Null);
-    state.insert("responseDocumentEngineKey".to_owned(), Value::Null);
+    state.insert(
+        "responseDocumentEngineKey".to_owned(),
+        json!(rendering.notebook.map(|_| "jupyter")),
+    );
     state.insert("availableDocumentEngineKeys".to_owned(), json!(engines));
     state.insert("isHidden".to_owned(), json!(rendering.is_hidden));
     Ok(state)
@@ -2023,6 +2059,38 @@ pub(crate) fn document_engine_keys(
     changeset: &Changeset,
     cache: &ParseCache,
 ) -> Result<Vec<&'static str>, PageError> {
+    match document_engine(changeset, cache)? {
+        (_, true) => Err(unsupported("changesets a document engine renders")),
+        (keys, false) => Ok(keys),
+    }
+}
+
+/// The old and the new side's text (`None`: the changeset has no such
+/// side).
+pub(crate) type NotebookTexts = (Option<String>, Option<String>);
+
+/// The texts the Jupyter engine diffs, when it renders the changeset
+/// (`None` for a side the changeset doesn't have).
+pub(crate) fn notebook_sides(
+    changeset: &Changeset,
+    cache: &ParseCache,
+) -> Result<Option<NotebookTexts>, PageError> {
+    Ok(match document_engine(changeset, cache)? {
+        (_, true) => Some((
+            changeset.has_old_state().then(|| document_data(&cache.old)),
+            changeset.has_new_state().then(|| document_data(&cache.new)),
+        )),
+        (_, false) => None,
+    })
+}
+
+/// `newDocumentEngine()`: the keys of the engines the state lists, and
+/// whether the Jupyter engine renders the changeset (a notebook it
+/// renders whole); changesets with file objects go to PHP.
+fn document_engine(
+    changeset: &Changeset,
+    cache: &ParseCache,
+) -> Result<(Vec<&'static str>, bool), PageError> {
     let has_file = |key: &str| {
         changeset
             .metadata
@@ -2047,10 +2115,10 @@ pub(crate) fn document_engine_keys(
     let jupyter = match (old, new) {
         (Some(old), Some(new)) => old && new,
         (Some(side), None) | (None, Some(side)) => side,
-        (None, None) => return Ok(vec!["source"]),
+        (None, None) => return Ok((vec!["source"], false)),
     };
     if !jupyter {
-        return Ok(vec!["source"]);
+        return Ok((vec!["source"], false));
     }
     // The best engine of the new side (or the old one): Jupyter's comes
     // first for a notebook (`/\.ipynb\z/i`) it renders whole.
@@ -2063,10 +2131,344 @@ pub(crate) fn document_engine_keys(
         && name.is_char_boundary(name.len() - 6)
         && name[name.len() - 6..].eq_ignore_ascii_case(".ipynb");
     let size = new_size.unwrap_or_else(|| document_data(&cache.old).len());
-    if notebook || size > 8 * 1024 * 1024 {
+    if size > 8 * 1024 * 1024 {
         return Err(unsupported("changesets a document engine renders"));
     }
-    Ok(vec!["jupyter", "source"])
+    Ok((vec!["jupyter", "source"], notebook))
+}
+
+/// A side of a row of a notebook's diff: its block's key, its type and
+/// content, and the classes of its content's cell.
+#[derive(Debug, Clone)]
+pub(crate) struct NotebookSide {
+    key: usize,
+    kind: Option<phab_diff::parser::LineType>,
+    content: String,
+    /// The classes of a block diff (`newBlockDiffViews()`), when both
+    /// sides changed.
+    diff_classes: Option<Vec<&'static str>>,
+}
+
+/// A row of a notebook's diff (`newTwoUpLayout()`, before revealing and
+/// slicing), rendered.
+#[derive(Debug, Clone)]
+pub(crate) struct NotebookRow {
+    visible: bool,
+    old: Option<NotebookSide>,
+    new: Option<NotebookSide>,
+}
+
+/// A changeset the Jupyter engine renders: its blocks' rows.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Notebook {
+    rows: Vec<NotebookRow>,
+}
+
+/// The rows of a notebook's diff, from the texts of its sides (`None`: a
+/// side the changeset doesn't have): `newEngineBlocks()` and
+/// `newTwoUpLayout()`, each block's content view, and the block diff of
+/// rows changed on both sides. Runs Pygments and `diff`: call it from a
+/// blocking task.
+pub(crate) fn notebook(
+    engine: &phab_remarkup::syntax::Engine,
+    command: &phab_diff::realign::DiffCommand,
+    (old, new): (Option<&str>, Option<&str>),
+) -> Result<Notebook, PageError> {
+    let blocks = |data: Option<&str>| match data {
+        Some(data) => crate::jupyter::diff_blocks(engine, data),
+        None => Ok(Vec::new()),
+    };
+    let fallback = |reason: crate::jupyter::Unsupported| unsupported(reason.0);
+    let (old_blocks, new_blocks) = (
+        blocks(old).map_err(fallback)?,
+        blocks(new).map_err(fallback)?,
+    );
+    let hashes = |blocks: &[crate::jupyter::DiffBlock]| -> Vec<String> {
+        blocks.iter().map(|block| block.hash.clone()).collect()
+    };
+    let layout =
+        phab_diff::blocks::two_up_layout(&hashes(&old_blocks), &hashes(&new_blocks), command)
+            .map_err(|_| unsupported("notebook diffs Rust failed to align"))?;
+    let removed = Some(phab_diff::parser::LineType::Removed);
+    let added = Some(phab_diff::parser::LineType::Added);
+    let mut rows = Vec::with_capacity(layout.len());
+    for row in layout {
+        let old = row.old.map(|(index, kind)| (&old_blocks[index], kind));
+        let new = row.new.map(|(index, kind)| (&new_blocks[index], kind));
+        let side = |(block, kind): (&crate::jupyter::DiffBlock, _),
+                    content: String,
+                    diff_classes: Option<Vec<&'static str>>| NotebookSide {
+            key: block.key,
+            kind,
+            content,
+            diff_classes,
+        };
+        let (old, new) = match (old, new) {
+            (Some(old), Some(new)) if old.1 == removed && new.1 == added => {
+                let diff =
+                    crate::jupyter::block_diff(engine, command, old.0, new.0).map_err(fallback)?;
+                (
+                    Some(side(old, diff.old.0, Some(diff.old.1))),
+                    Some(side(new, diff.new.0, Some(diff.new.1))),
+                )
+            }
+            (old, new) => {
+                let content = |side_block: Option<(&crate::jupyter::DiffBlock, _)>| {
+                    side_block
+                        .map(|side_block| {
+                            crate::jupyter::block_content(engine, side_block.0)
+                                .map(|content| side(side_block, content, None))
+                        })
+                        .transpose()
+                };
+                (
+                    content(old).map_err(fallback)?,
+                    content(new).map_err(fallback)?,
+                )
+            }
+        };
+        rows.push(NotebookRow {
+            visible: row.visible,
+            old,
+            new,
+        });
+    }
+    Ok(Notebook { rows })
+}
+
+impl Notebook {
+    /// `setRevealedIndexes()` and `setRange()` of the request, then the
+    /// layout's rows with their indexes (`sliceRows()` keeps them).
+    fn layout(&self, (range_start, range_len, mask_force): &Range) -> Vec<(usize, NotebookRow)> {
+        let mut rows: Vec<(usize, NotebookRow)> = self.rows.iter().cloned().enumerate().collect();
+        for index in mask_force {
+            if let Some((_, row)) = usize::try_from(*index)
+                .ok()
+                .and_then(|index| rows.get_mut(index))
+            {
+                row.visible = true;
+            }
+        }
+        if range_start.is_none() && range_len.is_none() {
+            return rows;
+        }
+        let min = usize::try_from(range_start.unwrap_or(0)).unwrap_or(0);
+        let max = range_len.map(|len| range_start.unwrap_or(0) + len);
+        let take = max.map_or(usize::MAX, |max| {
+            usize::try_from(max).unwrap_or(0).saturating_sub(min)
+        });
+        rows.into_iter().skip(min).take(take).collect()
+    }
+}
+
+/// `parseRangeSpecification()`'s range and rows to show.
+type Range = (Option<i64>, Option<i64>, Vec<i64>);
+
+impl TwoUp<'_> {
+    /// The changeset keys of the line IDs (`C<id>OL`, `C<vs>NL`): the
+    /// reference's, the left side's being the right's when it has none.
+    fn notebook_keys(&self) -> (String, String) {
+        let mut parts = self.reference.split('/');
+        let id = parts.next().unwrap_or_default().to_owned();
+        let vs = match parts.next() {
+            Some(vs) if !vs.is_empty() && vs != "0" => vs.to_owned(),
+            _ => id.clone(),
+        };
+        (vs, id)
+    }
+
+    /// `renderDocumentEngineBlocks()` of the side by side or the unified
+    /// renderer, without inline comments.
+    fn render_notebook(
+        &self,
+        meta: &mut Resources,
+        notebook: &Notebook,
+        range: &Range,
+    ) -> Result<String, PageError> {
+        let layout = notebook.layout(range);
+        let (old_key, new_key) = self.notebook_keys();
+        let cell = |id: Option<String>, key: Option<usize>| {
+            let mut attributes = String::new();
+            if let Some(id) = id {
+                let _ = write!(attributes, " id=\"{id}\"");
+            }
+            if let Some(key) = key {
+                let _ = write!(attributes, " data-n=\"{key}\"");
+            }
+            format!("<td{attributes} class=\"n\"></td>")
+        };
+        let id = |prefix: &str, side: &str, key: usize| format!("C{prefix}{side}{key}");
+        let mut html = String::new();
+        if self.one_up {
+            Self::render_notebook_one_up(&layout, (&old_key, &new_key), &mut html)?;
+        } else {
+            let available = notebook.rows.len();
+            let mut gap: Vec<usize> = Vec::new();
+            for (index, row) in &layout {
+                if !row.visible {
+                    gap.push(*index);
+                    continue;
+                }
+                if let Some(top) = gap.first() {
+                    html.push_str(&Self::render_notebook_gap(meta, *top, gap.len(), available));
+                    gap.clear();
+                }
+                let classes = |side: &NotebookSide, kind, full: [&'static str; 2]| {
+                    let mut classes = match &side.diff_classes {
+                        Some(classes) => classes.clone(),
+                        None if side.kind == kind => full.to_vec(),
+                        None => Vec::new(),
+                    };
+                    classes.push("diff-flush");
+                    classes.join(" ")
+                };
+                let removed = Some(phab_diff::parser::LineType::Removed);
+                let added = Some(phab_diff::parser::LineType::Added);
+                let (old_cell, old_content) = match &row.old {
+                    Some(side) => (
+                        cell(Some(id(&old_key, "OL", side.key)), Some(side.key)),
+                        format!(
+                            "<td class=\"{}\" data-copy-mode=\"copy-l\">{}</td>",
+                            classes(side, removed, ["old", "old-full"]),
+                            side.content
+                        ),
+                    ),
+                    None => (
+                        cell(None, None),
+                        "<td class=\"diff-flush\" data-copy-mode=\"copy-l\"></td>".to_owned(),
+                    ),
+                };
+                let (new_cell, new_content) = match &row.new {
+                    Some(side) => (
+                        cell(Some(id(&new_key, "NL", side.key)), Some(side.key)),
+                        format!(
+                            "<td class=\"{}\" colspan=\"2\" data-copy-mode=\"copy-r\">{}</td>",
+                            classes(side, added, ["new", "new-full"]),
+                            side.content
+                        ),
+                    ),
+                    None => (
+                        cell(None, None),
+                        "<td class=\"diff-flush\" colspan=\"2\" data-copy-mode=\"copy-r\"></td>"
+                            .to_owned(),
+                    ),
+                };
+                let _ = write!(
+                    html,
+                    "<tr>{old_cell}{old_content}{new_cell}<td class=\"copy\"></td>{new_content}\
+                     </tr>"
+                );
+            }
+            if let Some(top) = gap.first() {
+                html.push_str(&Self::render_notebook_gap(meta, *top, gap.len(), available));
+            }
+        }
+        let table = self.wrap_change_in_table(&html);
+        self.render_changeset_table(meta, &table)
+    }
+
+    /// The unified renderer's rows: unchanged blocks, then each run of
+    /// changes as its old blocks and its new ones.
+    fn render_notebook_one_up(
+        layout: &[(usize, NotebookRow)],
+        (old_key, new_key): (&str, &str),
+        html: &mut String,
+    ) -> Result<(), PageError> {
+        // The layout is indexed by position: a slice of it isn't.
+        if layout
+            .iter()
+            .enumerate()
+            .any(|(position, (index, _))| position != *index)
+        {
+            return Err(unsupported("ranges of notebooks in the unified renderer"));
+        }
+        let unchanged = |row: &NotebookRow| matches!((&row.old, &row.new), (Some(old), Some(new)) if old.kind.is_none() && new.kind.is_none());
+        let mut order: Vec<(&str, usize)> = Vec::new();
+        let count = layout.len();
+        let mut ii = 0;
+        while ii < count {
+            let start = ii;
+            let mut jj = ii;
+            while jj < count && unchanged(&layout[jj].1) {
+                order.push(("unchanged", jj));
+                jj += 1;
+            }
+            ii = jj;
+            let mut kk = ii;
+            while kk < count && !unchanged(&layout[kk].1) {
+                order.push(("old", kk));
+                kk += 1;
+            }
+            jj = ii;
+            while jj < count && !unchanged(&layout[jj].1) {
+                order.push(("new", jj));
+                jj += 1;
+            }
+            ii = jj;
+            if ii == start {
+                return Err(unsupported("notebook layouts PHP fails on"));
+            }
+        }
+        for (row_type, at) in order {
+            let row = &layout[at].1;
+            let mut old_key_n = row.old.as_ref().map(|side| side.key);
+            let mut new_key_n = row.new.as_ref().map(|side| side.key);
+            let (content, mut classes): (&str, Vec<&'static str>) =
+                match (row_type, &row.old, &row.new) {
+                    ("unchanged", Some(old), _) => (&old.content, Vec::new()),
+                    ("old", Some(old), Some(_)) => {
+                        (&old.content, old.diff_classes.clone().unwrap_or_default())
+                    }
+                    ("new", Some(_), Some(new)) => {
+                        (&new.content, new.diff_classes.clone().unwrap_or_default())
+                    }
+                    ("old", Some(old), None) => {
+                        new_key_n = None;
+                        (&old.content, vec!["old", "old-full"])
+                    }
+                    ("new", None, Some(new)) => {
+                        old_key_n = None;
+                        (&new.content, vec!["new", "new-full"])
+                    }
+                    _ => continue,
+                };
+            classes.push("diff-flush");
+            let number = |prefix: &str, side: &str, key: Option<usize>| match key {
+                Some(key) => {
+                    format!("<td id=\"C{prefix}{side}{key}\" data-n=\"{key}\" class=\"n\"></td>")
+                }
+                None => "<td class=\"n\"></td>".to_owned(),
+            };
+            let _ = write!(
+                html,
+                "<tr>{}{}<td class=\"copy\"></td><td class=\"{}\" \
+                 data-copy-mode=\"copy-unified\">{content}</td></tr>",
+                number(old_key, "OL", old_key_n),
+                number(new_key, "NL", new_key_n),
+                classes.join(" ")
+            );
+        }
+        Ok(())
+    }
+
+    /// `renderDocumentEngineGap()`: the links showing hidden blocks.
+    fn render_notebook_gap(
+        meta: &mut Resources,
+        top: usize,
+        len: usize,
+        available: usize,
+    ) -> String {
+        let as_i64 = |value: usize| i64::try_from(value).unwrap_or(i64::MAX);
+        let links = Self::render_show_context_links_of(
+            meta,
+            (as_i64(top), as_i64(len), as_i64(available)),
+            true,
+        );
+        format!(
+            "<tr data-sigil=\"context-target\"><td colspan=\"6\" class=\"show-more\">{links}\
+             </td></tr>"
+        )
+    }
 }
 
 #[cfg(test)]
@@ -2182,9 +2584,60 @@ mod tests {
             Ok(vec!["source"])
         );
         assert_eq!(keys(&changeset, &cache("x\n", "[1]\n")), Ok(vec!["source"]));
-        // A notebook renders with the Jupyter engine: PHP's.
+        // A notebook renders with the Jupyter engine, from both sides'
+        // texts.
         changeset.filename = "notes.IPYNB".to_owned();
         assert!(keys(&changeset, &cache("{}", "{}")).is_err());
+        assert_eq!(
+            notebook_sides(&changeset, &cache("{}", "[]")).map_err(|error| format!("{error:?}")),
+            Ok(Some((Some("{}".to_owned()), Some("[]".to_owned()))))
+        );
+    }
+
+    #[test]
+    fn notebooks_diff_by_blocks() {
+        let engine = phab_remarkup::syntax::Engine::new(None, &[]).unwrap();
+        let notebook_of = |cells: &str| format!("{{\"nbformat\": 4, \"cells\": [{cells}]}}");
+        let markdown =
+            |text: &str| format!("{{\"cell_type\": \"markdown\", \"source\": \"{text}\"}}");
+        let old = notebook_of(&[markdown("a b"), markdown("same"), markdown("x")].join(", "));
+        let new = notebook_of(&[markdown("a c"), markdown("same")].join(", "));
+        let notebook = notebook(
+            &engine,
+            &phab_diff::realign::DiffCommand::default(),
+            (Some(&old), Some(&new)),
+        )
+        .unwrap();
+        assert_eq!(notebook.rows.len(), 3);
+        let changed = &notebook.rows[0];
+        let old_side = changed.old.as_ref().unwrap();
+        assert_eq!(old_side.diff_classes, Some(vec!["old"]));
+        assert!(
+            old_side.content.contains(
+                "<div class=\"jupyter-cell-markdown\"><span class=\"bright\">a b</span></div>"
+            ),
+            "{}",
+            old_side.content
+        );
+        let removed = &notebook.rows[2];
+        assert!(removed.new.is_none());
+        assert_eq!(removed.old.as_ref().unwrap().key, 3);
+        // Revealing and slicing keep the rows' indexes.
+        let layout = notebook.layout(&(Some(1), Some(1), vec![]));
+        assert_eq!(layout.len(), 1);
+        assert_eq!(layout[0].0, 1);
+        // An added notebook has no old blocks.
+        let added = notebook_fn_added(&engine, &new);
+        assert!(added.rows.iter().all(|row| row.old.is_none()));
+    }
+
+    fn notebook_fn_added(engine: &phab_remarkup::syntax::Engine, new: &str) -> Notebook {
+        notebook(
+            engine,
+            &phab_diff::realign::DiffCommand::default(),
+            (None, Some(new)),
+        )
+        .unwrap()
     }
 
     #[test]
