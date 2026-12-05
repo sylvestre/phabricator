@@ -192,6 +192,17 @@ STORY_PAGES = ["/p/alice/", "/p/bob/", "/p/carol/", "/p/dave/"]
 FILE_PAGES = ["/F1", "/F5", "/F42", "/F43", "/F44", "/F46", "/F52", "/F54", "/F56", "/F57",
               "/F99", "/F147", "/file/view/1/"]
 
+# The edit forms of revisions (D51's custom policy lets only alice see
+# it), the create form without a diff and the dialog of a diff already
+# attached.
+REVISION_EDIT_PAGES = [
+    "/differential/revision/edit/1/", "/differential/revision/edit/2/",
+    "/differential/revision/edit/7/", "/differential/revision/edit/50/",
+    "/differential/revision/edit/54/", "/differential/revision/edit/9112/",
+    "/differential/revision/edit/9115/", "/differential/revision/edit/9158/",
+    "/differential/revision/edit/", "/differential/revision/attach/1/to/1/",
+]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -212,19 +223,20 @@ PHABRICATOR_PAGES = [
     "/D51",
 ] + (REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("alice") + LIST_PAGES
      + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_ADJACENT_PAGES
-     + STORY_PAGES)
+     + STORY_PAGES + REVISION_EDIT_PAGES + ["/differential/revision/edit/51/"])
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
     "alice": PHABRICATOR_PAGES,
     "emilio": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("emilio") + LIST_PAGES
-    + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES,
+    + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
-    + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES,
+    + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
-    "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"],
+    "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
+    + REVISION_EDIT_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

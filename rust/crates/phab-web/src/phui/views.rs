@@ -818,6 +818,75 @@ pub(crate) fn crumbs(
     div(class, &format!("{action_view}{rendered}"))
 }
 
+/// `AphrontDialogView` as a form, with paragraphs and a cancel button,
+/// shown as a page (`PhabricatorController::willSendResponse()`).
+#[derive(Debug, Clone)]
+pub(crate) struct Dialog {
+    pub(crate) title: String,
+    /// `setSubmitURI()`: the request's path.
+    pub(crate) submit_uri: String,
+    pub(crate) paragraphs: Vec<String>,
+    pub(crate) cancel_uri: String,
+    pub(crate) cancel_text: String,
+}
+
+impl Dialog {
+    /// `render()`: the buttons, then the header and the body, in the
+    /// form.
+    pub(crate) fn render(&self, resources: &mut Resources, csrf_token: &str) -> String {
+        resources.require("aphront-dialog-view-css");
+        let cancel = javelin_tag(
+            resources,
+            "a",
+            Attrs::new()
+                .with("href", &self.cancel_uri)
+                .with("class", "button button-grey")
+                .with("name", "__cancel__")
+                .with("sigil", "jx-workflow-button")
+                .with("meta", A::Meta(json!([]))),
+            Some(&escape(&self.cancel_text)),
+        );
+        let hidden = phutil_tag(
+            "input",
+            &Attrs::new()
+                .with("type", "hidden")
+                .with("name", "__dialog__")
+                .with("value", "1"),
+            None,
+        );
+        let paragraphs: String = self
+            .paragraphs
+            .iter()
+            .map(|paragraph| {
+                phutil_tag(
+                    "p",
+                    &Attrs::new().with("class", "aphront-dialog-view-paragraph"),
+                    Some(&escape(paragraph)),
+                )
+            })
+            .collect();
+        let header = Header::new(self.title.clone()).render(resources);
+        let content = format!(
+            "{hidden}{}{}{}",
+            div("aphront-dialog-head", &header),
+            div("aphront-dialog-body grouped", &paragraphs),
+            div("aphront-dialog-tail grouped", &cancel)
+        );
+        super::page::form(
+            resources,
+            csrf_token,
+            Attrs::new()
+                .with("action", &self.submit_uri)
+                .with("method", "POST")
+                .with("id", A::Null)
+                .with("class", "aphront-dialog-view ")
+                .with("sigil", "jx-dialog")
+                .with("role", "dialog"),
+            &content,
+        )
+    }
+}
+
 /// `PHUIHeaderView`.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Header {
@@ -1744,6 +1813,29 @@ pub(crate) fn two_column(
 /// pages, the edit engine's forms), both rendered by the caller.
 pub(crate) fn two_column_footer(resources: &mut Resources, header: &str, footer: &str) -> String {
     two_column_with_footer(resources, &[], "", "", header, footer)
+}
+
+/// `PHUITwoColumnView` without a header, with a footer (an edit engine's
+/// form).
+pub(crate) fn two_column_without_header(resources: &mut Resources, footer: &str) -> String {
+    resources.require("phui-two-column-view-css");
+    let main = div("phui-main-column", "");
+    let side = div("phui-side-column", "");
+    let table = div(
+        "phui-two-column-content",
+        &div("phui-two-column-row grouped", &format!("{side}{main}")),
+    );
+    let footer = div("phui-two-column-content phui-two-column-footer", footer);
+    let container = div("phui-two-column-container", &format!("{table}{footer}"));
+    TagView::default().render(
+        resources,
+        "div",
+        Attrs::new().with(
+            "class",
+            "phui-two-column-view phui-side-column-right without-header",
+        ),
+        Some(&container),
+    )
 }
 
 /// `PHUITwoColumnView` with a header, tabs and a footer (Diffusion's

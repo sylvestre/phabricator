@@ -14,15 +14,17 @@ pub(crate) struct Token {
     pub(crate) value: String,
     pub(crate) icon: Option<String>,
     pub(crate) color: Option<String>,
-    /// `object` or `function`.
+    /// `object`, `function` or `disabled`.
     pub(crate) kind: &'static str,
 }
 
 impl Token {
     fn render(&self, resources: &mut Resources, input_name: &str) -> String {
         let mut classes = vec!["jx-tokenizer-token".to_owned()];
-        if self.kind == "function" {
-            classes.push("jx-tokenizer-token-function".to_owned());
+        match self.kind {
+            "function" => classes.push("jx-tokenizer-token-function".to_owned()),
+            "disabled" => classes.push("jx-tokenizer-token-disabled".to_owned()),
+            _ => {}
         }
         classes.push(self.color.clone().unwrap_or_default());
         let icon = self.icon.as_ref().map(|icon| {
@@ -62,6 +64,16 @@ impl Token {
 /// Options of a select, in an `<optgroup>` when they have a label: their
 /// values and labels.
 pub(crate) type OptionGroup = (Option<String>, Vec<(String, String)>);
+
+/// An option of a policy control: its key, name and icon, and its sort
+/// key (`None` for the placeholders).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PolicyChoice {
+    pub(crate) key: String,
+    pub(crate) name: String,
+    pub(crate) icon: String,
+    pub(crate) sort: Option<String>,
+}
 
 /// A form control.
 #[derive(Debug, Clone)]
@@ -111,6 +123,51 @@ pub(crate) enum Control {
     },
     Submit {
         value: String,
+    },
+    /// `AphrontFormSubmitControl` with a cancel button (`addCancelButton()`).
+    SubmitCancel {
+        value: String,
+        cancel_uri: String,
+    },
+    /// The text control of an edit field: "Required" for a required
+    /// field, and a caption (HTML).
+    EditText {
+        label: String,
+        name: String,
+        value: Option<String>,
+        required: bool,
+        caption: Option<String>,
+    },
+    /// The tokenizer of an edit field (`PhabricatorTokenizerEditField`):
+    /// its limit (`1` for single values) and initial values, sent back as
+    /// `<name>.initial[]`.
+    EditTokenizer {
+        label: String,
+        name: String,
+        datasource: String,
+        placeholder: String,
+        tokens: Vec<Token>,
+        limit: Option<i64>,
+        initial: Vec<String>,
+    },
+    /// `PhabricatorRemarkupControl` of an edit field.
+    Remarkup {
+        label: String,
+        name: String,
+        value: String,
+        required: bool,
+        chunk_threshold: Option<i64>,
+    },
+    /// `AphrontFormPolicyControl`: the options' groups (policy types) in
+    /// order, the value, the capability and the custom policy dialog's
+    /// URI (`/policy/edit/<context>/`).
+    Policy {
+        label: String,
+        name: String,
+        value: String,
+        capability: String,
+        groups: Vec<(&'static str, Vec<PolicyChoice>)>,
+        edit_uri: String,
     },
     /// `AphrontFormSelectControl` whose options may sit in `<optgroup>`s:
     /// the groups with a label are optgroups, the others options.
@@ -191,6 +248,10 @@ impl Control {
     fn label(&self) -> Option<&str> {
         match self {
             Self::Text { label, .. }
+            | Self::EditText { label, .. }
+            | Self::EditTokenizer { label, .. }
+            | Self::Remarkup { label, .. }
+            | Self::Policy { label, .. }
             | Self::Tokenizer { label, .. }
             | Self::Select { label, .. }
             | Self::Checkboxes { label, .. }
@@ -199,14 +260,16 @@ impl Control {
             | Self::Static { label, .. }
             | Self::Markup { label, .. }
             | Self::FlagColors { label, .. } => Some(label),
-            Self::Submit { .. } | Self::Instructions(_) => None,
+            Self::Submit { .. } | Self::SubmitCancel { .. } | Self::Instructions(_) => None,
         }
     }
 
     fn custom_class(&self) -> &'static str {
         match self {
-            Self::Text { .. } => "aphront-form-control-text",
-            Self::Tokenizer { .. } => "aphront-form-control-tokenizer",
+            Self::Text { .. } | Self::EditText { .. } => "aphront-form-control-text",
+            Self::Tokenizer { .. } | Self::EditTokenizer { .. } => "aphront-form-control-tokenizer",
+            Self::Remarkup { .. } => "aphront-form-control-textarea",
+            Self::Policy { .. } => "aphront-form-control-policy",
             Self::Select { .. } | Self::SelectGroups { .. } => "aphront-form-control-select",
             Self::Static { .. } => "aphront-form-control-static",
             Self::Markup { .. } => "aphront-form-control-markup",
@@ -214,7 +277,23 @@ impl Control {
             Self::Instructions(_) => "",
             Self::Checkboxes { .. } => "aphront-form-control-checkbox",
             Self::Date { .. } => "aphront-form-control-date",
-            Self::Submit { .. } => "aphront-form-control-submit",
+            Self::Submit { .. } | Self::SubmitCancel { .. } => "aphront-form-control-submit",
+        }
+    }
+
+    /// Whether the control shows "Required" (`setError(true)`).
+    fn required(&self) -> bool {
+        matches!(
+            self,
+            Self::EditText { required: true, .. } | Self::Remarkup { required: true, .. }
+        )
+    }
+
+    /// The caption, as HTML.
+    fn caption(&self) -> Option<&str> {
+        match self {
+            Self::EditText { caption, .. } => caption.as_deref(),
+            _ => None,
         }
     }
 
@@ -224,6 +303,73 @@ impl Control {
     )]
     fn input(&self, resources: &mut Resources, id: &str, user_name: &str) -> String {
         match self {
+            Self::EditText { name, value, .. } => javelin_tag(
+                resources,
+                "input",
+                Attrs::new()
+                    .with("type", "text")
+                    .with("name", name)
+                    .with("value", value.clone())
+                    .with("id", id),
+                None,
+            ),
+            Self::EditTokenizer {
+                name,
+                datasource,
+                placeholder,
+                tokens,
+                limit,
+                initial,
+                ..
+            } => edit_tokenizer(
+                resources,
+                (id, user_name),
+                (name, datasource, placeholder),
+                tokens,
+                (*limit, initial),
+            ),
+            Self::Remarkup {
+                name,
+                value,
+                chunk_threshold,
+                ..
+            } => super::comment::remarkup_input(
+                resources,
+                &super::comment::RemarkupInput {
+                    name,
+                    id,
+                    value,
+                    chunk_threshold: *chunk_threshold,
+                    can_pin: false,
+                },
+            ),
+            Self::Policy {
+                name,
+                value,
+                capability,
+                groups,
+                edit_uri,
+                ..
+            } => policy_input(resources, (name, value, capability), groups, edit_uri),
+            Self::SubmitCancel { value, cancel_uri } => {
+                let submit = javelin_tag(
+                    resources,
+                    "button",
+                    Attrs::new()
+                        .with("type", "submit")
+                        .with("name", "__submit__")
+                        .with("sigil", A::Null)
+                        .with("disabled", A::Null),
+                    Some(&escape(value)),
+                );
+                let cancel = Button {
+                    text: Some("Cancel".to_owned()),
+                    color: Some("grey"),
+                    icon_last: true,
+                    ..Button::link(cancel_uri.clone())
+                };
+                format!("{submit}{}", cancel.render(resources))
+            }
             Self::Text {
                 name,
                 value,
@@ -606,19 +752,32 @@ impl Control {
         let id = resources.unique_id();
         let input = div("aphront-form-input", &self.input(resources, &id, user_name));
         let mut custom_class = self.custom_class().to_owned();
+        let error = if self.required() {
+            phutil_tag(
+                "span",
+                &Attrs::new().with("class", "aphront-form-error aphront-form-required"),
+                Some("Required"),
+            )
+        } else {
+            String::new()
+        };
         let label = match self.label() {
             Some(label) if !label.is_empty() => phutil_tag(
                 "label",
                 &Attrs::new()
                     .with("class", "aphront-form-label")
                     .with("for", &id),
-                Some(&escape(label)),
+                Some(&format!("{}{error}", escape(label))),
             ),
             _ => {
                 custom_class.push_str(" aphront-form-control-nolabel");
                 String::new()
             }
         };
+        let caption = self
+            .caption()
+            .map(|caption| div("aphront-form-caption", caption))
+            .unwrap_or_default();
         phutil_tag(
             "div",
             &Attrs::new()
@@ -628,9 +787,218 @@ impl Control {
                 )
                 .with("id", A::Null)
                 .with("style", A::Null),
-            Some(&format!("{label}{input}")),
+            Some(&format!("{label}{error}{input}{caption}")),
         )
     }
+}
+
+/// `AphrontFormTokenizerControl::renderInput()` of an edit field.
+fn edit_tokenizer(
+    resources: &mut Resources,
+    (id, user_name): (&str, &str),
+    (name, datasource, placeholder): (&str, &str, &str),
+    tokens: &[Token],
+    (limit, initial): (Option<i64>, &[String]),
+) -> String {
+    let browse = format!("/typeahead/browse/{datasource}/");
+    let map = |field: &dyn Fn(&Token) -> Value| -> Value {
+        if tokens.is_empty() {
+            return json!([]);
+        }
+        Value::Object(
+            tokens
+                .iter()
+                .map(|token| (token.key.clone(), field(token)))
+                .collect::<Map<String, Value>>(),
+        )
+    };
+    resources.init_behavior_with(
+        "aphront-basic-tokenizer",
+        json!({
+            "id": id,
+            "src": format!("/typeahead/class/{datasource}/"),
+            "value": map(&|token| json!(token.value)),
+            "icons": map(&|token| json!(token.icon)),
+            "types": map(&|token| json!(token.kind)),
+            "colors": map(&|token| json!(token.color)),
+            "availabilityColors": map(&|_| Value::Null),
+            "limit": limit,
+            "username": user_name,
+            "placeholder": placeholder,
+            "browseURI": browse,
+            "disabled": null,
+        }),
+    );
+    // `AphrontTokenizerTemplateView`.
+    resources.require("aphront-tokenizer-control-css");
+    let mut content: String = tokens
+        .iter()
+        .map(|token| token.render(resources, name))
+        .collect();
+    content.push_str(&javelin_tag(
+        resources,
+        "input",
+        Attrs::new()
+            .with("mustcapture", true)
+            .with("name", name)
+            .with("class", "jx-tokenizer-input")
+            .with("sigil", "tokenizer-input")
+            .with("style", "width: 0px;")
+            .with("disabled", "disabled")
+            .with("type", "text"),
+        None,
+    ));
+    content.push_str(&phutil_tag(
+        "div",
+        &Attrs::new().with("style", "clear: both;"),
+        Some(""),
+    ));
+    let container = javelin_tag(
+        resources,
+        "div",
+        Attrs::new()
+            .with("id", id)
+            .with("class", "jx-tokenizer-container")
+            .with("sigil", "tokenizer-container"),
+        Some(&content),
+    );
+    let mut button = Button {
+        icon: Some(Icon::new("fa-search")),
+        color: Some("grey"),
+        ..Button::default()
+    };
+    button.tag = "a";
+    button
+        .view
+        .classes
+        .push("tokenizer-browse-button".to_owned());
+    button.view.sigils.push("tokenizer-browse".to_owned());
+    let browse_button = button.render(resources);
+    let initial: String = initial
+        .iter()
+        .map(|value| {
+            phutil_tag(
+                "input",
+                &Attrs::new()
+                    .with("type", "hidden")
+                    .with("name", format!("{name}.initial[]"))
+                    .with("value", value),
+                None,
+            )
+        })
+        .collect();
+    javelin_tag(
+        resources,
+        "div",
+        Attrs::new()
+            .with("class", "jx-tokenizer-frame has-browse")
+            .with("sigil", "tokenizer-frame"),
+        Some(&format!("{container}{browse_button}{initial}")),
+    )
+}
+
+/// `PhabricatorPolicyType::getPolicyTypeName()`.
+fn policy_type_name(kind: &str) -> &'static str {
+    match kind {
+        "global" => "Basic Policies",
+        "object" => "Object Policies",
+        "user" => "User Policies",
+        "custom" => "Advanced",
+        "project" => "Members of Project...",
+        _ => "Other Policies",
+    }
+}
+
+/// `AphrontFormPolicyControl::renderInput()` without spaces.
+fn policy_input(
+    resources: &mut Resources,
+    (name, value, capability): (&str, &str, &str),
+    groups: &[(&'static str, Vec<PolicyChoice>)],
+    edit_uri: &str,
+) -> String {
+    let control_id = resources.unique_id();
+    let input_id = resources.unique_id();
+    let mut options = Map::new();
+    let mut order = Map::new();
+    let mut labels = Map::new();
+    for (kind, choices) in groups {
+        for choice in choices {
+            let mut option = Map::new();
+            option.insert("name".to_owned(), json!(choice.name));
+            option.insert("full".to_owned(), json!(choice.name));
+            option.insert("icon".to_owned(), json!(choice.icon));
+            if let Some(sort) = &choice.sort {
+                option.insert("sort".to_owned(), json!(sort));
+            }
+            options.insert(choice.key.clone(), Value::Object(option));
+        }
+        order.insert(
+            (*kind).to_owned(),
+            json!(choices.iter().map(|choice| &choice.key).collect::<Vec<_>>()),
+        );
+        labels.insert((*kind).to_owned(), json!(policy_type_name(kind)));
+    }
+    let selected = groups
+        .iter()
+        .flat_map(|(_, choices)| choices)
+        .find(|choice| choice.key == value);
+    resources.init_behavior_with(
+        "policy-control",
+        json!({
+            "controlID": control_id,
+            "inputID": input_id,
+            "options": options,
+            "groups": groups.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(),
+            "order": order,
+            "labels": labels,
+            "value": value,
+            "capability": capability,
+            "editURI": edit_uri,
+            "customKey": "select:custom",
+            "projectKey": "select:project",
+            "disabled": null,
+        }),
+    );
+    let caret = phutil_tag("span", &Attrs::new().with("class", "caret"), Some(""));
+    let (icon, label) = match selected {
+        Some(choice) => (
+            Icon::new(choice.icon.clone()).render(resources),
+            escape(&choice.name),
+        ),
+        None => (String::new(), String::new()),
+    };
+    let label = javelin_tag(
+        resources,
+        "span",
+        Attrs::new()
+            .with("sigil", "policy-label")
+            .with("class", "phui-button-text"),
+        Some(&format!("{icon}{label}")),
+    );
+    let button = javelin_tag(
+        resources,
+        "a",
+        Attrs::new()
+            .with(
+                "class",
+                "button button-grey dropdown has-icon has-text policy-control",
+            )
+            .with("href", "#")
+            .with("mustcapture", true)
+            .with("sigil", "policy-control")
+            .with("id", &control_id),
+        Some(&format!("{caret}{label}")),
+    );
+    let input = phutil_tag(
+        "input",
+        &Attrs::new()
+            .with("type", "hidden")
+            .with("id", &input_id)
+            .with("name", name)
+            .with("value", value),
+        None,
+    );
+    phutil_tag("div", &Attrs::new(), Some(&format!("{button}{input}")))
 }
 
 /// `AphrontFormView::render()`: a form posted to `action`.

@@ -474,7 +474,7 @@ pub(crate) async fn load_handles<S: WebState>(
 }
 
 /// Whether Spaces exist, which PHP names in a revision card's header.
-async fn spaces_exist<S: WebState>(state: &S) -> Result<bool, PageError> {
+pub(crate) async fn spaces_exist<S: WebState>(state: &S) -> Result<bool, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT 1 FROM {} LIMIT 1",

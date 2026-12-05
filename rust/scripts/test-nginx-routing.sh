@@ -100,6 +100,8 @@ check "comments Rust leaves are replayed with their body" "php /differential/rev
 check "comments go to PHP without the opt-in" "php /differential/revision/edit/1/comment/ x=1" -X POST -d 'x=1' "$site/differential/revision/edit/1/comment/"
 check "the revision edit form goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/differential/revision/edit/1/"
 check "edit form posts Rust leaves are replayed with their body" "php /differential/revision/edit/1/ x=fallback" -X POST -d 'x=fallback' -b "$optin" "$site/differential/revision/edit/1/"
+check "the create form without a diff goes to Rust" "rust /differential/revision/edit/" -b "$optin" "$site/differential/revision/edit/"
+check "the create form goes to PHP without the opt-in" "php /differential/revision/edit/ " "$site/differential/revision/edit/"
 check "other edit forms go to PHP" "php /differential/revision/edit/1/update/ x=1" -X POST -d 'x=1' -b "$optin" "$site/differential/revision/edit/1/update/"
 check "subscribing to revisions goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/subscriptions/add/PHID-DREV-abc/"
 check "unsubscribing goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/subscriptions/delete/PHID-DREV-abc/"

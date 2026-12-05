@@ -54,6 +54,15 @@ pub(crate) const DIFFERENTIAL: Application = Application {
     )],
 };
 
+/// Differential as the chrome of its dialogs' pages
+/// (`PhabricatorController::willSendResponse()`), whose titles name no
+/// application.
+pub(crate) const DIFFERENTIAL_DIALOG: Application = Application {
+    name: "",
+    glyph: "",
+    ..DIFFERENTIAL
+};
+
 /// A favorites menu entry, as `newNavigationView()` lists it.
 #[derive(Debug, Clone)]
 pub(crate) enum Favorite {
@@ -1313,6 +1322,8 @@ impl Chrome {
 
         let prefix = if self.title_glyphs {
             page.application.glyph.to_owned()
+        } else if page.application.name.is_empty() {
+            String::new()
         } else {
             format!("[{}]", page.application.name)
         };

@@ -70,6 +70,7 @@ use crate::project_edit::{self, PolicyField};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::web_edit::{self, FormAction};
 use crate::{actions, diff_page};
@@ -85,7 +86,7 @@ const UPLIFT: &str = "differential:uplift-request";
 
 /// The tokenizers of the form: their key, the Conduit edit type of their
 /// transactions, their label and whether they take only projects.
-const LISTS: [(&str, &str, &str, bool); 3] = [
+pub(crate) const LISTS: [(&str, &str, &str, bool); 3] = [
     ("reviewers", "reviewers", "Reviewers", false),
     ("projectPHIDs", "projects", "Tags", true),
     ("subscriberPHIDs", "subscribers", "Subscribers", false),
@@ -135,19 +136,19 @@ pub(crate) struct EditPage {
 
 /// The values of the form's fields, as posted or as the revision has them.
 #[derive(Debug, Clone, Default, PartialEq)]
-struct Form {
-    title: Option<String>,
-    author: Vec<String>,
-    summary: Option<String>,
+pub(crate) struct Form {
+    pub(crate) title: Option<String>,
+    pub(crate) author: Vec<String>,
+    pub(crate) summary: Option<String>,
     summary_metadata: Option<String>,
-    test_plan: Option<String>,
+    pub(crate) test_plan: Option<String>,
     test_plan_metadata: Option<String>,
-    repository: Vec<String>,
-    view_policy: Option<String>,
-    edit_policy: Option<String>,
+    pub(crate) repository: Vec<String>,
+    pub(crate) view_policy: Option<String>,
+    pub(crate) edit_policy: Option<String>,
     /// The tokenizers of [`LISTS`]: their values and initial values.
-    lists: [(Vec<String>, Vec<String>); 3],
-    bug_id: Option<String>,
+    pub(crate) lists: [(Vec<String>, Vec<String>); 3],
+    pub(crate) bug_id: Option<String>,
 }
 
 fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError {
@@ -183,7 +184,7 @@ pub(crate) fn list(request: &LoginRequest, key: &str) -> Vec<String> {
 
 impl Form {
     /// The form of the revision: what PHP's form starts with.
-    async fn of_revision<S: WebState>(
+    pub(crate) async fn of_revision<S: WebState>(
         state: &S,
         revision: &Revision,
         stored: &Stored,
@@ -272,13 +273,16 @@ impl Form {
 }
 
 /// The stored custom fields of the revision.
-struct Stored {
-    bug_id: Option<String>,
+pub(crate) struct Stored {
+    pub(crate) bug_id: Option<String>,
     uplift: Option<String>,
 }
 
 impl Stored {
-    async fn load<S: WebState>(state: &S, revision: &Revision) -> Result<Self, PageError> {
+    pub(crate) async fn load<S: WebState>(
+        state: &S,
+        revision: &Revision,
+    ) -> Result<Self, PageError> {
         let database = state.database();
         let sql = format!(
             "SELECT fieldIndex, fieldValue FROM {} WHERE objectPHID = ?",
@@ -309,7 +313,7 @@ impl Stored {
 
     /// Whether the revision has an uplift request, which PHP's form, which
     /// reads none, clears.
-    fn has_uplift(&self) -> bool {
+    pub(crate) fn has_uplift(&self) -> bool {
         self.uplift
             .as_deref()
             .and_then(|value| serde_json::from_str::<Value>(value).ok())
@@ -325,7 +329,7 @@ impl Stored {
 /// The custom fields of the form, in the order PHP builds them
 /// (`buildFieldList()`): those `differential.fields` lists first; why the
 /// form has other fields than the ported ones otherwise.
-fn custom_field_order(config: &Config) -> Result<[&'static str; 2], &'static str> {
+pub(crate) fn custom_field_order(config: &Config) -> Result<[&'static str; 2], &'static str> {
     let spec = match config.value("differential.fields") {
         None => return Ok([BUG_ID, UPLIFT]),
         Some(Value::Object(spec)) => spec,
@@ -353,7 +357,7 @@ fn custom_field_order(config: &Config) -> Result<[&'static str; 2], &'static str
 
 /// The revision `id`, if the viewer can see and edit it, and its form is
 /// the ported one.
-async fn editable<S: WebState>(
+pub(crate) async fn editable<S: WebState>(
     state: &S,
     viewer: &WebUser,
     id: &str,
@@ -773,12 +777,14 @@ async fn respond<S: WebState>(
 }
 
 /// `GET|POST /differential/revision/edit/{id}/`.
+#[expect(clippy::too_many_arguments, reason = "the request's extractors")]
 pub(crate) async fn edit_form<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
+    style: Style,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
@@ -788,6 +794,9 @@ pub(crate) async fn edit_form<S: WebState>(
         return Err(PageError::Fallback("edit forms with parameters"));
     }
     let revision = editable(state, &viewer, &id).await?;
+    if style == Style::Phabricator && method == Method::GET {
+        return crate::revision_edit_page::render(state, &viewer, &headers, &revision).await;
+    }
     let request = LoginRequest::new(method, uri, headers, &body);
     respond(state, &viewer, (revision, None), request).await
 }
@@ -798,7 +807,7 @@ async fn attachable_diff<S: WebState>(
     state: &S,
     viewer: &WebUser,
     id: &str,
-) -> Result<Update, PageError> {
+) -> Result<Result<Update, i64>, PageError> {
     viewer
         .require_application(state, application::DIFFERENTIAL)
         .await?;
@@ -810,25 +819,27 @@ async fn attachable_diff<S: WebState>(
         .parse()
         .map_err(|_| PageError::Fallback("unusual diff IDs"))?;
     let diff = diff_page::load_diff(state, viewer, id).await?;
-    if diff.revision_id.is_some_and(|id| id != 0) {
+    if let Some(revision_id) = diff.revision_id.filter(|id| *id != 0) {
         // PHP's "Diff Already Attached" dialog.
-        return Err(PageError::Fallback("diffs already attached"));
+        return Ok(Err(revision_id));
     }
-    Ok(Update {
+    Ok(Ok(Update {
         diff_id: diff.id,
         diff_phid: diff.phid.as_str().to_owned(),
         comment: String::new(),
-    })
+    }))
 }
 
 /// `GET|POST /differential/revision/attach/{diffID}/to/{id}/`: the form
 /// which updates revision `id` with the diff.
+#[expect(clippy::too_many_arguments, reason = "the request's extractors")]
 pub(crate) async fn attach_form<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path((diff_id, id)): Path<(String, String)>,
     method: Method,
     uri: Uri,
+    style: Style,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
@@ -836,7 +847,20 @@ pub(crate) async fn attach_form<S: WebState>(
     if uri.query().is_some_and(|query| !query.is_empty()) {
         return Err(PageError::Fallback("edit forms with parameters"));
     }
-    let update = attachable_diff(state, &viewer, &diff_id).await?;
+    let update = match attachable_diff(state, &viewer, &diff_id).await? {
+        Ok(update) => update,
+        Err(revision_id) if style == Style::Phabricator && method == Method::GET => {
+            let dialog = crate::phui::views::Dialog {
+                title: "Diff Already Attached".to_owned(),
+                submit_uri: uri.path().to_owned(),
+                paragraphs: vec!["This diff is already attached to a revision.".to_owned()],
+                cancel_uri: format!("/D{revision_id}"),
+                cancel_text: "Continue".to_owned(),
+            };
+            return crate::revision_edit_page::dialog_page(state, &viewer, &headers, &dialog).await;
+        }
+        Err(_) => return Err(PageError::Fallback("diffs already attached")),
+    };
     // `(?P<id>[0-9]\d*)`; anything else is an edit action of a new
     // revision.
     if crate::revision::parse_monogram(&format!("D{id}")).is_none() {
@@ -852,6 +876,10 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
     let new_revision = || async { crate::fallback_response("new revisions from a diff") };
     let edit_action = || async { crate::fallback_response("edit actions of revision forms") };
     Router::new()
+        .route(
+            "/differential/revision/edit/",
+            routing::get(crate::revision_edit_page::create_form::<S>),
+        )
         .route(
             "/differential/revision/edit/{id}/",
             routing::get(edit_form::<S>).post(edit_form::<S>),

@@ -2645,3 +2645,65 @@ async fn diffs_without_revisions_render_in_the_phabricator_style() {
     assert_eq!(fallback_reason(&response), "diffs with buildables");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn the_revision_edit_form_renders_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_reviewer (id, revisionPHID, \
+               reviewerPHID, reviewerStatus, dateCreated, dateModified, options) VALUES \
+             (2, 'PHID-DREV-one', 'PHID-PROJ-alpha', 'blocking', 1, 1, '{}')",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/differential/revision/edit/1/",
+        &[
+            "<title>\u{2699} Edit Revision D1: One &lt;b&gt;</title>",
+            r#"<div class="phui-two-column-view phui-side-column-right without-header "><div class="phui-two-column-container"><div class="phui-two-column-content"><div class="phui-two-column-row grouped"><div class="phui-side-column"></div><div class="phui-main-column"></div></div></div><div class="phui-two-column-content phui-two-column-footer"><div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-box-white-config ">"#,
+            r#"<div class="phui-button-text">Configure Form</div><span class="caret"></span></a>"#,
+            r#"<label class="aphront-form-label" for="UQ0_12">Title<span class="aphront-form-error aphront-form-required">Required</span></label><span class="aphront-form-error aphront-form-required">Required</span><div class="aphront-form-input"><input type="text" name="title" value="One &lt;b&gt;" id="UQ0_12" /></div>"#,
+            r#"<a class="jx-tokenizer-token blue "><span class="phui-icon-view phui-font-fa fa-user"></span>alice (Alice Liddell)<input type="hidden" name="author[]" value="PHID-USER-smtgbo5evsea6efnaz7m" /><span class="jx-tokenizer-x-placeholder"></span></a>"#,
+            r#"<input type="hidden" name="author.initial[]" value="PHID-USER-smtgbo5evsea6efnaz7m" />"#,
+            r#"<textarea name="summary" class="remarkup-assist-textarea" id="UQ0_14">"#,
+            r#"<input type="hidden" id="UQ0_15" name="summary_metadata" value="{}" />"#,
+            r#"<a class="jx-tokenizer-token jx-tokenizer-token-function red "><span class="phui-icon-view phui-font-fa fa-asterisk"></span>Blocking: Alpha &lt;i&gt;<input type="hidden" name="reviewers[]" value="blocking(PHID-PROJ-alpha)" />"#,
+            r#"<span class="phui-button-text" data-sigil="policy-label"><span class="visual-only phui-icon-view phui-font-fa fa-users""#,
+            r#"<input type="hidden" id="UQ0_24" name="policy.view" value="users" />"#,
+            r#"<div class="aphront-form-caption">Example: <tt>2345</tt></div>"#,
+            r#"<button type="submit" name="__submit__">Save Changes</button><a class="button button-grey has-text icon-last phui-button-default " href="/D1" role="button"><div class="phui-button-text">Cancel</div></a>"#,
+            // The policy options: the viewer's project, the object policies.
+            "&quot;project&quot;:[&quot;PHID-PROJ-alpha&quot;,&quot;select:project&quot;]",
+            "&quot;object&quot;:[&quot;obj.differential.reviewers&quot;,&quot;obj.subscriptions.subscribers&quot;]",
+            "&quot;custom&quot;:[&quot;select:custom&quot;]",
+        ],
+    )
+    .await;
+    // The create form without a diff is PHP's dialog.
+    assert_page_contains(
+        &test_db,
+        "/differential/revision/edit/",
+        &[
+            "<title>Diff Required</title>",
+            r#"<div class="phui-crumbs-view"><a href="/differential/" class="phui-crumb-view phui-crumb-has-icon">"#,
+            r#"<form action="/differential/revision/edit/" method="POST" class="aphront-dialog-view " role="dialog" data-sigil="jx-dialog">"#,
+            r#"<p class="aphront-dialog-view-paragraph">You can not create a revision without a diff.</p></div><div class="aphront-dialog-tail grouped"><a href="/differential/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Cancel</a></div></form>"#,
+        ],
+    )
+    .await;
+    // Favorite policy projects go to PHP.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user_preferences (phid, userPHID, preferences, \
+               dateCreated, dateModified, builtinKey) VALUES ('PHID-PSET-alice', \
+               '{ALICE_PHID}', '{{\"policy.favorites\":{{\"PHID-PROJ-alpha\":1}}}}', 1, 1, NULL)"
+        ))
+        .await;
+    let response = get(&test_db, "/differential/revision/edit/1/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "favorite policy projects");
+    test_db.drop_databases().await;
+}

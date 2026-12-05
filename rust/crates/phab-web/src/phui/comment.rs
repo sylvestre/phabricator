@@ -218,19 +218,30 @@ const ASSIST: [(&str, &str, &str); 14] = [
     ("fa-arrows-alt", "Fullscreen Mode", "right"),
 ];
 
+/// A `PhabricatorRemarkupControl`: its name, its ID, its value, the
+/// storage engines' chunk threshold and whether the form can be pinned
+/// (`setCanPin()`, the comment form's).
+pub(crate) struct RemarkupInput<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) id: &'a str,
+    pub(crate) value: &'a str,
+    pub(crate) chunk_threshold: Option<i64>,
+    pub(crate) can_pin: bool,
+}
+
 /// `PhabricatorRemarkupControl::renderInput()`.
 #[expect(
     clippy::too_many_lines,
     reason = "PHP renders the control in one method, whose order the IDs follow"
 )]
-fn remarkup_input(resources: &mut Resources, form: &CommentForm<'_>) -> String {
+pub(crate) fn remarkup_input(resources: &mut Resources, input: &RemarkupInput<'_>) -> String {
     let metadata_id = resources.unique_id();
     let metadata_input = phutil_tag(
         "input",
         &Attrs::new()
             .with("type", "hidden")
             .with("id", &metadata_id)
-            .with("name", "comment_metadata")
+            .with("name", format!("{}_metadata", input.name))
             .with("value", "{}"),
         None,
     );
@@ -238,12 +249,12 @@ fn remarkup_input(resources: &mut Resources, form: &CommentForm<'_>) -> String {
     resources.init_behavior_with(
         "aphront-drag-and-drop-textarea",
         json!({
-            "target": form.comment_id,
+            "target": input.id,
             "remarkupMetadataID": metadata_id,
             "remarkupMetadataValue": {},
             "activatedClass": "aphront-textarea-drag-and-drop",
             "uri": "/file/dropupload/",
-            "chunkThreshold": form.chunk_threshold,
+            "chunkThreshold": input.chunk_threshold,
         }),
     );
     let root_id = resources.unique_id();
@@ -261,7 +272,7 @@ fn remarkup_input(resources: &mut Resources, form: &CommentForm<'_>) -> String {
                 "URL": "URL",
                 "key-help": "Pin or unpin the comment form.",
             },
-            "canPin": true,
+            "canPin": if input.can_pin { json!(true) } else { Value::Null },
             "disabled": null,
             "sendOnEnter": false,
             "rootID": root_id,
@@ -291,7 +302,9 @@ fn remarkup_input(resources: &mut Resources, form: &CommentForm<'_>) -> String {
     resources.init_behavior("phabricator-tooltips");
     let mut buttons = String::new();
     let mut assist: Vec<(&str, &str, &str)> = ASSIST.to_vec();
-    assist.push(("fa-thumb-tack", "Pin Form On Screen", "right"));
+    if input.can_pin {
+        assist.push(("fa-thumb-tack", "Pin Form On Screen", "right"));
+    }
     for (action, tip, kind) in assist {
         let mut classes = Vec::new();
         if kind == "right" {
@@ -360,12 +373,12 @@ fn remarkup_input(resources: &mut Resources, form: &CommentForm<'_>) -> String {
     let textarea = phutil_tag(
         "textarea",
         &Attrs::new()
-            .with("name", "comment")
+            .with("name", input.name)
             .with("class", "remarkup-assist-textarea")
-            .with("id", form.comment_id),
+            .with("id", input.id),
         // `AphrontFormTextAreaControl` starts the value with a newline,
         // which browsers drop.
-        Some(&format!("\n{}", escape(&form.draft.comment))),
+        Some(&format!("\n{}", escape(input.value))),
     );
     javelin_tag(
         resources,
@@ -599,7 +612,16 @@ pub(crate) fn render(resources: &mut Resources, form: &CommentForm<'_>) -> Strin
                 "phui-comment-fullwidth-control",
                 "phui-comment-textarea-control",
             ],
-            &remarkup_input(resources, form),
+            &remarkup_input(
+                resources,
+                &RemarkupInput {
+                    name: "comment",
+                    id: form.comment_id,
+                    value: &form.draft.comment,
+                    chunk_threshold: form.chunk_threshold,
+                    can_pin: true,
+                },
+            ),
         );
         // The submit control's ID, which it doesn't show.
         resources.unique_id();

@@ -94,6 +94,13 @@ class PhabricatorPagesTest(unittest.TestCase):
         self.assertEqual(len(page_compare.PHABRICATOR_PAGES),
                          len(set(page_compare.PHABRICATOR_PAGES)))
 
+    def test_revision_edit_forms_are_checked(self):
+        self.assertIn("/differential/revision/edit/1/", page_compare.PHABRICATOR_PAGES)
+        self.assertIn("/differential/revision/edit/51/", page_compare.PHABRICATOR_PAGES)
+        _, pages = page_compare.phabricator_pages(["--viewer-pages", "bob", "s"])
+        self.assertIn("/differential/revision/edit/", pages)
+        self.assertNotIn("/differential/revision/edit/51/", pages)
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])
