@@ -177,6 +177,17 @@ pub(crate) enum Control {
         value: String,
         groups: Vec<OptionGroup>,
     },
+    /// `PHUIFormIconSetControl`: the value, the icon shown for it (its
+    /// Font Awesome class and label, `None` when the set doesn't have
+    /// it), the set's select URI and its button's text.
+    IconSet {
+        label: String,
+        name: String,
+        value: String,
+        display: Option<(String, String)>,
+        select_uri: String,
+        button_text: String,
+    },
     /// `AphrontFormStaticControl`: HTML.
     Static {
         label: String,
@@ -259,6 +270,7 @@ impl Control {
             | Self::SelectGroups { label, .. }
             | Self::Static { label, .. }
             | Self::Markup { label, .. }
+            | Self::IconSet { label, .. }
             | Self::FlagColors { label, .. } => Some(label),
             Self::Submit { .. } | Self::SubmitCancel { .. } | Self::Instructions(_) => None,
         }
@@ -274,6 +286,7 @@ impl Control {
             Self::Static { .. } => "aphront-form-control-static",
             Self::Markup { .. } => "aphront-form-control-markup",
             Self::FlagColors { .. } => "phabricator-flag-select-control",
+            Self::IconSet { .. } => "phui-form-iconset-control",
             Self::Instructions(_) => "",
             Self::Checkboxes { .. } => "aphront-form-control-checkbox",
             Self::Date { .. } => "aphront-form-control-date",
@@ -704,6 +717,80 @@ impl Control {
             Self::Static { html, .. } | Self::Markup { html, .. } | Self::Instructions(html) => {
                 html.clone()
             }
+            Self::IconSet {
+                name,
+                value,
+                display,
+                select_uri,
+                button_text,
+                ..
+            } => {
+                resources.init_behavior("choose-control");
+                let input_id = resources.unique_id();
+                let display_id = resources.unique_id();
+                let button = javelin_tag(
+                    resources,
+                    "a",
+                    Attrs::new()
+                        .with("href", "#")
+                        .with("class", "button button-grey")
+                        .with("sigil", "phui-form-iconset-button"),
+                    Some(&escape(button_text)),
+                );
+                // `renderIconForControl()`, rendered at once.
+                let display = display.as_ref().map(|(icon, label)| {
+                    let icon = Icon::new(icon.clone()).render(resources);
+                    phutil_tag(
+                        "span",
+                        &Attrs::new(),
+                        Some(&format!("{icon} {}", escape(label))),
+                    )
+                });
+                let display_cell = phutil_tag(
+                    "td",
+                    &Attrs::new()
+                        .with("class", "phui-form-iconset-display-cell")
+                        .with("id", &display_id),
+                    Some(&display.unwrap_or_default()),
+                );
+                let button_cell = phutil_tag(
+                    "td",
+                    &Attrs::new().with("class", "phui-form-iconset-button-cell"),
+                    Some(&button),
+                );
+                let row = phutil_tag(
+                    "tr",
+                    &Attrs::new(),
+                    Some(&format!("{display_cell}{button_cell}")),
+                );
+                let layout = javelin_tag(
+                    resources,
+                    "table",
+                    Attrs::new()
+                        .with("class", "phui-form-iconset-table")
+                        .with("sigil", "phui-form-iconset")
+                        .with(
+                            "meta",
+                            json!({
+                                "uri": select_uri,
+                                "inputID": input_id,
+                                "displayID": display_id,
+                            }),
+                        ),
+                    Some(&row),
+                );
+                let hidden = phutil_tag(
+                    "input",
+                    &Attrs::new()
+                        .with("type", "hidden")
+                        .with("disabled", A::Null)
+                        .with("name", name)
+                        .with("value", value)
+                        .with("id", &input_id),
+                    None,
+                );
+                format!("{hidden}{layout}")
+            }
             Self::FlagColors { name, colors, .. } => {
                 resources.require("phabricator-flag-css");
                 let mut labels = String::new();
@@ -999,6 +1086,20 @@ fn policy_input(
         None,
     );
     phutil_tag("div", &Attrs::new(), Some(&format!("{button}{input}")))
+}
+
+/// `AphrontFormView::buildLayoutView()`: the controls without the form,
+/// as a dialog shows them (`appendForm()`).
+pub(crate) fn layout_view(
+    resources: &mut Resources,
+    user_name: &str,
+    controls: &[Control],
+) -> String {
+    let rendered: String = controls
+        .iter()
+        .map(|control| control.render(resources, user_name))
+        .collect();
+    div("phui-form-view", &rendered)
 }
 
 /// `AphrontFormView::render()`: a form posted to `action`.

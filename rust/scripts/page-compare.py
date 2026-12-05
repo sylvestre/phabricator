@@ -225,6 +225,17 @@ TRANSCRIPT_LIST_PAGES = ["/herald/transcript/", "/herald/transcript/query/all/"]
     f"/herald/transcript/{id}/{view}" for id in (723, 600, 300, 170, 135, 139)
     for view in ("", "fields/", "xactions/")]
 
+# The edit forms of projects and the dialogs of the project controllers
+# (joining, leaving, watching, silencing, archiving, locking, adding and
+# removing members and watchers, the first subproject's warning), of
+# projects with and without descriptions (3 is one alice can't see).
+PROJECT_EDIT_PAGES = [f"/project/{page}/{id}/" for id in (1, 6, 7, 3) for page in (
+    "edit", "watch", "unwatch", "silence", "archive", "lock", "members", "warning")
+    if page != "members"] + [f"/project/{page}" for page in (
+        "update/6/join/", "update/6/leave/", "update/7/leave/", "members/6/add/",
+        "members/7/add/", "members/6/remove/?phid=PHID-USER-smtgbo5evsea6efnaz7m",
+        "watchers/6/remove/?phid=PHID-USER-smtgbo5evsea6efnaz7m")]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -246,7 +257,7 @@ PHABRICATOR_PAGES = [
 ] + (REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("alice") + LIST_PAGES
      + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_ADJACENT_PAGES
      + STORY_PAGES + REVISION_EDIT_PAGES + ["/differential/revision/edit/51/"]
-     + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES)
+     + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -254,14 +265,14 @@ VIEWER_PAGES = {
     "alice": PHABRICATOR_PAGES,
     "emilio": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("emilio") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
-    + TRANSCRIPT_LIST_PAGES,
+    + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
-    + TRANSCRIPT_LIST_PAGES,
+    + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
-    + REVISION_EDIT_PAGES + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES,
+    + REVISION_EDIT_PAGES + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

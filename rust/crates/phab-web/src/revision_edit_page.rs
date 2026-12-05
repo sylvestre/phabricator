@@ -31,10 +31,10 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 
 /// The object policies of revisions: Mozilla's reviewers rule and the
-/// subscribers rule.
-const RULES: [(&str, &str); 2] = [
-    ("differential.reviewers", "Reviewers"),
-    ("subscriptions.subscribers", "Subscribers"),
+/// subscribers rule, with their icons.
+const RULES: [(&str, &str, &str); 2] = [
+    ("differential.reviewers", "Reviewers", "fa-cube"),
+    ("subscriptions.subscribers", "Subscribers", "fa-cube"),
 ];
 
 /// The tokenizers' datasources and placeholders, by field key.
@@ -211,29 +211,45 @@ pub(crate) async fn dialog_page<S: WebState>(
     headers: &HeaderMap,
     dialog: &Dialog,
 ) -> Result<Response, PageError> {
+    let crumbs = vec![Crumb {
+        name: DIFFERENTIAL.name.to_owned(),
+        href: Some("/differential/".to_owned()),
+        icon: Some(DIFFERENTIAL.icon.to_owned()),
+    }];
+    application_dialog_page(
+        state,
+        viewer,
+        headers,
+        dialog,
+        (&page::DIFFERENTIAL_DIALOG, crumbs),
+    )
+    .await
+}
+
+/// A dialog of an application's controllers as a page
+/// (`PhabricatorController::willSendResponse()`): the dialog renders,
+/// then the controller's crumbs (`buildApplicationCrumbs()`) with the
+/// dialog's title, in the page's body. `application` is the chrome's,
+/// which names no application in the title.
+pub(crate) async fn application_dialog_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    dialog: &Dialog,
+    (application, mut crumbs): (&'static page::Application, Vec<Crumb>),
+) -> Result<Response, PageError> {
     let chrome = Chrome::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
     let rendered = dialog.render(&mut resources, &viewer.csrf_token);
-    let crumbs = crate::phui::views::crumbs(
-        &mut resources,
-        &[],
-        &[
-            Crumb {
-                name: DIFFERENTIAL.name.to_owned(),
-                href: Some("/differential/".to_owned()),
-                icon: Some(DIFFERENTIAL.icon.to_owned()),
-            },
-            Crumb {
-                name: dialog.title.clone(),
-                href: None,
-                icon: None,
-            },
-        ],
-        false,
-    );
+    crumbs.push(Crumb {
+        name: dialog.title.clone(),
+        href: None,
+        icon: None,
+    });
+    let crumbs = crate::phui::views::crumbs(&mut resources, &[], &crumbs, false);
     let page = page::Page {
         title: dialog.title.clone(),
-        application: &page::DIFFERENTIAL_DIALOG,
+        application,
         crumb_actions: Vec::new(),
         crumbs: Vec::new(),
         crumbs_border: false,
@@ -280,16 +296,19 @@ pub(crate) async fn create_form<S: WebState>(
         .await?;
     let dialog = Dialog {
         title: "Diff Required".to_owned(),
-        submit_uri: "/differential/revision/edit/".to_owned(),
+        submit_uri: Some("/differential/revision/edit/".to_owned()),
         paragraphs: vec!["You can not create a revision without a diff.".to_owned()],
         cancel_uri: "/differential/".to_owned(),
         cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
     };
     dialog_page(state, &viewer, &headers, &dialog).await
 }
 
-/// `buildEditFormActions()`: the viewer can't manage the form.
-fn form_actions(id: i64) -> Vec<Action> {
+/// `buildEditFormActions()` of an engine (`engine_key`) whose objects edit
+/// at `edit_base` (`/differential/revision/edit/`): the viewer can't
+/// manage the form.
+pub(crate) fn form_actions(engine_key: &str, edit_base: &str, id: i64) -> Vec<Action> {
     vec![
         Action {
             name: "Configuration".to_owned(),
@@ -300,17 +319,14 @@ fn form_actions(id: i64) -> Vec<Action> {
             icon: Some("fa-list-ul".to_owned()),
             ..Action::link(
                 "View Form Configurations",
-                "/transactions/editengine/differential.revision/",
+                format!("/transactions/editengine/{engine_key}/"),
             )
         },
         Action {
             icon: Some("fa-pencil".to_owned()),
             disabled: true,
             workflow: true,
-            ..Action::link(
-                "Edit Form Configuration",
-                "/differential/revision/edit/nomanage/",
-            )
+            ..Action::link("Edit Form Configuration", format!("{edit_base}nomanage/"))
         },
         Action {
             name: "Documentation".to_owned(),
@@ -321,7 +337,7 @@ fn form_actions(id: i64) -> Vec<Action> {
             icon: Some("fa-book".to_owned()),
             ..Action::link(
                 "Using HTTP Parameters",
-                format!("/differential/revision/edit/{id}/parameters/"),
+                format!("{edit_base}{id}/parameters/"),
             )
         },
         Action {
@@ -393,7 +409,10 @@ pub(crate) async fn render<S: WebState>(
         icon: Some(Icon::new("fa-gear")),
         ..Button::link("#")
     }
-    .dropdown_menu(&mut resources, &form_actions(id));
+    .dropdown_menu(
+        &mut resources,
+        &form_actions("differential.revision", "/differential/revision/edit/", id),
+    );
     let tokenizer =
         |key: &str, label: &str, tokens: Vec<Token>, limit: Option<i64>, initial: Vec<String>| {
             let (datasource, placeholder) = datasource(key);

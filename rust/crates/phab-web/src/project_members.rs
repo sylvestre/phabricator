@@ -41,15 +41,24 @@ use phab_policy::Capability;
 
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::phui::views::{Dialog, LazyHtml};
 use crate::project_edit::{apply, dialog_page, has, load};
+use crate::project_edit_page::new_dialog;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{actions, web_edit};
 
 /// `PhabricatorProjectSilencedEdgeType`.
 const SILENCED: i64 = 61;
+
+/// A dialog's child of text.
+fn text_child(text: &str) -> LazyHtml {
+    let html = crate::diff_html::escape(text);
+    LazyHtml(Arc::new(move |_: &mut crate::phui::Resources| html.clone()))
+}
 
 fn current(uri: &Uri) -> &str {
     uri.path_and_query().map_or("/", |path| path.as_str())
@@ -133,11 +142,16 @@ async fn add_page<S: WebState>(
 }
 
 /// `GET|POST /project/members/{id}/add/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn add<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -145,6 +159,7 @@ pub(crate) async fn add<S: WebState>(
     let state = state.as_ref();
     let project = editable(state, &viewer, id).await?;
     let done = format!("/project/members/{id}/");
+    let phabricator = style == Style::Phabricator && method != Method::POST;
     if !supports_edit_members(state, &project).await? {
         let content = (
             "Unsupported Project",
@@ -155,7 +170,48 @@ pub(crate) async fn add<S: WebState>(
             ],
             None,
         );
+        if phabricator {
+            let (title, paragraphs, submit) = content;
+            let dialog = new_dialog(title, uri.path(), paragraphs, submit, done);
+            return crate::project_edit_page::dialog(
+                state,
+                &viewer,
+                &headers,
+                &dialog,
+                Some(&project),
+            )
+            .await;
+        }
         return Ok(dialog_page(state, &viewer, &uri, content, Vec::new(), done).into_response());
+    }
+    if phabricator {
+        // `appendForm()`: the tokenizer renders with the dialog.
+        let user_name = viewer.user.user_name.clone();
+        let control = crate::phui::form::Control::Tokenizer {
+            label: "Members".to_owned(),
+            name: "memberPHIDs".to_owned(),
+            datasource: "PhabricatorPeopleDatasource".to_owned(),
+            placeholder: "Type a username...".to_owned(),
+            tokens: Vec::new(),
+        };
+        let dialog = Dialog {
+            children: Some(LazyHtml(Arc::new(move |resources| {
+                crate::phui::form::layout_view(
+                    resources,
+                    &user_name,
+                    std::slice::from_ref(&control),
+                )
+            }))),
+            ..new_dialog(
+                "Add Members",
+                uri.path(),
+                Vec::new(),
+                Some("Add Members"),
+                done,
+            )
+        };
+        return crate::project_edit_page::dialog(state, &viewer, &headers, &dialog, Some(&project))
+            .await;
     }
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if !request.is_post() {
@@ -196,9 +252,10 @@ async fn remove<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (id, is_watcher): (i64, bool),
-    method: Method,
+    (method, style): (Method, Style),
     (uri, headers, body): (Uri, HeaderMap, Bytes),
 ) -> Result<Response, PageError> {
+    let page_headers = headers.clone();
     let project = editable(state, viewer, id).await?;
     if !is_watcher && !supports_edit_members(state, &project).await? {
         return Err(PageError::NotFound);
@@ -242,16 +299,47 @@ async fn remove<S: WebState>(
             Some("Remove Member"),
         )
     };
+    if style == Style::Phabricator {
+        // The names are in `<strong>` tags.
+        let (title, submit) = if is_watcher {
+            ("Remove Watcher", "Remove {user} as a watcher of {project}?")
+        } else {
+            (
+                "Remove Member",
+                "Remove {user} as a project member of {project}?",
+            )
+        };
+        let strong = |text: &str| format!("<strong>{}</strong>", crate::diff_html::escape(text));
+        let paragraph = submit
+            .replace("{user}", &strong(&user.user_name))
+            .replace("{project}", &strong(&project.name));
+        let dialog = Dialog {
+            title: title.to_owned(),
+            submit_uri: Some(uri.path().to_owned()),
+            hidden: vec![("phid".to_owned(), Some(phid))],
+            paragraphs: vec![paragraph],
+            submit: Some(title.to_owned()),
+            cancel_uri: done,
+            cancel_text: "Cancel".to_owned(),
+            ..Dialog::default()
+        };
+        return crate::project_edit_page::dialog(state, viewer, &page_headers, &dialog, None).await;
+    }
     let hidden = vec![("phid", phid)];
     Ok(dialog_page(state, viewer, &uri, content, hidden, done).into_response())
 }
 
 /// `/project/members/{id}/remove/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn remove_member<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -260,18 +348,23 @@ pub(crate) async fn remove_member<S: WebState>(
         state.as_ref(),
         &viewer,
         (id, false),
-        method,
+        (method, style),
         (uri, headers, body),
     )
     .await
 }
 
 /// `/project/watchers/{id}/remove/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn remove_watcher<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -280,18 +373,23 @@ pub(crate) async fn remove_watcher<S: WebState>(
         state.as_ref(),
         &viewer,
         (id, true),
-        method,
+        (method, style),
         (uri, headers, body),
     )
     .await
 }
 
 /// `GET|POST /project/silence/{id}/`: the viewer's mail as a member.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn silence<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -322,8 +420,14 @@ pub(crate) async fn silence<S: WebState>(
             ],
             None,
         );
+        if style == Style::Phabricator && method != Method::POST {
+            let (title, paragraphs, submit) = content;
+            let dialog = new_dialog(title, uri.path(), paragraphs, submit, done);
+            return crate::project_edit_page::dialog(state, &viewer, &headers, &dialog, None).await;
+        }
         return Ok(dialog_page(state, &viewer, &uri, content, Vec::new(), done).into_response());
     }
+    let page_headers = headers.clone();
     let is_silenced = storage::load_edge_destinations(database, &project.phid, SILENCED)
         .await?
         .contains(&viewer.user.phid);
@@ -363,6 +467,17 @@ pub(crate) async fn silence<S: WebState>(
         )
     };
     let (title, paragraph, submit) = content;
+    if style == Style::Phabricator {
+        let dialog = new_dialog(
+            title,
+            uri.path(),
+            vec![paragraph.to_owned()],
+            Some(submit),
+            done,
+        );
+        return crate::project_edit_page::dialog(state, &viewer, &page_headers, &dialog, None)
+            .await;
+    }
     let hidden = vec![("__dialog__", "1".to_owned())];
     Ok(dialog_page(
         state,
@@ -377,16 +492,22 @@ pub(crate) async fn silence<S: WebState>(
 
 /// `GET|POST /project/archive/{id}/`: archives the project, or activates
 /// it again.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn archive<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
+    let page_headers = headers.clone();
     let project = editable(state, &viewer, id).await?;
     let done = format!("/project/manage/{id}/");
     let is_archived = project.is_archived();
@@ -412,6 +533,20 @@ pub(crate) async fn archive<S: WebState>(
         )
     };
     let (title, paragraph, submit) = content;
+    if style == Style::Phabricator {
+        // An `AphrontDialogView` of its own: no submit URI, the text as a
+        // child.
+        let dialog = crate::phui::views::Dialog {
+            title: title.to_owned(),
+            children: Some(text_child(paragraph)),
+            submit: Some(submit.to_owned()),
+            cancel_uri: done,
+            cancel_text: "Cancel".to_owned(),
+            ..crate::phui::views::Dialog::default()
+        };
+        return crate::project_edit_page::dialog(state, &viewer, &page_headers, &dialog, None)
+            .await;
+    }
     Ok(dialog_page(
         state,
         &viewer,
@@ -424,11 +559,16 @@ pub(crate) async fn archive<S: WebState>(
 }
 
 /// `GET|POST /project/lock/{id}/`: locks the membership, or unlocks it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn lock<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -456,8 +596,14 @@ pub(crate) async fn lock<S: WebState>(
             vec!["This project does not support editing membership.".to_owned()],
             None,
         );
+        if style == Style::Phabricator && method != Method::POST {
+            let (title, paragraphs, submit) = content;
+            let dialog = new_dialog(title, uri.path(), paragraphs, submit, done);
+            return crate::project_edit_page::dialog(state, &viewer, &headers, &dialog, None).await;
+        }
         return Ok(dialog_page(state, &viewer, &uri, content, Vec::new(), done).into_response());
     }
+    let page_headers = headers.clone();
     let (is_locked, _) = web::membership_flags(state.database(), &project).await?;
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if request.is_post() {
@@ -478,6 +624,17 @@ pub(crate) async fn lock<S: WebState>(
         )
     };
     let (title, paragraph) = content;
+    if style == Style::Phabricator {
+        let dialog = new_dialog(
+            title,
+            uri.path(),
+            vec![paragraph.to_owned()],
+            Some(title),
+            done,
+        );
+        return crate::project_edit_page::dialog(state, &viewer, &page_headers, &dialog, None)
+            .await;
+    }
     Ok(dialog_page(
         state,
         &viewer,
@@ -491,11 +648,16 @@ pub(crate) async fn lock<S: WebState>(
 
 /// `GET|POST /project/warning/{id}/`: the post goes on to PHP's form of a
 /// new subproject.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn warning<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -504,6 +666,32 @@ pub(crate) async fn warning<S: WebState>(
     let project = load(state, &viewer, id).await?;
     if !has(state, &viewer, &project, Capability::EDIT).await? {
         return Err(PageError::NotFound);
+    }
+    if style == Style::Phabricator && method != Method::POST {
+        // `PHUIRemarkupView` of the help, with `getDoclink()`.
+        let help = "Creating a project's first subproject **moves all members** to become \
+                    members of the subproject instead.\n\nSee [[ \
+                    https://secure.phabricator.com/diviner/find/?name=Projects%20User%20Guide&type=article&jump=1 \
+                    | Projects User Guide ]] in the documentation for details. This process can \
+                    not be undone.";
+        let rendered = crate::remarkup::render_phui(state, &viewer.user.viewer(), &[help])
+            .await?
+            .remove(0);
+        let html = crate::phui::div("phabricator-remarkup", &rendered);
+        let dialog = Dialog {
+            children: Some(LazyHtml(Arc::new(move |_: &mut crate::phui::Resources| {
+                html.clone()
+            }))),
+            ..new_dialog(
+                "Convert to Parent Project",
+                uri.path(),
+                Vec::new(),
+                Some("Convert Project"),
+                format!("/project/subprojects/{id}/"),
+            )
+        };
+        return crate::project_edit_page::dialog(state, &viewer, &headers, &dialog, Some(&project))
+            .await;
     }
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if request.is_post() {

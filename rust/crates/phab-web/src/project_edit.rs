@@ -41,6 +41,7 @@ use crate::login::request::LoginRequest;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::web_edit;
 
@@ -277,15 +278,21 @@ impl Page<DialogPage> {
 }
 
 /// `GET|POST /project/update/{id}/{action}/`: joining or leaving.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn update<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path((id, action)): Path<(i64, String)>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    let page_headers = headers.clone();
     let is_join = match action.as_str() {
         "join" => true,
         "leave" => false,
@@ -345,6 +352,14 @@ pub(crate) async fn update<S: WebState>(
             None,
         )
     };
+    if style == Style::Phabricator {
+        let (title, paragraphs, submit) = content;
+        let paragraphs = paragraphs.into_iter().map(str::to_owned).collect();
+        let dialog =
+            crate::project_edit_page::new_dialog(title, uri.path(), paragraphs, submit, done);
+        return crate::project_edit_page::dialog(state, &viewer, &page_headers, &dialog, None)
+            .await;
+    }
     Ok(dialog(state, &viewer, &uri, content, Vec::new(), done))
 }
 
@@ -353,9 +368,10 @@ async fn watch<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (id, is_watch): (i64, bool),
-    method: Method,
+    (method, style): (Method, Style),
     (uri, headers, body): (Uri, HeaderMap, Bytes),
 ) -> Result<Response, PageError> {
+    let page_headers = headers.clone();
     let project = load(state, viewer, id).await?;
     if project.parent_phid.is_some() {
         // Watching an ancestor watches its subprojects, which PHP says.
@@ -404,16 +420,30 @@ async fn watch<S: WebState>(
             Some("Unwatch Project"),
         )
     };
+    if style == Style::Phabricator {
+        let (title, paragraphs, submit) = content;
+        let paragraphs = paragraphs.into_iter().map(str::to_owned).collect();
+        let mut dialog =
+            crate::project_edit_page::new_dialog(title, uri.path(), paragraphs, submit, done);
+        // `addHiddenInput('via', $request->getStr('via'))`.
+        dialog.hidden = vec![("via".to_owned(), request.str("via").map(str::to_owned))];
+        return crate::project_edit_page::dialog(state, viewer, &page_headers, &dialog, None).await;
+    }
     let hidden = vec![("__dialog__", "1".to_owned()), ("via", via)];
     Ok(dialog(state, viewer, &uri, content, hidden, done))
 }
 
 /// `/project/watch/{id}/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn watch_project<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -422,18 +452,23 @@ pub(crate) async fn watch_project<S: WebState>(
         state.as_ref(),
         &viewer,
         (id, true),
-        method,
+        (method, style),
         (uri, headers, body),
     )
     .await
 }
 
 /// `/project/unwatch/{id}/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn unwatch_project<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -442,7 +477,7 @@ pub(crate) async fn unwatch_project<S: WebState>(
         state.as_ref(),
         &viewer,
         (id, false),
-        method,
+        (method, style),
         (uri, headers, body),
     )
     .await
@@ -730,11 +765,16 @@ async fn edit_form<S: WebState>(
 }
 
 /// `GET|POST /project/edit/{id}/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -745,6 +785,9 @@ pub(crate) async fn edit<S: WebState>(
         return Err(PageError::Fallback("edit forms with parameters"));
     }
     let project = editable(state, &viewer, id).await?;
+    if method != Method::POST && style == Style::Phabricator {
+        return crate::project_edit_page::render(state, &viewer, &headers, &project).await;
+    }
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if !request.is_post() {
         return Ok(Page(edit_form(state, &viewer, &project, &uri).await?).into_response());

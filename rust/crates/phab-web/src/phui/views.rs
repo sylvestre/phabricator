@@ -818,14 +818,22 @@ pub(crate) fn crumbs(
     div(class, &format!("{action_view}{rendered}"))
 }
 
-/// `AphrontDialogView` as a form, with paragraphs and a cancel button,
-/// shown as a page (`PhabricatorController::willSendResponse()`).
-#[derive(Debug, Clone)]
+/// `AphrontDialogView` as a form, with paragraphs, a submit button and a
+/// cancel button, shown as a page
+/// (`PhabricatorController::willSendResponse()`).
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Dialog {
     pub(crate) title: String,
-    /// `setSubmitURI()`: the request's path.
-    pub(crate) submit_uri: String,
+    /// `setSubmitURI()`: the request's path, or none.
+    pub(crate) submit_uri: Option<String>,
+    /// `addHiddenInput()`: names and values (`null` renders no value).
+    pub(crate) hidden: Vec<(String, Option<String>)>,
+    /// `appendParagraph()`: HTML.
     pub(crate) paragraphs: Vec<String>,
+    /// `appendChild()` after the paragraphs, rendered with the dialog.
+    pub(crate) children: Option<LazyHtml>,
+    /// `addSubmitButton()`: its text.
+    pub(crate) submit: Option<String>,
     pub(crate) cancel_uri: String,
     pub(crate) cancel_text: String,
 }
@@ -835,6 +843,18 @@ impl Dialog {
     /// form.
     pub(crate) fn render(&self, resources: &mut Resources, csrf_token: &str) -> String {
         resources.require("aphront-dialog-view-css");
+        let submit = self.submit.as_ref().map(|text| {
+            javelin_tag(
+                resources,
+                "button",
+                Attrs::new()
+                    .with("name", "__submit__")
+                    .with("sigil", "__default__")
+                    .with("type", "submit")
+                    .with("meta", A::Meta(json!([]))),
+                Some(&escape(text)),
+            )
+        });
         let cancel = javelin_tag(
             resources,
             "a",
@@ -846,7 +866,7 @@ impl Dialog {
                 .with("meta", A::Meta(json!([]))),
             Some(&escape(&self.cancel_text)),
         );
-        let hidden = phutil_tag(
+        let mut hidden = phutil_tag(
             "input",
             &Attrs::new()
                 .with("type", "hidden")
@@ -854,6 +874,18 @@ impl Dialog {
                 .with("value", "1"),
             None,
         );
+        for (name, value) in &self.hidden {
+            hidden.push_str(&javelin_tag(
+                resources,
+                "input",
+                Attrs::new()
+                    .with("type", "hidden")
+                    .with("name", name)
+                    .with("value", value.clone())
+                    .with("sigil", "aphront-dialog-application-input"),
+                None,
+            ));
+        }
         let paragraphs: String = self
             .paragraphs
             .iter()
@@ -861,22 +893,33 @@ impl Dialog {
                 phutil_tag(
                     "p",
                     &Attrs::new().with("class", "aphront-dialog-view-paragraph"),
-                    Some(&escape(paragraph)),
+                    Some(paragraph),
                 )
             })
             .collect();
         let header = Header::new(self.title.clone()).render(resources);
+        let children = self
+            .children
+            .as_ref()
+            .map(|children| (children.0)(resources))
+            .unwrap_or_default();
         let content = format!(
             "{hidden}{}{}{}",
             div("aphront-dialog-head", &header),
-            div("aphront-dialog-body grouped", &paragraphs),
-            div("aphront-dialog-tail grouped", &cancel)
+            div(
+                "aphront-dialog-body grouped",
+                &format!("{paragraphs}{children}")
+            ),
+            div(
+                "aphront-dialog-tail grouped",
+                &format!("{}{cancel}", submit.unwrap_or_default())
+            )
         );
         super::page::form(
             resources,
             csrf_token,
             Attrs::new()
-                .with("action", &self.submit_uri)
+                .with("action", self.submit_uri.clone())
                 .with("method", "POST")
                 .with("id", A::Null)
                 .with("class", "aphront-dialog-view ")

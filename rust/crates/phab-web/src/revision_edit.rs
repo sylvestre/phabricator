@@ -852,10 +852,11 @@ pub(crate) async fn attach_form<S: WebState>(
         Err(revision_id) if style == Style::Phabricator && method == Method::GET => {
             let dialog = crate::phui::views::Dialog {
                 title: "Diff Already Attached".to_owned(),
-                submit_uri: uri.path().to_owned(),
+                submit_uri: Some(uri.path().to_owned()),
                 paragraphs: vec!["This diff is already attached to a revision.".to_owned()],
                 cancel_uri: format!("/D{revision_id}"),
                 cancel_text: "Continue".to_owned(),
+                ..crate::phui::views::Dialog::default()
             };
             return crate::revision_edit_page::dialog_page(state, &viewer, &headers, &dialog).await;
         }

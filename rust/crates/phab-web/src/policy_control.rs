@@ -95,12 +95,12 @@ fn has_favorites(value: Option<&Value>) -> bool {
 
 impl Policies {
     /// The policies of an object whose policies are `values`, with the
-    /// object policies of its rules (`obj.<key>` and the name).
+    /// object policies of its rules (`obj.<key>`, the name and the icon).
     pub(crate) async fn load<S: WebState>(
         state: &S,
         viewer: &WebUser,
         values: &[&str],
-        rules: &[(&str, &str)],
+        rules: &[(&str, &str, &str)],
     ) -> Result<Self, PageError> {
         let database = state.database();
         let config = state.config();
@@ -139,11 +139,11 @@ impl Policies {
                 wanted.push(phid.to_owned());
             }
         }
-        let object_rules: Vec<(String, &str)> = rules
+        let object_rules: Vec<(String, &str, &str)> = rules
             .iter()
-            .map(|(key, name)| (format!("obj.{key}"), *name))
+            .map(|(key, name, icon)| (format!("obj.{key}"), *name, *icon))
             .collect();
-        wanted.extend(object_rules.iter().map(|(key, _)| key.clone()));
+        wanted.extend(object_rules.iter().map(|(key, ..)| key.clone()));
         let mut unique = Vec::new();
         for phid in wanted {
             if !unique.contains(&phid) {
@@ -163,12 +163,13 @@ impl Policies {
                     name: (*name).to_owned(),
                     icon: (*icon).to_owned(),
                 });
-            } else if let Some((_, name)) = object_rules.iter().find(|(key, _)| *key == phid) {
+            } else if let Some((_, name, icon)) = object_rules.iter().find(|(key, ..)| *key == phid)
+            {
                 policies.push(Policy {
                     phid,
                     kind: Kind::Object,
                     name: (*name).to_owned(),
-                    icon: "fa-cube".to_owned(),
+                    icon: (*icon).to_owned(),
                 });
             } else {
                 rest.push(Phid::new(phid));

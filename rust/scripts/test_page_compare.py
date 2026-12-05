@@ -113,6 +113,12 @@ class PhabricatorPagesTest(unittest.TestCase):
         self.assertIn("/herald/transcript/723/", pages)
         self.assertIn("/herald/transcript/135/xactions/", pages)
 
+    def test_project_edit_pages_are_checked(self):
+        self.assertIn("/project/edit/6/", page_compare.PHABRICATOR_PAGES)
+        self.assertIn("/project/members/6/add/", page_compare.PHABRICATOR_PAGES)
+        _, pages = page_compare.phabricator_pages(["--viewer-pages", "bob", "s"])
+        self.assertIn("/project/watch/7/", pages)
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

@@ -59,6 +59,7 @@ mod policy_edit;
 mod preview;
 mod profile_menu;
 mod project_edit;
+mod project_edit_page;
 mod project_manage;
 mod project_members;
 mod project_profile;

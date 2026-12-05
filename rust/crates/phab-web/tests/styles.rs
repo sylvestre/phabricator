@@ -3052,3 +3052,124 @@ async fn herald_transcript_views_render_in_the_phabricator_style() {
     .await;
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn project_edit_forms_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    // Alpha has an additional hashtag; Beta is archived.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project_slug (projectPHID, slug, dateCreated, \
+               dateModified) VALUES ('PHID-PROJ-alpha', 'alpha', 1, 1), \
+             ('PHID-PROJ-alpha', 'first', 2, 2)",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/project/edit/1/",
+        &[
+            "<title>Edit Project: Alpha &lt;i&gt;</title>",
+            r#"<span class="phui-header-header">Edit Project: Alpha &lt;i&gt;</span>"#,
+            r#"<a href="/project/manage/1/" class="phui-crumb-view"><span class="phui-crumb-name"> Alpha &lt;i&gt;</span> </a>"#,
+            r#"<input type="text" name="name" value="Alpha &lt;i&gt;" id="UQ0_"#,
+            r#"<textarea name="std:project:internal:description" class="remarkup-assist-textarea""#,
+            r#"<td class="phui-form-iconset-display-cell" id="UQ0_"#,
+            r#"<span><span class="visual-only phui-icon-view phui-font-fa fa-briefcase""#,
+            r##"> Project</span></td><td class="phui-form-iconset-button-cell"><a href="#" class="button button-grey" data-sigil="phui-form-iconset-button">Choose Icon...</a></td>"##,
+            r#"<option selected="selected" value="blue">Blue</option>"#,
+            r#"<input type="text" name="slugs" value="first" id="UQ0_"#,
+            r#"<input type="hidden" id="UQ0_"#,
+            r#"name="policy.join" value="users" />"#,
+            "&quot;obj.project.members&quot;:{&quot;name&quot;:&quot;Project Members&quot;,&quot;full&quot;:&quot;Project Members&quot;,&quot;icon&quot;:&quot;fa-users&quot;",
+            r"\/project\/edit\/1\/parameters\/",
+            r#"<a class="button button-grey has-text icon-last phui-button-default " href="/project/manage/1/" role="button"><div class="phui-button-text">Cancel</div></a>"#,
+        ],
+    )
+    .await;
+    // Archived projects have the "disabled" color, which isn't offered.
+    let page = text(get(&test_db, "/project/edit/2/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(r#"<option value="red">Red</option>"#),
+        "{page}"
+    );
+    assert!(!page.contains(r#"selected="selected""#), "{page}");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn project_dialogs_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    // The dialogs, with the "Projects" crumb.
+    assert_page_contains(
+        &test_db,
+        "/project/watch/1/",
+        &[
+            "<title>Watch Project?</title>",
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Watch Project?</span> </span>"#,
+            r#"<form action="/project/watch/1/" method="POST" class="aphront-dialog-view " role="dialog" data-sigil="jx-dialog">"#,
+            r#"<input type="hidden" name="__dialog__" value="1" /><input type="hidden" name="via" data-sigil="aphront-dialog-application-input" />"#,
+            r#"<button name="__submit__" type="submit" data-sigil="__default__" data-meta="0_0">Watch Project</button><a href="/project/members/1/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_1">Cancel</a>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/project/update/1/leave/",
+        &[r#"<p class="aphront-dialog-view-paragraph">Your tremendous contributions to this project will be sorely missed. Are you sure you want to leave?</p>"#],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/project/archive/1/",
+        &[
+            r#"<form method="POST" class="aphront-dialog-view " role="dialog" data-sigil="jx-dialog">"#,
+            r#"<div class="aphront-dialog-body grouped">This project will be moved to the archive.</div>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/project/archive/2/",
+        &["Really activate project?", "Activate Project</button>"],
+    )
+    .await;
+    // The dialogs of controllers which set the project name it.
+    assert_page_contains(
+        &test_db,
+        "/project/members/1/add/",
+        &[
+            r#"<a href="/project/profile/1/" class="phui-crumb-view"><span class="phui-crumb-name"> Alpha &lt;i&gt;</span> </a>"#,
+            r#"<div class="aphront-dialog-body grouped"><div class="phui-form-view"><div class="aphront-form-control grouped aphront-form-control-tokenizer"><label class="aphront-form-label" for="UQ0_0">Members</label>"#,
+            "&quot;src&quot;:&quot;\\/typeahead\\/class\\/PhabricatorPeopleDatasource\\/&quot;",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        &format!("/project/members/1/remove/?phid={BOB_PHID}"),
+        &[
+            &format!(r#"<input type="hidden" name="phid" value="{BOB_PHID}" data-sigil="aphront-dialog-application-input" />"#),
+            r"Remove <strong>bob</strong> as a project member of <strong>Alpha &lt;i&gt;</strong>?",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/project/warning/1/",
+        &[
+            r#"<div class="phabricator-remarkup"><p>Creating a project&#039;s first subproject <strong>moves all members</strong> to become members of the subproject instead.</p>"#,
+            r#"<a href="https://secure.phabricator.com/diviner/find/?name=Projects%20User%20Guide&amp;type=article&amp;jump=1" class="remarkup-link" target="_blank" rel="noreferrer">Projects User Guide</a>"#,
+        ],
+    )
+    .await;
+    // Projects the viewer can't see are PHP's 404.
+    let response = get(&test_db, "/project/watch/9/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    test_db.drop_databases().await;
+}
