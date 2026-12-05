@@ -2556,3 +2556,16 @@ data, most changesets of the Mozilla sample with review comments).
   deleted file of one hunk: PHP answers an error), navigation sequences PHP hasn't cached, line
   maps PHP hasn't cached, the standalone page with comments, and Diffusion's file browse pages
   (not started).
+
+## 2026-12-07 (coordinator): verified on the dev stack
+
+- Workspace tests with MySQL: 1889 passed, 0 failed. Pages (`page-compare.py --style
+  phabricator`): only the D9115 emoji differences (alice 381 same, emilio and valentin 262, bob
+  169). Ajax: `comparison-changesets.json` 688 same, 61 left to PHP, 0 different and
+  `unified-changesets.json` 866–869 same, 0 different, for alice, emilio, valentin and bob;
+  `inline-changesets.json` 178–181 same, 0 different for each.
+- Open: on the first run, alice's `inline-changesets.json` gave 9 differences, which a second
+  run no longer showed (181 same). Those were the first views of comments since PHP's markup
+  cache was last filled: Rust's rendering of a comment PHP hasn't cached yet (or of its Review
+  Helper labels, whose metadata IDs depend on PHP's cache) can differ from PHP's first render.
+  To reproduce: empty the markup cache rows of a few comments on a copy, then compare once.
