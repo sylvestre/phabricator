@@ -525,14 +525,22 @@ pub(crate) async fn load<S: WebState>(
     let has_more = visible.len() > feed_query.limit;
     visible.truncate(feed_query.limit);
 
+    // The cursor of a next page: PHP loads its story first, with a query
+    // of its own (`newInternalCursorFromExternalCursor()`), which renders
+    // its comments.
+    let cursor = match feed_query.after {
+        Some(key) => cursor_story(state, viewer, key).await?,
+        None => None,
+    };
     // `loadAllFromRows()`: the comments of every loaded story.
-    let texts: Vec<&str> = loaded
+    let texts: Vec<&str> = cursor
         .iter()
+        .chain(&loaded)
         .flat_map(|story| story.comments.iter().map(|text| summarize(text)))
         .collect();
     let markup = crate::remarkup::render_phui(state, &viewer.user.viewer(), &texts).await?;
     let mut first_comment: HashMap<u64, usize> = HashMap::new();
-    let mut index = 0;
+    let mut index = cursor.as_ref().map_or(0, |story| story.comments.len());
     for story in &loaded {
         first_comment.insert(story.row.chronological_key, index);
         index += story.comments.len();
@@ -630,6 +638,47 @@ pub(crate) async fn load<S: WebState>(
         markup,
         has_more,
     })
+}
+
+/// The story of the cursor `key` (`?after=`), as the viewer loads it:
+/// `None` when it has no comments to render, a fallback when the viewer
+/// can't load it (PHP's invalid cursor).
+async fn cursor_story<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    key: u64,
+) -> Result<Option<VisibleStory>, PageError> {
+    let database = state.database();
+    let rows = story::load_page(
+        database,
+        Page {
+            keys: Some(&[key]),
+            limit: Some(1),
+            column: Column::ChronologicalKey,
+            ..Page::default()
+        },
+    )
+    .await?;
+    let stories = story::load_visible(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        rows,
+        state.now(),
+        Unported::Fail,
+    )
+    .await
+    .map_err(|error| match error {
+        StoryError::Unsupported(_) => PageError::Fallback("feed stories Rust can't load"),
+        other => crate::feed::page_error(other),
+    })?;
+    stories
+        .visible
+        .into_iter()
+        .chain(stories.hidden)
+        .next()
+        .map(Some)
+        .ok_or(PageError::Fallback("a cursor the viewer can't load"))
 }
 
 /// A `repository_identity` as its handle shows it.

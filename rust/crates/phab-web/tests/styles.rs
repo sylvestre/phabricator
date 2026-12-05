@@ -726,6 +726,21 @@ async fn the_feed_renders_in_both_styles() {
         ],
     )
     .await;
+    // The next page: PHP loads the cursor's story first, which renders the
+    // mention of its comment, though the page doesn't show it.
+    let key = ((NOW as u64 - 3_600) << 32) + 3;
+    let response = get(&test_db, &format!("/feed/?after={key}"), Some(ALICE)).await;
+    let status = response.status();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(!page.contains("added a comment to"), "{page}");
+    assert!(page.contains("updated the diff for"), "{page}");
+    assert!(
+        page.contains(&format!(
+            "&quot;data&quot;:[{{&quot;hovercardSpec&quot;:{{&quot;objectPHID&quot;:&quot;{ALICE_PHID}&quot;}}}}"
+        )),
+        "{page}"
+    );
     // The project's profile shows the same stories.
     let response = get(&test_db, "/project/profile/1/", Some(ALICE)).await;
     let status = response.status();
