@@ -1091,6 +1091,17 @@ impl Header {
 
 /// `PHUIPropertyListView` of properties: labels and values, as HTML.
 pub(crate) fn property_list(resources: &mut Resources, properties: &[(&str, String)]) -> String {
+    property_list_view(resources, properties, false)
+}
+
+/// [`property_list()`], stacked (`setStacked()`) when `stacked`. The
+/// list requires its CSS before its values render: callers rendering
+/// views as values require it first.
+pub(crate) fn property_list_view(
+    resources: &mut Resources,
+    properties: &[(&str, String)],
+    stacked: bool,
+) -> String {
     resources.require("phui-property-list-view-css");
     let mut items = String::new();
     for (key, value) in properties {
@@ -1110,7 +1121,14 @@ pub(crate) fn property_list(resources: &mut Resources, properties: &[(&str, Stri
         &Attrs::new().with("class", "phui-property-list-properties"),
         Some(&items),
     );
-    let wrap = div("phui-property-list-properties-wrap ", &list);
+    let wrap = div(
+        if stacked {
+            "phui-property-list-properties-wrap phui-property-list-stacked"
+        } else {
+            "phui-property-list-properties-wrap "
+        },
+        &list,
+    );
     div(
         "phui-property-list-section",
         &div("phui-property-list-container grouped", &wrap),
@@ -1183,6 +1201,21 @@ pub(crate) struct ObjectItem {
     pub(crate) map_views: Vec<Vec<super::fuel::MapItem>>,
     /// `newMenuItem()`: the menu, in a grid next to the item.
     pub(crate) menu: Vec<super::fuel::MenuItem>,
+    /// `appendChild()`: views rendered in the content, after the map
+    /// views.
+    pub(crate) children: Vec<LazyHtml>,
+}
+
+/// A view appended to another, which renders when PHP renders it.
+#[derive(Clone)]
+pub(crate) struct LazyHtml(
+    pub(crate) std::sync::Arc<dyn Fn(&mut Resources) -> String + Send + Sync>,
+);
+
+impl std::fmt::Debug for LazyHtml {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("LazyHtml")
+    }
 }
 
 /// An attribute of an object item: HTML rendered before the item
@@ -1371,10 +1404,15 @@ impl ObjectItem {
                 .collect();
             super::fuel::grid(resources, &["fuel-grid-property-list"], vec![cells])
         });
+        let children: String = self
+            .children
+            .iter()
+            .map(|child| (child.0)(resources))
+            .collect();
         let content = div(
             "phui-oi-content",
             &format!(
-                "{}{attrs}{}",
+                "{}{attrs}{}{children}",
                 subhead.unwrap_or_default(),
                 map_views.unwrap_or_default()
             ),

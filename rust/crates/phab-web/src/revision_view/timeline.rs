@@ -264,6 +264,9 @@ enum Piece {
     Plain(Phid),
     /// `renderHandleList()` of hovercard links, separated by commas.
     Links(Vec<Phid>),
+    /// A modular type's `renderHandleList()`: a `PHUIHandleListView`
+    /// (inline), which `pht()` renders at once.
+    List(Vec<Phid>),
 }
 
 /// `renderPolicyName()` of the global policies.
@@ -280,12 +283,43 @@ fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
     if count == 1 { one } else { many }
 }
 
-/// `getTitle()`: the pieces, or `None` for a title PHP doesn't show.
+/// A timeline event's title: `getTitle()`, the link to the details of a
+/// text's change (`buildChangeDetailsLink()`) and the link to the Herald
+/// transcript of the edit (`buildExtraInformationLink()`).
+fn title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
+    let mut pieces = get_title(transaction)?;
+    if transaction.kind == "differential:inline" {
+        return Ok(pieces);
+    }
+    if matches!(
+        transaction.kind.as_str(),
+        "differential.revision.summary" | "differential.revision.testplan"
+    ) {
+        pieces.push(Piece::Text(" ".to_owned()));
+        pieces.push(Piece::Html(format!(
+            "<a href=\"/transactions/detail/{}/\" data-sigil=\"workflow\">(Show Details)</a>",
+            transaction.phid
+        )));
+    }
+    if let Some(transcript) = transaction.metadata("herald:transcriptID")
+        && phab_core::php::is_truthy(transcript)
+    {
+        let transcript = phab_core::php::string_cast(transcript);
+        pieces.push(Piece::Text(" ".to_owned()));
+        pieces.push(Piece::Html(format!(
+            "<span class=\"phui-timeline-extra-information\"> \u{b7}  <a href=\"/herald/transcript/{}/\">View Herald Transcript</a></span>",
+            escape(&transcript)
+        )));
+    }
+    Ok(pieces)
+}
+
+/// `getTitle()`: the pieces.
 #[expect(
     clippy::too_many_lines,
     reason = "one arm per transaction type, as getTitle() switches"
 )]
-fn title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
+fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
     let unsupported = || PageError::Fallback("transaction titles Rust can't render");
     let author = transaction.author.clone();
     let text = |text: &str| Piece::Text(text.to_owned());
@@ -463,28 +497,101 @@ fn title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
                 " edited the test plan for this revision."
             };
             simple(&mut pieces, what);
-            // `buildChangeDetailsLink()`.
-            pieces.push(text(" "));
-            pieces.push(Piece::Html(format!(
-                "<a href=\"/transactions/detail/{}/\" data-sigil=\"workflow\">(Show Details)</a>",
-                transaction.phid
-            )));
         }
         "differential.revision.reviewers" => reviewers_title(transaction, &mut pieces)?,
         _ => return Err(unsupported()),
     }
-    // `buildExtraInformationLink()`.
-    if let Some(transcript) = transaction.metadata("herald:transcriptID")
-        && phab_core::php::is_truthy(transcript)
-    {
-        let transcript = phab_core::php::string_cast(transcript);
-        pieces.push(text(" "));
-        pieces.push(Piece::Html(format!(
-            "<span class=\"phui-timeline-extra-information\"> \u{b7}  <a href=\"/herald/transcript/{}/\">View Herald Transcript</a></span>",
-            escape(&transcript)
-        )));
-    }
     Ok(pieces)
+}
+
+/// A transaction of a revision as Herald's transcripts list it
+/// (`HeraldTranscriptController::buildTransactionsTranscriptPanel()`): its
+/// ID, its date and its title (`getTitle()`).
+pub(crate) struct TitledTransaction {
+    pub(crate) id: i64,
+    pub(crate) date: i64,
+    pieces: Vec<Piece>,
+}
+
+impl TitledTransaction {
+    /// Renders the title, as `getTitle()` renders it: its handle links
+    /// number their metadata then, the discarded ones included.
+    pub(crate) fn render(
+        &self,
+        resources: &mut Resources,
+        handles: &Handles,
+    ) -> Result<String, PageError> {
+        render_title(resources, handles, &self.pieces)
+    }
+}
+
+/// The transactions of `revision` among `phids` (as the viewer, who sees
+/// the revision), with their titles and the handles the titles render.
+pub(crate) async fn load_titles<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Phid,
+    phids: &[Phid],
+) -> Result<(HashMap<Phid, TitledTransaction>, Handles), PageError> {
+    let database = state.database();
+    let mut found = Vec::new();
+    if !phids.is_empty() {
+        let sql = format!(
+            "SELECT id, phid, authorPHID, viewPolicy, transactionType, oldValue, newValue, \
+               metadata, dateCreated FROM {} WHERE objectPHID = ? AND phid IN ({}) ORDER BY id",
+            database.table("differential", "differential_transaction"),
+            phab_db::placeholders(phids.len())
+        );
+        found = phab_db::bind_all(
+            phab_db::sqlx::query(&sql).bind(revision.as_str()),
+            phids.iter().map(Phid::as_str),
+        )
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    }
+    let mut titled = HashMap::new();
+    let mut handle_phids = Vec::new();
+    for row in &found {
+        let view_policy = rows::text(row, "viewPolicy")?;
+        if !matches!(view_policy.as_str(), "public" | "users") {
+            return Err(PageError::Fallback("transactions with custom policies"));
+        }
+        let transaction = Transaction {
+            id: rows::int(row, "id")?,
+            phid: Phid::new(rows::text(row, "phid")?),
+            author: Phid::new(rows::text(row, "authorPHID")?),
+            object: revision.clone(),
+            kind: rows::text(row, "transactionType")?,
+            old: rows::json(row, "oldValue")?,
+            new: rows::json(row, "newValue")?,
+            metadata: rows::json(row, "metadata")?,
+            source: String::new(),
+            date: rows::int(row, "dateCreated")?,
+            comment_version: 0,
+            comment: None,
+        };
+        let pieces = get_title(&transaction)?;
+        for piece in &pieces {
+            match piece {
+                Piece::Link(phid) | Piece::Discard(phid) | Piece::Plain(phid) => {
+                    handle_phids.push(phid.clone());
+                }
+                Piece::Links(list) | Piece::List(list) => handle_phids.extend(list.iter().cloned()),
+                Piece::Text(_) | Piece::Html(_) => {}
+            }
+        }
+        titled.insert(
+            transaction.phid.clone(),
+            TitledTransaction {
+                id: transaction.id,
+                date: transaction.date,
+                pieces,
+            },
+        );
+    }
+    let handles = super::load_handles(state, viewer, &handle_phids).await?;
+    Ok((titled, handles))
 }
 
 /// `renderValue()`.
@@ -591,9 +698,9 @@ fn reviewers_title(transaction: &Transaction, pieces: &mut Vec<Piece>) -> Result
                         " edited {count} reviewer(s), added {}: ",
                         added.len()
                     )),
-                    Piece::Links(added),
+                    Piece::List(added),
                     Piece::Text(format!("; removed {}: ", removed.len())),
-                    Piece::Links(removed),
+                    Piece::List(removed),
                     Piece::Text(".".to_owned()),
                 ],
             );
@@ -605,7 +712,7 @@ fn reviewers_title(transaction: &Transaction, pieces: &mut Vec<Piece>) -> Result
                 Piece::Text(
                     plural(added.len(), " added a reviewer: ", " added reviewers: ").to_owned(),
                 ),
-                Piece::Links(added),
+                Piece::List(added),
                 Piece::Text(".".to_owned()),
             ],
         ),
@@ -621,7 +728,7 @@ fn reviewers_title(transaction: &Transaction, pieces: &mut Vec<Piece>) -> Result
                     )
                     .to_owned(),
                 ),
-                Piece::Links(removed),
+                Piece::List(removed),
                 Piece::Text(".".to_owned()),
             ],
         ),
@@ -652,7 +759,7 @@ fn reviewers_title(transaction: &Transaction, pieces: &mut Vec<Piece>) -> Result
             vec![
                 Piece::Link(author),
                 Piece::Text(format!(" added {} blocking reviewer(s): ", blocks.len())),
-                Piece::Links(blocks),
+                Piece::List(blocks),
                 Piece::Text(".".to_owned()),
             ],
         ),
@@ -664,7 +771,7 @@ fn reviewers_title(transaction: &Transaction, pieces: &mut Vec<Piece>) -> Result
                     " removed {} blocking reviewer(s): ",
                     unblocks.len()
                 )),
-                Piece::Links(unblocks),
+                Piece::List(unblocks),
                 Piece::Text(".".to_owned()),
             ],
         ),
@@ -1208,7 +1315,9 @@ impl Timeline {
                         Piece::Link(phid) | Piece::Discard(phid) | Piece::Plain(phid) => {
                             phids.push(phid.clone());
                         }
-                        Piece::Links(list) => phids.extend(list.iter().cloned()),
+                        Piece::Links(list) | Piece::List(list) => {
+                            phids.extend(list.iter().cloned());
+                        }
                         Piece::Text(_) | Piece::Html(_) => {}
                     }
                 }
@@ -1706,6 +1815,17 @@ fn render_title(
                     .map(|phid| handles.hovercard(resources, phid, None))
                     .collect::<Result<Vec<_>, _>>()?;
                 html.push_str(&links.join(", "));
+            }
+            Piece::List(list) => {
+                let links = list
+                    .iter()
+                    .map(|phid| handles.hovercard(resources, phid, None))
+                    .collect::<Result<Vec<_>, _>>()?;
+                html.push_str(&phutil_tag(
+                    "span",
+                    &Attrs::new().with("class", ""),
+                    Some(&links.join(", ")),
+                ));
             }
         }
     }

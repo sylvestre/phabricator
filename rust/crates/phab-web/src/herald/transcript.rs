@@ -1,13 +1,15 @@
 //! `/herald/transcript/<id>/`: what Herald did to an object
-//! (`HeraldTranscriptController`), as its rules, field values or profile.
-//! The transactions view, which renders the object's transactions, is
-//! PHP's.
+//! (`HeraldTranscriptController`), as its rules, field values, transactions
+//! or profile.
 //!
-//! In the Phabricator style, the profile view and the transcripts whose
-//! details were garbage collected are PHP's page; the rules, field values
-//! and transactions views go to PHP: their conditions, values and effects
-//! render handle lists with hovercards, which PHP numbers as it builds the
-//! page.
+//! In the Phabricator style, every view is PHP's page, and the transcripts
+//! whose details were garbage collected. PHP renders some handle lists as
+//! it builds the page, before the page renders: the effects' descriptions
+//! (`renderEffectDescription()`) and the transactions' titles
+//! (`getTitle()`) number their metadata first, while the field values'
+//! lists render with the property list. Left to PHP: adapters other than
+//! revisions, handles of other objects than users, projects and
+//! repositories, and transaction titles the revision page leaves to PHP.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -27,8 +29,9 @@ use super::{
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::{self, Handle, Scope};
+use crate::page_handles::PageHandles;
 use crate::phui::Resources;
-use crate::phui::layout::Table;
+use crate::phui::layout::{StatusItem as StatusItemView, Table};
 use crate::phui::views::{Header, ListItem, ObjectBox, Tag};
 use crate::response::Page;
 use crate::shell::Shell;
@@ -263,9 +266,9 @@ const UNKNOWN_ERROR: &str = "An unknown error occurred while evaluating this con
                              additional information is available.";
 
 /// `HeraldConditionResult::newDetailsView()`.
-fn condition_details(result: &ResultMap) -> Result<Option<String>, PageError> {
-    Ok(match result.code.as_str() {
-        "object-state" => return Err(PageError::Fallback("a Herald state reason")),
+fn condition_details(result: &ResultMap) -> Option<String> {
+    match result.code.as_str() {
+        "object-state" => Some(super::state_reason_html(&data_string(result, "reason"))),
         "invalid" | "exception" => {
             let mut class = data_string(result, "exception.class");
             let mut message = data_string(result, "exception.message");
@@ -281,7 +284,7 @@ fn condition_details(result: &ResultMap) -> Result<Option<String>, PageError> {
             Some(error_html(&class, &message))
         }
         _ => None,
-    })
+    }
 }
 
 /// The rule PHIDs of a recursion result's cycle.
@@ -421,11 +424,11 @@ fn rules_view(
             let (icon, color, name) = condition_result(&condition.result.code)?;
             let explanation = format!(
                 "{} {} {}",
-                escape(field_name(&condition.field)?),
+                escape(transcript_field_name(&condition.field)?),
                 escape(condition_name(&condition.condition).unwrap_or("Unknown")),
                 test_value_html(&condition.field, &condition.test_value, handles)
             );
-            let details = condition_details(&condition.result)?
+            let details = condition_details(&condition.result)
                 .map(|details| format!("<div class=\"herald-condition-note\">{details}</div>"))
                 .unwrap_or_default();
             conditions.push(StatusItem {
@@ -463,7 +466,9 @@ fn rules_view(
                 for (_, entry) in entries {
                     let kind = entry.get(&Key::from("type")).map(text).unwrap_or_default();
                     let data = entry.get(&Key::from("data")).cloned().unwrap_or(Php::Null);
-                    let view = effect(&applied.action, &kind, &data, handles)?;
+                    let view = effect(&applied.action, &kind, &data, &mut |values| {
+                        Ok(super::handle_list(handles, values, true))
+                    })?;
                     items.push(StatusItem {
                         icon: view.icon,
                         color: view.color,
@@ -523,8 +528,10 @@ fn fields_view(
     ];
     for (key, value) in &object.fields {
         rows.push((
-            format!("Field: {}", field_name(key)?),
-            transcript_value_html(key, value, handles)?,
+            format!("Field: {}", transcript_field_name(key)?),
+            transcript_value_html(key, value, &mut |values| {
+                Ok(super::handle_list(handles, values, false))
+            })?,
         ));
     }
     Ok(rows)
@@ -777,6 +784,15 @@ fn profile_field_name(key: &str) -> Result<&'static str, PageError> {
     })
 }
 
+/// `getFieldNameMap()` of the revision adapter, with "Another Herald rule"
+/// (`HeraldAnotherRuleField`, whose transcript value is always `null`).
+fn transcript_field_name(key: &str) -> Result<&'static str, PageError> {
+    match key {
+        "rule" => Ok("Another Herald rule"),
+        _ => field_name(key),
+    }
+}
+
 /// `buildProfilerTranscriptPanel()` in the Phabricator style: the
 /// costliest first, the rules as their handles' links.
 fn profile_table(
@@ -836,8 +852,331 @@ fn profile_table(
     Ok(Some(view.render(resources)))
 }
 
-/// `HeraldTranscriptController` in the Phabricator style, for the profile
-/// view and the transcripts whose details were garbage collected.
+/// Renders a panel's lists of handles, with the page's resources.
+type PanelList<'a> = dyn FnMut(&mut Resources, &[String]) -> Result<String, PageError> + 'a;
+
+/// `PHUIBoxView` with margins, around a `PHUIStatusListView` of `items`.
+fn status_box(resources: &mut Resources, margins: &str, items: &[StatusItemView]) -> String {
+    // `getTagAttributes()`, before the list renders.
+    resources.require("phui-box-css");
+    let list = crate::phui::layout::status_list(resources, items);
+    crate::phui::TagView::default().render(
+        resources,
+        "div",
+        crate::phui::Attrs::new().with("class", format!("phui-box {margins}")),
+        Some(&list),
+    )
+}
+
+/// A `PHUIStatusItemView` with an icon and its color.
+fn status_item(icon: Option<(&str, &str)>, target: String, note: String) -> StatusItemView {
+    StatusItemView {
+        icon: icon.map(|(icon, color)| (format!("{icon} {color}"), None)),
+        target,
+        note: Some(note),
+        highlighted: false,
+    }
+}
+
+/// `buildActionTranscriptPanel()` in the Phabricator style. The effects'
+/// descriptions render their handle lists (`list`, inline) as the
+/// controller builds the panel, before the page renders.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the panel's rules, conditions and actions, in the order PHP builds them"
+)]
+fn rules_panel(
+    resources: &mut Resources,
+    transcript: &Transcript,
+    handles: &HashMap<Phid, Handle>,
+    list: &mut PanelList<'_>,
+) -> Result<String, PageError> {
+    use crate::phui::views::{LazyHtml, ObjectItem, ObjectList};
+
+    let mut rules: Vec<_> = transcript.rules.iter().collect();
+    rules.sort_by_key(|rule| rule.rule_id.parse::<i64>().unwrap_or_default());
+    let mut items = Vec::new();
+    for rule in rules {
+        let (icon, color, name, description, applied) = rule_result(&rule.result.code)?;
+        let mut conditions = vec![StatusItemView {
+            icon: None,
+            target: "<strong>Conditions</strong>".to_owned(),
+            note: None,
+            highlighted: false,
+        }];
+        for condition in transcript.conditions_of(&rule.rule_id) {
+            let (icon, color, name) = condition_result(&condition.result.code)?;
+            let explanation = format!(
+                "{} {} {}",
+                escape(transcript_field_name(&condition.field)?),
+                escape(condition_name(&condition.condition).unwrap_or("Unknown")),
+                test_value_html(&condition.field, &condition.test_value, handles)
+            );
+            let details = condition_details(&condition.result)
+                .map(|details| format!("<div class=\"herald-condition-note\">{details}</div>"))
+                .unwrap_or_default();
+            conditions.push(status_item(
+                Some((icon, color)),
+                escape(name),
+                format!("{explanation}{details}"),
+            ));
+        }
+        let details = rule_details_phabricator(&rule.result, handles)
+            .map(|details| format!("<div class=\"herald-condition-note\">{details}</div>"))
+            .unwrap_or_default();
+        conditions.push(status_item(
+            Some((icon, color)),
+            format!("<strong>{}</strong>", escape(name)),
+            format!("{}{details}", escape(description)),
+        ));
+        let mut boxes = vec![("mll mmb", conditions)];
+        for applied in transcript
+            .applied
+            .iter()
+            .filter(|applied| applied.rule_id == rule.rule_id)
+        {
+            let name = format!("Action: {}", super::action_name(&applied.action)?);
+            let mut items = vec![StatusItemView {
+                icon: None,
+                target: format!("<strong>{}</strong>", escape(&name)),
+                note: None,
+                highlighted: false,
+            }];
+            if transcript.row.dry_run {
+                items.push(status_item(
+                    Some(("fa-ban", "grey")),
+                    "Dry Run".to_owned(),
+                    "This was a dry run, so no actions were taken.".to_owned(),
+                ));
+            } else if let Php::Array(entries) = &applied.applied_reason {
+                for (_, entry) in entries {
+                    let kind = entry.get(&Key::from("type")).map(text).unwrap_or_default();
+                    let data = entry.get(&Key::from("data")).cloned().unwrap_or(Php::Null);
+                    let view = effect(&applied.action, &kind, &data, &mut |values| {
+                        list(resources, values)
+                    })?;
+                    items.push(StatusItemView {
+                        icon: view.icon.map(|icon| {
+                            (format!("{icon} {}", view.color.unwrap_or_default()), None)
+                        }),
+                        target: view.name.map(escape).unwrap_or_default(),
+                        note: view.description_html,
+                        highlighted: false,
+                    });
+                }
+            } else {
+                items.push(status_item(
+                    Some(("fa-clock-o", "grey")),
+                    "Old Transcript".to_owned(),
+                    "This is an old transcript which uses an obsolete log format. Detailed \
+                     action information is not available."
+                        .to_owned(),
+                ));
+            }
+            boxes.push(("mll", items));
+        }
+        let children = boxes
+            .into_iter()
+            .map(|(margins, items)| {
+                LazyHtml(std::sync::Arc::new(move |resources: &mut Resources| {
+                    status_box(resources, margins, &items)
+                }))
+            })
+            .collect();
+        items.push(ObjectItem {
+            object_name: Some(format!("H{}", rule.rule_id)),
+            header: rule.name.clone(),
+            href: Some(format!("/H{}", rule.rule_id)),
+            disabled: !applied,
+            children,
+            ..ObjectItem::default()
+        });
+    }
+    let rule_list = ObjectList {
+        items,
+        flush: true,
+        no_data: Some("No Herald rules applied to this object.".to_owned()),
+        ..ObjectList::default()
+    };
+    let mut html = String::new();
+    if transcript.row.dry_run {
+        html.push_str(&crate::phui::layout::info_view_icon(
+            resources,
+            "notice",
+            Some("Dry Run"),
+            Some("This was a dry run to test Herald rules, no actions were executed."),
+        ));
+    }
+    let mut view = ObjectBox::new();
+    view.header_text = Some("Rule Transcript".to_owned());
+    view.children = Box::new(move |resources: &mut Resources| rule_list.render(resources));
+    html.push_str(&view.render(resources));
+    Ok(html)
+}
+
+/// `HeraldRuleResult::newDetailsView()` with PHP's `renderLink()` of the
+/// rules of a cycle.
+fn rule_details_phabricator(result: &ResultMap, handles: &HashMap<Phid, Handle>) -> Option<String> {
+    if result.code != "recursion" {
+        return rule_details(result, handles);
+    }
+    let links: Vec<String> = cycle_phids(result)
+        .iter()
+        .map(|phid| {
+            super::search::handle_link(harbormaster::handle(handles, &Phid::new(phid.as_str())))
+        })
+        .collect();
+    Some(format!(
+        "This rule has a dependency cycle and can not be evaluated: {}",
+        links.join(" &gt; ")
+    ))
+}
+
+/// `buildObjectTranscriptPanel()` in the Phabricator style: the values'
+/// handle lists (`list`, one per line) render with the property list.
+fn fields_panel(
+    resources: &mut Resources,
+    transcript: &Transcript,
+    handles: &HashMap<Phid, Handle>,
+    list: &mut PanelList<'_>,
+) -> Result<String, PageError> {
+    let Some(object) = &transcript.object else {
+        return Err(PageError::Fallback("a transcript without object"));
+    };
+    let row = &transcript.row;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "`(int)(1000 * $this->duration)`"
+    )]
+    let duration = (1000.0 * row.duration) as i64;
+    let mut failure = None;
+    let mut view = ObjectBox::new();
+    view.header_text = Some("Object Transcript".to_owned());
+    view.children = Box::new(|resources: &mut Resources| {
+        // The list requires its CSS before its values render.
+        resources.require("phui-property-list-view-css");
+        let mut rows = vec![
+            ("Object Name".to_owned(), escape(&object.name)),
+            ("Object Type".to_owned(), escape(&object.content_type)),
+            ("Object PHID".to_owned(), escape(&object.phid)),
+            (
+                "Object Link".to_owned(),
+                super::search::handle_link(harbormaster::handle(
+                    handles,
+                    &Phid::new(object.phid.as_str()),
+                )),
+            ),
+            (
+                "Run At Epoch".to_owned(),
+                escape(&crate::time::format_long_utc(row.time)),
+            ),
+            ("Run On Host".to_owned(), escape(&row.host)),
+            ("Run Duration".to_owned(), format!("{duration} ms")),
+        ];
+        for (key, value) in &object.fields {
+            let field = transcript_field_name(key).map(|name| format!("Field: {name}"));
+            match field.and_then(|field| {
+                Ok((
+                    field,
+                    transcript_value_html(key, value, &mut |values| list(resources, values))?,
+                ))
+            }) {
+                Ok(row) => rows.push(row),
+                Err(error) => {
+                    failure = Some(error);
+                    return String::new();
+                }
+            }
+        }
+        let rows: Vec<(&str, String)> = rows
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.clone()))
+            .collect();
+        crate::phui::views::property_list_view(resources, &rows, true)
+    });
+    let html = view.render(resources);
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(html),
+    }
+}
+
+/// `buildTransactionsTranscriptPanel()` in the Phabricator style: the
+/// titles render as the controller builds the rows, before the page; the
+/// transactions the viewer can't load show their PHID.
+fn xactions_panel(
+    resources: &mut Resources,
+    chrome: &crate::phui::page::Chrome,
+    phids: &[Phid],
+    titled: &HashMap<Phid, crate::revision_view::timeline::TitledTransaction>,
+    handles: &crate::revision_view::Handles,
+) -> Result<String, PageError> {
+    let mut rows = Vec::new();
+    for phid in phids {
+        rows.push(match titled.get(phid) {
+            Some(transaction) => vec![
+                Some(transaction.id.to_string()),
+                Some(transaction.render(resources, handles)?),
+                Some(escape(&chrome.datetime(transaction.date))),
+            ],
+            None => vec![Some(escape(phid.as_str())), None, None],
+        });
+    }
+    let table = Table {
+        headers: ["ID", "Transaction", "Date"].map(str::to_owned).to_vec(),
+        column_classes: vec!["", "wide", ""],
+        rows,
+        zebra: true,
+        ..Table::default()
+    };
+    let mut view = ObjectBox::new();
+    view.header = Some(Header::new("Transactions"));
+    view.collapsed = true;
+    view.children = Box::new(move |resources: &mut Resources| table.render(resources));
+    Ok(view.render(resources))
+}
+
+/// The handles a panel's lists render, loaded as the viewer: `render`
+/// draws the panel once with a list renderer which collects them.
+async fn list_handles<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    render: impl FnOnce(&mut Resources, &mut PanelList<'_>) -> Result<String, PageError>,
+) -> Result<PageHandles, PageError> {
+    let mut phids = Vec::new();
+    render(
+        &mut Resources::new(0),
+        &mut |_: &mut Resources, values: &[String]| {
+            phids.extend(values.iter().cloned());
+            Ok(String::new())
+        },
+    )?;
+    if phids.iter().any(|phid| !phid.starts_with("PHID-")) {
+        return Err(PageError::Fallback(
+            "handle lists of values which aren't PHIDs",
+        ));
+    }
+    let phids: Vec<Phid> = phids.iter().map(|phid| Phid::new(phid.as_str())).collect();
+    PageHandles::load(state, viewer, &phids).await
+}
+
+/// `PHUIHandleListView` of `values` through the page's handles.
+fn page_list(
+    resources: &mut Resources,
+    handles: &PageHandles,
+    values: &[String],
+    inline: bool,
+) -> Result<String, PageError> {
+    let phids: Vec<Phid> = values
+        .iter()
+        .map(|value| Phid::new(value.as_str()))
+        .collect();
+    handles.list(resources, &phids, inline)
+}
+
+/// `HeraldTranscriptController` in the Phabricator style: the rules, field
+/// values and profile views, and the transcripts whose details were
+/// garbage collected.
 #[expect(
     clippy::too_many_lines,
     reason = "the controller's checks and page, in the order PHP renders them"
@@ -908,13 +1247,38 @@ async fn phabricator<S: WebState>(
                     "a transcript of an adapter the viewer can't use",
                 ));
             }
-            if view != "profile" {
-                return Err(PageError::Fallback(
-                    "transcript views with handle lists not ported",
-                ));
-            }
             Some(load_handles(state, &scope, &transcript_phids(&transcript)).await?)
         }
+    };
+    let page_handles = match (&handles, view) {
+        (Some(handles), "rules") => Some(
+            list_handles(state, viewer, |resources, list| {
+                rules_panel(resources, &transcript, handles, list)
+            })
+            .await?,
+        ),
+        (Some(handles), "fields") => Some(
+            list_handles(state, viewer, |resources, list| {
+                fields_panel(resources, &transcript, handles, list)
+            })
+            .await?,
+        ),
+        _ => None,
+    };
+    // `getTranscriptTransactionPHIDs()`: the revision's transactions.
+    let xaction_phids: Vec<Phid> = transcript
+        .object
+        .as_ref()
+        .and_then(|object| object.applied_transaction_phids.as_ref())
+        .map(|phids| phids.iter().map(|phid| Phid::new(phid.as_str())).collect())
+        .unwrap_or_default();
+    let titles = if handles.is_some() && view == "xactions" {
+        Some(
+            crate::revision_view::timeline::load_titles(state, viewer, &object, &xaction_phids)
+                .await?,
+        )
+    } else {
+        None
     };
     let chrome = Chrome::load(state, viewer, headers).await?;
 
@@ -928,7 +1292,30 @@ async fn phabricator<S: WebState>(
             Some("Old Transcript"),
             Some("<p>Details of this transcript have been garbage collected.</p>"),
         ),
-        Some(handles) => profile_table(&mut resources, &transcript, handles)?.unwrap_or_default(),
+        Some(handles) => match (view, &page_handles) {
+            ("rules", Some(page_handles)) => rules_panel(
+                &mut resources,
+                &transcript,
+                handles,
+                &mut |resources, values| page_list(resources, page_handles, values, true),
+            )?,
+            ("fields", Some(page_handles)) => fields_panel(
+                &mut resources,
+                &transcript,
+                handles,
+                &mut |resources, values| page_list(resources, page_handles, values, false),
+            )?,
+            _ => match &titles {
+                Some((transactions, title_handles)) => xactions_panel(
+                    &mut resources,
+                    &chrome,
+                    &xaction_phids,
+                    transactions,
+                    title_handles,
+                )?,
+                None => profile_table(&mut resources, &transcript, handles)?.unwrap_or_default(),
+            },
+        },
     };
     let title = format!("Herald Transcript {id}");
     let mut header = Header {

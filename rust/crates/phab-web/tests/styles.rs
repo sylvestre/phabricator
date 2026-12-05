@@ -2919,3 +2919,136 @@ async fn herald_transcript_lists_render_in_the_phabricator_style() {
     );
     test_db.drop_databases().await;
 }
+
+/// The columns of a transcript of D1, as the Rust engine writes them: the
+/// rule H1, whose condition matched, subscribed bob, and mail was
+/// forbidden; the edit applied a transaction and one the viewer can't
+/// load.
+fn transcript_of_d1() -> [String; 4] {
+    use phab_app_herald::engine::{self, ActionRecord, Applied, Condition, Rule, Subject};
+    use phab_db::phpser::Value as Php;
+
+    let rules = vec![Rule {
+        id: "1".to_owned(),
+        phid: "PHID-HRUL-1".to_owned(),
+        name: "Subscribe <b>".to_owned(),
+        author_phid: ALICE_PHID.to_owned(),
+        rule_type: "global".to_owned(),
+        must_match_all: true,
+        config_version: 38,
+        conditions: vec![Condition {
+            id: "1".to_owned(),
+            field: "cc".to_owned(),
+            condition: "exists".to_owned(),
+            value: Php::Null,
+        }],
+        actions: vec![ActionRecord {
+            action: "subscribers.add".to_owned(),
+            target: Php::list([Php::str(BOB_PHID)]),
+        }],
+        author_valid: true,
+        author_can_view: true,
+        repetition_policy: "every".to_owned(),
+        applied_before: false,
+    }];
+    let subject = Subject {
+        phid: "PHID-DREV-one".to_owned(),
+        content_type: "differential".to_owned(),
+        name: "One <b>".to_owned(),
+        applied_transaction_phids: Some(vec![
+            "PHID-XACT-DREV-herald0001".to_owned(),
+            "PHID-XACT-DREV-unknown001".to_owned(),
+        ]),
+    };
+    let values = vec![
+        ("cc".to_owned(), Php::list([Php::str(BOB_PHID)])),
+        ("rule".to_owned(), Php::Null),
+    ];
+    let evaluation = engine::evaluate(&rules, &subject, &values);
+    let applied: Vec<Applied> = evaluation
+        .effects
+        .iter()
+        .map(|effect| Applied {
+            effect: effect.clone(),
+            applied: true,
+            reasons: vec![
+                ("do.subscribed".to_owned(), Php::list([Php::str(BOB_PHID)])),
+                (
+                    "do.standard.forbidden".to_owned(),
+                    Php::str("differential.draft"),
+                ),
+            ],
+            standard: false,
+        })
+        .collect();
+    let row = evaluation.transcript(&subject, &applied);
+    [
+        hex::encode(row.object_transcript),
+        hex::encode(row.rule_transcripts),
+        hex::encode(row.condition_transcripts),
+        hex::encode(row.apply_transcripts),
+    ]
+}
+
+#[tokio::test]
+async fn herald_transcript_views_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    let [object, rules, conditions, applied] = transcript_of_d1();
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_herald`.herald_transcript (id, phid, time, host, duration, \
+               objectPHID, dryRun, objectTranscript, ruleTranscripts, conditionTranscripts, \
+               applyTranscripts, garbageCollected) VALUES \
+             (4, 'PHID-HLXS-4', {NOW}, 'web1', 0.0123, 'PHID-DREV-one', 0, UNHEX('{object}'), \
+               UNHEX('{rules}'), UNHEX('{conditions}'), UNHEX('{applied}'), 0); \
+             INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (40, 'PHID-XACT-DREV-herald0001', '{ALICE_PHID}', 'PHID-DREV-one', 'users', \
+               '{ALICE_PHID}', NULL, 0, 'differential.revision.title', '\"Draft\"', \
+               '\"One <b>\"', '{{\"source\":\"web\"}}', '{{}}', {NOW}, {NOW})"
+        ))
+        .await;
+    // The effects' handle lists render as the panel is built: their
+    // metadata come first.
+    assert_page_contains(
+        &test_db,
+        "/herald/transcript/4/",
+        &[
+            r#"<span class="phui-oi-objname" data-sigil="ungrabbable">H1</span> <a href="/H1" class="phui-oi-link" title="Subscribe &lt;b&gt;">Subscribe &lt;b&gt;</a>"#,
+            r#"<div class="phui-box mll mmb "><table class="phui-status-list-view "><tr class=" "><td class="phui-status-item-target"><strong>Conditions</strong></td><td class="phui-status-item-note"></td></tr>"#,
+            "Subscribers exists <span class=\"condition-test-value\"></span>",
+            "<strong>Action: Add subscribers</strong>",
+            r#"Added a subscriber: <span class=""><a href="/p/bob/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_0">bob</a></span>."#,
+            "fa-ban violet",
+            "This revision is still an unsubmitted draft, so mail will not be sent yet.",
+            r#"<span class="phui-header-header">Rule Transcript</span>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/herald/transcript/4/fields/",
+        &[
+            r#"<div class="phui-property-list-properties-wrap phui-property-list-stacked">"#,
+            r#"<dt class="phui-property-list-key">Object Link </dt><dd class="phui-property-list-value"><a href="/D1" class="phui-handle">D1: One &lt;b&gt;</a> </dd>"#,
+            r#"<dt class="phui-property-list-key">Field: Subscribers </dt><dd class="phui-property-list-value"><span class=""><a href="/p/bob/" class="phui-handle phui-link-person" data-sigil="hovercard""#,
+        ],
+    )
+    .await;
+    // The titles render as the rows are built; a transaction the viewer
+    // can't load shows its PHID.
+    assert_page_contains(
+        &test_db,
+        "/herald/transcript/4/xactions/",
+        &[
+            r#"<tr><td>40</td><td class="wide"><a href="/p/alice/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_1">alice</a> retitled this revision from <span class="phui-timeline-value">Draft</span> to <span class="phui-timeline-value">One &lt;b&gt;</span>.</td>"#,
+            r#"<tr class="alt"><td>PHID-XACT-DREV-unknown001</td><td class="wide"></td><td></td></tr>"#,
+        ],
+    )
+    .await;
+    test_db.drop_databases().await;
+}

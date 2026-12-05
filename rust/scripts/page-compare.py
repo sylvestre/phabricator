@@ -218,7 +218,12 @@ TRANSCRIPT_LIST_PAGES = ["/herald/transcript/", "/herald/transcript/query/all/"]
     # in each view.
     "/herald/transcript/723/profile/", "/herald/transcript/600/profile/",
     "/herald/transcript/300/profile/", "/herald/transcript/1/", "/herald/transcript/1/fields/",
-    "/herald/transcript/1/xactions/", "/herald/transcript/1/profile/"]
+    "/herald/transcript/1/xactions/", "/herald/transcript/1/profile/"] + [
+    # The rules (the effects' handle lists, forbidden mail), field values
+    # and transactions (their titles) views; 139's titles name a parent
+    # revision: PHP's.
+    f"/herald/transcript/{id}/{view}" for id in (723, 600, 300, 170, 135, 139)
+    for view in ("", "fields/", "xactions/")]
 
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [

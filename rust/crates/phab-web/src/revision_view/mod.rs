@@ -42,7 +42,7 @@
 mod adjust;
 mod comment;
 pub(crate) mod contents;
-mod timeline;
+pub(crate) mod timeline;
 
 use std::collections::HashMap;
 

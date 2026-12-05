@@ -100,6 +100,8 @@ pub(crate) struct StatusItem {
 
 /// `PHUIStatusListView` of `items`.
 pub(crate) fn status_list(resources: &mut Resources, items: &[StatusItem]) -> String {
+    // `getTagAttributes()`, before the items render.
+    resources.require("phui-status-list-view-css");
     let mut rows = String::new();
     for item in items {
         let classes = if item.highlighted {
@@ -139,7 +141,6 @@ pub(crate) fn status_list(resources: &mut Resources, items: &[StatusItem]) -> St
             },
         ));
     }
-    resources.require("phui-status-list-view-css");
     TagView::default().render(
         resources,
         "table",

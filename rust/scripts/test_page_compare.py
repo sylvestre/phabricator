@@ -110,6 +110,8 @@ class PhabricatorPagesTest(unittest.TestCase):
         self.assertIn("/herald/transcript/?after=624", page_compare.PHABRICATOR_PAGES)
         _, pages = page_compare.phabricator_pages(["--viewer-pages", "bob", "s"])
         self.assertIn("/herald/transcript/", pages)
+        self.assertIn("/herald/transcript/723/", pages)
+        self.assertIn("/herald/transcript/135/xactions/", pages)
 
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):

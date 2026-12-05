@@ -338,6 +338,11 @@ fn handle_list(handles: &HashMap<Phid, Handle>, values: &[String], inline: bool)
         .join(if inline { ", " } else { "<br />" })
 }
 
+/// Renders a list of handles (`renderHandleList()`): the modern pages'
+/// links, or PHP's `PHUIHandleListView` as the Phabricator style renders
+/// it, when PHP does.
+type ListRenderer<'a> = dyn FnMut(&[String]) -> Result<String, PageError> + 'a;
+
 /// The PHIDs a condition's value names.
 fn condition_phids(key: &str, condition: &str, value: &Php) -> Vec<Phid> {
     match field(key) {
@@ -392,12 +397,18 @@ fn condition_value_html(
     })
 }
 
-/// `HeraldFieldValue::renderTranscriptValue()` of a field value, as HTML.
+/// `HeraldFieldValue::renderTranscriptValue()` of a field value, as HTML:
+/// `list` renders the lists of handles, one per line.
 fn transcript_value_html(
     key: &str,
     value: &Php,
-    handles: &HashMap<Phid, Handle>,
+    list: &mut ListRenderer<'_>,
 ) -> Result<String, PageError> {
+    // "Another Herald rule": a select without options, which shows the
+    // value.
+    if key == "rule" {
+        return Ok(escape(&text(value)));
+    }
     let (_, kind) = field(key).ok_or(PageError::Fallback("a Herald field not ported"))?;
     Ok(match kind {
         Kind::Bool | Kind::Always => {
@@ -413,7 +424,7 @@ fn transcript_value_html(
                 "<em>None</em>".to_owned()
             } else if value.len() > 256 {
                 format!(
-                    "<textarea class=\"herald-field-value-transcript\" readonly>{}</textarea>",
+                    "<textarea class=\"herald-field-value-transcript\">{}</textarea>",
                     escape(&value)
                 )
             } else {
@@ -433,7 +444,7 @@ fn transcript_value_html(
                         .join(", "),
                 )
             } else {
-                handle_list(handles, &values, false)
+                list(&values)?
             }
         }
         Kind::ContentSource => {
@@ -696,8 +707,30 @@ fn effect_phids(data: &Php) -> Vec<Phid> {
     }
 }
 
+/// `HeraldStateReasons::getExplanation()`, as HTML: the core reasons and
+/// Differential's.
+fn state_reason_html(reason: &str) -> String {
+    match reason {
+        "core.silent" => {
+            "This change applied silently, so mail and other notifications will not be sent."
+                .to_owned()
+        }
+        "differential.draft" => {
+            "This revision is still an unsubmitted draft, so mail will not be sent yet.".to_owned()
+        }
+        "differential.unchanged" => "The update which triggered Herald did not update the diff \
+                                     for this revision, so builds will not run."
+            .to_owned(),
+        "differential.landed" => "The update which triggered Herald was an automatic update in \
+                                  response to discovering a commit, so builds will not run."
+            .to_owned(),
+        other => format!("Unknown reason (&quot;{}&quot;).", escape(other)),
+    }
+}
+
 /// `renderActionEffect*()` and `renderEffectDescription()` of an effect
-/// logged by `logEffect()`.
+/// logged by `logEffect()`: `list` renders the lists of handles, inline,
+/// as the description does.
 #[allow(
     clippy::too_many_lines,
     reason = "the effect tables of the actions and their translations"
@@ -706,7 +739,7 @@ fn effect(
     key: &str,
     kind: &str,
     data: &Php,
-    handles: &HashMap<Phid, Handle>,
+    list: &mut ListRenderer<'_>,
 ) -> Result<EffectView, PageError> {
     let (_, _, family) = action(key).ok_or(PageError::Fallback("a Herald action not ported"))?;
     if family == Effects::Other {
@@ -714,9 +747,9 @@ fn effect(
             "the effects of a Herald action not ported",
         ));
     }
-    let list = || match data {
-        Php::Array(_) => handle_list(handles, &as_list(data), true),
-        _ => "(Invalid List)".to_owned(),
+    let mut list = || match data {
+        Php::Array(_) => list(&as_list(data)),
+        _ => Ok("(Invalid List)".to_owned()),
     };
     let count = match data {
         Php::Array(entries) => Some(entries.len()),
@@ -756,9 +789,7 @@ fn effect(
         (_, "do.standard.permission") => Some(("fa-lock", "red", "No Permission")),
         (_, "do.standard.invalid-action") => Some(("fa-ban", "red", "Invalid Action")),
         (_, "do.standard.wrong-rule-type") => Some(("fa-ban", "red", "Wrong Rule Type")),
-        (_, "do.standard.forbidden") => {
-            return Err(PageError::Fallback("a Herald effect forbidden by state"));
-        }
+        (_, "do.standard.forbidden") => Some(("fa-ban", "violet", "Forbidden")),
         _ => None,
     };
     // The action's own description comes first.
@@ -768,49 +799,49 @@ fn effect(
             counted()?,
             "Delined to resubscribe a target because they previously unsubscribed:",
             "Declined to resubscribe targets because they previously unsubscribed:",
-            &list(),
+            &list()?,
         )),
         (Effects::Subscriptions, "do.autosubscribed") => Some(plural(
             counted()?,
             "An automatically subscribed target was not affected:",
             "Automatically subscribed targets were not affected:",
-            &list(),
+            &list()?,
         )),
         (Effects::Subscriptions, "do.subscribed") => Some(plural(
             counted()?,
             "Added a subscriber:",
             "Added subscribers:",
-            &list(),
+            &list()?,
         )),
         (Effects::Subscriptions, "do.unsubscribed") => Some(plural(
             counted()?,
             "Removed a subscriber:",
             "Removed subscribers:",
-            &list(),
+            &list()?,
         )),
         (Effects::Projects, "do.add-projects") => Some(plural(
             counted()?,
             "Added a project:",
             "Added projects:",
-            &list(),
+            &list()?,
         )),
         (Effects::Projects, "do.remove-projects") => Some(plural(
             counted()?,
             "Removed a project:",
             "Removed projects:",
-            &list(),
+            &list()?,
         )),
         (Effects::Email, "do.send") => Some(plural(
             counted()?,
             "Queued email to be delivered to target:",
             "Queued email to be delivered to targets:",
-            &list(),
+            &list()?,
         )),
         (Effects::Email, "do.force") => Some(plural(
             counted()?,
             "Queued email to be delivered to target, ignoring notification preferences:",
             "Queued email to be delivered to targets, ignoring notification preferences:",
-            &list(),
+            &list()?,
         )),
         (Effects::MustEncrypt, "do.must-encrypt") => Some(
             "Made it a requirement that mail content be transmitted only over secure channels."
@@ -818,19 +849,19 @@ fn effect(
         ),
         (Effects::Reviewers, "do.authors") => Some(format!(
             "Declined to add revision author as reviewer: {}.",
-            list()
+            list()?
         )),
         (Effects::Reviewers, "do.add-reviewers") => Some(plural(
             counted()?,
             "Added a reviewer:",
             "Added reviewers:",
-            &list(),
+            &list()?,
         )),
         (Effects::Reviewers, "do.add-blocking-reviewers") => Some(plural(
             counted()?,
             "Added a blocking reviewer:",
             "Added blocking reviewers:",
-            &list(),
+            &list()?,
         )),
         _ => None,
     };
@@ -843,25 +874,25 @@ fn effect(
                     count,
                     "This action has no effect on a target:",
                     "This action has no effect on targets:",
-                    &list(),
+                    &list()?,
                 ),
                 _ => "This action has no effect.".to_owned(),
             }),
             "do.standard.invalid" => Some(format!(
                 "{} target(s) are invalid or of the wrong type: {}.",
                 counted()?,
-                list()
+                list()?
             )),
             "do.standard.unloadable" => Some(format!(
                 "{} target(s) could not be loaded: {}.",
                 counted()?,
-                list()
+                list()?
             )),
             "do.standard.permission" => Some(plural(
                 counted()?,
                 "A target does not have permission to see this object:",
                 "Targets do not have permission to see this object:",
-                &list(),
+                &list()?,
             )),
             "do.standard.invalid-action" => Some(format!(
                 "No implementation is available for rule &quot;{}&quot;.",
@@ -871,6 +902,7 @@ fn effect(
                 "This action does not support rules of type &quot;{}&quot;.",
                 escape(&text(data))
             )),
+            "do.standard.forbidden" => Some(state_reason_html(&text(data))),
             _ => None,
         },
     };
@@ -922,15 +954,16 @@ mod tests {
             "Web"
         );
         assert!(condition_value_html("space", "isany", &Php::Null, &handles).is_err());
+        let mut list = |values: &[String]| Ok(handle_list(&handles, values, false));
         assert_eq!(
-            transcript_value_html("new-object", &Php::Bool(false), &handles).unwrap(),
+            transcript_value_html("new-object", &Php::Bool(false), &mut list).unwrap(),
             "false"
         );
         assert_eq!(
             transcript_value_html(
                 "differential.revision.diff.affected",
                 &Php::list([Php::str("/a"), Php::str("/b")]),
-                &handles
+                &mut list
             )
             .unwrap(),
             "/a/b"
@@ -940,11 +973,12 @@ mod tests {
     #[test]
     fn effects_use_english_plurals() {
         let handles = HashMap::new();
+        let mut list = |values: &[String]| Ok(handle_list(&handles, values, true));
         let one = effect(
             "subscribers.add",
             "do.subscribed",
             &Php::list([Php::str("x")]),
-            &handles,
+            &mut list,
         )
         .unwrap();
         assert_eq!(one.name, Some("Added Subscribers"));
@@ -957,17 +991,33 @@ mod tests {
             "email.other",
             "do.standard.no-effect",
             &Php::list([]),
-            &handles,
+            &mut list,
         )
         .unwrap();
         assert_eq!(
             none.description_html.as_deref(),
             Some("This action has no effect.")
         );
-        let nothing = effect("nothing", "do.standard.empty", &Php::Null, &handles).unwrap();
+        let nothing = effect("nothing", "do.standard.empty", &Php::Null, &mut list).unwrap();
         assert_eq!(nothing.description_html.as_deref(), Some("Did nothing."));
         assert_eq!(nothing.name, Some("No Targets"));
-        assert!(effect("harbormaster.build", "do.build", &Php::Null, &handles).is_err());
+        assert!(effect("harbormaster.build", "do.build", &Php::Null, &mut list).is_err());
+        let forbidden = effect(
+            "email.other",
+            "do.standard.forbidden",
+            &Php::str("differential.draft"),
+            &mut list,
+        )
+        .unwrap();
+        assert_eq!(forbidden.color, Some("violet"));
+        assert_eq!(
+            forbidden.description_html.as_deref(),
+            Some("This revision is still an unsubmitted draft, so mail will not be sent yet.")
+        );
+        assert_eq!(
+            state_reason_html("x<"),
+            "Unknown reason (&quot;x&lt;&quot;)."
+        );
         assert_eq!(flag_color(&Php::Int(6)), "Purple");
         assert_eq!(flag_color(&Php::Int(9)), "Unknown");
     }
