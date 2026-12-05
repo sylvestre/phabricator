@@ -313,6 +313,7 @@ async fn phabricator_page<S: WebState>(
         is_hidden,
         comparison: None,
         comments: None,
+        one_up: false,
     };
     let mut resources = crate::phui::Resources::new(0);
     // The list renders with the page (`willRenderPage()` first), the
@@ -727,7 +728,7 @@ async fn ajax<S: WebState>(
         .as_ref()
         .map_or_else(|| diff.phid.clone(), |revision| revision.phid.clone());
     let view_state = view_state(state, viewer, &container, &changeset).await?;
-    check_renderer(state, viewer, &view_state, request.str("device")).await?;
+    let one_up = is_one_up(state, viewer, &view_state, request.str("device")).await?;
     if has_lint_or_coverage(state, &diff, &changeset).await? {
         return Err(PageError::Fallback(
             "changesets with lint messages or coverage",
@@ -785,6 +786,7 @@ async fn ajax<S: WebState>(
         is_hidden: view_state.is_hidden,
         comparison: None,
         comments: shown.as_ref(),
+        one_up,
     };
     let payload = changeset_ajax::response(&rendering, &mut resources)?;
     ajax_answer(state, request_headers, &resources, payload)
@@ -819,24 +821,20 @@ async fn process_changeset<S: WebState>(
     .map_err(|error| PageError::Internal(Box::new(error)))?
 }
 
-/// The renderer PHP picks (`newRenderer()`): the viewer's for the
-/// changeset, unified diffs everywhere, or the device's; the unified one
-/// is left to PHP.
-async fn check_renderer<S: WebState>(
+/// Whether PHP picks the unified renderer (`newRenderer()`): the viewer's
+/// renderer for the changeset, unified diffs everywhere, or the device's.
+async fn is_one_up<S: WebState>(
     state: &S,
     viewer: &WebUser,
     view_state: &ViewState,
     device: Option<&str>,
-) -> Result<(), PageError> {
+) -> Result<bool, PageError> {
     let renderer = match &view_state.renderer {
         Some(renderer) => Some(renderer.clone()),
         None if prefers_unified(state, viewer).await? => Some("1up".to_owned()),
         None => device.map(str::to_owned),
     };
-    if renderer.as_deref() == Some("1up") {
-        return Err(PageError::Fallback("the unified renderer"));
-    }
-    Ok(())
+    Ok(renderer.as_deref() == Some("1up"))
 }
 
 /// What the parse shows Rust doesn't render: document engines, and the
@@ -1276,7 +1274,7 @@ async fn comparison_ajax<S: WebState>(
         .as_ref()
         .map_or_else(|| left_diff.phid.clone(), |revision| revision.phid.clone());
     let view_state = view_state(state, viewer, &container, &comparison).await?;
-    check_renderer(state, viewer, &view_state, request.str("device")).await?;
+    let one_up = is_one_up(state, viewer, &view_state, request.str("device")).await?;
     check_rendering(&comparison, &cache, is_top_level)?;
     let request = changeset_ajax::Request { reference, range };
     let comparison_view = changeset_ajax::Comparison {
@@ -1297,6 +1295,7 @@ async fn comparison_ajax<S: WebState>(
         is_hidden: view_state.is_hidden,
         comparison: Some(&comparison_view),
         comments: shown.as_ref(),
+        one_up,
     };
     let payload = changeset_ajax::response(&rendering, &mut resources)?;
     ajax_answer(state, request_headers, &resources, payload)

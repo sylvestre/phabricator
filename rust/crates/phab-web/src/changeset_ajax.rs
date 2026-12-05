@@ -396,6 +396,9 @@ pub(crate) struct TwoUp<'a> {
     is_undershield: bool,
     gaps: Vec<(i64, i64)>,
     mask: HashSet<i64>,
+    /// The unified renderer (`DifferentialChangesetOneUpRenderer`)
+    /// instead of the side by side one.
+    one_up: bool,
     /// The inline comments shown, in threaded order, with the side they
     /// show on (`true`: the right), and the views' context.
     comments: Vec<(Inline, bool)>,
@@ -540,7 +543,15 @@ impl TwoUp<'_> {
         links.join(" \u{2022} ")
     }
 
-    fn wrap_change_in_table(content: &str) -> String {
+    fn wrap_change_in_table(&self, content: &str) -> String {
+        if self.one_up {
+            return format!(
+                "<table class=\"differential-diff remarkup-code PhabricatorMonospaced \
+                 diff-1up\" data-sigil=\"differential-diff\"><colgroup><col class=\"num\" />\
+                 <col class=\"num\" /><col class=\"copy\" /><col class=\"unified\" />\
+                 </colgroup>{content}</table>"
+            );
+        }
         format!(
             "<table class=\"differential-diff remarkup-code PhabricatorMonospaced diff-2up\" \
              data-sigil=\"differential-diff intercept-copy\"><colgroup><col class=\"num\" />\
@@ -762,6 +773,9 @@ impl TwoUp<'_> {
         range_len: i64,
         rows: i64,
     ) -> Result<String, PageError> {
+        if self.one_up {
+            return self.render_one_up_text_change(meta, range_start, range_len, rows);
+        }
         let cache = self.cache;
         let context_not_available = (!cache.hunk_starts.is_empty()).then_some(
             "<tr data-sigil=\"context-target\"><td colspan=\"6\" class=\"show-more\">Context \
@@ -825,7 +839,7 @@ impl TwoUp<'_> {
                 }
             }
         }
-        Ok(Self::wrap_change_in_table(&html))
+        Ok(self.wrap_change_in_table(&html))
     }
 
     /// `renderShield()`.
@@ -844,7 +858,7 @@ impl TwoUp<'_> {
                  data-sigil=\"show-more\" data-meta=\"{id}\">Show File Contents</a>"
             );
         }
-        Self::wrap_change_in_table(&format!(
+        self.wrap_change_in_table(&format!(
             "<tr data-sigil=\"context-target\"><td class=\"differential-shield\" \
              colspan=\"6\">{content}</td></tr>"
         ))
@@ -917,6 +931,289 @@ impl TwoUp<'_> {
         }
         html.push_str(content);
         html
+    }
+}
+
+/// A row of the unified renderer (`buildPrimitives()`): a gap, a
+/// "Context not available." row, a line of either side, or a comment.
+#[derive(Debug, Clone)]
+enum Primitive {
+    Context(i64, i64),
+    NoContext,
+    Line(LinePrimitive),
+    /// A comment (by its index) and whether it is on the right.
+    Inline(usize, bool),
+}
+
+/// `$ospec` or `$nspec`: a line of the old (`is_new` false) or the new
+/// side, with the number of the line next to it on the other side.
+#[derive(Debug, Clone)]
+struct LinePrimitive {
+    is_new: bool,
+    /// `htype`: the line's type, when it has one.
+    kind: Option<String>,
+    line: Option<i64>,
+    other_line: Option<i64>,
+    render: Option<String>,
+}
+
+impl LinePrimitive {
+    fn has_type(&self) -> bool {
+        self.kind
+            .as_deref()
+            .is_some_and(|kind| !kind.is_empty() && kind != "0")
+    }
+
+    /// The classes of the line's cells: changed lines are old or new, and
+    /// "full" when the other side has no line next to them.
+    fn class(&self) -> &'static str {
+        let other_is_empty = self.other_line.is_none_or(|line| line == 0);
+        match (self.has_type(), self.is_new) {
+            (true, _) if self.kind.as_deref() == Some("\\") => "comment",
+            (true, false) if other_is_empty => "left old old-full",
+            (true, false) => "left old",
+            (true, true) if other_is_empty => "right new new-full",
+            (true, true) => "right new",
+            (false, false) => "left",
+            (false, true) => "right",
+        }
+    }
+}
+
+/// A `<td>` of the unified renderer, without the attributes which are
+/// `None`.
+fn one_up_cell(attributes: &[(&str, Option<String>)], content: Option<&str>) -> String {
+    let mut html = "<td".to_owned();
+    for (key, value) in attributes {
+        if let Some(value) = value {
+            let _ = write!(html, " {key}=\"{}\"", escape(value));
+        }
+    }
+    let _ = write!(html, ">{}</td>", content.unwrap_or_default());
+    html
+}
+
+impl TwoUp<'_> {
+    /// The side of a row as a primitive.
+    fn line_primitive(&self, ii: i64, is_new: bool) -> LinePrimitive {
+        let (side, render) = if is_new {
+            (&self.cache.new, &self.cache.new_render)
+        } else {
+            (&self.cache.old, &self.cache.old_render)
+        };
+        let other = if is_new {
+            &self.cache.old
+        } else {
+            &self.cache.new
+        };
+        let mut primitive = LinePrimitive {
+            is_new,
+            kind: None,
+            line: None,
+            other_line: Self::line(other, ii).map(|spec| spec.line.unwrap_or(0)),
+            render: None,
+        };
+        if let Some(spec) = Self::line(side, ii) {
+            primitive.line = Some(spec.line.unwrap_or(0));
+            primitive.kind.clone_from(&spec.kind);
+            primitive.render = match render.as_ref().and_then(|render| render.get(&ii)) {
+                Some(html) => Some(html.markup()),
+                None if spec.is_no_newline() => Some(escape(&spec.text)),
+                None => None,
+            };
+        }
+        primitive
+    }
+
+    /// `buildPrimitives()` with `processPrimitivesForOneUp()`.
+    fn one_up_primitives(
+        &self,
+        range_start: i64,
+        range_len: i64,
+    ) -> Result<Vec<Primitive>, PageError> {
+        let hunk_starts: HashSet<i64> = self.cache.hunk_starts.iter().copied().collect();
+        let size =
+            i64::try_from(self.cache.old.len()).map_err(|_| unsupported("huge changesets"))?;
+        let mut gaps = self.gaps.clone();
+        let mut primitives = Vec::new();
+        let mut ii = range_start;
+        while ii < range_start + range_len {
+            if !self.mask.contains(&ii) {
+                let (top, len) = gaps
+                    .pop()
+                    .ok_or(unsupported("changesets whose gaps PHP can't render"))?;
+                primitives.push(Primitive::Context(top, len));
+                ii += len;
+                continue;
+            }
+            let old = self.line_primitive(ii, false);
+            let new = self.line_primitive(ii, true);
+            if old.line.is_some_and(|line| hunk_starts.contains(&line)) {
+                primitives.push(Primitive::NoContext);
+            }
+            let (old_line, new_line) = (old.line, new.line);
+            primitives.push(Primitive::Line(old));
+            primitives.push(Primitive::Line(new));
+            for (line, comments, right) in [
+                (old_line, &self.old_comments, false),
+                (new_line, &self.new_comments, true),
+            ] {
+                if let Some(found) = line.and_then(|line| comments.get(&line)) {
+                    primitives.extend(found.iter().map(|index| Primitive::Inline(*index, right)));
+                }
+            }
+            if !hunk_starts.is_empty() && ii == size - 1 {
+                primitives.push(Primitive::NoContext);
+            }
+            ii += 1;
+        }
+        // One-up order: unchanged old lines once, blocks of old then new
+        // lines, comments on the left after the old lines.
+        let mut out: Vec<Primitive> = Vec::new();
+        let mut old_buf: Vec<Primitive> = Vec::new();
+        let mut new_buf: Vec<Primitive> = Vec::new();
+        for primitive in primitives {
+            match &primitive {
+                Primitive::Line(line) if !line.is_new => {
+                    if line.has_type() {
+                        old_buf.push(primitive);
+                    }
+                }
+                Primitive::Line(line) => {
+                    if line.line.is_none() {
+                        continue;
+                    }
+                    if line.has_type() {
+                        new_buf.push(primitive);
+                    } else {
+                        out.append(&mut old_buf);
+                        out.append(&mut new_buf);
+                        old_buf.push(primitive);
+                    }
+                }
+                Primitive::Context(..) | Primitive::NoContext => {
+                    out.append(&mut old_buf);
+                    out.append(&mut new_buf);
+                    out.push(primitive);
+                }
+                Primitive::Inline(_, right) => {
+                    out.append(&mut old_buf);
+                    if *right {
+                        out.append(&mut new_buf);
+                    }
+                    out.push(primitive);
+                }
+            }
+        }
+        out.append(&mut old_buf);
+        out.append(&mut new_buf);
+        Ok(out)
+    }
+
+    /// A line of the unified renderer (`renderPrimitives()`): its numbers,
+    /// the empty copy gutter and the text, after its aural sign when it
+    /// changed.
+    fn render_one_up_line(&self, primitive: &LinePrimitive) -> String {
+        let (left_prefix, right_prefix) = &self.prefixes;
+        let line = primitive.line.map(|line| line.to_string());
+        let other = primitive.other_line.map(|line| line.to_string());
+        let class = primitive.class();
+        let numbered = |prefix: &str, number: &Option<String>, class: &str| {
+            one_up_cell(
+                &[
+                    (
+                        "id",
+                        Some(format!("{prefix}{}", number.clone().unwrap_or_default())),
+                    ),
+                    ("class", Some(class.to_owned())),
+                    ("data-n", number.clone()),
+                ],
+                None,
+            )
+        };
+        let mut cells = if primitive.is_new && primitive.has_type() {
+            one_up_cell(&[("class", Some(format!("{class} n")))], None)
+        } else if primitive.is_new {
+            numbered(left_prefix, &other, "n")
+        } else {
+            numbered(left_prefix, &line, &format!("{class} n"))
+        };
+        if primitive.is_new {
+            cells.push_str(&numbered(right_prefix, &line, &format!("{class} n")));
+        } else {
+            cells.push_str(&one_up_cell(&[("class", Some(format!("{class} n")))], None));
+        }
+        let mut render = primitive.render.clone();
+        if primitive.has_type() {
+            let sign = if primitive.is_new { "+" } else { "-" };
+            render = Some(format!(
+                "<span data-aural=\"1\" class=\"aural-only\">{sign} </span>{}",
+                render.unwrap_or_default()
+            ));
+        }
+        cells.push_str("<td class=\"copy\"></td>");
+        let mut attributes = vec![("class", Some(class.to_owned()))];
+        if primitive.is_new {
+            attributes.push(("data-copy-mode", Some("copy-unified".to_owned())));
+        }
+        cells.push_str(&one_up_cell(
+            &attributes,
+            Some(render.as_deref().unwrap_or("")),
+        ));
+        format!("<tr>{cells}</tr>")
+    }
+
+    /// `renderTextChange()` of the unified renderer
+    /// (`DifferentialChangesetOneUpRenderer::renderPrimitives()`): the
+    /// comments' scaffolds render after the rows, as PHP joins them.
+    fn render_one_up_text_change(
+        &self,
+        meta: &mut Resources,
+        range_start: i64,
+        range_len: i64,
+        rows: i64,
+    ) -> Result<String, PageError> {
+        let primitives = self.one_up_primitives(range_start, range_len)?;
+        let mut pieces = Vec::new();
+        for primitive in &primitives {
+            pieces.push(match primitive {
+                Primitive::Line(line) => Piece::Html(self.render_one_up_line(line)),
+                Primitive::Inline(index, right) => Piece::Scaffold(vec![(*index, *right)]),
+                Primitive::NoContext => Piece::Html(
+                    "<tr><td class=\"show-more\" colspan=\"4\">Context not available.</td></tr>"
+                        .to_owned(),
+                ),
+                Primitive::Context(top, len) => {
+                    let links = Self::render_show_context_links(meta, *top, *len, rows);
+                    Piece::Html(format!(
+                        "<tr data-sigil=\"context-target\"><td class=\"show-more\" \
+                         colspan=\"4\">{links}</td></tr>"
+                    ))
+                }
+            });
+        }
+        if pieces.is_empty() {
+            return Ok(String::new());
+        }
+        let mut html = String::new();
+        for piece in pieces {
+            match piece {
+                Piece::Html(row) => html.push_str(&row),
+                Piece::Scaffold(views) => {
+                    let context = self
+                        .inline_context
+                        .ok_or(unsupported("inline comments without their context"))?;
+                    let (index, on_right) = views[0];
+                    html.push_str(&changeset_inlines::render_one_up_scaffold(
+                        meta,
+                        context,
+                        &self.comments[index].0,
+                        on_right,
+                    )?);
+                }
+            }
+        }
+        Ok(self.wrap_change_in_table(&html))
     }
 }
 
@@ -1003,10 +1300,20 @@ impl ScopeEngine {
     }
 }
 
-/// `renderUndoTemplates()` of the side by side renderer.
-fn undo_templates() -> Map<String, Value> {
+/// `renderUndoTemplates()` of the side by side or the unified renderer.
+fn undo_templates(one_up: bool) -> Map<String, Value> {
     let undo = "<div class=\"differential-inline-undo\">Changes discarded. <a href=\"#\" \
                 data-sigil=\"differential-inline-comment-undo\">Undo</a></div>";
+    if one_up {
+        let row = format!(
+            "<table><tr class=\"inline\" data-sigil=\"inline-row\"><td class=\"n\"></td><td \
+             class=\"n\"></td><td class=\"copy\"></td><td colspan=\"2\">{undo}</td></tr></table>"
+        );
+        let mut templates = Map::new();
+        templates.insert("l".to_owned(), json!(row));
+        templates.insert("r".to_owned(), json!(row));
+        return templates;
+    }
     let row = |left: &str, right: &str| {
         format!(
             "<table><tr class=\"inline\" data-sigil=\"inline-row\"><td class=\"n\"></td><td \
@@ -1034,6 +1341,8 @@ pub(crate) struct Rendering<'a> {
     pub(crate) comparison: Option<&'a Comparison>,
     /// The inline comments shown on the changeset, if any.
     pub(crate) comments: Option<&'a Comments<'a>>,
+    /// The unified renderer, which the viewer or the device picked.
+    pub(crate) one_up: bool,
 }
 
 /// The inline comments the parser shows (`parseInlineComment()`), with
@@ -1307,6 +1616,7 @@ fn render(rendering: &Rendering<'_>, meta: &mut Resources) -> Result<String, Pag
         is_undershield: false,
         gaps: Vec::new(),
         mask: HashSet::new(),
+        one_up: rendering.one_up,
         comments: Vec::new(),
         inline_context: rendering.comments.map(|comments| comments.context),
         old_comments: HashMap::new(),
@@ -1361,8 +1671,14 @@ fn render(rendering: &Rendering<'_>, meta: &mut Resources) -> Result<String, Pag
 /// `newChangesetResponse()`'s state of the changeset view.
 fn changeset_state(rendering: &Rendering<'_>) -> Map<String, Value> {
     let mut state = Map::new();
-    state.insert("undoTemplates".to_owned(), Value::Object(undo_templates()));
-    state.insert("rendererKey".to_owned(), json!("2up"));
+    state.insert(
+        "undoTemplates".to_owned(),
+        Value::Object(undo_templates(rendering.one_up)),
+    );
+    state.insert(
+        "rendererKey".to_owned(),
+        json!(if rendering.one_up { "1up" } else { "2up" }),
+    );
     state.insert("highlight".to_owned(), Value::Null);
     state.insert("characterEncoding".to_owned(), Value::Null);
     state.insert("requestDocumentEngineKey".to_owned(), Value::Null);

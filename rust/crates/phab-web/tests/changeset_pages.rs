@@ -623,7 +623,8 @@ async fn ajax_requests_rust_cannot_answer_go_to_php() {
 
     // The unified renderer, picked by the device or the viewer.
     let path = ajax_path("101", None).replace("device=2up", "device=1up");
-    assert_eq!(reason(path).await, "the unified renderer");
+    let (_, answer) = ajax_answer(&test_db, &path).await;
+    assert_eq!(answer["payload"]["rendererKey"], json!("1up"));
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_differential`.differential_viewstate (viewerPHID, objectPHID, \
@@ -633,7 +634,9 @@ async fn ajax_requests_rust_cannot_answer_go_to_php() {
             hash = hash::digest_for_index(b"src/main.c")
         ))
         .await;
-    assert_eq!(reason(ajax_path("101", None)).await, "the unified renderer");
+    let (changeset, answer) = ajax_answer(&test_db, &ajax_path("101", None)).await;
+    assert_eq!(answer["payload"]["rendererKey"], json!("1up"));
+    assert!(changeset.contains("diff-1up"), "{changeset}");
     test_db
         .execute("DELETE FROM `{ns}_differential`.differential_viewstate")
         .await;
@@ -884,6 +887,66 @@ async fn inline_comments_show_like_php() {
         "{changeset}"
     );
     assert_eq!(answer["javelin_metadata"][8], json!({"hidden": true}));
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn unified_changesets_show_like_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_inline_comments(&test_db).await;
+    let path = ajax_path("101", None).replace("device=2up", "device=1up");
+    let (changeset, answer) = ajax_answer(&test_db, &path).await;
+    // Unchanged lines once, numbered on both sides; removed lines, then
+    // added ones, with their aural signs.
+    assert!(
+        changeset.starts_with(
+            "<table class=\"differential-diff remarkup-code PhabricatorMonospaced diff-1up\" \
+             data-sigil=\"differential-diff\"><colgroup><col class=\"num\" /><col \
+             class=\"num\" /><col class=\"copy\" /><col class=\"unified\" /></colgroup>"
+        ),
+        "{changeset}"
+    );
+    assert!(
+        changeset.contains(
+            "<tr><td id=\"C101OL1\" class=\"n\" data-n=\"1\"></td><td id=\"C101NL1\" \
+             class=\"right n\" data-n=\"1\"></td><td class=\"copy\"></td><td \
+             class=\"right\" data-copy-mode=\"copy-unified\">#include &lt;stdio.h&gt;\n</td></tr>"
+        ),
+        "{changeset}"
+    );
+    assert!(
+        changeset.contains(
+            "<td class=\"left old n\"></td><td class=\"copy\"></td><td class=\"left \
+             old\"><span data-aural=\"1\" class=\"aural-only\">- </span>"
+        ),
+        "{changeset}"
+    );
+    // Bob's comment on the right, then Alice's reply: one per row, without
+    // pairs.
+    assert!(
+        changeset.contains(
+            "</td></tr><tr class=\"inline\" data-sigil=\"inline-row\" data-meta=\"3_8\"><td \
+             class=\"n\"></td><td class=\"n\"><a href=\"#\" class=\"reveal-inline\" \
+             data-sigil=\"reveal-inline\" data-mustcapture=\"1\"><span class=\"visual-only \
+             phui-icon-view phui-font-fa fa-comment\" data-sigil=\"has-tooltip\" \
+             data-meta=\"3_6\" aria-hidden=\"true\"></span></a></td><td \
+             class=\"copy\"></td><td colspan=\"2\" id=\"anchor-inline-1\"><a \
+             name=\"inline-1\""
+        ),
+        "{changeset}"
+    );
+    assert_eq!(answer["payload"]["rendererKey"], json!("1up"));
+    assert_eq!(
+        answer["payload"]["undoTemplates"]["l"],
+        json!(
+            "<table><tr class=\"inline\" data-sigil=\"inline-row\"><td class=\"n\"></td><td \
+             class=\"n\"></td><td class=\"copy\"></td><td colspan=\"2\"><div \
+             class=\"differential-inline-undo\">Changes discarded. <a href=\"#\" \
+             data-sigil=\"differential-inline-comment-undo\">Undo</a></div></td></tr></table>"
+        )
+    );
     test_db.drop_databases().await;
 }
 

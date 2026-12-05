@@ -1214,6 +1214,49 @@ fn descend(replies: &mut HashMap<String, Vec<Inline>>, phid: &str, out: &mut Vec
     }
 }
 
+/// `PHUIDiffOneUpInlineCommentRowScaffold::render()`.
+pub(crate) fn render_one_up_scaffold(
+    resources: &mut Resources,
+    context: &Context,
+    inline: &Inline,
+    on_right: bool,
+) -> Result<String, PageError> {
+    let cell = |attributes: Attrs, content: &str| phutil_tag("td", &attributes, Some(content));
+    let icon = reveal_icon(resources);
+    let (left_hidden, right_hidden) = if on_right {
+        (String::new(), icon)
+    } else {
+        (icon, String::new())
+    };
+    let view = render_detail(resources, context, inline, on_right)?;
+    let cells = [
+        cell(Attrs::new().with("class", "n"), &left_hidden),
+        cell(Attrs::new().with("class", "n"), &right_hidden),
+        cell(Attrs::new().with("class", "copy"), ""),
+        cell(
+            Attrs::new()
+                .with("colspan", "2")
+                .with("id", format!("anchor-inline-{}", inline.id)),
+            &view,
+        ),
+    ]
+    .concat();
+    let class = if inline.is_hidden {
+        "inline inline-hidden"
+    } else {
+        "inline"
+    };
+    Ok(javelin_tag(
+        resources,
+        "tr",
+        Attrs::new()
+            .with("class", class)
+            .with("sigil", "inline-row")
+            .with("meta", json!({ "hidden": inline.is_hidden })),
+        Some(&cells),
+    ))
+}
+
 /// `PHUIDiffInlineThreader::reorderAndThreadCommments()`: by ID, each
 /// comment followed by its replies, depth first; replies whose parent
 /// isn't there are threads of their own.

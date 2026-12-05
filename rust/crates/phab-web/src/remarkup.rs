@@ -394,6 +394,32 @@ pub(crate) async fn render_phui_readme<S: WebState>(
     Ok(outputs.pop().unwrap_or_default())
 }
 
+/// A code block: its language and its code.
+type CodeKey = (Vec<u8>, Vec<u8>);
+
+/// Highlights code blocks as PHP's code block rule does, in a blocking
+/// task (Pygments): the HTML in the `<pre>`, by language and code.
+async fn highlight_code(
+    syntax: phab_remarkup::syntax::Engine,
+    blocks: Vec<CodeKey>,
+) -> Result<Vec<(CodeKey, String)>, PageError> {
+    tokio::task::spawn_blocking(move || {
+        blocks
+            .into_iter()
+            .map(|(language, source)| {
+                let html = syntax
+                    .highlight_source(Some(&language), &source)
+                    .map_err(|unsupported| PageError::Fallback(unsupported.0))?;
+                let html = String::from_utf8(rtrim_whitespace(html.as_bytes()).to_vec())
+                    .map_err(|_| PageError::Fallback("code Pygments doesn't give as UTF-8"))?;
+                Ok(((language, rtrim_whitespace(&source).to_vec()), html))
+            })
+            .collect()
+    })
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?
+}
+
 /// [`render_phui_marked()`] with the engine's configuration.
 async fn render_phui_with<S: WebState>(
     state: &S,
@@ -411,9 +437,10 @@ async fn render_phui_with<S: WebState>(
     }
     // The highlighter answers from PHP's cache, and keeps the code it
     // doesn't know.
-    let missed: Arc<Mutex<Vec<(Vec<u8>, Vec<u8>)>>> = Arc::default();
-    let known: Arc<Mutex<CodeMap>> =
-        Arc::new(Mutex::new(code.map(|code| code.0.clone()).unwrap_or_default()));
+    let missed: Arc<Mutex<Vec<CodeKey>>> = Arc::default();
+    let known: Arc<Mutex<CodeMap>> = Arc::new(Mutex::new(
+        code.map(|code| code.0.clone()).unwrap_or_default(),
+    ));
     let highlighter = {
         let (missed, known) = (Arc::clone(&missed), Arc::clone(&known));
         Highlighter(Arc::new(move |language: &[u8], source: &[u8]| {
@@ -462,32 +489,15 @@ async fn render_phui_with<S: WebState>(
         .into_iter()
         .map(|prepared| engine.finish(prepared, resolved.clone()).output)
         .collect();
-    let misses = std::mem::take(&mut *missed.lock().map_err(|_| unsupported())?);
-    let mut missing = !misses.is_empty();
+    let unknown_code = std::mem::take(&mut *missed.lock().map_err(|_| unsupported())?);
+    let mut missing = !unknown_code.is_empty();
     if let Some(syntax) = code.and_then(|code| code.1.clone())
         && missing
     {
         // PHP highlights the code it hasn't cached as it renders: so does
         // Rust, then renders the texts again with it.
-        let highlighted = tokio::task::spawn_blocking(move || {
-            misses
-                .into_iter()
-                .map(|(language, source)| {
-                    let html = syntax.highlight_source(Some(&language), &source)?;
-                    let html = rtrim_whitespace(html.as_bytes()).to_vec();
-                    Ok(((language, rtrim_whitespace(&source).to_vec()), html))
-                })
-                .collect::<Result<Vec<_>, phab_remarkup::syntax::Unsupported>>()
-        })
-        .await
-        .map_err(|error| PageError::Internal(Box::new(error)))?
-        .map_err(|unsupported| PageError::Fallback(unsupported.0))?;
-        {
-            let mut known = known.lock().map_err(|_| unsupported())?;
-            for (key, html) in highlighted {
-                known.insert(key, String::from_utf8(html).map_err(|_| unsupported())?);
-            }
-        }
+        let fresh = highlight_code(syntax, unknown_code).await?;
+        known.lock().map_err(|_| unsupported())?.extend(fresh);
         finished = texts
             .iter()
             .map(|text| {
@@ -497,43 +507,55 @@ async fn render_phui_with<S: WebState>(
             .collect();
         missing = !missed.lock().map_err(|_| unsupported())?.is_empty();
     }
-    let mut outputs = Vec::with_capacity(texts.len());
-    for output in finished {
-        let output = String::from_utf8(output.into_bytes()).map_err(|_| unsupported())?;
-        let unported = [
-            // Views block and navigation rules render as they mark text up:
-            // PHP's markup cache keeps their metadata IDs from the render
-            // which filled it, so the page depends on the cache.
-            "\x02early\x02",
-            "<img",
-            "remarkup-embed",
-            "class=\"remarkup-object",
-            "class=\"remarkup-project",
-            "class=\"remarkup-mention",
-            "<iframe",
-            "<video",
-            "<audio",
-        ];
-        if unported
-            .iter()
-            .any(|needle| output.contains(needle) && !(early && *needle == "\x02early\x02"))
-        {
-            return Err(unsupported());
-        }
-        if output.contains("remarkup-nav-sequence") && code.is_none() {
-            return Err(unsupported());
-        }
-        if output.contains("remarkup-code") {
-            if code.is_none() {
-                return Err(unsupported());
-            }
-            if missing {
-                return Err(PageError::Fallback("code blocks PHP hasn't highlighted"));
-            }
-        }
-        outputs.push(output);
+    finished
+        .into_iter()
+        .map(|output| checked_output(output, early, code.is_some(), missing))
+        .collect()
+}
+
+/// An output of [`render_phui_with()`], or why PHP's would differ: views
+/// Rust doesn't draw like PHP, navigation sequences and code blocks
+/// without PHP's cache (`code`), code PHP hasn't highlighted (`missing`).
+fn checked_output(
+    output: Markup,
+    early: bool,
+    code: bool,
+    missing: bool,
+) -> Result<String, PageError> {
+    let unsupported = || PageError::Fallback("remarkup Rust can't render like PHP");
+    let output = String::from_utf8(output.into_bytes()).map_err(|_| unsupported())?;
+    let unported = [
+        // Views block and navigation rules render as they mark text up:
+        // PHP's markup cache keeps their metadata IDs from the render
+        // which filled it, so the page depends on the cache.
+        "\x02early\x02",
+        "<img",
+        "remarkup-embed",
+        "class=\"remarkup-object",
+        "class=\"remarkup-project",
+        "class=\"remarkup-mention",
+        "<iframe",
+        "<video",
+        "<audio",
+    ];
+    if unported
+        .iter()
+        .any(|needle| output.contains(needle) && !(early && *needle == "\x02early\x02"))
+    {
+        return Err(unsupported());
     }
-    Ok(outputs)
+    if output.contains("remarkup-nav-sequence") && !code {
+        return Err(unsupported());
+    }
+    if output.contains("remarkup-code") {
+        if !code {
+            return Err(unsupported());
+        }
+        if missing {
+            return Err(PageError::Fallback("code blocks PHP hasn't highlighted"));
+        }
+    }
+    Ok(output)
 }
 
 /// Numbers the metadata marks of an output of [`render_phui()`] (see
