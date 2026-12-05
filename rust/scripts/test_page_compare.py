@@ -186,6 +186,10 @@ class PhabricatorPagesTest(unittest.TestCase):
         self.assertIn("/feed/7709175067316311499/", page_compare.PHABRICATOR_PAGES)
         self.assertIn("/feed/6538772384585922754/", page_compare.VIEWER_PAGES["bob"])
 
+    def test_user_revisions_are_checked(self):
+        self.assertIn("/people/revisions/87/", page_compare.PHABRICATOR_PAGES)
+        self.assertIn("/people/revisions/4/", page_compare.VIEWER_PAGES["emilio"])
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

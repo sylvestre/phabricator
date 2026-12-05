@@ -36,7 +36,7 @@ pub(crate) const PEOPLE: Application = Application {
 };
 
 /// `PhabricatorPeopleSearchEngine`.
-const ENGINE: Engine = Engine {
+pub(crate) const ENGINE: Engine = Engine {
     class: "PhabricatorPeopleSearchEngine",
     base: "/people/",
     application_uri: "/people/",

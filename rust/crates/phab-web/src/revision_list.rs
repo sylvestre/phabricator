@@ -716,6 +716,8 @@ pub(crate) async fn render<S: WebState>(
 pub(crate) struct RevisionList {
     revisions: Vec<Revision>,
     facts: Facts,
+    /// `setNoDataString()`.
+    no_data: Option<String>,
 }
 
 impl RevisionList {
@@ -726,8 +728,21 @@ impl RevisionList {
         viewer: &WebUser,
         revisions: Vec<Revision>,
     ) -> Result<Self, PageError> {
-        let facts = load_facts(state, viewer, &revisions).await?;
-        Ok(Self { revisions, facts })
+        let mut facts = load_facts(state, viewer, &revisions).await?;
+        // Only the search engine's lists show open dependencies
+        // (`setUnlandedDependencies()`).
+        facts.unlanded.clear();
+        Ok(Self {
+            revisions,
+            facts,
+            no_data: None,
+        })
+    }
+
+    /// `setNoDataString()`: what an empty list says.
+    pub(crate) fn with_no_data(mut self, text: &str) -> Self {
+        self.no_data = Some(text.to_owned());
+        self
     }
 
     /// `render()`: the sizes and dates render, then the list.
@@ -735,6 +750,7 @@ impl RevisionList {
         let items = build_items(resources, chrome, &self.revisions, &self.facts);
         ObjectList {
             items,
+            no_data: self.no_data.clone(),
             ..ObjectList::default()
         }
         .render(resources)

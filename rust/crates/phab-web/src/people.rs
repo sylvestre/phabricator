@@ -209,7 +209,7 @@ pub(crate) struct UserRevisions {
 
 /// The first [`REVISION_LIMIT`] revisions `author` wrote which `viewer` can
 /// see, most recently updated first (`setLimit(100)->execute()`).
-async fn authored_revisions<S: WebState>(
+pub(crate) async fn authored_revisions<S: WebState>(
     state: &S,
     viewer: &Viewer,
     author: &Phid,
@@ -252,9 +252,21 @@ async fn authored_revisions<S: WebState>(
 pub(crate) async fn revisions<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(id): Path<i64>,
     uri: Uri,
-) -> Result<Page<UserRevisions>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return crate::people_profile::revisions(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            id,
+            uri.query(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, application::PEOPLE)
         .await?;
@@ -278,7 +290,8 @@ pub(crate) async fn revisions<S: WebState>(
         user_name: user.user_name,
         real_name: user.real_name,
         revisions,
-    }))
+    })
+    .into_response())
 }
 
 #[cfg(test)]

@@ -147,6 +147,186 @@ fn header_tags(user: &phab_auth::User) -> Vec<Tag> {
         .collect()
 }
 
+/// What `PhabricatorPeopleProfileController` draws around a user's
+/// pages: the header (`buildProfileHeader()`) and the people profile menu
+/// (`newNavigation()`), of the accounts Rust serves.
+pub(crate) struct ProfileFrame {
+    pub(crate) user: phab_auth::User,
+    pub(crate) user_profile: profile::UserProfile,
+    pub(crate) picture: String,
+    has_revisions: bool,
+    has_commits: bool,
+}
+
+impl ProfileFrame {
+    /// Loads the frame of `user`, or a fallback for what Rust can't draw
+    /// like PHP: unapproved accounts, bots and mailing lists (their header
+    /// tags), away statuses, menus with custom items and profile images
+    /// PHP hasn't cached.
+    pub(crate) async fn load<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        user: phab_auth::User,
+    ) -> Result<Self, PageError> {
+        let database = state.database();
+        if !user.is_approved || user.is_system_agent || user.is_mailing_list {
+            return Err(PageError::Fallback("the header tags of a profile"));
+        }
+        let user_profile = profile::load_profile(database, &user.phid).await?;
+        if phab_auth::user::any_away(database, std::slice::from_ref(&user.phid), state.now())
+            .await?
+            != Some(false)
+        {
+            return Err(PageError::Fallback("a user who is away"));
+        }
+        if has_menu_items(state, &user.phid).await? {
+            return Err(PageError::Fallback("a profile menu with custom items"));
+        }
+        let picture = phab_app_people::profile_image::cached_uri(database, state.config(), &user)
+            .await?
+            .ok_or(PageError::Fallback("profile images PHP must cache"))?;
+        let has_revisions =
+            crate::harbormaster::can_use(state, viewer, "PhabricatorDifferentialApplication")
+                .await?;
+        let has_commits =
+            crate::harbormaster::can_use(state, viewer, "PhabricatorDiffusionApplication").await?;
+        Ok(Self {
+            user,
+            user_profile,
+            picture,
+            has_revisions,
+            has_commits,
+        })
+    }
+
+    /// `buildProfileHeader()`, rendered: the picture (which the user
+    /// edits), the name, the tags and the status.
+    pub(crate) fn header(
+        &self,
+        resources: &mut Resources,
+        viewer: &WebUser,
+    ) -> Result<String, PageError> {
+        let user = &self.user;
+        let (status_icon, status_color, status_name) = if user.is_disabled {
+            ("fa-ban".to_owned(), "red", "Disabled".to_owned())
+        } else {
+            (
+                self.user_profile
+                    .icon_class()
+                    .ok_or(PageError::Fallback("unusual profile icons"))?
+                    .to_owned(),
+                "bluegrey",
+                self.user_profile.display_title().to_owned(),
+            )
+        };
+        let can_edit = viewer.user.phid == user.phid;
+        let full_name = if user.real_name.is_empty() {
+            user.user_name.clone()
+        } else {
+            format!("{} ({})", user.user_name, user.real_name)
+        };
+        Ok(Header {
+            profile: true,
+            image: Some((
+                self.picture.clone(),
+                can_edit.then(|| format!("/people/picture/{}/", user.id)),
+            )),
+            classes: vec!["people-profile-header".to_owned()],
+            tags: header_tags(user),
+            status: Some(Tag {
+                name: status_name,
+                icon: Some(status_icon),
+                color: Some(status_color.to_owned()),
+                view: TagView::default(),
+                ..Tag::default()
+            }),
+            ..Header::new(full_name)
+        }
+        .render(resources))
+    }
+
+    /// The page of the profile's item `selected` ("Profile",
+    /// "Revisions", "Commits" or "Manage"): the menu's builtin items
+    /// (`PhabricatorPeopleProfileMenuEngine`), the crumbs with the user's
+    /// and `last_crumb`, and `application_menu`.
+    pub(crate) fn page(
+        &self,
+        title: String,
+        (selected, last_crumb): (&str, Option<&str>),
+        application_menu: Vec<ListItem>,
+    ) -> Page {
+        let user = &self.user;
+        let class = if user.is_disabled {
+            "people-menu-image phui-image-disabled"
+        } else {
+            "people-menu-image"
+        };
+        let mut items = vec![ListItem {
+            kind: "type-link",
+            children: div(
+                "people-menu-image-container",
+                &phutil_tag(
+                    "img",
+                    &Attrs::new().with("src", &self.picture).with("class", class),
+                    None,
+                ),
+            ),
+            ..ListItem::default()
+        }];
+        let id = user.id;
+        let mut links = vec![("Profile", "fa-user", format!("/p/{}/", user.user_name))];
+        if self.has_revisions {
+            links.push(("Revisions", "fa-gear", format!("/people/revisions/{id}/")));
+        }
+        if self.has_commits {
+            links.push(("Commits", "fa-code", format!("/people/commits/{id}/")));
+        }
+        links.push(("Manage", "fa-gears", format!("/people/manage/{id}/")));
+        for (name, icon, uri) in links {
+            let mut item = ListItem {
+                icon: Some(icon.to_owned()),
+                ..ListItem::link(name, uri)
+            };
+            if name == selected {
+                item.view.classes.push("phui-list-item-selected".to_owned());
+            }
+            items.push(item);
+        }
+        let mut crumbs = vec![
+            Crumb {
+                name: PEOPLE.name.to_owned(),
+                href: Some("/people/".to_owned()),
+                icon: Some(PEOPLE.icon.to_owned()),
+            },
+            Crumb {
+                name: user.user_name.clone(),
+                href: Some(format!("/p/{}/", user.user_name)),
+                icon: None,
+            },
+        ];
+        if let Some(last) = last_crumb {
+            crumbs.push(Crumb {
+                name: last.to_owned(),
+                href: None,
+                icon: None,
+            });
+        }
+        Page {
+            title,
+            application: &PEOPLE,
+            crumb_actions: Vec::new(),
+            crumbs,
+            crumbs_border: true,
+            nav: Some(SideNav {
+                items,
+                profile_menu: true,
+            }),
+            application_menu,
+            classes: Vec::new(),
+        }
+    }
+}
+
 /// `GET /p/<username>/` in the Phabricator style.
 #[expect(
     clippy::too_many_lines,
@@ -173,22 +353,10 @@ pub(crate) async fn render<S: WebState>(
         .into_iter()
         .next()
         .ok_or(PageError::Fallback("a user who doesn't exist"))?;
-    // `buildProfileHeader()`'s tags: unapproved users, bots and mailing
-    // lists have other menus and details.
-    if !user.is_approved || user.is_system_agent || user.is_mailing_list {
-        return Err(PageError::Fallback("the header tags of a profile"));
-    }
-    let user_profile = profile::load_profile(database, &user.phid).await?;
-    if !user_profile.blurb.is_empty() {
+    let frame = ProfileFrame::load(state, viewer, user).await?;
+    let user = &frame.user;
+    if !frame.user_profile.blurb.is_empty() {
         return Err(PageError::Fallback("a blurb"));
-    }
-    if phab_auth::user::any_away(database, std::slice::from_ref(&user.phid), state.now()).await?
-        != Some(false)
-    {
-        return Err(PageError::Fallback("a user who is away"));
-    }
-    if has_menu_items(state, &user.phid).await? {
-        return Err(PageError::Fallback("a profile menu with custom items"));
     }
     // The availability needs Calendar installed, its box a viewer who can
     // use it.
@@ -205,9 +373,6 @@ pub(crate) async fn render<S: WebState>(
     if calendar && has_invitations(state, &user.phid).await? {
         return Err(PageError::Fallback("calendar invitations"));
     }
-    let picture = phab_app_people::profile_image::cached_uri(database, config, &user)
-        .await?
-        .ok_or(PageError::Fallback("profile images PHP must cache"))?;
     let date_created = profile::date_created(database, &user.phid)
         .await?
         .ok_or(PageError::Fallback("a user Rust can't load"))?;
@@ -284,10 +449,6 @@ pub(crate) async fn render<S: WebState>(
         },
     )
     .await?;
-    let has_revisions =
-        crate::harbormaster::can_use(state, viewer, "PhabricatorDifferentialApplication").await?;
-    let has_commits =
-        crate::harbormaster::can_use(state, viewer, "PhabricatorDiffusionApplication").await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
 
     let mut resources = Resources::new(0);
@@ -316,7 +477,7 @@ pub(crate) async fn render<S: WebState>(
             profile::relative_time(state.now() - date_created, 2)
         )),
     )];
-    let roles = profile::roles(&user);
+    let roles = profile::roles(user);
     if !roles.is_empty() {
         properties.push(("Roles", escape(&roles.join(", "))));
     }
@@ -397,42 +558,7 @@ pub(crate) async fn render<S: WebState>(
     }
 
     // The header.
-    let (status_icon, status_color, status_name) = if user.is_disabled {
-        ("fa-ban".to_owned(), "red", "Disabled".to_owned())
-    } else {
-        (
-            user_profile
-                .icon_class()
-                .ok_or(PageError::Fallback("unusual profile icons"))?
-                .to_owned(),
-            "bluegrey",
-            user_profile.display_title().to_owned(),
-        )
-    };
-    let can_edit = viewer.user.phid == user.phid;
-    let full_name = if user.real_name.is_empty() {
-        user.user_name.clone()
-    } else {
-        format!("{} ({})", user.user_name, user.real_name)
-    };
-    let header = Header {
-        profile: true,
-        image: Some((
-            picture.clone(),
-            can_edit.then(|| format!("/people/picture/{}/", user.id)),
-        )),
-        classes: vec!["people-profile-header".to_owned()],
-        tags: header_tags(&user),
-        status: Some(Tag {
-            name: status_name,
-            icon: Some(status_icon),
-            color: Some(status_color.to_owned()),
-            view: TagView::default(),
-            ..Tag::default()
-        }),
-        ..Header::new(full_name)
-    }
-    .render(&mut resources);
+    let header = frame.header(&mut resources, viewer)?;
     let body = crate::phui::views::two_column(
         &mut resources,
         &["project-view-home", "project-view-people-home"],
@@ -441,71 +567,75 @@ pub(crate) async fn render<S: WebState>(
         &header,
     );
 
-    // `PhabricatorPeopleProfileMenuEngine`'s builtin items.
-    let class = if user.is_disabled {
-        "people-menu-image phui-image-disabled"
-    } else {
-        "people-menu-image"
-    };
-    let mut items = vec![ListItem {
-        kind: "type-link",
-        children: div(
-            "people-menu-image-container",
-            &phutil_tag(
-                "img",
-                &Attrs::new().with("src", &picture).with("class", class),
-                None,
-            ),
-        ),
-        ..ListItem::default()
-    }];
-    let id = user.id;
-    let mut links = vec![("Profile", "fa-user", format!("/p/{}/", user.user_name))];
-    if has_revisions {
-        links.push(("Revisions", "fa-gear", format!("/people/revisions/{id}/")));
+    // `buildSideNavView(true)`, with the name as the URI has it.
+    let application_menu = vec![
+        ListItem::link(username, format!("/p/{username}/")),
+        ListItem::link("Calendar", format!("/p/{username}/calendar/")),
+    ];
+    let page = frame.page(user.user_name.clone(), ("Profile", None), application_menu);
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(page::html_response(config, headers, state.now(), html))
+}
+
+/// `GET /people/revisions/<id>/` in the Phabricator style
+/// (`PhabricatorPeopleProfileRevisionsController`): the profile's header
+/// and menu around the user's latest revisions the viewer sees
+/// (`DifferentialRevisionListView`).
+pub(crate) async fn revisions<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: i64,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
     }
-    if has_commits {
-        links.push(("Commits", "fa-code", format!("/people/commits/{id}/")));
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("a query string"));
     }
-    links.push(("Manage", "fa-gears", format!("/people/manage/{id}/")));
-    for (index, (name, icon, uri)) in links.into_iter().enumerate() {
-        let mut item = ListItem {
-            icon: Some(icon.to_owned()),
-            ..ListItem::link(name, uri)
-        };
-        if index == 0 {
-            item.view.classes.push("phui-list-item-selected".to_owned());
-        }
-        items.push(item);
-    }
-    let page = Page {
-        title: user.user_name.clone(),
-        application: &PEOPLE,
-        crumb_actions: Vec::new(),
-        crumbs: vec![
-            Crumb {
-                name: PEOPLE.name.to_owned(),
-                href: Some("/people/".to_owned()),
-                icon: Some(PEOPLE.icon.to_owned()),
-            },
-            Crumb {
-                name: user.user_name.clone(),
-                href: Some(format!("/p/{}/", user.user_name)),
-                icon: None,
-            },
-        ],
-        crumbs_border: true,
-        nav: Some(SideNav {
-            items,
-            profile_menu: true,
-        }),
-        // `buildSideNavView(true)`, with the name as the URI has it.
-        application_menu: vec![
-            ListItem::link(username, format!("/p/{username}/")),
-            ListItem::link("Calendar", format!("/p/{username}/calendar/")),
-        ],
-        classes: Vec::new(),
-    };
+    viewer.require_application(state, PEOPLE.class).await?;
+    let user = phab_auth::user::load_user_by_id(state.database(), id)
+        .await?
+        .ok_or(PageError::NotFound)?;
+    viewer
+        .require_application(state, "PhabricatorDifferentialApplication")
+        .await?;
+    let frame = ProfileFrame::load(state, viewer, user).await?;
+    let revisions =
+        crate::people::authored_revisions(state, &viewer.user.viewer(), &frame.user.phid).await?;
+    let list = crate::revision_list::RevisionList::load(state, viewer, revisions)
+        .await?
+        .with_no_data("No recent revisions.");
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    // `buildProfileHeader()`, then `newNavigation()`'s picture item.
+    resources.require("project-view-css");
+    resources.require("people-picture-menu-item-css");
+    // The footer renders before the header.
+    let mut list_box = ObjectBox::new();
+    list_box.header_text = Some("Recent Revisions".to_owned());
+    list_box.background = Some("phui-box-blue-property".to_owned());
+    let chrome_ref = &chrome;
+    list_box.children =
+        Box::new(move |resources: &mut Resources| list.render(resources, chrome_ref));
+    let footer = list_box.render(&mut resources);
+    let header = frame.header(&mut resources, viewer)?;
+    let body = crate::phui::views::two_column_with_footer(
+        &mut resources,
+        &["project-view-home", "project-view-people-home"],
+        "",
+        "",
+        &header,
+        &footer,
+    );
+    let page = frame.page(
+        format!("Recent Revisions \u{b7} {}", frame.user.user_name),
+        ("Revisions", Some("Recent Revisions")),
+        crate::people_search::ENGINE.navigation(None),
+    );
+    let config = state.config();
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;
     Ok(page::html_response(config, headers, state.now(), html))
 }

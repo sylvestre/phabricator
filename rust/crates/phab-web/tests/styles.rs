@@ -3959,6 +3959,44 @@ async fn the_stack_dialogs_render_in_the_phabricator_style() {
 }
 
 #[tokio::test]
+async fn user_revisions_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // Bob's revisions: his profile's header and menu, "Revisions"
+    // selected, the people queries in the application menu.
+    assert_page_contains(
+        &test_db,
+        "/people/revisions/5/",
+        &[
+            "<title>\u{265f} Recent Revisions \u{b7} bob</title>",
+            r#"<a href="/p/bob/" class="phui-crumb-view"><span class="phui-crumb-name"> bob</span> </a>"#,
+            r#"<span class="phui-crumb-name"> Recent Revisions</span>"#,
+            r#"phui-list-item-selected"><a href="/people/revisions/5/" class="phui-list-item-href" data-sigil="">"#,
+            r#"<span class="phui-header-header">bob (Bob Builder)</span>"#,
+            r#"<span class="phui-header-header">Recent Revisions</span>"#,
+            r#"<span class="phui-oi-objname" data-sigil="ungrabbable">D2</span> <a href="/D2" class="phui-oi-link" title="Bug 123 - Two">Bug 123 - Two</a>"#,
+            r#"<div class="phui-two-column-content phui-two-column-footer"><div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-box-blue-property ">"#,
+        ],
+    )
+    .await;
+    // Alice's, with the viewer's edit link on her picture.
+    assert_page_contains(
+        &test_db,
+        "/people/revisions/4/",
+        &[
+            r#"<a href="/people/picture/4/" class="phui-header-image-href">"#,
+            r#"<span class="phui-oi-objname" data-sigil="ungrabbable">D1</span>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/people/revisions/5/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a query string");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn harbormaster_lists_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
