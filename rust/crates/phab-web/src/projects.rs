@@ -222,6 +222,8 @@ pub(crate) async fn by_slug<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(slug): Path<String>,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
 ) -> Result<Response, PageError> {
     viewer
@@ -244,6 +246,17 @@ pub(crate) async fn by_slug<S: WebState>(
             response.headers_mut().insert(header::LOCATION, location);
         }
         return Ok(response);
+    }
+    // The menu's default item, as `/project/view/`.
+    if style == Style::Phabricator {
+        return crate::project_manage_page::view(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            project.id,
+            uri.query(),
+        )
+        .await;
     }
     Ok(
         render(state.as_ref(), &viewer, (project, graph), current(&uri))
@@ -822,10 +835,19 @@ pub(crate) async fn by_id<S: WebState>(
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
-    // `/project/view/` shows the menu's default item, which may not be
-    // the profile.
     if style == Style::Phabricator && uri.path().starts_with("/project/profile/") {
         return crate::project_profile::profile(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            id,
+            query.as_deref(),
+        )
+        .await;
+    }
+    // `/project/view/` shows the menu's default item.
+    if style == Style::Phabricator {
+        return crate::project_manage_page::view(
             state.as_ref(),
             &viewer,
             &headers,

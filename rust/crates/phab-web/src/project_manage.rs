@@ -143,7 +143,7 @@ fn is_policy(kind: &str) -> bool {
 
 /// `PhabricatorApplicationTransaction::shouldHide()` with the project's
 /// silenced members edge.
-fn should_hide(transaction: &Transaction) -> bool {
+pub(crate) fn should_hide(transaction: &Transaction) -> bool {
     let kind = transaction.transaction_type.as_str();
     let is_create = transaction.metadata_flag("core.create");
     if is_create {
@@ -495,8 +495,22 @@ pub(crate) async fn manage<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
+    style: crate::style::Style,
+    headers: axum::http::HeaderMap,
     uri: Uri,
-) -> Result<Page<ManagePage>, PageError> {
+) -> Result<axum::response::Response, PageError> {
+    use axum::response::IntoResponse;
+
+    if style == crate::style::Style::Phabricator {
+        return crate::project_manage_page::manage(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            id,
+            uri.query(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, application::PROJECT)
         .await?;
@@ -569,7 +583,8 @@ pub(crate) async fn manage<S: WebState>(
         timeline,
         actions: actions(project.id, project.is_archived(), can_edit),
         name,
-    }))
+    })
+    .into_response())
 }
 
 #[cfg(test)]

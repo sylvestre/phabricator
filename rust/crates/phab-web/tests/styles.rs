@@ -430,12 +430,10 @@ async fn project_profiles_render_in_both_styles() {
         .await;
     let response = get(&test_db, "/project/profile/1/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "feed stories Rust can't render");
-    // `/project/view/` shows the menu's default item: PHP's.
+    // `/project/view/` shows the menu's default item, the "Manage" page,
+    // which leaves descriptions to PHP.
     let response = get(&test_db, "/project/view/1/", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "a page without its Phabricator style"
-    );
+    assert_eq!(fallback_reason(&response), "projects with a description");
     test_db.drop_databases().await;
 }
 
@@ -3171,5 +3169,79 @@ async fn project_dialogs_render_in_the_phabricator_style() {
     // Projects the viewer can't see are PHP's 404.
     let response = get(&test_db, "/project/watch/9/", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn project_manage_pages_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    // Alpha was created by bob, from the web; alice's D1 waits for
+    // Alpha's review.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project_transaction (id, phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (7, 'PHID-XACT-PROJ-create1', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:create', 'null', 'null', '{{\"source\":\"web\"}}', \
+               '{{\"core.create\":true}}', {NOW}, {NOW}), \
+             (8, 'PHID-XACT-PROJ-name0001', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'project:name', 'null', '\"Alpha <i>\"', \
+               '{{\"source\":\"web\"}}', '{{\"core.create\":true}}', {NOW}, {NOW}); \
+             INSERT INTO `{{ns}}_project`.project_slug (projectPHID, slug, dateCreated, \
+               dateModified) VALUES ('PHID-PROJ-alpha', 'alpha', 1, 1), \
+             ('PHID-PROJ-alpha', 'first', 2, 2); \
+             INSERT INTO `{{ns}}_differential`.differential_reviewer (id, revisionPHID, \
+               reviewerPHID, reviewerStatus, dateCreated, dateModified, options) VALUES \
+             (3, 'PHID-DREV-one', 'PHID-PROJ-alpha', 'added', 1, 1, '{{}}')"
+        ))
+        .await;
+    // Without a default menu item, `/project/view/` and `/tag/` show the
+    // "Manage" page too.
+    for path in ["/project/manage/1/", "/project/view/1/", "/tag/alpha/"] {
+        assert_page_contains(
+            &test_db,
+            path,
+            &[
+                "<title>Alpha &lt;i&gt; \u{b7} Manage</title>",
+                r#"<span class="phui-header-header">Project History</span>"#,
+                r#"<dt class="phui-property-list-key">Looks Like </dt><dd class="phui-property-list-value"><a href="/tag/alpha/" class="phui-tag-view phui-tag-type-shade phui-tag-blue phui-tag-shade phui-tag-icon-view "><span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-briefcase" data-meta="0_0" aria-hidden="true"></span>Alpha &lt;i&gt;</span></a> </dd>"#,
+                r#"<dd class="phui-property-list-value">#alpha, #first </dd>"#,
+                r#"<a href="/differential/?responsiblePHIDs%5B0%5D=PHID-PROJ-alpha&statuses%5B0%5D=open()&order=newest&bucket=action">1</a>"#,
+                // The title's link renders after the one `getTitle()`
+                // throws away.
+                r#"<a href="/p/bob/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_2">bob</a> created this project."#,
+                r#"<a name="7" id="7" class="phabricator-anchor-view"></a>"#,
+                r#"<a href="/project/edit/1/" class="phabricator-action-view-item">"#,
+                r#"<a href="/flag/edit/PHID-PROJ-alpha/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+                r#"<div class="phui-curtain-panel-header">Referenced Files</div>"#,
+                r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Manage</span> </span>"#,
+                r#"<li class="phui-list-item-view phui-list-item-type-link phui-list-item-has-icon phui-list-item-selected"><a href="/project/manage/1/""#,
+            ],
+        )
+        .await;
+    }
+    // Archived projects and timelines with more than the creation are
+    // PHP's.
+    let response = get(&test_db, "/project/manage/2/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "archived projects");
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project_transaction (id, phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (9, 'PHID-XACT-PROJ-name0002', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'project:name', '\"Alpha\"', '\"Alpha <i>\"', \
+               '{{\"source\":\"web\"}}', '{{}}', {NOW}, {NOW})"
+        ))
+        .await;
+    let response = get(&test_db, "/tag/alpha/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "project timelines with other transactions than the creation"
+    );
     test_db.drop_databases().await;
 }

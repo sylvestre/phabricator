@@ -166,7 +166,7 @@ pub(crate) fn ref_list(resources: &mut Resources, refs: &str) -> String {
 
 /// Leaves to PHP the objects with referenced files and those the viewer
 /// flagged.
-async fn refuse_files_and_flags<S: WebState>(
+pub(crate) async fn refuse_files_and_flags<S: WebState>(
     state: &S,
     viewer: &WebUser,
     phid: &Phid,
