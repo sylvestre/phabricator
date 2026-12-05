@@ -27,7 +27,7 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 
 /// `PhabricatorDashboardApplication`.
-const DASHBOARDS: Application = Application {
+pub(super) const DASHBOARDS: Application = Application {
     class: super::APPLICATION,
     name: "Dashboards",
     icon: "fa-dashboard",

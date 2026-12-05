@@ -11,8 +11,9 @@
 use std::sync::Arc;
 
 use askama::Template;
-use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_dashboard::menu::Mode;
 use phab_app_differential::buckets::Bucket;
 
@@ -22,6 +23,7 @@ use crate::error::PageError;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::system::{Body, Section};
 use crate::viewer::WebUser;
 
@@ -149,56 +151,143 @@ async fn render<S: WebState>(
     }))
 }
 
+/// The page of `menu` in either style.
+async fn page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (style, headers): (Style, &HeaderMap),
+    menu: (MenuRef<'_>, Option<&str>),
+    (uri, query): (&Uri, Option<&str>),
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator::item_page(state, viewer, headers, menu, (uri, query)).await;
+    }
+    render(state, viewer, menu, uri)
+        .await
+        .map(IntoResponse::into_response)
+}
+
 /// `GET /portal/view/{id}/`.
 pub(crate) async fn portal<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    (style, headers): (Style, HeaderMap),
     Path(id): Path<String>,
+    RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<MenuPage>, PageError> {
-    render(state.as_ref(), &viewer, (MenuRef::Portal(&id), None), &uri).await
+) -> Result<Response, PageError> {
+    let menu = (MenuRef::Portal(&id), None);
+    page(
+        state.as_ref(),
+        &viewer,
+        (style, &headers),
+        menu,
+        (&uri, query.as_deref()),
+    )
+    .await
 }
 
 /// `GET /portal/view/{id}/view/{item}/`.
 pub(crate) async fn portal_item<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    (style, headers): (Style, HeaderMap),
     Path((id, item)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<MenuPage>, PageError> {
+) -> Result<Response, PageError> {
     let menu = (MenuRef::Portal(&id), Some(item.as_str()));
-    render(state.as_ref(), &viewer, menu, &uri).await
+    page(
+        state.as_ref(),
+        &viewer,
+        (style, &headers),
+        menu,
+        (&uri, query.as_deref()),
+    )
+    .await
 }
 
 /// `GET /project/{id}/item/view/{item}/`.
 pub(crate) async fn project_item<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    (style, headers): (Style, HeaderMap),
     Path((id, item)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<MenuPage>, PageError> {
+) -> Result<Response, PageError> {
     let menu = (MenuRef::Project(&id), Some(item.as_str()));
-    render(state.as_ref(), &viewer, menu, &uri).await
+    page(
+        state.as_ref(),
+        &viewer,
+        (style, &headers),
+        menu,
+        (&uri, query.as_deref()),
+    )
+    .await
 }
 
 /// `GET /home/menu/view/{item}/`.
 pub(crate) async fn home_item<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    (style, headers): (Style, HeaderMap),
     Path(item): Path<String>,
+    RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<MenuPage>, PageError> {
+) -> Result<Response, PageError> {
     let menu = (MenuRef::Home, Some(item.as_str()));
-    render(state.as_ref(), &viewer, menu, &uri).await
+    page(
+        state.as_ref(),
+        &viewer,
+        (style, &headers),
+        menu,
+        (&uri, query.as_deref()),
+    )
+    .await
+}
+
+/// `GET /favorites/`: the default item of the favorites menu in the
+/// Phabricator style, the list of favorites in the modern one.
+pub(crate) async fn favorites_home<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    (style, headers): (Style, HeaderMap),
+    RawQuery(query): RawQuery,
+    uri: Uri,
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        let menu = (MenuRef::Favorites, None);
+        return super::phabricator::item_page(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            menu,
+            (&uri, query.as_deref()),
+        )
+        .await;
+    }
+    crate::favorites::show(State(state), viewer, uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// `GET /favorites/menu/view/{item}/`.
 pub(crate) async fn favorites_item<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    (style, headers): (Style, HeaderMap),
     Path(item): Path<String>,
+    RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<MenuPage>, PageError> {
+) -> Result<Response, PageError> {
     let menu = (MenuRef::Favorites, Some(item.as_str()));
-    render(state.as_ref(), &viewer, menu, &uri).await
+    page(
+        state.as_ref(),
+        &viewer,
+        (style, &headers),
+        menu,
+        (&uri, query.as_deref()),
+    )
+    .await
 }

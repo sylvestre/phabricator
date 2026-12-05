@@ -14,6 +14,8 @@ mod dashboard;
 mod edit;
 mod lists;
 mod phabricator;
+mod phui_pages;
+mod phui_panels;
 mod portals;
 mod tabs;
 
@@ -26,11 +28,13 @@ use phab_policy::Viewer;
 use phab_remarkup::Mode;
 use serde_json::Value;
 
-pub(crate) use dashboard::show as dashboard;
 pub(crate) use edit::routes as edit_routes;
 pub(crate) use lists::{
     dashboard_query, dashboards as dashboard_list, panel, panel_query, panels as panel_list,
     parse_panel_monogram,
+};
+pub(crate) use phui_pages::{
+    dashboard_route, panel_page, render_dashboard as render_phabricator_dashboard, render_route,
 };
 pub(crate) use portals::{console, portal_query, portals as portal_list};
 

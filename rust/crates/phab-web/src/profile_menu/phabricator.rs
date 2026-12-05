@@ -1,0 +1,211 @@
+//! The `view` action of profile menus in the Phabricator style
+//! (`PhabricatorProfileMenuEngine::buildResponse()`): a portal's default
+//! page (`/portal/view/<id>/`) and the pages of the items of portals,
+//! projects, the home menu and favorites, when the item is a dashboard
+//! (`PhabricatorDashboardProfileMenuItem::newPageContent()`), rendered by
+//! `PhabricatorDashboardRenderingEngine` without arrange mode.
+//!
+//! Left to PHP (`421`): items of other kinds (the home page, links,
+//! labels, "Manage Portal"), archived or invalid dashboards and menus
+//! without content ("Empty" views), on top of what the dashboard, the
+//! navigation and the chrome leave it (projects' pictures, subprojects).
+
+use axum::http::{HeaderMap, Uri};
+use axum::response::Response;
+use phab_app_dashboard::menu::Mode;
+
+use super::{Engine, ItemContent, MenuRef, MenuView, Owner, default_candidates, resolve};
+use crate::error::PageError;
+use crate::phui::Resources;
+use crate::phui::page::{self, Application, Chrome, Page, SideNav};
+use crate::phui::views::Crumb;
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// `PhabricatorFavoritesApplication`.
+const FAVORITES: Application = Application {
+    class: "PhabricatorFavoritesApplication",
+    name: "Favorites",
+    icon: "fa-bookmark",
+    glyph: "",
+    searchable: false,
+    help: &[],
+};
+
+/// `PhabricatorDashboardApplication`, the portals'.
+const PORTALS: Application = Application {
+    class: "PhabricatorDashboardApplication",
+    name: "Dashboards",
+    icon: "fa-dashboard",
+    glyph: "",
+    searchable: false,
+    help: &[],
+};
+
+fn crumb(name: &str, href: Option<String>, icon: Option<&str>) -> Crumb {
+    Crumb {
+        name: name.to_owned(),
+        href,
+        icon: icon.map(str::to_owned),
+    }
+}
+
+/// The page of `menu` with the content of the item `item_id`, or of the
+/// default item.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP builds the response in one method, whose order the metadata follows"
+)]
+pub(crate) async fn item_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (menu, item_id): (MenuRef<'_>, Option<&str>),
+    (uri, query): (&Uri, Option<&str>),
+) -> Result<Response, PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("a query string"));
+    }
+    let engine = Engine::load(state, viewer, menu).await?;
+    let image = match &engine.owner {
+        Owner::Project(project) => {
+            if project.parent_phid.is_some() {
+                return Err(PageError::Fallback("subprojects and milestones"));
+            }
+            if project.space_phid.is_some() {
+                return Err(PageError::Fallback("projects in spaces"));
+            }
+            Some(
+                crate::datasource::project_images(state, viewer, std::slice::from_ref(project))
+                    .await?
+                    .remove(&project.phid)
+                    .ok_or(PageError::Fallback("a project image Rust can't find"))?,
+            )
+        }
+        _ => None,
+    };
+    let items = engine.load_items(state, Mode::Combined).await?;
+    // Disabled items build no views.
+    let items: Vec<_> = items.iter().filter(|item| !item.is_disabled()).collect();
+    let resolved = resolve(state, viewer, &engine, &items).await?;
+    let selected = match item_id {
+        // `getViewsWithItemIdentifier()`: the first view whose item matches.
+        Some(identifier) => (0..items.len()).find(|&index| {
+            resolved[index].view.is_some() && items[index].matches_identifier(identifier)
+        }),
+        None => default_candidates(&engine, &items, &resolved)
+            .first()
+            .copied(),
+    };
+    let selected = selected.ok_or(PageError::Fallback("a menu without content"))?;
+    // `getHighlightedItemKey()`: a link to the page itself wins over the
+    // selected item.
+    let current = uri.path_and_query().map_or("/", |path| path.as_str());
+    let matching: Vec<usize> = (0..items.len())
+        .filter(|&index| {
+            resolved[index]
+                .view
+                .as_ref()
+                .and_then(MenuView::uri)
+                .is_some_and(|view_uri| view_uri == current)
+        })
+        .collect();
+    let highlighted = if matching.contains(&selected) || matching.is_empty() {
+        Some(selected)
+    } else {
+        matching.first().copied()
+    };
+    let dashboard = match &resolved[selected].content {
+        ItemContent::Dashboard(Some(dashboard)) if !dashboard.is_archived() => dashboard.clone(),
+        _ => return Err(PageError::Fallback("menu items other than dashboards")),
+    };
+    let title = resolved[selected].name.clone();
+    let storage = match engine.owner {
+        Owner::Home => Some(
+            phab_app_files::storage::Engines::from_config(state.config())
+                .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?,
+        ),
+        _ => None,
+    };
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    // The item's content, then the page around it. A project's picture
+    // item requires its CSS as the menu builds its views.
+    let mut resources = Resources::new(0);
+    if image.is_some() {
+        resources.require("people-picture-menu-item-css");
+    }
+    let mut body =
+        crate::dashboards::render_phabricator_dashboard(state, viewer, &mut resources, &dashboard)
+            .await?;
+    if let Some(storage) = storage {
+        // `PhabricatorHomeProfileMenuEngine::buildItemViewContent()`.
+        body.push_str(&crate::home_page::global_upload_target(
+            &mut resources,
+            state.config(),
+            storage,
+        ));
+    }
+    let nav = crate::project_profile::menu_list_items(resolved, highlighted, image.as_deref())?;
+    let (application, crumbs) = match &engine.owner {
+        Owner::Home => (&crate::home_page::HOME, Vec::new()),
+        Owner::Favorites => (
+            &FAVORITES,
+            vec![
+                crumb(
+                    FAVORITES.name,
+                    Some("/favorites/".to_owned()),
+                    Some(FAVORITES.icon),
+                ),
+                crumb(&title, None, None),
+            ],
+        ),
+        Owner::Portal(portal) => (
+            &PORTALS,
+            vec![
+                crumb("Portals", Some("/portal/".to_owned()), Some("fa-compass")),
+                crumb(&portal.name, Some(portal.uri()), None),
+                crumb(&title, None, None),
+            ],
+        ),
+        Owner::Project(project) => (
+            &crate::project_search::PROJECTS,
+            vec![
+                crumb(
+                    crate::project_search::PROJECTS.name,
+                    Some("/project/".to_owned()),
+                    Some(crate::project_search::PROJECTS.icon),
+                ),
+                crumb(
+                    &project.name,
+                    Some(format!("/project/profile/{}/", project.id)),
+                    None,
+                ),
+                crumb(&title, None, None),
+            ],
+        ),
+    };
+    let page = Page {
+        title,
+        application,
+        crumb_actions: Vec::new(),
+        crumbs,
+        crumbs_border: true,
+        nav: Some(SideNav {
+            items: nav.clone(),
+            profile_menu: true,
+        }),
+        application_menu: nav,
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}

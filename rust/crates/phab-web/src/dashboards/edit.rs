@@ -633,10 +633,10 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             "/dashboard/edit/",
             routing::any(|| async { crate::fallback_response("new dashboards") }),
         )
-        // The panels of PHP's pages, rendered by PHP's views.
+        // The panels of PHP's pages: the Phabricator style renders them.
         .route(
             "/dashboard/panel/render/{id}/",
-            routing::any(|| async { crate::fallback_response("panel rendering") }),
+            routing::get(super::render_route::<S>).post(super::render_route::<S>),
         )
         // Installing adds profile menu items, which PHP writes.
         .route(

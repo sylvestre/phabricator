@@ -2224,7 +2224,8 @@ pub const CONTRACT: &[TableContract] = &[
 ];
 
 /// The columns `phab_db::editor::insert_transaction()` writes.
-const TRANSACTION_COLUMNS: [&str; 14] = [
+const TRANSACTION_COLUMNS: [&str; 15] = [
+    "id",
     "phid",
     "authorPHID",
     "objectPHID",

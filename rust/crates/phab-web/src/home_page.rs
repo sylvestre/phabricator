@@ -23,7 +23,7 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 
 /// `PhabricatorHomeApplication`.
-const HOME: Application = Application {
+pub(crate) const HOME: Application = Application {
     class: "PhabricatorHomeApplication",
     name: "Home",
     icon: "fa-home",

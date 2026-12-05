@@ -337,6 +337,9 @@ pub(crate) struct Action {
     /// `setRenderAsForm()`: a form posting to the link, with the page's
     /// CSRF token.
     pub(crate) form_csrf: Option<String>,
+    /// `getID()` remembers the ID of the action's item: a menu rendered
+    /// again keeps it ([`dropdown_metadata_keeping_ids()`]).
+    pub(crate) id: Option<String>,
 }
 
 impl Action {
@@ -357,11 +360,21 @@ impl Action {
 
     /// `getItems()` then `render()` of each: this action, then the actions
     /// of its submenu, hidden and indented.
+    fn render_items(&self, resources: &mut Resources, depth: usize, id: Option<String>) -> String {
+        self.render_items_with_id(resources, depth, id).0
+    }
+
+    /// [`Action::render_items()`], and the ID of this action's item.
     #[expect(
         clippy::too_many_lines,
         reason = "PHP renders an action in one method, whose order the metadata follows"
     )]
-    fn render_items(&self, resources: &mut Resources, depth: usize, id: Option<String>) -> String {
+    fn render_items_with_id(
+        &self,
+        resources: &mut Resources,
+        depth: usize,
+        id: Option<String>,
+    ) -> (String, String) {
         let caret_id = resources.unique_id();
         let mut sigils: Vec<&str> = Vec::new();
         if self.workflow {
@@ -482,9 +495,11 @@ impl Action {
                 A::Meta(json!({ "itemIDs": child_ids, "caretID": caret_id })),
             )
         };
-        let id = id.unwrap_or_else(|| resources.unique_id());
+        let id = id
+            .or_else(|| self.id.clone())
+            .unwrap_or_else(|| resources.unique_id());
         let attributes = Attrs::new()
-            .with("id", id)
+            .with("id", id.clone())
             .with("class", classes.join(" "))
             .with("style", style.join(" "))
             .with("sigil", sigil)
@@ -493,7 +508,7 @@ impl Action {
         for (child, id) in self.submenu.iter().zip(child_ids) {
             html.push_str(&child.render_items(resources, depth + 1, Some(id)));
         }
-        html
+        (html, id)
     }
 }
 
@@ -533,6 +548,31 @@ pub(crate) fn dropdown_metadata(resources: &mut Resources, actions: &[Action]) -
     json!({ "items": action_list(resources, actions) })
 }
 
+/// [`dropdown_metadata()`] of actions which keep the IDs of their items
+/// (`getID()`), for a list PHP renders again.
+pub(crate) fn dropdown_metadata_keeping_ids(
+    resources: &mut Resources,
+    actions: &mut [Action],
+) -> Value {
+    if actions.is_empty() {
+        return json!({ "items": "" });
+    }
+    resources.require("phabricator-action-list-view-css");
+    let mut items = String::new();
+    for action in actions.iter_mut() {
+        let (html, id) = action.render_items_with_id(resources, 0, None);
+        action.id = Some(id);
+        items.push_str(&html);
+    }
+    let list = TagView::default().render(
+        resources,
+        "ul",
+        Attrs::new().with("class", "phabricator-action-list-view"),
+        Some(&items),
+    );
+    json!({ "items": list })
+}
+
 /// `PHUIListItemView`.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ListItem {
@@ -555,6 +595,10 @@ pub(crate) struct ListItem {
     pub(crate) key_command: Option<&'static str>,
     /// `setActionIcon()`: the icon and the link after the item's.
     pub(crate) action_icon: Option<(&'static str, String)>,
+    /// `setDropdownMenu()`: the menu of the action icon, or of the item
+    /// with a caret. Without an action icon, `setDropdownMenu()` renders
+    /// it at once into the view's metadata too: the caller does that.
+    pub(crate) dropdown: Option<Vec<Action>>,
     pub(crate) view: TagView,
 }
 
@@ -597,10 +641,20 @@ impl ListItem {
         if self.action_icon.is_some() {
             classes.push("phui-list-item-has-action-icon".to_owned());
         }
+        let (mut sigil, mut metadata) = (A::Null, A::Null);
+        if let Some(actions) = &self.dropdown {
+            classes.push("dropdown".to_owned());
+            if self.action_icon.is_none() {
+                classes.push("dropdown-with-caret".to_owned());
+                resources.init_behavior("phui-dropdown-menu");
+                sigil = A::from("phui-dropdown-menu");
+                metadata = A::Meta(dropdown_metadata(resources, actions));
+            }
+        }
         let attributes = Attrs::new()
             .with("class", classes.join(" "))
-            .with("sigil", A::Null)
-            .with("meta", A::Null);
+            .with("sigil", sigil)
+            .with("meta", metadata);
         let (meta, sigil, name) = match &self.name {
             Some(name) if self.name_as_tooltip => {
                 resources.init_behavior("phabricator-tooltips");
@@ -656,22 +710,37 @@ impl ListItem {
                 Some(&escape(key)),
             )
         });
-        // `newActionIconView()`, which renders before the item's tag.
+        // `newActionIconView()`, which renders before the item's tag: the
+        // menu, the link, then its icon.
         let action = self.action_icon.as_ref().map(|(icon, href)| {
-            let icon = Icon::new(*icon)
-                .class("phui-list-item-action-icon")
-                .render(resources);
-            javelin_tag(
+            let (sigil, meta) = match &self.dropdown {
+                Some(actions) => {
+                    resources.init_behavior("phui-dropdown-menu");
+                    (
+                        A::from("phui-dropdown-menu"),
+                        A::Meta(dropdown_metadata(resources, actions)),
+                    )
+                }
+                None => (A::Null, A::Null),
+            };
+            javelin_tag_lazy(
                 resources,
                 "a",
                 Attrs::new()
                     .with("href", href.clone())
                     .with("class", "phui-list-item-action-href")
-                    .with("sigil", A::Null)
-                    .with("meta", A::Null),
-                Some(&icon),
+                    .with("sigil", sigil)
+                    .with("meta", meta),
+                |resources| {
+                    Some(
+                        Icon::new(*icon)
+                            .class("phui-list-item-action-icon")
+                            .render(resources),
+                    )
+                },
             )
         });
+        let caret = self.action_icon.is_none() && self.dropdown.is_some();
         let item_attributes = Attrs::new()
             .with("href", self.href.clone())
             .with(
@@ -701,12 +770,14 @@ impl ListItem {
                         .class("phui-list-item-icon")
                         .render(resources)
                 });
+                let caret = caret.then(|| Icon::new("fa-caret-down").render(resources));
                 Some(format!(
-                    "{}{}{}{}",
+                    "{}{}{}{}{}",
                     icon.unwrap_or_default(),
                     self.children,
                     name.unwrap_or_default(),
-                    key_command.unwrap_or_default()
+                    key_command.unwrap_or_default(),
+                    caret.unwrap_or_default()
                 ))
             },
         );

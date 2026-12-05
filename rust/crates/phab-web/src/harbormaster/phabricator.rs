@@ -1480,25 +1480,25 @@ pub(crate) async fn build_page<S: WebState>(
 
 /// A transaction's title, by pieces rendered when PHP renders them, with
 /// its icon and color.
-struct Title {
+pub(crate) struct Title {
     /// The author's hovercard link goes first.
-    text: String,
-    icon: &'static str,
-    color: Option<&'static str>,
+    pub(crate) text: String,
+    pub(crate) icon: &'static str,
+    pub(crate) color: Option<&'static str>,
     /// Whether the title renders the object's hovercard link after the
     /// author's, and throws it away (`getCreateObjectTitle()`).
-    discard_object: bool,
+    pub(crate) discard_object: bool,
 }
 
 /// A shown transaction and its title.
-struct Shown<'a> {
+pub(crate) struct Shown<'a> {
     transaction: &'a Transaction,
     title: Title,
 }
 
 /// `shouldHide()` of what the creation set: empty old values (but of the
 /// creation and the policies) and defaults.
-fn hidden_creation(transaction: &Transaction) -> bool {
+pub(crate) fn hidden_creation(transaction: &Transaction) -> bool {
     if !transaction.metadata_flag("core.create") {
         return false;
     }
@@ -1621,14 +1621,14 @@ fn group(shown: Vec<Shown<'_>>) -> Vec<Vec<Shown<'_>>> {
 /// A Harbormaster object's timeline in the Phabricator style: its
 /// transactions the viewer sees, titled, grouped, with their authors'
 /// handles and images.
-struct PhuiTimeline<'a> {
+pub(crate) struct PhuiTimeline<'a> {
     groups: Vec<Vec<Shown<'a>>>,
     handles: PageHandles,
     images: std::collections::HashMap<Phid, (String, String)>,
 }
 
 impl<'a> PhuiTimeline<'a> {
-    async fn load<S: WebState>(
+    pub(crate) async fn load<S: WebState>(
         state: &S,
         (scope, viewer): (&Scope, &WebUser),
         transactions: &'a [Transaction],
@@ -1703,7 +1703,7 @@ impl<'a> PhuiTimeline<'a> {
     }
 
     /// The titles render, then the timeline (`buildEvents()`).
-    fn render(
+    pub(crate) fn render(
         &self,
         resources: &mut Resources,
         chrome: &Chrome,

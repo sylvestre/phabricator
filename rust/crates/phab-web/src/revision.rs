@@ -723,6 +723,16 @@ pub(crate) async fn by_monogram<S: WebState>(
             .into_response());
     }
     if let Some(id) = crate::dashboards::parse_panel_monogram(&monogram) {
+        if style == Style::Phabricator {
+            return crate::dashboards::panel_page(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                id,
+                query.0.as_deref(),
+            )
+            .await;
+        }
         return Ok(crate::dashboards::panel(state, viewer, id, uri)
             .await?
             .into_response());

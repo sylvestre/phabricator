@@ -688,6 +688,8 @@ pub async fn projects(
 /// A `dashboard_transaction` or `dashboard_portaltransaction` row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transaction {
+    /// The row ID.
+    pub id: i64,
     /// The PHID.
     pub phid: Phid,
     /// Who made it.
@@ -706,6 +708,8 @@ pub struct Transaction {
     pub new_value: Value,
     /// The decoded metadata.
     pub metadata: Map<String, Value>,
+    /// The `source` of the decoded `contentSource`, like `web`.
+    pub content_source: String,
     /// `dateCreated`.
     pub date_created: i64,
 }
@@ -749,8 +753,9 @@ pub async fn object_transactions(
     object: &Phid,
 ) -> Result<Vec<Transaction>, DbError> {
     let sql = format!(
-        "SELECT phid, authorPHID, viewPolicy, editPolicy, commentPHID, transactionType, \
-         oldValue, newValue, metadata, dateCreated FROM {} WHERE objectPHID = ? ORDER BY id ASC",
+        "SELECT id, phid, authorPHID, viewPolicy, editPolicy, commentPHID, transactionType, \
+         oldValue, newValue, metadata, contentSource, dateCreated FROM {} \
+         WHERE objectPHID = ? ORDER BY id ASC",
         database.table(schema, table),
     );
     phab_db::sqlx::query(&sql)
@@ -760,6 +765,7 @@ pub async fn object_transactions(
         .iter()
         .map(|row| {
             Ok(Transaction {
+                id: rows::int(row, "id")?,
                 phid: Phid::new(rows::text(row, "phid")?),
                 author_phid: Phid::new(rows::text(row, "authorPHID")?),
                 view_policy: rows::text(row, "viewPolicy")?,
@@ -772,6 +778,15 @@ pub async fn object_transactions(
                     Ok(Value::Object(map)) => map,
                     _ => Map::new(),
                 },
+                content_source: rows::json(row, "contentSource")
+                    .ok()
+                    .and_then(|source| {
+                        source
+                            .get("source")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_default(),
                 date_created: rows::int(row, "dateCreated")?,
             })
         })

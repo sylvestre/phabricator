@@ -179,7 +179,27 @@ def user_phid(match):
     return out
 
 
+# `{W1}`, `{dashboard:1}` and `{portal:1}`: the PHIDs of a panel, a
+# dashboard and a portal by ID (`seed-dev-dashboards.php` creates them on
+# a copy, with PHIDs of their own).
+DASHBOARD_OBJECT = re.compile(r"\{(W|dashboard:|portal:)([1-9][0-9]*)\}")
+DASHBOARD_TABLES = {"W": "dashboard_panel", "dashboard:": "dashboard",
+                    "portal:": "dashboard_portal"}
+
+
+def dashboard_object_phid(match):
+    table = DASHBOARD_TABLES[match.group(1)]
+    out = WP.sh(["docker", "exec", WP.DB, "sh", "-c",
+                 f"{WP.MYSQL} -N -e \"SELECT phid FROM "
+                 f"phabricator_dashboard.{table} WHERE id = "
+                 f"{int(match.group(2))}\" 2>/dev/null"]).decode().strip()
+    if not out:
+        raise SystemExit(f"no {table} {match.group(2)}")
+    return out
+
+
 def expand(text):
+    text = DASHBOARD_OBJECT.sub(dashboard_object_phid, text)
     return USER.sub(user_phid, REVISION.sub(revision_phid, text))
 
 

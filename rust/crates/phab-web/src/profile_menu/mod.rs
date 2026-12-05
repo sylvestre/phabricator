@@ -23,6 +23,7 @@
 
 mod configure;
 mod forms;
+mod phabricator;
 mod view;
 mod writes;
 
@@ -46,7 +47,7 @@ pub(crate) use forms::{
     edit_portal, edit_project, new_favorites, new_home, new_portal, new_project,
 };
 pub(crate) use view::{
-    favorites_item, home_item, portal as portal_page, portal_item, project_item,
+    favorites_home, favorites_item, home_item, portal as portal_page, portal_item, project_item,
 };
 pub(crate) use writes::{
     default_favorites, default_home, default_portal, default_project, hide_favorites, hide_home,
@@ -557,15 +558,12 @@ impl Loaded {
             if favorites::has_configured_forms(state).await? {
                 return Err(PageError::Fallback("configured quick-create forms"));
             }
+            // The builtin forms are visible to everyone who can use their
+            // application (`initializeNewConfiguration()`), whether or not
+            // they may create objects, as the main menu's favorites list
+            // them.
             for form in favorites::QUICK_CREATE {
-                let usable = harbormaster::can_use(state, viewer, form.application).await?
-                    && favorites::has_application_capability(
-                        state,
-                        &as_viewer,
-                        form.application,
-                        form.capability,
-                    )
-                    .await?;
+                let usable = harbormaster::can_use(state, viewer, form.application).await?;
                 forms.insert(format!("{}/default", form.engine), usable);
             }
         }

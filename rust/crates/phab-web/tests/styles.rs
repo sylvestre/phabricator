@@ -4948,6 +4948,109 @@ async fn dashboard_lists_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// Dashboards in arrange mode, panels and the panel rendering engine's
+/// pages, and what they leave to PHP.
+#[tokio::test]
+async fn dashboard_pages_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_dashboards(&test_db).await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_dashboard`.dashboard SET layoutConfig = \
+               '{\"layoutMode\":\"layout-mode-half-and-half\",\"panels\":[\
+               {\"panelKey\":\"k1\",\"panelPHID\":\"PHID-DSHP-text\",\"columnKey\":\"left\"},\
+               {\"panelKey\":\"k3\",\"panelPHID\":\"PHID-DSHP-bobs\",\"columnKey\":\"right\"},\
+               {\"panelKey\":\"k5\",\"panelPHID\":\"PHID-DSHP-tabs\",\"columnKey\":\"left\"}]}' \
+             WHERE id = 1; \
+             INSERT INTO `{ns}_dashboard`.dashboard_panel (id, phid, name, panelType, \
+               viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, \
+               authorPHID) VALUES \
+             (5, 'PHID-DSHP-tabs', 'Tabs', 'tabs', 'users', 'users', 0, \
+               '{\"config\":[{\"name\":null,\"panelID\":1},{\"name\":\"All\",\"panelID\":2}]}', \
+               1, 1, 'PHID-USER-alice')",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/W1",
+        &[
+            "<title>W1 Notes</title>",
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> W1</span> </span>"#,
+            r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr dashboard-box" id="UQ0_1" data-meta="0_0" data-sigil="dashboard-panel">"#,
+            r#"<div class="phui-property-list-section"><div class="phui-property-list-text-content"><div class="phabricator-remarkup"><p>Hello</p></div></div></div>"#,
+            r#"<td colspan="1">This panel is not used on any dashboard or inside any other panel container.</td>"#,
+            r#"<a href="/flag/edit/PHID-DSHP-text/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/dashboard/view/1/",
+        &[
+            "<title>Team &lt;b&gt;</title>",
+            r#"<div class="aphront-multi-column-view" id="UQ0_1" data-sigil="aphront-multi-column-view"><div class="aphront-multi-column-outer aphront-multi-column-fluid"><div class="aphront-multi-column-inner grouped aphront-multi-column-2-up">"#,
+            r#"<span class="phui-header-header">W1 Notes</span>"#,
+            r#"<div class="phui-button-text">Manage Panel</div><span class="caret"></span></a>"#,
+            r#"<span class="phui-header-header">Restricted Panel</span>"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-warning red msr""#,
+            r#"<span class="phui-list-item-name">Add Tab...</span>"#,
+            r#"<div class="phui-property-list-text-content">Loading...</div>"#,
+            r#"<span class="drag-ghost dashboard-panel-placeholder" data-sigil="workflow">This column does not have any panels yet.</span>"#,
+            r#"href="/dashboard/adjust/add/?contextPHID=PHID-DSHB-team&amp;columnKey=right""#,
+            r#"<td colspan="4">This dashboard has not been added to any menus.</td>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/dashboard/panel/render/5/",
+        &[
+            "<title>Panel \u{b7} Tabs</title>",
+            r#"<span class="phui-crumb-name"> Standalone View</span>"#,
+            r#"<div data-sigil="dashboard-tab-panel-container" data-meta="0_2"><ul class="phui-list-view phui-list-navbar phui-list-navbar-horizontal ">"#,
+        ],
+    )
+    .await;
+    // A portal's dashboard item, its default page.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_profilepanelconfiguration (id, phid, profilePHID, \
+               menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, \
+               dateCreated, dateModified, customPHID) VALUES \
+             (21, 'PHID-PANL-parity0portal1', 'PHID-PRTL-team', 'dashboard', NULL, NULL, \
+               'visible', '{\"dashboardPHID\":\"PHID-DSHB-team\",\"name\":\"Notes\"}', 1, 1, \
+               NULL)",
+        )
+        .await;
+    for path in ["/portal/view/1/", "/portal/view/1/view/21/"] {
+        assert_page_contains(
+            &test_db,
+            path,
+            &[
+                "<title>Notes</title>",
+                r#"<div class="phabricator-nav has-local-nav has-crumbs""#,
+                r#"<a href="/portal/view/1/" class="phui-crumb-view"><span class="phui-crumb-name"> Team Portal</span> </a>"#,
+                r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Notes</span> </span>"#,
+                r#"<div class="phui-box dashboard-view"><div class="aphront-multi-column-view" id="UQ0_0" data-sigil="aphront-multi-column-view">"#,
+                r#"<span class="phui-header-header">Notes</span>"#,
+            ],
+        )
+        .await;
+    }
+    for (path, reason) in [
+        ("/W2", "the results of query panels"),
+        ("/W3", "policy exceptions"),
+        ("/W1?x=1", "a query string"),
+        ("/dashboard/panel/render/1/?x=1", "a parameter not ported"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
 /// Herald's rule creation menus and object form.
 #[tokio::test]
 async fn herald_rule_creation_renders_in_the_phabricator_style() {

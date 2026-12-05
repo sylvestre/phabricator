@@ -7,12 +7,11 @@ use axum::{Router, routing};
 use crate::state::WebState;
 use crate::{
     actions, assets, changeset_view, comment_edit, dashboards, datasource, diff_create, diff_page,
-    diffusion, edit_engines, favorites, feed, files, flags, harbormaster, herald, hovercard,
-    inline_edit, login, mute, notification_panel, notifications, opt_in, people, people_admin,
-    people_lists, people_logs, policy_edit, preview, profile_menu, project_edit, project_manage,
-    project_members, projects, queue, relationships, review_helper, revision, revision_edit,
-    revision_pages, saved_queries, settings, style, subscriptions, transactions, typeahead,
-    web_edit,
+    diffusion, edit_engines, feed, files, flags, harbormaster, herald, hovercard, inline_edit,
+    login, mute, notification_panel, notifications, opt_in, people, people_admin, people_lists,
+    people_logs, policy_edit, preview, profile_menu, project_edit, project_manage, project_members,
+    projects, queue, relationships, review_helper, revision, revision_edit, revision_pages,
+    saved_queries, settings, style, subscriptions, transactions, typeahead, web_edit,
 };
 
 /// The login, registration and account linking pages (W7).
@@ -101,7 +100,10 @@ fn people_and_activity<S: WebState>() -> Router<Arc<S>> {
             "/project/subprojects/{id}/",
             routing::get(projects::subprojects::<S>),
         )
-        .route("/favorites/", routing::get(favorites::show::<S>))
+        .route(
+            "/favorites/",
+            routing::get(profile_menu::favorites_home::<S>),
+        )
         .route("/feed/", routing::get(feed::show::<S>))
         .route("/feed/query/{key}/", routing::get(feed::query::<S>))
         .route("/feed/{key}/", routing::get(feed::detail::<S>))
@@ -117,7 +119,7 @@ fn dashboards<S: WebState>() -> Router<Arc<S>> {
     Router::new()
         .route(
             "/dashboard/view/{id}/",
-            routing::get(dashboards::dashboard::<S>),
+            routing::get(dashboards::dashboard_route::<S>),
         )
         .route(
             "/portal/view/{id}/",

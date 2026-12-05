@@ -598,6 +598,7 @@ mod tests {
             panic!("metadata is an object");
         };
         Transaction {
+            id: 1,
             phid: Phid::new("PHID-XACT-PROJ-1"),
             author_phid: Phid::new("PHID-USER-alice"),
             view_policy: "public".to_owned(),
@@ -607,6 +608,7 @@ mod tests {
             old_value: old,
             new_value: new,
             metadata,
+            content_source: "web".to_owned(),
             date_created: 1,
         }
     }

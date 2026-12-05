@@ -798,7 +798,7 @@ impl Panel {
         self,
         resources: &mut Resources,
         chrome: &'a Chrome,
-    ) -> Box<dyn FnOnce(&mut Resources) -> String + 'a> {
+    ) -> Box<dyn FnOnce(&mut Resources) -> String + Send + 'a> {
         let Self { groups, facts } = self;
         if groups.is_empty() {
             return Box::new(|resources: &mut Resources| {

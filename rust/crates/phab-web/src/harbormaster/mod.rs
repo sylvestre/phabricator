@@ -55,7 +55,9 @@ pub(crate) use lists::{
 };
 pub(crate) use log::{download as log_download, show as log};
 pub(crate) use log_render::{show as log_render, show_lines as log_render_lines};
-pub(crate) use phabricator::buildable_page as buildable_phabricator;
+pub(crate) use phabricator::{
+    PhuiTimeline, Title as TimelineTitle, buildable_page as buildable_phabricator, hidden_creation,
+};
 pub(crate) use plan::show as plan;
 pub(crate) use results::{
     lint_page as lint_messages, unit_page as unit_messages, unit_view as unit_message,

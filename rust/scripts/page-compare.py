@@ -431,10 +431,23 @@ EMPTY_LIST_PAGES = [
     "/daemon/bulk/query/authored/", "/daemon/bulk/query/all/",
 ]
 
+# The panels, dashboards and menu items `seed-dev-dashboards.php` creates
+# on a copy (panels W1 to W5, dashboards 1 to 3, portal 1, and items 21 to
+# 24 of the portal, the home menu, project 1 and alice's favorites): the
+# panel rendering engine's pages, arrange mode for alice, and the items'
+# pages.
+DASHBOARD_VIEW_PAGES = [f"/W{id}" for id in range(1, 6)] + [
+    f"/dashboard/view/{id}/" for id in range(1, 4)] + [
+    f"/dashboard/panel/render/{id}/" for id in range(1, 6)] + [
+    "/portal/view/1/", "/portal/view/1/view/21/", "/home/menu/view/22/",
+    "/project/1/item/view/23/", "/favorites/menu/view/24/", "/favorites/",
+]
+
 # The survey's rows ported on 2026-12-09, for every viewer.
 LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES
                       + DOCUMENT_PAGES + EMPTY_LIST_PAGES
-                      + ["/diffusion/external/?id=0123456789ab"])
+                      + ["/diffusion/external/?id=0123456789ab"]
+                      + DASHBOARD_VIEW_PAGES)
 
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):
