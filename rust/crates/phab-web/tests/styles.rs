@@ -3470,6 +3470,45 @@ async fn buildable_results_and_builds_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // The build step, with its timeline: the creation and a setting.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildsteptransaction (id, phid, \
+               authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+               dateModified) VALUES \
+             (1, 'PHID-XACT-HMCS-create001', '{ALICE_PHID}', 'PHID-HMCS-one', 'public', \
+               'public', NULL, 0, 'harbormaster:step:create', 'null', 'true', \
+               '{{\"source\":\"web\"}}', '{{}}', 100, 100), \
+             (2, 'PHID-XACT-HMCS-method01', '{ALICE_PHID}', 'PHID-HMCS-one', 'public', \
+               'public', NULL, 0, 'core:customfield', 'null', '\"GET\"', \
+               '{{\"source\":\"web\"}}', \
+               '{{\"customfield:key\":\"std:harbormaster:core:method\"}}', 100, 100); \
+             UPDATE `{{ns}}_harbormaster`.harbormaster_buildstep SET \
+               details = '{{\"uri\":\"https://ci.example/run\",\"method\":\"GET\"}}' \
+               WHERE id = 1"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/step/view/1/",
+        &[
+            "<title>\u{267b} Step 1</title>",
+            r#"<a href="/harbormaster/plan/1/" class="phui-crumb-view"><span class="phui-crumb-name"> Plan 1</span> </a>"#,
+            r#"<a href="/harbormaster/plan/" class="phui-crumb-view"><span class="phui-crumb-name"> Build Plans</span> </a>"#,
+            "Active Plans",
+            r#"fa-chevron-circle-right phui-header-icon" data-meta="0_"#,
+            "Build Step 1: Run</span>",
+            r#"<dt class="phui-property-list-key">Step Type </dt><dd class="phui-property-list-value">Make HTTP Request </dd>"#,
+            r#"<dt class="phui-property-list-key">URI </dt><dd class="phui-property-list-value">https://ci.example/run </dd><dt class="phui-property-list-key">HTTP Method </dt>"#,
+            "<p>Runs the <strong>tests</strong>.</p>",
+            r#"<div class="phui-timeline-shell phui-timeline-green" data-sigil="transaction anchor-container" data-meta="0_"#,
+            r#"<a href="/p/alice/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_1">alice</a> created this build step."#,
+            r#"<a href="/p/alice/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_2">alice</a> set HTTP Method to GET.</div>"#,
+            r#"<a href="/harbormaster/step/delete/1/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+        ],
+    )
+    .await;
     // Runs are of the build's generations.
     let response = get(&test_db, "/harbormaster/build/1/0/", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);

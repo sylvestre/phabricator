@@ -5,8 +5,9 @@
 use std::sync::Arc;
 
 use askama::Template;
-use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web::{self as harbormaster, Lookup};
 use phab_remarkup::Mode;
 use serde_json::Value;
@@ -16,6 +17,7 @@ use crate::error::PageError;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::timeline::Entry;
 use crate::viewer::WebUser;
 use crate::{remarkup, time};
@@ -66,9 +68,21 @@ fn setting_text(value: &Value) -> Result<Option<String>, PageError> {
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(id): Path<i64>,
-    uri: Uri,
-) -> Result<Page<StepPage>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+    RawQuery(query): RawQuery,
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator::step_page(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            id,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, super::APPLICATION)
         .await?;
@@ -162,5 +176,6 @@ pub(crate) async fn show<S: WebState>(
         description_html,
         timeline,
         actions,
-    }))
+    })
+    .into_response())
 }

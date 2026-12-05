@@ -2,7 +2,8 @@
 //! their order: a buildable (`/B<id>`, `HarbormasterBuildableViewController`)
 //! with its lint messages and unit test results
 //! (`HarbormasterLintPropertyView`, `HarbormasterUnitSummaryView`) and
-//! the list of its builds.
+//! the list of its builds; its results; a build with its runs, targets
+//! and logs; a build step with its timeline.
 //!
 //! Left to PHP (`421`), on top of what the modern pages leave it and what
 //! the chrome can't draw ([`crate::phui::page::Chrome`]): query strings,
@@ -12,7 +13,7 @@
 
 use axum::http::HeaderMap;
 use axum::response::Response;
-use phab_app_harbormaster::web::{self as harbormaster, Lookup, TransactionTable};
+use phab_app_harbormaster::web::{self as harbormaster, Lookup, Transaction, TransactionTable};
 use phab_core::Phid;
 use serde_json::json;
 
@@ -56,6 +57,21 @@ pub(crate) const ENGINE: Engine = Engine {
     parent_crumbs: &[],
     application: &HARBORMASTER,
     builtins: &[("all", "All Buildables")],
+    can_export: false,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
+    more_navigation: &[],
+};
+
+/// `HarbormasterBuildPlanSearchEngine`, the menu of the plan controllers
+/// (`HarbormasterPlanController`).
+pub(crate) const PLAN_ENGINE: Engine = Engine {
+    class: "HarbormasterBuildPlanSearchEngine",
+    base: "/harbormaster/plan/",
+    application_uri: "/harbormaster/",
+    parent_crumbs: &[("Build Plans", "/harbormaster/plan/")],
+    application: &HARBORMASTER,
+    builtins: &[("active", "Active Plans"), ("all", "All Plans")],
     can_export: false,
     can_use_in_panel: true,
     menu_crumb_actions: false,
@@ -1440,6 +1456,413 @@ pub(crate) async fn build_page<S: WebState>(
         crumbs_border: true,
         nav: None,
         application_menu: ENGINE.navigation(None),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
+/// A transaction's title, by pieces rendered when PHP renders them, with
+/// its icon and color.
+struct Title {
+    /// The author's hovercard link goes first.
+    text: String,
+    icon: &'static str,
+    color: Option<&'static str>,
+}
+
+/// A shown transaction and its title.
+struct Shown<'a> {
+    transaction: &'a Transaction,
+    title: Title,
+}
+
+/// `shouldHide()` of what the creation set: empty old values and
+/// defaults.
+fn hidden_creation(transaction: &Transaction) -> bool {
+    if !transaction.metadata_flag("core.create") {
+        return false;
+    }
+    let empty = match &transaction.old_value {
+        serde_json::Value::Null => true,
+        serde_json::Value::String(text) => text.is_empty(),
+        serde_json::Value::Array(items) => items.is_empty(),
+        serde_json::Value::Object(map) => map.is_empty(),
+        serde_json::Value::Number(number) => number.as_i64() == Some(0),
+        serde_json::Value::Bool(_) => false,
+    };
+    empty || transaction.metadata_flag("core.default")
+}
+
+/// The fields of `HarbormasterHTTPRequestBuildStepImplementation`
+/// (`getFieldSpecifications()`): key, name and whether it is a select.
+const HTTP_FIELDS: [(&str, &str, bool); 4] = [
+    ("uri", "URI", false),
+    ("method", "HTTP Method", true),
+    ("content_type", "Content-Type header", false),
+    ("http_body", "HTTP Body", false),
+];
+
+/// `getTitle()` of a build step's transactions
+/// (`HarbormasterBuildStepTransaction`, and the custom fields of HTTP
+/// steps), after the author's link; `None` for those PHP hides.
+fn step_title(transaction: &Transaction, is_http: bool) -> Result<Option<Title>, PageError> {
+    if hidden_creation(transaction) {
+        return Ok(None);
+    }
+    let edit = |text: String| Title {
+        text,
+        icon: "fa-pencil",
+        color: None,
+    };
+    Ok(Some(match transaction.transaction_type.as_str() {
+        "harbormaster:step:create" => Title {
+            text: " created this build step.".to_owned(),
+            icon: "fa-plus",
+            color: Some("green"),
+        },
+        "harbormaster:step:name"
+        | "harbormaster:step:depends"
+        | "harbormaster:step:description" => edit(" edited this Build Step.".to_owned()),
+        "core:customfield" if is_http => {
+            let key = transaction
+                .metadata
+                .get("customfield:key")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|key| key.strip_prefix("std:harbormaster:core:"))
+                .ok_or(PageError::Fallback("a build step field not ported"))?;
+            let (_, name, _) = HTTP_FIELDS
+                .iter()
+                .find(|(field, _, _)| *field == key)
+                .ok_or(PageError::Fallback("a build step field not ported"))?;
+            // Select options are named as they are.
+            let text = |value: &serde_json::Value| match value {
+                serde_json::Value::Null => Ok(String::new()),
+                serde_json::Value::String(text) => Ok(text.clone()),
+                _ => Err(PageError::Fallback("an unusual build step field value")),
+            };
+            let (old, new) = (text(&transaction.old_value)?, text(&transaction.new_value)?);
+            let truthy = |value: &str| !value.is_empty() && value != "0";
+            edit(if !truthy(&old) {
+                format!(" set {} to {}.", escape(name), escape(&new))
+            } else if !truthy(&new) {
+                format!(" removed {}.", escape(name))
+            } else {
+                format!(
+                    " changed {} from {} to {}.",
+                    escape(name),
+                    escape(&old),
+                    escape(&new)
+                )
+            })
+        }
+        _ => return Err(PageError::Fallback("a build step transaction not ported")),
+    }))
+}
+
+/// `groupDisplayTransactions()`: by author and content source, within
+/// two minutes of each other; each group sorted by ID (they all have the
+/// same strength).
+fn group(shown: Vec<Shown<'_>>) -> Vec<Vec<Shown<'_>>> {
+    let mut groups: Vec<Vec<Shown<'_>>> = Vec::new();
+    for item in shown {
+        let joins = groups.last().is_some_and(|group| {
+            group.iter().all(|other| {
+                other.transaction.author_phid == item.transaction.author_phid
+                    && other.transaction.content_source == item.transaction.content_source
+                    && (other.transaction.date_created - item.transaction.date_created).abs() <= 120
+            })
+        });
+        match groups.last_mut() {
+            Some(last) if joins => last.push(item),
+            _ => groups.push(vec![item]),
+        }
+    }
+    for group in &mut groups {
+        group.sort_by_key(|item| item.transaction.id);
+    }
+    groups
+}
+
+/// A Harbormaster object's timeline in the Phabricator style: its
+/// transactions the viewer sees, titled, grouped, with their authors'
+/// handles and images.
+struct PhuiTimeline<'a> {
+    groups: Vec<Vec<Shown<'a>>>,
+    handles: PageHandles,
+    images: std::collections::HashMap<Phid, (String, String)>,
+}
+
+impl<'a> PhuiTimeline<'a> {
+    async fn load<S: WebState>(
+        state: &S,
+        (scope, viewer): (&Scope, &WebUser),
+        transactions: &'a [Transaction],
+        title: impl Fn(&Transaction) -> Result<Option<Title>, PageError>,
+    ) -> Result<Self, PageError> {
+        if state.config().truthy("phabricator.developer-mode") {
+            return Err(PageError::Fallback("developer mode's titles"));
+        }
+        let subjects: Vec<_> = transactions.iter().map(Transaction::subject).collect();
+        let visible = phab_app_differential::storage::visible_subjects(
+            state.database(),
+            state.config(),
+            &scope.viewer(),
+            &subjects,
+            state.now(),
+        )
+        .await
+        .map_err(super::internal)?;
+        let visible: Vec<&Transaction> = transactions
+            .iter()
+            .zip(visible)
+            .filter_map(|(transaction, visible)| visible.then_some(transaction))
+            .collect();
+        if visible.len() > 100 {
+            return Err(PageError::Fallback("a long Harbormaster timeline"));
+        }
+        let mut shown = Vec::new();
+        for transaction in visible {
+            if transaction.comment_phid.is_some() {
+                return Err(PageError::Fallback("a comment in a Harbormaster timeline"));
+            }
+            if ["core.silent", "core.mfa", "core.lock-override"]
+                .iter()
+                .any(|key| transaction.metadata_flag(key))
+            {
+                return Err(PageError::Fallback(
+                    "silent, MFA or lock override transactions",
+                ));
+            }
+            if transaction.author_phid.phid_type() != phab_core::PhidType::USER {
+                return Err(PageError::Fallback("a transaction by an application"));
+            }
+            if timeline::source_name(&transaction.content_source).is_none() {
+                return Err(PageError::Fallback("unusual content sources"));
+            }
+            if let Some(title) = title(transaction)? {
+                shown.push(Shown { transaction, title });
+            }
+        }
+        let groups = group(shown);
+        let mut authors: Vec<Phid> = groups
+            .iter()
+            .flatten()
+            .map(|item| item.transaction.author_phid.clone())
+            .collect();
+        authors.sort();
+        authors.dedup();
+        let handles = PageHandles::load(state, viewer, &authors).await?;
+        let mut images = std::collections::HashMap::new();
+        let database = state.database();
+        for user in phab_auth::user::load_users_by_phid(database, &authors).await? {
+            let image = phab_app_people::profile_image::cached_uri(database, state.config(), &user)
+                .await?
+                .ok_or(PageError::Fallback("profile images PHP must cache"))?;
+            images.insert(user.phid.clone(), (user.user_name.clone(), image));
+        }
+        Ok(Self {
+            groups,
+            handles,
+            images,
+        })
+    }
+
+    /// The titles render, then the timeline (`buildEvents()`).
+    fn render(&self, resources: &mut Resources, chrome: &Chrome) -> Result<String, PageError> {
+        let mut events = Vec::new();
+        for group in &self.groups {
+            let mut titles = Vec::new();
+            for item in group {
+                let author = self
+                    .handles
+                    .link(resources, &item.transaction.author_phid, true)?;
+                titles.push(timeline::Title {
+                    html: format!("{author}{}", item.title.text),
+                    icon: item.title.icon,
+                    color: item.title.color,
+                });
+            }
+            let first = group[0].transaction;
+            events.push(timeline::Event {
+                anchor: first.id,
+                phid: first.phid.as_str().to_owned(),
+                date: group
+                    .iter()
+                    .map(|item| item.transaction.date_created)
+                    .min()
+                    .unwrap_or_default(),
+                source: timeline::source_name(&first.content_source).unwrap_or_default(),
+                author: self.images.get(&first.author_phid).cloned(),
+                titles,
+            });
+        }
+        Ok(timeline::render(
+            resources,
+            chrome,
+            &events,
+            &json!([]),
+            true,
+        ))
+    }
+}
+
+/// `GET /harbormaster/step/view/<id>/` in the Phabricator style
+/// (`HarbormasterStepViewController`): a build step's type, settings and
+/// description, and its timeline.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP renders it in one method, whose order the metadata follows"
+)]
+pub(crate) async fn step_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: i64,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    check_request(state, viewer, query).await?;
+    let scope = Scope::new(state, viewer);
+    let request = scope.request();
+    let step = match harbormaster::step(&request, id)
+        .await
+        .map_err(method_error)?
+    {
+        Lookup::Visible(step) => step,
+        Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
+    };
+    let plan = harbormaster::plans_by_phid(&request, std::slice::from_ref(&step.plan_phid))
+        .await
+        .map_err(method_error)?
+        .remove(&step.plan_phid)
+        .ok_or(PageError::NotFound)?;
+    let can_edit = harbormaster::can_edit_plans(&request, std::slice::from_ref(&plan))
+        .await
+        .map_err(method_error)?
+        .first()
+        .copied()
+        .unwrap_or(false);
+    let is_http = step.class_name == "HarbormasterHTTPRequestBuildStepImplementation";
+    if !is_http {
+        return Err(PageError::Fallback("build steps of other implementations"));
+    }
+    let step_type = harbormaster::implementation_name(&step.class_name).ok_or(
+        PageError::Fallback("build steps of unknown implementations"),
+    )?;
+    // `appendFieldsToPropertyList()`: the settings with a value.
+    let mut fields = Vec::new();
+    for (key, name, _) in HTTP_FIELDS {
+        match step.details.get(key) {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::String(text)) if text.is_empty() => {}
+            Some(serde_json::Value::String(text)) => fields.push((name, escape(text))),
+            Some(_) => {
+                return Err(PageError::Fallback(
+                    "a build step setting which is not text",
+                ));
+            }
+        }
+    }
+    let description = if step.description.is_empty() {
+        None
+    } else {
+        Some(
+            crate::remarkup::render_phui(state, &scope.viewer(), &[step.description.as_str()])
+                .await?
+                .remove(0),
+        )
+    };
+    let transactions =
+        harbormaster::transactions(state.database(), TransactionTable::Step, &step.phid).await?;
+    let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, |transaction| {
+        step_title(transaction, is_http)
+    })
+    .await?;
+    object_curtain::refuse_files_and_flags(state, viewer, &step.phid).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    let action_list_id = resources.unique_id();
+    let created = chrome.datetime(step.dates.0);
+    let mut properties_box = ObjectBox::new();
+    properties_box.header_text = Some("Properties".to_owned());
+    properties_box.background = Some("phui-box-blue-property".to_owned());
+    properties_box.children = Box::new(move |resources: &mut Resources| {
+        let mut properties = vec![
+            ("Step Type", escape(step_type)),
+            ("Created", escape(&created)),
+        ];
+        properties.extend(fields);
+        let mut list = property_list(resources, &properties);
+        if let Some(mut description) = description {
+            let icon = Icon::new("fa-align-left bluegrey").render(resources);
+            crate::remarkup::number_marks(resources, &mut description);
+            let section = format!(
+                "{}{}",
+                crate::phui::div(
+                    "phui-property-list-section-header",
+                    &format!(
+                        "<span class=\"phui-property-list-section-header-icon\">{icon}\
+                         Description</span>"
+                    ),
+                ),
+                crate::phui::div(
+                    "phui-property-list-text-content",
+                    &crate::phui::div("phabricator-remarkup", &description)
+                ),
+            );
+            if let Some(at) = list.rfind("</div>") {
+                list.insert_str(at, &section);
+            }
+        }
+        list
+    });
+    let mut main = properties_box.render(&mut resources);
+    main.push_str(&timeline.render(&mut resources, &chrome)?);
+    let actions = [
+        Action {
+            icon: Some("fa-pencil".to_owned()),
+            disabled: !can_edit,
+            workflow: !can_edit,
+            ..Action::link("Edit Step", format!("/harbormaster/step/edit/{id}/"))
+        },
+        Action {
+            icon: Some("fa-times".to_owned()),
+            disabled: !can_edit,
+            workflow: true,
+            ..Action::link("Delete Step", format!("/harbormaster/step/delete/{id}/"))
+        },
+    ];
+    let side = curtain(&mut resources, &action_list_id, &actions);
+    let name = harbormaster::step_name(&step).unwrap_or_default();
+    let header = Header {
+        icon: Some("fa-chevron-circle-right".to_owned()),
+        action_list_id: Some(action_list_id),
+        ..Header::new(format!("Build Step {id}: {name}"))
+    }
+    .render(&mut resources);
+    let body = crate::phui::views::two_column(&mut resources, &[], &main, &side, &header);
+    let plan_id = plan.id;
+    let page = Page {
+        title: format!("Step {id}"),
+        application: &HARBORMASTER,
+        crumb_actions: Vec::new(),
+        crumbs: crumbs(&[
+            ("Build Plans", Some("/harbormaster/plan/".to_owned())),
+            (
+                &format!("Plan {plan_id}"),
+                Some(format!("/harbormaster/plan/{plan_id}/")),
+            ),
+            (&format!("Step {id}"), None),
+        ]),
+        crumbs_border: true,
+        nav: None,
+        application_menu: PLAN_ENGINE.navigation(None),
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;

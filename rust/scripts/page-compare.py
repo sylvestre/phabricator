@@ -255,12 +255,13 @@ NEW_CHANGES_PAGES = [f"/D{id}/new/" for id in (
 
 # Harbormaster's pages: the buildables of the development stack (D52's
 # and D53's diffs, which only alice sees), their lint messages and unit
-# test results, each result, and their builds (with their logs' line
-# counts).
+# test results, each result, their builds (with their logs' line counts)
+# and the plan's build steps, which everyone sees.
 HARBORMASTER_PAGES = [
     "/B1", "/B2", "/harbormaster/lint/1/", "/harbormaster/lint/2/", "/harbormaster/unit/1/",
     "/harbormaster/unit/2/", "/harbormaster/build/1/", "/harbormaster/build/2/",
     "/harbormaster/build/1/0/", "/harbormaster/build/1/?l=0", "/harbormaster/build/2/?l=50",
+    "/harbormaster/step/view/1/", "/harbormaster/step/view/2/",
 ] + [f"/harbormaster/unit/view/{id}/" for id in range(1, 13)]
 
 # The pages Rust draws in the Phabricator style.

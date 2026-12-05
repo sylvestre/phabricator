@@ -141,6 +141,7 @@ class PhabricatorPagesTest(unittest.TestCase):
         for name in ("emilio", "valentin", "bob"):
             _, pages = page_compare.phabricator_pages(["--viewer-pages", name, "s"])
             self.assertIn("/B2", pages)
+            self.assertIn("/harbormaster/step/view/2/", pages)
 
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
