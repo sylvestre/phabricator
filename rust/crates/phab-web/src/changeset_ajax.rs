@@ -1930,7 +1930,8 @@ fn render_in_mode(
 }
 
 /// `newChangesetResponse()`'s state of the changeset view.
-fn changeset_state(rendering: &Rendering<'_>) -> Map<String, Value> {
+fn changeset_state(rendering: &Rendering<'_>) -> Result<Map<String, Value>, PageError> {
+    let engines = document_engine_keys(rendering.changeset, rendering.cache)?;
     let mut state = Map::new();
     state.insert(
         "undoTemplates".to_owned(),
@@ -1944,9 +1945,9 @@ fn changeset_state(rendering: &Rendering<'_>) -> Map<String, Value> {
     state.insert("characterEncoding".to_owned(), Value::Null);
     state.insert("requestDocumentEngineKey".to_owned(), Value::Null);
     state.insert("responseDocumentEngineKey".to_owned(), Value::Null);
-    state.insert("availableDocumentEngineKeys".to_owned(), json!(["source"]));
+    state.insert("availableDocumentEngineKeys".to_owned(), json!(engines));
     state.insert("isHidden".to_owned(), json!(rendering.is_hidden));
-    state
+    Ok(state)
 }
 
 /// The payload of `newChangesetResponse()`, with the coverage the
@@ -1958,7 +1959,7 @@ pub(crate) fn response(
     let changeset = render(rendering, meta)?;
     let mut payload = Map::new();
     payload.insert("changeset".to_owned(), json!(changeset));
-    payload.extend(changeset_state(rendering));
+    payload.extend(changeset_state(rendering)?);
     let digest = hex::encode(Md5::digest(rendering.changeset.filename.as_bytes()));
     payload.insert(
         "coverage".to_owned(),
@@ -1978,7 +1979,7 @@ pub(crate) fn standalone(
     resources: &mut Resources,
 ) -> Result<(String, Value), PageError> {
     let changeset = render(rendering, resources)?;
-    Ok((changeset, Value::Object(changeset_state(rendering))))
+    Ok((changeset, Value::Object(changeset_state(rendering)?)))
 }
 
 /// The text of the side, as the document engines get it
@@ -1991,16 +1992,81 @@ fn document_data(side: &[(i64, Option<LineSpec>)]) -> String {
         .collect()
 }
 
-/// Whether a document engine which can diff (Jupyter, which takes any
-/// JSON) may render the changeset: PHP lists it then, or renders with it.
-pub(crate) fn may_use_document_engine(changeset: &Changeset, cache: &ParseCache) -> bool {
-    let looks_like_json = |data: &str| {
-        data.trim_start_matches([' ', '\t', '\n', '\r'])
-            .starts_with(['{', '['])
+/// `PhabricatorDocumentRef::isProbablyJSON()` of a side's text: the
+/// snippet (the first megabyte) is the whole text, without a NUL, and
+/// `phutil_json_decode()` reads an object or a list from it.
+fn is_probably_json(data: &str) -> Result<bool, PageError> {
+    const SNIPPET: usize = 1024 * 1024;
+    if data.len() > SNIPPET || data.contains('\0') {
+        return Ok(false);
+    }
+    match serde_json::from_str::<Value>(data) {
+        Ok(value) => Ok(value.is_object() || value.is_array()),
+        // serde nests less deeply than PHP's `json_decode()`, and refuses
+        // numbers PHP reads as infinite.
+        Err(error)
+            if error.to_string().contains("recursion limit")
+                || error.to_string().contains("number out of range") =>
+        {
+            Err(unsupported("JSON documents Rust can't read like PHP"))
+        }
+        Err(_) => Ok(false),
+    }
+}
+
+/// `newDocumentEngine()` of a text changeset: the engines which can diff
+/// both sides' texts (only Jupyter's, which takes any JSON), as the state
+/// lists them with the builtin rendering (`source`). Changesets the
+/// Jupyter engine renders (the best engine for the new side's name,
+/// `.ipynb`, and text) and changesets with file objects go to PHP.
+pub(crate) fn document_engine_keys(
+    changeset: &Changeset,
+    cache: &ParseCache,
+) -> Result<Vec<&'static str>, PageError> {
+    let has_file = |key: &str| {
+        changeset
+            .metadata
+            .get(key)
+            .is_some_and(|phid| !phid.is_null())
     };
-    changeset.filename.to_ascii_lowercase().ends_with(".ipynb")
-        || looks_like_json(&document_data(&cache.old))
-        || looks_like_json(&document_data(&cache.new))
+    if has_file("old:file:phid") || has_file("new:file:phid") {
+        return Err(unsupported("changesets with file objects"));
+    }
+    let old = if changeset.has_old_state() {
+        Some(is_probably_json(&document_data(&cache.old))?)
+    } else {
+        None
+    };
+    let (new, new_size) = if changeset.has_new_state() {
+        let data = document_data(&cache.new);
+        (Some(is_probably_json(&data)?), Some(data.len()))
+    } else {
+        (None, None)
+    };
+    // The Jupyter engine renders only when both sides have it.
+    let jupyter = match (old, new) {
+        (Some(old), Some(new)) => old && new,
+        (Some(side), None) | (None, Some(side)) => side,
+        (None, None) => return Ok(vec!["source"]),
+    };
+    if !jupyter {
+        return Ok(vec!["source"]);
+    }
+    // The best engine of the new side (or the old one): Jupyter's comes
+    // first for a notebook (`/\.ipynb\z/i`) it renders whole.
+    let name = if new.is_some() {
+        changeset.filename.clone()
+    } else {
+        changeset.old_file.clone().unwrap_or_default()
+    };
+    let notebook = name.len() >= 6
+        && name.is_char_boundary(name.len() - 6)
+        && name[name.len() - 6..].eq_ignore_ascii_case(".ipynb");
+    let size = new_size.unwrap_or_else(|| document_data(&cache.old).len());
+    if notebook || size > 8 * 1024 * 1024 {
+        return Err(unsupported("changesets a document engine renders"));
+    }
+    Ok(vec!["jupyter", "source"])
 }
 
 #[cfg(test)]
@@ -2080,6 +2146,45 @@ mod tests {
              Mode</td><td class=\"oval\"><em>null</em></td><td \
              class=\"nval\">100755</td></tr></table></div></div>"
         );
+    }
+
+    #[test]
+    fn only_jupyter_diffs_json_documents() {
+        let side = |text: &str| -> Vec<(i64, Option<LineSpec>)> {
+            vec![(
+                0,
+                Some(LineSpec {
+                    kind: None,
+                    line: Some(1),
+                    line_is_text: Some(true),
+                    text: text.to_owned(),
+                }),
+            )]
+        };
+        let cache = |old: &str, new: &str| ParseCache {
+            old: side(old),
+            new: side(new),
+            ..ParseCache::default()
+        };
+        let mut changeset = changeset_with(json!([]), json!([]), json!({}));
+        changeset.filename = "a.json".to_owned();
+        let keys = |changeset: &Changeset, cache: &ParseCache| {
+            document_engine_keys(changeset, cache).map_err(|error| format!("{error:?}"))
+        };
+        assert_eq!(
+            keys(&changeset, &cache("{\"a\": 1}\n", "[1]\n")),
+            Ok(vec!["jupyter", "source"])
+        );
+        // An `.ini` file starting with a bracket, and a side which isn't
+        // JSON.
+        assert_eq!(
+            keys(&changeset, &cache("[a]\nb=1\n", "[a]\nb=2\n")),
+            Ok(vec!["source"])
+        );
+        assert_eq!(keys(&changeset, &cache("x\n", "[1]\n")), Ok(vec!["source"]));
+        // A notebook renders with the Jupyter engine: PHP's.
+        changeset.filename = "notes.IPYNB".to_owned();
+        assert!(keys(&changeset, &cache("{}", "{}")).is_err());
     }
 
     #[test]

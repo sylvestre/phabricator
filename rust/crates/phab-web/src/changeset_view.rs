@@ -869,14 +869,10 @@ async fn is_one_up<S: WebState>(
     Ok(renderer.as_deref() == Some("1up"))
 }
 
-/// What the parse shows Rust doesn't render: document engines.
+/// What the parse shows Rust doesn't render: document engines (Jupyter
+/// notebooks), before anything renders.
 fn check_rendering(changeset: &Changeset, cache: &ParseCache) -> Result<(), PageError> {
-    if changeset_ajax::may_use_document_engine(changeset, cache) {
-        return Err(PageError::Fallback(
-            "changesets a document engine may render",
-        ));
-    }
-    Ok(())
+    changeset_ajax::document_engine_keys(changeset, cache).map(|_| ())
 }
 
 /// The Ajax answer of a payload, with the metadata and the resources the
