@@ -366,6 +366,10 @@ POLICY_EXPLAIN_PAGES = [
 NOTIFICATION_CLEAR_PAGES = ["/notification/clear/",
                             "/notification/clear/?chronoKey=7709556386791091835"]
 
+# The help menus' documentation of applications (Feed has no articles).
+HELP_PAGES = [f"/help/documentation/Phabricator{application}Application/"
+              for application in ("Differential", "Diffusion", "Herald", "Feed", "Project")]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -395,7 +399,8 @@ PHABRICATOR_PAGES = [
      + COMMENT_DIALOG_PAGES
      + AUTHOR_PAGES
      + POLICY_EXPLAIN_PAGES
-     + NOTIFICATION_CLEAR_PAGES)
+     + NOTIFICATION_CLEAR_PAGES
+     + HELP_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -410,7 +415,8 @@ VIEWER_PAGES = {
     + COMMENT_DIALOG_PAGES
     + AUTHOR_PAGES
     + POLICY_EXPLAIN_PAGES
-    + NOTIFICATION_CLEAR_PAGES,
+    + NOTIFICATION_CLEAR_PAGES
+    + HELP_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
@@ -420,7 +426,8 @@ VIEWER_PAGES = {
     + COMMENT_DIALOG_PAGES
     + AUTHOR_PAGES
     + POLICY_EXPLAIN_PAGES
-    + NOTIFICATION_CLEAR_PAGES,
+    + NOTIFICATION_CLEAR_PAGES
+    + HELP_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
@@ -432,7 +439,8 @@ VIEWER_PAGES = {
     + COMMENT_DIALOG_PAGES
     + AUTHOR_PAGES
     + POLICY_EXPLAIN_PAGES
-    + NOTIFICATION_CLEAR_PAGES,
+    + NOTIFICATION_CLEAR_PAGES
+    + HELP_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

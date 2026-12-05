@@ -557,7 +557,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | Route | Controller | Port | Note |
 |---|---|---|---|
 | `/help/keyboardshortcut/` | `PhabricatorHelpKeyboardShortcutController` | partial | as a page (`?keys=`); the dialogs PHP pages request go to PHP |
-| `/help/documentation/{application}/` | `PhabricatorHelpDocumentationController` | Rust | the help articles of an application (from the catalog) |
+| `/help/documentation/{application}/` | `PhabricatorHelpDocumentationController` | Rust | the help articles of an application (from the catalog) Phabricator style (`system/help.rs`): PHP's page byte for byte, CSRF tokens and the brand aside: the object list of the help menu's items (its divider an empty item). The keyboard shortcuts as a page are PHP's `400` (an Ajax dialog). |
 
 ### Herald (`PhabricatorHeraldApplication`)
 

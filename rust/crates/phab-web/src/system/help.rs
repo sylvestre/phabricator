@@ -23,9 +23,11 @@ pub(crate) const APPLICATION: &str = "PhabricatorHelpApplication";
 pub(crate) async fn documentation<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
     Path(class): Path<String>,
-    uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+    (uri, headers): (Uri, axum::http::HeaderMap),
+) -> Result<axum::response::Response, PageError> {
+    use axum::response::IntoResponse as _;
     viewer.require_application(&*state, APPLICATION).await?;
     no_query(&uri)?;
     let state = state.as_ref();
@@ -38,6 +40,9 @@ pub(crate) async fn documentation<S: WebState>(
         .unwrap_or(false)
     {
         return Err(PageError::NotFound);
+    }
+    if style == crate::style::Style::Phabricator {
+        return documentation_phabricator(state, &viewer, &headers, application).await;
     }
     // `getHelpMenuItems()`, without its leading divider.
     let items = application
@@ -55,7 +60,77 @@ pub(crate) async fn documentation<S: WebState>(
             items,
             empty: "No data available.".to_owned(),
         })))
-        .build(state, &viewer, &uri))
+        .build(state, &viewer, &uri)
+        .into_response())
+}
+
+/// `PhabricatorHelpApplication`, as the chrome of its pages: it has no
+/// URI.
+const HELP: crate::phui::page::Application = crate::phui::page::Application {
+    class: APPLICATION,
+    name: "Help",
+    icon: "fa-puzzle-piece",
+    glyph: "",
+    searchable: false,
+    help: &[],
+};
+
+/// `GET /help/documentation/<class>/` in the Phabricator style: the
+/// object list of `getHelpMenuItems()`, whose divider (not a label) is an
+/// empty item before the articles.
+async fn documentation_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &axum::http::HeaderMap,
+    application: &catalog::Application,
+) -> Result<axum::response::Response, PageError> {
+    use crate::phui::page::{self, Chrome};
+    use crate::phui::views::{Crumb, ObjectItem, ObjectList};
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut items = Vec::new();
+    if !application.help_articles.is_empty() {
+        items.push(ObjectItem::default());
+    }
+    items.extend(application.help_articles.iter().map(|article| ObjectItem {
+        header: article.name.clone(),
+        href: Some(article.href.clone()),
+        ..ObjectItem::default()
+    }));
+    let mut resources = crate::phui::Resources::new(0);
+    let list = ObjectList {
+        items,
+        ..ObjectList::default()
+    }
+    .render(&mut resources);
+    let title = format!("{} Help", application.name);
+    let page = page::Page {
+        title: title.clone(),
+        application: &HELP,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: HELP.name.to_owned(),
+                href: Some(String::new()),
+                icon: Some(HELP.icon.to_owned()),
+            },
+            Crumb {
+                name: title,
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: false,
+        nav: None,
+        application_menu: Vec::new(),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &list, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 /// The groups of the shortcut dialog, in order.

@@ -4419,3 +4419,25 @@ async fn the_clear_notifications_dialog_renders_in_the_phabricator_style() {
     assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn help_pages_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    assert_page_contains(
+        &test_db,
+        "/help/documentation/PhabricatorDifferentialApplication/",
+        &[
+            "<title>Differential Help</title>",
+            r#"<span href="" class="phui-crumb-view phui-crumb-has-icon"><span class="visual-only phui-icon-view phui-font-fa fa-puzzle-piece""#,
+            r#"<span class="phui-crumb-name"> Differential Help</span>"#,
+            // The divider, an empty item, then the articles.
+            r#"<ul class="phui-oi-list-view "><li class="phui-oi phui-oi-no-bar phui-oi-enabled phui-oi-standard" data-sigil=""><div class="phui-oi-frame"><div class="phui-oi-frame-content"><div class="phui-oi-content-box"><div class="phui-oi-table"><div class="phui-oi-table-row"><div class="phui-oi-col1"><div class="phui-oi-name"><div class="phui-oi-link"></div></div>"#,
+            r#"<a href="https://secure.phabricator.com/diviner/find/?name=Differential%20User%20Guide&amp;type=article&amp;jump=1" class="phui-oi-link" title="Differential User Guide">Differential User Guide</a>"#,
+            r#"name="search:application" value="PhabricatorHelpApplication""#,
+        ],
+    )
+    .await;
+    test_db.drop_databases().await;
+}
