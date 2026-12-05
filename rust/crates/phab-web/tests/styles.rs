@@ -2882,5 +2882,40 @@ async fn herald_transcript_lists_render_in_the_phabricator_style() {
     .await;
     let response = get(&test_db, "/herald/transcript/?before=2", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a search query");
+
+    // Transcripts whose details were garbage collected, in every view.
+    for path in ["/herald/transcript/1/", "/herald/transcript/1/xactions/"] {
+        assert_page_contains(
+            &test_db,
+            path,
+            &[
+                "<title>\u{263f} Herald Transcript 1</title>",
+                r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Transcript 1</span> </span>"#,
+                r#"<h1 class="phui-info-view-head">Old Transcript</h1><div class="phui-info-view-body"><p>Details of this transcript have been garbage collected.</p></div>"#,
+                r#"<span class="visual-only phui-icon-view phui-font-fa fa-list-ul phui-header-icon""#,
+                r#"<a href="/herald/transcript/1/xactions/""#,
+            ],
+        )
+        .await;
+    }
+    assert_page_contains(
+        &test_db,
+        "/herald/transcript/2/profile/",
+        &[
+            r#"<span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-exclamation-triangle""#,
+            "Dry Run</span>",
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/herald/transcript/3/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "transcripts the viewer can't see"
+    );
+    let response = get(&test_db, "/herald/transcript/1/other/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "transcript views which don't exist"
+    );
     test_db.drop_databases().await;
 }

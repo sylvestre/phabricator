@@ -2,13 +2,20 @@
 //! (`HeraldTranscriptController`), as its rules, field values or profile.
 //! The transactions view, which renders the object's transactions, is
 //! PHP's.
+//!
+//! In the Phabricator style, the profile view and the transcripts whose
+//! details were garbage collected are PHP's page; the rules, field values
+//! and transactions views go to PHP: their conditions, values and effects
+//! render handle lists with hovercards, which PHP numbers as it builds the
+//! page.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_herald::web::{self as herald, ResultMap, Transcript};
 use phab_core::Phid;
 use phab_db::phpser::{Key, Value as Php};
@@ -20,9 +27,13 @@ use super::{
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::{self, Handle, Scope};
+use crate::phui::Resources;
+use crate::phui::layout::Table;
+use crate::phui::views::{Header, ListItem, ObjectBox, Tag};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// A line of a status list (`PHUIStatusItemView`).
@@ -673,9 +684,16 @@ pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<String>,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
-) -> Result<Page<TranscriptPage>, PageError> {
-    render(state, viewer, &id, None, &uri).await
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return phabricator(state.as_ref(), &viewer, &headers, &id, None, uri.query()).await;
+    }
+    Ok(render(state, viewer, &id, None, &uri)
+        .await?
+        .into_response())
 }
 
 /// `GET /herald/transcript/{id}/{view}/`.
@@ -683,9 +701,287 @@ pub(crate) async fn show_view<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path((id, view)): Path<(String, String)>,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
-) -> Result<Page<TranscriptPage>, PageError> {
-    render(state, viewer, &id, Some(&view), &uri).await
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return phabricator(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            &id,
+            Some(&view),
+            uri.query(),
+        )
+        .await;
+    }
+    Ok(render(state, viewer, &id, Some(&view), &uri)
+        .await?
+        .into_response())
+}
+
+/// `newSideNavView()`: the views, with `view` selected.
+fn side_nav(id: i64, view: &str, has_transactions: bool) -> Vec<ListItem> {
+    let base = format!("/herald/transcript/{id}/");
+    [
+        ("rules", "Rules", "fa-list-ul", base.clone()),
+        (
+            "fields",
+            "Field Values",
+            "fa-file-text-o",
+            format!("{base}fields/"),
+        ),
+        (
+            "xactions",
+            "Transactions",
+            "fa-forward",
+            format!("{base}xactions/"),
+        ),
+        (
+            "profile",
+            "Profiler",
+            "fa-tachometer",
+            format!("{base}profile/"),
+        ),
+    ]
+    .into_iter()
+    .map(|(key, name, icon, href)| {
+        let mut item = ListItem {
+            icon: Some(icon.to_owned()),
+            disabled: key == "xactions" && !has_transactions,
+            ..ListItem::link(name, href)
+        };
+        if key == view {
+            item.view.classes.push("phui-list-item-selected".to_owned());
+        }
+        item
+    })
+    .collect()
+}
+
+/// `getHeraldFieldName()` of the fields a profile names: the revision
+/// adapter's, and the diff adapter's, whose rules run on revisions' diffs.
+fn profile_field_name(key: &str) -> Result<&'static str, PageError> {
+    Ok(match key {
+        "differential.diff.affected" => "Affected files",
+        "differential.diff.author" => "Author",
+        "differential.diff.author.projects" => "Author's projects",
+        "differential.diff.new" => "Added file content",
+        "differential.diff.content" => "Changed file content",
+        "differential.diff.old" => "Removed file content",
+        "differential.diff.repository" => "Repository",
+        "differential.diff.repository.projects" => "Repository projects",
+        "rule" => "Another Herald rule",
+        _ => return field_name(key),
+    })
+}
+
+/// `buildProfilerTranscriptPanel()` in the Phabricator style: the
+/// costliest first, the rules as their handles' links.
+fn profile_table(
+    resources: &mut Resources,
+    transcript: &Transcript,
+    handles: &HashMap<Phid, Handle>,
+) -> Result<Option<String>, PageError> {
+    let Some(frames) = transcript
+        .object
+        .as_ref()
+        .and_then(|object| object.profile.as_ref())
+    else {
+        return Ok(None);
+    };
+    // `isort()` then `array_reverse()`.
+    let mut frames: Vec<_> = frames.iter().collect();
+    frames.sort_by(|left, right| left.elapsed.total_cmp(&right.elapsed));
+    frames.reverse();
+    let mut rows = Vec::new();
+    for frame in frames {
+        let (kind, what_html) = match frame.kind.as_str() {
+            "rule" => (
+                "Rule".to_owned(),
+                super::search::handle_link(harbormaster::handle(
+                    handles,
+                    &Phid::new(frame.key.as_str()),
+                )),
+            ),
+            "field" => ("Field".to_owned(), escape(profile_field_name(&frame.key)?)),
+            other => (escape(other), escape(&frame.key)),
+        };
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "`PhutilNumber` of the microseconds, rounded"
+        )]
+        let cost = (1_000_000.0 * frame.elapsed).round() as i64;
+        rows.push(vec![
+            Some(kind),
+            Some(what_html),
+            Some(format!("{}us", super::lists::thousands(cost))),
+            Some(super::lists::thousands(frame.count)),
+        ]);
+    }
+    let table = Table {
+        headers: ["Type", "What", "Cost", "Count"]
+            .map(str::to_owned)
+            .to_vec(),
+        column_classes: vec!["", "wide", "right", "right"],
+        rows,
+        zebra: true,
+        ..Table::default()
+    };
+    let mut view = ObjectBox::new();
+    view.header = Some(Header::new("Profile"));
+    view.collapsed = true;
+    view.children = Box::new(move |resources: &mut Resources| table.render(resources));
+    Ok(Some(view.render(resources)))
+}
+
+/// `HeraldTranscriptController` in the Phabricator style, for the profile
+/// view and the transcripts whose details were garbage collected.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's checks and page, in the order PHP renders them"
+)]
+async fn phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: &str,
+    view: Option<&str>,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    use crate::phui::page::{self, Chrome, SideNav};
+    use crate::phui::views::Crumb;
+
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    if viewer.user.is_admin {
+        return Err(PageError::Fallback("the setup issues of administrators"));
+    }
+    viewer.require_application(state, APPLICATION).await?;
+    let id: i64 =
+        (!id.is_empty() && !id.starts_with('0') && id.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| id.parse().ok())
+            .flatten()
+            .ok_or(PageError::Fallback("transcripts which don't exist"))?;
+    let view: &'static str = match view {
+        None => "rules",
+        Some("fields") => "fields",
+        Some("profile") => "profile",
+        Some("xactions") => "xactions",
+        Some(_) => return Err(PageError::Fallback("transcript views which don't exist")),
+    };
+    let transcript = herald::load_transcript(state.database(), id)
+        .await
+        .map_err(harbormaster::internal)?
+        .ok_or(PageError::Fallback("transcripts which don't exist"))?;
+    if transcript.row.object_phid.is_empty() {
+        return Err(PageError::Fallback("a transcript without object"));
+    }
+    let scope = Scope::new(state, viewer);
+    let object = Phid::new(transcript.row.object_phid.as_str());
+    let object_handle = load_handles(state, &scope, std::slice::from_ref(&object)).await?;
+    if harbormaster::handle(&object_handle, &object).uri.is_none() {
+        // PHP's policy exception.
+        return Err(PageError::Fallback("transcripts the viewer can't see"));
+    }
+    let has_transactions = transcript
+        .object
+        .as_ref()
+        .and_then(|object| object.applied_transaction_phids.as_ref())
+        .is_some_and(|phids| !phids.is_empty());
+    let handles = match &transcript.object {
+        None => None,
+        Some(object) => {
+            if object.content_type != REVISIONS {
+                return Err(PageError::Fallback("a transcript of an adapter not ported"));
+            }
+            let usable = viewer
+                .can_see_applications(state, &["PhabricatorDifferentialApplication"])
+                .await?;
+            if usable.first() != Some(&true) {
+                return Err(PageError::Fallback(
+                    "a transcript of an adapter the viewer can't use",
+                ));
+            }
+            if view != "profile" {
+                return Err(PageError::Fallback(
+                    "transcript views with handle lists not ported",
+                ));
+            }
+            Some(load_handles(state, &scope, &transcript_phids(&transcript)).await?)
+        }
+    };
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    // `require_celerity_resource('herald-test-css')`, before the content.
+    resources.require("herald-test-css");
+    let footer = match &handles {
+        None => crate::phui::layout::info_view_icon(
+            &mut resources,
+            "notice",
+            Some("Old Transcript"),
+            Some("<p>Details of this transcript have been garbage collected.</p>"),
+        ),
+        Some(handles) => profile_table(&mut resources, &transcript, handles)?.unwrap_or_default(),
+    };
+    let title = format!("Herald Transcript {id}");
+    let mut header = Header {
+        icon: Some("fa-list-ul".to_owned()),
+        ..Header::new(title.clone())
+    };
+    if transcript.row.dry_run {
+        header.tags.push(Tag {
+            name: "Dry Run".to_owned(),
+            color: Some("violet".to_owned()),
+            icon: Some("fa-exclamation-triangle".to_owned()),
+            ..Tag::default()
+        });
+    }
+    let header = header.render(&mut resources);
+    let body = crate::phui::views::two_column_footer(&mut resources, &header, &footer);
+    let page = page::Page {
+        title,
+        application: &super::search::HERALD,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: "Herald".to_owned(),
+                href: Some("/herald/".to_owned()),
+                icon: Some("fa-bullhorn".to_owned()),
+            },
+            Crumb {
+                name: "Transcripts".to_owned(),
+                href: Some("/herald/transcript/".to_owned()),
+                icon: None,
+            },
+            Crumb {
+                name: format!("Transcript {id}"),
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: Some(SideNav {
+            items: side_nav(id, view, has_transactions),
+            profile_menu: false,
+        }),
+        // `setNavigation()`: the navigation is the application menu.
+        application_menu: side_nav(id, view, has_transactions),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 #[cfg(test)]

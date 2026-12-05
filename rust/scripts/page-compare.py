@@ -211,9 +211,14 @@ CHANGESET_PAGES = [f"/differential/changeset/?ref={id}" for id in (
     8, 9, 11, 12, 91021, 91131, 91200, 91300, 91400, 91500)]
 
 # Herald's transcripts: the list and its next pages (a cursor the viewer
-# can't see is PHP's policy exception).
+# can't see is PHP's policy exception), and transcript pages.
 TRANSCRIPT_LIST_PAGES = ["/herald/transcript/", "/herald/transcript/query/all/"] + [
-    f"/herald/transcript/?after={id}" for id in (624, 524, 424, 324, 224, 124, 1)]
+    f"/herald/transcript/?after={id}" for id in (624, 524, 424, 324, 224, 124, 1)] + [
+    # Profiles, and transcripts whose details were garbage collected (1-),
+    # in each view.
+    "/herald/transcript/723/profile/", "/herald/transcript/600/profile/",
+    "/herald/transcript/300/profile/", "/herald/transcript/1/", "/herald/transcript/1/fields/",
+    "/herald/transcript/1/xactions/", "/herald/transcript/1/profile/"]
 
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [

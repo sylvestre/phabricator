@@ -328,7 +328,7 @@ pub(crate) async fn render<S: WebState>(
 
 /// `PhabricatorObjectHandle::renderLink()`: the full name, struck when the
 /// object is closed.
-fn handle_link(handle: &crate::harbormaster::Handle) -> String {
+pub(super) fn handle_link(handle: &crate::harbormaster::Handle) -> String {
     let class = if handle.closed {
         "phui-handle handle-status-closed"
     } else {
