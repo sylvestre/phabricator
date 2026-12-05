@@ -135,6 +135,15 @@ pub(crate) async fn list<S: WebState>(
         if uri.query().is_some() {
             return Err(PageError::Fallback("query parameters"));
         }
+        // PHP's files are visible through the objects they are attached
+        // to, which Rust's handles don't always know (a repository's
+        // temporary files).
+        if attachments.iter().any(|attachment| {
+            let handle = harbormaster::handle(&handles, &attachment.file_phid);
+            handle.uri.is_none() && handle.full_name.starts_with("Restricted ")
+        }) {
+            return Err(PageError::Fallback("files visible through their objects"));
+        }
         // The dialog as a page, its object list in a box.
         let list = ObjectList {
             items: attachments
