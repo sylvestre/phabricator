@@ -361,6 +361,11 @@ POLICY_EXPLAIN_PAGES = [
                  "kfjm6nxt3s47z5w747zx")
     for capability in ("view", "edit")]
 
+# "Mark All Read" of the notifications, with and without (bob's) unread
+# ones.
+NOTIFICATION_CLEAR_PAGES = ["/notification/clear/",
+                            "/notification/clear/?chronoKey=7709556386791091835"]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -389,7 +394,8 @@ PHABRICATOR_PAGES = [
      + FEED_STORY_PAGES + USER_REVISION_PAGES
      + COMMENT_DIALOG_PAGES
      + AUTHOR_PAGES
-     + POLICY_EXPLAIN_PAGES)
+     + POLICY_EXPLAIN_PAGES
+     + NOTIFICATION_CLEAR_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -403,7 +409,8 @@ VIEWER_PAGES = {
     + STACK_DIALOG_PAGES + HARBORMASTER_LIST_PAGES + FEED_STORY_PAGES + USER_REVISION_PAGES
     + COMMENT_DIALOG_PAGES
     + AUTHOR_PAGES
-    + POLICY_EXPLAIN_PAGES,
+    + POLICY_EXPLAIN_PAGES
+    + NOTIFICATION_CLEAR_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
@@ -412,7 +419,8 @@ VIEWER_PAGES = {
     + STACK_DIALOG_PAGES + HARBORMASTER_LIST_PAGES + FEED_STORY_PAGES + USER_REVISION_PAGES
     + COMMENT_DIALOG_PAGES
     + AUTHOR_PAGES
-    + POLICY_EXPLAIN_PAGES,
+    + POLICY_EXPLAIN_PAGES
+    + NOTIFICATION_CLEAR_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
@@ -423,7 +431,8 @@ VIEWER_PAGES = {
     + USER_REVISION_PAGES
     + COMMENT_DIALOG_PAGES
     + AUTHOR_PAGES
-    + POLICY_EXPLAIN_PAGES,
+    + POLICY_EXPLAIN_PAGES
+    + NOTIFICATION_CLEAR_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

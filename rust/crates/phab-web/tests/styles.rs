@@ -4386,3 +4386,36 @@ async fn policy_explanations_render_in_the_phabricator_style() {
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn the_clear_notifications_dialog_renders_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let crumbs = r#"<div class="phui-crumbs-view"><a href="/notification/" class="phui-crumb-view phui-crumb-has-icon"><span class="visual-only phui-icon-view phui-font-fa fa-bell" data-meta="0_1" aria-hidden="true"></span><span class="phui-crumb-name"> Notifications</span> </a>"#;
+    assert_page_contains(
+        &test_db,
+        "/notification/clear/",
+        &[
+            "<title>No notifications to mark as read.</title>",
+            crumbs,
+            r#"<form method="POST" class="aphront-dialog-view " role="dialog" data-sigil="jx-dialog">"#,
+            r#"<div class="aphront-dialog-body grouped">You have no unread notifications.</div><div class="aphront-dialog-tail grouped"><a href="/notification/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Cancel</a></div>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/notification/clear/?chronoKey=42",
+        &[
+            "<title>Really mark all notifications as read?</title>",
+            r#"<input type="hidden" name="chronoKey" value="42" data-sigil="aphront-dialog-application-input" />"#,
+            r#"<div class="aphront-dialog-body grouped">You can&#039;t ignore your problems forever, you know.</div>"#,
+            r#"data-meta="0_0">Mark All Read</button>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/notification/clear/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+    test_db.drop_databases().await;
+}

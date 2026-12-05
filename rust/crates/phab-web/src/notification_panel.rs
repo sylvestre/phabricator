@@ -602,6 +602,7 @@ pub(crate) async fn panel<S: WebState>(
 pub(crate) async fn clear<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -609,7 +610,7 @@ pub(crate) async fn clear<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let request = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
     if request.exists("__ajax__") || request.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));
     }
@@ -649,6 +650,9 @@ pub(crate) async fn clear<S: WebState>(
         return Err(PageError::Fallback("clearing from a link"));
     }
     let cancel = "/notification/".to_owned();
+    if style == crate::style::Style::Phabricator {
+        return clear_phabricator(state, &viewer, &headers, &uri, chrono_key).await;
+    }
     let Some(chrono_key) = chrono_key.filter(|key| php::is_truthy_str(key)) else {
         return Ok(project_edit::dialog(
             state,
@@ -684,6 +688,87 @@ pub(crate) async fn clear<S: WebState>(
         vec![("chronoKey", chrono_key)],
         cancel,
     ))
+}
+
+/// `PhabricatorNotificationsApplication`, as the chrome of its dialogs'
+/// pages: its crumb links to the notifications.
+const NOTIFICATIONS_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
+    class: APPLICATION,
+    name: "",
+    icon: "fa-bell",
+    glyph: "",
+    searchable: false,
+    help: &[],
+};
+
+/// The dialog of `GET /notification/clear/` in the Phabricator style:
+/// PHP's `AphrontDialogView` (without a submit URI) whose text is the
+/// body's child, not a paragraph, as a page. Parameters other than
+/// `chronoKey` go to PHP.
+async fn clear_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    uri: &Uri,
+    chrono_key: Option<String>,
+) -> Result<Response, PageError> {
+    use crate::phui::views::{Crumb, Dialog, LazyHtml};
+    let query = uri.query();
+    if let Some(reason) = crate::phui::page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .any(|(key, _)| key != "chronoKey")
+    {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    let (title, text, submit, hidden) = match chrono_key.filter(|key| php::is_truthy_str(key)) {
+        Some(chrono_key) => {
+            let serious = state
+                .config()
+                .value("phabricator.serious-business")
+                .is_some_and(php::is_truthy);
+            let text = if serious {
+                "All unread notifications will be marked as read. You can not undo this action."
+            } else {
+                "You can&#039;t ignore your problems forever, you know."
+            };
+            (
+                "Really mark all notifications as read?",
+                text,
+                Some("Mark All Read".to_owned()),
+                vec![("chronoKey".to_owned(), Some(chrono_key))],
+            )
+        }
+        None => (
+            "No notifications to mark as read.",
+            "You have no unread notifications.",
+            None,
+            Vec::new(),
+        ),
+    };
+    let dialog = Dialog {
+        title: title.to_owned(),
+        hidden,
+        children: Some(LazyHtml(Arc::new(move |_| text.to_owned()))),
+        submit,
+        cancel_uri: "/notification/".to_owned(),
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
+    let crumbs = vec![Crumb {
+        name: "Notifications".to_owned(),
+        href: Some("/notification/".to_owned()),
+        icon: Some(NOTIFICATIONS_DIALOG.icon.to_owned()),
+    }];
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        headers,
+        &dialog,
+        (&NOTIFICATIONS_DIALOG, crumbs),
+    )
+    .await
 }
 
 /// The routes of the notification menu.
