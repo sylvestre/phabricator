@@ -167,6 +167,11 @@ class PhabricatorPagesTest(unittest.TestCase):
         _, pages = page_compare.phabricator_pages(["--viewer-pages", "emilio", "s"])
         self.assertIn("/search/handle/PHID-PROJ-fw4ppopw3mj73juscyek/", pages)
 
+    def test_comparisons_are_checked(self):
+        self.assertIn("/D9117?vs=9125", page_compare.PHABRICATOR_PAGES)
+        for name in ("emilio", "valentin", "bob"):
+            self.assertIn("/D9148?vs=9212", page_compare.VIEWER_PAGES[name])
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

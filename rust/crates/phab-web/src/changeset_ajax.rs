@@ -11,9 +11,11 @@
 //! PHP (`421`), before anything is written: no cache yet, other versions
 //! of it, view state the request changes or the cache doesn't hold
 //! (highlighting, encodings, document engines), comparisons between two
-//! changesets, inline comments, lint messages and coverage, document
-//! engines (Jupyter notebooks, JSON), property changes, binary and other
-//! non-text changesets, the unified renderer, and text which isn't UTF-8.
+//! changesets (`ref=<id>/<vs>`: PHP never caches them, it highlights the
+//! interdiff with Pygments on every request), inline comments, lint
+//! messages and coverage, document engines (Jupyter notebooks, JSON),
+//! property changes, binary and other non-text changesets, the unified
+//! renderer, and text which isn't UTF-8.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;

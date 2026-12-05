@@ -835,6 +835,11 @@ const NO_RECENT_UPDATES: (&str, &str) = (
      last action.",
 );
 
+const NEW_CHANGES_SHOWN: (&str, &str) = (
+    "New Changes Shown",
+    "Showing changes since the last action you took on this revision.",
+);
+
 /// `DifferentialRevisionUpdateTransaction::TRANSACTIONTYPE`.
 const UPDATE_TRANSACTION: &str = "differential:update";
 
@@ -883,7 +888,8 @@ async fn since_last_action<S: WebState>(
 /// `GET /D{id}` and `GET /D{id}/new/` (`filter_new`): the revision, one of
 /// its diffs (`?id=`) or its raw diff (`?download`). Comparisons between
 /// diffs (`?vs=`, and what `/new/` shows when the diff changed since the
-/// viewer's last action) are left to PHP.
+/// viewer's last action) are drawn in the Phabricator style; the modern
+/// page and the raw diff of a comparison are left to PHP.
 pub(crate) async fn show<S: WebState>(
     state: Arc<S>,
     viewer: WebUser,
@@ -945,8 +951,13 @@ pub(crate) async fn show<S: WebState>(
         .filter(|id| *id != 0 && has_diff(*id))
         .and_then(|id| diffs.iter().find(|diff| diff.id == id))
         .or(last);
-    if old_id.is_some_and(|id| id != 0 && has_diff(id)) {
+    let versus = old_id.filter(|id| *id != 0 && has_diff(*id));
+    if versus.is_some() && (params.download || style != Style::Phabricator) {
         return Err(PageError::Fallback("comparisons between diffs"));
+    }
+    // `getOldDiffID()` found the diff of the viewer's last action.
+    if filter_new && versus.is_some() {
+        notice = Some(NEW_CHANGES_SHOWN);
     }
     if params.download {
         let target = target.ok_or(PageError::Fallback("revisions without diffs"))?;
@@ -966,7 +977,7 @@ pub(crate) async fn show<S: WebState>(
             &viewer,
             headers,
             revision,
-            query,
+            (query, versus),
             new_changes,
         )
         .await;

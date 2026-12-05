@@ -170,11 +170,12 @@ pub(crate) fn tab_group(
 ) -> String {
     // `getTagAttributes()`: the tabs' content IDs.
     let ids: Vec<String> = tabs.iter().map(|_| resources.unique_id()).collect();
-    let tab_map: Value = if tabs
+    // Keys which are the tabs' positions are PHP's integer keys.
+    let positional = tabs
         .iter()
         .enumerate()
-        .all(|(index, tab)| tab.key == index.to_string())
-    {
+        .all(|(index, tab)| tab.key == index.to_string());
+    let tab_map: Value = if positional {
         Value::Array(ids.iter().map(|id| Value::from(id.clone())).collect())
     } else {
         Value::Object(
@@ -192,7 +193,11 @@ pub(crate) fn tab_group(
     for (tab, id) in tabs.into_iter().zip(ids) {
         let mut item = ListItem::link(tab.name.clone(), "#");
         item.view.sigils.push("phui-tab-view".to_owned());
-        item.view.metadata = Some(json!({ "tabKey": tab.key }));
+        let key = match tab.key.parse::<i64>() {
+            Ok(index) if positional => json!(index),
+            _ => json!(tab.key),
+        };
+        item.view.metadata = Some(json!({ "tabKey": key }));
         if let Some(color) = tab.color {
             item.view
                 .classes

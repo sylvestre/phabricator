@@ -1044,20 +1044,8 @@ async fn the_revision_page_renders_in_both_styles() {
     )
     .await;
     // An older diff: selected in the history, and kept by the download
-    // link; comparisons and other parameters are PHP's.
-    test_db
-        .execute(&format!(
-            "INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
-               authorPHID, lintStatus, unitStatus, lineCount, dateCreated, dateModified, \
-               viewPolicy) VALUES \
-             (19, 'PHID-DIFF-nineteen', 2, '{BOB_PHID}', 0, 0, 1, 1, 1, 'users'); \
-             INSERT INTO `{{ns}}_differential`.differential_changeset (id, phid, diffID, \
-               oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, \
-               newProperties, addLines, delLines, dateCreated, dateModified) VALUES \
-             (19, 'PHID-DCHG-c', 19, 'src/a.c', 'src/a.c', '[]', 2, 1, '{{}}', '[]', '[]', 1, \
-               0, 1, 1)"
-        ))
-        .await;
+    // link; other parameters are PHP's.
+    insert_older_diff(&test_db).await;
     assert_page_contains(
         &test_db,
         "/D2?id=19",
@@ -1070,7 +1058,7 @@ async fn the_revision_page_renders_in_both_styles() {
     for (query, reason) in [
         ("/D2?id=019", "a query string"),
         ("/D2?id=19&large=true", "a query string"),
-        ("/D2?vs=19", "comparisons between diffs"),
+        ("/D2?vs=19&vs=19", "a query string"),
     ] {
         let response = get(&test_db, query, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{query}");
@@ -1105,6 +1093,121 @@ async fn the_revision_page_renders_in_both_styles() {
         .await;
     let response = get(&test_db, "/D2", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "flagged revisions");
+    test_db.drop_databases().await;
+}
+
+/// Diff 19 of D2, an older version of src/a.c.
+async fn insert_older_diff(test_db: &TestDatabase) {
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, lintStatus, unitStatus, lineCount, dateCreated, dateModified, \
+               viewPolicy) VALUES \
+             (19, 'PHID-DIFF-nineteen', 2, '{BOB_PHID}', 0, 0, 1, 1, 1, 'users'); \
+             INSERT INTO `{{ns}}_differential`.differential_changeset (id, phid, diffID, \
+               oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, \
+               newProperties, addLines, delLines, dateCreated, dateModified) VALUES \
+             (19, 'PHID-DCHG-c', 19, 'src/a.c', 'src/a.c', '[]', 2, 1, '{{}}', '[]', '[]', 1, \
+               0, 1, 1)"
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn the_revision_page_compares_diffs() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_older_diff(&test_db).await;
+    // Comparing the latest diff with diff 19: src/a.c against its older
+    // version, src/a.h alone; the two diffs' tabs in the diff detail, the
+    // history's "vs" radio on diff 19, the references of the pairs.
+    assert_page_contains(
+        &test_db,
+        "/D2?vs=19",
+        &[
+            r#"<a href="/D2?vs=19&amp;download=true" class="phabricator-action-view-item">"#,
+            r#"<span class="phui-list-item-name">Left (Diff 19)</span>"#,
+            r#"<span class="phui-list-item-name">Right (Diff 20)</span>"#,
+            r#"<input type="radio" name="vs" value="19" id="UQ0_"#,
+            r#"" checked="checked" /></div></td><td class="center differential-update-history-new">"#,
+            r#"<tr class="alt alt-differential-update-history-old-now"><td class="pri">Diff 1</td>"#,
+            "&quot;ref&quot;:&quot;21\\/19&quot;",
+            "ref=21%2F19",
+            "&quot;ref&quot;:&quot;22&quot;",
+        ],
+    )
+    .await;
+    // The files both diffs change the same way are hidden, when there are
+    // two or more of them.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_changeset (id, phid, diffID, \
+               oldFile, filename, awayPaths, changeType, fileType, metadata, oldProperties, \
+               newProperties, addLines, delLines, dateCreated, dateModified) VALUES \
+             (17, 'PHID-DCHG-d', 19, NULL, 'src/b.c', '[]', 2, 1, '{\"hash.effect\":\"b\"}', \
+               '[]', '[]', 1, 0, 1, 1), \
+             (18, 'PHID-DCHG-e', 19, NULL, 'src/c.c', '[]', 2, 1, '{\"hash.effect\":\"c\"}', \
+               '[]', '[]', 1, 0, 1, 1), \
+             (23, 'PHID-DCHG-f', 20, NULL, 'src/b.c', '[]', 2, 1, '{\"hash.effect\":\"b\"}', \
+               '[]', '{}', 1, 0, 1, 1), \
+             (24, 'PHID-DCHG-g', 20, NULL, 'src/c.c', '[]', 2, 1, '{\"hash.effect\":\"c\"}', \
+               '[]', '[]', 1, 0, 1, 1)",
+        )
+        .await;
+    let response = get(&test_db, "/D2?vs=19", Some(ALICE)).await;
+    let page = text(response).await;
+    assert!(
+        page.contains(
+            r#"<h1 class="phui-info-view-head">Showing Only Differences</h1><div class="phui-info-view-body">This revision modifies 2 more files that are hidden because they were not modified between selected diffs and they have no inline comments.</div>"#
+        ),
+        "{page}"
+    );
+    assert!(!page.contains("src/b.c"), "{page}");
+    // `/D2/new/` after alice commented on diff 19 and bob updated D2 to
+    // diff 20: the two compared, with "New Changes Shown".
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (40, 'PHID-XACT-DREV-update019', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', NULL, 0, 'differential:update', 'null', '\"PHID-DIFF-nineteen\"', \
+               '{{\"source\":\"conduit\"}}', '{{}}', 1, 1), \
+             (41, 'PHID-XACT-DREV-alicesays', '{ALICE_PHID}', 'PHID-DREV-two', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'differential.revision.accept', 'null', 'null', \
+               '{{\"source\":\"web\"}}', '{{}}', 500, 500), \
+             (42, 'PHID-XACT-DREV-update020', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', NULL, 0, 'differential:update', '\"PHID-DIFF-nineteen\"', \
+               '\"PHID-DIFF-twenty\"', '{{\"source\":\"conduit\"}}', '{{}}', 600, 600)"
+        ))
+        .await;
+    let response = get(&test_db, "/D2/new/", Some(ALICE)).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{}",
+        fallback_reason(&response)
+    );
+    let page = text(response).await;
+    for expected in [
+        r#"<div class="phui-info-view phui-info-severity-notice grouped phui-info-has-icon "><div class="phui-info-view-icon"><span class="visual-only phui-icon-view phui-font-fa fa-info-circle phui-info-icon""#,
+        r#"<h1 class="phui-info-view-head">New Changes Shown</h1><div class="phui-info-view-body">Showing changes since the last action you took on this revision.</div>"#,
+        r#"<span class="phui-list-item-name">Left (Diff 19)</span>"#,
+        r#"<a href="/D2/new/?download=true" class="phabricator-action-view-item">"#,
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_differential`.differential_transaction WHERE id IN (40, 41, 42); \
+             DELETE FROM `{ns}_differential`.differential_changeset WHERE id IN (17, 18, 23, 24)",
+        )
+        .await;
+    // The raw diff of a comparison is PHP's.
+    let response = get(&test_db, "/D2?vs=19&download=true", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "comparisons between diffs");
     test_db.drop_databases().await;
 }
 

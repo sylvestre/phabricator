@@ -865,7 +865,10 @@ pub(super) struct Timeline {
     paths: HashMap<i64, (String, i64)>,
     viewer: Phid,
     revision_id: i64,
-    target_id: i64,
+    /// The diffs of the left and right sides (`setLeftDiff()`,
+    /// `setRightDiff()`): the diff compared with and the diff shown.
+    left_id: i64,
+    right_id: i64,
 }
 
 /// An inline comment of a summary: its ID, line and length, rendered
@@ -898,8 +901,8 @@ pub(super) async fn load<S: WebState>(
     state: &S,
     viewer: &WebUser,
     revision: &Revision,
-    target: &DiffRow,
-    changesets: &[phab_diff::Changeset],
+    (left, right): (&DiffRow, &DiffRow),
+    comparison: &super::versus::Comparison,
 ) -> Result<Timeline, PageError> {
     let database = state.database();
     let sql = format!(
@@ -1073,11 +1076,18 @@ pub(super) async fn load<S: WebState>(
         }
     }
 
-    // The changesets of the inline comments: the diff shown's, and the
-    // others' (`DifferentialRevisionTimelineEngine`).
-    let mut paths: HashMap<i64, (String, i64)> = changesets
+    // The changesets of the inline comments: those of the sides (the
+    // view data's), and the others' (`DifferentialRevisionTimelineEngine`).
+    let (old, new) = comparison.sides();
+    let all: Vec<&phab_diff::Changeset> = old.iter().chain(&new).copied().collect();
+    let mut paths: HashMap<i64, (String, i64)> = all
         .iter()
-        .map(|changeset| (changeset.id, (changeset.filename.clone(), target.id)))
+        .map(|changeset| {
+            (
+                changeset.id,
+                (changeset.filename.clone(), changeset.diff_id),
+            )
+        })
         .collect();
     let others: Vec<i64> = loaded
         .iter()
@@ -1117,8 +1127,9 @@ pub(super) async fn load<S: WebState>(
         }
     }
     // `PhabricatorInlineCommentAdjustmentEngine`: an inline comment on a
-    // file of another diff moves to the shown diff's file with that name
-    // (the first one), and its lines follow the changes between them.
+    // file of another diff moves to the sides' first file with that name,
+    // and when that file shows on the comment's side, its lines follow the
+    // changes between them.
     let mut ghosts: Vec<(usize, i64, i64)> = Vec::new();
     for (index, transaction) in loaded.iter_mut().enumerate() {
         if transaction.kind != "differential:inline" {
@@ -1130,19 +1141,19 @@ pub(super) async fn load<S: WebState>(
         let source = comment
             .changeset
             .ok_or(PageError::Fallback("inline comments without changesets"))?;
-        let (filename, diff) = paths
+        let (filename, _) = paths
             .get(&source)
             .cloned()
             .ok_or(PageError::Fallback("inline comments Rust can't load"))?;
-        if diff == target.id {
+        if all.iter().any(|changeset| changeset.id == source) {
             continue;
         }
-        if let Some(destination) = changesets
-            .iter()
-            .find(|changeset| changeset.filename == filename)
-        {
+        if let Some(destination) = all.iter().find(|changeset| changeset.filename == filename) {
             comment.changeset = Some(destination.id);
-            ghosts.push((index, source, destination.id));
+            let side = if comment.is_new_file { &new } else { &old };
+            if side.iter().any(|changeset| changeset.id == destination.id) {
+                ghosts.push((index, source, destination.id));
+            }
         }
     }
     if !ghosts.is_empty() {
@@ -1299,7 +1310,8 @@ pub(super) async fn load<S: WebState>(
         paths,
         viewer: viewer.user.phid.clone(),
         revision_id: revision.id,
-        target_id: target.id,
+        left_id: left.id,
+        right_id: right.id,
     })
 }
 
@@ -1410,8 +1422,14 @@ impl Timeline {
                     continue;
                 };
                 let content = Self::comment_span(resources, markup, inline).unwrap_or_default();
-                // An inline comment on another diff links there.
-                let elsewhere = (diff != self.target_id).then(|| {
+                // An inline comment on a diff its side doesn't show links
+                // there.
+                let visible = if comment.is_new_file {
+                    self.right_id
+                } else {
+                    self.left_id
+                };
+                let elsewhere = (diff != visible).then(|| {
                     (
                         format!("/D{}?id={diff}#inline-{}", self.revision_id, comment.id),
                         format!("(On Diff #{diff})"),
@@ -1425,7 +1443,15 @@ impl Timeline {
                     elsewhere,
                 });
             }
-            rendered.push((filename, list));
+            // `addCommentGroup()`: the changesets of a file name (of both
+            // diffs of a comparison) share their group.
+            match rendered
+                .iter_mut()
+                .find(|(known, _): &&mut (String, Vec<InlineItem>)| *known == filename)
+            {
+                Some((_, items)) => items.extend(list),
+                None => rendered.push((filename, list)),
+            }
         }
         Ok((comment, rendered))
     }

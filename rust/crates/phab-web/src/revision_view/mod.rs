@@ -24,13 +24,17 @@
 //! which needs review warns when no reviewer can do it.
 //!
 //! `?id=` shows an older diff of the revision (its reviewers' statuses
-//! and actions stay the latest diff's). `/D<id>/new/` shows all the changes
-//! with the notice saying why ("No Actions", "No Recent Updates"), or the
-//! page itself when the diff before the viewer's last action is gone.
+//! and actions stay the latest diff's), and `?vs=` compares it with another
+//! diff ([`versus`]: the history's radios, the diff detail's tabs, the
+//! files of both diffs and the hidden ones, the timeline's sides).
+//! `/D<id>/new/` compares the diff with the one of the viewer's last action
+//! ("New Changes Shown"), or shows all the changes with the notice saying
+//! why ("No Actions", "No Recent Updates"); the changesets of a comparison
+//! load from `/differential/changeset/?ref=<id>/<vs>`, which PHP answers.
 //!
 //! Left to PHP (`421`), on top of what the chrome leaves: other query
-//! strings (comparisons, and the changes since the viewer's last action of
-//! `/new/`), repositories other than Git or
+//! strings, draft inline comments of the viewer when files would be hidden,
+//! repositories other than Git or
 //! with symbol languages or sources, diffs of another repository, other
 //! open revisions affecting the same files, base commits Diffusion knows,
 //! reviewers who can't see the revision, stacks, drafts and revisions not
@@ -46,6 +50,7 @@ mod adjust;
 mod comment;
 pub(crate) mod contents;
 pub(crate) mod timeline;
+mod versus;
 
 use std::collections::HashMap;
 
@@ -615,10 +620,40 @@ pub(crate) async fn load_handles<S: WebState>(
 }
 
 /// `/D<id>/new/` (`filter=new`): the notice `getOldDiffID()` adds to the
-/// page's warnings, when it shows all the changes.
+/// page's warnings: a warning when it shows all the changes, a notice when
+/// it compares the diff with the one of the viewer's last action.
 pub(crate) struct NewChanges {
     /// The title and the text of the `PHUIInfoView`.
     pub(crate) notice: Option<(&'static str, &'static str)>,
+}
+
+/// The `id` of a query string of `id` and `vs` parameters, each at most
+/// once and a plain positive integer; other query strings are PHP's.
+fn diff_parameters(query: Option<&str>) -> Result<Option<String>, PageError> {
+    let Some(query) = query else {
+        return Ok(None);
+    };
+    let mut requested = None;
+    let mut seen = Vec::new();
+    for pair in query.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            return Err(PageError::Fallback("a query string"));
+        };
+        if !matches!(key, "id" | "vs")
+            || seen.contains(&key)
+            || value.is_empty()
+            || value.starts_with('0')
+            || value.len() >= 18
+            || !value.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(PageError::Fallback("a query string"));
+        }
+        seen.push(key);
+        if key == "id" {
+            requested = Some(value.to_owned());
+        }
+    }
+    Ok(requested)
 }
 
 /// `GET /D<id>` (or `/D<id>/new/`, with `new_changes`) in the Phabricator
@@ -632,30 +667,25 @@ pub(crate) async fn render<S: WebState>(
     viewer: &WebUser,
     headers: &HeaderMap,
     revision: Revision,
-    query: Option<&str>,
+    (query, versus): (Option<&str>, Option<i64>),
     new_changes: Option<NewChanges>,
 ) -> Result<Response, PageError> {
     if let Some(reason) = page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
     }
-    // `?id=`: the diff shown (`getNewDiffID()`); other parameters
-    // (`vs`, `download`, `large`...) are PHP's.
-    let requested = match query.filter(|query| !query.is_empty()) {
-        None => None,
-        Some(_) if new_changes.is_some() => {
-            return Err(PageError::Fallback("a query string"));
-        }
-        Some(query) => match query.strip_prefix("id=") {
-            Some(id)
-                if !id.is_empty()
-                    && !id.starts_with('0')
-                    && id.len() < 18
-                    && id.bytes().all(|byte| byte.is_ascii_digit()) =>
-            {
-                Some(id.to_owned())
-            }
-            _ => return Err(PageError::Fallback("a query string")),
-        },
+    // `?id=`: the diff shown (`getNewDiffID()`), and `?vs=`, the diff it is
+    // compared with (`getOldDiffID()`, which the caller checked: `versus`);
+    // other parameters (`download`, `large`...) are PHP's.
+    let query = query.filter(|query| !query.is_empty());
+    if query.is_some() && new_changes.is_some() {
+        return Err(PageError::Fallback("a query string"));
+    }
+    let requested = diff_parameters(query)?;
+    // `buildCurtain()`: the request's URI with `download=true`.
+    let download_uri = match (query, new_changes.is_some()) {
+        (_, true) => format!("/D{}/new/?download=true", revision.id),
+        (Some(query), false) => format!("/D{}?{query}&download=true", revision.id),
+        (None, false) => format!("/D{}?download=true", revision.id),
     };
     let database = state.database();
     let config = state.config();
@@ -715,19 +745,31 @@ pub(crate) async fn render<S: WebState>(
         Some(phid) => Some(load_repository(state, viewer, phid).await?),
         None => None,
     };
-    let diff_in_repository = match &target.repository_phid {
-        None => false,
-        Some(phid) if revision.repository_phid.as_ref().map(Phid::as_str) == Some(phid) => true,
-        Some(_) => return Err(PageError::Fallback("diffs of another repository")),
+    // `?vs=`: the diff the one shown is compared with.
+    let vs_diff = versus
+        .and_then(|id| diffs.iter().find(|diff| diff.id == id))
+        .cloned();
+    let in_repository = |diff: &DiffRow| match &diff.repository_phid {
+        None => Ok(false),
+        Some(phid) if revision.repository_phid.as_ref().map(Phid::as_str) == Some(phid) => Ok(true),
+        Some(_) => Err(PageError::Fallback("diffs of another repository")),
     };
-    if target
-        .source_control_path
-        .as_deref()
-        .is_some_and(|path| !path.starts_with('/') || path.contains(['?', '#']))
-    {
-        return Err(PageError::Fallback("unusual source paths"));
+    let diff_in_repository = in_repository(&target)?;
+    let versus_in_repository = vs_diff.as_ref().map(in_repository).transpose()?;
+    for diff in std::iter::once(&target).chain(&vs_diff) {
+        if diff
+            .source_control_path
+            .as_deref()
+            .is_some_and(|path| !path.starts_with('/') || path.contains(['?', '#']))
+        {
+            return Err(PageError::Fallback("unusual source paths"));
+        }
     }
     let onto = target_branch(state, &target).await?;
+    let versus_onto = match &vs_diff {
+        Some(diff) => target_branch(state, diff).await?,
+        None => None,
+    };
     // `commitsForLinks`: a base revision Diffusion knows links to its
     // commit (the query finds full hashes, and the history looks them up by
     // the base as written).
@@ -874,15 +916,28 @@ pub(crate) async fn render<S: WebState>(
         width.clamp(150, 512)
     };
 
-    // The changesets of the diff shown.
-    let changesets = contents::load_changesets(state, target.id).await?;
-    if changesets.len() > 100 {
+    // The changesets of the diff shown, and of the one it is compared with.
+    let comparison = match &vs_diff {
+        None => versus::Comparison::alone(contents::load_changesets(state, target.id).await?),
+        Some(diff) => {
+            versus::compare(
+                state,
+                viewer,
+                &revision.phid,
+                (&target, contents::load_changesets(state, target.id).await?),
+                (diff, contents::load_changesets(state, diff.id).await?),
+            )
+            .await?
+        }
+    };
+    let changesets = &comparison.changesets;
+    if changesets.len() + comparison.hidden > 100 {
         return Err(PageError::Fallback("large diffs"));
     }
     let repository_view = match &repository {
         Some(repository) => {
             if diff_in_repository
-                && other_revisions(state, &revision, repository, &target, &changesets).await?
+                && other_revisions(state, &revision, repository, &target, changesets).await?
             {
                 return Err(PageError::Fallback("other revisions affecting the files"));
             }
@@ -917,7 +972,9 @@ pub(crate) async fn render<S: WebState>(
         None,
     )
     .await?;
-    let timeline = timeline::load(state, viewer, &revision, &target, &changesets).await?;
+    // `buildTransactions()`: the left diff is the one compared with.
+    let left = vs_diff.as_ref().unwrap_or(&target);
+    let timeline = timeline::load(state, viewer, &revision, (left, &target), &comparison).await?;
     // `isRevisionPrivate()`: tagged with the "secure-revision" project.
     let secure = if projects.is_empty() {
         false
@@ -1001,16 +1058,7 @@ pub(crate) async fn render<S: WebState>(
     let comment_id = resources.unique_id();
 
     // The page: the formation and its content.
-    let changeset_ids: Vec<String> = changesets
-        .iter()
-        .map(|changeset| changeset.id.to_string())
-        .collect();
-    let view_data = json!({
-        "left": target.id.to_string(),
-        "right": target.id.to_string(),
-        "old": changeset_ids.join(","),
-        "new": changeset_ids.join(","),
-    });
+    let view_data = comparison.view_data(left.id, target.id);
     let key_item = |name: &str, icon: &str, key: &'static str| ListItem {
         icon: Some(icon.to_owned()),
         key_command: Some(key),
@@ -1082,14 +1130,31 @@ pub(crate) async fn render<S: WebState>(
                 return String::new();
             }
         }
-        main.push_str(&diff_detail_box(
-            resources,
+        // `getDiffTabLabels()`: the diff compared with, then the diff shown.
+        let repository_handle = |in_repository: bool| {
             repository
                 .as_ref()
-                .filter(|_| diff_in_repository)
-                .map(|(_, handle)| handle),
-            branch_description(&target, onto.as_deref()).as_deref(),
-        ));
+                .filter(|_| in_repository)
+                .map(|(_, handle)| handle)
+        };
+        let mut detail_tabs = Vec::new();
+        if let Some(diff) = vs_diff.as_ref().filter(|diff| diff.id != target.id) {
+            detail_tabs.push(DetailTab {
+                label: format!("Left (Diff {})", diff.id),
+                repository: repository_handle(versus_in_repository.unwrap_or(false)),
+                branch: branch_description(diff, versus_onto.as_deref()),
+            });
+        }
+        detail_tabs.push(DetailTab {
+            label: if detail_tabs.is_empty() {
+                format!("Diff {}", target.id)
+            } else {
+                format!("Right (Diff {})", target.id)
+            },
+            repository: repository_handle(diff_in_repository),
+            branch: branch_description(&target, onto.as_deref()),
+        });
+        main.push_str(&diff_detail_box(resources, detail_tabs));
         match timeline.render(
             resources,
             &handles,
@@ -1113,7 +1178,7 @@ pub(crate) async fn render<S: WebState>(
                 revision: &revision,
                 action_list_id: &action_list_id,
                 csrf: &viewer.csrf_token,
-                requested: requested.as_deref(),
+                download_uri: &download_uri,
                 filter_new: new_changes.is_some(),
                 can_edit,
                 subscribed: subscribers.contains(&user.phid),
@@ -1137,19 +1202,37 @@ pub(crate) async fn render<S: WebState>(
         // The footer: the anchor, `getOldDiffID()`'s warning, the contents.
         let mut footer = layout::anchor(resources, "toc", true);
         if let Some((title, text)) = new_changes.as_ref().and_then(|new| new.notice) {
+            // "New Changes Shown", with a diff to compare with, is a notice.
+            let severity = if vs_diff.is_some() {
+                "notice"
+            } else {
+                "warning"
+            };
             footer.push_str(&layout::info_view_icon(
                 resources,
-                "warning",
+                severity,
                 Some(title),
                 Some(&escape(text)),
+            ));
+        }
+        if comparison.hidden > 0 {
+            footer.push_str(&layout::info_view_icon(
+                resources,
+                "notice",
+                Some("Showing Only Differences"),
+                Some(&escape(&format!(
+                    "This revision modifies {} more files that are hidden because they were not \
+                     modified between selected diffs and they have no inline comments.",
+                    comparison.hidden
+                ))),
             ));
         }
         match contents::contents_box(
             resources,
             &contents_box_id,
-            &target,
+            (&target, vs_diff.as_ref()),
             &diffs,
-            &changesets,
+            changesets,
             &chrome,
             revision.id,
         ) {
@@ -1164,9 +1247,10 @@ pub(crate) async fn render<S: WebState>(
             &contents::ListSource::Revision {
                 target: &target,
                 revision_id: revision.id,
+                vs_map: &comparison.vs_map,
             },
             repository_view.as_ref(),
-            &changesets,
+            changesets,
             formation_id,
         ));
         match comment::render(
@@ -1618,31 +1702,36 @@ async fn other_revisions<S: WebState>(
     Ok(found.is_some())
 }
 
-/// `buildDiffDetailView()`: the diff's repository and branch (the other
-/// fields show nothing).
-fn diff_detail_box(
-    resources: &mut Resources,
-    repository: Option<&Handle>,
-    branch: Option<&str>,
-) -> String {
+/// A tab of the diff detail box: a diff's repository and branch.
+struct DetailTab<'a> {
+    label: String,
+    repository: Option<&'a Handle>,
+    branch: Option<String>,
+}
+
+/// `buildDiffDetailView()`: each diff's repository and branch (the other
+/// fields show nothing), the last tab selected.
+fn diff_detail_box(resources: &mut Resources, tabs: Vec<DetailTab<'_>>) -> String {
     let mut detail = ObjectBox::new();
     detail.header_text = Some("Diff Detail".to_owned());
     detail.background = Some("phui-box-blue-property".to_owned());
-    detail.children = Box::new(|resources: &mut Resources| {
-        layout::tab_group(
-            resources,
-            vec![layout::Tab {
-                key: "0".to_owned(),
-                name: "Diff".to_owned(),
+    detail.children = Box::new(move |resources: &mut Resources| {
+        let selected = tabs.len().saturating_sub(1).to_string();
+        let tabs = tabs
+            .into_iter()
+            .enumerate()
+            .map(|(key, tab)| layout::Tab {
+                key: key.to_string(),
+                name: tab.label,
                 content: Box::new(move |resources: &mut Resources| {
                     let mut properties = Vec::new();
-                    if let Some(handle) = repository {
+                    if let Some(handle) = tab.repository {
                         properties.push((
                             "Repository",
                             crate::hovercard::handle_link(resources, handle, false),
                         ));
                     }
-                    if let Some(branch) = branch {
+                    if let Some(branch) = &tab.branch {
                         properties.push(("Branch", escape(branch)));
                     }
                     if properties.is_empty() {
@@ -1653,10 +1742,9 @@ fn diff_detail_box(
                     }
                 }),
                 color: None,
-            }],
-            "0",
-            true,
-        )
+            })
+            .collect();
+        layout::tab_group(resources, tabs, &selected, true)
     });
     detail.render(resources)
 }
@@ -1666,9 +1754,9 @@ struct CurtainFacts<'a> {
     revision: &'a Revision,
     action_list_id: &'a str,
     csrf: &'a str,
-    /// The `id` of the request, which the download link keeps.
-    requested: Option<&'a str>,
-    /// `/D<id>/new/`, whose path the download link keeps.
+    /// The request's URI with `download=true`.
+    download_uri: &'a str,
+    /// `/D<id>/new/`, where the "New Changes" action is disabled.
     filter_new: bool,
     can_edit: bool,
     subscribed: bool,
@@ -1717,14 +1805,7 @@ fn curtain(
         },
         Action {
             icon: Some("fa-download".to_owned()),
-            ..Action::link(
-                "Download Raw Diff",
-                match (facts.requested, facts.filter_new) {
-                    (_, true) => format!("/D{id}/new/?download=true"),
-                    (Some(requested), false) => format!("/D{id}?id={requested}&download=true"),
-                    (None, false) => format!("/D{id}?download=true"),
-                },
-            )
+            ..Action::link("Download Raw Diff", facts.download_uri)
         },
         Action {
             icon: Some("fa-cog".to_owned()),
@@ -1984,6 +2065,19 @@ fn curtain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diff_parameters_are_plain_ids() {
+        assert_eq!(diff_parameters(None).ok(), Some(None));
+        assert_eq!(
+            diff_parameters(Some("vs=12&id=34")).ok(),
+            Some(Some("34".to_owned()))
+        );
+        assert_eq!(diff_parameters(Some("vs=12")).ok(), Some(None));
+        for query in ["id=012", "vs=1&vs=2", "id=", "large=true", "id=1&", "vs=-1"] {
+            assert!(diff_parameters(Some(query)).is_err(), "{query}");
+        }
+    }
 
     #[test]
     fn bug_numbers_link_to_bugzilla() {

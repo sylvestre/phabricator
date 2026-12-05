@@ -440,14 +440,15 @@ fn check_status(value: i64, lint: bool) -> Result<(&'static str, &'static str, S
 fn history(
     resources: &mut Resources,
     diffs: &[DiffRow],
-    selected: i64,
+    (selected, versus): (i64, Option<i64>),
     chrome: &Chrome,
     revision_id: i64,
     csrf_free_form: impl FnOnce(&mut Resources, String) -> String,
 ) -> Result<String, PageError> {
     resources.require("differential-core-view-css");
     resources.require("differential-revision-history-css");
-    // The diff shown is selected; the latest has no "vs" radio.
+    // The diff shown is selected, and the one compared with (or "Base");
+    // the latest has no "vs" radio.
     let selected = Some(selected);
     let max_id = diffs.last().map_or(0, |diff| diff.id);
     let mut rows = Vec::new();
@@ -486,7 +487,7 @@ fn history(
         });
         let old = (id != Some(max_id)).then(|| {
             let unique = resources.unique_id();
-            let checked = id.is_none();
+            let checked = id == versus;
             let input = phutil_tag(
                 "input",
                 &Attrs::new()
@@ -606,7 +607,7 @@ fn history(
 pub(super) fn contents_box(
     resources: &mut Resources,
     box_id: &str,
-    target: &DiffRow,
+    (target, versus): (&DiffRow, Option<&DiffRow>),
     diffs: &[DiffRow],
     changesets: &[Changeset],
     chrome: &Chrome,
@@ -662,7 +663,8 @@ pub(super) fn contents_box(
                             &content,
                         )
                     };
-                    match history(resources, diffs, target.id, chrome, revision_id, form) {
+                    let selected = (target.id, versus.map(|diff| diff.id));
+                    match history(resources, diffs, selected, chrome, revision_id, form) {
                         Ok(html) => html,
                         Err(error) => {
                             *failure_ref = Some(error);
@@ -834,6 +836,9 @@ pub(crate) enum ListSource<'a> {
     Revision {
         target: &'a DiffRow,
         revision_id: i64,
+        /// What each changeset is compared with (`setVsMap()`): a changeset
+        /// of the other diff, or `-1` for a file only it has.
+        vs_map: &'a [(i64, i64)],
     },
     Commit {
         /// The box's title: the commit's display name.
@@ -859,15 +864,28 @@ pub(crate) enum ListSource<'a> {
 }
 
 impl ListSource<'_> {
-    /// The changeset's reference and the left and right of its metadata.
-    fn reference(&self, index: usize, changeset: &Changeset) -> (String, Value) {
+    /// The changeset's reference and the left and right of its metadata
+    /// (`DifferentialChangesetDetailView`: a comparison shows the other
+    /// diff's changeset on the left, and nothing on the right of a file
+    /// only it has).
+    fn reference(&self, index: usize, changeset: &Changeset) -> (String, Value, Value) {
+        let id = changeset.id.to_string();
         match self {
-            Self::Revision { .. } | Self::Diff { .. } | Self::Standalone { .. } => {
-                let reference = changeset.id.to_string();
-                (reference.clone(), json!(reference))
+            Self::Revision { vs_map, .. } => {
+                match vs_map.iter().find(|(known, _)| *known == changeset.id) {
+                    Some((_, -1)) => (format!("{id}/-1"), json!(id), Value::Null),
+                    Some((_, versus)) => (
+                        format!("{id}/{versus}"),
+                        json!(versus.to_string()),
+                        json!(id),
+                    ),
+                    None => (id.clone(), json!(id), json!(id)),
+                }
             }
+            Self::Diff { .. } | Self::Standalone { .. } => (id.clone(), json!(id), json!(id)),
             Self::Commit { references, .. } => (
                 references.get(index).cloned().unwrap_or_default(),
+                json!(changeset.id),
                 json!(changeset.id),
             ),
         }
@@ -877,23 +895,25 @@ impl ListSource<'_> {
     /// raw files (left, right).
     fn view_uris(&self, reference: &str, changeset: &Changeset) -> Vec<(&'static str, String)> {
         let mut uris = Vec::new();
+        // `appendDefaultQueryParams()`: the reference, encoded.
+        let encoded: String = form_urlencoded::byte_serialize(reference.as_bytes()).collect();
         match self {
             // No standalone URI, no raw files.
             Self::Standalone { .. } => {}
             // No raw files (`setRawFileURIs()`).
             Self::Diff { .. } => uris.push((
                 "standaloneURI",
-                format!("/differential/changeset/?ref={reference}"),
+                format!("/differential/changeset/?ref={encoded}"),
             )),
             Self::Revision { .. } => {
                 uris.push((
                     "standaloneURI",
-                    format!("/differential/changeset/?ref={reference}"),
+                    format!("/differential/changeset/?ref={encoded}"),
                 ));
                 if changeset.change_type != ChangeType::Add {
                     uris.push((
                         "leftURI",
-                        format!("/differential/changeset/?view=old&ref={reference}"),
+                        format!("/differential/changeset/?view=old&ref={encoded}"),
                     ));
                 }
                 if !matches!(
@@ -902,21 +922,21 @@ impl ListSource<'_> {
                 ) {
                     uris.push((
                         "rightURI",
-                        format!("/differential/changeset/?view=new&ref={reference}"),
+                        format!("/differential/changeset/?view=new&ref={encoded}"),
                     ));
                 }
             }
             Self::Commit { render_uri, .. } => {
-                let encoded: String = form_urlencoded::Serializer::new(String::new())
+                let query: String = form_urlencoded::Serializer::new(String::new())
                     .append_pair("ref", reference)
                     .finish();
-                uris.push(("standaloneURI", format!("{render_uri}?{encoded}")));
+                uris.push(("standaloneURI", format!("{render_uri}?{query}")));
                 // The commit's raw files: none on the left.
                 if !matches!(
                     changeset.change_type,
                     ChangeType::Delete | ChangeType::Multicopy
                 ) {
-                    uris.push(("rightURI", format!("{render_uri}?view=r&{encoded}")));
+                    uris.push(("rightURI", format!("{render_uri}?view=r&{query}")));
                 }
             }
         }
@@ -1017,7 +1037,7 @@ pub(crate) fn changeset_list(
     for (index, changeset) in changesets.iter().enumerate() {
         let anchor = anchor_name(changeset);
         let id = format!("diff-{anchor}");
-        let (reference, side) = source.reference(index, changeset);
+        let (reference, left, right) = source.reference(index, changeset);
         // `renderViewOptionsDropdown()`.
         let mut meta = serde_json::Map::new();
         for (key, uri) in source.view_uris(&reference, changeset) {
@@ -1175,8 +1195,8 @@ pub(crate) fn changeset_list(
                 .with(
                     "meta",
                     json!({
-                        "left": side,
-                        "right": side,
+                        "left": left,
+                        "right": right,
                         "renderURI": source.render_uri(),
                         "ref": reference,
                         "autoload": autoload,
