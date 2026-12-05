@@ -22,6 +22,7 @@ use crate::login::request::LoginRequest;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::web_edit;
 
@@ -72,10 +73,97 @@ async fn sees_revision<S: WebState>(
     .is_empty())
 }
 
+/// `GET /herald/test/` in the Phabricator style: the form asking for an
+/// object (`loadTestObject()` before a post), in a box under the
+/// "Test Console" header, with Herald's application menu. Posts (the
+/// dry run, which writes a transcript) and query strings go to PHP.
+async fn phabricator_console<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    uri: &Uri,
+    is_get: bool,
+) -> Result<Response, PageError> {
+    use crate::phui::form::Control;
+    use crate::phui::page::{self, Chrome};
+    use crate::phui::views::{Crumb, Header, ObjectBox};
+
+    if !is_get || uri.query().is_some() {
+        return Err(PageError::Fallback("posts and query parameters"));
+    }
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = crate::phui::Resources::new(0);
+    let controls = vec![
+        // `appendRemarkupInstructions()` of the instructions (the
+        // control wraps them in `phabricator-remarkup`).
+        Control::Instructions(
+            "<p>Enter an object to test rules for, like a \
+             Diffusion commit (e.g., <tt class=\"remarkup-monospaced\">rX123</tt>) or a \
+             Differential revision (e.g., <tt class=\"remarkup-monospaced\">D123</tt>). You \
+             will be shown the results of a dry run on the object.</p>"
+                .to_owned(),
+        ),
+        Control::EditText {
+            label: "Object Name".to_owned(),
+            name: "object_name".to_owned(),
+            value: None,
+            required: true,
+            caption: None,
+        },
+        Control::Submit {
+            value: "Continue".to_owned(),
+        },
+    ];
+    let csrf_token = viewer.csrf_token.clone();
+    let user_name = viewer.user.user_name.clone();
+    let mut form_box = ObjectBox::new();
+    form_box.children = Box::new(move |resources: &mut crate::phui::Resources| {
+        crate::phui::form::form_view_with(resources, &csrf_token, &user_name, None, &[], &controls)
+    });
+    // `PHUITwoColumnView` renders its footer, then its header.
+    let footer = form_box.render(&mut resources);
+    let header = Header {
+        icon: Some("fa-desktop".to_owned()),
+        ..Header::new("Test Console".to_owned())
+    }
+    .render(&mut resources);
+    let body = crate::phui::views::two_column_footer(&mut resources, &header, &footer);
+    let page = page::Page {
+        title: "Test Console".to_owned(),
+        application: &super::search::HERALD,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: "Herald".to_owned(),
+                href: Some("/herald/".to_owned()),
+                icon: Some(super::search::HERALD.icon.to_owned()),
+            },
+            Crumb {
+                name: "Test Console".to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: None,
+        // `HeraldController` builds Herald's menu.
+        application_menu: super::search::ENGINE.navigation(None),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
 /// `GET|POST /herald/test/`.
 pub(crate) async fn test_console<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -83,6 +171,9 @@ pub(crate) async fn test_console<S: WebState>(
 ) -> Result<Response, PageError> {
     viewer.require_application(&*state, APPLICATION).await?;
     let state = state.as_ref();
+    if style == Style::Phabricator {
+        return phabricator_console(state, &viewer, &headers, &uri, method == Method::GET).await;
+    }
     let markup =
         crate::remarkup::render(state, &viewer.user.viewer(), TEST_INSTRUCTIONS, Mode::Html)
             .await?;

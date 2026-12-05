@@ -2750,6 +2750,31 @@ async fn referenced_files_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// Herald's test console: the form asking for an object.
+#[tokio::test]
+async fn the_herald_test_console_renders_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    assert_page_contains(
+        &test_db,
+        "/herald/test/",
+        &[
+            "<title>\u{263f} Test Console</title>",
+            r#"<span class="phui-crumb-name"> Test Console</span>"#,
+            "phui-font-fa fa-desktop phui-header-icon",
+            r#"<form class="" method="POST">"#,
+            r#"<div class="aphront-form-instructions"><div class="phabricator-remarkup"><p>Enter an object to test rules for"#,
+            r#"<label class="aphront-form-label" for="UQ0_0">Object Name<span class="aphront-form-error aphront-form-required">Required</span></label><span class="aphront-form-error aphront-form-required">Required</span>"#,
+            r#"<button type="submit" name="__submit__">Continue</button>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/herald/test/?object_name=D1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "posts and query parameters");
+    test_db.drop_databases().await;
+}
+
 /// A notebook renders later, from the Jupyter engine's Ajax answer.
 #[tokio::test]
 async fn notebooks_render_later_in_the_phabricator_style() {
