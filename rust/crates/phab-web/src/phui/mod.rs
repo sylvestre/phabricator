@@ -16,6 +16,7 @@ pub(crate) mod form;
 pub(crate) mod fuel;
 pub(crate) mod layout;
 pub(crate) mod page;
+pub(crate) mod source;
 pub(crate) mod timeline;
 pub(crate) mod views;
 

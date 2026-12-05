@@ -219,7 +219,24 @@ async fn load_visible<S: WebState>(
         return Err(PageError::NotFound);
     }
     let scope = Scope::new(state, viewer);
-    files::search::visible_files(&scope.request(), candidates)
+    let request = scope.request();
+    // The build logs archived into the file grant it to their viewers.
+    let logs: Vec<Phid> = files::attached_objects(database, &candidates)
+        .await?
+        .into_values()
+        .flatten()
+        .filter(|phid| phid.as_str().get(5..9) == Some("HMCL"))
+        .collect();
+    let others = files::search::OtherObjects {
+        types: vec!["HMCL"],
+        visible: phab_app_harbormaster::web::logs_by_phid(&request, &logs)
+            .await
+            .map_err(method_error)?
+            .into_iter()
+            .map(|log| log.phid)
+            .collect(),
+    };
+    files::search::visible_files_with(&request, candidates, &others)
         .await
         .map_err(method_error)?
         .into_iter()

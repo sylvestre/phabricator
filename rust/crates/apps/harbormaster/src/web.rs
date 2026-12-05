@@ -339,6 +339,18 @@ pub async fn logs_of_targets(
     Query::new(request, clauses, Order::Newest).all().await
 }
 
+/// The logs with these PHIDs the viewer can see.
+pub async fn logs_by_phid(
+    request: &ApiRequest<'_>,
+    phids: &[Phid],
+) -> Result<Vec<Log>, MethodError> {
+    if phids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let clauses = in_clause("log.phid", &storage::phid_strings(phids));
+    Query::new(request, clauses, Order::Newest).all().await
+}
+
 /// The plans with these PHIDs the viewer can see.
 pub async fn plans_by_phid(
     request: &ApiRequest<'_>,

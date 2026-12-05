@@ -2368,7 +2368,8 @@ async fn insert_files(test_db: &TestDatabase) {
         .execute(&format!(
             "INSERT INTO `{{ns}}_file`.file_storageblob (id, data, dateCreated, dateModified) \
              VALUES (2, X'89504e470d0a1a0a00', 1, 1), (3, X'00010203', 1, 1), \
-               (4, 'hello', 1, 1), (5, X'00', 1, 1), (6, X'00', 1, 1), (7, X'00', 1, 1); \
+               (4, 'hello', 1, 1), (5, X'00', 1, 1), (6, X'00', 1, 1), (7, X'00', 1, 1), \
+               (8, 'a <b>\\n', 1, 1); \
              INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
                storageFormat, storageHandle, dateCreated, dateModified, secretKey, metadata, \
                mailKey, viewPolicy, authorPHID) VALUES \
@@ -2384,7 +2385,9 @@ async fn insert_files(test_db: &TestDatabase) {
              (6, 'PHID-FILE-alice', 'alice.bin', 'application/octet-stream', 1, 'blob', 'raw', \
                '6', 1, 1, 'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', '{ALICE_PHID}'), \
              (7, 'PHID-FILE-log', 'log.bin', 'application/octet-stream', 1, 'blob', 'raw', \
-               '7', 1, 1, 'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', NULL); \
+               '7', 1, 1, 'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', NULL), \
+             (8, 'PHID-FILE-source', 'notes.zzz', 'application/octet-stream', 5, 'blob', \
+               'raw', '8', 1, 1, 'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', NULL); \
              INSERT INTO `{{ns}}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
                attachmentMode, dateCreated, dateModified) VALUES \
              ('PHID-DREV-one', 'PHID-FILE-attached', NULL, 'attach', 1, 1), \
@@ -2461,14 +2464,38 @@ async fn file_pages_render_in_both_styles() {
         ],
     )
     .await;
+    // Text shown first by the PDF engine (a viewable MIME type).
     for (path, reason) in [
-        ("/F4", "text documents"),
-        ("/F7", "files attached to other objects"),
+        ("/F4", "a document engine Rust doesn't run"),
         ("/F2?x=1", "query parameters"),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    // Text the source engine shows: no lexer for `.zzz`, so the text is
+    // escaped as PHP's fallback does.
+    let response = get(&test_db, "/F8", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains(
+            "<div class=\"document-engine-text\"><div class=\"phabricator-source-code-container\">\
+             <table class=\"phabricator-source-code-view remarkup-code PhabricatorMonospaced\" \
+             data-sigil=\"phabricator-source has-symbols\" data-meta=\"0_"
+        ),
+        "{page}"
+    );
+    assert!(
+        page.contains(
+            "<tr><th class=\"phabricator-source-line\"><a data-n=\"1\"></a></th><td \
+             class=\"phabricator-source-code\">a &lt;b&gt;\n</td></tr>"
+        ),
+        "{page}"
+    );
+    // A file archiving a build log the viewer can't see: the log isn't
+    // listed.
+    let response = get(&test_db, "/F7", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
     // PHP draws its 404 page.
     let response = get(&test_db, "/F99", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);

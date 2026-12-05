@@ -14,11 +14,13 @@
 //! Left to PHP (`421`), on top of what the chrome can't draw
 //! ([`crate::phui::page::Chrome`]) and what [`ObjectCurtain`] doesn't draw:
 //! query strings, authors Rust can't show, temporary and partial files,
-//! files attached to objects other than revisions, files with
+//! files attached to objects other than revisions and build logs, files with
 //! transactions, chunked files and storage Rust doesn't read, view
-//! policies other than global ones, MIME types with capitals, text (the
-//! source engine highlights with Pygments), and PDFs (the PDF engine
-//! renders a `PhabricatorFileLinkView`).
+//! policies other than global ones, MIME types with capitals, PDFs (the PDF
+//! engine renders a `PhabricatorFileLinkView`) and text other engines than
+//! the source engine show first (JSON, Jupyter notebooks, Remarkup). The
+//! source engine highlights text with Pygments, as PHP does
+//! ([`crate::syntax`]).
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -46,26 +48,38 @@ use crate::viewer::WebUser;
 /// whether it is text.
 const SNIPPET_LENGTH: usize = 1024 * 1024;
 
-/// The document engines which can render files that aren't text, in the
-/// order `getAllEngines()` loads them (the class map's, depth first).
+/// The document engines, in the order `getAllEngines()` loads them (the
+/// class map's, depth first: the text engines after `Remarkup`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Engine {
     Audio,
     Hexdump,
     Image,
+    Jupyter,
     Pdf,
+    Remarkup,
+    Json,
+    Source,
     Video,
     Void,
 }
 
-const ENGINES: [Engine; 6] = [
+const ENGINES: [Engine; 10] = [
     Engine::Audio,
     Engine::Hexdump,
     Engine::Image,
+    Engine::Jupyter,
     Engine::Pdf,
+    Engine::Remarkup,
+    Engine::Json,
+    Engine::Source,
     Engine::Video,
     Engine::Void,
 ];
+
+/// `DifferentialChangesetParser::HIGHLIGHT_BYTE_LIMIT`: the source engine
+/// doesn't highlight larger documents.
+const HIGHLIGHT_BYTE_LIMIT: usize = 262_144;
 
 impl Engine {
     /// `getDocumentEngineKey()`.
@@ -74,7 +88,11 @@ impl Engine {
             Self::Audio => "audio",
             Self::Hexdump => "hexdump",
             Self::Image => "image",
+            Self::Jupyter => "jupyter",
             Self::Pdf => "pdf",
+            Self::Remarkup => "remarkup",
+            Self::Json => "json",
+            Self::Source => "source",
             Self::Video => "video",
             Self::Void => "void",
         }
@@ -86,7 +104,11 @@ impl Engine {
             Self::Audio => "View as Audio",
             Self::Hexdump => "View as Hexdump",
             Self::Image => "View as Image",
+            Self::Jupyter => "View as Jupyter Notebook",
             Self::Pdf => "View as PDF",
+            Self::Remarkup => "View as Remarkup",
+            Self::Json => "View as JSON",
+            Self::Source => "View as Source",
             Self::Video => "View as Video",
             Self::Void => return None,
         })
@@ -98,7 +120,11 @@ impl Engine {
             Self::Audio => "fa-file-sound-o",
             Self::Hexdump => "fa-microchip",
             Self::Image => "fa-file-image-o",
+            Self::Jupyter => "fa-sun-o",
             Self::Pdf => "fa-file-pdf-o",
+            Self::Remarkup => "fa-file-text-o",
+            Self::Json => "fa-database",
+            Self::Source => "fa-code",
             Self::Video => "fa-film",
             Self::Void => "fa-file",
         }
@@ -110,31 +136,51 @@ impl Engine {
             Self::Audio | Self::Video | Self::Void => None,
             Self::Hexdump => Some(1024 * 1024),
             Self::Image => Some(1024 * 1024 * 64),
-            Self::Pdf => Some(1024 * 1024 * 8),
+            Self::Jupyter | Self::Pdf | Self::Remarkup | Self::Json | Self::Source => {
+                Some(1024 * 1024 * 8)
+            }
         }
     }
 
     /// `getContentScore()`.
-    fn content_score(self) -> i64 {
+    fn content_score(self, kind: &Kind) -> i64 {
+        let by_name = |named: bool| if named { 2000 } else { 500 };
         match self {
-            Self::Hexdump => 500,
             Self::Void => 1000,
+            Self::Source => 1500,
             Self::Video => 2500,
             Self::Audio | Self::Image | Self::Pdf => 2000,
+            Self::Jupyter => by_name(kind.names.ipynb),
+            Self::Remarkup => by_name(kind.names.remarkup),
+            Self::Json if kind.names.json => 2000,
+            Self::Json if kind.json => 1750,
+            Self::Hexdump | Self::Json => 500,
         }
     }
 
-    /// `canRenderDocumentType()` of a file which isn't text.
+    /// `canRenderDocumentType()`.
     fn can_render(self, kind: &Kind) -> bool {
         match self {
             Self::Audio => kind.audio,
             Self::Hexdump | Self::Void => true,
             Self::Image => kind.image,
+            Self::Jupyter => kind.json,
             // Mozilla's PDF engine takes the base class's check: a
             // viewable MIME type.
             Self::Pdf => kind.viewable,
+            Self::Remarkup | Self::Json | Self::Source => kind.text,
             Self::Video => kind.video,
         }
+    }
+
+    /// `canConfigureEncoding()`: the text engines.
+    fn can_encode(self) -> bool {
+        matches!(self, Self::Json | Self::Source)
+    }
+
+    /// `canConfigureHighlighting()` and `canBlame()`: the source engine.
+    fn is_source(self) -> bool {
+        self == Self::Source
     }
 
     /// `canRenderCompleteDocument()`.
@@ -158,7 +204,7 @@ impl Engine {
         } else {
             2
         };
-        (limit_score, -self.content_score())
+        (limit_score, -self.content_score(kind))
     }
 
     /// `getViewAsIconIcon()`.
@@ -171,7 +217,38 @@ impl Engine {
     }
 }
 
-/// What the engines ask of a file which isn't text.
+/// The names some engines prefer (`.json`, `.ipynb`, `.remarkup`).
+#[derive(Debug, Clone, Copy, Default)]
+struct Names {
+    /// `/\.json\z/`.
+    json: bool,
+    /// `/\.ipynb\z/i`.
+    ipynb: bool,
+    /// `/\.remarkup\z/i`.
+    remarkup: bool,
+}
+
+impl Names {
+    fn of(name: &str) -> Self {
+        // PHP's patterns, on bytes: `.json` is case-sensitive.
+        let ends_with = |suffix: &str, caseless: bool| {
+            name.len() >= suffix.len()
+                && name.is_char_boundary(name.len() - suffix.len())
+                && if caseless {
+                    name[name.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+                } else {
+                    name[name.len() - suffix.len()..] == *suffix
+                }
+        };
+        Self {
+            json: ends_with(".json", false),
+            ipynb: ends_with(".ipynb", true),
+            remarkup: ends_with(".remarkup", true),
+        }
+    }
+}
+
+/// What the engines ask of a file.
 #[derive(Debug, Clone, Copy, Default)]
 #[expect(clippy::struct_excessive_bools, reason = "the file's kinds")]
 struct Kind {
@@ -180,22 +257,83 @@ struct Kind {
     image: bool,
     audio: bool,
     video: bool,
+    /// `isProbablyText()`.
+    text: bool,
+    /// `isProbablyJSON()`.
+    json: bool,
+    names: Names,
     byte_size: u64,
 }
 
 impl Kind {
-    /// The file's kinds. Its MIME type must be lowercase: PHP's document
-    /// refs lowercase it, the file's own checks don't.
-    fn of(file: &File, config: &Config) -> Result<Self, PageError> {
+    /// The file's kinds, from its first `snippet` bytes. Its MIME type
+    /// must be lowercase: PHP's document refs lowercase it, the file's own
+    /// checks don't.
+    fn of(file: &File, config: &Config, snippet: &[u8]) -> Result<Self, PageError> {
         if file.mime_type.chars().any(char::is_uppercase) {
             return Err(PageError::Fallback("MIME types with capitals"));
         }
+        let text = !snippet.contains(&0);
         Ok(Self {
             viewable: file.is_viewable_in_browser(config),
             image: file.is_viewable_image(config),
             audio: file.is_audio(config),
             video: file.is_video(config),
+            text,
+            json: text && is_probably_json(snippet, file.byte_size)?,
+            names: Names::of(&file.name),
             byte_size: file.byte_size,
+        })
+    }
+}
+
+/// `isProbablyJSON()` of text: the snippet is the whole file, and
+/// `phutil_json_decode()` reads an object or a list from it.
+fn is_probably_json(snippet: &[u8], byte_size: u64) -> Result<bool, PageError> {
+    if u64::try_from(snippet.len()).unwrap_or(u64::MAX) < byte_size {
+        return Ok(false);
+    }
+    match serde_json::from_slice::<Value>(snippet) {
+        Ok(value) => Ok(value.is_object() || value.is_array()),
+        // serde nests less deeply than PHP's `json_decode()`.
+        Err(error) if error.to_string().contains("recursion limit") => Err(PageError::Fallback(
+            "JSON documents nested too deeply for Rust",
+        )),
+        Err(_) => Ok(false),
+    }
+}
+
+/// The source engine's document (`PhabricatorSourceDocumentEngine`): its
+/// messages and its lines, highlighted with Pygments unless the file is
+/// larger than [`HIGHLIGHT_BYTE_LIMIT`]. Runs Pygments: call it from a
+/// blocking task.
+#[derive(Debug, Clone, Default)]
+struct SourceText {
+    messages: String,
+    lines: Vec<String>,
+}
+
+impl SourceText {
+    fn new(name: &str, data: &[u8], config: &Config) -> Result<Self, PageError> {
+        if data.len() > HIGHLIGHT_BYTE_LIMIT {
+            let message = format!(
+                "This file is larger than {}, so syntax highlighting was skipped.",
+                files::format_bytes(u64::try_from(HIGHLIGHT_BYTE_LIMIT).unwrap_or(u64::MAX))
+            );
+            return Ok(Self {
+                messages: div("document-engine-error", &escape(&message)),
+                lines: crate::phui::source::split_lines(&phab_remarkup::Markup::text(data)),
+            });
+        }
+        // `highlightWithFilename()`.
+        let engine = crate::syntax::engine(config)?;
+        let language = engine.language_from_filename(name.as_bytes());
+        let content = engine
+            .highlight_source(language.as_deref(), data)
+            .map_err(|unsupported| PageError::Fallback(unsupported.0))?;
+        Ok(Self {
+            messages: String::new(),
+            lines: crate::phui::source::split_lines(&content),
         })
     }
 }
@@ -215,10 +353,11 @@ fn engines_for(kind: &Kind) -> Vec<Engine> {
 /// renders: the image, audio, video and void engines (the hexdump engine
 /// never comes first, after the void one).
 fn document(
+    resources: &mut Resources,
     engine: Engine,
     kind: &Kind,
-    file: &File,
-    config: &Config,
+    (file, config): (&File, &Config),
+    source_text: Option<&SourceText>,
 ) -> Result<String, PageError> {
     if !engine.can_render_complete(kind) && !engine.can_render_partial() {
         return Ok(format!(
@@ -271,7 +410,13 @@ fn document(
             "document-engine-message",
             "No document engine can render the contents of this file.",
         ),
-        Engine::Hexdump | Engine::Pdf => {
+        // `newTextDocumentContent()`, without an encoding message.
+        Engine::Source => {
+            let text = source_text.ok_or(PageError::Fallback("text Rust didn't highlight"))?;
+            let view = crate::phui::source::render(resources, &text.lines, None);
+            format!("{}{}", text.messages, div("document-engine-text", &view))
+        }
+        Engine::Hexdump | Engine::Pdf | Engine::Jupyter | Engine::Remarkup | Engine::Json => {
             return Err(PageError::Fallback("a document engine Rust doesn't run"));
         }
     })
@@ -281,9 +426,9 @@ fn document(
 /// document, in a box whose header renders later.
 fn document_box(
     resources: &mut Resources,
-    file: &File,
-    config: &Config,
+    (file, config): (&File, &Config),
     kind: &Kind,
+    source: Option<&SourceText>,
 ) -> Result<ObjectBox<'static>, PageError> {
     let engines = engines_for(kind);
     let engine = *engines
@@ -304,15 +449,21 @@ fn document_box(
             "engineURI": format!("/file/document/{key}/{}/", file.phid),
             "viewURI": format!("/file/view/{}/{key}/", file.id),
             "loadingMarkup": div("document-engine-loading", &format!("{spinner}Loading...")),
-            "canEncode": false,
-            "canHighlight": false,
-            "canBlame": false,
+            "canEncode": candidate.can_encode(),
+            "canHighlight": candidate.is_source(),
+            "canBlame": candidate.is_source(),
         }));
     }
     let viewport_id = resources.unique_id();
     let control_id = resources.unique_id();
-    let content = document(engine, kind, file, config)?;
-    resources.init_behavior_with("document-engine", json!({ "controlID": control_id }));
+    let content = document(resources, engine, kind, (file, config), source)?;
+    // An engine which can blame loads it next (`'next' => 'blame'`).
+    let behavior = if engine.is_source() {
+        json!({ "controlID": control_id, "next": "blame" })
+    } else {
+        json!({ "controlID": control_id })
+    };
+    resources.init_behavior_with("document-engine", behavior);
     let viewport = phutil_tag(
         "div",
         &Attrs::new().with("id", &viewport_id),
@@ -481,12 +632,12 @@ async fn load_attachments<S: WebState>(
             ))
         })
         .collect::<Result<_, phab_db::DbError>>()?;
-    if rows
-        .iter()
-        .any(|(object, _)| object.phid_type() != PhidType::REVISION)
-    {
+    // Revisions, and the build logs archived into files.
+    if rows.iter().any(|(object, _)| {
+        object.phid_type() != PhidType::REVISION && object.as_str().get(5..9) != Some("HMCL")
+    }) {
         return Err(PageError::Fallback(
-            "files attached to objects other than revisions",
+            "files attached to objects other than revisions and build logs",
         ));
     }
     let objects: Vec<Phid> = rows.iter().map(|(object, _)| object.clone()).collect();
@@ -603,13 +754,20 @@ pub(crate) async fn render<S: WebState>(
     if storage.engine != ENGINE_BLOB || storage.format != FORMAT_RAW {
         return Err(PageError::Fallback("storage Rust doesn't describe"));
     }
-    // `isProbablyText()`: text goes to the source engine, which
-    // highlights with Pygments.
     let data = storage.load_data(database).await.map_err(method_error)?;
-    if !data[..data.len().min(SNIPPET_LENGTH)].contains(&0) {
-        return Err(PageError::Fallback("text documents"));
-    }
-    let kind = Kind::of(&file, config)?;
+    let kind = Kind::of(&file, config, &data[..data.len().min(SNIPPET_LENGTH)])?;
+    // The source engine highlights text with Pygments, when it shows
+    // first.
+    let source = if engines_for(&kind).first() == Some(&Engine::Source) {
+        let (name, config) = (file.name.clone(), config.clone());
+        Some(
+            tokio::task::spawn_blocking(move || SourceText::new(&name, &data, &config))
+                .await
+                .map_err(|error| PageError::Internal(Box::new(error)))??,
+        )
+    } else {
+        None
+    };
     let policy = view_policy(&file, config)?;
     let dimensions = dimensions(&file)?;
     // `hasAutomaticCapability()` and `isAutomaticallySubscribed()`: the
@@ -639,7 +797,7 @@ pub(crate) async fn render<S: WebState>(
     // `setTransactionTimeline()` the comment its own.
     let action_list_id = resources.unique_id();
     let comment_id = resources.unique_id();
-    let document_box = document_box(&mut resources, &file, config, &kind)?;
+    let document_box = document_box(&mut resources, (&file, config), &kind, source.as_ref())?;
 
     // `PHUITwoColumnView`: the main column, the curtain, then the header.
     let mut main = document_box.render(&mut resources);
@@ -838,6 +996,36 @@ mod tests {
         );
         let labels: Vec<_> = engines.iter().filter_map(|engine| engine.label()).collect();
         assert_eq!(labels, ["View as Image", "View as PDF", "View as Hexdump"]);
+    }
+
+    /// PHP's order for a text file (a Harbormaster log): the source
+    /// engine first, then the hexdump, Remarkup and JSON engines.
+    #[test]
+    fn text_is_viewed_as_source() {
+        let text = Kind {
+            text: true,
+            byte_size: 1369,
+            ..Kind::default()
+        };
+        assert_eq!(
+            engines_for(&text),
+            [
+                Engine::Source,
+                Engine::Void,
+                Engine::Hexdump,
+                Engine::Remarkup,
+                Engine::Json
+            ]
+        );
+        let json = Kind {
+            json: true,
+            names: Names::of("a.json"),
+            ..text
+        };
+        assert_eq!(engines_for(&json)[0], Engine::Json);
+        assert!(is_probably_json(b"{\"a\": [1]}", 10).unwrap());
+        assert!(!is_probably_json(b"3", 1).unwrap());
+        assert!(!is_probably_json(b"{}", 100).unwrap());
     }
 
     #[test]

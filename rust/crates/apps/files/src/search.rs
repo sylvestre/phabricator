@@ -106,11 +106,32 @@ impl Filters {
     }
 }
 
+/// Objects of other applications files may be attached to, whose
+/// visibility the caller knows (this crate can't load them): their PHID
+/// types (`HMCL`) and those the viewer can see.
+#[derive(Debug, Clone, Default)]
+pub struct OtherObjects {
+    /// The four letters of the PHID types the caller checked.
+    pub types: Vec<&'static str>,
+    /// The objects of those types the viewer can see.
+    pub visible: HashSet<Phid>,
+}
+
+impl OtherObjects {
+    fn checks(&self, phid: &Phid) -> bool {
+        phid.as_str()
+            .get(5..9)
+            .is_some_and(|code| self.types.contains(&code))
+    }
+}
+
 /// The objects of these PHIDs the viewer can see: revisions and
-/// repositories; other objects are left to PHP.
+/// repositories, and the `others` the caller checked; other objects are
+/// left to PHP.
 async fn visible_objects(
     request: &ApiRequest<'_>,
     phids: &[Phid],
+    others: &OtherObjects,
 ) -> Result<HashSet<Phid>, MethodError> {
     let context = request.context;
     let database = &context.database;
@@ -121,13 +142,17 @@ async fn visible_objects(
             .cloned()
             .collect()
     };
-    if phids
-        .iter()
-        .any(|phid| !matches!(phid.phid_type(), PhidType::REVISION | PhidType::REPOSITORY))
-    {
+    if phids.iter().any(|phid| {
+        !matches!(phid.phid_type(), PhidType::REVISION | PhidType::REPOSITORY)
+            && !others.checks(phid)
+    }) {
         return Err(MethodError::Unsupported("files attached to other objects"));
     }
-    let mut visible = HashSet::new();
+    let mut visible: HashSet<Phid> = phids
+        .iter()
+        .filter(|phid| others.visible.contains(*phid))
+        .cloned()
+        .collect();
     let revisions = storage::load_revisions(database, &of_type(PhidType::REVISION)).await?;
     for revision in storage::visible_revisions(
         database,
@@ -162,13 +187,14 @@ async fn visible_objects(
 async fn visible_by_attachment(
     request: &ApiRequest<'_>,
     files: Vec<File>,
+    others: &OtherObjects,
 ) -> Result<Vec<File>, MethodError> {
     let database = &request.context.database;
     let attachments = crate::attached_objects(database, &files).await?;
     let mut objects: Vec<Phid> = attachments.values().flatten().cloned().collect();
     objects.sort();
     objects.dedup();
-    let visible = visible_objects(request, &objects).await?;
+    let visible = visible_objects(request, &objects, others).await?;
     let granted: HashSet<Phid> = files
         .iter()
         .filter(|file| {
@@ -215,6 +241,16 @@ pub async fn visible_files(
     request: &ApiRequest<'_>,
     candidates: Vec<File>,
 ) -> Result<Vec<File>, MethodError> {
+    visible_files_with(request, candidates, &OtherObjects::default()).await
+}
+
+/// [`visible_files()`], with attached objects of other applications the
+/// caller checked.
+pub async fn visible_files_with(
+    request: &ApiRequest<'_>,
+    candidates: Vec<File>,
+    others: &OtherObjects,
+) -> Result<Vec<File>, MethodError> {
     let database = &request.context.database;
     let originals = crate::originals(database, &candidates).await?;
     let original_phids: Vec<Phid> = originals
@@ -229,7 +265,7 @@ pub async fn visible_files(
     {
         return Err(MethodError::Unsupported("thumbnails of thumbnails"));
     }
-    let visible_originals: HashSet<Phid> = visible_by_attachment(request, original_files)
+    let visible_originals: HashSet<Phid> = visible_by_attachment(request, original_files, others)
         .await?
         .into_iter()
         .map(|file| file.phid)
@@ -253,7 +289,7 @@ pub async fn visible_files(
     let mut objects: Vec<Phid> = attachments.values().flatten().cloned().collect();
     objects.sort();
     objects.dedup();
-    let visible = visible_objects(request, &objects).await?;
+    let visible = visible_objects(request, &objects, others).await?;
     let mut granted = thumbnails;
     for file in &kept {
         if attachments

@@ -742,7 +742,7 @@ async fn curtain_dialogs(test_db: &TestDatabase) {
     assert_eq!(
         fallback(
             test_db,
-            "/file/ui/curtain/list/PHID-HMCL-x/",
+            "/file/ui/curtain/list/PHID-PSTE-x/",
             &[("cookie", ALICE)]
         )
         .await,

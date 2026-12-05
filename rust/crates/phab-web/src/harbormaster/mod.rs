@@ -213,6 +213,7 @@ fn type_name(phid: &Phid) -> Option<&'static str> {
         "HMBB" => "Buildable",
         "HMBD" => "Build",
         "HMCP" => "Build Plan",
+        "HMCL" => "Build Log",
         "FILE" => "File",
         "APPS" => "Application",
         _ => return None,
@@ -490,6 +491,20 @@ async fn harbormaster_handles<S: WebState>(
             Handle::plain(
                 format!("Build {}: {}", build.id, build_name(build, &build_plans)),
                 format!("/harbormaster/build/{}/", build.id),
+            ),
+        );
+    }
+
+    // `HarbormasterBuildLogPHIDType`.
+    for log in harbormaster::logs_by_phid(&request, &of_type(phids, "HMCL"))
+        .await
+        .map_err(method_error)?
+    {
+        found.insert(
+            log.phid.clone(),
+            Handle::plain(
+                format!("Build Log {}", log.id),
+                format!("/harbormaster/log/view/{}/", log.id),
             ),
         );
     }
