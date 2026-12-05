@@ -2268,10 +2268,10 @@ as the table says.
 | 13 | `/policy/explain/PHID-APPS-…/<capability>/`, `/policy/edit/…/` | The explanations of applications' and revisions' policies ported 2026-12-08 (revisions' now routed); the custom policy dialog fails in PHP as a page (it is an Ajax dialog), so it stays PHP's | an application's policies, a revision's header; custom policies on edit forms |
 | 14 | `/help/keyboardshortcut/`, `/help/documentation/<application>/` | The documentation ported 2026-12-08; the shortcuts as a page are PHP's `400` (an Ajax dialog) | "?" and the help menu |
 | 15 | `/notification/clear/`, `/notification/panel/` as a page | The dialog ported 2026-12-08; the panel is an Ajax answer (already Rust's) | "Mark All Read" |
-| 16 | `/diffusion/commit/[query/<key>/]`, `/diffusion/identity/…`, `/diffusion/{lint,external}/`, `/{repo}/{clone,compare,change,uri/view,manage}/…` | Modern only (Diffusion's lists and repository management); files of a repository are the document engines' | Diffusion, which Mozilla's reviewers rarely browse (Searchfox) |
-| 17 | `/herald/{test,new,create}/`, `/herald/webhook/…` | Modern only: the test console, the rule creation forms and webhooks | Herald's administrators |
-| 18 | `/dashboard/…`, `/W<id>`, `/portal/…`, `/home/menu/view/<id>/`, `/project/<id>/item/view/…`, `/favorites/`, menu reordering | Modern only: dashboards, portals and profile menu items; the development database has none to compare against | custom menus |
-| 19 | `/file/{info,transforms}/…`, `/file/document/…`, `/file/ui/curtain/list/…`, `/file/iconset/…/select/`, `/file/upload/` | Modern only: file details, document engines and the icon chooser | file links and uploads |
+| 16 | `/diffusion/commit/[query/<key>/]`, `/diffusion/identity/…`, `/diffusion/{lint,external}/`, `/{repo}/{clone,compare,change,uri/view,manage}/…` | Modern only (Diffusion's lists and repository management); files of a repository are the document engines'; Identities' list (`/diffusion/identity/`) ported 2026-12-08 (later); the rest is modern only | Diffusion, which Mozilla's reviewers rarely browse (Searchfox) |
+| 17 | `/herald/{test,new,create}/`, `/herald/webhook/…` | Modern only: the test console, the rule creation forms and webhooks; The webhook lists and the test console's first form ported 2026-12-08 (later); rule creation forms and the console's posts are PHP's | Herald's administrators |
+| 18 | `/dashboard/…`, `/W<id>`, `/portal/…`, `/home/menu/view/<id>/`, `/project/<id>/item/view/…`, `/favorites/`, menu reordering | Modern only: dashboards, portals and profile menu items; the development database has none to compare against; Not started on 2026-12-08 (later) either | custom menus |
+| 19 | `/file/{info,transforms}/…`, `/file/document/…`, `/file/ui/curtain/list/…`, `/file/iconset/…/select/`, `/file/upload/` | Modern only: file details, document engines and the icon chooser; The icon picker and "Referenced Files" ported 2026-12-08 (later), and notebooks on `/F<id>` with the Jupyter engine's Ajax answer | file links and uploads |
 | 20 | `/transactions/{history,raw,edit,remove}/<xact>/`, `/transactions/{new,old}/…`, `/transactions/editengine/…` | The comment dialogs and the custom policy values ported 2026-12-08 (revision comments; inline comments' histories, deleted comments and MFA are PHP's); `/transactions/showolder/` is an Ajax answer; the form configurations are modern only | editing one's comments; administrators |
 | 21 | `/applications/…`, `/conduit/…`, `/daemon/bulk/`, `/spaces/…`, `/S<id>`, `/mail/detail/<id>/`, `/readonly/…`, `/typeahead/help/…`, `/search/edit/…`, `/reviewhelper/request/<id>/`, `/auth/session/downgrade/`, `/people/logs/<id>/`, `/people/disapprove/<id>/`, `/harbormaster/` lists, plans and logs | Modern only | administrators and developers |
 
@@ -2707,3 +2707,82 @@ order; the table says what each row leaves.
 - Left to PHP, and why: rows 16–19 and the rest of row 21 are not started; row 18 has no
   dashboards or portals in the development data, and row 19's "Referenced Files" dialog only
   five attachments, all of a repository.
+
+## 2026-12-08 (later): edited comments in feed stories, Jupyter notebooks, and survey rows 16, 17 and 19 in the Phabricator style
+
+- **Edited comments in feed stories** (the open point of 2026-12-08). PHP renders a story's
+  comments through its markup cache, whose key (`PhabricatorFeedStory::getMarkupFieldKey()`:
+  `feed:<chronological key>:comment/<transaction ID>@<engine version>@<rules digest>`) doesn't
+  name the comment's version: once a story rendered, it keeps the version it rendered then,
+  however the comment is edited later; a story first rendered after an edit shows the edit.
+  `phab_app_feed::story::load_visible()` now picks the latest version created before the
+  story's cache entry (the current one without an entry), so the feed, `/feed/<key>/`, the home
+  page, profiles, project profiles, `/notification/` and the notification menu show what PHP
+  shows; an entry cached in the second of an edit (either version) goes to PHP. Removed and
+  emptied comments have no body, whatever was cached (no markup field), as before. Checked
+  against every other place Rust renders a comment from a story or a transaction: the revision
+  timeline and the comment dialogs render the transaction's current comment (their cache key
+  names the comment's PHID, so a version), `feed.for_email` and the publish worker's mail read
+  the current version as PHP does (no cache); nothing else needed changing. Cases created on the
+  copy through PHP's comment edit and remove controllers (bob's D1 comment and emilio's D9141
+  ones edited after PHP cached their stories, one after its cache entry was deleted,
+  valentin's removed and emptied ones, D9144's edited twice): `EDITED_COMMENT_PAGES`.
+- **Jupyter notebooks** (`jupyter.rs`): `PhabricatorJupyterDocumentEngine` byte for byte.
+  - On `/F<id>`, the engine shows first for `.ipynb` JSON and renders later
+    (`shouldRenderAsync()`: "Rendering Jupyter Notebook...", `next: render`); every candidate's
+    `loadingMarkup` now has its engine's text. The engine's Ajax answer
+    (`/file/document/jupyter/<phid>/`, `newDocumentContent()`): Markdown as text, code
+    highlighted with Pygments as Python or a `%%` magic's language (the magic line as a
+    `language-tag`), outputs (images as data URIs, streams, text, and HTML or JavaScript
+    escaped, as `phutil_tag()` escapes strings, stderr's class), and PHP's messages for
+    notebooks of another format, without `nbformat` or cells, or JSON lists.
+  - In changesets: the Ajax answer of a notebook changeset (`renderDocumentEngineBlocks()` of
+    both renderers): `newDiffBlocks()` (Markdown split in paragraphs, code in lines and
+    outputs, other cells whole), aligned by `PhabricatorDocumentEngineBlocks::newTwoUpLayout()`
+    (`phab_diff::blocks`: their difference hashes as lines through `diff`, the visible mask of
+    blocks with two of context), each block's content view, and the block diffs of changed rows
+    (`newBlockDiffViews()`: prose diffs of paragraphs, intraline diffs applied to the
+    highlighted lines, raw cells through `PhutilJSON::encodeFormatted()`), the gaps' "Show All
+    N Blocks" links, revealed rows and ranges; the state's `responseDocumentEngineKey` is
+    `jupyter`, and no highlighting message shows under the shield.
+  - Left to PHP: raw cells and values PHP casts or warns about (non-string cell types, float
+    counts, outputs without data), notebooks PHP explains with a message in a diff,
+    notebooks with inline comments, in comparisons or on the standalone changeset page, ranges
+    in the unified renderer (PHP indexes the sliced layout by position), and `?engine=`.
+  - Created on the copy through PHP's Conduit (`rust/scripts/seed-dev-notebooks.py`: five
+    notebooks as files, F149 to F153, and with `--diff` diff 9250 with a changed, an added and
+    a deleted notebook, changesets 92011 to 92013): `parity/ajax/file-notebooks.json` (5 same,
+    2 left to PHP), `parity/ajax/notebook-changesets.json` (9 same, 1 left to PHP, for alice,
+    emilio, valentin and bob), `NOTEBOOK_PAGES`.
+- **Survey rows 16, 17 and 19** (2026-12-05 evening), what can be exact:
+  - `/diffusion/identity/`, `/diffusion/identity/query/all/` (`diffusion/identity_search.rs`):
+    the identities newest first, with the users they match or are assigned to ("Explicitly
+    Unassigned"), the search form's tokenizers and the "Create Identity" crumb.
+  - `/herald/webhook/`, `/herald/webhook/query/{active,all}/` (`herald/webhook_search.rs`):
+    the webhooks the viewer can see, with their URI and status, under Herald's "Webhooks"
+    crumb with Herald's application menu; viewers who can create webhooks go to PHP. The
+    development data has none: four were created on the copy through PHP's edit engine
+    (firehose, enabled, disabled, one only administrators see).
+  - `/herald/test/` (`herald/test_console.rs`): the console's first form; its posts (the dry run
+    writes a transcript) stay PHP's in this style.
+  - `/file/iconset/<key>/select/` (`files/iconset.rs`): the icon picker's dialog as a page (the
+    icons of projects, users, profile menu items and dashboards, a line break after each row of
+    the square grid); `/file/ui/curtain/list/<phid>/` (`files/curtain.rs`): "Referenced Files"
+    as a page (D9144's references to F149 and F150 were created on the copy with
+    `differential.createcomment`); a repository's temporary files, which PHP shows through the
+    repository, go to PHP.
+  - Not done: row 18 (dashboards, portals, menu items: no data was created), the rest of row 16
+    (commit lists, lint, clone, compare and repository management) and of row 19 (file details
+    and transforms, the other document engines), and row 17's rule creation forms.
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database
+  (its own MySQL, PHP from the `phabricator-phabricator` image, nginx with `rust/nginx`, the
+  Rust service of this branch run as uid 10001), as alice, emilio, valentin and bob. Full
+  `page-compare.py --style phabricator` runs with `--imported` (R2 imported on the copy):
+  alice 484 same, 36 PHP's; emilio and valentin 342/118; bob 269/78; the one difference of each
+  was the repository's temporary files of "Referenced Files", since left to PHP (above). Without
+  `--imported` (on the same copy): alice 470 same, 37 PHP's; emilio and valentin 328/119; bob 255/79; 0 different (after the fix). No D9115 emoji difference shows on this
+  copy. Workspace tests with MySQL: 1917 passed.
+- `page-compare.py` lists `EDITED_COMMENT_PAGES`, `NOTEBOOK_PAGES` and `SURVEY_PAGES` for every
+  viewer; they name objects created on the copy (the files and diff of
+  `seed-dev-notebooks.py`, the webhooks, the edits): on the development stack they compare
+  their unedited or missing versions.

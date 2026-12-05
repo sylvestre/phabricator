@@ -199,6 +199,11 @@ class PhabricatorPagesTest(unittest.TestCase):
         self.assertIn("/F149", page_compare.PHABRICATOR_PAGES)
         self.assertIn("/F153", page_compare.VIEWER_PAGES["bob"])
 
+    def test_survey_pages_are_checked(self):
+        for name in ("alice", "emilio", "valentin", "bob"):
+            self.assertIn("/herald/webhook/", page_compare.VIEWER_PAGES[name], name)
+            self.assertIn("/diffusion/identity/", page_compare.VIEWER_PAGES[name], name)
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

@@ -378,6 +378,20 @@ READ_ONLY_PAGES = [f"/readonly/{reason}/"
 # which render later from the Jupyter engine's Ajax answer.
 NOTEBOOK_PAGES = ["/F149", "/F150", "/F151", "/F152", "/F153", "/file/view/149/"]
 
+# Survey rows 16, 17 and 19: Diffusion's identities, Herald's webhooks
+# (created on a copy through PHP's edit engine: the development data has
+# none) and test console, the icon picker's dialogs, and the "Referenced
+# Files" dialogs of repositories and of D9144 (whose comment on a copy
+# references F149 and F150).
+SURVEY_PAGES = [
+    "/diffusion/identity/", "/diffusion/identity/query/all/", "/herald/webhook/",
+    "/herald/webhook/query/active/", "/herald/webhook/query/all/", "/herald/test/",
+] + [f"/file/iconset/{key}/select/" for key in (
+    "projects", "people", "profilemenuitem", "dashboards")] + [
+    f"/file/ui/curtain/list/{phid}/" for phid in (
+        "PHID-REPO-tk2tekowvewl4wfqh24m", "PHID-REPO-paritygit000000",
+        "PHID-DREV-5fgap3ce554j55iyper7")]
+
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):
 # PHP's feed shows the version its markup cache kept, whose key doesn't
@@ -421,7 +435,8 @@ PHABRICATOR_PAGES = [
      + HELP_PAGES
      + READ_ONLY_PAGES
      + EDITED_COMMENT_PAGES
-     + NOTEBOOK_PAGES)
+     + NOTEBOOK_PAGES
+     + SURVEY_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -440,7 +455,8 @@ VIEWER_PAGES = {
     + HELP_PAGES
     + READ_ONLY_PAGES
     + EDITED_COMMENT_PAGES
-    + NOTEBOOK_PAGES,
+    + NOTEBOOK_PAGES
+    + SURVEY_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
@@ -454,7 +470,8 @@ VIEWER_PAGES = {
     + HELP_PAGES
     + READ_ONLY_PAGES
     + EDITED_COMMENT_PAGES
-    + NOTEBOOK_PAGES,
+    + NOTEBOOK_PAGES
+    + SURVEY_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
@@ -470,7 +487,8 @@ VIEWER_PAGES = {
     + HELP_PAGES
     + READ_ONLY_PAGES
     + EDITED_COMMENT_PAGES
-    + NOTEBOOK_PAGES,
+    + NOTEBOOK_PAGES
+    + SURVEY_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,
