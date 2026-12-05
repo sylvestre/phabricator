@@ -1370,12 +1370,13 @@ async fn the_revision_page_shows_the_code_and_navigation_php_cached() {
              SET content = 'See {nav icon=tags, name=Tags}:\n```lang=rust\nfn main() {}\n```'",
         )
         .await;
-    // PHP highlights code with Pygments, and renders navigation sequences
-    // as it marks the text up: without its cache, the page is PHP's.
+    // PHP renders navigation sequences as it marks the text up: without
+    // its cache, the page is PHP's (code blocks are highlighted as PHP
+    // would, with Pygments).
     let response = get(&test_db, "/D2", Some(ALICE)).await;
     assert_eq!(
         fallback_reason(&response),
-        "code blocks PHP hasn't highlighted"
+        "navigation sequences PHP hasn't cached"
     );
     let highlighted = r#"<span class="k">fn</span> <span class="nf">main</span>() {}"#;
     let nav = r#"<span class="remarkup-nav-sequence"><span class="phui-tag-view phui-tag-type-shade phui-tag-grey phui-tag-shade phui-tag-icon-view "><span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-tags" data-meta="0_99" aria-hidden="true"></span>Tags</span></span></span>"#;
