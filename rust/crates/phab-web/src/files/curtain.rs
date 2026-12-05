@@ -29,10 +29,12 @@ use super::{APPLICATION, FileDialog};
 use crate::error::PageError;
 use crate::harbormaster::{self, Handle, Scope};
 use crate::login::request::LoginRequest;
+use crate::phui::views::{Dialog, LazyHtml, ObjectBox, ObjectItem, ObjectList};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
-use crate::system::{Body, Item, Link, List, PageBuilder, Section, SystemPage};
+use crate::style::Style;
+use crate::system::{Body, Item, Link, List, PageBuilder, Section};
 use crate::transactions;
 use crate::viewer::WebUser;
 
@@ -95,9 +97,11 @@ pub(super) async fn visible_object<S: WebState>(
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(phid): Path<String>,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
     let state = state.as_ref();
     if transactions::is_ajax(uri.query()) {
         return Err(PageError::Fallback("a workflow request"));
@@ -127,13 +131,57 @@ pub(crate) async fn list<S: WebState>(
         })
         .collect();
     let close = object.uri.clone().unwrap_or_default();
+    if style == Style::Phabricator {
+        if uri.query().is_some() {
+            return Err(PageError::Fallback("query parameters"));
+        }
+        // The dialog as a page, its object list in a box.
+        let list = ObjectList {
+            items: attachments
+                .iter()
+                .map(|attachment| {
+                    let handle = harbormaster::handle(&handles, &attachment.file_phid);
+                    ObjectItem {
+                        header: handle.full_name.clone(),
+                        href: handle.uri.clone(),
+                        disabled: handle.closed,
+                        ..ObjectItem::default()
+                    }
+                })
+                .collect(),
+            ..ObjectList::default()
+        };
+        let dialog = Dialog {
+            title: "Referenced Files".to_owned(),
+            submit_uri: Some(uri.path().to_owned()),
+            width_form: true,
+            object_list: true,
+            children: Some(LazyHtml(Arc::new(move |resources| {
+                let mut view = ObjectBox::new();
+                view.object_list = Some(list.clone());
+                view.render(resources)
+            }))),
+            cancel_uri: close,
+            cancel_text: "Close".to_owned(),
+            ..Dialog::default()
+        };
+        return crate::revision_edit_page::application_dialog_page(
+            state,
+            &viewer,
+            &headers,
+            &dialog,
+            (&super::FILES_DIALOG, super::files_crumbs()),
+        )
+        .await;
+    }
     Ok(PageBuilder::new("Referenced Files")
         .section(Section::untitled(Body::List(List {
             items,
             empty: "No data.".to_owned(),
         })))
         .side(Link::new("Close", close).icon("fa-times"))
-        .build(state, &viewer, &uri))
+        .build(state, &viewer, &uri)
+        .into_response())
 }
 
 /// `PhabricatorFileAttachment::MODE_ATTACH`.

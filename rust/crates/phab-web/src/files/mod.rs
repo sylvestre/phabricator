@@ -59,6 +59,22 @@ use crate::{diff_html, time};
 /// `PhabricatorFilesApplication`.
 const APPLICATION: &str = "PhabricatorFilesApplication";
 
+/// Files, as the pages of its controllers' dialogs show it: their title
+/// has no glyph.
+const FILES_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
+    glyph: "",
+    ..search::FILES
+};
+
+/// The application's crumb, before a dialog's title.
+fn files_crumbs() -> Vec<crate::phui::views::Crumb> {
+    vec![crate::phui::views::Crumb {
+        name: "Files".to_owned(),
+        href: Some("/file/".to_owned()),
+        icon: Some(FILES_DIALOG.icon.to_owned()),
+    }]
+}
+
 /// `PhabricatorApplicationSearchEngine` shows this many results a page.
 const PAGE_SIZE: u32 = 100;
 

@@ -250,12 +250,6 @@ pub(crate) async fn select<S: WebState>(
     Ok(Page(dialog).into_response())
 }
 
-/// Files, as the dialog's page shows it: PHP's title has no glyph.
-const FILES_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
-    glyph: "",
-    ..super::search::FILES
-};
-
 /// The dialog in the Phabricator style, as a page: the buttons of the
 /// icons (without the disabled ones), a line break after each row of a
 /// square grid, with their labels as tooltips.
@@ -319,17 +313,12 @@ async fn phabricator_dialog<S: WebState>(
         cancel_text: "Cancel".to_owned(),
         ..crate::phui::views::Dialog::default()
     };
-    let crumbs = vec![crate::phui::views::Crumb {
-        name: "Files".to_owned(),
-        href: Some("/file/".to_owned()),
-        icon: Some("fa-file".to_owned()),
-    }];
     crate::revision_edit_page::application_dialog_page_in(
         state,
         viewer,
         headers,
         (resources, &dialog),
-        (&FILES_DIALOG, crumbs),
+        (&super::FILES_DIALOG, super::files_crumbs()),
         None,
     )
     .await

@@ -2721,6 +2721,35 @@ async fn icon_set_dialogs_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// The "Referenced Files" dialog of an object, as a page.
+#[tokio::test]
+async fn referenced_files_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_files(&test_db).await;
+    assert_page_contains(
+        &test_db,
+        "/file/ui/curtain/list/PHID-DREV-one/",
+        &[
+            "<title>Referenced Files</title>",
+            r#"<form action="/file/ui/curtain/list/PHID-DREV-one/" method="POST" class="aphront-dialog-view  aphront-dialog-view-width-form aphront-dialog-object-list" role="dialog" data-sigil="jx-dialog">"#,
+            r#"<div class="phui-oi-name"><a href="/F5" class="phui-oi-link" title="F5: attached.bin">F5: attached.bin</a></div>"#,
+            r#"<a href="/D1" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Close</a>"#,
+            r#"<span class="phui-crumb-name"> Referenced Files</span>"#,
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/file/ui/curtain/list/PHID-DREV-one/?x=1",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+    test_db.drop_databases().await;
+}
+
 /// A notebook renders later, from the Jupyter engine's Ajax answer.
 #[tokio::test]
 async fn notebooks_render_later_in_the_phabricator_style() {
