@@ -950,11 +950,16 @@ pub(crate) async fn show<S: WebState>(
         .await;
     }
     if style == Style::Phabricator {
-        if filter_new {
-            return Err(PageError::Fallback("the new changes of a revision"));
-        }
-        return crate::revision_view::render(state.as_ref(), &viewer, headers, revision, query)
-            .await;
+        let new_changes = filter_new.then_some(crate::revision_view::NewChanges { notice });
+        return crate::revision_view::render(
+            state.as_ref(),
+            &viewer,
+            headers,
+            revision,
+            query,
+            new_changes,
+        )
+        .await;
     }
     let diff_phid = target.map(|diff| &diff.phid);
     let mut page = page(state.as_ref(), &viewer, revision, diff_phid, &uri).await?;

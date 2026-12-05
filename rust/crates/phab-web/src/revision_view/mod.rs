@@ -24,10 +24,13 @@
 //! which needs review warns when no reviewer can do it.
 //!
 //! `?id=` shows an older diff of the revision (its reviewers' statuses
-//! and actions stay the latest diff's).
+//! and actions stay the latest diff's). `/D<id>/new/` shows all the changes
+//! with the notice saying why ("No Actions", "No Recent Updates"), or the
+//! page itself when the diff before the viewer's last action is gone.
 //!
 //! Left to PHP (`421`), on top of what the chrome leaves: other query
-//! strings (comparisons, `/new/`), repositories other than Git or
+//! strings (comparisons, and the changes since the viewer's last action of
+//! `/new/`), repositories other than Git or
 //! with symbol languages or sources, diffs of another repository, other
 //! open revisions affecting the same files, base commits Diffusion knows,
 //! reviewers who can't see the revision, stacks, drafts and revisions not
@@ -611,8 +614,15 @@ pub(crate) async fn load_handles<S: WebState>(
     })
 }
 
-/// `GET /D<id>` in the Phabricator style, for a revision the viewer can
-/// see.
+/// `/D<id>/new/` (`filter=new`): the notice `getOldDiffID()` adds to the
+/// page's warnings, when it shows all the changes.
+pub(crate) struct NewChanges {
+    /// The title and the text of the `PHUIInfoView`.
+    pub(crate) notice: Option<(&'static str, &'static str)>,
+}
+
+/// `GET /D<id>` (or `/D<id>/new/`, with `new_changes`) in the Phabricator
+/// style, for a revision the viewer can see.
 #[expect(
     clippy::too_many_lines,
     reason = "the controller's steps, in the order PHP renders them"
@@ -623,6 +633,7 @@ pub(crate) async fn render<S: WebState>(
     headers: &HeaderMap,
     revision: Revision,
     query: Option<&str>,
+    new_changes: Option<NewChanges>,
 ) -> Result<Response, PageError> {
     if let Some(reason) = page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
@@ -631,6 +642,9 @@ pub(crate) async fn render<S: WebState>(
     // (`vs`, `download`, `large`...) are PHP's.
     let requested = match query.filter(|query| !query.is_empty()) {
         None => None,
+        Some(_) if new_changes.is_some() => {
+            return Err(PageError::Fallback("a query string"));
+        }
         Some(query) => match query.strip_prefix("id=") {
             Some(id)
                 if !id.is_empty()
@@ -1100,6 +1114,7 @@ pub(crate) async fn render<S: WebState>(
                 action_list_id: &action_list_id,
                 csrf: &viewer.csrf_token,
                 requested: requested.as_deref(),
+                filter_new: new_changes.is_some(),
                 can_edit,
                 subscribed: subscribers.contains(&user.phid),
                 auto_subscribed: author_phid == user.phid
@@ -1119,8 +1134,16 @@ pub(crate) async fn render<S: WebState>(
             }
         };
 
-        // The footer.
+        // The footer: the anchor, `getOldDiffID()`'s warning, the contents.
         let mut footer = layout::anchor(resources, "toc", true);
+        if let Some((title, text)) = new_changes.as_ref().and_then(|new| new.notice) {
+            footer.push_str(&layout::info_view_icon(
+                resources,
+                "warning",
+                Some(title),
+                Some(&escape(text)),
+            ));
+        }
         match contents::contents_box(
             resources,
             &contents_box_id,
@@ -1645,6 +1668,8 @@ struct CurtainFacts<'a> {
     csrf: &'a str,
     /// The `id` of the request, which the download link keeps.
     requested: Option<&'a str>,
+    /// `/D<id>/new/`, whose path the download link keeps.
+    filter_new: bool,
     can_edit: bool,
     subscribed: bool,
     auto_subscribed: bool,
@@ -1694,9 +1719,10 @@ fn curtain(
             icon: Some("fa-download".to_owned()),
             ..Action::link(
                 "Download Raw Diff",
-                match facts.requested {
-                    Some(requested) => format!("/D{id}?id={requested}&download=true"),
-                    None => format!("/D{id}?download=true"),
+                match (facts.requested, facts.filter_new) {
+                    (_, true) => format!("/D{id}/new/?download=true"),
+                    (Some(requested), false) => format!("/D{id}?id={requested}&download=true"),
+                    (None, false) => format!("/D{id}?download=true"),
                 },
             )
         },
@@ -1737,8 +1763,11 @@ fn curtain(
             }],
             ..Action::link("Edit Related Objects...", "#")
         },
+        // Mozilla's `NewChangesLinkEventListener`: disabled on the page
+        // it links to.
         Action {
             icon: Some("fa-history".to_owned()),
+            disabled: facts.filter_new,
             ..Action::link("New Changes", format!("/D{id}/new/"))
         },
         if facts.auto_subscribed {

@@ -1044,7 +1044,7 @@ async fn the_revision_page_renders_in_both_styles() {
     )
     .await;
     // An older diff: selected in the history, and kept by the download
-    // link; comparisons, other parameters and `/new/` are PHP's.
+    // link; comparisons and other parameters are PHP's.
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
@@ -1075,8 +1075,25 @@ async fn the_revision_page_renders_in_both_styles() {
         let response = get(&test_db, query, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{query}");
     }
-    let response = get(&test_db, "/D2/new/", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "the new changes of a revision");
+    // `/D2/new/`: alice never acted on D2, so all the changes show, with
+    // the notice after the contents' anchor; the download link keeps the
+    // path, "New Changes" is disabled. With a diff ID, it is a 404, which
+    // PHP draws.
+    assert_page_contains(
+        &test_db,
+        "/D2/new/",
+        &[
+            r#"<a name="toc" id="toc" class="phabricator-anchor-view"></a><div class="phui-info-view phui-info-severity-warning grouped phui-info-has-icon "><div class="phui-info-view-icon">"#,
+            r#"<h1 class="phui-info-view-head">No Actions</h1><div class="phui-info-view-body">Showing all changes because you have never taken an action on this revision.</div>"#,
+            r#"<a href="/D2/new/?download=true" class="phabricator-action-view-item">"#,
+            r#"class="phabricator-action-view phabricator-action-view-disabled phabricator-action-view-href action-has-icon" style=""><a href="/D2/new/" class="phabricator-action-view-item">"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/D2/new/?id=19", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    let response = get(&test_db, "/D2/new/?large=true", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a query string");
 
     // Flagged revisions are PHP's.
     test_db
