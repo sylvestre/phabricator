@@ -759,6 +759,23 @@ async fn the_feed_renders_in_both_styles() {
         )),
         "{page}"
     );
+    // A story alone, titled "Story", without the application's menu.
+    assert_page_contains(
+        &test_db,
+        "/feed/7301428941317734403/",
+        &[
+            "<title>Story</title>",
+            r#"<div class="phui-crumbs-view"><a href="/feed/" class="phui-crumb-view phui-crumb-has-icon">"#,
+            r#"<span class="phui-crumb-name"> Story</span>"#,
+            r#"added a comment to <a href="/D1" class="phui-handle" data-sigil="hovercard" data-meta="0_4">D1: One &lt;b&gt;</a>."#,
+        ],
+    )
+    .await;
+    let page = text(get(&test_db, "/feed/7301428941317734403/", Some(ALICE)).await).await;
+    assert!(!page.contains("updated the diff for"), "{page}");
+    assert!(!page.contains("Page Menu"), "{page}");
+    let response = get(&test_db, "/feed/7301428941317734403/?text=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query parameters");
     // The project's profile shows the same stories.
     let response = get(&test_db, "/project/profile/1/", Some(ALICE)).await;
     let status = response.status();

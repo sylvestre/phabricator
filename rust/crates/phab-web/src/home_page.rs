@@ -121,6 +121,7 @@ pub(crate) async fn render<S: WebState>(
         state,
         viewer,
         crate::feed_builder::Query {
+            keys: None,
             references: None,
             after: None,
             limit: FEED_LIMIT,

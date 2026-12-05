@@ -3,16 +3,21 @@
 //! stories `PhabricatorFeedBuilder` draws ([`crate::feed_builder`]) and the
 //! cursor pager.
 //!
+//! A story alone (`/feed/<key>/`, `PhabricatorFeedDetailController`) is
+//! the builder's view of it, in the application's page.
+//!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] and
 //! [`crate::feed_builder`] leave it: any query string but the `after=` of
-//! the pager's next pages (`before=` pages backwards).
+//! the pager's next pages (`before=` pages backwards), and any query
+//! string of a story (`?text=1` answers it as text).
 
 use axum::http::HeaderMap;
 use axum::response::Response;
 
 use crate::error::PageError;
 use crate::phui::form::{CheckboxLabel, Control};
-use crate::phui::page::Application;
+use crate::phui::page::{self, Application, Chrome, Page};
+use crate::phui::views::Crumb;
 use crate::phui::{Resources, div};
 use crate::search_page::{self, Engine};
 use crate::state::WebState;
@@ -115,6 +120,7 @@ pub(crate) async fn render<S: WebState>(
         state,
         viewer,
         crate::feed_builder::Query {
+            keys: None,
             references: (!references.is_empty()).then_some(references.as_slice()),
             after,
             limit: PAGE_SIZE,
@@ -155,4 +161,75 @@ pub(crate) async fn render<S: WebState>(
     search_page::render(
         state, viewer, headers, path, &ENGINE, &frame, resources, query,
     )
+}
+
+/// `GET /feed/<key>/` in the Phabricator style
+/// (`PhabricatorFeedDetailController`): the story of a chronological key
+/// the viewer can see, as the builder draws it, titled "Story".
+pub(crate) async fn story<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    key: &str,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    viewer.require_application(state, FEED.class).await?;
+    // `%Ls` quotes the key: anything but digits matches no row.
+    let key: u64 = key.parse().map_err(|_| PageError::NotFound)?;
+    let mut feed = crate::feed_builder::load(
+        state,
+        viewer,
+        crate::feed_builder::Query {
+            keys: Some(&[key]),
+            references: None,
+            after: None,
+            limit: 1,
+            pager: false,
+        },
+    )
+    .await?;
+    if feed.keys().is_none() {
+        return Err(PageError::NotFound);
+    }
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    feed.render_markup(&mut resources);
+    let body = feed
+        .build_view(&mut resources, &chrome, "No Stories.")?
+        .render(&mut resources);
+    let page = Page {
+        title: "Story".to_owned(),
+        application: &FEED,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: FEED.name.to_owned(),
+                href: Some("/feed/".to_owned()),
+                icon: Some(FEED.icon.to_owned()),
+            },
+            Crumb {
+                name: "Story".to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: false,
+        nav: None,
+        // `PhabricatorFeedController` builds no application menu.
+        application_menu: Vec::new(),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }

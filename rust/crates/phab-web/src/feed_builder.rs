@@ -164,6 +164,8 @@ pub(crate) struct Feed {
 pub(crate) struct Query<'a> {
     /// `withFilterPHIDs()`.
     pub(crate) references: Option<&'a [Phid]>,
+    /// `withChronologicalKeys()`.
+    pub(crate) keys: Option<&'a [u64]>,
     /// Only stories older than this chronological key (`?after=`).
     pub(crate) after: Option<u64>,
     /// How many stories the page shows.
@@ -209,6 +211,7 @@ async fn query<S: WebState>(
                 limit: Some(raw),
                 column: Column::ChronologicalKey,
                 references: query.references,
+                keys: query.keys,
                 ..Page::default()
             },
         )

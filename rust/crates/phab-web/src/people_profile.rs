@@ -276,6 +276,7 @@ pub(crate) async fn render<S: WebState>(
         state,
         viewer,
         crate::feed_builder::Query {
+            keys: None,
             references: Some(std::slice::from_ref(&user.phid)),
             after: None,
             limit: ACTIVITY_LIMIT,

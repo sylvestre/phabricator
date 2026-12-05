@@ -182,6 +182,10 @@ class PhabricatorPagesTest(unittest.TestCase):
         self.assertIn("/harbormaster/build/query/completed/", page_compare.PHABRICATOR_PAGES)
         self.assertIn("/harbormaster/query/all/", page_compare.VIEWER_PAGES["valentin"])
 
+    def test_feed_stories_are_checked(self):
+        self.assertIn("/feed/7709175067316311499/", page_compare.PHABRICATOR_PAGES)
+        self.assertIn("/feed/6538772384585922754/", page_compare.VIEWER_PAGES["bob"])
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

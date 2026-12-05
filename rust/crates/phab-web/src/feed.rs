@@ -546,10 +546,22 @@ pub(crate) struct FeedStory {
 pub(crate) async fn detail<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<FeedStory>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return crate::feed_search::story(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            &key,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, application::FEED)
         .await?;
@@ -581,7 +593,8 @@ pub(crate) async fn detail<S: WebState>(
     Ok(Page(FeedStory {
         shell: Shell::for_user(state.config(), &viewer, "Story", current),
         stories: items(&listing, &handles),
-    }))
+    })
+    .into_response())
 }
 
 #[cfg(test)]

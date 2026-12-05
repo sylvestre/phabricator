@@ -661,6 +661,7 @@ pub(crate) async fn profile<S: WebState>(
         state,
         viewer,
         crate::feed_builder::Query {
+            keys: None,
             references: Some(std::slice::from_ref(&project.phid)),
             after: None,
             limit: 50,
