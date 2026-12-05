@@ -108,6 +108,10 @@ of the applications, and one module per page):
 | `/herald/webhook/`, `/herald/webhook/query/<key>/` | Herald's webhooks (`active`, `all`; `herald/webhook_search.rs`), for viewers who can't create them |
 | `/herald/test/` | Herald's test console, its first form (`herald/test_console.rs`) |
 | `/file/iconset/<key>/select/`, `/file/ui/curtain/list/<phid>/` | The icon picker and "Referenced Files", as pages (`files/iconset.rs`, `files/curtain.rs`) |
+| `/dashboard/`, `/dashboard/query/<key>/`, `/dashboard/panel/[query/<key>/]`, `/portal/[query/<key>/]`, `/dashboard/console/` | The lists of dashboards, panels and portals and their builtin queries, and the dashboard console (`dashboards/phabricator.rs`) |
+| `/herald/new/`, `/herald/create/` | Herald's rule creation menus (content types, rule types) and the object form of object rules (`herald/create.rs`) |
+| `/file/transforms/<id>/`, `/file/document/<engine>/<phid>/` | A file's transforms, and the standalone page of the `hexdump`, `image` and `void` document engines and of their errors (`files/transforms.rs`, `files/document.rs`) |
+| `/spaces/[query/<key>/]`, `/daemon/bulk/[query/<key>/]` | The lists of spaces and bulk jobs while the viewer sees none: the new user view of spaces, empty lists (`system/search_lists.rs`) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and
 installs the chrome supports: administrators (whose menu counts setup

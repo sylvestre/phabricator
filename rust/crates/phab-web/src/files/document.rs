@@ -165,6 +165,10 @@ enum Rendered {
 }
 
 /// `GET|POST /file/document/{engineKey}/{phid}/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's extractors, the style first"
+)]
 pub(crate) async fn document<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,

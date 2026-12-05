@@ -261,6 +261,10 @@ fn filter(viewer: &WebUser, key: &str) -> ListFilter {
 
 /// `/dashboard/` (`key` is `None`) or `/dashboard/query/<key>/` in the
 /// Phabricator style.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the query, then the items and the form, in PHP's order"
+)]
 pub(crate) async fn dashboards<S: WebState>(
     state: &S,
     viewer: &WebUser,

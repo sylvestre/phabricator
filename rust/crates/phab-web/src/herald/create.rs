@@ -283,6 +283,10 @@ pub(crate) async fn can_manage_global<S: WebState>(
 /// The menus and the object form in the Phabricator style: a launcher of
 /// big items, or the box of the form, in the footer of a two column view
 /// under the "Create Rule" crumb, with Herald's application menu.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the menus and the form, then the page, as the controller renders them"
+)]
 async fn phabricator_page<S: WebState>(
     state: &S,
     viewer: &WebUser,

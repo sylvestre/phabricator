@@ -1061,8 +1061,8 @@ async fn the_home_page_renders_in_both_styles() {
                 r#"<span class="phui-list-item-name">Notes</span></a><a href="/dashboard/view/2/" class="phui-list-item-action-href">"#,
                 r#"<span class="visual-only phui-icon-view phui-font-fa fa-pencil phui-list-item-action-icon" data-meta="0_"#,
             ),
-            r#"\u003ca href=\&quot;\/favorites\/menu\/view\/24\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003e\u003cspan class=\&quot;visual-only phui-icon-view phui-font-fa fa-ban phabricator-action-view-icon\&quot;"#,
-            r#"\u003c\/span\u003eArchived Dashboard\u003c\/a\u003e"#,
+            r"\u003ca href=\&quot;\/favorites\/menu\/view\/24\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003e\u003cspan class=\&quot;visual-only phui-icon-view phui-font-fa fa-ban phabricator-action-view-icon\&quot;",
+            r"\u003c\/span\u003eArchived Dashboard\u003c\/a\u003e",
         ],
     )
     .await;
