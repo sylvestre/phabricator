@@ -811,6 +811,86 @@ async fn the_feed_renders_in_both_styles() {
 }
 
 #[tokio::test]
+async fn feed_stories_show_the_version_of_edited_comments_php_cached() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    insert_revision_stories(&test_db).await;
+    // Bob edits his comment (version 2, at 100).
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_transaction_comment (phid, \
+               transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+               contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, \
+               isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, \
+               attributes) VALUES \
+             ('PHID-XCMT-comment01v2', 'PHID-XACT-DREV-comment01', '{BOB_PHID}', 'public', \
+               '{BOB_PHID}', 2, 'Edited for @bob.', '{{}}', 0, 100, 100, 'PHID-DREV-one', NULL, \
+               0, 0, 0, NULL, 0, NULL, '{{}}'); \
+             UPDATE `{{ns}}_differential`.differential_transaction \
+             SET commentPHID = 'PHID-XCMT-comment01v2', commentVersion = 2 \
+             WHERE phid = 'PHID-XACT-DREV-comment01'"
+        ))
+        .await;
+    let key = ((NOW as u64 - 3_600) << 32) + 3;
+    let database = test_db.database();
+    let id: u32 = phab_db::sqlx::query_scalar(&format!(
+        "SELECT id FROM {} WHERE phid = 'PHID-XACT-DREV-comment01'",
+        database.table("differential", "differential_transaction")
+    ))
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+    let cache = |created: i64| {
+        format!(
+            "DELETE FROM `{{ns}}_cache`.cache_markupcache; \
+             INSERT INTO `{{ns}}_cache`.cache_markupcache (cacheKey, cacheData, metadata, \
+               dateCreated, dateModified) VALUES \
+             ('feed:{key}:comment/{id}@22@digest', 'a:0:{{}}', '{{}}', {created}, {created})"
+        )
+    };
+    let original = r#"<p>Thanks <a href="/p/alice/""#;
+    let edited = r#"<p>Edited for <a href="/p/bob/""#;
+    // Without a cache entry, PHP renders the current version.
+    let page = text(get(&test_db, "/feed/", Some(ALICE)).await).await;
+    assert!(page.contains(edited) && !page.contains(original), "{page}");
+    // PHP cached the story before the edit: it shows the first version,
+    // on every page showing the story.
+    test_db.execute(&cache(50)).await;
+    for path in ["/feed/", "/project/profile/1/", &format!("/feed/{key}/")] {
+        let page = text(get(&test_db, path, Some(ALICE)).await).await;
+        assert!(
+            page.contains(original) && !page.contains(edited),
+            "{path}: {page}"
+        );
+    }
+    // After it: the edited version.
+    test_db.execute(&cache(150)).await;
+    let page = text(get(&test_db, "/feed/", Some(ALICE)).await).await;
+    assert!(page.contains(edited) && !page.contains(original), "{page}");
+    // In the second of the edit, it could be either.
+    test_db.execute(&cache(100)).await;
+    let response = get(&test_db, "/feed/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "feed stories Rust can't load");
+    // A removed comment has no body, whatever PHP cached.
+    test_db
+        .execute(&format!(
+            "{}; UPDATE `{{ns}}_differential`.differential_transaction_comment \
+             SET content = '', isDeleted = 1 WHERE phid = 'PHID-XCMT-comment01v2'",
+            cache(50)
+        ))
+        .await;
+    let page = text(get(&test_db, "/feed/", Some(ALICE)).await).await;
+    assert!(page.contains("added a comment to"), "{page}");
+    assert!(
+        !page.contains(original) && !page.contains("Edited for"),
+        "{page}"
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn user_profiles_render_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;

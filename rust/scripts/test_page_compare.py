@@ -190,6 +190,11 @@ class PhabricatorPagesTest(unittest.TestCase):
         self.assertIn("/people/revisions/87/", page_compare.PHABRICATOR_PAGES)
         self.assertIn("/people/revisions/4/", page_compare.VIEWER_PAGES["emilio"])
 
+    def test_edited_comments_are_checked(self):
+        for name in ("alice", "emilio", "valentin", "bob"):
+            for page in page_compare.EDITED_COMMENT_PAGES:
+                self.assertIn(page, page_compare.VIEWER_PAGES[name], name)
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

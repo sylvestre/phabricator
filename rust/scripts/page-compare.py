@@ -374,6 +374,16 @@ HELP_PAGES = [f"/help/documentation/Phabricator{application}Application/"
 READ_ONLY_PAGES = [f"/readonly/{reason}/"
                    for reason in ("config", "masterless", "unreachable", "severed")]
 
+# Stories whose comment was edited or removed after PHP first rendered
+# them (on a copy, through PHP's comment edit and remove controllers):
+# PHP's feed shows the version its markup cache kept, whose key doesn't
+# name the version; and the versions of D9144's comment edited twice
+# (its timeline is among the revision pages).
+EDITED_COMMENT_PAGES = [f"/feed/{key}/" for key in (
+    "7707755237004696070", "7714659631387042461", "7714659628268299684",
+    "7714659512760987403", "7714659733293228427", "7708036901180375565")] + [
+    "/p/valentin/", "/transactions/history/PHID-XACT-DREV-ismkfrgp5zg7lgc/"]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -405,7 +415,8 @@ PHABRICATOR_PAGES = [
      + POLICY_EXPLAIN_PAGES
      + NOTIFICATION_CLEAR_PAGES
      + HELP_PAGES
-     + READ_ONLY_PAGES)
+     + READ_ONLY_PAGES
+     + EDITED_COMMENT_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -422,7 +433,8 @@ VIEWER_PAGES = {
     + POLICY_EXPLAIN_PAGES
     + NOTIFICATION_CLEAR_PAGES
     + HELP_PAGES
-    + READ_ONLY_PAGES,
+    + READ_ONLY_PAGES
+    + EDITED_COMMENT_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
@@ -434,7 +446,8 @@ VIEWER_PAGES = {
     + POLICY_EXPLAIN_PAGES
     + NOTIFICATION_CLEAR_PAGES
     + HELP_PAGES
-    + READ_ONLY_PAGES,
+    + READ_ONLY_PAGES
+    + EDITED_COMMENT_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
@@ -448,7 +461,8 @@ VIEWER_PAGES = {
     + POLICY_EXPLAIN_PAGES
     + NOTIFICATION_CLEAR_PAGES
     + HELP_PAGES
-    + READ_ONLY_PAGES,
+    + READ_ONLY_PAGES
+    + EDITED_COMMENT_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

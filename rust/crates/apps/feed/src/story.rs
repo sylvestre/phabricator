@@ -756,12 +756,135 @@ pub async fn load_visible(
             _ => {}
         }
     }
+    published_comments(database, visible.iter_mut().chain(hidden.iter_mut())).await?;
     Ok(Stories {
         visible,
         skipped,
         hidden,
         objects: visible_objects,
     })
+}
+
+/// Replaces the comments of `stories` which were edited after PHP first
+/// rendered them with the version PHP shows.
+///
+/// PHP renders a story's comments through its markup cache, whose key
+/// (`PhabricatorFeedStory::getMarkupFieldKey()`:
+/// `feed:<chronological key>:comment/<transaction ID>`) doesn't name the
+/// comment's version: once a story rendered, it shows the version it
+/// rendered (and cached) then, however the comment was edited later. That
+/// is the latest version created before the cache entry; without an entry,
+/// PHP renders (and caches) the current version. Removed and emptied
+/// comments have no markup field (no body), whatever was cached.
+async fn published_comments<'a>(
+    database: &Database,
+    stories: impl Iterator<Item = &'a mut VisibleStory>,
+) -> Result<(), StoryError> {
+    // The comments' transactions, by application: revisions and commits.
+    let tables = [
+        (
+            PhidType::REVISION,
+            "differential",
+            "differential_transaction",
+        ),
+        (PhidType::COMMIT, "audit", "audit_transaction"),
+    ];
+    let mut stories: Vec<&mut VisibleStory> = stories
+        .filter(|story| !story.commented.is_empty())
+        .collect();
+    let mut ids: HashMap<Phid, u64> = HashMap::new();
+    for (kind, application, table) in tables {
+        let phids = sorted(
+            stories
+                .iter()
+                .filter(|story| story.object.phid_type() == kind)
+                .flat_map(|story| story.commented.iter().cloned()),
+        );
+        if phids.is_empty() {
+            continue;
+        }
+        // Only edited comments have versions after the first.
+        let sql = format!(
+            "SELECT id, phid FROM {} WHERE commentVersion > 1 AND phid IN ({})",
+            database.table(application, table),
+            phab_db::placeholders(phids.len())
+        );
+        let found = phab_db::bind_all(phab_db::sqlx::query(&sql), phids.iter().map(Phid::as_str))
+            .fetch_all(database.pool())
+            .await
+            .map_err(DbError::from)?;
+        for row in &found {
+            ids.insert(Phid::new(rows::text(row, "phid")?), rows::uint(row, "id")?);
+        }
+    }
+    if ids.is_empty() {
+        return Ok(());
+    }
+    for story in &mut stories {
+        for at in 0..story.commented.len() {
+            let Some(id) = ids.get(&story.commented[at]) else {
+                continue;
+            };
+            let key = format!("feed:{}:comment/{id}@", story.row.chronological_key);
+            let Some(cached) = cache_date(database, &key).await? else {
+                continue;
+            };
+            let table = match story.object.phid_type() {
+                PhidType::COMMIT => database.table("audit", "audit_transaction_comment"),
+                _ => database.table("differential", "differential_transaction_comment"),
+            };
+            let sql = format!(
+                "SELECT content, commentVersion, dateCreated FROM {table} \
+                 WHERE transactionPHID = ? ORDER BY commentVersion, id"
+            );
+            let versions = phab_db::sqlx::query(&sql)
+                .bind(story.commented[at].as_str())
+                .fetch_all(database.pool())
+                .await
+                .map_err(DbError::from)?;
+            let mut shown = None;
+            for version in &versions {
+                let created = rows::int(version, "dateCreated")?;
+                // Cached in the second of an edit: before or after it.
+                if created == cached && rows::int(version, "commentVersion")? > 1 {
+                    return Err(StoryError::Unsupported(
+                        "a story cached in the second its comment was edited",
+                    ));
+                }
+                if created <= cached {
+                    shown = rows::opt_text(version, "content")?;
+                }
+            }
+            match shown {
+                Some(text) if !text.is_empty() => story.comments[at] = text,
+                _ => {
+                    return Err(StoryError::Unsupported(
+                        "a story whose cached comment Rust can't find",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `dateCreated` of PHP's markup cache entry whose key starts with
+/// `prefix` (the field's key, before the engine's version), if any.
+async fn cache_date(database: &Database, prefix: &str) -> Result<Option<i64>, StoryError> {
+    let sql = format!(
+        "SELECT dateCreated FROM {} WHERE cacheKey LIKE ?",
+        database.table("cache", "cache_markupcache")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(format!("{prefix}%"))
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    match found.as_slice() {
+        [] => Ok(None),
+        [row] => Ok(Some(rows::int(row, "dateCreated")?)),
+        _ => Err(StoryError::Unsupported("markup cached more than once")),
+    }
 }
 
 /// The rows of [`load_visible()`], failing on what is not ported: what
