@@ -1,6 +1,8 @@
 //! `AphrontFormView` and the controls of search forms
 //! (`src/view/form/`), rendered as PHP renders them.
 
+use std::fmt::Write as _;
+
 use serde_json::{Map, Value, json};
 
 use super::views::{Button, Icon};
@@ -303,7 +305,7 @@ impl Control {
         match self {
             Self::Text { .. } | Self::EditText { .. } => "aphront-form-control-text",
             Self::Tokenizer { .. } | Self::EditTokenizer { .. } => "aphront-form-control-tokenizer",
-            Self::Remarkup { .. } => "aphront-form-control-textarea",
+            Self::Remarkup { .. } | Self::TextArea { .. } => "aphront-form-control-textarea",
             Self::Policy { .. } => "aphront-form-control-policy",
             Self::Select { .. } | Self::SelectGroups { .. } => "aphront-form-control-select",
             Self::Static { .. } => "aphront-form-control-static",
@@ -312,7 +314,6 @@ impl Control {
             Self::IconSet { .. } => "phui-form-iconset-control",
             Self::Instructions(_) | Self::Html(_) => "",
             Self::Radio { .. } => "aphront-form-control-radio",
-            Self::TextArea { .. } => "aphront-form-control-textarea",
             Self::Checkboxes { .. } => "aphront-form-control-checkbox",
             Self::Date { .. } => "aphront-form-control-date",
             Self::Submit { .. } | Self::SubmitCancel { .. } => "aphront-form-control-submit",
@@ -365,7 +366,7 @@ impl Control {
                         &Attrs::new().with("for", &button_id).with("class", class),
                         Some(&escape(label)),
                     );
-                    rows.push_str(&format!("<tr><td>{radio}</td><th>{label}</th></tr>"));
+                    let _ = write!(rows, "<tr><td>{radio}</td><th>{label}</th></tr>");
                 }
                 phutil_tag(
                     "table",

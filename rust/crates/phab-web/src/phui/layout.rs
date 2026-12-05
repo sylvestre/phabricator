@@ -257,6 +257,10 @@ pub(crate) struct Table {
 }
 
 impl Table {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PHP renders it in one method: the headers, then the rows"
+    )]
     pub(crate) fn render(&self, resources: &mut Resources) -> String {
         resources.require("aphront-table-view-css");
         let column = |index: usize| {

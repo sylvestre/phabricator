@@ -262,6 +262,7 @@ fn posted_color(value: Option<&str>) -> Result<i64, PageError> {
 /// dialog, and its post (`isDialogFormPost()`), saved as `flag.edit`
 /// saves flags. Workflow requests, objects whose handles aren't ported,
 /// colors which aren't numbers and posts without a note go to PHP.
+#[expect(clippy::too_many_arguments, reason = "the request's extractors")]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,

@@ -11,6 +11,8 @@
 //! can't see (their handles), policies other than global and custom ones
 //! and lint messages of files with links.
 
+use std::fmt::Write as _;
+
 use axum::http::HeaderMap;
 use axum::response::Response;
 use phab_app_harbormaster::web::{self as harbormaster, Lookup, Transaction, TransactionTable};
@@ -707,6 +709,10 @@ pub(crate) async fn unit_page<S: WebState>(
 /// `GET /harbormaster/unit/view/<id>/` in the Phabricator style
 /// (`HarbormasterUnitMessageViewController`): a result, if the viewer
 /// sees its target.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP renders it in one method, whose order the metadata follows"
+)]
 pub(crate) async fn unit_view_page<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -908,6 +914,10 @@ fn table(
 }
 
 /// The box of a target: its header and the tabs of `PHUITabGroupView`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the tabs, in the order PHP renders them"
+)]
 fn target_box(
     resources: &mut Resources,
     chrome: &Chrome,
@@ -1087,17 +1097,15 @@ fn log_box(resources: &mut Resources, log: super::build::LogView) -> String {
         resources.require("phabricator-source-code-view-css");
         resources.require("syntax-highlighting-css");
         resources.init_behavior("phabricator-oncopy");
-        let rows: String = log
-            .lines
-            .iter()
-            .map(|(number, line)| {
-                format!(
-                    "<tr><th class=\"phabricator-source-line\">{number}</th><td \
-                     class=\"phabricator-source-code\">{}</td></tr>",
-                    escape(line)
-                )
-            })
-            .collect();
+        let mut rows = String::new();
+        for (number, line) in &log.lines {
+            let _ = write!(
+                rows,
+                "<tr><th class=\"phabricator-source-line\">{number}</th><td \
+                 class=\"phabricator-source-code\">{}</td></tr>",
+                escape(line)
+            );
+        }
         crate::phui::div(
             "phabricator-source-code-container",
             &format!(
@@ -1506,15 +1514,14 @@ fn hidden_creation(transaction: &Transaction) -> bool {
     ) {
         return false;
     }
-    let empty = match &transaction.old_value {
+    match &transaction.old_value {
         serde_json::Value::Null => true,
         serde_json::Value::String(text) => text.is_empty(),
         serde_json::Value::Array(items) => items.is_empty(),
         serde_json::Value::Object(map) => map.is_empty(),
         serde_json::Value::Number(number) => number.as_i64() == Some(0),
         serde_json::Value::Bool(_) => false,
-    };
-    empty
+    }
 }
 
 /// The fields of `HarbormasterHTTPRequestBuildStepImplementation`

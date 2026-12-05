@@ -320,6 +320,13 @@ pub fn diff(old: &str, new: &str, command: &DiffCommand) -> Result<ProseDiff, Re
     build_diff(old, new, 0, command)
 }
 
+/// A block of `buildDiff()`: an unchanged part, or what changed between
+/// two of them (removed and added text).
+enum Block {
+    Same(String),
+    Changed(String, String),
+}
+
 /// `buildDiff()` at a level, refining the changed blocks at the next.
 fn build_diff(
     old: &str,
@@ -337,11 +344,6 @@ fn build_diff(
     diff.reorder_parts();
     if level == 3 {
         return Ok(diff);
-    }
-    // Unchanged parts, and blocks of what changed between them.
-    enum Block {
-        Same(String),
-        Changed(String, String),
     }
     let mut blocks = Vec::new();
     let mut block: Option<(String, String)> = None;

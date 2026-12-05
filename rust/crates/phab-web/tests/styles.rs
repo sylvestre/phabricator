@@ -3415,6 +3415,7 @@ Stack</div>"#,
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines, reason = "one fixture, each page of it")]
 async fn buildable_results_and_builds_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
