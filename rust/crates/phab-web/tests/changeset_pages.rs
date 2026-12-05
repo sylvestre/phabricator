@@ -891,6 +891,95 @@ async fn inline_comments_show_like_php() {
 }
 
 #[tokio::test]
+async fn lint_messages_and_coverage_show_like_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_inline_comments(&test_db).await;
+    // Diff 7's build reports two lint messages on `src/main.c` (one without
+    // a description, which PHP drops as void) and coverage from two unit
+    // results, which merge.
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_differential`.differential_transaction_comment; \
+             INSERT INTO `{ns}_harbormaster`.harbormaster_buildable (id, phid, buildablePHID, \
+               containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) \
+             VALUES (1, 'PHID-HMBB-1', 'PHID-DIFF-seven', 'PHID-DREV-one', 'failed', 1, 1, 0); \
+             INSERT INTO `{ns}_harbormaster`.harbormaster_build (id, phid, buildablePHID, \
+               buildPlanPHID, buildStatus, dateCreated, dateModified, buildGeneration, \
+               planAutoKey, buildParameters, initiatorPHID) VALUES \
+             (1, 'PHID-HMBD-1', 'PHID-HMBB-1', 'PHID-HMCP-1', 'failed', 1, 1, 0, NULL, '{}', \
+               'PHID-USER-alice'); \
+             INSERT INTO `{ns}_harbormaster`.harbormaster_buildtarget (id, phid, buildPHID, \
+               buildStepPHID, className, details, variables, dateCreated, dateModified, \
+               targetStatus, name, dateStarted, dateCompleted, buildGeneration) VALUES \
+             (1, 'PHID-HMBT-1', 'PHID-HMBD-1', 'PHID-HMCS-1', \
+               'HarbormasterHTTPRequestBuildStepImplementation', '{}', '{}', 1, 1, \
+               'target/failed', 'Lint', NULL, NULL, 0); \
+             INSERT INTO `{ns}_harbormaster`.harbormaster_buildlintmessage (buildTargetPHID, \
+               path, line, characterOffset, code, severity, name, properties, dateCreated, \
+               dateModified) VALUES \
+             ('PHID-HMBT-1', 'src/main.c', 71, 0, 'E1', 'error', 'Bad <thing>', \
+               '{\"description\":\"Use **less**.\"}', 1, 1), \
+             ('PHID-HMBT-1', 'src/main.c', 3, 0, 'W1', 'warning', 'Void', '[]', 1, 1); \
+             INSERT INTO `{ns}_harbormaster`.harbormaster_buildunitmessage (buildTargetPHID, \
+               engine, namespace, name, result, duration, properties, dateCreated, dateModified, \
+               nameIndex) VALUES \
+             ('PHID-HMBT-1', '', '', 'a', 'pass', NULL, \
+               '{\"coverage\":{\"src/main.c\":\"NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNCUNNN\"}}', 1, 1, \
+               'aaaaaaaaaaaa'), \
+             ('PHID-HMBT-1', '', '', 'b', 'pass', NULL, \
+               '{\"coverage\":{\"src/main.c\":\"NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNC\"}}', 1, 1, 'bbbbbbbbbbbb')",
+        )
+        .await;
+    let (changeset, answer) = ajax_answer(&test_db, &ajax_path("101", None)).await;
+    // The synthetic comment: no anchor, author or actions.
+    assert!(
+        changeset.contains(
+            "<td colspan=\"2\"><a class=\"differential-inline-comment-anchor\"></a><div \
+             class=\"differential-inline-comment inline-comment-element \
+             viewer-is-object-owner differential-inline-comment-synthetic\" \
+             data-sigil=\"differential-inline-comment\" data-meta=\"3_7\"><div \
+             class=\"differential-inline-comment-head grouped\" \
+             data-sigil=\"differential-inline-header\"><div class=\"inline-head-left\">Lint: \
+             Bad &lt;thing&gt;</div><div class=\"inline-head-right\"></div></div><div \
+             class=\"differential-inline-comment-content\"><div \
+             class=\"phabricator-remarkup\"><p>Use <strong>less</strong>.</p></div></div></div>"
+        ),
+        "{changeset}"
+    );
+    assert!(!changeset.contains("Lint: Void"), "{changeset}");
+    let metadata = &answer["javelin_metadata"][7];
+    assert_eq!(metadata["id"], json!(null));
+    assert_eq!(metadata["phid"], json!(null));
+    assert_eq!(metadata["number"], json!("71"));
+    assert_eq!(metadata["length"], json!(0));
+    assert_eq!(metadata["isSynthetic"], json!(true));
+    assert_eq!(metadata["menuItems"], json!([]));
+    // Merged coverage: line 71 covered by the first report, 72 by the
+    // second, the others not instrumented, past the reports too.
+    assert!(
+        changeset.contains(
+            "<td class=\"new\" colspan=\"1\" data-copy-mode=\"copy-r\">  return value_70 \
+             &lt;<span class=\"bright\">= 1 &amp;&amp; argc &gt; 0</span>;\n</td><td \
+             class=\"cov cov-C\"></td></tr>"
+        ),
+        "{changeset}"
+    );
+    assert!(
+        changeset.contains(
+            "data-copy-mode=\"copy-r\">  value_79++;\n</td><td class=\"cov cov-N\"></td></tr>"
+        ),
+        "{changeset}"
+    );
+    assert_eq!(
+        answer["payload"]["coverage"],
+        json!({"differential-mcoverage-803c5170888b8642f2a97e5e9423d399": "100%"})
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn suggestions_show_as_unified_diffs() {
     let Some(test_db) = setup().await else {
         return;

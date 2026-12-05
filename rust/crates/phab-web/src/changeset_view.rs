@@ -252,17 +252,19 @@ async fn phabricator_page<S: WebState>(
     let view_state = view_state(state, viewer, &container, &changeset).await?;
     // No device: the viewer's renderer, or the side by side one.
     let one_up = is_one_up(state, viewer, &view_state, None).await?;
-    if has_lint_or_coverage(state, &diff, &changeset).await? {
-        return Err(PageError::Fallback(
-            "changesets with lint messages or coverage",
-        ));
-    }
+    let results = build_results(state, &diff, &changeset).await?;
     let mut resources = crate::phui::Resources::new(0);
     // The controller marks the comments up before the page renders: their
     // views' metadata are the page's first.
-    let (comments, cache) =
-        comments_and_parse(state, viewer, revision.as_ref(), &changeset, &mut resources).await?;
-    check_rendering(&changeset, &cache, true)?;
+    let (comments, cache) = comments_and_parse(
+        state,
+        viewer,
+        (revision.as_ref(), &changeset),
+        (lint_inlines(&changeset, &results, 0)?, true),
+        &mut resources,
+    )
+    .await?;
+    check_rendering(&changeset, &cache)?;
     let encoding = first_hunk_encoding(state, &changeset).await?;
     let request = changeset_ajax::Request {
         reference,
@@ -283,6 +285,7 @@ async fn phabricator_page<S: WebState>(
         comparison: None,
         comments: shown.as_ref(),
         one_up,
+        coverage: results.coverage.as_deref(),
     };
     // The list renders with the page (`willRenderPage()` first), the
     // parser first: its metadata come after the comments' views'.
@@ -363,45 +366,59 @@ fn standalone_crumbs(
     crumbs
 }
 
-/// The inline comments the viewer sees on a changeset shown alone, then
-/// its parse: PHP's cache, or the parse PHP makes (a top-level render
+/// The inline comments the viewer sees on a changeset (its left side is
+/// its old file, its right side its new one), with the synthetic comments
+/// of its lint messages, then its parse: PHP's cache, or the parse PHP
+/// makes (and caches when Pygments highlighted it; a top-level render
 /// without comments skips highlighting shielded files).
 async fn comments_and_parse<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    revision: Option<&Revision>,
-    changeset: &Changeset,
+    (revision, changeset): (Option<&Revision>, &Changeset),
+    (lint, top_level): (Vec<changeset_inlines::Inline>, bool),
     resources: &mut crate::phui::Resources,
 ) -> Result<(Option<ShownComments>, ParseCache), PageError> {
-    let comments = match revision {
-        Some(revision) => {
-            let side = [changeset_inlines::Side::of(changeset)];
-            Some(
-                inline_comments(
-                    state,
-                    viewer,
-                    revision,
-                    (&side, &side),
-                    ((changeset.id, false), (changeset.id, true)),
-                    resources,
-                )
-                .await?,
+    let comments = if let Some(revision) = revision {
+        let side = [changeset_inlines::Side::of(changeset)];
+        Some(
+            inline_comments(
+                state,
+                viewer,
+                (revision, lint),
+                (&side, &side),
+                ((changeset.id, false), (changeset.id, true)),
+                resources,
             )
-        }
-        None => None,
+            .await?,
+        )
+    } else {
+        lint_without_revision(&lint)?;
+        None
     };
     let has_comments = comments
         .as_ref()
         .is_some_and(|(inlines, _)| !inlines.is_empty());
     let cache = match parse_cache(state, changeset).await? {
-        Some(data) => ParseCache::decode(&data, !has_comments)?,
+        Some(data) => ParseCache::decode(&data, top_level && !has_comments)?,
         None => None,
     };
     let cache = match cache {
         Some(cache) => cache,
-        None => process_changeset(state, changeset, !has_comments).await?,
+        None => process_changeset(state, changeset, top_level && !has_comments).await?,
     };
     Ok((comments, cache))
+}
+
+/// The lint messages of a diff without a revision show without the
+/// views' context Rust builds from the revision: PHP's, unless they are
+/// all void (without a description), which PHP doesn't render.
+fn lint_without_revision(lint: &[changeset_inlines::Inline]) -> Result<(), PageError> {
+    if lint.iter().any(|inline| !inline.content.is_empty()) {
+        return Err(PageError::Fallback(
+            "lint messages of diffs without revisions",
+        ));
+    }
+    Ok(())
 }
 
 /// The inline comments shown, with their sides, and what their views need.
@@ -561,13 +578,23 @@ async fn prefers_unified<S: WebState>(state: &S, viewer: &WebUser) -> Result<boo
     Ok(value == Value::String("unified".to_owned()))
 }
 
-/// The build targets of the diff's buildables, whose lint messages and
-/// coverage PHP shows on the changeset (`getBuildTargetPHIDs()`).
-async fn has_lint_or_coverage<S: WebState>(
+/// What Harbormaster reported on a changeset's file: its lint messages
+/// (`buildLintInlineComments()`) and its merged test coverage
+/// (`loadCoverage()`, `ArcanistUnitTestResult::mergeCoverage()`).
+#[derive(Debug, Default)]
+struct BuildResults {
+    /// The lint messages' lines, names and descriptions, by ID.
+    lint: Vec<(Option<i64>, String, Option<String>)>,
+    coverage: Option<String>,
+}
+
+/// The results of the build targets of the diff's buildable
+/// (`getBuildTargetPHIDs()`) on the changeset's file.
+async fn build_results<S: WebState>(
     state: &S,
     diff: &VisibleDiff,
     changeset: &Changeset,
-) -> Result<bool, PageError> {
+) -> Result<BuildResults, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT t.phid FROM {} t JOIN {} b ON b.phid = t.buildPHID JOIN {} a ON a.phid = \
@@ -585,26 +612,40 @@ async fn has_lint_or_coverage<S: WebState>(
         .map(|row| phab_db::rows::text(row, "phid"))
         .collect::<Result<_, _>>()?;
     if targets.is_empty() {
-        return Ok(false);
+        return Ok(BuildResults::default());
     }
+    let unusual = || PageError::Fallback("unusual build results");
     let lint = format!(
-        "SELECT 1 FROM {} WHERE buildTargetPHID IN ({}) AND path = ? LIMIT 1",
+        "SELECT line, name, properties FROM {} WHERE buildTargetPHID IN ({}) AND path = ? \
+         ORDER BY id",
         database.table("harbormaster", "harbormaster_buildlintmessage"),
         phab_db::placeholders(targets.len()),
     );
-    let found = phab_db::bind_all(
+    let rows = phab_db::bind_all(
         phab_db::sqlx::query(&lint),
         targets.iter().map(String::as_str),
     )
     .bind(changeset.filename.as_str())
-    .fetch_optional(database.pool())
+    .fetch_all(database.pool())
     .await
     .map_err(phab_db::DbError::from)?;
-    if found.is_some() {
-        return Ok(true);
+    let mut results = BuildResults::default();
+    for row in &rows {
+        let properties: Value = phab_db::rows::json(row, "properties")?;
+        let description = match properties.get("description") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(_) => return Err(unusual()),
+        };
+        results.lint.push((
+            phab_db::rows::opt_int(row, "line")?,
+            phab_db::rows::text(row, "name")?,
+            description,
+        ));
     }
+    // `HarbormasterBuildUnitMessageQuery`: newest first.
     let unit = format!(
-        "SELECT properties FROM {} WHERE buildTargetPHID IN ({})",
+        "SELECT properties FROM {} WHERE buildTargetPHID IN ({}) ORDER BY id DESC",
         database.table("harbormaster", "harbormaster_buildunitmessage"),
         phab_db::placeholders(targets.len()),
     );
@@ -615,23 +656,69 @@ async fn has_lint_or_coverage<S: WebState>(
     .fetch_all(database.pool())
     .await
     .map_err(phab_db::DbError::from)?;
+    let mut coverage = Vec::new();
     for row in &rows {
         let properties: Value = phab_db::rows::json(row, "properties")?;
         match properties.get("coverage") {
             None | Some(Value::Null) => {}
-            Some(coverage) => {
-                // Coverage of this file, or something PHP may read as such.
-                if !coverage.is_object()
-                    || coverage
-                        .get(&changeset.filename)
-                        .is_some_and(|data| !matches!(data, Value::String(text) if text.is_empty()))
-                {
-                    return Ok(true);
-                }
-            }
+            Some(Value::Object(files)) => match files.get(&changeset.filename) {
+                None | Some(Value::Null) => {}
+                Some(Value::String(data)) if data.is_empty() => {}
+                Some(Value::String(data)) => coverage.push(data.clone()),
+                Some(_) => return Err(unusual()),
+            },
+            Some(Value::Array(entries)) if entries.is_empty() => {}
+            Some(_) => return Err(unusual()),
         }
     }
-    Ok(false)
+    results.coverage = merge_coverage(&coverage);
+    Ok(results)
+}
+
+/// `ArcanistUnitTestResult::mergeCoverage()`: the first report, with the
+/// lines another covers marked covered, and the lines past its end which
+/// a longer one has.
+fn merge_coverage(coverage: &[String]) -> Option<String> {
+    let mut base = coverage.first()?.clone().into_bytes();
+    for more in coverage {
+        let more = more.as_bytes();
+        let base_len = base.len();
+        for (index, byte) in more.iter().enumerate().take(base_len) {
+            if *byte == b'C' {
+                base[index] = b'C';
+            }
+        }
+        if more.len() > base_len {
+            base.extend_from_slice(&more[base_len..]);
+        }
+    }
+    String::from_utf8(base).ok()
+}
+
+/// The synthetic comments of a changeset's lint messages, after `first`
+/// others: on its new side, or its old one when it was deleted.
+fn lint_inlines(
+    changeset: &Changeset,
+    results: &BuildResults,
+    first: usize,
+) -> Result<Vec<changeset_inlines::Inline>, PageError> {
+    let is_new = !changeset.change_type.is_delete();
+    results
+        .lint
+        .iter()
+        .enumerate()
+        .map(|(index, (line, name, description))| {
+            let line = line.ok_or(PageError::Fallback("lint messages without lines"))?;
+            Ok(changeset_inlines::lint_inline(
+                first + index,
+                changeset.id,
+                is_new,
+                line,
+                name,
+                description.as_deref().unwrap_or_default(),
+            ))
+        })
+        .collect()
 }
 
 /// The stored parse of the changeset, if PHP rendered it already.
@@ -676,32 +763,6 @@ async fn first_hunk_encoding<S: WebState>(
     })
 }
 
-/// `getChangesetProperties()` differs between the sides: PHP shows a
-/// table of the changes, which Rust doesn't render.
-fn has_property_changes(changeset: &Changeset) -> bool {
-    let only_file_mode = |properties: &Value| match properties {
-        Value::Object(map) => map.keys().all(|key| key == "unix:filemode"),
-        Value::Array(list) => list.is_empty(),
-        Value::Null => true,
-        _ => false,
-    };
-    if !only_file_mode(&changeset.old_properties) || !only_file_mode(&changeset.new_properties) {
-        return true;
-    }
-    let mode = |properties: &Value| properties.get("unix:filemode").cloned();
-    let default = Value::String("100644".to_owned());
-    let (old, new) = (
-        mode(&changeset.old_properties),
-        mode(&changeset.new_properties),
-    );
-    let is_default = |value: &Option<Value>| value.as_ref().unwrap_or(&default) == &default;
-    let modes_differ = !(is_default(&old) && is_default(&new)) && old != new;
-    let metadata = |key: &str| changeset.metadata.get(key).cloned();
-    modes_differ
-        || metadata("old:file:mime-type") != metadata("new:file:mime-type")
-        || metadata("old:file:size") != metadata("new:file:size")
-}
-
 /// The Ajax answer, from PHP's parse cache.
 async fn ajax<S: WebState>(
     state: &S,
@@ -726,47 +787,20 @@ async fn ajax<S: WebState>(
         .map_or_else(|| diff.phid.clone(), |revision| revision.phid.clone());
     let view_state = view_state(state, viewer, &container, &changeset).await?;
     let one_up = is_one_up(state, viewer, &view_state, request.str("device")).await?;
-    if has_lint_or_coverage(state, &diff, &changeset).await? {
-        return Err(PageError::Fallback(
-            "changesets with lint messages or coverage",
-        ));
-    }
+    let results = build_results(state, &diff, &changeset).await?;
     let block = ajax_block(state, viewer, request)?;
     let mut resources = crate::phui::Resources::new(block);
-    // The left side is the changeset's old file, the right its new one.
-    let comments = match &revision {
-        Some(revision) => {
-            let side = [changeset_inlines::Side::of(&changeset)];
-            Some(
-                inline_comments(
-                    state,
-                    viewer,
-                    revision,
-                    (&side, &side),
-                    ((changeset.id, false), (changeset.id, true)),
-                    &mut resources,
-                )
-                .await?,
-            )
-        }
-        None => None,
-    };
     let range = changeset_ajax::parse_range(request.str("range"));
     let is_top_level = range.0.is_none() && range.1.is_none();
-    let has_comments = comments
-        .as_ref()
-        .is_some_and(|(inlines, _)| !inlines.is_empty());
-    let cache = match parse_cache(state, &changeset).await? {
-        Some(data) => ParseCache::decode(&data, is_top_level && !has_comments)?,
-        None => None,
-    };
-    let cache = match cache {
-        Some(cache) => cache,
-        // PHP parses the changeset again (and caches the parse when
-        // Pygments highlighted it): so does Rust, without the cache.
-        None => process_changeset(state, &changeset, is_top_level && !has_comments).await?,
-    };
-    check_rendering(&changeset, &cache, is_top_level)?;
+    let (comments, cache) = comments_and_parse(
+        state,
+        viewer,
+        (revision.as_ref(), &changeset),
+        (lint_inlines(&changeset, &results, 0)?, is_top_level),
+        &mut resources,
+    )
+    .await?;
+    check_rendering(&changeset, &cache)?;
     let encoding = first_hunk_encoding(state, &changeset).await?;
     let request = changeset_ajax::Request { reference, range };
     let shown = comments
@@ -784,6 +818,7 @@ async fn ajax<S: WebState>(
         comparison: None,
         comments: shown.as_ref(),
         one_up,
+        coverage: results.coverage.as_deref(),
     };
     let payload = changeset_ajax::response(&rendering, &mut resources)?;
     ajax_answer(state, request_headers, &resources, payload)
@@ -834,20 +869,12 @@ async fn is_one_up<S: WebState>(
     Ok(renderer.as_deref() == Some("1up"))
 }
 
-/// What the parse shows Rust doesn't render: document engines, and the
-/// property changes of a top-level render.
-fn check_rendering(
-    changeset: &Changeset,
-    cache: &ParseCache,
-    is_top_level: bool,
-) -> Result<(), PageError> {
+/// What the parse shows Rust doesn't render: document engines.
+fn check_rendering(changeset: &Changeset, cache: &ParseCache) -> Result<(), PageError> {
     if changeset_ajax::may_use_document_engine(changeset, cache) {
         return Err(PageError::Fallback(
             "changesets a document engine may render",
         ));
-    }
-    if is_top_level && has_property_changes(changeset) {
-        return Err(PageError::Fallback("changesets with property changes"));
     }
     Ok(())
 }
@@ -884,11 +911,11 @@ fn ajax_answer<S: WebState>(
 /// order the controller found them; their markup (whose views number
 /// their metadata in `resources` first, as the controller's markup engine
 /// renders before the parser), the authors' names and what the views
-/// need.
+/// need. The synthetic comments of lint messages (`lint`) come last.
 async fn inline_comments<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    revision: &Revision,
+    (revision, lint): (&Revision, Vec<changeset_inlines::Inline>),
     (old, new): (&[changeset_inlines::Side], &[changeset_inlines::Side]),
     (left, right): ((i64, bool), (i64, bool)),
     resources: &mut crate::phui::Resources,
@@ -899,7 +926,9 @@ async fn inline_comments<S: WebState>(
     ),
     PageError,
 > {
-    let inlines = changeset_inlines::load(state, viewer, revision, old, new).await?;
+    let mut inlines = changeset_inlines::load(state, viewer, revision, old, new).await?;
+    // The lint messages' comments come after the revision's.
+    inlines.extend(lint);
     // `isCommentVisibleOnRenderedDiff()`, and which side.
     let shown: Vec<(changeset_inlines::Inline, bool)> = inlines
         .iter()
@@ -1147,21 +1176,22 @@ async fn spawn_comparison<S: WebState>(
     .map_err(|error| PageError::Internal(Box::new(error)))?
 }
 
-/// What PHP shows on the sides of a comparison which Rust doesn't render:
-/// lint messages and coverage.
-async fn check_comparison_sides<S: WebState>(
+/// What Harbormaster reported on the sides of a comparison: the lint
+/// messages of the left side (a new file either way) then of the right,
+/// and the right side's coverage.
+async fn comparison_results<S: WebState>(
     state: &S,
     (left, left_diff): (&Changeset, &VisibleDiff),
     right: Option<(&Changeset, &VisibleDiff)>,
-) -> Result<(), PageError> {
-    for (side, diff) in std::iter::once((left, left_diff)).chain(right) {
-        if has_lint_or_coverage(state, diff, side).await? {
-            return Err(PageError::Fallback(
-                "changesets with lint messages or coverage",
-            ));
-        }
-    }
-    Ok(())
+) -> Result<(Vec<changeset_inlines::Inline>, Option<String>), PageError> {
+    let results = build_results(state, left_diff, left).await?;
+    let mut lint = lint_inlines(left, &results, 0)?;
+    let Some((right, right_diff)) = right else {
+        return Ok((lint, None));
+    };
+    let results = build_results(state, right_diff, right).await?;
+    lint.extend(lint_inlines(right, &results, lint.len())?);
+    Ok((lint, results.coverage))
 }
 
 /// The inline comments of both sides of a comparison: against its own old
@@ -1171,7 +1201,7 @@ async fn check_comparison_sides<S: WebState>(
 async fn comparison_comments<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    revision: &Revision,
+    (revision, lint): (&Revision, Vec<changeset_inlines::Inline>),
     (left, right): (&Changeset, Option<&Changeset>),
     resources: &mut crate::phui::Resources,
 ) -> Result<
@@ -1194,7 +1224,15 @@ async fn comparison_comments<S: WebState>(
             ((left.id, true), (right.id, true)),
         ),
     };
-    inline_comments(state, viewer, revision, (&old, &new), mapping, resources).await
+    inline_comments(
+        state,
+        viewer,
+        (revision, lint),
+        (&old, &new),
+        mapping,
+        resources,
+    )
+    .await
 }
 
 /// The Ajax answer of a comparison (`ref=<id>/<vs>`): the changeset `id`
@@ -1234,25 +1272,27 @@ async fn comparison_ajax<S: WebState>(
     }
     // The comparison belongs to the left side's diff.
     let revision = revision(state, viewer, &left_diff).await?;
-    check_comparison_sides(
+    let (lint, coverage) = comparison_results(
         state,
         (&left, &left_diff),
         right.as_ref().map(|(right, diff)| (right, diff)),
     )
     .await?;
     let mut resources = crate::phui::Resources::new(block);
-    let comments = match &revision {
-        Some(revision) => Some(
+    let comments = if let Some(revision) = &revision {
+        Some(
             comparison_comments(
                 state,
                 viewer,
-                revision,
+                (revision, lint),
                 (&left, right.as_ref().map(|(right, _)| right)),
                 &mut resources,
             )
             .await?,
-        ),
-        None => None,
+        )
+    } else {
+        lint_without_revision(&lint)?;
+        None
     };
     let has_comments = comments
         .as_ref()
@@ -1274,7 +1314,7 @@ async fn comparison_ajax<S: WebState>(
         .map_or_else(|| left_diff.phid.clone(), |revision| revision.phid.clone());
     let view_state = view_state(state, viewer, &container, &comparison).await?;
     let one_up = is_one_up(state, viewer, &view_state, request.str("device")).await?;
-    check_rendering(&comparison, &cache, is_top_level)?;
+    check_rendering(&comparison, &cache)?;
     let request = changeset_ajax::Request { reference, range };
     let comparison_view = changeset_ajax::Comparison {
         prefixes,
@@ -1295,6 +1335,7 @@ async fn comparison_ajax<S: WebState>(
         comparison: Some(&comparison_view),
         comments: shown.as_ref(),
         one_up,
+        coverage: coverage.as_deref(),
     };
     let payload = changeset_ajax::response(&rendering, &mut resources)?;
     ajax_answer(state, request_headers, &resources, payload)

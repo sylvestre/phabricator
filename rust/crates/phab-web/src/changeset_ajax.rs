@@ -11,13 +11,17 @@
 //! (`ref=<id>/<vs>`), which PHP never caches, the changeset is parsed and
 //! highlighted with Pygments, as PHP does ([`crate::changeset_parse`],
 //! [`Comparison`]). The inline comments of either side show in their
-//! scaffolds after the rows ([`crate::changeset_inlines`], [`Comments`]).
+//! scaffolds after the rows ([`crate::changeset_inlines`], [`Comments`]),
+//! with the synthetic comments of the build's lint messages; the build's
+//! test coverage shows in the side by side renderer's last column, and
+//! the property changes (file modes, MIME types, sizes) in a table above
+//! a top-level render. Both renderers are ported, the unified one with
+//! its simple mode (inline suggestions).
 //! What isn't ported is left to PHP (`421`), before anything is written:
 //! other versions of the cache, view state the request changes or the
-//! cache doesn't hold (highlighting, encodings, document engines), lint
-//! messages and coverage, document engines (Jupyter notebooks, JSON),
-//! property changes, binary and other non-text changesets, the unified
-//! renderer, and text which isn't UTF-8.
+//! cache doesn't hold (highlighting, encodings, document engines),
+//! document engines (Jupyter notebooks, JSON), binary and other non-text
+//! changesets, and text which isn't UTF-8.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -406,6 +410,9 @@ pub(crate) struct TwoUp<'a> {
     /// show on (`true`: the right), and the views' context.
     comments: Vec<(Inline, bool)>,
     inline_context: Option<&'a changeset_inlines::Context>,
+    /// The test coverage of the right side's lines (`setCodeCoverage()`):
+    /// a character per line.
+    coverage: Option<&'a [u8]>,
     /// The comments by the line they display on, on each side.
     old_comments: HashMap<i64, Vec<usize>>,
     new_comments: HashMap<i64, Vec<usize>>,
@@ -684,12 +691,21 @@ impl TwoUp<'_> {
         }
 
         let mut n_copy = "<td class=\"copy\" />".to_owned();
+        let mut n_cov = String::new();
+        let mut n_colspan = 2;
         let mut n_classes = "";
         let mut n_num = None;
         let mut n_text = None;
         if let Some(spec) = new_line {
             n_num = spec.line;
             n_text = new_render.get(&ii).map(Html::markup);
+            if let Some(coverage) = self.coverage {
+                n_cov = format!(
+                    "<td class=\"cov cov-{}\"></td>",
+                    coverage_class(coverage, n_num)
+                );
+                n_colspan = 1;
+            }
             if spec.has_type() {
                 n_classes = if spec.is_no_newline() {
                     n_text = Some(escape(&spec.text));
@@ -724,7 +740,8 @@ impl TwoUp<'_> {
             .map(|line| format!("{right_prefix}{line}"));
         let row = format!(
             "<tr>{}<td class=\"{o_classes}\" data-copy-mode=\"copy-l\">{}</td>{}{n_copy}<td \
-             class=\"{n_classes}\" colspan=\"2\" data-copy-mode=\"copy-r\">{}</td></tr>",
+             class=\"{n_classes}\" colspan=\"{n_colspan}\" \
+             data-copy-mode=\"copy-r\">{}</td>{n_cov}</tr>",
             number_cell(o_id, o_classes, o_num),
             o_text.unwrap_or_default(),
             number_cell(n_id, n_classes, n_num),
@@ -923,18 +940,164 @@ impl TwoUp<'_> {
         format_header_messages(&messages)
     }
 
-    /// `renderChangesetTable()`.
-    fn render_changeset_table(&self, content: &str) -> String {
+    /// `renderChangesetTable()`: the property changes show at the top
+    /// level only.
+    fn render_changeset_table(
+        &self,
+        meta: &mut Resources,
+        content: &str,
+    ) -> Result<String, PageError> {
+        let props = if self.is_top_level {
+            render_property_change_header(meta, self.changeset)?
+        } else {
+            String::new()
+        };
         let mut html = String::new();
         if self.is_top_level {
-            html.push_str(&self.render_change_type_header(content.is_empty()));
+            html.push_str(&self.render_change_type_header(content.is_empty() && props.is_empty()));
         }
+        html.push_str(&props);
         if self.is_undershield {
             html.push_str(&self.render_undershield_header());
         }
         html.push_str(content);
-        html
+        Ok(html)
     }
+}
+
+/// The property Git gives a default value: PHP hides it when both sides
+/// have that value.
+const MODE: &str = "unix:filemode";
+
+/// A side's properties, in PHP's array order, with PHP's types (JSON's).
+type Properties = Vec<(String, Value)>;
+
+/// `$array[$key] = $value`: replaced in place, or appended.
+fn set_property(properties: &mut Properties, key: &str, value: Value) {
+    match properties.iter_mut().find(|(known, _)| known == key) {
+        Some(entry) => entry.1 = value,
+        None => properties.push((key.to_owned(), value)),
+    }
+}
+
+/// `getChangesetProperties()` of a text changeset: the stored properties
+/// (without a default file mode on both sides), then the MIME types and
+/// sizes from the metadata.
+fn changeset_properties(changeset: &Changeset) -> Result<(Properties, Properties), PageError> {
+    let unusual = || unsupported("unusual changeset properties");
+    let read = |value: &Value| -> Result<Properties, PageError> {
+        match value {
+            Value::Null => Ok(Vec::new()),
+            Value::Array(list) if list.is_empty() => Ok(Vec::new()),
+            Value::Object(map) => Ok(map
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()),
+            _ => Err(unusual()),
+        }
+    };
+    let (mut old, mut new) = (
+        read(&changeset.old_properties)?,
+        read(&changeset.new_properties)?,
+    );
+    let default = Value::String("100644".to_owned());
+    let mode = |properties: &Properties| {
+        properties
+            .iter()
+            .find(|(key, _)| key == MODE)
+            .map_or_else(|| default.clone(), |(_, value)| value.clone())
+    };
+    if mode(&old) == default && mode(&new) == default {
+        old.retain(|(key, _)| key != MODE);
+        new.retain(|(key, _)| key != MODE);
+    }
+    for (side, prefix) in [(&mut old, "old"), (&mut new, "new")] {
+        let metadata = |key: &str| {
+            changeset
+                .metadata
+                .get(format!("{prefix}:{key}"))
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        set_property(side, "file:mimetype", metadata("file:mime-type"));
+        let size = match metadata("file:size") {
+            Value::Null => None,
+            Value::Number(number) => Some(number.as_u64().ok_or_else(unusual)?),
+            Value::String(text) => Some(text.parse::<u64>().map_err(|_| unusual())?),
+            _ => return Err(unusual()),
+        };
+        if let Some(size) = size {
+            set_property(
+                side,
+                "file:size",
+                Value::String(phab_app_files::format_bytes(size)),
+            );
+        }
+    }
+    Ok((old, new))
+}
+
+/// `renderPropertyChangeHeader()`: the table of the properties which
+/// differ, or nothing.
+fn render_property_change_header(
+    meta: &mut Resources,
+    changeset: &Changeset,
+) -> Result<String, PageError> {
+    let (old, new) = changeset_properties(changeset)?;
+    if old == new {
+        return Ok(String::new());
+    }
+    let mut keys: Vec<&String> = old.iter().chain(&new).map(|(key, _)| key).collect();
+    keys.sort();
+    keys.dedup();
+    let get = |side: &Properties, key: &str| {
+        side.iter()
+            .find(|(known, _)| known == key)
+            .map_or(Value::Null, |(_, value)| value.clone())
+    };
+    // `phutil_escape_html_newlines()`, or `null` in italics.
+    let cell = |value: &Value| -> Result<String, PageError> {
+        let text = match value {
+            Value::Null => return Ok("<em>null</em>".to_owned()),
+            Value::String(text) => text.clone(),
+            Value::Number(number) => number.to_string(),
+            _ => return Err(unsupported("unusual changeset properties")),
+        };
+        Ok(escape(&text).replace('\n', "<br />"))
+    };
+    let mut rows = Vec::new();
+    for key in keys {
+        let (old_value, new_value) = (get(&old, key), get(&new, key));
+        if old_value == new_value {
+            continue;
+        }
+        let name = match key.as_str() {
+            "unix:filemode" => "File Mode",
+            "file:dimensions" => "Image Dimensions",
+            "file:mimetype" => "MIME Type",
+            "file:size" => "File Size",
+            other => other,
+        };
+        rows.push(vec![
+            Some(escape(name)),
+            Some(cell(&old_value)?),
+            Some(cell(&new_value)?),
+        ]);
+    }
+    let table = crate::phui::layout::Table {
+        headers: vec![
+            "Property".to_owned(),
+            "Old Value".to_owned(),
+            "New Value".to_owned(),
+        ],
+        column_classes: vec!["", "oval", "nval"],
+        rows,
+        ..crate::phui::layout::Table::default()
+    }
+    .render(meta);
+    Ok(format!(
+        "<div class=\"differential-property-table\">{table}</div>"
+    ))
 }
 
 /// A row of the unified renderer (`buildPrimitives()`): a gap, a
@@ -1227,6 +1390,54 @@ impl TwoUp<'_> {
     }
 }
 
+/// The coverage of a line (`$coverage[$n_num - 1]`): `N` where there is
+/// none (`empty()`: past the end, or `0`).
+fn coverage_class(coverage: &[u8], line: Option<i64>) -> String {
+    // A negative offset counts from the end.
+    let length = i64::try_from(coverage.len()).unwrap_or(i64::MAX);
+    let at = line
+        .map(|line| line - 1)
+        .map(|index| if index < 0 { length + index } else { index })
+        .and_then(|index| usize::try_from(index).ok());
+    match at.and_then(|index| coverage.get(index)) {
+        None | Some(b'0') => "N".to_owned(),
+        Some(byte) => escape(&String::from_utf8_lossy(&[*byte])),
+    }
+}
+
+/// `renderModifiedCoverage()`: the share of the changed lines on the right
+/// which tests cover, or `-`.
+fn modified_coverage(cache: &ParseCache, coverage: Option<&str>) -> String {
+    let na = "<em>-</em>".to_owned();
+    let Some(coverage) = coverage.filter(|coverage| !coverage.is_empty() && *coverage != "0")
+    else {
+        return na;
+    };
+    let (mut covered, mut not_covered) = (0_i64, 0_i64);
+    for (_, spec) in &cache.new {
+        let Some(spec) = spec else { continue };
+        let Some(line) = spec.line.filter(|line| *line != 0) else {
+            continue;
+        };
+        if !spec.has_type() {
+            continue;
+        }
+        let at = usize::try_from(line - 1).ok();
+        match at.and_then(|index| coverage.as_bytes().get(index)) {
+            Some(b'C') => covered += 1,
+            Some(b'U') => not_covered += 1,
+            _ => {}
+        }
+    }
+    if covered == 0 && not_covered == 0 {
+        return na;
+    }
+    // PHP divides as floats, then `%d` truncates.
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    let percent = (100.0 * (covered as f64 / (covered + not_covered) as f64)) as i64;
+    format!("{percent}%")
+}
+
 fn format_header_messages(messages: &[String]) -> String {
     if messages.is_empty() {
         return String::new();
@@ -1353,6 +1564,9 @@ pub(crate) struct Rendering<'a> {
     pub(crate) comments: Option<&'a Comments<'a>>,
     /// The unified renderer, which the viewer or the device picked.
     pub(crate) one_up: bool,
+    /// The right side's test coverage (`loadCoverage()`), which the side
+    /// by side renderer shows.
+    pub(crate) coverage: Option<&'a str>,
 }
 
 /// The inline comments the parser shows (`parseInlineComment()`), with
@@ -1609,6 +1823,7 @@ pub(crate) fn render_suggestion(
         comparison: None,
         comments: None,
         one_up: true,
+        coverage: None,
     };
     render_in_mode(&rendering, meta, true)
 }
@@ -1664,12 +1879,13 @@ fn render_in_mode(
         simple,
         comments: Vec::new(),
         inline_context: rendering.comments.map(|comments| comments.context),
+        coverage: rendering.coverage.map(str::as_bytes),
         old_comments: HashMap::new(),
         new_comments: HashMap::new(),
     };
     if is_top_level && expanded == 0 {
         if cache.special("attr:moveaway") {
-            return Ok(renderer.render_changeset_table(""));
+            return renderer.render_changeset_table(meta, "");
         }
         if let Some((mut message, mut force)) = shield(changeset, cache, rows) {
             // With collapsed comments, the shield shows only the lines
@@ -1684,7 +1900,7 @@ fn render_in_mode(
                 );
             }
             let shield = renderer.render_shield(meta, &message, force);
-            return Ok(renderer.render_changeset_table(&shield));
+            return renderer.render_changeset_table(meta, &shield);
         }
     }
     renderer.is_undershield = mask_force.is_empty() || is_top_level;
@@ -1710,7 +1926,7 @@ fn render_in_mode(
     renderer.gaps = gaps;
     renderer.mask = mask;
     let html = renderer.render_text_change(meta, range_start, range_len, rows)?;
-    Ok(renderer.render_changeset_table(&html))
+    renderer.render_changeset_table(meta, &html)
 }
 
 /// `newChangesetResponse()`'s state of the changeset view.
@@ -1746,7 +1962,10 @@ pub(crate) fn response(
     let digest = hex::encode(Md5::digest(rendering.changeset.filename.as_bytes()));
     payload.insert(
         "coverage".to_owned(),
-        json!({ format!("differential-mcoverage-{digest}"): "<em>-</em>" }),
+        json!({
+            format!("differential-mcoverage-{digest}"):
+                modified_coverage(rendering.cache, rendering.coverage)
+        }),
     );
     Ok(Value::Object(payload))
 }
@@ -1816,6 +2035,79 @@ mod tests {
         assert_eq!(spec(Php::Int(21)).unwrap().unwrap().line, Some(21));
         assert!(spec(Php::Str(b"020".to_vec())).is_err());
         assert!(spec(Php::Str(b"x".to_vec())).is_err());
+    }
+
+    fn changeset_with(old: Value, new: Value, metadata: Value) -> Changeset {
+        Changeset {
+            id: 1,
+            phid: None,
+            diff_id: 1,
+            old_file: None,
+            filename: "a.sh".to_owned(),
+            away_paths: Vec::new(),
+            change_type: ChangeType::Change,
+            file_type: FileType::Text,
+            metadata,
+            old_properties: old,
+            new_properties: new,
+            add_lines: 0,
+            del_lines: 0,
+            hunks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn property_changes_show_like_php() {
+        let mut meta = Resources::new(0);
+        // Default file modes on both sides, and no metadata: nothing.
+        let changeset = changeset_with(json!([]), json!({"unix:filemode": "100644"}), json!({}));
+        assert_eq!(
+            render_property_change_header(&mut meta, &changeset).unwrap(),
+            ""
+        );
+        let changeset = changeset_with(
+            json!([]),
+            json!({"unix:filemode": "100755"}),
+            json!({"new:file:size": 2048, "old:file:mime-type": "text/x\ny"}),
+        );
+        assert_eq!(
+            render_property_change_header(&mut meta, &changeset).unwrap(),
+            "<div class=\"differential-property-table\"><div class=\"aphront-table-wrap\"><table \
+             class=\"aphront-table-view\"><tr><th>Property</th><th class=\"oval\">Old \
+             Value</th><th class=\"nval\">New Value</th></tr><tr><td>MIME Type</td><td \
+             class=\"oval\">text/x<br />y</td><td class=\"nval\"><em>null</em></td></tr><tr><td>File \
+             Size</td><td class=\"oval\"><em>null</em></td><td class=\"nval\">2 KB</td></tr><tr><td>File \
+             Mode</td><td class=\"oval\"><em>null</em></td><td \
+             class=\"nval\">100755</td></tr></table></div></div>"
+        );
+    }
+
+    #[test]
+    fn coverage_is_read_like_php() {
+        assert_eq!(coverage_class(b"CU", Some(1)), "C");
+        assert_eq!(coverage_class(b"CU", Some(3)), "N");
+        assert_eq!(coverage_class(b"C0", Some(2)), "N");
+        // PHP's negative string offsets count from the end.
+        assert_eq!(coverage_class(b"CU", Some(0)), "U");
+        let cache = ParseCache {
+            new: (1..=3)
+                .map(|line| {
+                    (
+                        line - 1,
+                        Some(LineSpec {
+                            kind: Some("+".to_owned()),
+                            line: Some(line),
+                            line_is_text: Some(false),
+                            text: "x\n".to_owned(),
+                        }),
+                    )
+                })
+                .collect(),
+            ..ParseCache::default()
+        };
+        assert_eq!(modified_coverage(&cache, Some("CCU")), "66%");
+        assert_eq!(modified_coverage(&cache, Some("NNN")), "<em>-</em>");
+        assert_eq!(modified_coverage(&cache, None), "<em>-</em>");
     }
 
     #[test]

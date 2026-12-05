@@ -1,0 +1,124 @@
+[
+ {
+  "name": "D52 diff 952: 17 (lint messages, void ones, merged coverage)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "17",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D53 diff 953: 18 (void lint messages, coverage)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "18",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D53 diffs 952 and 953: 18/17 (lint of both sides, the right's coverage)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "18/17",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D52 diff 952 against its old file: 17/-1 (lint on the left)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "17/-1",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D52 diff 952: 17, range 0-5",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "17",
+   "device": "2up",
+   "__csrf__": "{csrf}",
+   "range": "0-5"
+  }
+ },
+ {
+  "name": "D52 diff 952: 17 (lint messages, void ones, merged coverage), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "17",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D53 diff 953: 18 (void lint messages, coverage), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "18",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D53 diffs 952 and 953: 18/17 (lint of both sides, the right's coverage), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "18/17",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D52 diff 952 against its old file: 17/-1 (lint on the left), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "17/-1",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D52 diff 952: 17, range 0-5, unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "17",
+   "device": "1up",
+   "__csrf__": "{csrf}",
+   "range": "0-5"
+  }
+ }
+]

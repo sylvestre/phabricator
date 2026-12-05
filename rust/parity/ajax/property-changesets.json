@@ -1,0 +1,292 @@
+[
+ {
+  "name": "diff 9: 10 (an executable file added)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "10",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9: 13 (a file made executable)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "13",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9: 14 (a file moved away)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "14",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9151 diff 9220: 91628 (an executable script added, with inline comments)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91628",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9151 diff 9221: 91633",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91633",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9151 diff 9220 against its old file: 91628/-1",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91628/-1",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9151 diffs 9220 and 9221: 91633/91628 (same mode)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91633/91628",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9151 diff 9220: 91628, range 0-10",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91628",
+   "device": "2up",
+   "__csrf__": "{csrf}",
+   "range": "0-10"
+  }
+ },
+ {
+  "name": "diff 9250: 92011 (a mode and content change)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92011",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9250: 92012 (a mode change alone)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92012",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9250: 92013 (an executable file deleted)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92013",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9250: 92014 (an executable file added)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92014",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9: 10 (an executable file added), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "10",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9: 13 (a file made executable), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "13",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9: 14 (a file moved away), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "14",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9151 diff 9220: 91628 (an executable script added, with inline comments), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91628",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9151 diff 9221: 91633, unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91633",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9151 diff 9220 against its old file: 91628/-1, unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91628/-1",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9151 diffs 9220 and 9221: 91633/91628 (same mode), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91633/91628",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9151 diff 9220: 91628, range 0-10, unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91628",
+   "device": "1up",
+   "__csrf__": "{csrf}",
+   "range": "0-10"
+  }
+ },
+ {
+  "name": "diff 9250: 92011 (a mode and content change), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92011",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9250: 92012 (a mode change alone), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92012",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9250: 92013 (an executable file deleted), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92013",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "diff 9250: 92014 (an executable file added), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "92014",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ }
+]

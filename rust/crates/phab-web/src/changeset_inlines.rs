@@ -96,6 +96,40 @@ pub(crate) struct Inline {
     /// The lines around the comment on its own changeset, for a comment
     /// with a suggestion (`needInlineContext()`).
     pub(crate) context: Option<InlineContext>,
+    /// `getSyntheticAuthor()`: a lint message's comment, without ID, PHID
+    /// or author.
+    pub(crate) synthetic_author: Option<String>,
+}
+
+/// `buildLintInlineComments()`: a lint message as a synthetic comment on
+/// its changeset (`index` keeps their PHIDs apart: they have none), on
+/// the old side of a deleted file.
+pub(crate) fn lint_inline(
+    index: usize,
+    changeset_id: i64,
+    is_new_file: bool,
+    line: i64,
+    name: &str,
+    description: &str,
+) -> Inline {
+    Inline {
+        id: 0,
+        phid: format!("\0lint{index}"),
+        changeset_id,
+        is_new_file,
+        line: PhpInt::Str(line),
+        length: PhpInt::Int(0),
+        author: Phid::new(""),
+        content: description.to_owned(),
+        transaction_phid: None,
+        fixed_state: None,
+        reply_to: None,
+        attributes: Map::new(),
+        is_hidden: false,
+        ghost: None,
+        context: None,
+        synthetic_author: Some(format!("Lint: {name}")),
+    }
 }
 
 /// `PhabricatorDiffInlineCommentContext`: the file name, and the lines a
@@ -330,10 +364,25 @@ impl Inline {
             })
         });
         let attribute = |key: &str| self.attributes.get(key).cloned().unwrap_or(Value::Null);
+        let synthetic = self.synthetic_author.is_some();
         let mut metadata = Map::new();
         for (key, value) in [
-            ("id", json!(self.id.to_string())),
-            ("phid", json!(self.phid)),
+            (
+                "id",
+                if synthetic {
+                    Value::Null
+                } else {
+                    json!(self.id.to_string())
+                },
+            ),
+            (
+                "phid",
+                if synthetic {
+                    Value::Null
+                } else {
+                    json!(self.phid)
+                },
+            ),
             ("changesetID", json!(self.changeset_id.to_string())),
             ("number", self.line.json()),
             ("length", self.length.json()),
@@ -342,7 +391,7 @@ impl Inline {
             ("isDraft", json!(self.is_draft())),
             ("isFixed", json!(matches!(state, "done" | "draft"))),
             ("isGhost", ghost),
-            ("isSynthetic", json!(false)),
+            ("isSynthetic", json!(synthetic)),
             ("isDraftDone", json!(matches!(state, "draft" | "undraft"))),
             ("isEditing", json!(self.is_editing())),
             ("documentEngineKey", attribute("documentEngineKey")),
@@ -462,6 +511,7 @@ async fn query<S: WebState>(
             is_hidden: false,
             ghost: None,
             context: None,
+            synthetic_author: None,
         });
     }
     // `willFilterPage()`: drafts which are void, with the versioned
@@ -1111,7 +1161,11 @@ pub(crate) async fn names<S: WebState>(
     state: &S,
     inlines: &[Inline],
 ) -> Result<HashMap<Phid, String>, PageError> {
-    let mut authors: Vec<Phid> = inlines.iter().map(|inline| inline.author.clone()).collect();
+    let mut authors: Vec<Phid> = inlines
+        .iter()
+        .filter(|inline| inline.synthetic_author.is_none())
+        .map(|inline| inline.author.clone())
+        .collect();
     authors.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     authors.dedup();
     let users = phab_auth::user::load_users_by_phid(state.database(), &authors).await?;
@@ -1150,7 +1204,8 @@ fn menu_items(context: &Context, inline: &Inline) -> Vec<Value> {
     if !inline.is_draft() {
         menu.push(menu_item("Collapse", "fa-times", "collapse", Some("q")));
     }
-    if !editable {
+    // Synthetic comments have no ID to reply to.
+    if !editable && inline.synthetic_author.is_none() {
         menu.push(menu_item(
             "Reply to Comment",
             "fa-reply",
@@ -1305,6 +1360,46 @@ fn actions(resources: &mut Resources) -> String {
     )
 }
 
+/// The comment's author (or its synthetic author), and the left of its
+/// header: the author, the "Author" and "Unsubmitted" tags (not for
+/// synthetic comments) and the ghost's icon.
+fn head_left<'a>(
+    resources: &mut Resources,
+    context: &'a Context,
+    inline: &'a Inline,
+    ghost: &str,
+) -> Result<(&'a str, String), PageError> {
+    let (author, author_owner, draft_text) = if let Some(author) = &inline.synthetic_author {
+        (author.as_str(), None, String::new())
+    } else {
+        let author = context
+            .names
+            .get(&inline.author)
+            .ok_or(unsupported("inline comments of authors who aren't users"))?;
+        let author_owner = (context.owner.as_ref() == Some(&inline.author))
+            .then(|| slim_tag("Author", "yellow", "mml").render(resources));
+        let draft_text = slim_tag("Unsubmitted", "red", "mml inline-draft-text").render(resources);
+        (author.as_str(), author_owner, draft_text)
+    };
+    let group_left = div(
+        "inline-head-left",
+        &format!(
+            "{}{}{draft_text}{ghost}",
+            escape(author),
+            author_owner.unwrap_or_default()
+        ),
+    );
+    Ok((author, group_left))
+}
+
+/// `getAnchorName()`: none for a synthetic comment, which has no ID.
+fn anchor_name(inline: &Inline) -> Option<String> {
+    inline
+        .synthetic_author
+        .is_none()
+        .then(|| format!("inline-{}", inline.id))
+}
+
 /// `newSuggestionView()`: the suggestion as a unified diff, in the simple
 /// mode which shows only the text; nothing without one.
 fn suggestion_view(
@@ -1351,44 +1446,39 @@ fn render_detail(
         classes.push("viewer-is-object-owner");
     }
     let menu = menu_items(context, inline);
-    let (done, is_done, draft_state) = done_button(resources, context, inline);
-    if is_done {
-        classes.push("inline-is-done");
-    }
-    if draft_state {
-        classes.push("inline-state-is-draft");
+    let synthetic = inline.synthetic_author.as_deref();
+    // Synthetic comments can't be done.
+    let mut done = String::new();
+    if synthetic.is_none() {
+        let (button, is_done, draft_state) = done_button(resources, context, inline);
+        done = button;
+        if is_done {
+            classes.push("inline-is-done");
+        }
+        if draft_state {
+            classes.push("inline-state-is-draft");
+        }
     }
     let body_html = context
         .markup
         .get(&inline.content)
         .ok_or(unsupported("inline comments Rust hasn't marked up"))?;
-    let anchor = format!("inline-{}", inline.id);
+    let anchor = anchor_name(inline);
     let anchor_tag = phutil_tag(
         "a",
         &Attrs::new()
-            .with("name", anchor.as_str())
-            .with("id", anchor.as_str())
+            .with("name", anchor.clone())
+            .with("id", anchor)
             .with("class", "differential-inline-comment-anchor"),
         Some(""),
     );
-    if inline.is_draft() {
+    if inline.is_draft() && synthetic.is_none() {
         classes.push("inline-state-is-draft");
     }
-    let author = context
-        .names
-        .get(&inline.author)
-        .ok_or(unsupported("inline comments of authors who aren't users"))?;
-    let author_owner = (context.owner.as_ref() == Some(&inline.author))
-        .then(|| slim_tag("Author", "yellow", "mml").render(resources));
-    let draft_text = slim_tag("Unsubmitted", "red", "mml inline-draft-text").render(resources);
-    let group_left = div(
-        "inline-head-left",
-        &format!(
-            "{}{}{draft_text}{ghost}",
-            escape(author),
-            author_owner.unwrap_or_default()
-        ),
-    );
+    if synthetic.is_some() {
+        classes.push("differential-inline-comment-synthetic");
+    }
+    let (author, group_left) = head_left(resources, context, inline, &ghost)?;
     let actions = if menu.is_empty() {
         String::new()
     } else {
@@ -1457,7 +1547,7 @@ pub(crate) fn render_two_up_scaffold(
     views: &[(&Inline, bool)],
 ) -> Result<String, PageError> {
     let cell = |attributes: Attrs, content: &str| phutil_tag("td", &attributes, Some(content));
-    let anchor = |inline: &Inline| format!("anchor-inline-{}", inline.id);
+    let anchor = |inline: &Inline| anchor_name(inline).map(|name| format!("anchor-{name}"));
     let mut cells = String::new();
     let is_hidden;
     match views {
@@ -1550,9 +1640,10 @@ pub(crate) fn render_one_up_scaffold(
         cell(Attrs::new().with("class", "n"), &right_hidden),
         cell(Attrs::new().with("class", "copy"), ""),
         cell(
-            Attrs::new()
-                .with("colspan", "2")
-                .with("id", format!("anchor-inline-{}", inline.id)),
+            Attrs::new().with("colspan", "2").with(
+                "id",
+                anchor_name(inline).map(|name| format!("anchor-{name}")),
+            ),
             &view,
         ),
     ]
@@ -1624,6 +1715,7 @@ mod tests {
             is_hidden: false,
             ghost: None,
             context: None,
+            synthetic_author: None,
         }
     }
 
