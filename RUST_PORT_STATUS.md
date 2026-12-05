@@ -2786,3 +2786,69 @@ order; the table says what each row leaves.
   viewer; they name objects created on the copy (the files and diff of
   `seed-dev-notebooks.py`, the webhooks, the edits): on the development stack they compare
   their unedited or missing versions.
+
+## 2026-12-09: dashboard lists, Herald's rule creation, file transforms and documents, and more of survey rows 16 to 21 in the Phabricator style
+
+- **Row 18, dashboards.** `rust/scripts/seed-dev-dashboards.php` creates, on a copy, what the
+  development data lacks, through PHP's editors with the transactions of the edit engines'
+  forms (`core:create` first): a text panel (W1, with `{D1}` and `@bob`), a query panel (W2), a
+  tab panel of both (W3), a panel only alice sees (W4), an archived panel (W5), alice's
+  dashboards (1: the panels in two columns, 2: W1 alone, 3: archived), a portal showing
+  dashboard 2, and dashboard items in the home menu (global), project 1's menu and alice's
+  favorites (search_profilepanelconfiguration 21 to 24). Ported:
+  - the dashboard items of profile menus in every Phabricator-style page drawing a menu (home
+    page, project profiles and members): `PHUIListItemView::setActionIcon()`, the pencil linking
+    to the dashboard (`ListItem::action_icon`, rendered before the item, as PHP renders it);
+    the favorites menu links a dashboard item to its own page (`/favorites/menu/view/<id>/`),
+    with "Archived Dashboard", "Restricted Dashboard" or "Invalid Dashboard" and `fa-ban` (the
+    modern favorites page too);
+  - `/dashboard/`, `/dashboard/query/<key>/`, `/dashboard/panel/[query/<key>/]`,
+    `/portal/[query/<key>/]` (`dashboards/phabricator.rs` on `search_page.rs`): image icons
+    (`ObjectItem::image_icon`), dates, authors' `renderLink()` and the "No Tags" list of
+    dashboards; panels' types and query classes; the portals' own "Portals" crumb
+    (`Engine::application_crumb`); `/dashboard/console/`: the launcher of big clickable items
+    (`ObjectList::big`, `ObjectItem::clickable`).
+  - Left to PHP: `/dashboard/view/<id>/`, `/W<id>`, `/portal/view/<id>/` and the items' pages.
+    They need the panel rendering engine in PHP's markup (text panels' remarkup with object
+    references, which Rust's Phabricator-style remarkup leaves to PHP; tab panels' navbar
+    lists with their dropdowns; query panels' asynchronous placeholders and behaviors;
+    arrange mode with "Manage Panel" menus and drag targets for editors), the "Used By" tables
+    and the timelines of dashboard and panel transactions (policy changes' titles render
+    discarded handles).
+- **Row 17**: `/herald/new/` and `/herald/create/` (`herald/create.rs`): the content type and
+  rule type menus as PHP's launcher (adapters' application icons, disabled rule types,
+  "Back to Content Types" as the box's tail button, `ObjectBox::tail_buttons`, rendered before
+  the list as `phutil_tag()` does) and the object form ("Choose Object", with
+  `Control::SubmitCancelText`'s "Back"); posts go to PHP.
+- **Row 19**: `/file/transforms/<id>/` (the two tables, the files as `PHUIHandleView`s) and
+  the standalone page of `/file/document/<engine>/<phid>/` for the `hexdump`, `image` and
+  `void` engines and PHP's errors (unknown engine or file, with their icon); the `source`
+  engine's page (`PhabricatorSourceCodeView`) is PHP's. `/file/info/<phid>/` is a redirect in
+  both styles.
+- **Row 16**: `/diffusion/external/` without a matching commit ("Unknown External"); exact
+  matches redirect in both styles, several matches go to PHP. The commit lists
+  (`/diffusion/commit/[query/<key>/]`: `DiffusionCommitGraphView` items with auditors, authors
+  of every kind (users, identities, "nobody" with its tooltip), revisions, Fuel menus, and the
+  audit buckets of "Active Audits"), lint, clone, compare and management pages are still PHP's.
+- **Row 21**: `/spaces/[query/<key>/]` and `/daemon/bulk/[query/<key>/]`
+  (`system/search_lists.rs`) while the viewer sees no space or bulk job: the new user view of
+  spaces ("Welcome to Spaces", `search_page::Query::new_user`, which drops "Use Results") and
+  empty lists; spaces and jobs go to PHP. `/applications/`, `/conduit/`, `/typeahead/help/...`
+  (navigation sequences in remarkup) and the rest are still PHP's.
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database
+  (its own MySQL, PHP from the `phabricator-phabricator` image on a copy of the app and repo
+  volumes, nginx with `rust/nginx`, the Rust service of this branch as uid 10001 in the
+  `phabricator-phab-rust` image), with the dashboards seeded, as alice, emilio, valentin and
+  bob: the lists, the console and the menus (admin goes to PHP), the Herald menus for every
+  adapter, the transforms of all 113 files and the document pages of all 113 files and five
+  engines (alice 556 same, the others PHP's: files attached to other objects). Full
+  `page-compare.py --style phabricator` runs: without R2 imported, alice 522 same, 25 PHP's;
+  emilio and valentin 374/113; bob 299/78; with `--imported` (R2 imported on the copy with
+  `bin/repository discover` and `refs`, then the taskmaster, which also ran the queued publish
+  tasks of the development data and the seeds), alice 536/26, emilio and valentin 388/114,
+  bob 313/79. The only differences are the known D9115 emoji of the copy's data (4 pages for
+  alice, emilio and valentin, 1 for bob). Workspace tests with MySQL: 1923 passed.
+- `page-compare.py` lists `DASHBOARD_PAGES`, `HERALD_CREATE_PAGES`, `FILE_TRANSFORM_PAGES`,
+  `DOCUMENT_PAGES`, `EMPTY_LIST_PAGES` and an unknown external (`LATER_SURVEY_PAGES`) for every
+  viewer; the dashboard pages compare the seeded data on a copy, PHP's empty lists elsewhere.
+
