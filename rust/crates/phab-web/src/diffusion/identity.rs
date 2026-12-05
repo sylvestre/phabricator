@@ -11,7 +11,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse as _, Response};
 use phab_core::Phid;
 use phab_db::rows;
 use phab_db::sqlx::mysql::MySqlRow;
@@ -22,6 +23,7 @@ use crate::error::PageError;
 use crate::harbormaster::{self, Handle, Scope};
 use crate::response::Page;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::system::{Body, Item, Link, List, PageBuilder, Property, Section, SystemPage};
 use crate::viewer::WebUser;
 
@@ -211,26 +213,56 @@ async fn list_page<S: WebState>(
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::identity_search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
-    list_page(state.as_ref(), &viewer, query.as_deref(), &uri).await
+    Ok(list_page(state.as_ref(), &viewer, query.as_deref(), &uri)
+        .await?
+        .into_response())
 }
 
 /// `GET /diffusion/identity/query/{key}/`: the builtin query.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::identity_search::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     if key != "all" {
         return Err(PageError::Fallback("a saved search query"));
     }
-    list_page(state.as_ref(), &viewer, query.as_deref(), &uri).await
+    Ok(list_page(state.as_ref(), &viewer, query.as_deref(), &uri)
+        .await?
+        .into_response())
 }
 
 /// Whether a row of `table` names the object.

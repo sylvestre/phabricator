@@ -2590,6 +2590,59 @@ async fn file_pages_render_in_both_styles() {
     test_db.drop_databases().await;
 }
 
+/// Diffusion's identities, newest first, with the user each matches or is
+/// assigned to.
+#[tokio::test]
+async fn identity_lists_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository_identity (id, phid, dateCreated, \
+               dateModified, automaticGuessedUserPHID, manuallySetUserPHID, \
+               currentEffectiveUserPHID, identityNameHash, identityNameRaw, \
+               identityNameEncoding, authorPHID, emailAddress) VALUES \
+             (1, 'PHID-RIDT-alice', 1, 1, '{ALICE_PHID}', NULL, '{ALICE_PHID}', \
+               'aaaaaaaaaaaa', 'alice <alice@example.com>', 'utf8', 'x', 'alice@example.com'), \
+             (2, 'PHID-RIDT-else', 1, 1, NULL, 'unassigned()', NULL, 'bbbbbbbbbbbb', \
+               'Someone <someone@example.com>', 'utf8', 'x', 'someone@example.com'), \
+             (3, 'PHID-RIDT-bob', 1, 1, NULL, '{BOB_PHID}', '{BOB_PHID}', 'cccccccccccc', \
+               'Bob', 'utf8', 'x', NULL)"
+        ))
+        .await;
+    for path in ["/diffusion/identity/", "/diffusion/identity/query/all/"] {
+        assert_page_contains(
+            &test_db,
+            path,
+            &[
+                "<title>Query: All Identities</title>",
+                r#"<span class="phui-crumbs-action-name">Create Identity</span>"#,
+                r#"<span class="phui-oi-objname" data-sigil="ungrabbable">Identity 3</span> <a href="/diffusion/identity/view/3/" class="phui-oi-link" title="Bob">Bob</a>"#,
+                r#"<span class="phui-oi-icon-label">Assigned To: bob</span>"#,
+                r#"<span class="phui-oi-icon-label">Explicitly Unassigned</span>"#,
+                r#"<input name="assignedPHIDs" class="jx-tokenizer-input""#,
+                r#"<option selected="selected" value="">(Show All)</option>"#,
+            ],
+        )
+        .await;
+    }
+    let page = text(get(&test_db, "/diffusion/identity/", Some(ALICE)).await).await;
+    let (bob, alice) = (
+        page.find("Identity 3").unwrap(),
+        page.find("Identity 1").unwrap(),
+    );
+    assert!(bob < alice, "newest first");
+    for (path, reason) in [
+        ("/diffusion/identity/?match=a", "a search query"),
+        ("/diffusion/identity/query/nope/", "a saved search query"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
 /// A notebook renders later, from the Jupyter engine's Ajax answer.
 #[tokio::test]
 async fn notebooks_render_later_in_the_phabricator_style() {
