@@ -80,6 +80,14 @@ class PhabricatorPagesTest(unittest.TestCase):
         _, pages = page_compare.phabricator_pages(["--viewer-pages", "valentin", "s"])
         self.assertIn("/F147", pages)
 
+    def test_revision_adjacent_and_story_pages_are_checked(self):
+        self.assertIn("/differential/revision/paths/1/", page_compare.PHABRICATOR_PAGES)
+        self.assertIn("/differential/diff/8/", page_compare.PHABRICATOR_PAGES)
+        self.assertIn("/p/carol/", page_compare.PHABRICATOR_PAGES)
+        _, pages = page_compare.phabricator_pages(["--viewer-pages", "bob", "s"])
+        self.assertIn("/notification/", pages)
+        self.assertIn("/differential/diff/9003/", pages)
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

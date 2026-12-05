@@ -166,6 +166,25 @@ IMPORTED_DIFFUSION_PAGES = [
     "/diffusion/2/commit/20fb56cd8ff000f2f791dc647906b4c5a9bef267/",
 ]
 
+# The pages of revisions and diffs around the revision page: affected path
+# indexes and inline comment lists (D54's paths are in R2), and the diffs
+# without a revision (alice's; 9 has a moved file: PHP's).
+REVISION_ADJACENT_PAGES = [
+    "/differential/revision/paths/1/", "/differential/revision/paths/50/",
+    "/differential/revision/paths/54/", "/differential/revision/paths/9115/",
+    "/differential/revision/paths/9158/", "/differential/revision/inlines/1/",
+    "/differential/revision/inlines/2/", "/differential/revision/inlines/9112/",
+    "/differential/revision/inlines/9115/", "/differential/revision/inlines/9152/",
+    "/differential/diff/8/", "/differential/diff/9/", "/differential/diff/954/",
+    "/differential/diff/9002/", "/differential/diff/9111/",
+    "/differential/diff/8/?revisionID=1",
+]
+
+# The profiles whose recent activity holds commit stories (of rVCT, through
+# identities, and of R2 once imported), project edits, Harbormaster's
+# failed builds and application policy changes.
+STORY_PAGES = ["/p/alice/", "/p/bob/", "/p/carol/", "/p/dave/"]
+
 # Files of the development stack: profile images (F1, F57), builtin images
 # (F44, F52, F54, F56), favicons (F46, F147) and the two Harbormaster logs
 # (text, which the source engine renders: PHP's), and F1 under its other
@@ -189,7 +208,8 @@ PHABRICATOR_PAGES = [
     # D51 has a custom policy which only alice passes.
     "/D51",
 ] + (REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("alice") + LIST_PAGES
-     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES)
+     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_ADJACENT_PAGES
+     + STORY_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -199,6 +219,9 @@ VIEWER_PAGES = {
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES,
+    # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
+    # his.
+    "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"],
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

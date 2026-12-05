@@ -2009,3 +2009,70 @@ those partial rows: commit inline comments and the commit comment form, the 3 Co
     ambiguous ones), and viewers with the paths panel shown.
 - `page-compare.py --imported` adds the pages which only exist once R2 is imported
   (`IMPORTED_DIFFUSION_PAGES`: history, directories, the feature branch's home and the commits).
+
+## 2026-12-05 (morning): every story of the dev stack in the Phabricator feed, and the pages around revisions
+
+- **Feed stories** (`feed_builder.rs`): the dev stack's `feed_storydata` holds stories of revisions,
+  projects, rVCT's commits (Mercurial, but their stories don't depend on it) and Differential's
+  application; importing R2 adds Git commit stories. A story's title is now a `TitlePlan`: the links
+  `getTitleForFeed()` renders and throws away, the title's parts, the handles rendered with
+  `renderHandle()` (a plain link, no hovercard) and the order its hovercard links render in:
+  - commits (`audit:commit`): `PhabricatorAuditTransaction` renders the author's link (thrown away)
+    and the commit's, then the author's and the committer's, which the title shows as "committer
+    committed commit (authored by author)": the metadata follows the rendering, not the title. The
+    body is the summary (`renderSummary()`), the tags the commit's projects. Identities as actors
+    (the default avatar, linking to the identity), names without a user as text, unreachable and
+    rewritten commits (`♻`) as PHP's handles;
+  - application policy changes: the capability's label and the policies as
+    `PhabricatorPolicyRef::newTransactionLink()` draws them (global names, users' full names,
+    projects with "(Project)", custom policies as workflow links);
+  - Harbormaster's failed buildables on revisions (the application as actor, with its icon; the
+    buildable without a hovercard);
+  - project stories whose primary transaction has a title (renames, policies, member edges), not
+    only creations;
+  - deleted (empty) comments have no body (`VisibleStory::commented` maps comments to their
+    transactions).
+- **Tag order.** PHP loads the projects of every object of the stories it loads (shown or not), and
+  `PhabricatorEdgeQuery` puts every source PHID in each edge table's condition, whatever its type;
+  MySQL's order of edges created in the same second follows the rows and the plan, so carol's
+  profile showed a revision's two projects in the other order. `phab_db::edges::load_edges()` now
+  queries each table with every source, as PHP does, and the feed loads the edges of every visible
+  object of the loaded rows (`Stories::objects`).
+- **Notifications** (`notification_panel.rs`, `notification_search.rs`): their titles are the feed
+  builder's (`TitlePlan`, `StoryHandles`), so alice's and bob's (the Bugzilla bug field, failed
+  builds) render; the oracle test of `titles.expected` checks them through it.
+- **Pages around revisions in the Phabricator style:**
+  - `/differential/revision/paths/<id>/`: the affected path index;
+  - `/differential/revision/inlines/<id>/`: the inline comments, whose reply icons render with the
+    rows (`renderSingleDisplayLine()` renders at once) and status icons with the table;
+  - `/differential/diff/<id>/` (a diff without a revision): the properties box with the "Attach To"
+    form (`Control::Markup`, the `<optgroup>`s of the viewer's revisions), the table of contents and
+    the changesets' placeholders of the revision page (`ListSource::Diff`: no raw file URIs, no
+    formation, no inline comment endpoints).
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database (a
+  separate MySQL, PHP and nginx with `rust/nginx` on it, R2 imported as in the 2026-12-05 (night)
+  section), as alice, emilio, valentin and bob: every `/feed/` page (6) and `/feed/query/projects/`,
+  `/`, `/home/`, the 92 user profiles and 38 project profiles (all "same" where Rust serves them:
+  admin's profile, projects with descriptions and the projects alice can't see are PHP's for other
+  reasons), the notification lists and panels of the four (emilio's and valentin's panels hold
+  comments with links: PHP's), the 60 affected path indexes, the 42 inline comment lists and the
+  standalone diffs; with R2 imported and without. Full `page-compare.py --style phabricator` runs:
+  with `--imported`, alice 199 same, 3 PHP's, 3 different; emilio and valentin 145 same, 2 PHP's,
+  3 different; bob 37 same; without, alice 185 same, emilio and valentin 131, bob 23, with the same
+  PHP's and differences. The differences are the known D9115 emoji of the copy's data (2026-12-04
+  night); PHP's are the two Harbormaster logs (text) and diff 9 (a moved file).
+- Found by the run without R2: a next page (`?after=`) renders the comments of its cursor's story
+  first: PHP loads that story with a query of its own (`newInternalCursorFromExternalCursor()`),
+  whose `loadAllFromRows()` renders them, so a mention there takes the page's first metadata ID.
+  `feed_builder::cursor_story()` loads it the same way (a cursor the viewer can't load goes to PHP).
+- Left to PHP, and why:
+  - Feed: audit actions and other commit transactions (no story on the stack has them), `?before=`
+    pages, revision titles not ported (reviewers, retitles), project icons and colors (configuration).
+  - The changeset's standalone view (`/differential/changeset/?ref=`): it renders the changeset in
+    the page (`setParser()`), with the parse cache's markup and its metadata in the page's order;
+    the Ajax answer is ported (`changeset_ajax.rs`), the page around it isn't.
+  - Herald transcripts (`/herald/transcript/`): 728 on the stack, each with the object's handle
+    (revisions, commits, ...), the search form and the pager: not started.
+  - `/differential/revision/edit/`, dashboards and portals, project edit pages: not started.
+- `page-compare.py` lists the new pages (`REVISION_ADJACENT_PAGES`, `STORY_PAGES`) and bob's
+  (`--viewer-pages bob`: his notifications and diff 9003).
