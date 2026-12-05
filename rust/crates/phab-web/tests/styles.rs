@@ -4946,3 +4946,70 @@ async fn dashboard_lists_render_in_the_phabricator_style() {
     }
     test_db.drop_databases().await;
 }
+
+/// Herald's rule creation menus and object form.
+#[tokio::test]
+async fn herald_rule_creation_renders_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    for path in ["/herald/new/", "/herald/create/"] {
+        assert_page_contains(
+            &test_db,
+            path,
+            &[
+                "<title>\u{263f} Create Herald Rule</title>",
+                r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Create Rule</span> </span>"#,
+                r#"<div class="phui-launcher-view "><div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-box-white-config ">"#,
+                concat!(
+                    r#"<li class="phui-oi phui-oi-with-attrs phui-oi-no-bar phui-oi-enabled phui-oi-with-image-icon phui-oi-linked-container phui-oi-standard" data-sigil="linked-container">"#,
+                    r#"<div class="phui-oi-frame"><div class="phui-oi-frame-content"><a href="/herald/create/?adapter=differential"><div class="phui-oi-image-icon">"#,
+                    r#"<span class="visual-only phui-icon-view phui-font-fa fa-cog""#,
+                ),
+                "React to revisions being created or updated.<br />\nRevision rules can send email",
+            ],
+        )
+        .await;
+    }
+    assert_page_contains(
+        &test_db,
+        "/herald/create/?adapter=differential",
+        &[
+            "<title>\u{263f} Create Herald Rule: Differential Revisions</title>",
+            r#"<a href="/herald/create/?adapter=differential&amp;type=personal" class="phui-oi-link" title="Personal Rule">Personal Rule</a>"#,
+            concat!(
+                r#"<li class="phui-oi phui-oi-with-attrs phui-oi-no-bar phui-oi-disabled phui-oi-with-image-icon phui-oi-standard" data-sigil="">"#,
+                r#"<div class="phui-oi-frame"><div class="phui-oi-frame-content"><div class="phui-oi-image-icon">"#,
+            ),
+            "<br /><br /><em>This rule type is not supported by the selected content type.</em>",
+            "<em>You do not have permission to create or manage global rules.</em>",
+            concat!(
+                r#"<div class="phui-object-box-tail-buttons"><a class="button button-grey has-icon has-text phui-button-default " href="/herald/create/" role="button">"#,
+                r#"<span class="visual-only phui-icon-view phui-font-fa fa-chevron-left" data-meta="0_0" aria-hidden="true"></span>"#,
+                r#"<div class="phui-button-text">Back to Content Types</div></a></div>"#,
+            ),
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/herald/create/?adapter=commit&type=object",
+        &[
+            "<title>\u{263f} Choose Object</title>",
+            r#"<input type="hidden" name="adapter" value="commit" /><input type="hidden" name="type" value="object" />"#,
+            r#"<div class="aphront-form-input"><strong>Commits</strong></div>"#,
+            "<p>This rule can trigger for <strong>repositories</strong> and <strong>projects</strong>.</p>",
+            r#"<input type="text" name="objectName" id="UQ0_2" />"#,
+            r#"<button type="submit" name="__submit__">Continue</button><a class="button button-grey has-text icon-last phui-button-default " href="/herald/new/?adapter=commit&amp;type=object" role="button"><div class="phui-button-text">Back</div></a>"#,
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/herald/create/?adapter=differential&type=personal",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    test_db.drop_databases().await;
+}

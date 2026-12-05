@@ -1792,6 +1792,8 @@ pub(crate) struct ObjectBox<'a> {
     pub(crate) info: Option<(&'static str, String)>,
     pub(crate) children: Render<'a>,
     pub(crate) object_list: Option<ObjectList>,
+    /// `newTailButton()`: grey buttons after the list.
+    pub(crate) tail_buttons: Vec<Button>,
     /// `setFlush()`.
     pub(crate) flush: bool,
     /// `setCollapsed()`.
@@ -1812,6 +1814,7 @@ impl ObjectBox<'_> {
             info: None,
             children: Box::new(|_| String::new()),
             object_list: None,
+            tail_buttons: Vec::new(),
             flush: false,
             collapsed: false,
             view: TagView::default(),
@@ -1852,6 +1855,7 @@ impl ObjectBox<'_> {
         let info = self.info;
         let children = self.children;
         let object_list = self.object_list;
+        let tail_buttons = self.tail_buttons;
         // The content renders after the view's metadata.
         view.render_lazy(resources, "div", attributes, move |resources| {
             let mut header = header;
@@ -1901,6 +1905,17 @@ impl ObjectBox<'_> {
                     Some(&hidden),
                 );
             }
+            // `phutil_tag()` renders the tail buttons at once, before the
+            // views of the content.
+            let tail = if tail_buttons.is_empty() {
+                String::new()
+            } else {
+                let buttons: String = tail_buttons
+                    .iter()
+                    .map(|button| button.render(resources))
+                    .collect();
+                div("phui-object-box-tail-buttons", &buttons)
+            };
             let anchor = anchor.as_ref().map(|name| {
                 phutil_tag(
                     "a",
@@ -1929,6 +1944,7 @@ impl ObjectBox<'_> {
             if let Some(list) = &object_list {
                 content.push_str(&list.render(resources));
             }
+            content.push_str(&tail);
             Some(content)
         })
     }

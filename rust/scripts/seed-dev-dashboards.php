@@ -6,7 +6,8 @@
 // portal showing the second, and items showing a dashboard in the home
 // menu (a global one: alice's own would become her home page), in project
 // 1's menu and in alice's favorites. Goes through PHP's
-// editors, as the edit engines and controllers do. Run inside the
+// editors, with the transactions of the edit engines' forms and
+// controllers. Run inside the
 // phabricator container of a copy of the development stack:
 //
 //   docker exec -i <php container> php -- < rust/scripts/seed-dev-dashboards.php
@@ -48,11 +49,18 @@ function xaction($object, $type, $value) {
     ->setNewValue($value);
 }
 
+/** The transaction the edit engines start a creation with. */
+function create_xaction($object) {
+  return $object->getApplicationTransactionTemplate()
+    ->setTransactionType(PhabricatorTransactions::TYPE_CREATE);
+}
+
 /** A panel of `$type`, as the panel edit form creates it. */
 function seed_panel($type, $name, array $more, PhabricatorUser $actor) {
   $panel = PhabricatorDashboardPanel::initializeNewPanel($actor)
     ->setPanelType($type);
   $xactions = array(
+    create_xaction($panel),
     xaction(
       $panel,
       PhabricatorDashboardPanelNameTransaction::TRANSACTIONTYPE,
@@ -75,6 +83,7 @@ function seed_dashboard($name, $icon, $layout, array $panels, $actor) {
     new PhabricatorDashboardTransactionEditor(),
     $dashboard,
     array(
+      create_xaction($dashboard),
       xaction(
         $dashboard,
         PhabricatorDashboardNameTransaction::TRANSACTIONTYPE,
@@ -118,7 +127,10 @@ function seed_item($profile, $item_key, $custom_phid, array $properties, $actor)
     $items[$item_key],
     $custom_phid);
   $type = PhabricatorProfileMenuItemConfigurationTransaction::TYPE_PROPERTY;
-  $xactions = array();
+  $xactions = array(
+    id(new PhabricatorProfileMenuItemConfigurationTransaction())
+      ->setTransactionType(PhabricatorTransactions::TYPE_CREATE),
+  );
   foreach ($properties as $key => $value) {
     $xactions[] = id(new PhabricatorProfileMenuItemConfigurationTransaction())
       ->setTransactionType($type)
@@ -237,6 +249,7 @@ apply(
   new PhabricatorDashboardPortalEditor(),
   $portal,
   array(
+    create_xaction($portal),
     xaction(
       $portal,
       PhabricatorDashboardPortalNameTransaction::TRANSACTIONTYPE,

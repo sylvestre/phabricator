@@ -141,6 +141,13 @@ pub(crate) enum Control {
         value: String,
         cancel_uri: String,
     },
+    /// `AphrontFormSubmitControl` with a cancel button of its own text
+    /// (`addCancelButton($uri, $text)`).
+    SubmitCancelText {
+        value: String,
+        cancel_uri: String,
+        cancel_text: String,
+    },
     /// The text control of an edit field: "Required" for a required
     /// field, and a caption (HTML).
     EditText {
@@ -322,6 +329,7 @@ impl Control {
             | Self::TextArea { label, .. } => Some(label),
             Self::Submit { .. }
             | Self::SubmitCancel { .. }
+            | Self::SubmitCancelText { .. }
             | Self::Handles { .. }
             | Self::Divider
             | Self::Instructions(_)
@@ -347,7 +355,9 @@ impl Control {
             Self::Divider => "aphront-form-control-divider",
             Self::Checkboxes { .. } => "aphront-form-control-checkbox",
             Self::Date { .. } => "aphront-form-control-date",
-            Self::Submit { .. } | Self::SubmitCancel { .. } => "aphront-form-control-submit",
+            Self::Submit { .. } | Self::SubmitCancel { .. } | Self::SubmitCancelText { .. } => {
+                "aphront-form-control-submit"
+            }
         }
     }
 
@@ -493,7 +503,17 @@ impl Control {
                 edit_uri,
                 ..
             } => policy_input(resources, (name, value, capability), groups, edit_uri),
-            Self::SubmitCancel { value, cancel_uri } => {
+            Self::SubmitCancel { value, cancel_uri } => Self::SubmitCancelText {
+                value: value.clone(),
+                cancel_uri: cancel_uri.clone(),
+                cancel_text: "Cancel".to_owned(),
+            }
+            .input(resources, id, user_name),
+            Self::SubmitCancelText {
+                value,
+                cancel_uri,
+                cancel_text,
+            } => {
                 let submit = javelin_tag(
                     resources,
                     "button",
@@ -505,7 +525,7 @@ impl Control {
                     Some(&escape(value)),
                 );
                 let cancel = Button {
-                    text: Some("Cancel".to_owned()),
+                    text: Some(cancel_text.clone()),
                     color: Some("grey"),
                     icon_last: true,
                     ..Button::link(cancel_uri.clone())

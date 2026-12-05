@@ -402,6 +402,19 @@ DASHBOARD_PAGES = [
     "/portal/query/all/", "/dashboard/console/",
 ]
 
+# Herald's rule creation menus and object form.
+HERALD_CREATE_PAGES = [
+    "/herald/new/", "/herald/create/", "/herald/create/?adapter=differential",
+    "/herald/create/?adapter=commit", "/herald/create/?adapter=differential.diff",
+    "/herald/create/?adapter=HeraldRuleAdapter",
+    "/herald/create/?adapter=PhabricatorCalendarEventHeraldAdapter",
+    "/herald/create/?adapter=commit&type=object",
+    "/herald/create/?adapter=differential&type=object",
+]
+
+# The survey's rows ported on 2026-12-09, for every viewer.
+LATER_SURVEY_PAGES = DASHBOARD_PAGES + HERALD_CREATE_PAGES
+
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):
 # PHP's feed shows the version its markup cache kept, whose key doesn't
@@ -447,7 +460,7 @@ PHABRICATOR_PAGES = [
      + EDITED_COMMENT_PAGES
      + NOTEBOOK_PAGES
      + SURVEY_PAGES
-     + DASHBOARD_PAGES)
+     + LATER_SURVEY_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -468,7 +481,7 @@ VIEWER_PAGES = {
     + EDITED_COMMENT_PAGES
     + NOTEBOOK_PAGES
     + SURVEY_PAGES
-    + DASHBOARD_PAGES,
+    + LATER_SURVEY_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
@@ -484,7 +497,7 @@ VIEWER_PAGES = {
     + EDITED_COMMENT_PAGES
     + NOTEBOOK_PAGES
     + SURVEY_PAGES
-    + DASHBOARD_PAGES,
+    + LATER_SURVEY_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
@@ -502,7 +515,7 @@ VIEWER_PAGES = {
     + EDITED_COMMENT_PAGES
     + NOTEBOOK_PAGES
     + SURVEY_PAGES
-    + DASHBOARD_PAGES,
+    + LATER_SURVEY_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,
