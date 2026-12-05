@@ -1,0 +1,1030 @@
+//! A Git commit in the Phabricator style (`DiffusionCommitController`):
+//! the header with the audit status and the commit tag; the curtain with
+//! "Edit Commit", "Download Raw Diff", the related objects, the
+//! subscription, mute and flag actions and their panels; the description
+//! and the details (provenance, parents, branches and tags, references);
+//! the timeline of the "committed" transaction; the merged changes; then
+//! the table of contents with Diffusion's history and browse links, the
+//! changesets' placeholders (their content comes from `diff/`) and the
+//! comment form with the audit actions, all in the paths panel's
+//! formation (`DifferentialFileTreeEngine`).
+//!
+//! Left to PHP (`421`), on top of what [`super::Context`] and the chrome
+//! leave it: query strings (`?diff=`, `?show_all=`), Bugtraq links,
+//! ambiguous, unimported, unreachable or unpublished commits, commits
+//! with audits or an audit status, with revisions, reverts, a reviewer,
+//! projects, comments or other transactions, authors and committers who
+//! aren't users, empty commits and commits of more than 100 paths, moves
+//! and copies, more than 50 merged commits, and the viewer's paths panel
+//! and editor settings.
+
+use std::collections::HashMap;
+
+use axum::http::HeaderMap;
+use axum::response::Response;
+use phab_app_diffusion::commit_parents_query::CommitParentsQuery;
+use phab_app_diffusion::merged_commits_query::MergedCommitsQuery;
+use phab_app_diffusion::query::Query;
+use phab_app_diffusion::refs_query::RefsQuery;
+use phab_core::{Phid, PhidType};
+use phab_db::{edges, rows};
+use phab_diff::{ChangeType, Changeset, FileType};
+use serde_json::{Value, json};
+
+use super::commits::{self, Commit, Identifiers};
+use super::search::DIFFUSION;
+use super::{Context, Link, local_name};
+use crate::diff_html::escape;
+use crate::error::PageError;
+use crate::hovercard::Handle;
+use crate::object_curtain::{ObjectCurtain, UserRef};
+use crate::phui::comment::{self, CommentActions, CommentForm, tokenizer_action};
+use crate::phui::layout::{self, Formation, StatusItem};
+use crate::phui::page::{self, Chrome, Page};
+use crate::phui::timeline::{self, Event, Title};
+use crate::phui::views::{Action, Crumb, Header, ListItem, ObjectBox, ObjectList};
+use crate::phui::{Attrs, Resources, div, javelin_tag_lazy, phutil_tag};
+use crate::revision_view::contents::{self, ListSource};
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// `DiffusionCommitController::CHANGES_LIMIT`.
+const CHANGES_LIMIT: usize = 100;
+/// `getMergeDisplayLimit()`.
+const MERGE_LIMIT: usize = 50;
+/// `DiffusionCommitRevertsCommitEdgeType`.
+const COMMIT_REVERTS_COMMIT: i64 = 55;
+/// `DiffusionCommitRevertedByCommitEdgeType`.
+const COMMIT_REVERTED_BY_COMMIT: i64 = 56;
+
+/// A transaction of the timeline: the "committed" transaction of the
+/// import.
+struct Transaction {
+    id: i64,
+    phid: String,
+    author: Phid,
+    value: Value,
+    date: i64,
+    source: &'static str,
+}
+
+/// The commit's transactions, all "committed" ones without comments, or
+/// a fallback.
+async fn transactions<S: WebState>(
+    state: &S,
+    commit: &Commit,
+) -> Result<Vec<Transaction>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT id, phid, authorPHID, transactionType, newValue, contentSource, commentPHID, \
+         dateCreated FROM {} WHERE objectPHID = ? ORDER BY id",
+        database.table("audit", "audit_transaction")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(commit.phid.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let mut transactions = Vec::new();
+    for row in &found {
+        if rows::text(row, "transactionType")? != "audit:commit"
+            || rows::opt_text(row, "commentPHID")?.is_some()
+        {
+            return Err(PageError::Fallback("commits with other transactions"));
+        }
+        let source = rows::json(row, "contentSource")?;
+        let source = source
+            .get("source")
+            .and_then(Value::as_str)
+            .and_then(timeline::source_name)
+            .ok_or(PageError::Fallback("unusual content sources"))?;
+        transactions.push(Transaction {
+            id: rows::int(row, "id")?,
+            phid: rows::text(row, "phid")?,
+            author: Phid::new(rows::text(row, "authorPHID")?),
+            value: rows::json(row, "newValue")?,
+            date: rows::int(row, "dateCreated")?,
+            source,
+        });
+    }
+    // Transactions of a single group render as one event.
+    if transactions.len() > 1 {
+        return Err(PageError::Fallback("commits with several transactions"));
+    }
+    Ok(transactions)
+}
+
+/// A user's token in a tokenizer's value (`getWireFormat()`).
+fn user_token(user: &phab_auth::User) -> Value {
+    let name = if user.real_name.is_empty() {
+        user.user_name.clone()
+    } else {
+        format!("{} ({})", user.user_name, user.real_name)
+    };
+    json!([
+        null,
+        null,
+        user.phid.as_str(),
+        null,
+        name,
+        null,
+        null,
+        null,
+        "fa-user",
+        null,
+        null,
+        "blue",
+        "object"
+    ])
+}
+
+/// An audit action of the comment form (`PhabricatorApplyEditField`).
+fn audit_action(key: &str, label: &str, description: &str) -> Value {
+    json!({
+        "key": key,
+        "label": label,
+        "type": "static",
+        "spec": { "value": true, "description": description },
+        "initialValue": null,
+        "groupKey": "audit",
+        "conflictKey": "commit.action",
+        "auralLabel": format!("Remove Action: {label}"),
+        "buttonText": null,
+    })
+}
+
+/// `PhutilURI` of the request's path with `?diff=1`: the path encoded
+/// as `phutil_escape_uri()` does, slashes kept.
+fn raw_diff_uri(path: &str) -> String {
+    let decoded = crate::login::request::rawurldecode(path);
+    let encoded = phab_auth::oauth::rawurlencode(&decoded).replace("%2F", "/");
+    format!("{encoded}?diff=1")
+}
+
+/// What the page shows of a commit, loaded before anything renders.
+struct Facts {
+    commit: Commit,
+    /// The commit as the URI names it, which the links keep.
+    requested: String,
+    message: String,
+    transaction: Option<Transaction>,
+    parents: Vec<Commit>,
+    merges: Vec<crate::phui::views::ObjectItem>,
+    refs: Vec<String>,
+    changesets: Vec<Changeset>,
+    /// The users of the page, by PHID, with their handles and images.
+    users: HashMap<Phid, UserRef>,
+    author: Phid,
+    committer: Option<Phid>,
+    author_epoch: i64,
+}
+
+impl Facts {
+    fn user(&self, phid: &Phid) -> Result<&UserRef, PageError> {
+        self.users
+            .get(phid)
+            .ok_or(PageError::Fallback("users Rust can't show"))
+    }
+}
+
+/// The hovercard handle of a commit: its name and summary.
+fn commit_handle(context: &Context, commit: &Commit) -> Handle {
+    Handle {
+        phid: commit.phid.clone(),
+        name: format!(
+            "{}: {}",
+            context.repository.format_commit_name(&commit.identifier),
+            commit.summary
+        ),
+        uri: context.repository.commit_uri(&commit.identifier),
+        closed: false,
+        is_user: false,
+    }
+}
+
+/// Loads the commit and what the page shows of it, or a fallback.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's queries and `loadCommitState()`, in order"
+)]
+async fn load<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    context: &Context,
+    hash: &str,
+) -> Result<Facts, PageError> {
+    let database = state.database();
+    let repository = &context.repository;
+    let mut found = commits::load(database, repository.id, Identifiers::Prefix(hash)).await?;
+    let commit = match found.len() {
+        1 => found.remove(0),
+        0 => return Err(PageError::Fallback("a commit not imported yet, or unknown")),
+        _ => return Err(PageError::Fallback("an ambiguous commit")),
+    };
+    if commit.audit_status != "none" || super::commit::has_audit_requests(state, &commit).await? {
+        return Err(PageError::Fallback("commits with audits"));
+    }
+    if !commit.has_flags(commits::IMPORTED_ALL) {
+        return Err(PageError::Fallback("commits still importing"));
+    }
+    if commit.has_flags(commits::IMPORTED_UNREACHABLE) {
+        return Err(PageError::Fallback("unreachable commits"));
+    }
+    if !commit.has_flags(commits::IMPORTED_PERMANENT) {
+        return Err(PageError::Fallback("unpublished commits"));
+    }
+    if commit
+        .detail("reviewerPHID")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(PageError::Fallback("commits with a reviewer"));
+    }
+    let message = commit
+        .message()
+        .ok_or(PageError::Fallback("commits without data"))?
+        .to_owned();
+    let related = edges::load_edges(
+        database,
+        std::slice::from_ref(&commit.phid),
+        &[
+            edges::COMMIT_HAS_REVISION,
+            COMMIT_REVERTS_COMMIT,
+            COMMIT_REVERTED_BY_COMMIT,
+            edges::OBJECT_HAS_PROJECT,
+        ],
+        None,
+    )
+    .await?;
+    if !related.is_empty() {
+        return Err(PageError::Fallback(
+            "commits with revisions, reverts or projects",
+        ));
+    }
+    let transactions = transactions(state, &commit).await?;
+
+    // `loadCommitState()`: a failure is an error PHP shows.
+    let identifier = commit.identifier.clone();
+    let failed = |_| PageError::Fallback("a commit Git can't read");
+    let parents = context
+        .call(&Query(CommitParentsQuery), json!({"commit": identifier}))
+        .await
+        .map_err(failed)?;
+    let parents: Vec<String> = parents
+        .as_array()
+        .map(|parents| {
+            parents
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let merges = context
+        .call(
+            &Query(MergedCommitsQuery),
+            json!({"commit": identifier, "limit": MERGE_LIMIT + 1}),
+        )
+        .await
+        .map_err(failed)?;
+    let refs = context
+        .call(&Query(RefsQuery), json!({"commit": identifier}))
+        .await
+        .map_err(failed)?;
+    let refs: Vec<String> = refs
+        .as_array()
+        .map(|refs| {
+            refs.iter()
+                .filter_map(|reference| reference.get("ref")?.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    // The parents Diffusion imported, newest first as the query loads
+    // them.
+    let mut parents = commits::load(database, repository.id, Identifiers::Exact(&parents)).await?;
+    parents.sort_by_key(|parent| std::cmp::Reverse(parent.id));
+
+    // The changes.
+    let (changes, limited) = super::commit::path_changes(state, &commit, 1000).await?;
+    if limited || changes.len() > CHANGES_LIMIT {
+        return Err(PageError::Fallback("commits of more than 100 paths"));
+    }
+    if changes.is_empty() {
+        return Err(PageError::Fallback("empty commits"));
+    }
+    let mut changesets = Vec::new();
+    for change in &changes {
+        if !matches!(change.change_type, 1..=3) {
+            return Err(PageError::Fallback("moves and copies"));
+        }
+        if change.path.is_empty() || change.path.contains(' ') {
+            return Err(PageError::Fallback("unusual paths"));
+        }
+        // `convertToArcanistChanges()`: normal files are text.
+        let file_type = if change.file_type == 7 {
+            1
+        } else {
+            change.file_type
+        };
+        changesets.push(Changeset {
+            id: change.path_id,
+            phid: None,
+            diff_id: 0,
+            old_file: None,
+            filename: change.path.clone(),
+            away_paths: Vec::new(),
+            change_type: ChangeType::from_value(change.change_type),
+            file_type: FileType::from_value(file_type),
+            metadata: Value::Null,
+            old_properties: Value::Null,
+            new_properties: Value::Null,
+            add_lines: 0,
+            del_lines: 0,
+            hunks: Vec::new(),
+        });
+    }
+
+    // The merged commits, as the history lists them.
+    let merges = super::history_page::path_changes(&merges);
+    if merges.len() > MERGE_LIMIT {
+        return Err(PageError::Fallback("more than 50 merged commits"));
+    }
+    let merges = if merges.is_empty() {
+        Vec::new()
+    } else {
+        let hashes: Vec<String> = merges.iter().map(|(hash, _)| hash.clone()).collect();
+        super::history_page::graph_items(state, viewer, context, &hashes).await?
+    };
+
+    // The people: the author and committer (`newCommitAuthorView()`), the
+    // transaction's author and the users its title names.
+    let user = |phid: Option<Phid>, what: &'static str| {
+        phid.filter(|phid| phid.phid_type() == PhidType::USER)
+            .ok_or(PageError::Fallback(what))
+    };
+    let author = user(commit.author_display_phid(), "authors who aren't users")?;
+    let committer = if commit.is_author_committer() {
+        None
+    } else {
+        Some(user(
+            commit.committer_display_phid(),
+            "committers who aren't users",
+        )?)
+    };
+    let mut phids = vec![author.clone()];
+    phids.extend(committer.clone());
+    let transaction = transactions.into_iter().next();
+    if let Some(transaction) = &transaction {
+        phids.push(transaction.author.clone());
+        for key in ["authorPHID", "committerPHID"] {
+            if let Some(phid) = transaction
+                .value
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|phid| !phid.is_empty())
+            {
+                phids.push(user(
+                    Some(Phid::new(phid)),
+                    "transactions of other objects",
+                )?);
+            }
+        }
+    }
+    phids.sort();
+    phids.dedup();
+    let refs_of_users = crate::object_curtain::load_user_refs(state, viewer, &phids).await?;
+    let users = phids.into_iter().zip(refs_of_users).collect();
+    let author_epoch = commit
+        .author_epoch()
+        .ok_or(PageError::Fallback("commits without an author date"))?;
+    Ok(Facts {
+        commit,
+        requested: hash.to_owned(),
+        message,
+        transaction,
+        parents,
+        merges,
+        refs,
+        changesets,
+        users,
+        author,
+        committer,
+        author_epoch,
+    })
+}
+
+/// The "committed" title of the transaction
+/// (`PhabricatorAuditTransaction::getTitle()`): its links render now.
+fn committed_title(
+    resources: &mut Resources,
+    context: &Context,
+    facts: &Facts,
+    transaction: &Transaction,
+) -> Result<String, PageError> {
+    // The transaction's author, which this title doesn't show.
+    crate::hovercard::handle_link(resources, &facts.user(&transaction.author)?.handle, true);
+    let person = |resources: &mut Resources, phid: &str, name: &str| -> Result<_, PageError> {
+        match transaction
+            .value
+            .get(phid)
+            .and_then(Value::as_str)
+            .filter(|phid| !phid.is_empty())
+        {
+            Some(phid) => Ok(Some(crate::hovercard::handle_link(
+                resources,
+                &facts.user(&Phid::new(phid))?.handle,
+                true,
+            ))),
+            None => Ok(transaction
+                .value
+                .get(name)
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .map(escape)),
+        }
+    };
+    let mut author = person(resources, "authorPHID", "authorName")?;
+    let committer = match person(resources, "committerPHID", "committerName")? {
+        Some(committer) => Some(committer),
+        None => author.take(),
+    };
+    let commit =
+        crate::hovercard::handle_link(resources, &commit_handle(context, &facts.commit), true);
+    let committer = committer.unwrap_or_default();
+    Ok(match author {
+        Some(author) => format!("{committer} committed {commit} (authored by {author})."),
+        None => format!("{committer} committed {commit}."),
+    })
+}
+
+/// `buildPropertyListView()`: the details box.
+fn details_box(
+    resources: &mut Resources,
+    context: &Context,
+    chrome: &Chrome,
+    facts: &Facts,
+) -> Result<String, PageError> {
+    let mut properties: Vec<(&str, String)> = Vec::new();
+    // The provenance: who authored the commit, and committed it.
+    let author =
+        crate::hovercard::handle_link(resources, &facts.user(&facts.author)?.handle, false);
+    let mut provenance = vec![StatusItem {
+        icon: None,
+        target: author,
+        note: Some(escape(&format!(
+            "Authored on {}",
+            chrome.datetime(facts.author_epoch)
+        ))),
+        highlighted: false,
+    }];
+    if let Some(committer) = &facts.committer {
+        let committer =
+            crate::hovercard::handle_link(resources, &facts.user(committer)?.handle, false);
+        provenance.push(StatusItem {
+            icon: None,
+            target: committer,
+            note: Some(escape(&format!(
+                "Committed on {}",
+                chrome.datetime(facts.commit.epoch)
+            ))),
+            highlighted: false,
+        });
+    }
+    properties.push(("Provenance", layout::status_list(resources, &provenance)));
+    if !facts.parents.is_empty() {
+        // `renderHandleList()`: one parent per line.
+        let links: Vec<String> = facts
+            .parents
+            .iter()
+            .map(|parent| {
+                crate::hovercard::handle_link(resources, &commit_handle(context, parent), true)
+            })
+            .collect();
+        properties.push((
+            "Parents",
+            phutil_tag(
+                "span",
+                &Attrs::new().with("class", ""),
+                Some(&links.join("<br />")),
+            ),
+        ));
+    }
+    let span = |id: &str| phutil_tag("span", &Attrs::new().with("id", id), Some("Unknown"));
+    properties.push(("Branches", span("commit-branches")));
+    properties.push(("Tags", span("commit-tags")));
+    if !facts.refs.is_empty() {
+        let links: Vec<String> = facts
+            .refs
+            .iter()
+            .map(|reference| {
+                let href = context.uri(
+                    "browse",
+                    Link {
+                        branch: Some(reference),
+                        commit: Some(&facts.requested),
+                        ..Link::default()
+                    },
+                );
+                phutil_tag(
+                    "a",
+                    &Attrs::new().with("href", href),
+                    Some(&escape(reference)),
+                )
+            })
+            .collect();
+        properties.push(("References", links.join(", ")));
+    }
+    let list = crate::phui::views::property_list(resources, &properties);
+    let mut details = ObjectBox::new();
+    details.header_text = Some("Details".to_owned());
+    details.background = Some("phui-box-blue-property".to_owned());
+    details.children = Box::new(move |_| list);
+    Ok(details.render(resources))
+}
+
+/// `buildTableOfContents()`'s context links: each changeset's history
+/// and browse links, which render in the controller.
+fn toc_context(resources: &mut Resources, context: &Context, facts: &Facts) -> Vec<String> {
+    let mut cells = Vec::new();
+    for changeset in &facts.changesets {
+        let path = &changeset.filename;
+        let link = |action: &str| {
+            context.uri(
+                action,
+                Link {
+                    path: Some(path),
+                    commit: Some(&facts.requested),
+                    ..Link::default()
+                },
+            )
+        };
+        // `linkHistory()`, then `linkBrowse()` without a name.
+        let history = javelin_tag_lazy(
+            resources,
+            "a",
+            Attrs::new()
+                .with("href", link("history"))
+                .with("class", "diffusion-link-icon")
+                .with("sigil", "has-tooltip")
+                .with("meta", json!({"tip": "History", "align": "E"})),
+            |resources| {
+                Some(crate::phui::views::Icon::new("fa-history bluegrey").render(resources))
+            },
+        );
+        resources.require("diffusion-icons-css");
+        resources.init_behavior("phabricator-tooltips");
+        let file_type = changeset.file_type.value();
+        let icon = format!(
+            "{} {}",
+            super::browse::file_icon(file_type),
+            super::browse_page::file_color(file_type)
+        );
+        let browse = javelin_tag_lazy(
+            resources,
+            "a",
+            Attrs::new()
+                .with("href", link("browse"))
+                .with("class", "diffusion-link-icon")
+                .with("sigil", "has-tooltip")
+                .with("meta", json!({"tip": "Browse", "align": "E"})),
+            |resources| Some(crate::phui::views::Icon::new(icon).render(resources)),
+        );
+        cells.push(format!("{history} {browse}"));
+    }
+    cells
+}
+
+/// The comment form, with the audit actions the viewer may take.
+fn comment_form(
+    resources: &mut Resources,
+    facts: &Facts,
+    form: (&WebUser, &str, &comment::Draft),
+    (curtain, chunk_threshold, can_author_close): (&ObjectCurtain, Option<i64>, bool),
+    viewer_image: &str,
+) -> String {
+    let (viewer, comment_id, draft) = form;
+    let commit = &facts.commit;
+    let is_author = commit.effective_author_phid().as_ref() == Some(&viewer.user.phid);
+    let mut actions = vec![(
+        "auditors".to_owned(),
+        tokenizer_action(
+            resources,
+            "auditors",
+            "Change Auditors",
+            "DiffusionAuditorDatasource",
+            "Type a user, project or package name...",
+            None,
+            &[],
+        ),
+    )];
+    if !is_author || can_author_close {
+        actions.push((
+            "accept".to_owned(),
+            audit_action("accept", "Accept Commit", "This commit will be approved."),
+        ));
+    }
+    if !is_author {
+        actions.push((
+            "concern".to_owned(),
+            audit_action(
+                "concern",
+                "Raise Concern",
+                "This commit will be returned to the author for consideration.",
+            ),
+        ));
+    }
+    actions.push((
+        "projectPHIDs".to_owned(),
+        tokenizer_action(
+            resources,
+            "projectPHIDs",
+            "Change Project Tags",
+            "PhabricatorProjectDatasource",
+            "Type a project name...",
+            None,
+            &[],
+        ),
+    ));
+    let subscribers: Vec<(String, Value)> = curtain
+        .subscriber_users()
+        .into_iter()
+        .map(|user| (user.phid.as_str().to_owned(), user_token(user)))
+        .collect();
+    actions.push((
+        "subscriberPHIDs".to_owned(),
+        tokenizer_action(
+            resources,
+            "subscriberPHIDs",
+            "Change Subscribers",
+            "PhabricatorMetaMTAMailableDatasource",
+            "Type a user, project, package, or mailing list name...",
+            None,
+            &subscribers,
+        ),
+    ));
+    let view_data = json!([]);
+    comment::render(
+        resources,
+        &CommentForm {
+            object_phid: &commit.phid,
+            action_uri: format!("/diffusion/commit/edit/{}/comment/", commit.id),
+            comment_id,
+            csrf: &viewer.csrf_token,
+            viewer_image,
+            draft,
+            chunk_threshold,
+            submit: "Submit",
+            actions: Some(CommentActions {
+                actions,
+                groups: &[("audit", "Audit Actions"), ("commit", "Commit Actions")],
+                view_data: &view_data,
+            }),
+        },
+    )
+}
+
+/// `GET /R<id>:<hash>`, `/r<CALLSIGN><hash>` and
+/// `/diffusion/<x>/commit/<hash>/` in the Phabricator style.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller, then the formation, in the order PHP renders them"
+)]
+pub(crate) async fn render<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    context: Context,
+    (hash, query, path): (&str, Option<&str>, &str),
+) -> Result<Response, PageError> {
+    super::phabricator::check(&context, query)?;
+    // PHP resolves the URI's commit through Git, which refuses short or
+    // ambiguous abbreviations: Rust takes the hashes its own links use.
+    if hash.len() < 12 {
+        return Err(PageError::Fallback("abbreviated commit hashes"));
+    }
+    let config = state.config();
+    if config.nonempty_string("bugtraq.url").is_some() {
+        return Err(PageError::Fallback("Bugtraq links"));
+    }
+    let facts = load(state, viewer, &context, hash).await?;
+    let commit = &facts.commit;
+    let user = &viewer.user;
+    let database = state.database();
+    let curtain = ObjectCurtain::load(
+        state,
+        viewer,
+        &commit.phid,
+        commit.author_phid.as_ref() == Some(&user.phid),
+    )
+    .await?;
+    let draft = comment::load_draft(
+        state,
+        ("audit", "audit_transaction"),
+        &commit.phid,
+        &user.phid,
+    )
+    .await?;
+    // The settings of the paths panel.
+    let preferences = phab_app_settings::preferences::load(database, &user.phid)
+        .await
+        .map_err(crate::revision_view::internal)?;
+    let global = phab_app_settings::preferences::load_global(database)
+        .await
+        .map_err(crate::revision_view::internal)?;
+    let setting = |key| crate::hovercard::setting(&preferences, global.as_ref(), key);
+    if setting("nav-collapsed").is_some_and(|value| phab_core::php::is_truthy(&value)) {
+        return Err(PageError::Fallback("the paths panel shown"));
+    }
+    let width = match setting("filetree.width") {
+        None => 240,
+        Some(Value::Number(number)) => number.as_i64().unwrap_or(0),
+        Some(Value::String(text)) => crate::search_form::int_cast(&text),
+        Some(_) => return Err(PageError::Fallback("unusual panel widths")),
+    };
+    let width = if width == 0 {
+        240
+    } else {
+        width.clamp(150, 512)
+    };
+    let message = crate::remarkup::render_phui(state, &user.viewer(), &[facts.message.as_str()])
+        .await?
+        .remove(0);
+    let chunk_threshold = phab_app_files::storage::Engines::from_config(config)
+        .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
+        .chunk_threshold();
+    let can_author_close = config
+        .value("audit.can-author-close-audit")
+        .is_some_and(phab_core::php::is_truthy);
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    // The controller.
+    let mut resources = Resources::new(0);
+    resources.require("diffusion-repository-css");
+    let repository = &context.repository;
+    // `newCurtainView()`: the action list's ID.
+    let action_list_id = resources.unique_id();
+    // `buildPropertyListView()`: the branches and tags load later.
+    let root = format!("{}commit/{}", repository.uri(), commit.identifier);
+    resources.init_behavior_with(
+        "diffusion-commit-branches",
+        json!({
+            format!("{root}/branches/"): "commit-branches",
+            format!("{root}/tags/"): "commit-tags",
+        }),
+    );
+    let mut message = message;
+    crate::remarkup::number_marks(&mut resources, &mut message);
+    if !facts.merges.is_empty() {
+        // `newObjectItemViews()`.
+        resources.require("diffusion-css");
+    }
+    let context_cells = toc_context(&mut resources, &context, &facts);
+    // `renderAddCommentPanel()`, and the comment's textarea ID.
+    resources.require("differential-core-view-css");
+    let comment_id = resources.unique_id();
+
+    // The changesets of the list: directories aren't.
+    let listed: Vec<Changeset> = facts
+        .changesets
+        .iter()
+        .filter(|changeset| changeset.file_type != FileType::Directory)
+        .cloned()
+        .collect();
+    let references: Vec<String> = listed
+        .iter()
+        .map(|changeset| {
+            super::uri::rendering_ref(repository, &context.branch, &changeset.filename, hash)
+        })
+        .collect();
+    let commit_phid = commit.phid.as_str().to_owned();
+    let source = ListSource::Commit {
+        title: repository.format_commit_name(&commit.identifier),
+        references,
+        render_uri: format!("{}diff/", repository.uri()),
+        commit_phid: &commit_phid,
+    };
+
+    let key_item = |name: &str, icon: &str, key: &'static str| ListItem {
+        icon: Some(icon.to_owned()),
+        key_command: Some(key),
+        ..ListItem::link(name, "#")
+    };
+    let formation = Formation {
+        header_text: "Paths",
+        width,
+        visible: false,
+        min_width: 150,
+        max_width: 512,
+        expander_tooltip: Some("Show Paths Panel"),
+        visible_key: Some("nav-collapsed"),
+        width_key: Some("filetree.width"),
+        head: vec![key_item("Table of Contents", "fa-list", "t")],
+        tail: vec![
+            key_item("Add Comment", "fa-comment-o", "x"),
+            key_item("Hide Panel", "fa-chevron-left", "f"),
+            key_item("Keyboard Reference", "fa-keyboard-o", "?"),
+        ],
+    };
+    let name = local_name(repository, &commit.identifier);
+    let mut failure: Option<PageError> = None;
+    let body = formation.render(&mut resources, |resources, formation_id| {
+        let crumbs = crate::phui::views::crumbs(
+            resources,
+            &[],
+            &[
+                Crumb {
+                    name: DIFFUSION.name.to_owned(),
+                    href: Some("/diffusion/".to_owned()),
+                    icon: Some(DIFFUSION.icon.to_owned()),
+                },
+                Crumb {
+                    name: repository.name.clone(),
+                    href: Some(context.uri(
+                        "branch",
+                        Link {
+                            path: Some("/"),
+                            ..Link::default()
+                        },
+                    )),
+                    icon: None,
+                },
+                Crumb {
+                    name: name.clone(),
+                    href: None,
+                    icon: None,
+                },
+            ],
+            true,
+        );
+
+        // The main column: the description, the details, the timeline and
+        // the merged changes.
+        let mut description = ObjectBox::new();
+        description.header_text = Some("Description".to_owned());
+        description.background = Some("phui-box-blue-property".to_owned());
+        description.children = Box::new(|resources: &mut Resources| {
+            resources.require("phui-property-list-view-css");
+            div(
+                "phui-property-list-section",
+                &div(
+                    "phui-property-list-text-content",
+                    &div("diffusion-commit-message phabricator-remarkup", &message),
+                ),
+            )
+        });
+        let mut main = description.render(resources);
+        match details_box(resources, &context, &chrome, &facts) {
+            Ok(html) => main.push_str(&html),
+            Err(error) => {
+                failure = Some(error);
+                return String::new();
+            }
+        }
+        let mut events = Vec::new();
+        if let Some(transaction) = &facts.transaction {
+            let title = match committed_title(resources, &context, &facts, transaction) {
+                Ok(title) => title,
+                Err(error) => {
+                    failure = Some(error);
+                    return String::new();
+                }
+            };
+            let author = match facts.user(&transaction.author) {
+                Ok(author) => author,
+                Err(error) => {
+                    failure = Some(error);
+                    return String::new();
+                }
+            };
+            events.push(Event {
+                anchor: transaction.id,
+                phid: transaction.phid.clone(),
+                date: transaction.date,
+                source: transaction.source,
+                author: Some((author.user.user_name.clone(), author.image.clone())),
+                titles: vec![Title {
+                    html: title,
+                    icon: "fa-pencil",
+                    color: None,
+                }],
+            });
+        }
+        main.push_str(&timeline::render(
+            resources,
+            &chrome,
+            &events,
+            &json!([]),
+            false,
+        ));
+        if !facts.merges.is_empty() {
+            let mut merges = ObjectBox::new();
+            merges.header_text = Some("Merged Changes".to_owned());
+            merges.background = Some("phui-box-blue-property".to_owned());
+            merges.object_list = Some(ObjectList {
+                items: facts.merges.clone(),
+                ..ObjectList::default()
+            });
+            main.push_str(&merges.render(resources));
+        }
+
+        // The curtain.
+        let mut actions = vec![
+            Action {
+                icon: Some("fa-pencil".to_owned()),
+                ..Action::link(
+                    "Edit Commit",
+                    format!("/diffusion/commit/edit/{}/", commit.id),
+                )
+            },
+            Action {
+                icon: Some("fa-download".to_owned()),
+                ..Action::link("Download Raw Diff", raw_diff_uri(path))
+            },
+            Action {
+                icon: Some("fa-link".to_owned()),
+                submenu: vec![Action {
+                    icon: Some("fa-cog".to_owned()),
+                    workflow: true,
+                    ..Action::link(
+                        "Edit Revisions",
+                        format!("/search/rel/commit.has-revision/{}/", commit.phid.as_str()),
+                    )
+                }],
+                ..Action::link("Edit Related Objects...", "#")
+            },
+        ];
+        actions.extend(curtain.actions());
+        let side = curtain.render(
+            resources,
+            &action_list_id,
+            &actions,
+            vec![("Tags".to_owned(), "<em>None</em>".to_owned())],
+        );
+
+        // The footer: the table of contents, the changesets, the form.
+        let mut toc = ObjectBox::new();
+        toc.header = Some(Header::new(format!("Changes ({})", facts.changesets.len())));
+        toc.background = Some("phui-box-blue-property".to_owned());
+        toc.collapsed = true;
+        toc.children = Box::new(|resources: &mut Resources| {
+            let table =
+                contents::table_of_contents(resources, &facts.changesets, Some(&context_cells));
+            format!("{table}{}", layout::anchor(resources, "toc", true))
+        });
+        let mut footer = toc.render(resources);
+        footer.push_str(&contents::changeset_list(
+            resources,
+            &source,
+            None,
+            &listed,
+            formation_id,
+        ));
+        footer.push_str(&comment_form(
+            resources,
+            &facts,
+            (viewer, &comment_id, &draft),
+            (&curtain, chunk_threshold, can_author_close),
+            chrome.profile_image(),
+        ));
+
+        // The header, then the two columns.
+        let header = Header {
+            text: if commit.summary.is_empty() {
+                "Commit Detail".to_owned()
+            } else {
+                commit.summary.clone()
+            },
+            icon: Some("fa-code-fork".to_owned()),
+            action_list_id: Some(action_list_id.clone()),
+            tags: vec![super::phabricator::commit_hash_tag(
+                &context,
+                &commit.identifier,
+            )],
+            ..Header::default()
+        }
+        .render(resources);
+        let column = crate::phui::views::two_column_with_footer(
+            resources,
+            &[],
+            &main,
+            &side,
+            &header,
+            &footer,
+        );
+        format!("{crumbs}{column}")
+    });
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    let page = Page {
+        title: repository.format_commit_name(&commit.identifier),
+        application: &DIFFUSION,
+        crumb_actions: Vec::new(),
+        crumbs: Vec::new(),
+        crumbs_border: true,
+        nav: None,
+        application_menu: Vec::new(),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(page::html_response(config, headers, state.now(), html))
+}

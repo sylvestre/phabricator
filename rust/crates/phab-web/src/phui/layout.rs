@@ -93,6 +93,8 @@ pub(crate) struct StatusItem {
     pub(crate) icon: Option<(String, Option<String>)>,
     /// The target, rendered by the caller.
     pub(crate) target: String,
+    /// `setNote()`, as HTML.
+    pub(crate) note: Option<String>,
     pub(crate) highlighted: bool,
 }
 
@@ -116,6 +118,7 @@ pub(crate) fn status_list(resources: &mut Resources, items: &[StatusItem]) -> St
             icon
         });
         let target = item.target.clone();
+        let note = item.note.clone().unwrap_or_default();
         rows.push_str(&TagView::default().render_lazy(
             resources,
             "tr",
@@ -130,7 +133,7 @@ pub(crate) fn status_list(resources: &mut Resources, items: &[StatusItem]) -> St
                 let note_cell = phutil_tag(
                     "td",
                     &Attrs::new().with("class", "phui-status-item-note"),
-                    Some(""),
+                    Some(&note),
                 );
                 Some(format!("{target_cell}{note_cell}"))
             },

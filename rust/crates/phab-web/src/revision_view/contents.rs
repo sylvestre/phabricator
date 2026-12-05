@@ -59,7 +59,7 @@ pub(super) async fn load_changesets<S: WebState>(
 }
 
 /// `getPathIconDetails()`.
-fn path_icon(changeset: &Changeset) -> (&'static str, &'static str) {
+pub(crate) fn path_icon(changeset: &Changeset) -> (&'static str, &'static str) {
     match changeset.change_type {
         ChangeType::Delete => ("fa-times", "delete-color"),
         ChangeType::Add => ("fa-plus", "create-color"),
@@ -78,12 +78,12 @@ fn path_icon(changeset: &Changeset) -> (&'static str, &'static str) {
 }
 
 /// `getIsLowImportanceChangeset()`: deleted files.
-fn is_low_importance(changeset: &Changeset) -> bool {
+pub(crate) fn is_low_importance(changeset: &Changeset) -> bool {
     !changeset.has_new_state()
 }
 
 /// `getAnchorName()`.
-fn anchor_name(changeset: &Changeset) -> String {
+pub(crate) fn anchor_name(changeset: &Changeset) -> String {
     format!(
         "change-{}",
         phab_core::hash::digest_for_anchor(changeset.filename.as_bytes())
@@ -217,12 +217,18 @@ impl Tree {
     }
 }
 
-/// `PHUIDiffTableOfContentsListView` without its box.
+/// `PHUIDiffTableOfContentsListView` without its box; `column` holds each
+/// changeset's rendered context column (Diffusion's history and browse
+/// links), which shows when one has any.
 #[expect(
     clippy::too_many_lines,
     reason = "PHP renders the list in one method, whose order the metadata follows"
 )]
-fn table_of_contents(resources: &mut Resources, changesets: &[Changeset]) -> String {
+pub(crate) fn table_of_contents(
+    resources: &mut Resources,
+    changesets: &[Changeset],
+    column: Option<&[String]>,
+) -> String {
     resources.require("differential-core-view-css");
     resources.require("differential-table-of-contents-css");
     resources.init_behavior("phabricator-tooltips");
@@ -278,12 +284,8 @@ fn table_of_contents(resources: &mut Resources, changesets: &[Changeset]) -> Str
             let content = match item {
                 Some(item) if index == final_index => {
                     let anchor = anchor_name(&changesets[item]);
-                    let base = changesets[item]
-                        .display_filename()
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or_default()
-                        .to_owned();
+                    // `basename()`: a directory's trailing slash goes.
+                    let base = php_basename(&changesets[item].display_filename()).to_owned();
                     javelin_tag(
                         resources,
                         "a",
@@ -329,7 +331,9 @@ fn table_of_contents(resources: &mut Resources, changesets: &[Changeset]) -> Str
                 }
             })
         });
-        rows.push(vec![None, Some(path), lines, None, None]);
+        let context_cell =
+            item.and_then(|item| column.and_then(|column| column.get(item).cloned()));
+        rows.push(vec![context_cell, Some(path), lines, None, None]);
         let mut classes = Vec::new();
         if !tree.nodes[node].important {
             classes.push("diff-toc-low-importance-row");
@@ -356,7 +360,13 @@ fn table_of_contents(resources: &mut Resources, changesets: &[Changeset]) -> Str
             "differential-toc-cov",
             "differential-toc-cov",
         ],
-        visible: vec![false, true, true, false, false],
+        visible: vec![
+            column.is_some_and(|column| column.iter().any(|cell| !cell.is_empty())),
+            true,
+            true,
+            false,
+            false,
+        ],
         device_visible: vec![true, true, false, false, false],
         rows,
         row_classes,
@@ -625,7 +635,7 @@ pub(super) fn contents_box(
                 key: "files".to_owned(),
                 name: "Files".to_owned(),
                 content: Box::new(move |resources: &mut Resources| {
-                    table_of_contents(resources, changesets)
+                    table_of_contents(resources, changesets, None)
                 }),
                 color: None,
             },
@@ -739,7 +749,7 @@ const POPULATE_STRINGS: &[&str] = &[
 /// What the changesets of a diff in a repository show: their paths in
 /// Diffusion, and the repositories their symbols are looked up in
 /// (`buildSymbolIndexes()`).
-pub(super) struct RepositoryView<'a> {
+pub(crate) struct RepositoryView<'a> {
     repository: &'a Repository,
     /// Whether the diff shown is in the repository: its paths link to
     /// Diffusion.
@@ -806,6 +816,111 @@ impl<'a> RepositoryView<'a> {
     }
 }
 
+/// Where a changeset list's changesets come from: a revision's diff, or
+/// a commit of a repository, whose changesets the Diffusion endpoints
+/// render.
+pub(crate) enum ListSource<'a> {
+    Revision {
+        target: &'a DiffRow,
+        revision_id: i64,
+    },
+    Commit {
+        /// The box's title: the commit's display name.
+        title: String,
+        /// Each changeset's rendering reference (`rendering-ref`).
+        references: Vec<String>,
+        /// `getPathURI('diff/')`.
+        render_uri: String,
+        commit_phid: &'a str,
+    },
+}
+
+impl ListSource<'_> {
+    /// The changeset's reference and the left and right of its metadata.
+    fn reference(&self, index: usize, changeset: &Changeset) -> (String, Value) {
+        match self {
+            Self::Revision { .. } => {
+                let reference = changeset.id.to_string();
+                (reference.clone(), json!(reference))
+            }
+            Self::Commit { references, .. } => (
+                references.get(index).cloned().unwrap_or_default(),
+                json!(changeset.id),
+            ),
+        }
+    }
+
+    /// `renderViewOptionsDropdown()`'s URIs: the standalone view, the
+    /// raw files (left, right).
+    fn view_uris(&self, reference: &str, changeset: &Changeset) -> Vec<(&'static str, String)> {
+        let mut uris = Vec::new();
+        match self {
+            Self::Revision { .. } => {
+                uris.push((
+                    "standaloneURI",
+                    format!("/differential/changeset/?ref={reference}"),
+                ));
+                if changeset.change_type != ChangeType::Add {
+                    uris.push((
+                        "leftURI",
+                        format!("/differential/changeset/?view=old&ref={reference}"),
+                    ));
+                }
+                if !matches!(
+                    changeset.change_type,
+                    ChangeType::Delete | ChangeType::Multicopy
+                ) {
+                    uris.push((
+                        "rightURI",
+                        format!("/differential/changeset/?view=new&ref={reference}"),
+                    ));
+                }
+            }
+            Self::Commit { render_uri, .. } => {
+                let encoded: String = form_urlencoded::Serializer::new(String::new())
+                    .append_pair("ref", reference)
+                    .finish();
+                uris.push(("standaloneURI", format!("{render_uri}?{encoded}")));
+                // The commit's raw files: none on the left.
+                if !matches!(
+                    changeset.change_type,
+                    ChangeType::Delete | ChangeType::Multicopy
+                ) {
+                    uris.push(("rightURI", format!("{render_uri}?view=r&{encoded}")));
+                }
+            }
+        }
+        uris
+    }
+
+    fn render_uri(&self) -> &str {
+        match self {
+            Self::Revision { .. } => "/differential/changeset/",
+            Self::Commit { render_uri, .. } => render_uri,
+        }
+    }
+
+    fn title(&self) -> String {
+        match self {
+            Self::Revision { target, .. } => format!("Diff {}", target.id),
+            Self::Commit { title, .. } => title.clone(),
+        }
+    }
+
+    /// The inline comment endpoints of `differential-populate`.
+    fn inline_uris(&self) -> (String, Option<String>) {
+        match self {
+            Self::Revision { revision_id, .. } => (
+                format!("/differential/comment/inline/edit/{revision_id}/"),
+                Some(format!("/differential/revision/inlines/{revision_id}/")),
+            ),
+            Self::Commit { commit_phid, .. } => {
+                (format!("/diffusion/inline/edit/{commit_phid}/"), None)
+            }
+        }
+    }
+}
+
 /// PHP's `dirname()` of a path with `/` separators.
 fn php_dirname(path: &str) -> &str {
     let trimmed = path.trim_end_matches('/');
@@ -850,41 +965,24 @@ fn language_from_filename(filename: &str) -> Option<String> {
     clippy::too_many_lines,
     reason = "the list and each changeset, in the order PHP renders them"
 )]
-pub(super) fn changeset_list(
+pub(crate) fn changeset_list(
     resources: &mut Resources,
-    target: &DiffRow,
+    source: &ListSource<'_>,
     repository: Option<&RepositoryView<'_>>,
     changesets: &[Changeset],
-    revision_id: i64,
     formation_id: &mut Option<String>,
 ) -> String {
     resources.require("differential-changeset-view-css");
     let mut output = String::new();
     let mut ids = Vec::new();
-    for changeset in changesets {
+    for (index, changeset) in changesets.iter().enumerate() {
         let anchor = anchor_name(changeset);
         let id = format!("diff-{anchor}");
-        let reference = changeset.id.to_string();
+        let (reference, side) = source.reference(index, changeset);
         // `renderViewOptionsDropdown()`.
         let mut meta = serde_json::Map::new();
-        meta.insert(
-            "standaloneURI".to_owned(),
-            json!(format!("/differential/changeset/?ref={reference}")),
-        );
-        if changeset.change_type != ChangeType::Add {
-            meta.insert(
-                "leftURI".to_owned(),
-                json!(format!("/differential/changeset/?view=old&ref={reference}")),
-            );
-        }
-        if !matches!(
-            changeset.change_type,
-            ChangeType::Delete | ChangeType::Multicopy
-        ) {
-            meta.insert(
-                "rightURI".to_owned(),
-                json!(format!("/differential/changeset/?view=new&ref={reference}")),
-            );
+        for (key, uri) in source.view_uris(&reference, changeset) {
+            meta.insert(key.to_owned(), json!(uri));
         }
         meta.insert("containerID".to_owned(), json!(id));
         let mut view_options = Button {
@@ -1027,9 +1125,9 @@ pub(super) fn changeset_list(
                 .with(
                     "meta",
                     json!({
-                        "left": reference,
-                        "right": reference,
-                        "renderURI": "/differential/changeset/",
+                        "left": side,
+                        "right": side,
+                        "renderURI": source.render_uri(),
                         "ref": reference,
                         "autoload": true,
                         "displayPath": display_parts,
@@ -1062,13 +1160,14 @@ pub(super) fn changeset_list(
         .iter()
         .map(|text| ((*text).to_owned(), Value::from(*text)))
         .collect();
+    let (inline_uri, inline_list_uri) = source.inline_uris();
     resources.init_behavior_with(
         "differential-populate",
         json!({
             "changesetViewIDs": ids,
             "formationViewID": formation,
-            "inlineURI": format!("/differential/comment/inline/edit/{revision_id}/"),
-            "inlineListURI": format!("/differential/revision/inlines/{revision_id}/"),
+            "inlineURI": inline_uri,
+            "inlineListURI": inline_list_uri,
             "isStandalone": null,
             "pht": strings,
         }),
@@ -1081,7 +1180,7 @@ pub(super) fn changeset_list(
         Some(&output),
     );
     let mut list = ObjectBox::new();
-    list.header = Some(Header::new(format!("Diff {}", target.id)));
+    list.header = Some(Header::new(source.title()));
     list.background = Some("phui-box-blue-property".to_owned());
     list.collapsed = true;
     list.children = Box::new(move |_| content);

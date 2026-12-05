@@ -110,6 +110,7 @@ async fn setup() -> Option<TestDatabase> {
         "draft",
         "conduit",
         "herald",
+        "audit",
     ])
     .await?;
     let favicons = FAVICONS
@@ -2021,6 +2022,96 @@ World</p></div></div></div>"#;
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn commit_pages_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    let _directory = insert_working_copy(&test_db).await;
+    insert_imported_commits(&test_db).await;
+    insert_branch_cursors(&test_db).await;
+    // "Delete a.txt": its paths, its date and the import's transaction.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_repository`.repository_commit SET auditStatus = 'none'; \
+             UPDATE `{{ns}}_repository`.repository_commitdata \
+               SET commitDetails = '{{\"authorEpoch\":1794600300}}' WHERE commitID = 14; \
+             INSERT INTO `{{ns}}_repository`.repository_path (id, path, pathHash) VALUES \
+             (1, '/dir', MD5('/dir')), (2, '/dir/a.txt', MD5('/dir/a.txt')); \
+             INSERT INTO `{{ns}}_repository`.repository_pathchange (repositoryID, pathID, \
+               commitID, changeType, fileType, isDirect, commitSequence) VALUES \
+             (1, 1, 14, 3, 7, 1, 1794600300), (1, 2, 14, 3, 7, 1, 1794600300); \
+             INSERT INTO `{{ns}}_audit`.audit_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentVersion, transactionType, oldValue, newValue, \
+               contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-CMIT-delete', '{ALICE_PHID}', 'PHID-CMIT-delete', 'public', \
+               'public', 0, 'audit:commit', 'null', \
+               '{{\"authorName\":\"alice\",\"authorPHID\":\"{ALICE_PHID}\",\
+               \"committerName\":\"alice\",\"committerPHID\":\"{ALICE_PHID}\"}}', \
+               '{{\"source\":\"daemon\",\"params\":[]}}', '{{}}', 1794600300, 1794600300)"
+        ))
+        .await;
+    let hash = "20fb56cd8ff000f2f791dc647906b4c5a9bef267";
+    assert_page_contains(
+        &test_db,
+        &format!("/R1:{hash}"),
+        &[
+            "<title>R1:20fb56cd8ff0</title>",
+            r#"<a href="/diffusion/1/repository/master/" class="phui-crumb-view"><span class="phui-crumb-name"> Parity &lt;i&gt;</span> </a>"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-code-fork phui-header-icon""#,
+            r#"Delete a.txt</span><div class="phui-header-subheader"><span class="phui-tag-view phui-tag-type-shade phui-tag-indigo phui-tag-shade phui-tag-border-none "><span class="phui-tag-core "><a href="/R1:20fb56cd8ff000f2f791dc647906b4c5a9bef267">20fb56cd8ff0</a></span></span>"#,
+            r#"<a href="/diffusion/commit/edit/14/" class="phabricator-action-view-item">"#,
+            r#"<a href="/R1%3A20fb56cd8ff000f2f791dc647906b4c5a9bef267?diff=1" class="phabricator-action-view-item">"#,
+            r#"<a href="/search/rel/commit.has-revision/PHID-CMIT-delete/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+            "Automatically Subscribed</button>",
+            r#"<div class="phui-curtain-panel-header">Tags</div><div class="phui-curtain-panel-body"><em>None</em></div>"#,
+            r#"<div class="diffusion-commit-message phabricator-remarkup"><p>Delete a.txt</p></div>"#,
+            r#"<td class="phui-status-item-target"><a href="/p/alice/" class="phui-handle phui-link-person">alice</a></td><td class="phui-status-item-note">Authored on Nov 13 2026, 8:05 PM</td>"#,
+            r#"<a href="/R1:85948bd7ad4beca2df6fabad0d7f08b90365eff5" class="phui-handle" data-sigil="hovercard""#,
+            ">R1:85948bd7ad4b: Add a.txt and a link</a></span>",
+            r#"<span id="commit-branches">Unknown</span>"#,
+            " committed <a href=\"/R1:20fb56cd8ff000f2f791dc647906b4c5a9bef267\" class=\"phui-handle\" data-sigil=\"hovercard\"",
+            "<span class=\"phui-header-header\">Changes (2)</span>",
+            r#"<a href="/diffusion/1/history/master/dir;20fb56cd8ff000f2f791dc647906b4c5a9bef267" class="diffusion-link-icon" data-sigil="has-tooltip""#,
+            "<span class=\"phui-header-header\">R1:20fb56cd8ff0</span>",
+            "&quot;ref&quot;:&quot;master\\/dir\\/a.txt;20fb56cd8ff000f2f791dc647906b4c5a9bef267&quot;",
+            "&quot;inlineURI&quot;:&quot;\\/diffusion\\/inline\\/edit\\/PHID-CMIT-delete\\/&quot;",
+            r#"action="/diffusion/commit/edit/14/comment/""#,
+            "<option value=\"auditors\">Change Auditors</option>",
+            "&quot;diffusion-commit-branches&quot;:[{&quot;\\/diffusion\\/1\\/commit\\/20fb56cd8ff000f2f791dc647906b4c5a9bef267\\/branches\\/&quot;:&quot;commit-branches&quot;",
+        ],
+    )
+    .await;
+    // The author can't accept their own commit.
+    let page = text(get(&test_db, &format!("/R1:{hash}"), Some(ALICE)).await).await;
+    assert!(!page.contains("Accept Commit"));
+    for (path, reason) in [
+        (format!("/R1:{hash}?diff=1"), "query parameters"),
+        ("/R1:20fb56".to_owned(), "abbreviated commit hashes"),
+        (
+            "/R1:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c".to_owned(),
+            "a commit not imported yet, or unknown",
+        ),
+        (
+            "/R1:85948bd7ad4beca2df6fabad0d7f08b90365eff5".to_owned(),
+            "empty commits",
+        ),
+    ] {
+        let response = get(&test_db, &path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository_commit SET auditStatus = 'needs-audit' \
+             WHERE id = 14",
+        )
+        .await;
+    let response = get(&test_db, &format!("/R1:{hash}"), Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "commits with audits");
     test_db.drop_databases().await;
 }
 

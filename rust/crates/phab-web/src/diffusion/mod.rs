@@ -20,6 +20,7 @@ mod change;
 mod commit;
 mod commit_edit;
 mod commit_list;
+mod commit_page;
 mod commits;
 mod compare;
 mod document;
@@ -721,6 +722,16 @@ async fn dispatch<S: WebState>(
                 state.config(),
                 &context.repository.commit_uri(hash),
             ));
+        }
+        if request.style == Style::Phabricator {
+            return commit_page::render(
+                &*state,
+                &viewer,
+                &request.headers,
+                context,
+                (hash, query, uri.path()),
+            )
+            .await;
         }
         return commit::page(&*state, &viewer, context, hash.to_owned()).await;
     }

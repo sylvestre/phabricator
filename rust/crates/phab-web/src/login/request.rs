@@ -18,7 +18,7 @@ const LONG_COOKIE_LIFETIME: i64 = 60 * 60 * 24 * 365 * 5;
 pub(crate) use phab_auth::oauth::rawurlencode;
 
 /// `rawurldecode()`, which PHP applies to cookie values: `+` stays.
-fn rawurldecode(text: &str) -> String {
+pub(crate) fn rawurldecode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;

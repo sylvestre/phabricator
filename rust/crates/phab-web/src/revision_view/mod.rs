@@ -41,7 +41,7 @@
 
 mod adjust;
 mod comment;
-mod contents;
+pub(crate) mod contents;
 mod timeline;
 
 use std::collections::HashMap;
@@ -1138,10 +1138,12 @@ pub(crate) async fn render<S: WebState>(
         }
         footer.push_str(&contents::changeset_list(
             resources,
-            &target,
+            &contents::ListSource::Revision {
+                target: &target,
+                revision_id: revision.id,
+            },
             repository_view.as_ref(),
             &changesets,
-            revision.id,
             formation_id,
         ));
         match comment::render(
@@ -1345,6 +1347,7 @@ fn reviewers_view(
         items.push(StatusItem {
             icon: Some((format!("{icon} {color}"), Some(label.to_owned()))),
             target: target_html,
+            note: None,
             highlighted: authority.contains(&reviewer.phid),
         });
     }

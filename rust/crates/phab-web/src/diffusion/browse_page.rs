@@ -36,7 +36,7 @@ const FILE_DIRECTORY: i64 = 4;
 const FILE_SUBMODULE: i64 = 8;
 
 /// `getIconColorForFileType()`.
-fn file_color(file_type: i64) -> &'static str {
+pub(super) fn file_color(file_type: i64) -> &'static str {
     match file_type {
         1 | 2 | 4 | 5 | 7 | 8 => "bluetext",
         3 => "green",

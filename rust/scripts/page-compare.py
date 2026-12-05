@@ -158,6 +158,12 @@ IMPORTED_DIFFUSION_PAGES = [
     "/diffusion/2/history/master/", "/diffusion/2/history/feature/", "/diffusion/2/browse/master/",
     "/diffusion/2/browse/master/dir/", "/diffusion/2/browse/feature/", "/diffusion/2/browse/feature/dir/",
     "/diffusion/2/repository/feature/",
+    # The commits of R2's working copy (`rust/scripts/seed-dev-git-repo.sh`), by
+    # both routes.
+    "/R2:81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4", "/R2:20fb56cd8ff000f2f791dc647906b4c5a9bef267",
+    "/R2:59965686ade70d003a571d2352862b01b4c3c3b8", "/R2:85948bd7ad4beca2df6fabad0d7f08b90365eff5",
+    "/R2:d61f24fe3e14bb3307532a9bc02968d7462cb336", "/R2:20fb56cd8ff0",
+    "/diffusion/2/commit/20fb56cd8ff000f2f791dc647906b4c5a9bef267/",
 ]
 
 # Files of the development stack: profile images (F1, F57), builtin images

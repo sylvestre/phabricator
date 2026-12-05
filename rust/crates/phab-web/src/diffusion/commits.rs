@@ -80,7 +80,7 @@ impl Commit {
         self.data.as_ref().map(|(_, message, _)| message.as_str())
     }
 
-    fn detail(&self, key: &str) -> Option<&Value> {
+    pub(crate) fn detail(&self, key: &str) -> Option<&Value> {
         self.data
             .as_ref()
             .and_then(|(_, _, details)| details.get(key))
@@ -152,8 +152,21 @@ impl Commit {
         })
     }
 
+    /// `getEffectiveAuthorPHID()`: the author identity's user, or else the
+    /// author the import found.
+    pub(crate) fn effective_author_phid(&self) -> Option<Phid> {
+        self.author_identity
+            .as_ref()
+            .and_then(|(_, identity)| identity.user.clone())
+            .or_else(|| {
+                self.detail("authorPHID")
+                    .and_then(Value::as_str)
+                    .map(Phid::new)
+            })
+    }
+
     /// `getCommitterDisplayPHID()`.
-    fn committer_display_phid(&self) -> Option<Phid> {
+    pub(crate) fn committer_display_phid(&self) -> Option<Phid> {
         Self::display_phid(self.committer_identity.as_ref()).or_else(|| {
             self.detail("committerPHID")
                 .and_then(Value::as_str)

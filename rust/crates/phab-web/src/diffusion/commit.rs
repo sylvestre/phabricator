@@ -113,10 +113,29 @@ pub(crate) async fn show<S: WebState>(
     State(state): State<std::sync::Arc<S>>,
     viewer: WebUser,
     Path(monogram): Path<String>,
-    uri: Uri,
+    (uri, style, headers): (Uri, crate::style::Style, axum::http::HeaderMap),
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
     let (identifier, hash) = parse_monogram(&monogram).ok_or(PageError::NotFound)?;
+    if style == crate::style::Style::Phabricator {
+        let context =
+            match Context::load(&*state, &viewer, Prefix::Commit, &identifier, None, &uri).await {
+                Ok(context) => context,
+                Err(response) => return Ok(*response),
+            };
+        let canonical = context.repository.commit_uri(&hash);
+        if canonical != uri.path() {
+            return Ok(super::redirect(state.config(), &canonical));
+        }
+        return super::commit_page::render(
+            &*state,
+            &viewer,
+            &headers,
+            context,
+            (&hash, query.as_deref(), uri.path()),
+        )
+        .await;
+    }
     super::offset(query.as_deref())?;
     let context =
         match Context::load(&*state, &viewer, Prefix::Commit, &identifier, None, &uri).await {
@@ -131,7 +150,10 @@ pub(crate) async fn show<S: WebState>(
 }
 
 /// Whether the commit has audit requests.
-async fn has_audit_requests<S: WebState>(state: &S, commit: &Commit) -> Result<bool, PageError> {
+pub(super) async fn has_audit_requests<S: WebState>(
+    state: &S,
+    commit: &Commit,
+) -> Result<bool, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT 1 FROM {} WHERE commitPHID = ? LIMIT 1",
@@ -236,16 +258,16 @@ async fn timeline<S: WebState>(
 }
 
 /// A `DiffusionPathChange` of the commit.
-struct PathChange {
-    path_id: i64,
-    path: String,
-    change_type: i64,
-    file_type: i64,
+pub(super) struct PathChange {
+    pub(super) path_id: i64,
+    pub(super) path: String,
+    pub(super) change_type: i64,
+    pub(super) file_type: i64,
 }
 
 /// `DiffusionPathChangeQuery` with a limit: the direct changes, by path,
 /// and whether there were more.
-async fn path_changes<S: WebState>(
+pub(super) async fn path_changes<S: WebState>(
     state: &S,
     commit: &Commit,
     limit: usize,

@@ -1783,7 +1783,7 @@ pub(crate) fn two_column_tabs(
 
 /// `PHUITwoColumnView` with a footer: what [`two_column`] draws, the
 /// footer after the columns.
-fn two_column_with_footer(
+pub(crate) fn two_column_with_footer(
     resources: &mut Resources,
     classes: &[&str],
     main: &str,

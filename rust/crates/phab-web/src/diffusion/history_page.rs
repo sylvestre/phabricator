@@ -32,14 +32,6 @@ use crate::phui::{Attrs, Resources, TagView, javelin_tag, phutil_tag};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
-/// A commit of the history: its hash, the epoch of its path change, and
-/// the commit.
-struct Entry<'a> {
-    hash: &'a str,
-    epoch: i64,
-    commit: &'a Commit,
-}
-
 /// `addBuildAction()`: the buildable's status, or "No Builds".
 fn build_item(buildable: Option<&(String, i64)>) -> MenuItem {
     let (status, uri) = match buildable {
@@ -77,6 +69,147 @@ fn audit_item(context: &Context, commit: &Commit) -> MenuItem {
     }
 }
 
+/// `DiffusionPathChange::newFromConduit()` of a history: each change's
+/// commit and the epoch of its commit, if any.
+pub(super) fn path_changes(changes: &Value) -> Vec<(String, Option<i64>)> {
+    changes
+        .as_array()
+        .map(|changes| {
+            changes
+                .iter()
+                .filter_map(|change| {
+                    let hash = change.get("commitIdentifier")?.as_str()?.to_owned();
+                    let epoch = change
+                        .get("commit")
+                        .and_then(|commit| commit.get("epoch"))
+                        .and_then(|epoch| match epoch {
+                            Value::String(text) => text.parse().ok(),
+                            other => other.as_i64(),
+                        });
+                    Some((hash, epoch))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `DiffusionCommitGraphView::newObjectItemViews()` of these commits:
+/// their items with the menu and the author, which render with their
+/// list; commits Rust can't show go to PHP.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the queries, then the items, as the view loads them"
+)]
+pub(super) async fn graph_items<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    context: &Context,
+    hashes: &[String],
+) -> Result<Vec<ObjectItem>, PageError> {
+    let loaded = commits::load(
+        state.database(),
+        context.repository.id,
+        Identifiers::Exact(hashes),
+    )
+    .await?;
+    let by_hash: HashMap<&str, &Commit> = loaded
+        .iter()
+        .map(|commit| (commit.identifier.as_str(), commit))
+        .collect();
+    let mut entries = Vec::new();
+    for hash in hashes {
+        let commit = by_hash
+            .get(hash.as_str())
+            .copied()
+            .ok_or(PageError::Fallback("commits Diffusion hasn't imported"))?;
+        if !commit.has_flags(1 | 2) {
+            return Err(PageError::Fallback("commits still importing"));
+        }
+        entries.push((hash, commit));
+    }
+    let show_revisions =
+        harbormaster::can_use(state, viewer, phab_policy::application::DIFFERENTIAL).await?;
+    if show_revisions {
+        let phids: Vec<Phid> = loaded.iter().map(|commit| commit.phid.clone()).collect();
+        let revisions = edges::load_edges(
+            state.database(),
+            &phids,
+            &[edges::COMMIT_HAS_REVISION],
+            None,
+        )
+        .await?;
+        if !revisions.is_empty() {
+            return Err(PageError::Fallback("commits with revisions"));
+        }
+    }
+    let mut authors = Vec::new();
+    for (_, commit) in &entries {
+        let author = commit
+            .author_display_phid()
+            .filter(|phid| phid.phid_type() == PhidType::USER)
+            .ok_or(PageError::Fallback("commit authors who aren't users"))?;
+        authors.push(author);
+    }
+    let mut unique = authors.clone();
+    unique.sort();
+    unique.dedup();
+    let refs = crate::object_curtain::load_user_refs(state, viewer, &unique).await?;
+    let refs: HashMap<Phid, HandleItem> = unique
+        .iter()
+        .cloned()
+        .zip(refs)
+        .map(|(phid, user_ref)| {
+            let item = HandleItem {
+                icon: Some(Icon::image(user_ref.image.clone(), None)),
+                link: format!(
+                    r#"<a href="{}" class="phui-handle phui-link-person">{}</a>"#,
+                    crate::diff_html::escape(&user_ref.handle.uri),
+                    crate::diff_html::escape(&user_ref.handle.name)
+                ),
+            };
+            (phid, item)
+        })
+        .collect();
+    let found: Vec<&Commit> = loaded.iter().collect();
+    let builds = super::history::buildables(state, viewer, &context.scope, &found).await?;
+    let mut items = Vec::new();
+    for ((hash, commit), author) in entries.iter().zip(&authors) {
+        let mut menu = vec![MenuItem {
+            name: "Browse Repository".to_owned(),
+            uri: Some(context.uri(
+                "browse",
+                Link {
+                    commit: Some(hash),
+                    ..Link::default()
+                },
+            )),
+            icon: Some(Icon::new("fa-folder-open-o bluegrey")),
+            ..MenuItem::default()
+        }];
+        if let Some(builds) = &builds {
+            menu.push(build_item(builds.get(&commit.phid)));
+        }
+        menu.push(audit_item(context, commit));
+        let author = refs
+            .get(author)
+            .cloned()
+            .ok_or(PageError::Fallback("commit authors Rust can't show"))?;
+        items.push(ObjectItem {
+            object_name: Some(local_name(&context.repository, hash)),
+            header: commit.summary.clone(),
+            href: Some(context.repository.commit_uri(hash)),
+            disabled: commit.has_flags(commits::IMPORTED_UNREACHABLE),
+            map_views: vec![vec![MapItem {
+                name: "Author".to_owned(),
+                value: MapValue::Handles(vec![author]),
+            }]],
+            menu,
+            ..ObjectItem::default()
+        });
+    }
+    Ok(items)
+}
+
 /// `GET /source/<x>/history/<branch>/` in the Phabricator style.
 #[expect(
     clippy::too_many_lines,
@@ -107,26 +240,7 @@ pub(super) async fn render<S: WebState>(
             }),
         )
         .await?;
-    let changes: Vec<(String, Option<i64>)> = result
-        .get("pathChanges")
-        .and_then(Value::as_array)
-        .map(|changes| {
-            changes
-                .iter()
-                .filter_map(|change| {
-                    let hash = change.get("commitIdentifier")?.as_str()?.to_owned();
-                    let epoch = change
-                        .get("commit")
-                        .and_then(|commit| commit.get("epoch"))
-                        .and_then(|epoch| match epoch {
-                            Value::String(text) => text.parse().ok(),
-                            other => other.as_i64(),
-                        });
-                    Some((hash, epoch))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let changes = path_changes(result.get("pathChanges").unwrap_or(&Value::Null));
     if changes.len() > usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX) {
         return Err(PageError::Fallback("more than a page of commits"));
     }
@@ -134,79 +248,11 @@ pub(super) async fn render<S: WebState>(
         return Err(PageError::Fallback("a history without commits"));
     }
     let hashes: Vec<String> = changes.iter().map(|(hash, _)| hash.clone()).collect();
-    let loaded = commits::load(
-        state.database(),
-        context.repository.id,
-        Identifiers::Exact(&hashes),
-    )
-    .await?;
-    let by_hash: HashMap<&str, &Commit> = loaded
-        .iter()
-        .map(|commit| (commit.identifier.as_str(), commit))
-        .collect();
-    let mut entries = Vec::new();
-    for (hash, epoch) in &changes {
-        let commit = by_hash
-            .get(hash.as_str())
-            .copied()
-            .ok_or(PageError::Fallback("commits Diffusion hasn't imported"))?;
-        if !commit.has_flags(1 | 2) {
-            return Err(PageError::Fallback("commits still importing"));
-        }
-        let epoch = epoch.ok_or(PageError::Fallback("path changes without a date"))?;
-        entries.push(Entry {
-            hash,
-            epoch,
-            commit,
-        });
+    let items = graph_items(state, viewer, &context, &hashes).await?;
+    let mut epochs = Vec::new();
+    for (_, epoch) in &changes {
+        epochs.push(epoch.ok_or(PageError::Fallback("path changes without a date"))?);
     }
-
-    let show_revisions =
-        harbormaster::can_use(state, viewer, phab_policy::application::DIFFERENTIAL).await?;
-    if show_revisions {
-        let phids: Vec<Phid> = loaded.iter().map(|commit| commit.phid.clone()).collect();
-        let revisions = edges::load_edges(
-            state.database(),
-            &phids,
-            &[edges::COMMIT_HAS_REVISION],
-            None,
-        )
-        .await?;
-        if !revisions.is_empty() {
-            return Err(PageError::Fallback("commits with revisions"));
-        }
-    }
-    let mut authors = Vec::new();
-    for entry in &entries {
-        let author = entry
-            .commit
-            .author_display_phid()
-            .filter(|phid| phid.phid_type() == PhidType::USER)
-            .ok_or(PageError::Fallback("commit authors who aren't users"))?;
-        authors.push(author);
-    }
-    let mut unique = authors.clone();
-    unique.sort();
-    unique.dedup();
-    let refs = crate::object_curtain::load_user_refs(state, viewer, &unique).await?;
-    let refs: HashMap<Phid, HandleItem> = unique
-        .iter()
-        .cloned()
-        .zip(refs)
-        .map(|(phid, user_ref)| {
-            let item = HandleItem {
-                icon: Some(Icon::image(user_ref.image.clone(), None)),
-                link: format!(
-                    r#"<a href="{}" class="phui-handle phui-link-person">{}</a>"#,
-                    crate::diff_html::escape(&user_ref.handle.uri),
-                    crate::diff_html::escape(&user_ref.handle.name)
-                ),
-            };
-            (phid, item)
-        })
-        .collect();
-    let found: Vec<&Commit> = loaded.iter().collect();
-    let builds = history_builds(state, viewer, &context, &found).await?;
     let chrome = phabricator::chrome(state, viewer, headers).await?;
 
     let mut resources = Resources::new(0);
@@ -214,44 +260,6 @@ pub(super) async fn render<S: WebState>(
     resources.require("diffusion-repository-css");
     resources.require("diffusion-css");
     Chrome::will_render(&mut resources);
-
-    // `newObjectItemViews()`.
-    let mut items = Vec::new();
-    for (entry, author) in entries.iter().zip(&authors) {
-        let commit = entry.commit;
-        let mut menu = vec![MenuItem {
-            name: "Browse Repository".to_owned(),
-            uri: Some(context.uri(
-                "browse",
-                Link {
-                    commit: Some(entry.hash),
-                    ..Link::default()
-                },
-            )),
-            icon: Some(Icon::new("fa-folder-open-o bluegrey")),
-            ..MenuItem::default()
-        }];
-        if let Some(builds) = &builds {
-            menu.push(build_item(builds.get(&commit.phid)));
-        }
-        menu.push(audit_item(&context, commit));
-        let author = refs
-            .get(author)
-            .cloned()
-            .ok_or(PageError::Fallback("commit authors Rust can't show"))?;
-        items.push(ObjectItem {
-            object_name: Some(local_name(&context.repository, entry.hash)),
-            header: commit.summary.clone(),
-            href: Some(context.repository.commit_uri(entry.hash)),
-            disabled: commit.has_flags(commits::IMPORTED_UNREACHABLE),
-            map_views: vec![vec![MapItem {
-                name: "Author".to_owned(),
-                value: MapValue::Handles(vec![author]),
-            }]],
-            menu,
-            ..ObjectItem::default()
-        });
-    }
 
     // `render()`: the graph renders first, then the rows.
     let parents = super::graph::parents_of(&result);
@@ -276,8 +284,8 @@ pub(super) async fn render<S: WebState>(
     }
     let mut last_date = None;
     let mut rows = String::new();
-    for (index, (entry, item)) in entries.iter().zip(items).enumerate() {
-        let date = chrome.date(entry.epoch);
+    for (index, (epoch, item)) in epochs.iter().zip(items).enumerate() {
+        let date = chrome.date(*epoch);
         let header = (last_date.as_ref() != Some(&date)).then(|| date.clone());
         last_date = Some(date);
         let list = ObjectList {
@@ -348,15 +356,4 @@ pub(super) async fn render<S: WebState>(
         ),
         &body,
     )
-}
-
-/// The buildables of the commits, when the viewer can use Harbormaster
-/// (`shouldShowBuilds()`).
-async fn history_builds<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    context: &Context,
-    commits: &[&Commit],
-) -> Result<Option<HashMap<Phid, (String, i64)>>, PageError> {
-    super::history::buildables(state, viewer, &context.scope, commits).await
 }

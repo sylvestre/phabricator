@@ -143,6 +143,29 @@ pub(crate) struct Target<'a> {
     pub(crate) line: &'a str,
 }
 
+/// `generateURI()` of the `rendering-ref` action: the branch, path and
+/// commit the changeset endpoints read back, decoded once
+/// (`rawurldecode()`).
+pub(crate) fn rendering_ref(
+    repository: &Repository,
+    branch: &str,
+    path: &str,
+    commit: &str,
+) -> String {
+    let uri = generate(
+        repository,
+        "browse",
+        Target {
+            path,
+            branch,
+            commit,
+            line: "",
+        },
+    );
+    let prefix = format!("{}browse/", repository.uri());
+    crate::login::request::rawurldecode(uri.strip_prefix(&prefix).unwrap_or(&uri))
+}
+
 /// `generateURI()` for the actions the pages link to: `browse`,
 /// `history`, `branches`, `tags`, `change`, `compare`, `clone`, `branch`
 /// and the others which take a path.
