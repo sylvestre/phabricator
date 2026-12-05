@@ -4441,3 +4441,39 @@ async fn help_pages_render_in_the_phabricator_style() {
     .await;
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn read_only_explanations_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    assert_page_contains(
+        &test_db,
+        "/readonly/config/",
+        &[
+            "<title>Administrative Read-Only Mode</title>",
+            r#"<span class="phui-crumb-name"> System</span>"#,
+            r#"<form action="/readonly/config/" method="POST" class="aphront-dialog-view  aphront-dialog-view-width-form" role="dialog" data-sigil="jx-dialog">"#,
+            "yelling &quot;Hey! Why is Phabricator in read-only mode??!&quot; using",
+            r#"enabled in the configuration option "<tt>cluster.read-only</tt>".</p>"#,
+            r#"<a href="/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Wait Patiently</a>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/readonly/masterless/",
+        &[r#"no database has a "<tt>master</tt>" role in the configuration option "<tt>cluster.databases</tt>".</p>"#],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/readonly/severed/",
+        &[
+            "This request was served from a replica database.",
+            ">Panic!</a>",
+        ],
+    )
+    .await;
+    test_db.drop_databases().await;
+}

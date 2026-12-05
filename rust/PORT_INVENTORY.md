@@ -738,7 +738,7 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 | `/services/encoding/` | `PhabricatorSystemSelectEncodingController` | partial | the dialog's post (`AphrontAjaxResponse`, byte for byte); the dialog, invalid CSRF tokens and array values 421 |
 | `/services/highlight/` | `PhabricatorSystemSelectHighlightController` | partial | the dialog's post (`AphrontAjaxResponse`, byte for byte); the dialog, invalid CSRF tokens and array values 421 |
 | `/services/viewas/` | `PhabricatorSystemSelectViewAsController` | partial | the dialog's post (`AphrontAjaxResponse`, byte for byte); the dialog, invalid CSRF tokens and array values 421 |
-| `/readonly/{reason}/` | `PhabricatorSystemReadOnlyController` | partial | the explanation of each reason as a page; Ajax (workflow) requests 421 |
+| `/readonly/{reason}/` | `PhabricatorSystemReadOnlyController` | partial | the explanation of each reason as a page; Ajax (workflow) requests 421 Phabricator style (`system/readonly.rs`): PHP's page byte for byte, CSRF tokens and the brand aside: the dialog as a page; the paragraphs with HTML arguments keep `pht()`'s unescaped quotes (now in the modern page too); parameters 421. |
 | `/object/{name}/` | `PhabricatorSystemObjectController` | partial | the redirect for the names and objects `phid.lookup` reads (`D1`, `@user`, `#tag`, PHIDs of users, revisions, diffs, projects, repositories); other names and query strings 421 |
 | `/robots*txt` | `PhabricatorRobotsResourceController` | Rust | the file domain's rules, as PHP sends them |
 

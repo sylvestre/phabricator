@@ -8,10 +8,9 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::Uri;
 
 use super::object::APPLICATION;
-use super::{Body, Link, PageBuilder, Section, SystemPage};
+use super::{Body, Link, PageBuilder, Section};
 use crate::diff_html::escape;
 use crate::error::PageError;
-use crate::response::Page;
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -29,7 +28,7 @@ fn explanation(reason: &str) -> Option<(&'static str, Vec<String>, &'static str)
                  your chair away from your desk and yelling \"Hey! Why is Phabricator in \
                  read-only mode??!\" using your very loudest outside voice.",
                 "This mode is active because it is enabled in the configuration option \
-                 \u{1}cluster.read-only\u{2}.",
+                 \"\u{1}cluster.read-only\u{2}\".",
             ],
             "Wait Patiently",
         ),
@@ -80,14 +79,16 @@ fn explanation(reason: &str) -> Option<(&'static str, Vec<String>, &'static str)
         ),
         _ => return None,
     };
-    // `\u{1}` and `\u{2}` stand for `<tt>` and `</tt>` around the escaped
-    // text.
+    // `\u{1}` and `\u{2}` stand for `<tt>` and `</tt>`: `pht()` with an
+    // HTML argument leaves its format as it is, and escapes the others.
     let mut paragraphs: Vec<String> = paragraphs
         .into_iter()
         .map(|paragraph| {
-            escape(paragraph)
-                .replace('\u{1}', "<tt>")
-                .replace('\u{2}', "</tt>")
+            if paragraph.contains('\u{1}') {
+                paragraph.replace('\u{1}', "<tt>").replace('\u{2}', "</tt>")
+            } else {
+                escape(paragraph)
+            }
         })
         .collect();
     if matches!(reason, "unreachable" | "severed") {
@@ -109,16 +110,49 @@ fn explanation(reason: &str) -> Option<(&'static str, Vec<String>, &'static str)
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
     Path(reason): Path<String>,
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+    (uri, headers): (Uri, axum::http::HeaderMap),
+) -> Result<axum::response::Response, PageError> {
+    use axum::response::IntoResponse as _;
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
     if super::is_workflow(query.as_deref()) {
         return Err(PageError::Fallback("a workflow request"));
     }
     let (title, mut paragraphs, button) = explanation(&reason).ok_or(PageError::NotFound)?;
+    if style == crate::style::Style::Phabricator {
+        if let Some(reason) = crate::phui::page::unsupported_request(query.as_deref()) {
+            return Err(PageError::Fallback(reason));
+        }
+        if query.is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("query parameters"));
+        }
+        // Administrators' pages (the chrome counts setup issues) are PHP's.
+        let dialog = crate::phui::views::Dialog {
+            title: title.to_owned(),
+            submit_uri: Some(uri.path().to_owned()),
+            width_form: true,
+            paragraphs,
+            cancel_uri: "/".to_owned(),
+            cancel_text: button.to_owned(),
+            ..crate::phui::views::Dialog::default()
+        };
+        let crumbs = vec![crate::phui::views::Crumb {
+            name: "System".to_owned(),
+            href: Some(String::new()),
+            icon: Some(SYSTEM_DIALOG.icon.to_owned()),
+        }];
+        return crate::revision_edit_page::application_dialog_page(
+            state,
+            &viewer,
+            &headers,
+            &dialog,
+            (&SYSTEM_DIALOG, crumbs),
+        )
+        .await;
+    }
     if viewer.user.is_admin {
         paragraphs.push(
             "As an administrator, you can review status information from the <a \
@@ -134,8 +168,19 @@ pub(crate) async fn show<S: WebState>(
     Ok(PageBuilder::new(title)
         .section(Section::untitled(Body::Html(body)))
         .side(Link::new(button, "/"))
-        .build(state, &viewer, &uri))
+        .build(state, &viewer, &uri)
+        .into_response())
 }
+
+/// `PhabricatorSystemApplication`, as the chrome of its dialogs' pages.
+const SYSTEM_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
+    class: APPLICATION,
+    name: "",
+    icon: "fa-puzzle-piece",
+    glyph: "",
+    searchable: false,
+    help: &[],
+};
 
 #[cfg(test)]
 mod tests {

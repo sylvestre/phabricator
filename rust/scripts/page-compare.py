@@ -370,6 +370,10 @@ NOTIFICATION_CLEAR_PAGES = ["/notification/clear/",
 HELP_PAGES = [f"/help/documentation/Phabricator{application}Application/"
               for application in ("Differential", "Diffusion", "Herald", "Feed", "Project")]
 
+# Why an install is read-only, for each reason.
+READ_ONLY_PAGES = [f"/readonly/{reason}/"
+                   for reason in ("config", "masterless", "unreachable", "severed")]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -400,7 +404,8 @@ PHABRICATOR_PAGES = [
      + AUTHOR_PAGES
      + POLICY_EXPLAIN_PAGES
      + NOTIFICATION_CLEAR_PAGES
-     + HELP_PAGES)
+     + HELP_PAGES
+     + READ_ONLY_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -416,7 +421,8 @@ VIEWER_PAGES = {
     + AUTHOR_PAGES
     + POLICY_EXPLAIN_PAGES
     + NOTIFICATION_CLEAR_PAGES
-    + HELP_PAGES,
+    + HELP_PAGES
+    + READ_ONLY_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
@@ -427,7 +433,8 @@ VIEWER_PAGES = {
     + AUTHOR_PAGES
     + POLICY_EXPLAIN_PAGES
     + NOTIFICATION_CLEAR_PAGES
-    + HELP_PAGES,
+    + HELP_PAGES
+    + READ_ONLY_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
@@ -440,7 +447,8 @@ VIEWER_PAGES = {
     + AUTHOR_PAGES
     + POLICY_EXPLAIN_PAGES
     + NOTIFICATION_CLEAR_PAGES
-    + HELP_PAGES,
+    + HELP_PAGES
+    + READ_ONLY_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

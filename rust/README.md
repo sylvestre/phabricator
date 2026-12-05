@@ -66,6 +66,7 @@ of the applications, and one module per page):
 | `/notification/`, `/notification/query/<key>/` | The viewer's notifications and their builtin queries (`all`, `unread`), with the feed builder's titles (`notification_search.rs`, `notification_panel.rs`) |
 | `/notification/clear/` | "Mark All Read"'s dialog, as a page (`notification_panel.rs`) |
 | `/help/documentation/<application>/` | An application's help articles (`system/help.rs`) |
+| `/readonly/<reason>/` | Why the install is read-only, as the dialog's page (`system/readonly.rs`) |
 | `/differential/diff/<id>/` | A diff without a revision: the properties box with the "Attach To" form, the table of contents and the changesets' placeholders (`diff_page.rs`, with the revision page's `revision_view/contents.rs`) |
 | `/differential/revision/paths/<id>/`, `/differential/revision/inlines/<id>/`, `/differential/revision/closedetails/<xact>/` | A revision's affected path index, its inline comments and why a commit closed it (`revision_pages.rs`) |
 | `/flag/`, `/flag/query/all/`, `/flag/view/<view>/` | The viewer's flags, of revisions (`flag_search.rs`) |
