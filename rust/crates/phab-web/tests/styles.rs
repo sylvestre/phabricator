@@ -400,11 +400,12 @@ async fn project_profiles_render_in_both_styles() {
     )
     .await;
 
-    // A story Rust doesn't draw like PHP sends the page to PHP.
+    // A story Rust doesn't draw like PHP sends the page to PHP: icons
+    // read the configuration.
     test_db
         .execute(
-            "UPDATE `{ns}_project`.project_transaction SET transactionType = 'core:edge' \
-             WHERE phid = 'PHID-XACT-PROJ-name0001'",
+            "UPDATE `{ns}_project`.project_transaction SET transactionType = 'project:icon' \
+             WHERE phid = 'PHID-XACT-PROJ-create1'",
         )
         .await;
     let response = get(&test_db, "/project/profile/1/", Some(ALICE)).await;
@@ -2271,5 +2272,143 @@ async fn file_pages_render_in_both_styles() {
     // PHP draws its 404 page.
     let response = get(&test_db, "/F99", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    test_db.drop_databases().await;
+}
+
+/// A story about `object` made of `transaction`, `offset` seconds ago,
+/// referencing alice.
+fn feed_story(id: u64, offset: u64, object: &str, transaction: &str, author: &str) -> String {
+    let key = ((NOW as u64 - offset) << 32) + id;
+    let data = serde_json::json!({
+        "objectPHID": object,
+        "transactionPHIDs": {transaction: transaction},
+    });
+    format!(
+        "INSERT INTO `{{ns}}_feed`.feed_storydata (id, phid, chronologicalKey, storyType, \
+           storyData, authorPHID, dateCreated, dateModified) VALUES \
+         ({id}, 'PHID-STRY-{id}', {key}, 'PhabricatorApplicationTransactionFeedStory', \
+           '{data}', '{author}', 1, 1); \
+         INSERT INTO `{{ns}}_feed`.feed_storyreference (objectPHID, chronologicalKey) \
+         VALUES ('{object}', {key}), ('{ALICE_PHID}', {key});"
+    )
+}
+
+/// The import's stories of R1's merge (bob committed alice's commit) and
+/// of its first commit (by someone without an account, through an
+/// identity), and bob's change of Differential's default view policy.
+async fn insert_commit_and_application_stories(test_db: &TestDatabase) {
+    let merge = serde_json::json!({
+        "summary": "Merge branch <feature>", "authorName": "alice <alice@example.com>",
+        "authorPHID": ALICE_PHID, "committerName": "bob", "committerPHID": BOB_PHID,
+    });
+    let readme = serde_json::json!({
+        "summary": "Add the README", "authorName": "Someone <s@example.com>",
+        "authorPHID": null, "committerName": null, "committerPHID": null,
+    });
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_audit`.audit_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-CMIT-merge', '{BOB_PHID}', 'PHID-CMIT-merge', 'public', \
+               '{BOB_PHID}', NULL, 0, 'audit:commit', 'null', '{merge}', '{{}}', '{{}}', 1, 1), \
+             ('PHID-XACT-CMIT-readme', 'PHID-RIDT-alice', 'PHID-CMIT-readme', 'public', \
+               'PHID-RIDT-alice', NULL, 0, 'audit:commit', 'null', '{readme}', '{{}}', '{{}}', \
+               1, 1); \
+             INSERT INTO `{{ns}}_application`.application_applicationtransaction (phid, \
+               authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+               dateModified) VALUES \
+             ('PHID-XACT-APPS-policy01', '{BOB_PHID}', \
+               'PHID-APPS-PhabricatorDifferentialApplication', 'public', '{BOB_PHID}', NULL, 0, \
+               'application.policy', '\"users\"', '\"{ALICE_PHID}\"', '{{}}', \
+               '{{\"capability.name\":\"differential.default.view\"}}', 1, 1); \
+             INSERT INTO `{{ns}}_repository`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-CMIT-merge', 41, 'PHID-PROJ-alpha', 1, 0); \
+             {} {} {}",
+            feed_story(
+                1,
+                3_600,
+                "PHID-CMIT-merge",
+                "PHID-XACT-CMIT-merge",
+                BOB_PHID
+            ),
+            feed_story(
+                2,
+                7_200,
+                "PHID-CMIT-readme",
+                "PHID-XACT-CMIT-readme",
+                "PHID-RIDT-alice"
+            ),
+            feed_story(
+                3,
+                10_800,
+                "PHID-APPS-PhabricatorDifferentialApplication",
+                "PHID-XACT-APPS-policy01",
+                BOB_PHID
+            ),
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn commit_and_application_stories_render_in_the_feed() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    insert_repositories(&test_db).await;
+    insert_imported_commits(&test_db).await;
+    insert_commit_and_application_stories(&test_db).await;
+    let avatar = format!("{BASE}res/phabricator/{}", "0d17c6c4/rsrc/image/avatar.png");
+    assert_page_contains(
+        &test_db,
+        "/feed/",
+        &[
+            // `PhabricatorAuditTransaction` renders the story's author and
+            // the commit, then the author and the committer.
+            concat!(
+                r#"<a href="/p/bob/" style="background-image: url(http://phab-rust-1.tail153c3.ts.net/file/data/bob/profile.png);" class="visual-only phui-icon-view phui-feed-story-actor phui-feed-story-actor-image" data-meta="0_4" aria-hidden="true"></a>"#,
+                r#"<a href="/p/bob/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_3">bob</a> committed "#,
+                r#"<a href="/R1:81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4" class="phui-handle" data-sigil="hovercard" data-meta="0_1">R1:81bcc2f65c2b: Merge branch &lt;feature&gt;</a>"#,
+                r#" (authored by <a href="/p/alice/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_2">alice</a>).</div>"#,
+                r#"<div class="phui-feed-story-body phabricator-remarkup">Merge branch &lt;feature&gt;</div>"#,
+                r#"<div class="phui-feed-story-foot"><span class="visual-only phui-icon-view phui-font-fa fa-code" data-meta="0_5" aria-hidden="true"></span>"#,
+            ),
+            r#"</a> · <a href="/tag/alpha/" class="phui-handle">Alpha &lt;i&gt;</a></div>"#,
+            // An identity: the default avatar, its link and its name.
+            &format!(
+                concat!(
+                    r#"<a href="/diffusion/identity/view/1/" style="background-image: url({});" class="visual-only phui-icon-view phui-feed-story-actor phui-feed-story-actor-image" data-meta="0_8" aria-hidden="true"></a>"#,
+                    r#"Someone &lt;s@example.com&gt; committed <a href="/R1:d61f24fe3e14bb3307532a9bc02968d7462cb336" class="phui-handle" data-sigil="hovercard" data-meta="0_7">R1:d61f24fe3e14: Add the README</a>.</div>"#,
+                ),
+                avatar
+            ),
+            // The application's policies.
+            concat!(
+                r#"<a href="/p/bob/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_10">bob</a> changed the <span class="phui-timeline-value">Default View Policy</span> policy for application "#,
+                r#"<a href="/differential/" class="phui-handle" data-sigil="hovercard" data-meta="0_11">Differential</a> from <span class="phui-timeline-value">All Users</span> to "#,
+                r#"<span class="phui-timeline-value"><a href="/p/alice/">alice (Alice Liddell)</a></span>.</div><div class="phui-feed-story-foot"><span class="visual-only phui-icon-view phui-font-fa fa-globe""#,
+            ),
+        ],
+    )
+    .await;
+    // The identity's discarded link.
+    let response = get(&test_db, "/feed/", Some(ALICE)).await;
+    let page = text(response).await;
+    assert!(
+        !page.contains(r#"data-meta="0_6" aria-hidden"#),
+        "the identity's link is thrown away: {page}"
+    );
+
+    // Audit actions aren't ported.
+    test_db
+        .execute(
+            "UPDATE `{ns}_audit`.audit_transaction SET transactionType = 'audit:action', \
+             newValue = '\"accept\"' WHERE phid = 'PHID-XACT-CMIT-merge'",
+        )
+        .await;
+    let response = get(&test_db, "/feed/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "feed stories Rust can't render");
     test_db.drop_databases().await;
 }

@@ -87,6 +87,11 @@ pub fn edge_database(phid_type: PhidType) -> Option<&'static str> {
 
 /// Edges from any of `sources` with one of `edge_types`, optionally limited
 /// to `destinations`, newest first like PHP.
+///
+/// `PhabricatorEdgeQuery` queries the edge table of each source type's
+/// database with every source in its condition, whatever their types: the
+/// rows read are the same, but the plan, and so the order of edges created
+/// in the same second, follows the whole list.
 pub async fn load_edges(
     database: &Database,
     sources: &[Phid],
@@ -97,25 +102,21 @@ pub async fn load_edges(
         return Ok(Vec::new());
     }
 
-    let mut by_database: Vec<(&str, Vec<&Phid>)> = Vec::new();
+    let mut by_database: Vec<&str> = Vec::new();
     for source in sources {
         let name = edge_database(source.phid_type())
             .ok_or_else(|| DbError::UnknownEdgeSource(source.phid_type().to_string()))?;
-        match by_database
-            .iter_mut()
-            .find(|(existing, _)| *existing == name)
-        {
-            Some((_, group)) => group.push(source),
-            None => by_database.push((name, vec![source])),
+        if !by_database.contains(&name) {
+            by_database.push(name);
         }
     }
 
     let mut edges = Vec::new();
-    for (name, group) in by_database {
+    for name in by_database {
         let mut sql = format!(
             "SELECT src, type, dst FROM {} WHERE src IN ({}) AND type IN ({})",
             database.table(name, "edge"),
-            crate::placeholders(group.len()),
+            crate::placeholders(sources.len()),
             crate::placeholders(edge_types.len()),
         );
         if let Some(destinations) = destinations {
@@ -127,7 +128,7 @@ pub async fn load_edges(
         }
         sql.push_str(" ORDER BY dateCreated DESC, seq DESC");
 
-        let mut query = crate::bind_all(sqlx::query(&sql), group.iter().map(|phid| phid.as_str()));
+        let mut query = crate::bind_all(sqlx::query(&sql), sources.iter().map(Phid::as_str));
         query = crate::bind_all(query, edge_types.iter().copied());
         if let Some(destinations) = destinations {
             query = crate::bind_all(query, destinations.iter().map(Phid::as_str));

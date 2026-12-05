@@ -36,8 +36,7 @@ use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::Response;
 use axum::{Router, routing};
-use phab_app_differential::storage::{self, Revision, Transaction};
-use phab_app_differential::title::{self, Part, Title};
+use phab_app_differential::storage::{self, Revision};
 use phab_app_feed::story::{self, NotificationPage, Order, StoryError, VisibleStory};
 use phab_core::{Phid, PhidType, php};
 use phab_db::{Database, edges, rows};
@@ -46,11 +45,11 @@ use serde_json::{Value, json};
 use crate::celerity::{self, Resources};
 use crate::diff_html::escape;
 use crate::error::PageError;
-use crate::hovercard::{self, Handle};
+use crate::feed_builder::{StoryHandles, TitlePlan};
 use crate::login::request::LoginRequest;
 use crate::state::WebState;
 use crate::viewer::WebUser;
-use crate::{datasource, project_edit, web_edit};
+use crate::{datasource, hovercard, project_edit, web_edit};
 
 /// `PhabricatorNotificationsApplication`.
 const APPLICATION: &str = "PhabricatorNotificationsApplication";
@@ -190,151 +189,53 @@ pub(crate) fn is_inert_comment(comment: &str) -> bool {
     true
 }
 
-/// How many links `DifferentialTransaction::getTitleForFeed()` renders and
-/// throws away before the title of `transaction` (the author's and the
-/// object's), `None` for titles Rust doesn't render here. The types whose
-/// own code renders the title are `tests/oracle/titles.expected`'s.
-fn discarded_links(transaction: &Transaction) -> Option<usize> {
-    match transaction.transaction_type.as_str() {
-        // Returned from DifferentialTransaction's own switch.
-        "differential:inline" => Some(0),
-        "differential:action" => match transaction.new_value.as_str()? {
-            "accept" | "reject" | "rethink" | "abandon" | "commit" | "request_review"
-            | "reclaim" | "resign" | "claim" | "reopen" => Some(0),
-            _ => None,
-        },
-        // Handed to the modular type, or to the parent class.
-        "differential:update"
-        | "differential.revision.abandon"
-        | "differential.revision.accept"
-        | "differential.revision.close"
-        | "differential.revision.commandeer"
-        | "differential.revision.plan"
-        | "differential.revision.reclaim"
-        | "differential.revision.reject"
-        | "differential.revision.reopen"
-        | "differential.revision.resign"
-        | "differential.revision.summary"
-        | "differential.revision.testplan"
-        | "differential.revision.request"
-        | "draft"
-        | "core:create"
-        | "core:comment" => Some(2),
-        _ => None,
-    }
-}
-
 /// A notification the panel shows.
 pub(crate) struct Notification<'a> {
     story: &'a VisibleStory,
-    transaction: &'a Transaction,
-    title: Title,
-    discarded: usize,
+    title: TitlePlan,
     unread: bool,
 }
 
-/// The title of a story the panel can render: text, the author and the
-/// revision.
+/// A story whose title the panel renders like PHP
+/// ([`TitlePlan::new()`]).
 pub(crate) fn notification(
     story: &VisibleStory,
     unread: bool,
 ) -> Result<Notification<'_>, PageError> {
-    let unsupported = PageError::Fallback("notifications Rust doesn't render");
-    if story.object.phid_type() != PhidType::REVISION {
-        return Err(unsupported);
-    }
-    let transaction = story.primary_transaction().ok_or(unsupported)?;
-    let discarded = discarded_links(transaction).ok_or(PageError::Fallback(
-        "notification titles Rust doesn't render",
-    ))?;
-    let title = title::feed_title(transaction)
-        .ok()
-        .flatten()
-        .ok_or(PageError::Fallback(
-            "notification titles Rust doesn't render",
-        ))?;
-    let names_only_author_and_object = title.0.iter().all(|part| match part {
-        Part::Text(_) => true,
-        Part::Handle(phid) => *phid == transaction.author_phid || *phid == story.object,
-        _ => false,
-    });
-    if !names_only_author_and_object || transaction.author_phid.phid_type() != PhidType::USER {
-        return Err(PageError::Fallback(
-            "notification titles Rust doesn't render",
-        ));
-    }
+    let unsupported = || PageError::Fallback("notification titles Rust doesn't render");
+    let transaction = story.primary_transaction().ok_or_else(unsupported)?;
+    let title = TitlePlan::new(&story.object, transaction).ok_or_else(unsupported)?;
     Ok(Notification {
         story,
-        transaction,
         title,
-        discarded,
         unread,
     })
 }
 
-/// The handles the titles link to: users who can be reached and aren't
-/// away, and the revisions.
+/// The handles the titles link to and the objects the notifications are
+/// about ([`StoryHandles::load()`]), when the tags of the objects render
+/// without metadata.
 pub(crate) async fn load_handles<S: WebState>(
     state: &S,
     viewer: &WebUser,
     notifications: &[Notification<'_>],
-) -> Result<HashMap<Phid, Handle>, PageError> {
-    let database = state.database();
-    let mut users: Vec<Phid> = notifications
-        .iter()
-        .map(|item| item.transaction.author_phid.clone())
-        .collect();
-    users.sort();
-    users.dedup();
-    let loaded = phab_auth::user::load_users_by_phid(database, &users).await?;
-    if loaded.len() != users.len()
-        || loaded
-            .iter()
-            .any(|user| user.is_disabled || !user.is_approved || !user.is_email_verified)
-    {
-        return Err(PageError::Fallback("authors who can't be reached"));
+) -> Result<StoryHandles, PageError> {
+    let mut phids = Vec::new();
+    let mut users = Vec::new();
+    let mut objects = Vec::new();
+    for item in notifications {
+        let (title, policy_users) = item.title.phids();
+        phids.extend(title);
+        users.extend(policy_users);
+        objects.push(item.story.object.clone());
     }
-    if phab_auth::user::any_away(database, &users, state.now()).await? != Some(false) {
-        return Err(PageError::Fallback("authors who are away"));
-    }
-    let mut handles: HashMap<Phid, Handle> = loaded
-        .into_iter()
-        .map(|user| {
-            let handle = Handle {
-                phid: user.phid.clone(),
-                uri: format!("/p/{}/", user.user_name),
-                name: user.user_name,
-                closed: false,
-                is_user: true,
-            };
-            (user.phid, handle)
-        })
-        .collect();
-    let objects: Vec<Phid> = notifications
-        .iter()
-        .map(|item| item.story.object.clone())
-        .collect();
-    let revisions = visible_revisions(state, viewer, &objects).await?;
-    for phid in &objects {
-        let revision = revisions
-            .get(phid)
-            .ok_or(PageError::Fallback("revisions the viewer can't see"))?;
-        handles.insert(
-            phid.clone(),
-            Handle {
-                phid: phid.clone(),
-                name: format!("D{}: {}", revision.id, revision.title),
-                uri: format!("/D{}", revision.id),
-                closed: revision.is_closed(),
-                is_user: false,
-            },
-        );
-    }
+    phids.extend(objects.iter().cloned());
+    let handles = StoryHandles::load(state, viewer, &phids, &users, &[]).await?;
     check_tags(state, viewer, &objects).await?;
     Ok(handles)
 }
 
-/// `newStoryView()` renders the tags of each revision with
+/// `newStoryView()` renders the tags of each revision and commit with
 /// `renderLink()`, which adds metadata for tags the viewer can't see (a
 /// lock icon): those are left to PHP.
 async fn check_tags<S: WebState>(
@@ -343,6 +244,12 @@ async fn check_tags<S: WebState>(
     objects: &[Phid],
 ) -> Result<(), PageError> {
     let database = state.database();
+    let objects: Vec<Phid> = objects
+        .iter()
+        .filter(|phid| matches!(phid.phid_type(), PhidType::REVISION | PhidType::COMMIT))
+        .cloned()
+        .collect();
+    let objects = objects.as_slice();
     let mut tags: Vec<Phid> =
         edges::load_edges(database, objects, &[edges::OBJECT_HAS_PROJECT], None)
             .await?
@@ -419,42 +326,9 @@ fn datetime(
         .to_string())
 }
 
-/// A title as `pht()` renders it in HTML: the text escaped, handles as
-/// hovercard links.
-fn title_html(
-    resources: &mut Resources,
-    title: &Title,
-    handles: &HashMap<Phid, Handle>,
-) -> Result<String, PageError> {
-    let mut html = String::new();
-    for part in &title.0 {
-        match part {
-            Part::Text(text) => html.push_str(&escape(text)),
-            Part::Handle(phid) => {
-                let handle = handles
-                    .get(phid)
-                    .ok_or(PageError::Fallback("handles Rust doesn't render"))?;
-                html.push_str(&hovercard::handle_link(resources, handle, true));
-            }
-            _ => {
-                return Err(PageError::Fallback(
-                    "notification titles Rust doesn't render",
-                ));
-            }
-        }
-    }
-    Ok(html)
-}
-
-/// `renderHovercardLink()` of a link `getTitleForFeed()` throws away.
-fn discard_link(resources: &mut Resources, phid: &Phid) {
-    resources.init_behavior("phui-hovercards");
-    resources.add_metadata(json!({"hovercardSpec": {"objectPHID": phid.as_str()}}));
-}
-
 /// What `renderNotification()` needs beyond the stories.
 pub(crate) struct Context<'a> {
-    pub(crate) handles: &'a HashMap<Phid, Handle>,
+    pub(crate) handles: &'a StoryHandles,
     pub(crate) zone: &'a jiff::tz::TimeZone,
     pub(crate) time: &'a str,
     pub(crate) now: i64,
@@ -466,18 +340,8 @@ pub(crate) fn render_notification(
     item: &Notification<'_>,
     context: &Context<'_>,
 ) -> Result<String, PageError> {
-    let author = &item.transaction.author_phid;
-    let object = &item.story.object;
-    if item.discarded == 2 {
-        discard_link(resources, author);
-        discard_link(resources, object);
-    }
-    let title = title_html(resources, &item.title, context.handles)?;
-    let uri = &context
-        .handles
-        .get(object)
-        .ok_or(PageError::Fallback("handles Rust doesn't render"))?
-        .uri;
+    let title = context.handles.render_title(resources, &item.title)?;
+    let uri = &context.handles.get(&item.story.object)?.uri;
     let icon = hovercard::icon_html(
         resources,
         "fa-circle",
@@ -837,7 +701,10 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
 
 #[cfg(test)]
 mod tests {
+    use phab_app_differential::storage::Transaction;
+
     use super::*;
+    use crate::hovercard::Handle;
 
     #[test]
     fn plain_comments_are_inert() {
@@ -902,14 +769,16 @@ mod tests {
             closed: false,
             is_user,
         };
-        let handles: HashMap<Phid, Handle> = [
-            handle("PHID-USER-alice", "alice", "/p/alice/", true),
-            handle("PHID-USER-bob", "bob", "/p/bob/", true),
-            handle("PHID-DREV-1", "D1: Fix it", "/D1", false),
-        ]
-        .into_iter()
-        .map(|handle| (handle.phid.clone(), handle))
-        .collect();
+        let handles = StoryHandles::from_handles(
+            [
+                handle("PHID-USER-alice", "alice", "/p/alice/", true),
+                handle("PHID-USER-bob", "bob", "/p/bob/", true),
+                handle("PHID-DREV-1", "D1: Fix it", "/D1", false),
+            ]
+            .into_iter()
+            .map(|handle| (handle.phid.clone(), handle))
+            .collect(),
+        );
         let metas = |html: &str| -> Vec<usize> {
             html.split("data-meta=\"0_")
                 .skip(1)
@@ -942,7 +811,7 @@ mod tests {
             };
             let known = previous_known;
             previous_known = false;
-            let Some(discarded) = discarded_links(&transaction) else {
+            let Some(plan) = TitlePlan::new(&transaction.object_phid, &transaction) else {
                 continue;
             };
             if transaction.author_phid.as_str() == "PHID-USER-hidden" {
@@ -952,16 +821,11 @@ mod tests {
             if !known {
                 continue;
             }
-            let title = title::feed_title(&transaction).unwrap().unwrap();
             let mut resources = Resources::new(0);
             for _ in 0..start {
                 resources.add_metadata(json!([]));
             }
-            if discarded == 2 {
-                discard_link(&mut resources, &transaction.author_phid);
-                discard_link(&mut resources, &transaction.object_phid);
-            }
-            let rendered = title_html(&mut resources, &title, &handles).unwrap();
+            let rendered = handles.render_title(&mut resources, &plan).unwrap();
             assert_eq!(rendered, html, "{case}");
             checked += 1;
         }

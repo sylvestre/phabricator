@@ -633,6 +633,8 @@ pub struct VisibleStory {
     /// the viewer can see, in order: the markup fields of the story
     /// (`getFieldStoryMarkupFields()`), which PHP renders as it loads it.
     pub comments: Vec<String>,
+    /// The transactions of [`VisibleStory::comments`], in the same order.
+    pub commented: Vec<Phid>,
 }
 
 impl VisibleStory {
@@ -644,6 +646,7 @@ impl VisibleStory {
             object: Phid::new(""),
             transactions: Vec::new(),
             comments: Vec::new(),
+            commented: Vec::new(),
         }
     }
 
@@ -665,6 +668,10 @@ pub struct Stories {
     /// from feed, which PHP loads (and renders the comments of) before it
     /// drops them.
     pub hidden: Vec<VisibleStory>,
+    /// The objects of the stories which the viewer can see, whether their
+    /// stories are or not (`PhabricatorObjectQuery` of
+    /// `loadAllFromRows()`), sorted.
+    pub objects: Vec<Phid>,
 }
 
 /// The stories of a page `viewer` can see, in order: `willFilterPage()` of
@@ -695,9 +702,16 @@ pub async fn load_visible(
             visible: Vec::new(),
             skipped,
             hidden: Vec::new(),
+            objects: Vec::new(),
         });
     }
     let objects = VisibleObjects::load(database, config, viewer, &candidates, now).await?;
+    let visible_objects = sorted(
+        candidates
+            .iter()
+            .map(|candidate| candidate.object.clone())
+            .filter(|object| objects.objects.contains(object)),
+    );
 
     // PhabricatorFeedStory::getPolicy() is the most open policy.
     let can_see_stories = viewer.is_omnipotent || viewer.is_logged_in() || config.allow_public();
@@ -709,13 +723,15 @@ pub async fn load_visible(
             continue;
         };
         let feed: Vec<FeedVisibility> = transactions.iter().map(|(_, feed)| *feed).collect();
-        let comments = transactions
+        let (commented, comments): (Vec<Phid>, Vec<String>) = transactions
             .iter()
             .filter(|(xaction, _)| xaction.transaction_type == "core:comment")
-            .filter_map(|(xaction, _)| objects.comments.get(xaction.comment_phid.as_ref()?))
-            .map(|comment| comment.content.clone())
-            .filter(|content| !content.is_empty())
-            .collect();
+            .filter_map(|(xaction, _)| {
+                let comment = objects.comments.get(xaction.comment_phid.as_ref()?)?;
+                Some((xaction.phid.clone(), comment.content.clone()))
+            })
+            .filter(|(_, content)| !content.is_empty())
+            .unzip();
         let story = |candidate: Candidate| VisibleStory {
             object: candidate.object,
             row: candidate.row,
@@ -724,6 +740,7 @@ pub async fn load_visible(
                 .map(|(xaction, feed)| (xaction, feed == FeedVisibility::Hidden))
                 .collect(),
             comments,
+            commented,
         };
         match feed::story_visibility(&feed) {
             FeedVisibility::Visible if can_see_stories => visible.push(story(candidate)),
@@ -743,6 +760,7 @@ pub async fn load_visible(
         visible,
         skipped,
         hidden,
+        objects: visible_objects,
     })
 }
 

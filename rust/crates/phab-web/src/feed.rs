@@ -120,7 +120,7 @@ pub(crate) fn title_html(title: &Title, handles: &Handles) -> String {
 /// `PhabricatorApplication::getCapabilityLabel()`: the label of an
 /// application capability, `None` for a capability which doesn't exist
 /// (which PHP renders as nothing).
-fn capability_label(capability: &str) -> Option<&'static str> {
+pub(crate) fn capability_label(capability: &str) -> Option<&'static str> {
     match capability {
         "view" => Some("Can Use Application"),
         "edit" => Some("Can Configure Application"),

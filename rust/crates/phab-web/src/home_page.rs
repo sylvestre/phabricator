@@ -182,7 +182,7 @@ pub(crate) async fn render<S: WebState>(
     });
     // The feed's query renders its comments, its result list the stories.
     feed.render_markup(&mut resources);
-    let feed_box = feed.build_view(&mut resources, &chrome, "No Stories.");
+    let feed_box = feed.build_view(&mut resources, &chrome, "No Stories.")?;
     let frame = div("phabricator-feed-frame", &feed_box.render(&mut resources));
     let has_more = feed.has_more;
     let feed_panel = Panel {

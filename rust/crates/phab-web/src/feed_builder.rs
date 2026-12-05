@@ -5,15 +5,29 @@
 //! Only the stories whose rendering Rust reproduces exactly render; any
 //! other makes the page go to PHP (`421`):
 //!
-//! - the creation stories of projects (`core:create` and the
-//!   transactions of a new project, which show no body), whose title PHP
-//!   renders once, without project tags;
+//! - project stories whose primary transaction has a title Rust renders
+//!   (the creation, a rename, policies, members and other edges), which
+//!   `PhabricatorProjectTransaction` renders without discarded links and
+//!   PHP shows without body or tags;
 //! - revision stories whose primary transaction is an inline comment, a
-//!   comment, a new diff, a review action, a status change, the creation
-//!   or a subscriber change, with the comments of the story as bodies and
-//!   the revision's projects as tags. `DifferentialTransaction` renders
-//!   the author and the revision before it knows whether its own title
-//!   applies, and PHP numbers the metadata of those discarded links too.
+//!   comment, a new diff, a review action, a status change, the creation,
+//!   a subscriber change, the Bugzilla bug field or a failed buildable
+//!   (whose buildable `renderHandle()` draws without a hovercard), with
+//!   the comments of the story as bodies and the revision's projects as
+//!   tags. `DifferentialTransaction` renders the author and the revision
+//!   before it knows whether its own title applies, and PHP numbers the
+//!   metadata of those discarded links too;
+//! - commit stories of the import (`audit:commit`): "committed", with the
+//!   commit's summary as body and its projects as tags.
+//!   `PhabricatorAuditTransaction` renders the author's link (thrown
+//!   away) and the commit's, then the committer's and the author's, which
+//!   the title shows in another order;
+//! - application stories (`application.policy`): the capability's label
+//!   and the policies as `PhabricatorPolicyRef::newTransactionLink()`
+//!   draws them.
+//!
+//! Actors are users (their profile image), repository identities (the
+//! default avatar, linking to the identity) and applications (their icon).
 //!
 //! PHP renders the comments of every story it loads, shown or not (the
 //! extra row of a pager, stories hidden from feed), when it loads them:
@@ -22,9 +36,12 @@
 
 use std::collections::HashMap;
 
+use phab_app_differential::storage::Transaction;
 use phab_app_differential::title::Part;
 use phab_app_feed::story::{self, Column, Order, Page, StoryError, Unported, VisibleStory};
 use phab_core::{Phid, PhidType};
+use phab_db::rows;
+use serde_json::Value;
 
 use crate::error::PageError;
 use crate::hovercard::Handle;
@@ -34,25 +51,16 @@ use crate::phui::{Attrs, Resources, TagView, div, phutil_tag};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
-/// The transactions of a new project, which have no body in feed.
-const PROJECT_CREATION: [&str; 8] = [
-    "core:create",
-    "project:name",
-    "project:icon",
-    "project:color",
-    "project:slugs",
-    "core:view-policy",
-    "core:edit-policy",
-    "core:join-policy",
-];
-
 /// The primary transactions of revision stories whose title Rust renders
 /// like PHP: their modular type (or `PhabricatorApplicationTransaction`)
 /// renders the author and the revision, in that order, after
 /// `DifferentialTransaction::getTitleForFeed()` rendered and discarded
 /// them.
-const REVISION_TITLES: [&str; 15] = [
+const REVISION_TITLES: [&str; 19] = [
     "differential:update",
+    "differential.revision.summary",
+    "differential.revision.testplan",
+    "draft",
     "differential.revision.abandon",
     "differential.revision.accept",
     "differential.revision.close",
@@ -67,33 +75,83 @@ const REVISION_TITLES: [&str; 15] = [
     "core:create",
     "core:comment",
     "core:subscribers",
+    "harbormaster:buildable",
 ];
+
+/// `PhabricatorRepositoryIdentityPHIDType`.
+const IDENTITY: PhidType = PhidType::new(*b"RIDT");
+
+/// `HarbormasterBuildablePHIDType`.
+const BUILDABLE: PhidType = PhidType::new(*b"HMBB");
+
+/// `PhabricatorRepositoryIdentityPHIDType`'s handles show this image.
+const IDENTITY_AVATAR: &str = "rsrc/image/avatar.png";
 
 /// The most rows `PhabricatorPolicyAwareQuery` loads at once.
 const MAX_RAW_ROWS: usize = 1024;
+
+/// Who a story shows next to its title: `getImageURI()` of the primary
+/// transaction's author's handle and where it links, or its icon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Actor {
+    Image { uri: String, href: String },
+    Icon(String),
+}
+
+/// A body of a story's transaction (`getBodyForFeed()`), in their order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Body {
+    /// A rendered comment, as an index into [`Feed::markup`].
+    Comment(usize),
+    /// HTML: a commit's summary (`renderSummary()`).
+    Html(String),
+}
+
+/// How PHP renders a story's title (`getTitleForFeed()`): the links it
+/// renders and throws away first, then the title, whose hovercard links
+/// render in their own order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TitlePlan {
+    /// The handles PHP renders, then throws away, before the title.
+    discarded: Vec<Phid>,
+    /// The title's handles and texts, in order.
+    title: Vec<Part>,
+    /// Handles the title renders with `renderHandle()` (a `PHUIHandleView`
+    /// which renders as a plain link when the page does).
+    plain: Vec<Phid>,
+    /// The order the title's hovercard links (handles and handle lists)
+    /// render in, as positions among them; empty for their order.
+    order: Vec<usize>,
+}
 
 /// A story, ready to render.
 pub(crate) struct Story {
     chronological_key: u64,
     epoch: i64,
-    /// The handles PHP renders, then throws away, before the title.
-    discarded: Vec<Phid>,
-    /// The title's handles and texts, in order.
-    title: Vec<Part>,
-    /// The rendered comments of the story (`getBodyForFeed()`), as
-    /// indexes into [`Feed::markup`].
-    bodies: Vec<usize>,
+    title: TitlePlan,
+    bodies: Vec<Body>,
     /// The projects of the story's object (`setTags()`).
     tags: Vec<Phid>,
-    actor_uri: String,
-    actor_image: String,
+    actor: Actor,
     app_icon: &'static str,
+}
+
+/// The handles stories name, as the viewer sees them.
+#[derive(Debug, Default)]
+pub(crate) struct StoryHandles {
+    handles: HashMap<Phid, Handle>,
+    /// `getFullName()` of the users which policies name: "username (Real
+    /// Name)".
+    full_names: HashMap<Phid, String>,
+    /// The actors which aren't users: identities' avatars and links, and
+    /// applications' icons.
+    actors: HashMap<Phid, Actor>,
 }
 
 /// The stories of a feed query, with what they show.
 pub(crate) struct Feed {
     stories: Vec<Story>,
-    handles: HashMap<Phid, Handle>,
+    handles: StoryHandles,
     /// The comments of every story PHP loads, rendered, in the order PHP
     /// renders them: their mentions' hovercards are numbered marks until
     /// [`Feed::render_markup()`].
@@ -115,18 +173,30 @@ pub(crate) struct Query<'a> {
     pub(crate) pager: bool,
 }
 
+/// What [`query()`] loads.
+struct Loaded {
+    /// The stories PHP loads, in order (each of which renders its
+    /// comments).
+    stories: Vec<VisibleStory>,
+    /// The ones it shows, one more with a pager.
+    visible: Vec<VisibleStory>,
+    /// The objects of every story PHP loads which the viewer can see.
+    objects: Vec<Phid>,
+}
+
 /// `PhabricatorPolicyAwareQuery::execute()` on `PhabricatorFeedQuery`:
-/// the stories PHP loads, in order (each of which renders its comments),
-/// the visible ones among them, and whether there are more.
+/// the stories PHP loads, the visible ones among them, and the objects
+/// they are about.
 async fn query<S: WebState>(
     state: &S,
     viewer: &WebUser,
     query: &Query<'_>,
-) -> Result<(Vec<VisibleStory>, Vec<VisibleStory>), PageError> {
+) -> Result<Loaded, PageError> {
     let database = state.database();
     let need = query.limit + usize::from(query.pager);
     let mut loaded = Vec::new();
     let mut visible = Vec::new();
+    let mut objects = Vec::new();
     let mut after = query.after;
     let mut seen = 0;
     loop {
@@ -159,6 +229,7 @@ async fn query<S: WebState>(
             StoryError::Unsupported(_) => PageError::Fallback("feed stories Rust can't load"),
             other => crate::feed::page_error(other),
         })?;
+        objects.extend(stories.objects);
         let mut round: Vec<(bool, VisibleStory)> = stories
             .visible
             .into_iter()
@@ -179,7 +250,11 @@ async fn query<S: WebState>(
             return Err(PageError::Fallback("an overheated feed query"));
         }
     }
-    Ok((loaded, visible))
+    Ok(Loaded {
+        stories: loaded,
+        visible,
+        objects,
+    })
 }
 
 /// `getMarkupTextForFeed()`: `PhabricatorMarkupEngine::summarize()`, the
@@ -236,65 +311,197 @@ fn split_blocks(corpus: &str) -> Vec<&str> {
     blocks
 }
 
-/// The handles discarded before the title of a story about `object`
-/// whose primary transaction is `primary`, or `None` when Rust can't
-/// render its title like PHP.
-fn discarded_handles(
-    story: &VisibleStory,
-    primary: &phab_app_differential::storage::Transaction,
-) -> Option<Vec<Phid>> {
-    match story.object.phid_type() {
-        PhidType::PROJECT => {
-            let creation = story.transactions.iter().all(|(transaction, _)| {
-                PROJECT_CREATION.contains(&transaction.transaction_type.as_str())
-            }) && story
-                .transactions
-                .first()
-                .is_some_and(|(transaction, hidden)| {
-                    !hidden && transaction.transaction_type == "core:create"
-                });
-            creation.then(Vec::new)
-        }
-        PhidType::REVISION => match primary.transaction_type.as_str() {
-            "differential:inline" => Some(Vec::new()),
-            // The default title of `PhabricatorCustomField`, which the
-            // Bugzilla bug field keeps.
-            "core:customfield"
-                if primary
-                    .metadata_value("customfield:key")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("differential:bugzilla-bug-id") =>
-            {
-                Some(vec![
-                    primary.author_phid.clone(),
-                    primary.object_phid.clone(),
-                ])
+impl TitlePlan {
+    /// How PHP renders the title of a story about `object` whose primary
+    /// transaction is `primary`, or `None` when Rust can't render it like
+    /// PHP.
+    pub(crate) fn new(object: &Phid, primary: &Transaction) -> Option<Self> {
+        use phab_app_differential::title;
+        let both = || vec![primary.author_phid.clone(), primary.object_phid.clone()];
+        let (discarded, title, order) = match object.phid_type() {
+            PhidType::PROJECT => (Vec::new(), title::project_feed_title(primary), Vec::new()),
+            PhidType::REVISION => {
+                let discarded = match primary.transaction_type.as_str() {
+                    // Returned from `DifferentialTransaction`'s own switch.
+                    "differential:inline" => Vec::new(),
+                    "differential:action"
+                        if matches!(
+                            primary.new_value.as_str(),
+                            Some(
+                                "accept"
+                                    | "reject"
+                                    | "rethink"
+                                    | "abandon"
+                                    | "commit"
+                                    | "request_review"
+                                    | "reclaim"
+                                    | "resign"
+                                    | "claim"
+                                    | "reopen"
+                            )
+                        ) =>
+                    {
+                        Vec::new()
+                    }
+                    // The default title of `PhabricatorCustomField`, which
+                    // the Bugzilla bug field keeps.
+                    "core:customfield"
+                        if primary
+                            .metadata_value("customfield:key")
+                            .and_then(Value::as_str)
+                            == Some("differential:bugzilla-bug-id") =>
+                    {
+                        both()
+                    }
+                    kind if REVISION_TITLES.contains(&kind) => both(),
+                    _ => return None,
+                };
+                (discarded, title::feed_title(primary), Vec::new())
             }
-            kind if REVISION_TITLES.contains(&kind) => Some(vec![
-                primary.author_phid.clone(),
-                primary.object_phid.clone(),
-            ]),
-            _ => None,
-        },
-        _ => None,
+            PhidType::COMMIT if primary.transaction_type == "audit:commit" => (
+                vec![primary.author_phid.clone()],
+                title::audit_feed_title(primary),
+                commit_order(&primary.new_value),
+            ),
+            PhidType::APPLICATION => (
+                Vec::new(),
+                title::application_feed_title(primary),
+                Vec::new(),
+            ),
+            _ => return None,
+        };
+        let title = title.ok()??.0;
+        let supported = title.iter().all(|part| match part {
+            Part::Text(_) | Part::Handle(_) | Part::HandleList(_) | Part::Value(_) => true,
+            Part::Capability(capability) => crate::feed::capability_label(capability).is_some(),
+            Part::Policy { policy, .. } => {
+                matches!(policy.as_str(), "public" | "users" | "admin" | "no-one")
+                    || matches!(
+                        policy.get(..10),
+                        Some("PHID-USER-" | "PHID-PROJ-" | "PHID-PLCY-")
+                    )
+            }
+        });
+        // `DifferentialRevisionBuildableTransaction` renders the buildable
+        // with `renderHandle()`.
+        let plain = if primary.transaction_type == "harbormaster:buildable" {
+            primary
+                .metadata_value("harbormaster:buildablePHID")
+                .and_then(Value::as_str)
+                .map(|phid| vec![Phid::new(phid)])?
+        } else {
+            Vec::new()
+        };
+        let title_plan = Self {
+            discarded,
+            title,
+            plain,
+            order,
+        };
+        let ordered =
+            title_plan.order.is_empty() || title_plan.order.len() == title_plan.linked().len();
+        (supported && ordered).then_some(title_plan)
+    }
+
+    /// The positions of the title's parts which render hovercard links, in
+    /// the title's order.
+    fn linked(&self) -> Vec<usize> {
+        self.title
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| match part {
+                Part::Handle(phid) => !self.plain.contains(phid),
+                Part::HandleList(_) => true,
+                _ => false,
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// Every handle the title and the discarded links need, and the users
+    /// whose full names policies show.
+    pub(crate) fn phids(&self) -> (Vec<Phid>, Vec<Phid>) {
+        let mut phids = self.discarded.clone();
+        let mut users = Vec::new();
+        for part in &self.title {
+            match part {
+                Part::Handle(phid) => phids.push(phid.clone()),
+                Part::HandleList(list) => phids.extend(list.iter().cloned()),
+                Part::Policy { policy, .. } if policy.starts_with("PHID-PROJ-") => {
+                    phids.push(Phid::new(policy.as_str()));
+                }
+                Part::Policy { policy, .. } if policy.starts_with("PHID-USER-") => {
+                    phids.push(Phid::new(policy.as_str()));
+                    users.push(Phid::new(policy.as_str()));
+                }
+                _ => {}
+            }
+        }
+        (phids, users)
     }
 }
 
-/// The title of `primary`, as `getTitleForFeed()` builds it.
-fn title(
-    story: &VisibleStory,
-    primary: &phab_app_differential::storage::Transaction,
-) -> Option<Vec<Part>> {
-    let title = match story.object.phid_type() {
-        PhidType::PROJECT => phab_app_differential::title::project_feed_title(primary),
-        _ => phab_app_differential::title::feed_title(primary),
-    };
-    let title = title.ok()??;
-    title
-        .0
-        .iter()
-        .all(|part| matches!(part, Part::Text(_) | Part::Handle(_)))
-        .then_some(title.0)
+/// The order `PhabricatorAuditTransaction` renders the links of a commit's
+/// title in, as positions among them: the commit, then the author when it
+/// is a user, then the committer when it is one. The title shows the
+/// committer (or the author, when no one else committed), the commit and
+/// the author when someone else committed.
+fn commit_order(new: &Value) -> Vec<usize> {
+    let set = |key: &str| new.get(key).is_some_and(phab_core::php::is_truthy);
+    match (set("authorPHID"), set("committerPHID")) {
+        // The committer, the commit, the author.
+        (true, true) => vec![1, 2, 0],
+        // The commit and the author (the committer is a name).
+        (true, false) if set("committerName") => vec![0, 1],
+        // The author as the committer, the commit; the committer and the
+        // commit when the author is a name.
+        (true, false) | (false, true) => vec![1, 0],
+        (false, false) => vec![0],
+    }
+}
+
+/// `getBodyForFeed()` of the story's transactions, in order: their
+/// comments which aren't empty (`first` is the index of the story's first
+/// in [`Feed::markup`]) and the summaries of commits.
+fn bodies(story: &VisibleStory, first: usize) -> Vec<Body> {
+    let mut bodies = Vec::new();
+    for (transaction, _) in &story.transactions {
+        match transaction.transaction_type.as_str() {
+            "core:comment" => {
+                if let Some(at) = story
+                    .commented
+                    .iter()
+                    .position(|phid| *phid == transaction.phid)
+                {
+                    bodies.push(Body::Comment(first + at));
+                }
+            }
+            "audit:commit" => {
+                // `renderSummary()`: 128 glyphs, newlines as breaks.
+                let summary = transaction.new_value.get("summary").unwrap_or(&Value::Null);
+                let summary = phab_core::php::string_cast(summary);
+                let summary = phab_core::text::truncate(&summary, None, Some(128));
+                if phab_core::php::is_truthy_str(&summary) {
+                    bodies.push(Body::Html(
+                        crate::diff_html::escape(&summary).replace('\n', "<br />"),
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    bodies
+}
+
+/// `getIcon()` of the application of the object's PHID type.
+fn app_icon(object: &Phid) -> Option<&'static str> {
+    Some(match object.phid_type() {
+        PhidType::PROJECT => "fa-briefcase",
+        PhidType::REVISION => "fa-cog",
+        PhidType::COMMIT => "fa-code",
+        PhidType::APPLICATION => "fa-globe",
+        _ => return None,
+    })
 }
 
 /// Loads the stories of `query`, or a fallback for the stories Rust can't
@@ -310,7 +517,11 @@ pub(crate) async fn load<S: WebState>(
 ) -> Result<Feed, PageError> {
     let unsupported = || PageError::Fallback("feed stories Rust can't render");
     let database = state.database();
-    let (loaded, mut visible) = query(state, viewer, &feed_query).await?;
+    let Loaded {
+        stories: loaded,
+        mut visible,
+        objects,
+    } = query(state, viewer, &feed_query).await?;
     let has_more = visible.len() > feed_query.limit;
     visible.truncate(feed_query.limit);
 
@@ -328,60 +539,55 @@ pub(crate) async fn load<S: WebState>(
     }
 
     let mut phids: Vec<Phid> = Vec::new();
-    let mut authors: Vec<Phid> = Vec::new();
-    let mut revisions: Vec<Phid> = Vec::new();
+    let mut users: Vec<Phid> = Vec::new();
     let mut drafts = Vec::new();
     for story in &visible {
         if story.row.story_type != "PhabricatorApplicationTransactionFeedStory" {
             return Err(unsupported());
         }
         let primary = story.primary_transaction().ok_or_else(unsupported)?;
-        let discarded = discarded_handles(story, primary).ok_or_else(unsupported)?;
-        let title = title(story, primary).ok_or_else(unsupported)?;
-        // `getBodyForFeed()`: the comments, in order.
-        let comment_count = story
-            .transactions
-            .iter()
-            .filter(|(transaction, _)| transaction.transaction_type == "core:comment")
-            .count();
-        if comment_count != story.comments.len() {
-            return Err(unsupported());
-        }
+        let plan = TitlePlan::new(&story.object, primary).ok_or_else(unsupported)?;
         let first = first_comment
             .get(&story.row.chronological_key)
             .copied()
             .ok_or_else(unsupported)?;
-        let bodies: Vec<usize> = (first..first + story.comments.len()).collect();
-        if bodies.iter().any(|body| markup[*body].is_empty()) {
+        let bodies = bodies(story, first);
+        if bodies
+            .iter()
+            .any(|body| matches!(body, Body::Comment(index) if markup[*index].is_empty()))
+        {
             return Err(unsupported());
         }
-        for part in &title {
-            if let Part::Handle(phid) = part {
-                phids.push(phid.clone());
-            }
-        }
-        phids.extend(discarded.iter().cloned());
-        if story.object.phid_type() == PhidType::REVISION {
-            revisions.push(story.object.clone());
-        }
-        authors.push(primary.author_phid.clone());
+        let app_icon = app_icon(&story.object).ok_or_else(unsupported)?;
+        let (title_phids, policy_users) = plan.phids();
+        phids.extend(title_phids);
+        phids.extend(plan.plain.iter().cloned());
+        users.extend(policy_users);
+        phids.push(primary.author_phid.clone());
         let epoch = i64::try_from(story.row.epoch()).map_err(|_| PageError::Fallback("dates"))?;
         drafts.push((
             story,
             primary.author_phid.clone(),
-            discarded,
-            title,
+            plan,
             bodies,
+            app_icon,
             epoch,
         ));
     }
 
-    // `setProjectPHIDs()`: the projects of revisions, newest edge first.
-    revisions.sort();
-    revisions.dedup();
+    // `setProjectPHIDs()`: the projects of revisions and commits
+    // (`PhabricatorProjectInterface`), newest edge first. PHP loads the
+    // edges of every story it loads, shown or not, which orders the edges
+    // of the same second.
+    let mut tagged: Vec<Phid> = objects
+        .into_iter()
+        .filter(|object| matches!(object.phid_type(), PhidType::REVISION | PhidType::COMMIT))
+        .collect();
+    tagged.sort();
+    tagged.dedup();
     let edges = phab_db::edges::load_edges(
         database,
-        &revisions,
+        &tagged,
         &[phab_db::edges::OBJECT_HAS_PROJECT],
         None,
     )
@@ -395,47 +601,26 @@ pub(crate) async fn load<S: WebState>(
         phids.push(edge.dst);
     }
 
-    // The actors: users with a profile image PHP cached.
-    authors.sort();
-    authors.dedup();
-    let users = phab_auth::user::load_users_by_phid(database, &authors).await?;
-    let mut actors: HashMap<Phid, (String, String)> = HashMap::new();
-    for user in &users {
-        let image = phab_app_people::profile_image::cached_uri(database, state.config(), user)
-            .await?
-            .ok_or(PageError::Fallback("profile images PHP must cache"))?;
-        actors.insert(
-            user.phid.clone(),
-            (format!("/p/{}/", user.user_name), image),
-        );
-    }
-    phids.extend(authors.iter().cloned());
-    phids.sort();
-    phids.dedup();
-    let handles = load_handles(state, viewer, &phids).await?;
-    if phids.iter().any(|phid| !handles.contains_key(phid)) {
-        return Err(PageError::Fallback("handles Rust can't render"));
-    }
+    let authors: Vec<Phid> = drafts
+        .iter()
+        .map(|(_, author, ..)| author.clone())
+        .collect();
+    let handles = StoryHandles::load(state, viewer, &phids, &users, &authors).await?;
 
     let mut stories = Vec::with_capacity(drafts.len());
-    for (story, author, discarded, title, bodies, epoch) in drafts {
-        let (actor_uri, actor_image) = actors.get(&author).cloned().ok_or_else(unsupported)?;
-        let (app_icon, tags) = match story.object.phid_type() {
-            PhidType::PROJECT => ("fa-briefcase", Vec::new()),
-            _ => (
-                "fa-cog",
-                projects.get(&story.object).cloned().unwrap_or_default(),
-            ),
-        };
+    for (story, author, title, bodies, app_icon, epoch) in drafts {
+        let actor = handles
+            .actors
+            .get(&author)
+            .cloned()
+            .ok_or_else(unsupported)?;
         stories.push(Story {
             chronological_key: story.row.chronological_key,
             epoch,
-            discarded,
             title,
             bodies,
-            tags,
-            actor_uri,
-            actor_image,
+            tags: projects.get(&story.object).cloned().unwrap_or_default(),
+            actor,
             app_icon,
         });
     }
@@ -447,47 +632,386 @@ pub(crate) async fn load<S: WebState>(
     })
 }
 
-/// The handles of the stories: users and projects as
-/// [`crate::hovercard::load_handles()`] loads them, and the revisions the
-/// viewer can see.
-async fn load_handles<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
+/// A `repository_identity` as its handle shows it.
+struct Identity {
+    id: i64,
+    phid: Phid,
+    name: String,
+}
+
+/// The identities among `phids`, which everyone can see.
+async fn load_identities(
+    database: &phab_db::Database,
     phids: &[Phid],
-) -> Result<HashMap<Phid, Handle>, PageError> {
-    let mut handles = crate::hovercard::load_handles(state, viewer, phids).await?;
-    let revisions: Vec<Phid> = phids
-        .iter()
-        .filter(|phid| phid.phid_type() == PhidType::REVISION)
-        .cloned()
-        .collect();
-    if revisions.is_empty() {
-        return Ok(handles);
+) -> Result<Vec<Identity>, PageError> {
+    if phids.is_empty() {
+        return Ok(Vec::new());
     }
-    let revisions =
-        phab_app_differential::storage::load_revisions(state.database(), &revisions).await?;
-    let revisions = phab_app_differential::storage::visible_revisions(
-        state.database(),
-        state.config(),
-        &viewer.user.viewer(),
-        revisions,
-        state.now(),
-    )
-    .await
-    .map_err(|error| PageError::Internal(Box::new(error)))?;
-    for revision in revisions {
-        handles.insert(
-            revision.phid.clone(),
-            Handle {
-                phid: revision.phid.clone(),
-                name: format!("D{}: {}", revision.id, revision.title),
-                uri: format!("/D{}", revision.id),
-                closed: revision.is_closed(),
-                is_user: false,
-            },
-        );
+    let sql = format!(
+        "SELECT id, phid, identityNameRaw, identityNameEncoding FROM {} WHERE phid IN ({})",
+        database.table("repository", "repository_identity"),
+        phab_db::placeholders(phids.len()),
+    );
+    let found = phab_db::bind_all(phab_db::sqlx::query(&sql), phids.iter().map(Phid::as_str))
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let mut identities = Vec::new();
+    for row in &found {
+        // `getUTF8StringFromStorage()` converts other encodings.
+        if rows::opt_text(row, "identityNameEncoding")?.is_some_and(|encoding| encoding != "utf8") {
+            return Err(PageError::Fallback("an identity in another encoding"));
+        }
+        identities.push(Identity {
+            id: rows::int(row, "id")?,
+            phid: Phid::new(rows::text(row, "phid")?),
+            name: rows::text(row, "identityNameRaw")?,
+        });
     }
-    Ok(handles)
+    Ok(identities)
+}
+
+impl StoryHandles {
+    /// `PhabricatorHandleQuery` of `phids`: users and projects as
+    /// [`crate::hovercard::load_handles()`] loads them, and the revisions,
+    /// commits, identities, applications and buildables the viewer can
+    /// see; the full names of `users`; the actors of `authors`. Objects
+    /// the viewer can't see, or of other types, go to PHP.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one PHID type after the other, as PhabricatorHandleQuery loads them"
+    )]
+    pub(crate) async fn load<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        phids: &[Phid],
+        users: &[Phid],
+        authors: &[Phid],
+    ) -> Result<Self, PageError> {
+        let database = state.database();
+        let config = state.config();
+        let missing = || PageError::Fallback("handles Rust can't render");
+        let mut phids: Vec<Phid> = phids.iter().chain(authors).cloned().collect();
+        phids.sort();
+        phids.dedup();
+        let of_type = |kind: PhidType| -> Vec<Phid> {
+            phids
+                .iter()
+                .filter(|phid| phid.phid_type() == kind)
+                .cloned()
+                .collect()
+        };
+        let mut handles = crate::hovercard::load_handles(state, viewer, &phids).await?;
+
+        let revisions =
+            phab_app_differential::storage::load_revisions(database, &of_type(PhidType::REVISION))
+                .await?;
+        let revisions = phab_app_differential::storage::visible_revisions(
+            database,
+            config,
+            &viewer.user.viewer(),
+            revisions,
+            state.now(),
+        )
+        .await
+        .map_err(|error| PageError::Internal(Box::new(error)))?;
+        for revision in revisions {
+            handles.insert(
+                revision.phid.clone(),
+                Handle {
+                    phid: revision.phid.clone(),
+                    name: format!("D{}: {}", revision.id, revision.title),
+                    uri: format!("/D{}", revision.id),
+                    closed: revision.is_closed(),
+                    is_user: false,
+                },
+            );
+        }
+
+        // `PhabricatorRepositoryCommitPHIDType`: the full name, struck
+        // when the commit is unreachable.
+        let commits = phab_app_differential::commit::load_visible_by_phids(
+            database,
+            config,
+            &viewer.user.viewer(),
+            &of_type(PhidType::COMMIT),
+            state.now(),
+        )
+        .await
+        .map_err(|error| PageError::Internal(Box::new(error)))?;
+        let rewritten =
+            phab_app_differential::commit::rewritten_to(database, commits.values()).await?;
+        for (phid, commit) in commits {
+            let (_, full_name) = commit.handle_names(rewritten.get(&phid).map(String::as_str));
+            handles.insert(
+                phid.clone(),
+                Handle {
+                    phid,
+                    name: full_name,
+                    uri: commit.uri(),
+                    closed: commit.is_unreachable,
+                    is_user: false,
+                },
+            );
+        }
+
+        let mut actors: HashMap<Phid, Actor> = HashMap::new();
+        let identities = load_identities(database, &of_type(IDENTITY)).await?;
+        if !identities.is_empty() {
+            let map = crate::celerity::load()
+                .ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
+            let avatar = map
+                .uri_for_name(IDENTITY_AVATAR)
+                .ok_or(PageError::Fallback(
+                    "resources missing from the Celerity map",
+                ))?;
+            let avatar = config
+                .cdn_uri(&avatar)
+                .map_err(|error| PageError::Internal(Box::new(error)))?;
+            for identity in identities {
+                let uri = format!("/diffusion/identity/view/{}/", identity.id);
+                actors.insert(
+                    identity.phid.clone(),
+                    Actor::Image {
+                        uri: avatar.clone(),
+                        href: uri.clone(),
+                    },
+                );
+                handles.insert(
+                    identity.phid.clone(),
+                    Handle {
+                        phid: identity.phid,
+                        name: identity.name,
+                        uri,
+                        closed: false,
+                        is_user: false,
+                    },
+                );
+            }
+        }
+
+        // `PhabricatorApplicationApplicationPHIDType`: the applications the
+        // viewer can use, with a URI.
+        let applications = of_type(PhidType::APPLICATION);
+        if !applications.is_empty() {
+            let scope = crate::harbormaster::Scope::new(state, viewer);
+            let loaded = crate::harbormaster::load_handles(state, &scope, &applications).await?;
+            for phid in applications {
+                let class = phid.as_str().strip_prefix("PHID-APPS-").unwrap_or_default();
+                let application = crate::system::catalog::application(class).ok_or_else(missing)?;
+                let handle = loaded.get(&phid).ok_or_else(missing)?;
+                let (Some(uri), Some(icon)) = (&handle.uri, &application.icon) else {
+                    return Err(missing());
+                };
+                if handle.name != application.name {
+                    return Err(missing());
+                }
+                actors.insert(phid.clone(), Actor::Icon(icon.clone()));
+                handles.insert(
+                    phid.clone(),
+                    Handle {
+                        phid,
+                        name: application.name.clone(),
+                        uri: uri.clone(),
+                        closed: false,
+                        is_user: false,
+                    },
+                );
+            }
+        }
+
+        // `HarbormasterBuildablePHIDType`: the buildable and what it builds.
+        let buildables = of_type(BUILDABLE);
+        if !buildables.is_empty() {
+            let scope = crate::harbormaster::Scope::new(state, viewer);
+            let loaded = crate::harbormaster::load_handles(state, &scope, &buildables).await?;
+            for phid in buildables {
+                let handle = loaded.get(&phid).ok_or_else(missing)?;
+                let uri = handle.uri.clone().ok_or_else(missing)?;
+                handles.insert(
+                    phid.clone(),
+                    Handle {
+                        phid,
+                        name: handle.full_name.clone(),
+                        uri,
+                        closed: handle.closed,
+                        is_user: false,
+                    },
+                );
+            }
+        }
+
+        if phids.iter().any(|phid| !handles.contains_key(phid)) {
+            return Err(missing());
+        }
+
+        // The actors which are users: those with a profile image PHP
+        // cached.
+        let user_authors: Vec<Phid> = authors
+            .iter()
+            .filter(|phid| phid.phid_type() == PhidType::USER)
+            .cloned()
+            .collect();
+        for user in phab_auth::user::load_users_by_phid(database, &user_authors).await? {
+            let image = phab_app_people::profile_image::cached_uri(database, config, &user)
+                .await?
+                .ok_or(PageError::Fallback("profile images PHP must cache"))?;
+            actors.insert(
+                user.phid.clone(),
+                Actor::Image {
+                    uri: image,
+                    href: format!("/p/{}/", user.user_name),
+                },
+            );
+        }
+
+        let mut full_names = HashMap::new();
+        for user in phab_auth::user::load_users_by_phid(database, users).await? {
+            let full_name = if user.real_name.is_empty() {
+                user.user_name
+            } else {
+                format!("{} ({})", user.user_name, user.real_name)
+            };
+            full_names.insert(user.phid, full_name);
+        }
+        Ok(Self {
+            handles,
+            full_names,
+            actors,
+        })
+    }
+
+    /// Handles a caller already has, for tests.
+    #[cfg(test)]
+    pub(crate) fn from_handles(handles: HashMap<Phid, Handle>) -> Self {
+        Self {
+            handles,
+            ..Self::default()
+        }
+    }
+
+    /// The handle of `phid`.
+    pub(crate) fn get(&self, phid: &Phid) -> Result<&Handle, PageError> {
+        self.handles
+            .get(phid)
+            .ok_or(PageError::Fallback("handles Rust can't render"))
+    }
+
+    /// `renderHandleLink()` (with a hovercard) or `renderLink()`.
+    fn link(
+        &self,
+        resources: &mut Resources,
+        phid: &Phid,
+        hovercard: bool,
+    ) -> Result<String, PageError> {
+        Ok(crate::hovercard::handle_link(
+            resources,
+            self.get(phid)?,
+            hovercard,
+        ))
+    }
+
+    /// `PhabricatorPolicyRef::newTransactionLink()` in a
+    /// `phui-timeline-value`: a global policy's name, a link to a user or
+    /// a project (with its hint), or to the dialog of a custom policy.
+    fn policy(&self, policy: &str, transaction: &Phid, mode: &str) -> Result<String, PageError> {
+        let escape = crate::diff_html::escape;
+        let link =
+            |uri: &str, name: &str| format!("<a href=\"{}\">{}</a>", escape(uri), escape(name));
+        let html = match policy {
+            "public" => escape("Public (No Login Required)"),
+            "users" => escape("All Users"),
+            "admin" => escape("Administrators"),
+            "no-one" => escape("No One"),
+            _ if policy.starts_with("PHID-PLCY-") => format!(
+                "<a href=\"/transactions/{mode}/{}/\" data-sigil=\"workflow\">Custom Policy</a>",
+                escape(transaction.as_str())
+            ),
+            _ if policy.starts_with("PHID-PROJ-") => {
+                let handle = self.get(&Phid::new(policy))?;
+                format!("{} (Project)", link(&handle.uri, &handle.name))
+            }
+            _ if policy.starts_with("PHID-USER-") => {
+                let phid = Phid::new(policy);
+                let handle = self.get(&phid)?;
+                let name = self
+                    .full_names
+                    .get(&phid)
+                    .ok_or(PageError::Fallback("handles Rust can't render"))?;
+                link(&handle.uri, name)
+            }
+            _ => return Err(PageError::Fallback("policies Rust can't render")),
+        };
+        Ok(format!("<span class=\"phui-timeline-value\">{html}</span>"))
+    }
+
+    /// One part of a title, as PHP renders it in HTML.
+    fn part(
+        &self,
+        resources: &mut Resources,
+        part: &Part,
+        plain: &[Phid],
+    ) -> Result<String, PageError> {
+        let value = |text: &str| {
+            format!(
+                "<span class=\"phui-timeline-value\">{}</span>",
+                crate::diff_html::escape(text)
+            )
+        };
+        Ok(match part {
+            Part::Text(text) => crate::diff_html::escape(text),
+            Part::Handle(phid) => self.link(resources, phid, !plain.contains(phid))?,
+            // `renderHandleList()`: links separated by commas.
+            Part::HandleList(list) => {
+                let mut links = Vec::with_capacity(list.len());
+                for phid in list {
+                    links.push(self.link(resources, phid, true)?);
+                }
+                links.join(", ")
+            }
+            Part::Value(text) => value(text),
+            Part::Capability(capability) => value(
+                crate::feed::capability_label(capability)
+                    .ok_or(PageError::Fallback("capabilities Rust can't name"))?,
+            ),
+            Part::Policy {
+                policy,
+                transaction,
+                mode,
+            } => self.policy(policy, transaction, mode)?,
+        })
+    }
+
+    /// `getTitleForFeed()`: the discarded links, then the title's, in the
+    /// order PHP renders them.
+    pub(crate) fn render_title(
+        &self,
+        resources: &mut Resources,
+        plan: &TitlePlan,
+    ) -> Result<String, PageError> {
+        for phid in &plan.discarded {
+            self.link(resources, phid, true)?;
+        }
+        let linked = plan.linked();
+        let order: Vec<usize> = if plan.order.is_empty() {
+            (0..linked.len()).collect()
+        } else {
+            plan.order.clone()
+        };
+        let mut rendered: Vec<Option<String>> = vec![None; plan.title.len()];
+        for slot in order {
+            let index = linked[slot];
+            rendered[index] = Some(self.part(resources, &plan.title[index], &plan.plain)?);
+        }
+        let mut html = String::new();
+        for (part, done) in plan.title.iter().zip(rendered) {
+            match done {
+                Some(done) => html.push_str(&done),
+                None => html.push_str(&self.part(resources, part, &plan.plain)?),
+            }
+        }
+        Ok(html)
+    }
 }
 
 impl Feed {
@@ -513,7 +1037,7 @@ impl Feed {
         resources: &mut Resources,
         chrome: &'a Chrome,
         no_data: &'static str,
-    ) -> ObjectBox<'a> {
+    ) -> Result<ObjectBox<'a>, PageError> {
         resources.require("phabricator-feed-css");
         let mut pieces: Vec<(Option<String>, String)> = Vec::new();
         let mut last_date: Option<String> = None;
@@ -525,7 +1049,7 @@ impl Feed {
                 last_date = Some(date.clone());
                 Some(date)
             };
-            pieces.push((header, self.render_story(resources, chrome, story)));
+            pieces.push((header, self.render_story(resources, chrome, story)?));
         }
         let empty = self.stories.is_empty();
         let mut feed_box = ObjectBox::new();
@@ -563,52 +1087,46 @@ impl Feed {
             }
             html
         });
-        feed_box
+        Ok(feed_box)
     }
 
     /// `PhabricatorApplicationTransactionFeedStory::renderView()` and
     /// `PHUIFeedStoryView::render()`.
-    fn render_story(&self, resources: &mut Resources, chrome: &Chrome, story: &Story) -> String {
-        let handle_link = |resources: &mut Resources, phid: &Phid, hovercard: bool| {
-            self.handles
-                .get(phid)
-                .map(|handle| crate::hovercard::handle_link(resources, handle, hovercard))
-                .unwrap_or_default()
-        };
+    fn render_story(
+        &self,
+        resources: &mut Resources,
+        chrome: &Chrome,
+        story: &Story,
+    ) -> Result<String, PageError> {
         // `newStoryView()`: the tags, plain links.
-        let tags: Vec<String> = story
-            .tags
-            .iter()
-            .map(|phid| handle_link(resources, phid, false))
-            .collect();
-        // `getTitleForFeed()`.
-        for phid in &story.discarded {
-            handle_link(resources, phid, true);
+        let mut tags = Vec::with_capacity(story.tags.len());
+        for phid in &story.tags {
+            tags.push(self.handles.link(resources, phid, false)?);
         }
-        let title: String = story
-            .title
-            .iter()
-            .map(|part| match part {
-                Part::Text(text) => crate::diff_html::escape(text),
-                Part::Handle(phid) => handle_link(resources, phid, true),
-                _ => String::new(),
-            })
-            .collect();
+        let title = self.handles.render_title(resources, &story.title)?;
         let body: String = story
             .bodies
             .iter()
-            .map(|index| self.markup[*index].as_str())
+            .map(|body| match body {
+                Body::Comment(index) => self.markup[*index].as_str(),
+                Body::Html(html) => html.as_str(),
+            })
             .collect();
 
         resources.require("phui-feed-story-css");
         resources.init_behavior("phui-hovercards");
-        let actor = Icon {
-            image: Some((story.actor_image.clone(), None)),
-            href: Some(story.actor_uri.clone()),
-            ..Icon::default()
+        let actor = match &story.actor {
+            Actor::Image { uri, href } => Icon {
+                image: Some((uri.clone(), None)),
+                href: Some(href.clone()),
+                ..Icon::default()
+            }
+            .class("phui-feed-story-actor")
+            .class("phui-feed-story-actor-image"),
+            Actor::Icon(icon) => Icon::new(icon.clone())
+                .class("phui-feed-story-actor")
+                .class("phui-feed-story-actor-icon"),
         }
-        .class("phui-feed-story-actor")
-        .class("phui-feed-story-actor-image")
         .render(resources);
         let head = div("phui-feed-story-head", &format!("{actor}{title}"));
         let body = if body.is_empty() {
@@ -630,7 +1148,7 @@ impl Feed {
         let foot = div("phui-feed-story-foot", &format!("{icon}{date}{tags}"));
         // `PHUIBoxView`.
         resources.require("phui-box-css");
-        TagView {
+        Ok(TagView {
             classes: vec!["phui-feed-story".to_owned()],
             ..TagView::default()
         }
@@ -639,7 +1157,7 @@ impl Feed {
             "div",
             Attrs::new().with("class", "phui-box phui-box-border mmb"),
             Some(&format!("{head}{body}{foot}")),
-        )
+        ))
     }
 }
 
@@ -667,5 +1185,155 @@ mod tests {
     #[case("", "")]
     fn summaries_pick_the_first_paragraph(#[case] corpus: &str, #[case] expected: &str) {
         assert_eq!(summarize(corpus), expected);
+    }
+
+    fn transaction(object: &str, kind: &str, new: Value, metadata: Value) -> Transaction {
+        Transaction {
+            phid: Phid::new("PHID-XACT-CMIT-000000000001"),
+            author_phid: Phid::new("PHID-USER-bob000000000001"),
+            object_phid: Phid::new(object),
+            view_policy: "public".to_owned(),
+            edit_policy: "public".to_owned(),
+            comment_phid: None,
+            transaction_type: kind.to_owned(),
+            old_value: Value::Null,
+            new_value: new,
+            metadata,
+        }
+    }
+
+    fn handle(phid: &str, name: &str, uri: &str, is_user: bool) -> (Phid, Handle) {
+        let phid = Phid::new(phid);
+        let handle = Handle {
+            phid: phid.clone(),
+            name: name.to_owned(),
+            uri: uri.to_owned(),
+            closed: false,
+            is_user,
+        };
+        (phid, handle)
+    }
+
+    /// The metadata IDs of the links, in the order they show.
+    fn metas(html: &str) -> Vec<usize> {
+        html.split("data-meta=\"0_")
+            .skip(1)
+            .map(|rest| rest.split('"').next().unwrap().parse().unwrap())
+            .collect()
+    }
+
+    #[rstest]
+    // The committer, the commit, the author: rendered commit, author,
+    // committer.
+    #[case(
+        serde_json::json!({"authorPHID": "PHID-USER-alice00000000001",
+            "committerPHID": "PHID-USER-bob000000000001"}),
+        "bob committed R1:abc: Fix (authored by alice).",
+        vec![3, 1, 2]
+    )]
+    // The author committed: the commit, then the author.
+    #[case(
+        serde_json::json!({"authorPHID": "PHID-USER-alice00000000001"}),
+        "alice committed R1:abc: Fix.",
+        vec![2, 1]
+    )]
+    // Someone without an account committed alice's commit.
+    #[case(
+        serde_json::json!({"authorPHID": "PHID-USER-alice00000000001",
+            "committerName": "Someone"}),
+        "Someone committed R1:abc: Fix (authored by alice).",
+        vec![1, 2]
+    )]
+    // Names only.
+    #[case(
+        serde_json::json!({"authorName": "Someone <s@x>"}),
+        "Someone <s@x> committed R1:abc: Fix.",
+        vec![1]
+    )]
+    fn commit_titles_render_their_links_in_phps_order(
+        #[case] new: Value,
+        #[case] text: &str,
+        #[case] expected: Vec<usize>,
+    ) {
+        let primary = transaction(
+            "PHID-CMIT-abc000000000001",
+            "audit:commit",
+            new,
+            Value::Null,
+        );
+        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        assert_eq!(plan.discarded, vec![primary.author_phid.clone()]);
+        let handles = StoryHandles::from_handles(HashMap::from([
+            handle("PHID-USER-alice00000000001", "alice", "/p/alice/", true),
+            handle("PHID-USER-bob000000000001", "bob", "/p/bob/", true),
+            handle("PHID-CMIT-abc000000000001", "R1:abc: Fix", "/R1:abc", false),
+        ]));
+        let mut resources = Resources::new(0);
+        let html = handles.render_title(&mut resources, &plan).unwrap();
+        assert_eq!(metas(&html), expected, "{html}");
+        let words = html
+            .split('<')
+            .map(|piece| piece.split_once('>').map_or(piece, |(_, text)| text))
+            .collect::<String>();
+        assert_eq!(words, crate::diff_html::escape(text));
+    }
+
+    #[test]
+    fn buildables_render_without_hovercards() {
+        let primary = transaction(
+            "PHID-DREV-one000000000001",
+            "harbormaster:buildable",
+            serde_json::json!("failed"),
+            serde_json::json!({"harbormaster:buildablePHID": "PHID-HMBB-one000000000001"}),
+        );
+        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let handles = StoryHandles::from_handles(HashMap::from([
+            handle("PHID-USER-bob000000000001", "bob", "/p/bob/", true),
+            handle("PHID-DREV-one000000000001", "D1: One", "/D1", false),
+            handle("PHID-HMBB-one000000000001", "B1: Diff 1", "/B1", false),
+        ]));
+        let mut resources = Resources::new(0);
+        let html = handles.render_title(&mut resources, &plan).unwrap();
+        // The author and the revision render twice: thrown away, then in
+        // the title.
+        assert!(
+            html.contains(r#" failed remote builds in <a href="/B1" class="phui-handle">B1: Diff 1</a> for <a href="/D1" class="phui-handle" data-sigil="hovercard" data-meta="0_3">"#),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn policies_render_as_transaction_links() {
+        let mut primary = transaction(
+            "PHID-APPS-PhabricatorDifferentialApplication",
+            "application.policy",
+            serde_json::json!("PHID-PLCY-custom000000001"),
+            serde_json::json!({"capability.name": "differential.default.view"}),
+        );
+        primary.old_value = serde_json::json!("admin");
+        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        assert_eq!(plan.discarded, Vec::<Phid>::new());
+        let handles = StoryHandles::from_handles(HashMap::from([
+            handle("PHID-USER-bob000000000001", "bob", "/p/bob/", true),
+            handle(
+                "PHID-APPS-PhabricatorDifferentialApplication",
+                "Differential",
+                "/differential/",
+                false,
+            ),
+        ]));
+        let mut resources = Resources::new(0);
+        let html = handles.render_title(&mut resources, &plan).unwrap();
+        assert!(
+            html.ends_with(concat!(
+                r#" from <span class="phui-timeline-value">Administrators</span> to "#,
+                r#"<span class="phui-timeline-value"><a href="/transactions/new/PHID-XACT-CMIT-000000000001/" "#,
+                r#"data-sigil="workflow">Custom Policy</a></span>."#
+            )),
+            "{html}"
+        );
+        // Other transactions of applications aren't ported.
+        primary.transaction_type = "core:edit-policy".to_owned();
+        assert_eq!(TitlePlan::new(&primary.object_phid, &primary), None);
     }
 }

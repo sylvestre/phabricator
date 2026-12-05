@@ -287,7 +287,7 @@ pub(crate) async fn render<S: WebState>(
             &mut resources,
             &chrome,
             "To begin on such a grand journey, requires but just a single step.",
-        )
+        )?
         .render(&mut resources);
     // `newNavigation()`: the picture item.
     resources.require("people-picture-menu-item-css");
