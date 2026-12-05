@@ -2247,19 +2247,20 @@ Every location of `rust/nginx/rust-web.conf`, probed with a sample URL as alice 
 `X-Phab-Fallback`), without the requests which are not pages (posts, Ajax endpoints,
 redirects, raw text) and the fallbacks which depend on the object or the viewer (stacks,
 policy exceptions). Ordered by how often a reviewer reaches them from a revision or the home
-page. The first two rows are ported now (above).
+page. The first two rows are ported now (above); rows 3 to 9 on 2026-12-06 (below), as the
+table says.
 
 | # | Routes | Why the page goes to PHP | How reviewers reach it |
 |---|---|---|---|
 | 1 | `/tag/<slug>/`, `/project/view/<id>/`, `/project/manage/<id>/` | Ported now, for projects whose timeline shows their creation only; descriptions and other transactions are PHP's | every project tag on a revision |
 | 2 | `/subscriptions/list/<phid>/` | Ported now, for subscribers who are users | "View All" subscribers of a revision |
-| 3 | `/D<id>/new/` | "the new changes of a revision": the revision page with the changes since the viewer's last action (`filter=new`) | "Show changes since your last action" when re-reviewing |
-| 4 | `/B<id>`, `/harbormaster/build/<id>/[<run>/]`, `/harbormaster/{lint,unit,unit/view}/<id>/` | Modern only: buildables, builds and test results have no Phabricator rendering (`harbormaster/`) | a revision's build status and its "Lint" and "Unit" fields |
-| 5 | `/transactions/detail/<xact>/` | "change details not ported": `PhabricatorApplicationTransactionTextDiffDetailView` (the text diff of a summary or test plan edit) | "(Show Details)" in a revision's timeline |
-| 6 | `/flag/edit/<phid>/`, `/flag/delete/<id>/` | Modern only: the flag dialog (its color radios and note) | "Flag For Later" on every revision |
-| 7 | `/subscriptions/transaction/{add,rem}/<xact>/` | Modern only: the dialog of the subscribers a transaction added or removed | "N others" in a timeline title |
-| 8 | `/differential/revision/closedetails/<xact>/` | Modern only | a closed revision's "closed by commit" details |
-| 9 | `/search/rel/revision.has-{parent,child}/<phid>/`, `/search/handle/<phid>/` | Modern only: the stack dialogs and handle pages | "Edit Parent/Child Revisions" in a revision's curtain |
+| 3 | `/D<id>/new/` | Ported 2026-12-06, when it shows all the changes ("No Actions", "No Recent Updates"); the comparison with the diff of the viewer's last action (`?vs=`) is PHP's | "Show changes since your last action" when re-reviewing |
+| 4 | `/B<id>`, `/harbormaster/build/<id>/[<run>/]`, `/harbormaster/{lint,unit,unit/view}/<id>/`, `/harbormaster/{plan,step/view,log/view}/<id>/` | Ported 2026-12-06, without transactions in the timelines (but plans' creation and HTTP steps' own); plans run by Herald rules, artifacts other than URIs and deleted steps are PHP's. The lists (`/harbormaster/`, `/harbormaster/build/`, `/harbormaster/plan/`) are still modern only | a revision's build status and its "Lint" and "Unit" fields |
+| 5 | `/transactions/detail/<xact>/` | Ported 2026-12-06 for summary and test plan edits (`phab_diff::prose`); the details of other transactions (Herald rule edits...) are PHP's | "(Show Details)" in a revision's timeline |
+| 6 | `/flag/edit/<phid>/`, `/flag/delete/<id>/` | The dialog ported 2026-12-06; `/flag/delete/` is a write PHP does on any request (Rust's confirmation page is modern only) | "Flag For Later" on every revision |
+| 7 | `/subscriptions/transaction/{add,rem}/<xact>/` | Ported 2026-12-06 (subscribers who are users) | "N others" in a timeline title |
+| 8 | `/differential/revision/closedetails/<xact>/` | Ported 2026-12-06 (checked on the copy: the development database has no close transaction) | a closed revision's "closed by commit" details |
+| 9 | `/search/rel/revision.has-{parent,child}/<phid>/`, `/search/handle/<phid>/` | Handle pages ported 2026-12-06 (users, projects, revisions); the stack dialogs (`PhabricatorObjectSelectorDialog`: a resizable dialog outside a form, the selector's behavior with the attached handles) are still modern only, not started | "Edit Parent/Child Revisions" in a revision's curtain |
 | 10 | `/feed/<id>/` | Modern only: a single story | a story's date in the feed |
 | 11 | `/people/{revisions,commits,manage}/<id>/`, `/project/subprojects/<id>/` | Modern only: profile menu items other than the profile and members | a user's or project's menu |
 | 12 | `/differential/diff/<id>/changesets/`, `/differential/revision/update/<id>/`, `/differential/revision/attach/<diff>/to/<id>/` (but "Diff Already Attached"), `/differential/diff/create/` | Modern only: author flows, which moz-phab does | authors updating a revision by hand |
@@ -2272,3 +2273,90 @@ page. The first two rows are ported now (above).
 | 19 | `/file/{info,transforms}/…`, `/file/document/…`, `/file/ui/curtain/list/…`, `/file/iconset/…/select/`, `/file/upload/` | Modern only: file details, document engines and the icon chooser | file links and uploads |
 | 20 | `/transactions/{history,raw,edit,remove}/<xact>/`, `/transactions/{new,old}/…`, `/transactions/editengine/…` | Modern only: transaction dialogs and the form configurations | editing one's comments; administrators |
 | 21 | `/applications/…`, `/conduit/…`, `/daemon/bulk/`, `/spaces/…`, `/S<id>`, `/mail/detail/<id>/`, `/readonly/…`, `/typeahead/help/…`, `/search/edit/…`, `/reviewhelper/request/<id>/`, `/auth/session/downgrade/`, `/people/logs/<id>/`, `/people/disapprove/<id>/`, `/harbormaster/` lists, plans and logs | Modern only | administrators and developers |
+
+## 2026-12-06: the new changes, Harbormaster, change details and the revision's dialogs in the Phabricator style
+
+Rows 3 to 9 of the survey above (2026-12-05 evening), in its order; the table says what each
+row left.
+
+- **`/D<id>/new/`** (`revision_view/`): the revision page with `getOldDiffID()`'s notice after
+  the contents' anchor ("No Actions", "No Recent Updates", `PHUIInfoView` with its icon), the
+  download link keeping the path and Mozilla's "New Changes" action disabled
+  (`NewChangesLinkEventListener` reads the request path). When the diff changed since the
+  viewer's last action PHP compares the two diffs (`vs`): still PHP's, as `?vs=` is. The
+  development database has no such case.
+- **Harbormaster** (`harbormaster/phabricator.rs`), with Harbormaster's application menu
+  (`HarbormasterBuildableSearchEngine`, or the plan engine for `HarbormasterPlanController`s):
+  - buildables (`/B<id>`): the properties (`renderHandle()` links), the first lint messages
+    (`HarbormasterLintPropertyView`), the unit test summary (`HarbormasterUnitSummaryView`: the
+    worst result's tag, the icons' tooltips, durations, text and Remarkup details, "View Full
+    Test Results"; `phui/layout.rs`'s `Table` now has column widths), the builds with the targets
+    of their current run, the empty timeline and the curtain's commands with "Referenced
+    Files" (buildables aren't subscribable);
+  - a buildable's lint messages and unit tests (`/harbormaster/{lint,unit}/<id>/`), and a result
+    (`/harbormaster/unit/view/<id>/`, whose details' CSS the controller requires first);
+  - builds (`/harbormaster/build/<id>/[<run>/]`): the older run's warning, the runs, each
+    target's box with its six tabs (overview with external links, dates in the viewer's format,
+    status and the step's description; configuration, variables, artifacts, messages and
+    metadata), the logs' boxes (`ShellLogView`, `?l=`; the controller renders the hidden boxes
+    of empty logs and the link showing them, before the page) and `PHUIHeaderView`'s subheader
+    (new `Header::subheader`);
+  - build steps (`/harbormaster/step/view/<id>/`) of HTTP requests, with their timeline: the
+    step's transactions (creation, edits) and the settings' custom field titles ("set URI to
+    ..."), grouped as `groupDisplayTransactions()` does;
+  - build plans (`/harbormaster/plan/<id>/`): the warning of plans without steps or
+    deadlocking, the steps in their run order (their dependencies rendered by the controller,
+    so their tooltips' metadata come first; missing ones as PHP's errors), the behaviors, "Run
+    By Herald Rules" when no rule runs the plan, the recent builds (`HarbormasterBuildView`),
+    the creation in the timeline (`getCreateObjectTitle()`, which renders the plan's hovercard
+    link and throws it away) and the curtain with subscription and mute (plans aren't
+    flaggable) and the Tags, Referenced Files and Subscribers panels;
+  - build logs (`/harbormaster/log/view/<id>/`): the box whose lines the `harbormaster-log`
+    behavior loads from `/harbormaster/log/render/`.
+  Timelines with other transactions (commands, plan edits), artifacts other than URIs, steps of
+  other implementations or deleted, plans run by rules or with tags, autoplans and logs without
+  a line map stay PHP's. The lists (`/harbormaster/`, `build/`, `plan/`) are not started.
+- **Change details** (`/transactions/detail/<xact>/`, `transactions.rs`) of summary and test
+  plan edits: the dialog as a page with its Old, New and Diff tabs. The diff is a port of
+  `PhutilProseDifferenceEngine` and `PhutilProseDiff` (`phab_diff::prose`): paragraphs compared
+  by their hashes with the system `diff` (`newTwoUpLayout()` through `raw_diff()`, the
+  arcanist parser and `DifferentialHunkParser`, as the changeset realignment already did), then
+  sentences, words and characters with the edit distance matrix (`reached_maximum_length()`
+  added), `reorderParts()` and `combineRuns()`; `PhutilProseDiffTestCase`'s cases are ported
+  (the summary parts, which only mail uses, are not).
+- **The flag dialog** (`/flag/edit/<phid>/`, `flags.rs`): as a page, a new flag blue as
+  `PhabricatorFlag` defaults it (the modern page checked none); `phui/form.rs` has the radio
+  button and text area controls, and HTML appended to a form.
+- **A transaction's subscribers** (`/subscriptions/transaction/{add,rem}/<xact>/`): the
+  subscriber list's dialog with its HTML title, which PHP renders as it is in the page's
+  `<title>`, the crumb and the header (`application_dialog_page_titled()`).
+- **The commit close explanation** (`/differential/revision/closedetails/<xact>/`): found on
+  the way, PHP escapes the sentences which are text (`phutil_implode_html()`: `&quot;`,
+  `&#039;`) and links the revision without the closed class; fixed for the modern page too.
+- **Handle dialogs** (`/search/handle/<phid>/`, `system/search.rs`) of users, projects and
+  revisions, with the handle's icon (the user's profile icon, the project's display icon), its
+  tag (`setTagColor()` keeps the shades) and its link.
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database (a
+  separate MySQL, PHP and nginx with `rust/nginx` on it), as alice, emilio, valentin and bob: the
+  `/new/` page of all 67 revisions (alice 54 same, the others 53; the rest are revisions Rust's
+  page leaves to PHP, and D9115's known emoji); the Harbormaster pages of both buildables (only
+  alice sees them), each unit test result, both steps and the plan for every viewer; the change
+  details of all 101 summary and test plan transactions (alice 97, emilio 82 same, the others
+  revisions they can't see); the subscribers of all 57 subscriber transactions, both ways; the
+  handles of every user, project and revision (alice 192 of 197, bob 185). On the copy only:
+  a manual buildable without builds and one of a diff without a revision, a build's older runs
+  (the warning and the history), empty logs (hidden by the controller), plans without steps,
+  deadlocking or with a missing dependency, a disabled plan with other behaviors, edits of
+  summaries and test plans (paragraphs, sentences, words, accents and HTML), a flag with a color
+  and a note, and every kind of commit close explanation.
+  Full `page-compare.py --style phabricator` runs: without R2 imported, alice 340 same, 17 PHP's,
+  4 different; emilio and valentin 228 same, 69 PHP's, 4 different; bob 133 same, 54 PHP's, 1
+  different; with `--imported` (R2 imported on the copy as in the 2026-12-05 (night) section),
+  alice 354, emilio and valentin 242, bob 147 same, with the same PHP's and differences. The differences are the known D9115 emoji of the copy's data
+  (2026-12-04 night), now on its `/new/` page too; PHP's are as on 2026-12-05 (evening), plus the
+  Harbormaster pages and change details the others can't see (PHP's 404 and policy pages).
+- `page-compare.py` lists the new pages (`NEW_CHANGES_PAGES`, `HARBORMASTER_PAGES`,
+  `CHANGE_DETAIL_PAGES`, `FLAG_EDIT_PAGES`, `SUBSCRIBER_TRANSACTION_PAGES`, `HANDLE_PAGES`), for
+  every viewer.
+- Left to PHP, and why: see the survey's rows 3 to 9 above; next in the survey are the stack
+  dialogs (row 9), single feed stories (row 10) and the profile menu items (row 11).
