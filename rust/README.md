@@ -79,7 +79,11 @@ of the applications, and one module per page):
 | `/differential/revision/edit/<id>/` | A revision's edit form: "Configure Form", the edit engine's text, tokenizer, remarkup and policy controls (`revision_edit_page.rs`, `policy_control.rs`, `phui/form.rs`); the create form's "Diff Required" dialog (`/differential/revision/edit/`) and the attach route's "Diff Already Attached" |
 | `/differential/changeset/?ref=<id>` | A changeset alone, the parser's rendering of PHP's parse cache in the changeset list (`changeset_view.rs`, `changeset_ajax.rs`, `revision_view/contents.rs`) |
 | `/herald/transcript/`, `/herald/transcript/query/all/` | Herald's transcripts, with the search form and the pager's next pages (`herald/search.rs`) |
-| `/herald/transcript/<id>/profile/` | A transcript's profile, and the transcripts whose details were garbage collected in every view (`herald/transcript.rs`) |
+| `/herald/transcript/<id>/[fields/\|xactions/\|profile/]` | A transcript of a revision in every view: the rules with their conditions and the actions' effects, the field values, the transactions with their titles, and the profile; the transcripts whose details were garbage collected (`herald/transcript.rs`) |
+| `/project/edit/<id>/` | A project's edit form: the edit engine's name, description, icon set, color, hashtags and policy controls (`project_edit_page.rs`, `phui/form.rs`) |
+| `/project/{watch,unwatch,silence,archive,lock,warning}/<id>/`, `/project/update/<id>/{join,leave}/`, `/project/members/<id>/add/`, `/project/{members,watchers}/<id>/remove/` | The dialogs of the project controllers, as pages (`project_edit_page.rs`, `phui/views.rs`'s `Dialog`) |
+| `/project/manage/<id>/`, `/project/view/<id>/`, `/tag/<slug>/` | A project's "Manage" page, which the project's view shows without a default menu item, for projects whose timeline shows their creation only (`project_manage_page.rs`) |
+| `/subscriptions/list/<phid>/` | A revision's subscribers dialog, as a page (`subscriptions.rs`) |
 | `/F<id>`, `/file/view/<id>/` | A file which isn't text: the document engine's first view (image, audio, video or none) with its "View Options", the "File Metadata" tabs, the curtain, the timeline and the comment form (`files/page.rs`, `phui/comment.rs`, which the revision page's form uses too) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and

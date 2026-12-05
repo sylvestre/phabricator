@@ -2161,3 +2161,114 @@ those partial rows: commit inline comments and the commit comment form, the 3 Co
     "Joinable By", the icon and color selects and the hashtags tokenizer to add.
 - `page-compare.py` lists the new pages (`REVISION_EDIT_PAGES`, `CHANGESET_PAGES`,
   `TRANSCRIPT_LIST_PAGES`), for alice and, but D51, for emilio, valentin and bob.
+
+## 2026-12-05 (evening): Herald transcripts in every view, project forms, dialogs and "Manage" pages in the Phabricator style
+
+- **Herald transcripts' other views** (`herald/transcript.rs`): the rules, field values and
+  transactions views of revision transcripts, in the order PHP renders them:
+  - rules (`buildActionTranscriptPanel()`): the effects' descriptions render their handle lists
+    (`renderHandleList()`, a `PHUIHandleListView` which `HeraldAction` renders at once) as the
+    controller builds the panel, so their metadata come before the page's; Rust draws the panel
+    twice, first to collect the PHIDs of those lists, which `page_handles.rs` loads, then for the
+    page. The rules are `PHUIObjectItemView`s whose children (`ObjectItem::children`,
+    `phui/views.rs`'s `LazyHtml`) are `PHUIBoxView`s of status lists. New: the "Forbidden" effect
+    and the "Forbidden" condition result with `HeraldStateReasons::getExplanation()` (core and
+    Differential's reasons), in both styles;
+  - field values (`buildObjectTranscriptPanel()`): a stacked property list
+    (`property_list_view()`), whose values' handle lists render with it, one per line;
+    "Another Herald rule" (`HeraldAnotherRuleField`, a select without options) and the long
+    texts' `<textarea>` without the `readonly` the modern page had added;
+  - transactions (`buildTransactionsTranscriptPanel()`): `getTitle()` of each transaction, from
+    the revision page's titles (`revision_view/timeline.rs`, now `TitledTransaction` and
+    `load_titles()`): the title alone, without the timeline's "(Show Details)" and "View Herald
+    Transcript" links, which the timeline view adds (`title()` wraps `get_title()`); the
+    reviewer lists of `DifferentialRevisionReviewersTransaction` are `PHUIHandleListView`s
+    (`<span class="">`, `Piece::List`), which `pht()` renders at once; the dates in the viewer's
+    format; transactions the viewer can't load show their PHID.
+  `status_list()` now requires its CSS before its rows render, as `getTagAttributes()` does.
+- **Project edit pages** (`project_edit_page.rs`): `/project/edit/<id>/` with the edit engine's
+  controls: name, the description's remarkup control, `PHUIFormIconSetControl` (new
+  `Control::IconSet`: the icon rendered at once, then the table and its `choose-control`
+  behavior), the color select ("disabled", which isn't offered, for archived projects), the
+  additional hashtags and the "Visible To", "Editable By" and "Joinable By" policy controls
+  (`policy_control.rs` now takes the object rules' icons: "Project Members" is `fa-users`); the
+  "Configure Form" menu (`revision_edit_page::form_actions()`, per engine). Already routed:
+  nginx sends `/project/edit/<id>/` to Rust, and its posts are unchanged.
+- **The project controllers' dialogs**, as pages: watching and unwatching (the `via` hidden
+  input, `aphront-dialog-application-input`), joining, leaving and "Membership Locked",
+  silencing ("Not a Member", "Enable Mail", "Disable Mail"), archiving and activating (an
+  `AphrontDialogView` of its own: no submit URI, its text as a child), locking ("Membership
+  Immutable" too; viewers without `project.can.lock` get PHP's policy exception), adding members
+  (`appendForm()`: the tokenizer, `form::layout_view()`), removing members and watchers (names in
+  `<strong>`) and the first subproject's warning (its remarkup); the dialogs of controllers which
+  set the project name it in the crumbs. `phui/views.rs`'s `Dialog` now has the submit button,
+  hidden inputs, HTML paragraphs, children, the form width and object lists;
+  `revision_edit_page::application_dialog_page()` draws any application's dialog page.
+- **Projects' "Manage" page** (`project_manage_page.rs`): `/project/manage/<id>/`, and
+  `/project/view/<id>/` and `/tag/<slug>/`, which show the menu's default item
+  (`PhabricatorProjectViewController`): without one, the "Manage" page, which is what every
+  project of the development database shows there; a default profile item shows the profile.
+  The page: the profile menu, the "Project History" header with its status and policy, the
+  "Details" box ("Looks Like", hashtags, Mozilla's review queue), the timeline of a project whose
+  visible transactions are its creation only (`getTitle()` renders the author's link and throws
+  it away first), and the curtain with "Flag For Later" and "Referenced Files".
+- **A revision's subscribers** (`/subscriptions/list/<phid>/`, `subscriptions.rs`): the dialog's
+  page (`SubscriptionListDialogBuilder`: an object list of the users with their profile images,
+  the newest first, in a box; "Close"), with the "Subscriptions" crumb, a `span` with an empty
+  `href` (the application has no URI; `crumbs()` now draws empty URIs as PHP does).
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database (a
+  separate MySQL, PHP and nginx with `rust/nginx` on it), as alice, emilio, valentin and bob:
+  - the rules and field values views of all 723 transcripts (alice 634 and 632 same, emilio and
+    valentin 601, bob 615; the others are adapters other than revisions, objects they can't see
+    and two field values naming objects `page_handles.rs` doesn't load) and the transactions view
+    of all 723 (alice 616, emilio and valentin 590, bob 602 same; the others as before, and 18
+    titles the revision page leaves to PHP: parent revisions, edges);
+  - the edit forms of all projects (35 same for each of alice, emilio and bob; the others are
+    projects they can't see; administrators manage the form: PHP's) and, on the copy only,
+    additional hashtags, other icons and colors, project and object policies, an archived
+    project; every dialog of 8 projects (49 same each; locking is a policy exception for them)
+    and, on the copy only, a locked membership, an archived project and a silenced member;
+  - the "Manage" page, `/project/view/` and `/tag/` of every project (99 same for each of alice,
+    emilio and bob; the others are projects they can't see and projects with a description),
+    and, on the copy only, a project the viewer can't edit;
+  - the subscribers of all 67 revisions (alice 65, emilio 56, bob 58 same: the others are
+    revisions they can't see).
+  Full `page-compare.py --style phabricator` runs: without R2 imported, alice 282 same, 17 PHP's, 3 different; emilio and valentin 203 same, 37 PHP's, 3 different; bob 101 same, 29 PHP's; with `--imported` (R2 imported on the copy as in the 2026-12-05 (night) section), alice 296, emilio and valentin 217, bob 115 same, with the same PHP's and differences. The differences are the known
+  D9115 emoji of the copy's data (2026-12-04 night); PHP's are the two Harbormaster logs (text),
+  diff 9 (a moved file), the transcript list after a cursor alice can't see, transcript 139's
+  transactions (a parent revision), the projects alice can't see (3) or lock, project 1's
+  "Manage" page (a description) and, for the others, revisions they can't see or edit.
+- `page-compare.py` lists the new pages (`TRANSCRIPT_LIST_PAGES` with every view,
+  `PROJECT_EDIT_PAGES`, `PROJECT_MANAGE_PAGES`, `SUBSCRIBER_LIST_PAGES`).
+
+### Survey: the routes whose Phabricator-style page always goes to PHP
+
+Every location of `rust/nginx/rust-web.conf`, probed with a sample URL as alice (`421` and its
+`X-Phab-Fallback`), without the requests which are not pages (posts, Ajax endpoints,
+redirects, raw text) and the fallbacks which depend on the object or the viewer (stacks,
+policy exceptions). Ordered by how often a reviewer reaches them from a revision or the home
+page. The first two rows are ported now (above).
+
+| # | Routes | Why the page goes to PHP | How reviewers reach it |
+|---|---|---|---|
+| 1 | `/tag/<slug>/`, `/project/view/<id>/`, `/project/manage/<id>/` | Ported now, for projects whose timeline shows their creation only; descriptions and other transactions are PHP's | every project tag on a revision |
+| 2 | `/subscriptions/list/<phid>/` | Ported now, for subscribers who are users | "View All" subscribers of a revision |
+| 3 | `/D<id>/new/` | "the new changes of a revision": the revision page with the changes since the viewer's last action (`filter=new`) | "Show changes since your last action" when re-reviewing |
+| 4 | `/B<id>`, `/harbormaster/build/<id>/[<run>/]`, `/harbormaster/{lint,unit,unit/view}/<id>/` | Modern only: buildables, builds and test results have no Phabricator rendering (`harbormaster/`) | a revision's build status and its "Lint" and "Unit" fields |
+| 5 | `/transactions/detail/<xact>/` | "change details not ported": `PhabricatorApplicationTransactionTextDiffDetailView` (the text diff of a summary or test plan edit) | "(Show Details)" in a revision's timeline |
+| 6 | `/flag/edit/<phid>/`, `/flag/delete/<id>/` | Modern only: the flag dialog (its color radios and note) | "Flag For Later" on every revision |
+| 7 | `/subscriptions/transaction/{add,rem}/<xact>/` | Modern only: the dialog of the subscribers a transaction added or removed | "N others" in a timeline title |
+| 8 | `/differential/revision/closedetails/<xact>/` | Modern only | a closed revision's "closed by commit" details |
+| 9 | `/search/rel/revision.has-{parent,child}/<phid>/`, `/search/handle/<phid>/` | Modern only: the stack dialogs and handle pages | "Edit Parent/Child Revisions" in a revision's curtain |
+| 10 | `/feed/<id>/` | Modern only: a single story | a story's date in the feed |
+| 11 | `/people/{revisions,commits,manage}/<id>/`, `/project/subprojects/<id>/` | Modern only: profile menu items other than the profile and members | a user's or project's menu |
+| 12 | `/differential/diff/<id>/changesets/`, `/differential/revision/update/<id>/`, `/differential/revision/attach/<diff>/to/<id>/` (but "Diff Already Attached"), `/differential/diff/create/` | Modern only: author flows, which moz-phab does | authors updating a revision by hand |
+| 13 | `/policy/explain/PHID-APPS-…/<capability>/`, `/policy/edit/…/` | Modern only: application policy dialogs and the custom policy dialog | an application's policies; custom policies on edit forms |
+| 14 | `/help/keyboardshortcut/`, `/help/documentation/<application>/` | Modern only | "?" and the help menu |
+| 15 | `/notification/clear/`, `/notification/panel/` as a page | Modern only; the panel is an Ajax answer | "Mark All Read" |
+| 16 | `/diffusion/commit/[query/<key>/]`, `/diffusion/identity/…`, `/diffusion/{lint,external}/`, `/{repo}/{clone,compare,change,uri/view,manage}/…` | Modern only (Diffusion's lists and repository management); files of a repository are the document engines' | Diffusion, which Mozilla's reviewers rarely browse (Searchfox) |
+| 17 | `/herald/{test,new,create}/`, `/herald/webhook/…` | Modern only: the test console, the rule creation forms and webhooks | Herald's administrators |
+| 18 | `/dashboard/…`, `/W<id>`, `/portal/…`, `/home/menu/view/<id>/`, `/project/<id>/item/view/…`, `/favorites/`, menu reordering | Modern only: dashboards, portals and profile menu items; the development database has none to compare against | custom menus |
+| 19 | `/file/{info,transforms}/…`, `/file/document/…`, `/file/ui/curtain/list/…`, `/file/iconset/…/select/`, `/file/upload/` | Modern only: file details, document engines and the icon chooser | file links and uploads |
+| 20 | `/transactions/{history,raw,edit,remove}/<xact>/`, `/transactions/{new,old}/…`, `/transactions/editengine/…` | Modern only: transaction dialogs and the form configurations | editing one's comments; administrators |
+| 21 | `/applications/…`, `/conduit/…`, `/daemon/bulk/`, `/spaces/…`, `/S<id>`, `/mail/detail/<id>/`, `/readonly/…`, `/typeahead/help/…`, `/search/edit/…`, `/reviewhelper/request/<id>/`, `/auth/session/downgrade/`, `/people/logs/<id>/`, `/people/disapprove/<id>/`, `/harbormaster/` lists, plans and logs | Modern only | administrators and developers |
