@@ -164,6 +164,18 @@ pub(crate) async fn full_details<S: WebState>(
     viewer: &phab_policy::Viewer,
     message: &UnitMessage,
 ) -> Result<(String, bool), PageError> {
+    full_details_with(state, viewer, message, false).await
+}
+
+/// [`full_details()`], with Remarkup as the Phabricator style renders it
+/// when `phui`; there, details too long for the summaries add a warning
+/// PHP renders, left to it.
+pub(crate) async fn full_details_with<S: WebState>(
+    state: &S,
+    viewer: &phab_policy::Viewer,
+    message: &UnitMessage,
+    phui: bool,
+) -> Result<(String, bool), PageError> {
     let details = string_property(message, "details")?.unwrap_or("");
     let is_remarkup = string_property(message, "format")? == Some("remarkup");
     if details.is_empty() {
@@ -171,6 +183,17 @@ pub(crate) async fn full_details<S: WebState>(
     }
     if !is_remarkup {
         return Ok((diff_html::escape(details), true));
+    }
+    if phui {
+        if details.len() > REMARKUP_LIMIT {
+            return Err(PageError::Fallback(
+                "unit test details too long to summarize",
+            ));
+        }
+        let html = remarkup::render_phui(state, viewer, &[details])
+            .await?
+            .remove(0);
+        return Ok((crate::phui::div("phabricator-remarkup", &html), false));
     }
     let markup = remarkup::render(state, viewer, details, Mode::Html).await?;
     Ok((

@@ -136,6 +136,8 @@ class PhabricatorPagesTest(unittest.TestCase):
 
     def test_harbormaster_pages_are_checked(self):
         self.assertIn("/B1", page_compare.PHABRICATOR_PAGES)
+        self.assertIn("/harbormaster/build/1/?l=0", page_compare.PHABRICATOR_PAGES)
+        self.assertIn("/harbormaster/unit/view/12/", page_compare.PHABRICATOR_PAGES)
         for name in ("emilio", "valentin", "bob"):
             _, pages = page_compare.phabricator_pages(["--viewer-pages", name, "s"])
             self.assertIn("/B2", pages)

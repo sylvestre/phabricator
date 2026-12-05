@@ -157,9 +157,16 @@ pub(crate) async fn run_or_command<S: WebState>(
         if method != Method::GET && method != Method::HEAD {
             return Err(PageError::Fallback("posts to build pages"));
         }
-        return super::build::show_run(State(state), viewer, Path((first, second)), query, uri)
-            .await
-            .map(IntoResponse::into_response);
+        let style = crate::style::Style::from_headers(&headers);
+        return super::build::show_run(
+            State(state),
+            viewer,
+            style,
+            Path((first, second)),
+            (uri, headers),
+            query,
+        )
+        .await;
     };
     let id = digits(&second)?;
     handle(

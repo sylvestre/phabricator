@@ -254,8 +254,14 @@ NEW_CHANGES_PAGES = [f"/D{id}/new/" for id in (
     50, 9102, 9103, 9111, 9112, 9113, 9114, 9115, 9117, 9126, 9127, 9152, 9158, 9161)]
 
 # Harbormaster's pages: the buildables of the development stack (D52's
-# and D53's diffs, which only alice sees).
-HARBORMASTER_PAGES = ["/B1", "/B2"]
+# and D53's diffs, which only alice sees), their lint messages and unit
+# test results, each result, and their builds (with their logs' line
+# counts).
+HARBORMASTER_PAGES = [
+    "/B1", "/B2", "/harbormaster/lint/1/", "/harbormaster/lint/2/", "/harbormaster/unit/1/",
+    "/harbormaster/unit/2/", "/harbormaster/build/1/", "/harbormaster/build/2/",
+    "/harbormaster/build/1/0/", "/harbormaster/build/1/?l=0", "/harbormaster/build/2/?l=50",
+] + [f"/harbormaster/unit/view/{id}/" for id in range(1, 13)]
 
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [

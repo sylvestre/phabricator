@@ -8,8 +8,9 @@
 use std::sync::Arc;
 
 use askama::Template;
-use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web::{self as harbormaster, Buildable, Lookup};
 use phab_core::Phid;
 
@@ -21,6 +22,7 @@ use crate::error::PageError;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::time;
 use crate::viewer::WebUser;
 
@@ -80,9 +82,21 @@ fn current(uri: &Uri) -> &str {
 pub(crate) async fn lint_page<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(id): Path<i64>,
-    uri: Uri,
-) -> Result<Page<LintPage>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+    RawQuery(query): RawQuery,
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator::lint_page(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            id,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, super::APPLICATION)
         .await?;
@@ -94,16 +108,29 @@ pub(crate) async fn lint_page<S: WebState>(
         shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
         id,
         lint,
-    }))
+    })
+    .into_response())
 }
 
 /// `GET /harbormaster/unit/<id>/`.
 pub(crate) async fn unit_page<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(id): Path<i64>,
-    uri: Uri,
-) -> Result<Page<UnitPage>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+    RawQuery(query): RawQuery,
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator::unit_page(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            id,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, super::APPLICATION)
         .await?;
@@ -116,7 +143,8 @@ pub(crate) async fn unit_page<S: WebState>(
         shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
         id,
         unit,
-    }))
+    })
+    .into_response())
 }
 
 /// `GET /harbormaster/unit/view/<id>/`: the result, if the viewer sees
@@ -124,9 +152,21 @@ pub(crate) async fn unit_page<S: WebState>(
 pub(crate) async fn unit_view<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(id): Path<i64>,
-    uri: Uri,
-) -> Result<Page<UnitViewPage>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+    RawQuery(query): RawQuery,
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator::unit_view_page(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            id,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, super::APPLICATION)
         .await?;
@@ -172,5 +212,6 @@ pub(crate) async fn unit_view<S: WebState>(
         details_html,
         is_text,
         actions,
-    }))
+    })
+    .into_response())
 }

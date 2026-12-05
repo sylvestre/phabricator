@@ -3342,7 +3342,22 @@ async fn insert_buildable(test_db: &TestDatabase) {
                nameIndex) VALUES \
              ('PHID-HMBT-one', 'gtest', '', 'test_a', 'pass', 1.25, '{{}}', 1, 1, 'aaaaaaaaaaaa'), \
              ('PHID-HMBT-one', 'gtest', '', 'test_b', 'fail', 0.5, \
-               '{{\"details\":\"Expected <3>.\\\\nStack\"}}', 1, 1, 'bbbbbbbbbbbb')"
+               '{{\"details\":\"Expected <3>.\\\\nStack\"}}', 1, 1, 'bbbbbbbbbbbb'); \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildstep (id, phid, buildPlanPHID, \
+               className, details, dateCreated, dateModified, sequence, name, description, \
+               stepAutoKey) VALUES \
+             (1, 'PHID-HMCS-one', 'PHID-HMCP-try', \
+               'HarbormasterHTTPRequestBuildStepImplementation', '{{}}', 1, 1, 0, 'Run', \
+               'Runs the **tests**.', NULL); \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildartifact (id, phid, artifactType, \
+               artifactIndex, artifactKey, artifactData, dateCreated, dateModified, \
+               buildTargetPHID, isReleased) VALUES \
+             (1, 'PHID-HMBA-one', 'uri', 'aaaaaaaaaaaa', 'jobs', \
+               '{{\"uri\":\"https://ci.example/1\",\"name\":\"CI Jobs\",\"ui.external\":true}}', \
+               7, 8, 'PHID-HMBT-one', 0); \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildmessage (id, authorPHID, \
+               receiverPHID, type, isConsumed, dateCreated, dateModified) VALUES \
+             (1, '{BOB_PHID}', 'PHID-HMBT-one', 'fail', 1, 50, 50)"
         ))
         .await;
 }
@@ -3396,5 +3411,69 @@ Stack</div>"#,
         fallback_reason(&response),
         "a Harbormaster timeline with transactions"
     );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn buildable_results_and_builds_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    // Every lint message, in a box without background.
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/lint/1/",
+        &[
+            "<title>\u{267b} B1 \u{b7} Lint</title>",
+            r#"<a href="/B1" class="phui-crumb-view"><span class="phui-crumb-name"> B1</span> </a>"#,
+            r#"<span class="phui-header-header">B1Lint</span>"#,
+            r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr "><div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">Lint Messages</span>"#,
+            r#"<td class="pri">b.c:7</td>"#,
+        ],
+    )
+    .await;
+    // Every result, without "View All".
+    let page = text(get(&test_db, "/harbormaster/unit/1/", Some(ALICE)).await).await;
+    assert!(page.contains("<span class=\"phui-header-header\">B1 Unit Tests</span>"));
+    assert!(!page.contains("View All"), "{page}");
+    // A result alone, with its full details.
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/unit/view/2/",
+        &[
+            r#"<a href="/harbormaster/unit/1/" class="phui-crumb-view"><span class="phui-crumb-name"> Unit Tests</span> </a>"#,
+            r#"<span class="phui-header-header">TEST RESULT</span>"#,
+            r#"<div class="phui-property-list-view "><div class="phui-property-list-section">"#,
+            r#"<div class="phui-property-list-text-content"><div class="harbormaster-unit-details harbormaster-unit-details-text PhabricatorMonospaced">Expected &lt;3&gt;."#,
+            r#"<a href="/harbormaster/build/1/" class="phabricator-action-view-item">"#,
+        ],
+    )
+    .await;
+    // The build: its properties, its target's tabs and the step's
+    // description.
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/build/1/",
+        &[
+            "<title>\u{267b} Build 1</title>",
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-cubes phui-header-icon" data-meta="0_"#,
+            r#"<dd class="phui-property-list-value"><a href="/B1" class="phui-handle">B1: Diff 20</a> </dd>"#,
+            r#"<dd class="phui-property-list-value"><a href="/harbormaster/plan/1/" class="phui-handle">Plan 1 Try &lt;b&gt;</a> </dd>"#,
+            r#"<span class="phui-list-item-name">Configuration</span>"#,
+            r#"<dt class="phui-property-list-key">External Link </dt><dd class="phui-property-list-value"><a href="https://ci.example/1" target="_blank" rel="noreferrer">CI Jobs</a> </dd>"#,
+            "<p>Runs the <strong>tests</strong>.</p>",
+            r#"<td class="pri">jobs</td><td>URI</td>"#,
+            r#"<a href="/p/bob/" class="phui-handle phui-link-person">bob</a></td><td class="wide">fail</td><td>Consumed</td>"#,
+            r#"<a href="/harbormaster/build/restart/1/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+        ],
+    )
+    .await;
+    // Runs are of the build's generations.
+    let response = get(&test_db, "/harbormaster/build/1/0/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    let response = get(&test_db, "/harbormaster/build/1/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;
 }

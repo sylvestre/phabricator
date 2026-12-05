@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web::{self as harbormaster, Artifact, Log, Lookup, Step, Target};
 use phab_core::{Config, Phid, php};
 use phab_remarkup::Mode;
@@ -19,6 +20,7 @@ use crate::error::PageError;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::timeline::Entry;
 use crate::viewer::WebUser;
 use crate::{diff_html, remarkup, time};
@@ -146,7 +148,7 @@ fn php_number(number: &serde_json::Number) -> Result<String, PageError> {
 
 /// `ksort()` of variables: numeric keys compare as numbers, which isn't
 /// ported.
-fn sorted_variables(
+pub(super) fn sorted_variables(
     mut variables: Vec<(String, String)>,
 ) -> Result<Vec<(String, String)>, PageError> {
     if variables
@@ -159,7 +161,7 @@ fn sorted_variables(
     Ok(variables)
 }
 
-fn properties(map: &Map<String, Value>) -> Result<Vec<(String, String)>, PageError> {
+pub(super) fn properties(map: &Map<String, Value>) -> Result<Vec<(String, String)>, PageError> {
     map.iter()
         .map(|(key, value)| Ok((key.clone(), scalar(value)?)))
         .collect()
@@ -183,7 +185,7 @@ fn protocol(uri: &str) -> Result<Option<&str>, PageError> {
 }
 
 /// `HarbormasterURIArtifact::renderLink()`.
-fn uri_link(config: &Config, data: &Map<String, Value>) -> Result<String, PageError> {
+pub(super) fn uri_link(config: &Config, data: &Map<String, Value>) -> Result<String, PageError> {
     let Some(Value::String(uri)) = data.get("uri") else {
         return Err(PageError::Fallback("a URI artifact without URI"));
     };
@@ -462,7 +464,7 @@ async fn target_views<S: WebState>(
 
 /// `needBuildSteps()`: the steps of the targets the viewer can see, by
 /// PHID.
-async fn steps_of_targets(
+pub(super) async fn steps_of_targets(
     scope: &Scope,
     targets: &[Target],
 ) -> Result<HashMap<String, Step>, PageError> {
@@ -479,7 +481,7 @@ async fn steps_of_targets(
 }
 
 /// `buildHistoryTable()`: the runs, newest first, when there are several.
-fn history(min: i64, max: i64, shown: i64) -> Vec<(i64, bool)> {
+pub(super) fn history(min: i64, max: i64, shown: i64) -> Vec<(i64, bool)> {
     if min == max {
         return Vec::new();
     }
@@ -487,7 +489,7 @@ fn history(min: i64, max: i64, shown: i64) -> Vec<(i64, bool)> {
 }
 
 /// The ID in a path segment; PHP's route takes digits.
-fn digits(segment: &str) -> Option<i64> {
+pub(super) fn digits(segment: &str) -> Option<i64> {
     (!segment.is_empty() && segment.bytes().all(|byte| byte.is_ascii_digit()))
         .then(|| segment.parse().ok())
         .flatten()
@@ -497,22 +499,48 @@ fn digits(segment: &str) -> Option<i64> {
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(id): Path<String>,
+    (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<BuildPage>, PageError> {
-    render(state, viewer, &id, None, query, uri).await
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator::build_page(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            (&id, None),
+            query.as_deref(),
+        )
+        .await;
+    }
+    Ok(render(state, viewer, &id, None, query, uri)
+        .await?
+        .into_response())
 }
 
 /// `GET /harbormaster/build/{id}/{generation}/`.
 pub(crate) async fn show_run<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path((id, generation)): Path<(String, String)>,
+    (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<BuildPage>, PageError> {
-    render(state, viewer, &id, Some(&generation), query, uri).await
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator::build_page(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            (&id, Some(&generation)),
+            query.as_deref(),
+        )
+        .await;
+    }
+    Ok(render(state, viewer, &id, Some(&generation), query, uri)
+        .await?
+        .into_response())
 }
 
 async fn render<S: WebState>(

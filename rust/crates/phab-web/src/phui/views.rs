@@ -980,6 +980,8 @@ pub(crate) struct Header {
     pub(crate) href: Option<String>,
     /// `addClass()`.
     pub(crate) classes: Vec<String>,
+    /// `setSubheader()`, as HTML.
+    pub(crate) subheader: Option<String>,
 }
 
 impl Header {
@@ -1000,7 +1002,7 @@ impl Header {
         if self.profile {
             classes.push("phui-profile-header");
         }
-        if self.status.is_some() || self.policy.is_some() {
+        if self.status.is_some() || self.policy.is_some() || self.subheader.is_some() {
             classes.push("phui-header-tall");
         }
         let mut right = String::new();
@@ -1064,6 +1066,9 @@ impl Header {
             &Attrs::new().with("class", "phui-header-header"),
             Some(&format!("{}{text}", icon.unwrap_or_default())),
         );
+        if let Some(subheader) = &self.subheader {
+            left.push_str(&div("phui-header-subheader", subheader));
+        }
         if self.status.is_some() || self.policy.is_some() || !self.tags.is_empty() {
             // `renderPolicyProperty()` renders now; the status renders with
             // the subheader.

@@ -23,13 +23,13 @@ use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::object_curtain;
 use crate::page_handles::PageHandles;
-use crate::phui::layout::{StatusItem, Table, status_list};
+use crate::phui::layout::{StatusItem, Tab, Table, status_list, tab_group};
 use crate::phui::page::{self, Application, Chrome, Page};
 use crate::phui::views::{
     Action, Button, Crumb, Header, Icon, LazyHtml, ObjectBox, ObjectItem, ObjectList, Tag,
     property_list,
 };
-use crate::phui::{Attrs, Resources, TagView, timeline};
+use crate::phui::{Attrs, Resources, TagView, javelin_tag, timeline};
 use crate::search_page::Engine;
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -192,7 +192,18 @@ fn lint_box(
         )],
         ..Header::new("Lint Messages")
     };
-    let table = Table {
+    let table = lint_table(rows);
+    let mut lint_box = ObjectBox::new();
+    lint_box.header = Some(header);
+    lint_box.background = Some("phui-box-blue-property".to_owned());
+    lint_box.collapsed = true;
+    lint_box.children = Box::new(move |resources: &mut Resources| table.render(resources));
+    lint_box.render(resources)
+}
+
+/// `HarbormasterLintPropertyView::render()`.
+fn lint_table(rows: &[super::buildable::LintRow]) -> Table {
+    Table {
         headers: ["Severity", "Location", "Code", "Message"]
             .map(str::to_owned)
             .to_vec(),
@@ -210,13 +221,7 @@ fn lint_box(
             .collect(),
         zebra: true,
         ..Table::default()
-    };
-    let mut lint_box = ObjectBox::new();
-    lint_box.header = Some(header);
-    lint_box.background = Some("phui-box-blue-property".to_owned());
-    lint_box.collapsed = true;
-    lint_box.children = Box::new(move |resources: &mut Resources| table.render(resources));
-    lint_box.render(resources)
+    }
 }
 
 /// `HarbormasterUnitSummaryView`: the "Unit Tests" box with the worst
@@ -249,12 +254,16 @@ fn unit_table(resources: &mut Resources, summary: &UnitSummary) -> String {
         let mut name = format!("<a href=\"{}\">{}</a>", escape(&row.uri), escape(&row.name));
         if let Some(details) = &row.details_html {
             resources.require("harbormaster-css");
+            let mut details = details.clone();
+            if !row.is_text {
+                crate::remarkup::number_marks(resources, &mut details);
+            }
             let class = if row.is_text {
                 "harbormaster-unit-details harbormaster-unit-details-text PhabricatorMonospaced"
             } else {
                 "harbormaster-unit-details"
             };
-            name.push_str(&crate::phui::div(class, details));
+            name.push_str(&crate::phui::div(class, &details));
         }
         names.push(name);
     }
@@ -539,6 +548,895 @@ pub(crate) async fn buildable_page<S: WebState>(
         application: &HARBORMASTER,
         crumb_actions: Vec::new(),
         crumbs: crumbs(&[(&format!("B{id}"), None)]),
+        crumbs_border: true,
+        nav: None,
+        application_menu: ENGINE.navigation(None),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
+/// The checks of a page's request: query strings and the application.
+async fn check_request<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: Option<&str>,
+) -> Result<(), PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    viewer.require_application(state, super::APPLICATION).await
+}
+
+/// The buildable `B<id>` the viewer sees, and the targets of its builds'
+/// current runs (`needBuilds()`, `needTargets()`).
+async fn buildable_targets(scope: &Scope, id: i64) -> Result<Vec<Phid>, PageError> {
+    let request = scope.request();
+    let buildable = match harbormaster::buildable(&request, id)
+        .await
+        .map_err(method_error)?
+    {
+        Lookup::Visible(buildable) => buildable,
+        Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
+    };
+    let (_, targets) = super::buildable::builds_and_targets(&request, &buildable).await?;
+    Ok(targets.into_iter().map(|target| target.phid).collect())
+}
+
+/// A page of the buildable's results: a header and the result's box in
+/// the footer of a `PHUITwoColumnView`.
+async fn results_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (id, name, header): (i64, &str, String),
+    render: impl FnOnce(&mut Resources) -> String,
+) -> Result<Response, PageError> {
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let footer = render(&mut resources);
+    let header = Header::new(header).render(&mut resources);
+    let body = crate::phui::views::two_column_footer(&mut resources, &header, &footer);
+    let page = Page {
+        title: format!("B{id} \u{b7} {name}"),
+        application: &HARBORMASTER,
+        crumb_actions: Vec::new(),
+        crumbs: crumbs(&[(&format!("B{id}"), Some(format!("/B{id}"))), (name, None)]),
+        crumbs_border: true,
+        nav: None,
+        application_menu: ENGINE.navigation(None),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
+/// `GET /harbormaster/lint/<id>/` in the Phabricator style
+/// (`HarbormasterLintMessagesController`): every lint message.
+pub(crate) async fn lint_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: i64,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    check_request(state, viewer, query).await?;
+    let scope = Scope::new(state, viewer);
+    let targets = buildable_targets(&scope, id).await?;
+    let lint = if targets.is_empty() {
+        Vec::new()
+    } else {
+        super::buildable::lint(state, &targets, None).await?
+    };
+    results_page(
+        state,
+        viewer,
+        headers,
+        (id, "Lint", format!("B{id}Lint")),
+        move |resources| {
+            let table = lint_table(&lint);
+            let mut lint_box = ObjectBox::new();
+            lint_box.header_text = Some("Lint Messages".to_owned());
+            lint_box.children = Box::new(move |resources: &mut Resources| table.render(resources));
+            lint_box.render(resources)
+        },
+    )
+    .await
+}
+
+/// `GET /harbormaster/unit/<id>/` in the Phabricator style
+/// (`HarbormasterUnitMessageListController`): every result.
+pub(crate) async fn unit_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: i64,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    check_request(state, viewer, query).await?;
+    let scope = Scope::new(state, viewer);
+    let targets = buildable_targets(&scope, id).await?;
+    let messages = if targets.is_empty() {
+        Vec::new()
+    } else {
+        harbormaster::unit_messages(state.database(), &targets).await?
+    };
+    let summary =
+        super::unit::summary_with(state, &scope.viewer(), id, messages, (None, true)).await?;
+    results_page(
+        state,
+        viewer,
+        headers,
+        (id, "Unit Tests", format!("B{id} Unit Tests")),
+        move |resources| unit_box(resources, summary),
+    )
+    .await
+}
+
+/// `GET /harbormaster/unit/view/<id>/` in the Phabricator style
+/// (`HarbormasterUnitMessageViewController`): a result, if the viewer
+/// sees its target.
+pub(crate) async fn unit_view_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: i64,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    check_request(state, viewer, query).await?;
+    let scope = Scope::new(state, viewer);
+    let request = scope.request();
+    let message = harbormaster::unit_message(state.database(), id)
+        .await?
+        .ok_or(PageError::NotFound)?;
+    let target =
+        harbormaster::targets_by_phid(&request, std::slice::from_ref(&message.target_phid))
+            .await
+            .map_err(method_error)?
+            .pop()
+            .ok_or(PageError::NotFound)?;
+    let build = harbormaster::builds_by_phid(&request, std::slice::from_ref(&target.build_phid))
+        .await
+        .map_err(method_error)?
+        .pop()
+        .ok_or(PageError::Fallback("a visible target without its build"))?;
+    let buildable =
+        harbormaster::buildables_by_phid(&request, std::slice::from_ref(&build.buildable_phid))
+            .await
+            .map_err(method_error)?
+            .pop()
+            .ok_or(PageError::Fallback("a visible build without its buildable"))?;
+    let name = super::unit::display_name(&message)?;
+    let status = super::unit::result_status(&message.result);
+    let (details, is_text) =
+        super::unit::full_details_with(state, &scope.viewer(), &message, true).await?;
+    object_curtain::refuse_files_and_flags(state, viewer, &build.phid).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    // `buildPropertyListView()` builds the details' view
+    // (`newUnitMessageDetailsView()`), which requires its CSS before the
+    // page renders.
+    resources.require("harbormaster-css");
+    let action_list_id = resources.unique_id();
+    // The main column: the "TEST RESULT" box (`addPropertyList()`).
+    let run_at = chrome.datetime(message.date_created);
+    let mut unit_box = ObjectBox::new();
+    unit_box.header_text = Some("TEST RESULT".to_owned());
+    unit_box.background = Some("phui-box-blue-property".to_owned());
+    unit_box.children = Box::new(move |resources: &mut Resources| {
+        let mut list = property_list(resources, &[("Run At", escape(&run_at))]);
+        let icon = Icon::new("fa-file-text-o bluegrey").render(resources);
+        let mut details = details;
+        if !is_text {
+            crate::remarkup::number_marks(resources, &mut details);
+        }
+        let class = if is_text {
+            "harbormaster-unit-details harbormaster-unit-details-text PhabricatorMonospaced"
+        } else {
+            "harbormaster-unit-details"
+        };
+        let section = format!(
+            "{}{}",
+            crate::phui::div(
+                "phui-property-list-section-header",
+                &format!(
+                    "<span class=\"phui-property-list-section-header-icon\">{icon}Details</span>"
+                ),
+            ),
+            crate::phui::div(
+                "phui-property-list-text-content",
+                &crate::phui::div(class, &details)
+            ),
+        );
+        // The section's header and text go inside the list's section.
+        if let Some(at) = list.rfind("</div>") {
+            list.insert_str(at, &section);
+        }
+        crate::phui::div("phui-property-list-view ", &list)
+    });
+    let main = unit_box.render(&mut resources);
+    let actions = [Action {
+        icon: Some("fa-wrench".to_owned()),
+        ..Action::link("View Build", format!("/harbormaster/build/{}/", build.id))
+    }];
+    let side = curtain(&mut resources, &action_list_id, &actions);
+    let header = Header {
+        action_list_id: Some(action_list_id),
+        status: Some(status_tag(&status)),
+        ..Header::new(name.clone())
+    }
+    .render(&mut resources);
+    let body = crate::phui::views::two_column(&mut resources, &[], &main, &side, &header);
+    let buildable_id = buildable.id;
+    let page = Page {
+        title: format!("{name} \u{b7} B{buildable_id}"),
+        application: &HARBORMASTER,
+        crumb_actions: Vec::new(),
+        crumbs: crumbs(&[
+            (
+                &format!("B{buildable_id}"),
+                Some(format!("/B{buildable_id}")),
+            ),
+            (
+                "Unit Tests",
+                Some(format!("/harbormaster/unit/{buildable_id}/")),
+            ),
+            (&format!("Unit {id}"), None),
+        ]),
+        crumbs_border: true,
+        nav: None,
+        application_menu: ENGINE.navigation(None),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
+/// What a target's box shows, loaded before the page renders.
+struct TargetBox {
+    target: harbormaster::Target,
+    links: Vec<String>,
+    when: String,
+    status: Status,
+    /// The step's description, rendered (`PHUIRemarkupView`).
+    description: Option<String>,
+    details: Vec<(String, String)>,
+    variables: Vec<(String, String)>,
+    /// Key, type name and summary (HTML).
+    artifacts: Vec<(String, &'static str, String)>,
+    messages: Vec<harbormaster::Message>,
+    /// The logs' boxes: the hidden ones of empty logs render in the
+    /// controller, the others with the page.
+    logs: Vec<LogBox>,
+}
+
+/// A log's box, rendered or to render.
+enum LogBox {
+    Rendered(String),
+    Pending(super::build::LogView),
+}
+
+/// `when` of a target: when it was queued, started and completed, in the
+/// viewer's format.
+fn target_when(chrome: &Chrome, target: &harbormaster::Target, now: i64) -> String {
+    let relative = |duration| phab_app_people::profile::relative_time(duration, 2);
+    let started = target.started.filter(|started| *started != 0);
+    let mut when = Vec::new();
+    if let Some(started) = started {
+        if let Some(ended) = target.completed.filter(|completed| *completed != 0) {
+            when.push(format!("Completed at {}", chrome.datetime(ended)));
+            let duration = ended - started;
+            if duration == 0 {
+                when.push("Built instantly".to_owned());
+            } else {
+                when.push(format!("Built for {}", relative(duration)));
+            }
+        } else {
+            when.push(format!("Started at {}", chrome.datetime(started)));
+            let duration = now - started;
+            if duration != 0 {
+                when.push(format!("Running for {}", relative(duration)));
+            }
+        }
+    } else {
+        // PHP formats the start date, which there isn't.
+        when.push(format!(
+            "Queued at {}",
+            chrome.datetime(target.started.unwrap_or(0))
+        ));
+        let duration = now - target.dates.0;
+        if duration != 0 {
+            when.push(format!("Waiting for {}", relative(duration)));
+        }
+    }
+    escape(&when.join(" \u{b7} "))
+}
+
+/// A table of `AphrontTableView` with headers, column classes, rows and
+/// the text of an empty table.
+fn table(
+    headers: &[&str],
+    column_classes: Vec<&'static str>,
+    rows: Vec<Vec<Option<String>>>,
+    no_data: Option<&str>,
+) -> Table {
+    Table {
+        headers: headers.iter().map(|header| (*header).to_owned()).collect(),
+        column_classes,
+        rows,
+        zebra: true,
+        no_data: no_data.map(str::to_owned),
+        ..Table::default()
+    }
+}
+
+/// The box of a target: its header and the tabs of `PHUITabGroupView`.
+fn target_box(
+    resources: &mut Resources,
+    chrome: &Chrome,
+    handles: &PageHandles,
+    target: TargetBox,
+) -> Result<String, PageError> {
+    let header = Header {
+        icon: Some("fa-bullseye".to_owned()),
+        ..Header::new(harbormaster::target_name(&target.target))
+    };
+    let mut messages = Vec::new();
+    for message in &target.messages {
+        messages.push(vec![
+            Some(message.id.to_string()),
+            Some(handles.link(resources, &message.author_phid, false)?),
+            Some(escape(&message.kind)),
+            message.is_consumed.then(|| "Consumed".to_owned()),
+            Some(escape(&chrome.datetime(message.date_created))),
+        ]);
+    }
+    let TargetBox {
+        target,
+        links,
+        when,
+        status,
+        description,
+        details,
+        variables,
+        artifacts,
+        ..
+    } = target;
+    let mut target_box = ObjectBox::new();
+    target_box.header = Some(header);
+    target_box.background = Some("phui-box-blue-property".to_owned());
+    target_box.children = Box::new(move |resources: &mut Resources| {
+        let overview: crate::phui::views::Render<'_> = Box::new(move |resources| {
+            let mut properties = Vec::new();
+            if !links.is_empty() {
+                properties.push(("External Link", links.join("<br />")));
+            }
+            properties.push(("When", when));
+            // The status list renders with the property list.
+            resources.require("phui-property-list-view-css");
+            let status_view = status_list(
+                resources,
+                &[StatusItem {
+                    icon: Some((format!("{} {}", status.icon, status.color), None)),
+                    target: escape(&status.name),
+                    note: None,
+                    highlighted: false,
+                }],
+            );
+            properties.push(("Status", status_view));
+            let mut list = property_list(resources, &properties);
+            if let Some(description) = description {
+                let icon = Icon::new("fa-align-left bluegrey").render(resources);
+                let mut description = description;
+                crate::remarkup::number_marks(resources, &mut description);
+                let section = format!(
+                    "{}{}",
+                    crate::phui::div(
+                        "phui-property-list-section-header",
+                        &format!(
+                            "<span class=\"phui-property-list-section-header-icon\">{icon}\
+                             Description</span>"
+                        ),
+                    ),
+                    crate::phui::div(
+                        "phui-property-list-text-content",
+                        &crate::phui::div("phabricator-remarkup", &description)
+                    ),
+                );
+                if let Some(at) = list.rfind("</div>") {
+                    list.insert_str(at, &section);
+                }
+            }
+            list
+        });
+        let configuration: crate::phui::views::Render<'_> = Box::new(move |resources| {
+            let details: Vec<(&str, String)> = details
+                .iter()
+                .map(|(key, value)| (key.as_str(), escape(value)))
+                .collect();
+            property_list(resources, &details)
+        });
+        let variables: crate::phui::views::Render<'_> = Box::new(move |resources| {
+            table(
+                &["Key", "Value"],
+                vec!["pri right", "wide"],
+                variables
+                    .iter()
+                    .map(|(key, value)| vec![Some(escape(key)), Some(escape(value))])
+                    .collect(),
+                None,
+            )
+            .render(resources)
+        });
+        let artifacts: crate::phui::views::Render<'_> = Box::new(move |resources| {
+            table(
+                &["Key", "Type", "Summary"],
+                vec!["pri", "", "wide"],
+                artifacts
+                    .into_iter()
+                    .map(|(key, kind, summary)| {
+                        vec![Some(escape(&key)), Some(kind.to_owned()), Some(summary)]
+                    })
+                    .collect(),
+                Some("This target has no associated artifacts."),
+            )
+            .render(resources)
+        });
+        let messages: crate::phui::views::Render<'_> = Box::new(move |resources| {
+            table(
+                &["ID", "From", "Type", "Consumed", "Received"],
+                vec!["", "", "wide", "", "date"],
+                messages,
+                Some("No messages for this build target."),
+            )
+            .render(resources)
+        });
+        let target_id = target.id;
+        let target_phid = target.phid.as_str().to_owned();
+        let metadata: crate::phui::views::Render<'_> = Box::new(move |resources| {
+            property_list(
+                resources,
+                &[
+                    ("Build Target ID", target_id.to_string()),
+                    ("Build Target PHID", escape(&target_phid)),
+                ],
+            )
+        });
+        let tabs = [
+            ("overview", "Overview", overview),
+            ("configuration", "Configuration", configuration),
+            ("variables", "Variables", variables),
+            ("artifacts", "Artifacts", artifacts),
+            ("messages", "Messages", messages),
+            ("metadata", "Metadata", metadata),
+        ]
+        .into_iter()
+        .map(|(key, name, content)| Tab {
+            key: key.to_owned(),
+            name: name.to_owned(),
+            content,
+            color: None,
+        })
+        .collect();
+        tab_group(resources, tabs, "overview", false)
+    });
+    Ok(target_box.render(resources))
+}
+
+/// `buildLog()`'s box of a log: its header with the line counts, and its
+/// lines (`ShellLogView`).
+fn log_box(resources: &mut Resources, log: super::build::LogView) -> String {
+    let links: Vec<String> = log
+        .limits
+        .iter()
+        .map(|(label, uri)| match uri {
+            None => format!("<strong>{}</strong>", escape(label)),
+            Some(uri) => format!("<a href=\"{}\">{}</a>", escape(uri), escape(label)),
+        })
+        .collect();
+    let header = Header {
+        action_links: vec![view_all(
+            log.uri.clone(),
+            "fa-file-text-o",
+            "New View (Prototype)",
+        )],
+        subheader: Some(format!("<span>{} Lines</span>", links.join(" -  "))),
+        ..Header::new(log.title.clone())
+    };
+    let mut log_box = ObjectBox::new();
+    log_box.header = Some(header);
+    log_box.background = Some("phui-box-blue-property".to_owned());
+    log_box.children = Box::new(move |resources: &mut Resources| {
+        resources.require("phabricator-source-code-view-css");
+        resources.require("syntax-highlighting-css");
+        resources.init_behavior("phabricator-oncopy");
+        let rows: String = log
+            .lines
+            .iter()
+            .map(|(number, line)| {
+                format!(
+                    "<tr><th class=\"phabricator-source-line\">{number}</th><td \
+                     class=\"phabricator-source-code\">{}</td></tr>",
+                    escape(line)
+                )
+            })
+            .collect();
+        crate::phui::div(
+            "phabricator-source-code-container",
+            &format!(
+                "<table class=\"phabricator-source-code-view remarkup-code \
+                 PhabricatorMonospaced\">{rows}</table>"
+            ),
+        )
+    });
+    log_box.render(resources)
+}
+
+/// `GET /harbormaster/build/<id>/[<run>/]` in the Phabricator style
+/// (`HarbormasterBuildViewController`): the build, its runs and the
+/// targets of the run shown, with their logs.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP renders it in one method, whose order the metadata follows"
+)]
+pub(crate) async fn build_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (id, generation): (&str, Option<&str>),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    // `?l=`, the log lines, is the only parameter.
+    if form_urlencoded::parse(query.unwrap_or("").as_bytes()).any(|(key, _)| key != "l") {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    viewer
+        .require_application(state, super::APPLICATION)
+        .await?;
+    let id = super::build::digits(id).ok_or(PageError::NotFound)?;
+    let generation = match generation {
+        Some(generation) => Some(super::build::digits(generation).ok_or(PageError::NotFound)?),
+        None => None,
+    };
+    let limit = super::build::line_limit(query)?;
+    let scope = Scope::new(state, viewer);
+    let request = scope.request();
+    let build = match harbormaster::build(&request, id)
+        .await
+        .map_err(method_error)?
+    {
+        Lookup::Visible(build) => build,
+        Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
+    };
+    let view_policy = policy_name(
+        &build
+            .policies
+            .as_ref()
+            .ok_or(PageError::Fallback("builds without policies"))?
+            .view,
+    )?;
+    let plans = harbormaster::plans_by_phid(&request, std::slice::from_ref(&build.plan_phid))
+        .await
+        .map_err(method_error)?;
+    let builds = [build];
+    let states = super::build_states(state, &scope, &builds, &plans).await?;
+    let build_state = &states[0];
+    let build = &builds[0];
+    let mut max_generation = build.generation;
+    let min_generation = i64::from(max_generation != 0);
+    if build_state.pending == Some("x-restarting") {
+        max_generation += 1;
+    }
+    let generation = generation.unwrap_or(max_generation);
+    if generation < min_generation || generation > max_generation {
+        return Err(PageError::NotFound);
+    }
+    let history = super::build::history(min_generation, max_generation, generation);
+    let mut actions = Vec::new();
+    for command in super::Command::ALL {
+        actions.push(Action {
+            icon: Some(command.icon().to_owned()),
+            disabled: !build_state.can_send(command)?,
+            workflow: true,
+            ..Action::link(
+                command.build_name(),
+                format!("/harbormaster/build/{}/{id}/", command.key()),
+            )
+        });
+    }
+
+    // The targets of the run, with their steps, messages, artifacts and
+    // logs.
+    let targets = harbormaster::targets_of_builds(
+        &request,
+        std::slice::from_ref(&build.phid),
+        Some(generation),
+    )
+    .await
+    .map_err(method_error)?;
+    let steps = super::build::steps_of_targets(&scope, &targets).await?;
+    let target_phids: Vec<Phid> = targets.iter().map(|target| target.phid.clone()).collect();
+    let mut messages = if target_phids.is_empty() {
+        Vec::new()
+    } else {
+        harbormaster::messages(state.database(), &target_phids, false).await?
+    };
+    // `HarbormasterBuildMessageQuery`: newest first.
+    messages.reverse();
+    let mut artifacts = if target_phids.is_empty() {
+        Vec::new()
+    } else {
+        harbormaster::artifacts_of_targets(&request, &target_phids)
+            .await
+            .map_err(method_error)?
+    };
+    artifacts.sort_by(|left, right| left.key.cmp(&right.key));
+    let logs = if target_phids.is_empty() {
+        Vec::new()
+    } else {
+        harbormaster::logs_of_targets(&request, &target_phids)
+            .await
+            .map_err(method_error)?
+    };
+    let authors: Vec<Phid> = messages
+        .iter()
+        .map(|message| message.author_phid.clone())
+        .collect();
+    let message_handles = PageHandles::load(state, viewer, &authors).await?;
+    let handles = property_handles(
+        state,
+        &scope,
+        &[build.buildable_phid.clone(), build.plan_phid.clone()],
+    )
+    .await?;
+    let base_uri = format!("/harbormaster/build/{id}/{generation}/");
+    let mut loaded = Vec::new();
+    for target in targets {
+        let target_artifacts: Vec<&harbormaster::Artifact> = artifacts
+            .iter()
+            .filter(|artifact| artifact.target_phid == target.phid)
+            .collect();
+        let mut rows = Vec::new();
+        for artifact in &target_artifacts {
+            if artifact.kind != "uri" {
+                return Err(PageError::Fallback("artifacts other than URIs"));
+            }
+            rows.push((
+                artifact.key.clone(),
+                "URI",
+                super::build::uri_link(state.config(), &artifact.data)?,
+            ));
+        }
+        let step = steps
+            .get(&target.step_phid)
+            .ok_or(PageError::Fallback("targets of deleted steps"))?;
+        let description = if step.description.is_empty() {
+            None
+        } else {
+            Some(
+                crate::remarkup::render_phui(state, &scope.viewer(), &[step.description.as_str()])
+                    .await?
+                    .remove(0),
+            )
+        };
+        let mut variables = target.variables.clone();
+        variables
+            .entry("target.phid".to_owned())
+            .or_insert_with(|| serde_json::Value::String(target.phid.as_str().to_owned()));
+        let mut target_logs = Vec::new();
+        for log in logs.iter().filter(|log| log.target_phid == target.phid) {
+            target_logs.push(super::build::log_view(state, log, limit, &base_uri).await?);
+        }
+        loaded.push((
+            TargetBox {
+                links: super::build::external_links(state.config(), &target_artifacts)?,
+                when: String::new(),
+                status: status::target(&target.status),
+                description,
+                details: super::build::properties(&target.details)?,
+                variables: super::build::sorted_variables(super::build::properties(&variables)?)?,
+                artifacts: rows,
+                messages: messages
+                    .iter()
+                    .filter(|message| message.receiver_phid == target.phid)
+                    .cloned()
+                    .collect(),
+                logs: Vec::new(),
+                target,
+            },
+            target_logs,
+        ));
+    }
+    empty_timeline(state, TransactionTable::Build, &build.phid).await?;
+    object_curtain::refuse_files_and_flags(state, viewer, &build.phid).await?;
+    let buildable_id =
+        harbormaster::buildables_by_phid(&request, std::slice::from_ref(&build.buildable_phid))
+            .await
+            .map_err(method_error)?
+            .pop()
+            .ok_or(PageError::Fallback("a visible build without its buildable"))?
+            .id;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    // The controller: the curtain's action list, then the logs' IDs.
+    let mut resources = Resources::new(0);
+    resources.require("harbormaster-css");
+    let action_list_id = resources.unique_id();
+    // `buildLog()` renders the boxes of empty logs, hidden, and the link
+    // showing them.
+    let mut boxes = Vec::new();
+    for (mut target_box, target_logs) in loaded {
+        target_box.when = target_when(&chrome, &target_box.target, state.now());
+        let mut shown = Vec::new();
+        let mut empty = Vec::new();
+        for (log, is_empty) in target_logs {
+            if is_empty {
+                let id = resources.unique_id();
+                let rendered = log_box(&mut resources, log);
+                shown.push(LogBox::Rendered(format!(
+                    "<div style=\"display: none\" id=\"{id}\">{rendered}</div>"
+                )));
+                empty.push(id);
+            } else {
+                shown.push(LogBox::Pending(log));
+            }
+        }
+        let expand = if empty.is_empty() {
+            None
+        } else {
+            let hide_id = resources.unique_id();
+            resources.init_behavior("phabricator-reveal-content");
+            let count = empty.len();
+            let link = javelin_tag(
+                &mut resources,
+                "a",
+                Attrs::new()
+                    .with("href", "#")
+                    .with("sigil", "reveal-content")
+                    .with(
+                        "meta",
+                        json!({"showIDs": empty, "hideIDs": [hide_id.clone()]}),
+                    ),
+                Some("Show all logs."),
+            );
+            // The English translation doesn't pluralize it.
+            Some(format!(
+                "<div id=\"{hide_id}\" class=\"harbormaster-empty-logs-are-hidden\">{count} \
+                 empty logs are hidden. {link}</div>"
+            ))
+        };
+        target_box.logs = shown;
+        boxes.push((target_box, expand));
+    }
+
+    // The main column: the warning of older runs, the properties, the
+    // history, the targets with their logs and the timeline.
+    let mut main = String::new();
+    if generation < max_generation {
+        main.push_str(&crate::phui::layout::info_view_icon(
+            &mut resources,
+            "warning",
+            None,
+            Some(&format!(
+                "You are viewing an older run of this build. <a \
+                 href=\"/harbormaster/build/{id}/\">View Current Build</a>"
+            )),
+        ));
+    }
+    let properties = vec![
+        (
+            "Buildable",
+            handles.link(&mut resources, &build.buildable_phid, false)?,
+        ),
+        (
+            "Build Plan",
+            handles.link(&mut resources, &build.plan_phid, false)?,
+        ),
+    ];
+    let mut properties_box = ObjectBox::new();
+    properties_box.header_text = Some("Properties".to_owned());
+    properties_box.background = Some("phui-box-blue-property".to_owned());
+    properties_box.children =
+        Box::new(move |resources: &mut Resources| property_list(resources, &properties));
+    main.push_str(&properties_box.render(&mut resources));
+    if !history.is_empty() {
+        let table = Table {
+            column_classes: vec!["pri wide"],
+            rows: history
+                .iter()
+                .map(|(run, _)| {
+                    vec![Some(format!(
+                        "<a href=\"/harbormaster/build/{id}/{run}/\">Run {run}</a>"
+                    ))]
+                })
+                .collect(),
+            row_classes: history
+                .iter()
+                .map(|(_, shown)| shown.then(|| "highlighted".to_owned()))
+                .collect(),
+            zebra: true,
+            ..Table::default()
+        };
+        let mut history_box = ObjectBox::new();
+        history_box.header_text = Some("History".to_owned());
+        history_box.background = Some("phui-box-blue-property".to_owned());
+        history_box.collapsed = true;
+        history_box.children = Box::new(move |resources: &mut Resources| table.render(resources));
+        main.push_str(&history_box.render(&mut resources));
+    }
+    for (mut target, expand) in boxes {
+        let logs = std::mem::take(&mut target.logs);
+        main.push_str(&target_box(
+            &mut resources,
+            &chrome,
+            &message_handles,
+            target,
+        )?);
+        if let Some(expand) = expand {
+            main.push_str(&expand);
+        }
+        for log in logs {
+            match log {
+                LogBox::Rendered(html) => main.push_str(&html),
+                LogBox::Pending(log) => main.push_str(&log_box(&mut resources, log)),
+            }
+        }
+    }
+    main.push_str(&timeline::render(
+        &mut resources,
+        &chrome,
+        &[],
+        &json!([]),
+        true,
+    ));
+    let side = curtain(&mut resources, &action_list_id, &actions);
+    let header = Header {
+        icon: Some("fa-cubes".to_owned()),
+        action_list_id: Some(action_list_id),
+        status: Some(status_tag(&status::build(build_state.pending_status()))),
+        policy: Some((
+            build.phid.as_str().to_owned(),
+            view_policy.0.to_owned(),
+            view_policy.1.to_owned(),
+        )),
+        ..Header::new(format!("Build {id}"))
+    }
+    .render(&mut resources);
+    let body = crate::phui::views::two_column(&mut resources, &[], &main, &side, &header);
+    let page = Page {
+        title: format!("Build {id}"),
+        application: &HARBORMASTER,
+        crumb_actions: Vec::new(),
+        crumbs: crumbs(&[
+            (
+                &format!("B{buildable_id}"),
+                Some(format!("/B{buildable_id}")),
+            ),
+            (&format!("Build {id}"), None),
+        ]),
         crumbs_border: true,
         nav: None,
         application_menu: ENGINE.navigation(None),
