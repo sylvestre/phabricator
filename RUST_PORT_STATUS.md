@@ -2632,3 +2632,78 @@ data, most changesets of the Mozilla sample with review comments).
     (the views' context comes from the revision), suggestions on lines before the first (PHP's
     `array_slice()` counts from the end), comments whose context PHP fails to read, and line
     maps PHP hasn't cached.
+
+## 2026-12-08: comment dialogs, the authors' pages, policy explanations, help and read-only pages in the Phabricator style
+
+The survey's rows 20, 12, 13, 15 and 14, and part of row 21 (2026-12-05 evening), in that
+order; the table says what each row leaves.
+
+- **Comment dialogs** (`transactions.rs`), as pages under the transactions' application crumb:
+  "Edit Comment" (the full width form of the remarkup control, `phui::form::full_width_layout_view()`),
+  "Remove Comment", "Raw Comment" (the dialog without a submit URI, its `anchor` hidden input and
+  a read only text area: `Control::TextArea` gained its read only state and always renders its
+  class, as PHP does), and "Comment History": the full width, flush dialog
+  (`Dialog::width_full`, `Dialog::flush`) of the comment's versions as the revision timeline's
+  events (`revision_view::timeline::comment_history()`: the transaction cloned per version, with
+  the version's date and content source, no menu or "Edited", no pager, and the markup engine
+  without a context object, so mentions' hovercards have no `contextPHID`; the comments' markup
+  rendering is now `render_comments()`, shared with the timeline). The custom policy of a policy
+  transaction (`/transactions/{old,new}/`) is the "Custom Policy" dialog with
+  `system::policy::RulesView`: `PhabricatorPolicyRulesView` in PHP's markup (`Icon::text`,
+  `PHUIIconView::setText()`, and the inline handle lists). Left to PHP: inline comments'
+  histories, deleted or removed comments, comments signed with MFA, more than four versions
+  (PHP hides older ones), requests with parameters, the Ajax dialogs and the posts.
+- **The authors' pages**: `/differential/diff/create/` and `/differential/revision/update/<id>/`
+  (`diff_create.rs`): the Lando warning (the option's default is an empty string: `href=""`),
+  the multipart form (`form_view_encoded()`, `Control::File`, the repository tokenizer with its
+  token, the view policy control of a new diff, `/policy/edit/type/DIFF/`), Arcanist's notice
+  and, for an update, the revision's handle and "Continue"; the form's error pages (an empty
+  diff, Rust's repository field) go to PHP before writing. `/differential/revision/attach/<diff>/to/<id>/`
+  (`revision_edit_page.rs`): "Update Revision", the `update[]` handles control
+  (`Control::Handles`), the instructions, the comment, "Save Changes" and the divider
+  (`Control::Divider`) before the edit fields. `/differential/diff/<id>/changesets/`
+  (`diff_page.rs`): `search_page::Engine` now takes an object's URIs and crumbs (a lifetime
+  instead of `'static`), and `search_page::Query` a table's results (the box collapses) and the
+  controller's application menu (Differential's revisions); diffs without a revision are PHP's
+  fatal error.
+- **Policy explanations** (`system/policy.rs`): applications' (with a custom policy's rules,
+  which render as the controller builds the section, before the dialog:
+  `revision_edit_page::application_dialog_page_in()` takes those resources) and revisions'
+  (`/policy/explain/PHID-DREV-.../`, now routed in `rust/nginx/rust-web.conf` with a check in
+  `test-nginx-routing.sh`): the repository's view capability as a tag, the special rules and
+  the object section. The custom policy dialog (`/policy/edit/...`) is an Ajax dialog: as a page
+  PHP fails ("Attempting to add more metadata after metadata has been locked"), left to PHP.
+- **`/notification/clear/`** (`notification_panel.rs`): the dialog, whose text is the body's
+  child, with `chronoKey`. **`/help/documentation/<application>/`** (`system/help.rs`): the help
+  menu's items, its divider an empty item; `/help/keyboardshortcut/` as a page is PHP's `400`.
+  **`/readonly/<reason>/`** (`system/readonly.rs`): the dialog; `pht()` with an HTML argument
+  leaves its format's quotes unescaped (fixed in the modern page too).
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database (its
+  own MySQL, PHP from the `phabricator-phabricator` image, nginx with `rust/nginx`, the Rust
+  service with Pygments 2.19.2, run as the repositories' user), as alice, emilio, valentin and
+  bob: the four comment dialogs of all 324 commented transactions (alice 147 same of the history,
+  323 edit, the others the inline comments' histories, the removed comment and revisions they
+  can't see: PHP's); on the copy only, comments edited through PHP's controller (code blocks,
+  mentions, lists, four versions, an emptied one: PHP's) and policy transactions to custom
+  policies (users, projects, deny rules); the update form of all 67 revisions (alice 65 same,
+  the others 56–58), the changesets of all 165 diffs (alice 152, the others 142–144), attaching
+  diffs of alice, bob and others; the explanations of 34 application capabilities (all same for
+  each viewer) and of both capabilities of all 67 revisions (alice 128, emilio and valentin 112,
+  bob 116 same; the others revisions they can't see and a custom policy naming a project which
+  doesn't exist); the help of 30 applications; the clear dialog with and without unread
+  notifications. Full `page-compare.py --style phabricator` runs: without R2 imported, alice 446
+  same, 28 PHP's, 6 different; emilio and valentin 309/107/4; bob 231/74/2; with `--imported`
+  (R2 imported on the copy), alice 459/29/6, emilio and valentin 327/103/4, bob 245/74/2. The
+  differences are the known D9115 emoji of the copy's data, and `/p/bob/` and `/p/emilio/`,
+  whose recent activity holds a comment the checks above edited on the copy: the feed story
+  shows the comment's latest version in Rust, PHP's the original one (open, below).
+  Workspace tests with MySQL: 1902 passed.
+- `page-compare.py` lists the new pages (`COMMENT_DIALOG_PAGES`, `AUTHOR_PAGES`,
+  `POLICY_EXPLAIN_PAGES`, `NOTIFICATION_CLEAR_PAGES`, `HELP_PAGES`, `READ_ONLY_PAGES`), for
+  every viewer.
+- Open: the feed builder renders an edited comment's latest version where PHP's feed story
+  shows the version the story was published with; the development data has no edited comment
+  in a story, so this only shows on a copy whose comments were edited.
+- Left to PHP, and why: rows 16–19 and the rest of row 21 are not started; row 18 has no
+  dashboards or portals in the development data, and row 19's "Referenced Files" dialog only
+  five attachments, all of a repository.
