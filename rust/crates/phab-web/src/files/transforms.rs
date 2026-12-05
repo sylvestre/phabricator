@@ -6,7 +6,8 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_files::{self as files, File};
 use phab_core::Phid;
 use phab_db::{DbError, rows};
@@ -15,9 +16,9 @@ use super::{APPLICATION, load_visible};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
-use crate::response::Page;
 use crate::state::WebState;
-use crate::system::{Body, PageBuilder, Section, SystemPage, Table};
+use crate::style::Style;
+use crate::system::{Body, PageBuilder, Section, Table};
 use crate::viewer::WebUser;
 
 /// `PhabricatorFileTransform::getAllTransforms()`: the transforms of
@@ -97,14 +98,130 @@ async fn transformed_files(
     Ok((sources, made_by_key))
 }
 
+/// `PHUIHandleView` of a handle (`renderHandle()`): its link, without a
+/// hovercard; objects the viewer can't see go to PHP.
+fn handle_view(handle: &harbormaster::Handle) -> Result<String, PageError> {
+    let uri = handle.uri.as_deref().ok_or(PageError::Fallback(
+        "a transform of a file the viewer can't see",
+    ))?;
+    let mut classes = String::from("phui-handle");
+    if handle.closed {
+        classes.push_str(" handle-status-closed");
+    }
+    Ok(format!(
+        "<a href=\"{}\" class=\"{classes}\">{}</a>",
+        escape(uri),
+        escape(&handle.full_name)
+    ))
+}
+
+/// The page in the Phabricator style: the header, then the boxes of the
+/// tables (blue, collapsed), in the footer of a two column view.
+fn phabricator_page<S: WebState>(
+    state: &S,
+    chrome: &crate::phui::page::Chrome,
+    headers: &HeaderMap,
+    (file, title): (&File, &str),
+    source_rows: Vec<Vec<String>>,
+    transform_rows: Vec<Vec<String>>,
+) -> Result<Response, PageError> {
+    use crate::phui::layout::Table;
+    use crate::phui::page::{self, Page as PhuiPage};
+    use crate::phui::views::{Crumb, Header, ObjectBox, two_column_footer};
+
+    let mut resources = crate::phui::Resources::new(0);
+    let header = Header {
+        icon: Some("fa-arrows-alt".to_owned()),
+        ..Header::new(title)
+    }
+    .render(&mut resources);
+    let table_box = |resources: &mut crate::phui::Resources, name: &str, table: Table| {
+        let mut table_box = ObjectBox::new();
+        table_box.header_text = Some(name.to_owned());
+        table_box.background = Some("phui-box-blue-property".to_owned());
+        table_box.collapsed = true;
+        table_box.children =
+            Box::new(move |resources: &mut crate::phui::Resources| table.render(resources));
+        table_box.render(resources)
+    };
+    let options = |rows: Vec<Vec<String>>| -> Vec<Vec<Option<String>>> {
+        rows.into_iter()
+            .map(|row| row.into_iter().map(Some).collect())
+            .collect()
+    };
+    let sources = Table {
+        headers: vec!["Key".to_owned(), "Source".to_owned()],
+        column_classes: vec!["", "wide"],
+        rows: options(source_rows),
+        zebra: true,
+        no_data: Some("This file was not created by transforming another file.".to_owned()),
+        ..Table::default()
+    };
+    let transforms = Table {
+        headers: ["Name", "Key", "Supported", "Transform", "View"]
+            .iter()
+            .map(|header| (*header).to_owned())
+            .collect(),
+        column_classes: vec!["wide", "", "", "", "action"],
+        rows: options(transform_rows),
+        zebra: true,
+        ..Table::default()
+    };
+    let mut footer = table_box(&mut resources, "File Sources", sources);
+    footer.push_str(&table_box(
+        &mut resources,
+        "Available Transforms",
+        transforms,
+    ));
+    let body = two_column_footer(&mut resources, &header, &footer);
+    let monogram = file.monogram();
+    let files = &super::search::FILES;
+    let page = PhuiPage {
+        title: title.to_owned(),
+        application: files,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: files.name.to_owned(),
+                href: Some("/file/".to_owned()),
+                icon: Some(files.icon.to_owned()),
+            },
+            Crumb {
+                href: Some(format!("/{monogram}")),
+                name: monogram,
+                icon: None,
+            },
+            Crumb {
+                name: "Transforms".to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: None,
+        application_menu: super::search::ENGINE.navigation(None),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
 /// `GET /file/transforms/{id}/`.
 pub(crate) async fn transforms<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(id): Path<i64>,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
     let state = state.as_ref();
+    let phabricator = style == Style::Phabricator;
     viewer.require_application(state, APPLICATION).await?;
     crate::system::no_query(&uri)?;
     let database = state.database();
@@ -127,15 +244,18 @@ pub(crate) async fn transforms<S: WebState>(
     }
     let handles = harbormaster::load_handles(state, &Scope::new(state, &viewer), &phids).await?;
 
+    let link = |phid: &Phid| -> Result<String, PageError> {
+        let handle = harbormaster::handle(&handles, phid);
+        if phabricator {
+            handle_view(handle)
+        } else {
+            Ok(handle.link_html())
+        }
+    };
     let source_rows = sources
         .iter()
-        .map(|(transform, phid)| {
-            vec![
-                escape(transform),
-                harbormaster::handle(&handles, phid).link_html(),
-            ]
-        })
-        .collect();
+        .map(|(transform, phid)| Ok(vec![escape(transform), link(phid)?]))
+        .collect::<Result<Vec<_>, PageError>>()?;
     let supported = can_transform(&file, config);
     let transform_rows = TRANSFORMS
         .iter()
@@ -152,18 +272,26 @@ pub(crate) async fn transforms<S: WebState>(
             } else {
                 ("<em>No</em>".to_owned(), "<em>None</em>".to_owned())
             };
-            let made = made_by_key
-                .iter()
-                .find(|(known, _)| known == key)
-                .map_or_else(
-                    || "<em>None</em>".to_owned(),
-                    |(_, phid)| harbormaster::handle(&handles, phid).link_html(),
-                );
-            vec![escape(name), escape(key), can_apply, made, view]
+            let made = match made_by_key.iter().find(|(known, _)| known == key) {
+                Some((_, phid)) => link(phid)?,
+                None => "<em>None</em>".to_owned(),
+            };
+            Ok(vec![escape(name), escape(key), can_apply, made, view])
         })
-        .collect();
+        .collect::<Result<Vec<_>, PageError>>()?;
 
     let title = format!("{} Transforms", file.name);
+    if phabricator {
+        let chrome = crate::phui::page::Chrome::load(state, &viewer, &headers).await?;
+        return phabricator_page(
+            state,
+            &chrome,
+            &headers,
+            (&file, &title),
+            source_rows,
+            transform_rows,
+        );
+    }
     Ok(PageBuilder::new(title)
         .icon("fa-arrows-alt")
         .section(Section::new(
@@ -182,5 +310,6 @@ pub(crate) async fn transforms<S: WebState>(
                 empty: "No data available.".to_owned(),
             }),
         ))
-        .build(state, &viewer, &uri))
+        .build(state, &viewer, &uri)
+        .into_response())
 }

@@ -412,8 +412,12 @@ HERALD_CREATE_PAGES = [
     "/herald/create/?adapter=differential&type=object",
 ]
 
+# The transforms of files: images, the favicons made of them, and files
+# which can't be transformed.
+FILE_TRANSFORM_PAGES = [f"/file/transforms/{id}/" for id in (1, 42, 43, 45, 46, 47, 49)]
+
 # The survey's rows ported on 2026-12-09, for every viewer.
-LATER_SURVEY_PAGES = DASHBOARD_PAGES + HERALD_CREATE_PAGES
+LATER_SURVEY_PAGES = DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES
 
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):

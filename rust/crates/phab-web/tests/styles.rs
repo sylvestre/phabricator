@@ -5013,3 +5013,43 @@ async fn herald_rule_creation_renders_in_the_phabricator_style() {
     assert_eq!(response.status(), StatusCode::FOUND);
     test_db.drop_databases().await;
 }
+
+/// A file's transforms: the image a thumbnail was made from, and what an
+/// image or another file can be made into.
+#[tokio::test]
+async fn file_transforms_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_files(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file_transformedfile (originalPHID, transform, \
+               transformedPHID, dateCreated, dateModified) VALUES \
+             ('PHID-FILE-pixel', 'preview', 'PHID-FILE-blob', 1, 1)",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/file/transforms/2/",
+        &[
+            "<title>\u{21ea} pixel &lt;1&gt;.png Transforms</title>",
+            r#"<a href="/F2" class="phui-crumb-view"><span class="phui-crumb-name"> F2</span> </a>"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-arrows-alt phui-header-icon" data-meta="0_0" aria-hidden="true"></span>pixel &lt;1&gt;.png Transforms</span>"#,
+            r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-object-box-collapsed phui-box-blue-property ">"#,
+            r#"<tr class="no-data"><td colspan="2">This file was not created by transforming another file.</td></tr>"#,
+            r#"<tr class="alt"><td class="wide">Preview (220px)</td><td>preview</td><td>Yes</td><td><a href="/F3" class="phui-handle">F3: blob.bin</a></td><td class="action"><a class="small button button-grey" href=""#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/file/transforms/3/",
+        &[
+            r#"<tr><td>preview</td><td class="wide"><a href="/F2" class="phui-handle">F2: pixel &lt;1&gt;.png</a></td></tr>"#,
+            r#"<td>profile</td><td><em>No</em></td><td><em>None</em></td><td class="action"><em>None</em></td>"#,
+        ],
+    )
+    .await;
+    test_db.drop_databases().await;
+}
