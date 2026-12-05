@@ -64,16 +64,7 @@ pub(crate) fn process(
         || parse.generated_path
         || view::has_generated_attribute(&changeset.metadata);
 
-    let rows = |lines: &[Option<Line>]| -> Result<Vec<(i64, Option<LineSpec>)>, PageError> {
-        lines
-            .iter()
-            .enumerate()
-            .map(|(row, line)| {
-                let row = i64::try_from(row).map_err(|_| failed("huge changesets"))?;
-                Ok((row, line.as_ref().map(line_spec)))
-            })
-            .collect()
-    };
+    let (old_offsets, new_offsets) = hunk_first_lines(changeset);
     let mut cache = ParseCache {
         visible: visible
             .iter()
@@ -81,8 +72,8 @@ pub(crate) fn process(
             .filter(|(_, shown)| **shown)
             .map(|(row, _)| i64::try_from(row).map_err(|_| failed("huge changesets")))
             .collect::<Result<HashSet<_>, _>>()?,
-        old: rows(&parser.old_lines)?,
-        new: rows(&parser.new_lines)?,
+        old: rows(&parser.old_lines, &old_offsets)?,
+        new: rows(&parser.new_lines, &new_offsets)?,
         depth_only: intraline
             .depth_only
             .iter()
@@ -148,8 +139,64 @@ pub(crate) fn process(
     Ok(cache)
 }
 
-/// The cached form of a parsed line.
-fn line_spec(line: &Line) -> LineSpec {
+/// The rows of a side, as the cache keeps them; `offsets` are the lines
+/// PHP holds as strings.
+fn rows(
+    lines: &[Option<Line>],
+    offsets: &HashSet<i64>,
+) -> Result<Vec<(i64, Option<LineSpec>)>, PageError> {
+    lines
+        .iter()
+        .enumerate()
+        .map(|(row, line)| {
+            let row = i64::try_from(row).map_err(|_| failed("huge changesets"))?;
+            Ok((
+                row,
+                line.as_ref()
+                    .map(|line| line_spec(line, offsets.contains(&line.line))),
+            ))
+        })
+        .collect()
+}
+
+/// The lines `parseHunksForLineData()` numbers from a hunk's offset, on
+/// the old and the new side: the first each hunk has on a side. PHP holds
+/// them as strings (the offsets, as MySQL or the diff parser gives them),
+/// and the lines after them as the integers it counts.
+fn hunk_first_lines(changeset: &Changeset) -> (HashSet<i64>, HashSet<i64>) {
+    let mut old = HashSet::new();
+    let mut new = HashSet::new();
+    for hunk in &changeset.hunks {
+        let (mut has_old, mut has_new) = (false, false);
+        let mut previous = b' ';
+        for line in hunk.changes.split_inclusive('\n') {
+            let mut kind = line.as_bytes().first().copied().unwrap_or(b' ');
+            if kind == b'\\' {
+                kind = previous;
+            }
+            match kind {
+                b'+' => has_new = true,
+                b'-' => has_old = true,
+                _ => {
+                    has_old = true;
+                    has_new = true;
+                }
+            }
+            previous = kind;
+        }
+        if has_old {
+            old.insert(hunk.old_offset);
+        }
+        if has_new {
+            new.insert(hunk.new_offset);
+        }
+    }
+    (old, new)
+}
+
+/// The cached form of a parsed line, whose number PHP holds as a string
+/// when `is_text`.
+fn line_spec(line: &Line, is_text: bool) -> LineSpec {
     LineSpec {
         kind: line.kind.map(|kind| {
             match kind {
@@ -160,6 +207,7 @@ fn line_spec(line: &Line) -> LineSpec {
             .to_owned()
         }),
         line: Some(line.line),
+        line_is_text: Some(is_text),
         text: line.text.clone(),
     }
 }
@@ -442,6 +490,40 @@ pub(crate) fn replace_tabs_with_spaces(line: &[u8], tab_width: usize) -> Vec<u8>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hunks_number_their_first_lines_from_their_offsets() {
+        let hunk = |old_offset, new_offset, changes: &str| phab_diff::Hunk {
+            old_offset,
+            old_len: 0,
+            new_offset,
+            new_len: 0,
+            changes: changes.to_owned(),
+        };
+        let changeset = Changeset {
+            id: 1,
+            phid: None,
+            diff_id: 1,
+            old_file: None,
+            filename: "a".to_owned(),
+            away_paths: Vec::new(),
+            change_type: phab_diff::ChangeType::Change,
+            file_type: phab_diff::FileType::Text,
+            metadata: serde_json::Value::Null,
+            old_properties: serde_json::Value::Null,
+            new_properties: serde_json::Value::Null,
+            add_lines: 0,
+            del_lines: 0,
+            hunks: vec![
+                hunk(3, 3, " a\n-b\n+c\n"),
+                hunk(10, 10, "+d\n\\ No newline at end of file\n"),
+                hunk(20, 21, "-e\n"),
+            ],
+        };
+        let (old, new) = hunk_first_lines(&changeset);
+        assert_eq!(old, HashSet::from([3, 20]));
+        assert_eq!(new, HashSet::from([3, 10]));
+    }
 
     fn segments(spec: &[(SegmentKind, usize)]) -> Vec<Segment> {
         spec.iter()

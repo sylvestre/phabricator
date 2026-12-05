@@ -81,7 +81,10 @@ async fn cached_markup<S: WebState>(
 /// and PHP numbers no metadata for them. Replaces the `early` marks of
 /// `output` with them; without a cache entry, leaves the marks for
 /// [`crate::remarkup::number_all_marks()`] (PHP renders the blocks then).
-fn cached_early_ids(cached: Option<&CachedMarkup>, output: &mut String) -> Result<(), PageError> {
+pub(crate) fn cached_early_ids(
+    cached: Option<&CachedMarkup>,
+    output: &mut String,
+) -> Result<(), PageError> {
     let Some(cached) = cached else {
         return Ok(());
     };

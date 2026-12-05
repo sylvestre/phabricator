@@ -95,6 +95,8 @@ async fn setup() -> Option<TestDatabase> {
         "harbormaster",
         "search",
         "worker",
+        "draft",
+        "cache",
     ])
     .await?;
     test_db
@@ -640,33 +642,47 @@ async fn ajax_requests_rust_cannot_answer_go_to_php() {
     let path = format!("{}&highlight=c", ajax_path("101", None));
     assert_eq!(reason(path).await, "view state changes");
 
-    // An inline comment on the file, here or on another diff.
+    // Inline comments with policies PHP's query filters, or deleted ones.
     test_db
         .execute(
             "INSERT INTO `{ns}_differential`.differential_transaction_comment (phid, \
                transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
                contentSource, isDeleted, dateCreated, dateModified, isNewFile, lineNumber, \
                lineLength, hasReplies, attributes, changesetID, revisionPHID) VALUES \
-             ('PHID-XCMT-1', NULL, 'PHID-USER-alice', 'public', 'PHID-USER-alice', 1, 'Hm', \
-               '{}', 0, 30, 30, 1, 2, 0, 0, '{}', 101, 'PHID-DREV-one')",
+             ('PHID-XCMT-1', 'PHID-XACT-DREV-1', 'PHID-USER-alice', 'PHID-USER-alice', \
+               'PHID-USER-alice', 1, 'Hm', '{}', 0, 30, 30, 1, 2, 0, 0, '{}', 101, \
+               'PHID-DREV-one')",
         )
         .await;
     assert_eq!(
         reason(ajax_path("101", None)).await,
-        "changesets with inline comments"
+        "inline comments with custom policies"
+    );
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction_comment SET viewPolicy = \
+             'public', isDeleted = 1",
+        )
+        .await;
+    assert_eq!(
+        reason(ajax_path("101", None)).await,
+        "deleted inline comments"
+    );
+    // A suggestion, which PHP renders as a diff.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction_comment SET isDeleted = 0, \
+             attributes = '{\"inline.state\":{\"text\":\"Hm\",\"hasSuggestion\":true,\
+             \"suggestionText\":\"int y;\"}}'",
+        )
+        .await;
+    assert_eq!(
+        reason(ajax_path("101", None)).await,
+        "inline comments with suggestions"
     );
     test_db
         .execute("DELETE FROM `{ns}_differential`.differential_transaction_comment")
         .await;
-
-    // No cache: PHP renders the changeset and stores it.
-    test_db
-        .execute("DELETE FROM `{ns}_differential`.differential_changeset_parse_cache")
-        .await;
-    assert_eq!(
-        reason(ajax_path("101", None)).await,
-        "changesets PHP has not rendered yet"
-    );
 
     // Posts without a valid CSRF token.
     let request = Request::post("/differential/changeset/")
@@ -678,6 +694,182 @@ async fn ajax_requests_rust_cannot_answer_go_to_php() {
         fallback_reason(&send(&test_db, request).await),
         "invalid CSRF tokens"
     );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn changesets_without_a_cache_are_parsed_like_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // PHP parses the changeset again when it has no cache, as Rust does
+    // without writing one.
+    let oracle: Vec<Value> = serde_json::from_str(include_str!("oracle/changeset.json")).unwrap();
+    for case in &oracle {
+        let name = case["name"].as_str().unwrap();
+        insert_oracle_case(&test_db, case).await;
+        test_db
+            .execute("DELETE FROM `{ns}_differential`.differential_changeset_parse_cache")
+            .await;
+        let id = case["changeset"]["id"].as_i64().unwrap();
+        let response = get(
+            &test_db,
+            &ajax_path(&id.to_string(), case["range"].as_str()),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK, "{name}: {response:?}");
+        assert_eq!(
+            text(response).await,
+            case["answer"].as_str().unwrap(),
+            "{name}"
+        );
+    }
+    test_db.drop_databases().await;
+}
+
+/// The changeset of the inline comment tests: the oracle's `src/main.c`
+/// (changeset 101 of D1, by alice), with bob, carol, and a comment of
+/// each kind.
+async fn insert_inline_comments(test_db: &TestDatabase) {
+    let oracle: Vec<Value> = serde_json::from_str(include_str!("oracle/changeset.json")).unwrap();
+    insert_oracle_case(test_db, &oracle[0]).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_user`.user (phid, userName, realName, dateCreated, dateModified, \
+               conduitCertificate, isSystemAgent, isDisabled, isAdmin, isEmailVerified, \
+               isApproved, accountSecret, isEnrolledInMultiFactor, isMailingList) VALUES \
+             ('PHID-USER-bob', 'bob', 'Bob', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0), \
+             ('PHID-USER-carol', 'carol', 'Carol', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0); \
+             INSERT INTO `{ns}_differential`.differential_transaction_comment (id, phid, \
+               transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+               contentSource, isDeleted, dateCreated, dateModified, isNewFile, lineNumber, \
+               lineLength, fixedState, hasReplies, replyToCommentPHID, attributes, changesetID, \
+               revisionPHID) VALUES \
+             (1, 'PHID-XCMT-bob', 'PHID-XACT-DREV-1', 'PHID-USER-bob', 'public', \
+               'PHID-USER-bob', 1, 'Why **this**?', '{}', 0, 30, 30, 1, 2, 0, NULL, 0, NULL, \
+               '{\"editing\":false}', 101, 'PHID-DREV-one'), \
+             (2, 'PHID-XCMT-reply', NULL, 'PHID-USER-alice', 'public', 'PHID-USER-alice', 1, \
+               'Fixed.', '{}', 0, 31, 31, 1, 2, 0, 'draft', 0, 'PHID-XCMT-bob', \
+               '{\"editing\":false}', 101, 'PHID-DREV-one'), \
+             (3, 'PHID-XCMT-void', NULL, 'PHID-USER-alice', 'public', 'PHID-USER-alice', 1, '', \
+               '{}', 0, 32, 32, 1, 3, 0, 'draft', 0, NULL, '{\"editing\":true}', 101, \
+               'PHID-DREV-one'), \
+             (4, 'PHID-XCMT-carol', NULL, 'PHID-USER-carol', 'public', 'PHID-USER-carol', 1, \
+               'Not mine.', '{}', 0, 33, 33, 1, 4, 0, NULL, 0, NULL, '{\"editing\":false}', \
+               101, 'PHID-DREV-one')",
+        )
+        .await;
+}
+
+/// The answer's changeset and metadata.
+async fn ajax_answer(test_db: &TestDatabase, path: &str) -> (String, Value) {
+    let response = get(test_db, path).await;
+    let status = response.status();
+    let body = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let answer: Value =
+        serde_json::from_str(body.strip_prefix("for (;;);").expect("an Ajax answer")).unwrap();
+    let changeset = answer["payload"]["changeset"].as_str().unwrap().to_owned();
+    (changeset, answer)
+}
+
+#[tokio::test]
+async fn inline_comments_show_like_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_inline_comments(&test_db).await;
+    let (changeset, answer) = ajax_answer(&test_db, &ajax_path("101", None)).await;
+    // Bob's published comment, which Alice (the author) may mark done,
+    // then Alice's draft reply; not her void draft, nor Carol's draft.
+    let bob = "<tr class=\"inline\" data-sigil=\"inline-row\" data-meta=\"3_8\"><td \
+               class=\"n\"></td><td class=\"left\"></td><td class=\"n\"><a href=\"#\" \
+               class=\"reveal-inline\" data-sigil=\"reveal-inline\" \
+               data-mustcapture=\"1\"><span class=\"visual-only phui-icon-view phui-font-fa \
+               fa-comment\" data-sigil=\"has-tooltip\" data-meta=\"3_6\" \
+               aria-hidden=\"true\"></span></a></td><td class=\"copy\"></td><td \
+               colspan=\"2\" id=\"anchor-inline-1\"><a name=\"inline-1\" id=\"inline-1\" \
+               class=\"differential-inline-comment-anchor\"></a><div \
+               class=\"differential-inline-comment inline-comment-element \
+               viewer-is-object-owner\" data-sigil=\"differential-inline-comment\" \
+               data-meta=\"3_7\"><div class=\"differential-inline-comment-head grouped\" \
+               data-sigil=\"differential-inline-header\"><div \
+               class=\"inline-head-left\">bob<span class=\"phui-tag-view phui-tag-type-shade \
+               phui-tag-red phui-tag-slim phui-tag-shade mml inline-draft-text\"><span \
+               class=\"phui-tag-core \">Unsubmitted</span></span></div><div \
+               class=\"inline-head-right\"><label class=\"differential-inline-done-label \" \
+               data-sigil=\"differential-inline-done-label\"><span \
+               class=\"differential-inline-done-spinner \"></span><input type=\"checkbox\" \
+               class=\"differential-inline-done\" data-sigil=\"differential-inline-done\" \
+               />Done</label><span class=\"phui-button-bar phui-button-bar-borderless \
+               inline-button-divider\"><a class=\"button button-grey dropdown icon-last \
+               phui-button-default \" role=\"button\" \
+               data-sigil=\"inline-action-dropdown\"><span class=\"aural-only\">Inline \
+               Actions</span><span class=\"caret\"></span></a></span></div></div><div \
+               class=\"differential-inline-comment-content\"><div \
+               class=\"phabricator-remarkup\"><p>Why <strong>this</strong>?</p></div></div></div><div \
+               class=\"differential-inline-summary\"><strong>bob:</strong> Why \
+               **this**?</div></td></tr>";
+    assert!(changeset.contains(bob), "{changeset}");
+    let reply = changeset.find("id=\"anchor-inline-2\"").expect("the reply");
+    assert!(changeset.find("id=\"anchor-inline-1\"").unwrap() < reply);
+    assert!(
+        changeset.contains(
+            "class=\"differential-inline-comment inline-comment-element \
+             inline-comment-is-reply viewer-is-object-owner inline-is-done \
+             inline-state-is-draft inline-state-is-draft\""
+        ),
+        "{changeset}"
+    );
+    assert!(!changeset.contains("inline-3\""), "{changeset}");
+    assert!(!changeset.contains("Not mine"), "{changeset}");
+    // The comments render after the rows (the "show more" links are the
+    // first metadata), and their metadata keep PHP's types: strings read
+    // from MySQL.
+    let metadata = &answer["javelin_metadata"].as_array().unwrap()[6..];
+    assert_eq!(
+        metadata[0],
+        json!({"tip": "Expand", "align": "E", "size": 275})
+    );
+    assert_eq!(metadata[1]["id"], json!("1"));
+    assert_eq!(metadata[1]["number"], json!("2"));
+    assert_eq!(metadata[1]["changesetID"], json!("101"));
+    assert_eq!(metadata[1]["snippet"], json!("bob: Why **this**?"));
+    assert_eq!(
+        metadata[1]["menuItems"][3],
+        json!({"label": "View Raw Remarkup", "icon": "fa-code", "action": "raw",
+               "uri": "/transactions/raw/PHID-XACT-DREV-1/"})
+    );
+    assert_eq!(metadata[2], json!({"hidden": false}));
+    assert_eq!(metadata[4]["isDraft"], json!(true));
+    assert_eq!(metadata[4]["isDraftDone"], json!(true));
+    assert_eq!(metadata[4]["menuItems"][0]["label"], json!("Edit Comment"));
+    assert!(
+        answer["javelin_resources"]
+            .as_array()
+            .is_some_and(|list| !list.is_empty())
+    );
+
+    // Bob collapsed his comment: its row is hidden. Without the cache
+    // (which PHP stored for a render without comments), Rust parses.
+    test_db
+        .execute(
+            "CREATE TABLE IF NOT EXISTS `{ns}_differential`.differential_hiddencomment ( \
+               id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, \
+               userPHID VARBINARY(64) NOT NULL, commentID INT UNSIGNED NOT NULL); \
+             INSERT INTO `{ns}_differential`.differential_hiddencomment (userPHID, commentID) \
+             VALUES ('PHID-USER-alice', 1); \
+             DELETE FROM `{ns}_differential`.differential_changeset_parse_cache",
+        )
+        .await;
+    let (changeset, answer) = ajax_answer(&test_db, &ajax_path("101", None)).await;
+    assert!(
+        changeset.contains(
+            "<tr class=\"inline inline-hidden\" data-sigil=\"inline-row\" data-meta=\"3_8\">"
+        ),
+        "{changeset}"
+    );
+    assert_eq!(answer["javelin_metadata"][8], json!({"hidden": true}));
     test_db.drop_databases().await;
 }
 

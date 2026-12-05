@@ -25,8 +25,10 @@ use phab_db::phpser::{self, Key, Value as Php};
 use phab_diff::{ChangeType, Changeset, FileType};
 use serde_json::{Map, Value, json};
 
+use crate::changeset_inlines::{self, Inline, PhpInt};
 use crate::diff_html::escape;
 use crate::error::PageError;
+use crate::phui::Resources;
 
 /// `DifferentialChangesetParser::CACHE_VERSION`: 16 since Bug 2099207,
 /// whose caches hold the lines with their URLs linked
@@ -85,6 +87,10 @@ pub(crate) struct LineSpec {
     /// `type`: `+`, `-`, `\`, or empty for context.
     pub(crate) kind: Option<String>,
     pub(crate) line: Option<i64>,
+    /// Whether PHP holds the line number as a string (the first line of a
+    /// hunk, from MySQL); `None` when Rust parsed the hunks and doesn't
+    /// know.
+    pub(crate) line_is_text: Option<bool>,
     pub(crate) text: String,
 }
 
@@ -172,13 +178,13 @@ fn line_spec(value: &Php) -> Result<Option<LineSpec>, PageError> {
         Some(Php::Str(bytes)) => Some(utf8(bytes)?),
         Some(_) => return Err(unsupported("an unusual parse cache")),
     };
-    let line = match field("line") {
-        None | Some(Php::Null) => None,
-        Some(Php::Int(line)) => Some(*line),
+    let (line, line_is_text) = match field("line") {
+        None | Some(Php::Null) => (None, None),
+        Some(Php::Int(line)) => (Some(*line), Some(false)),
         // The first line of a hunk numbers from the hunk's offset, as
         // MySQL gives it: a string, which PHP prints as it would the
         // integer.
-        Some(Php::Str(digits)) => Some(decimal(digits)?),
+        Some(Php::Str(digits)) => (Some(decimal(digits)?), Some(true)),
         Some(_) => return Err(unsupported("an unusual parse cache")),
     };
     let text = match field("text") {
@@ -186,7 +192,12 @@ fn line_spec(value: &Php) -> Result<Option<LineSpec>, PageError> {
         None | Some(Php::Null) => String::new(),
         Some(_) => return Err(unsupported("an unusual parse cache")),
     };
-    Ok(Some(LineSpec { kind, line, text }))
+    Ok(Some(LineSpec {
+        kind,
+        line,
+        line_is_text,
+        text,
+    }))
 }
 
 fn lines(value: &Php) -> Result<Vec<(i64, Option<LineSpec>)>, PageError> {
@@ -297,29 +308,6 @@ impl ParseCache {
     }
 }
 
-/// The Javelin metadata of the answer (`CelerityStaticResourceResponse`):
-/// `data-meta` IDs are `<block>_<index>`.
-#[derive(Debug, Default)]
-pub(crate) struct Metadata {
-    block: i64,
-    entries: Vec<Value>,
-}
-
-impl Metadata {
-    pub(crate) fn new(block: i64) -> Self {
-        Self {
-            block,
-            entries: Vec::new(),
-        }
-    }
-
-    fn add(&mut self, value: Value) -> String {
-        let id = format!("{}_{}", self.block, self.entries.len());
-        self.entries.push(value);
-        id
-    }
-}
-
 /// What the request asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Request {
@@ -406,6 +394,20 @@ pub(crate) struct TwoUp<'a> {
     is_undershield: bool,
     gaps: Vec<(i64, i64)>,
     mask: HashSet<i64>,
+    /// The inline comments shown, in threaded order, with the side they
+    /// show on (`true`: the right), and the views' context.
+    comments: Vec<(Inline, bool)>,
+    inline_context: Option<&'a changeset_inlines::Context>,
+    /// The comments by the line they display on, on each side.
+    old_comments: HashMap<i64, Vec<usize>>,
+    new_comments: HashMap<i64, Vec<usize>>,
+}
+
+/// A piece of the table: a row, or the comments of a scaffold, which PHP
+/// renders when it joins the rows, after them all.
+enum Piece {
+    Html(String),
+    Scaffold(Vec<(usize, bool)>),
 }
 
 impl TwoUp<'_> {
@@ -471,13 +473,14 @@ impl TwoUp<'_> {
     }
 
     fn render_show_context_link(
-        meta: &mut Metadata,
+        meta: &mut Resources,
         is_all: bool,
         range: &str,
         text: &str,
     ) -> String {
-        let id = meta
-            .add(json!({"type": if is_all { json!("all") } else { Value::Null }, "range": range}));
+        let id = meta.add_metadata(
+            json!({"type": if is_all { json!("all") } else { Value::Null }, "range": range}),
+        );
         format!(
             "<a href=\"#\" data-mustcapture=\"1\" data-sigil=\"show-more\" data-meta=\"{id}\">{}</a>",
             escape(text)
@@ -486,7 +489,7 @@ impl TwoUp<'_> {
 
     /// `renderShowContextLinks()` for lines.
     fn render_show_context_links(
-        meta: &mut Metadata,
+        meta: &mut Resources,
         top: i64,
         len: i64,
         changeset_length: i64,
@@ -547,7 +550,7 @@ impl TwoUp<'_> {
     /// The "show more" row of the gap `(top, len)` at row `ii`.
     fn render_gap_row(
         &self,
-        meta: &mut Metadata,
+        meta: &mut Resources,
         scope_engine: Option<&ScopeEngine>,
         (ii, top, len): (i64, i64, i64),
         rows: i64,
@@ -593,7 +596,7 @@ impl TwoUp<'_> {
     /// The copy gutter of a changed line: whether it was moved or copied
     /// from elsewhere (`copy:lines`).
     fn copy_cell(
-        meta: &mut Metadata,
+        meta: &mut Resources,
         copied: Option<&(String, i64, String)>,
         not_copied: bool,
     ) -> String {
@@ -617,17 +620,17 @@ impl TwoUp<'_> {
             );
         }
         let class = if is_move { "new-move" } else { "new-copy" };
-        let id = meta.add(json!({"msg": title}));
+        let id = meta.add_metadata(json!({"msg": title}));
         format!("<td class=\"copy {class}\" data-meta=\"{id}\"></td>")
     }
 
     /// The row of display row `ii`.
     fn render_line_row(
         &self,
-        meta: &mut Metadata,
+        meta: &mut Resources,
         copy_lines: &HashMap<i64, (String, i64, String)>,
         ii: i64,
-    ) -> (Option<i64>, String) {
+    ) -> (Option<i64>, Option<i64>, String) {
         let cache = self.cache;
         let empty = HashMap::new();
         let old_render = cache.old_render.as_ref().unwrap_or(&empty);
@@ -711,13 +714,48 @@ impl TwoUp<'_> {
             number_cell(n_id, n_classes, n_num),
             n_text.unwrap_or_default(),
         );
-        (o_num, row)
+        (o_num, n_num, row)
+    }
+
+    /// `isCompatible()`: the same author and text.
+    fn compatible(&self, left: usize, right: usize) -> bool {
+        let (left, right) = (&self.comments[left].0, &self.comments[right].0);
+        left.author == right.author && left.content == right.content
+    }
+
+    /// The scaffolds of the comments on the row's lines: each comment on
+    /// the left, with a compatible one on the right, then the others on
+    /// the right.
+    fn scaffolds(&self, o_num: Option<i64>, n_num: Option<i64>) -> Vec<Vec<(usize, bool)>> {
+        let o_num = o_num.filter(|line| *line != 0);
+        let n_num = n_num.filter(|line| *line != 0);
+        let mut new_comments = n_num
+            .and_then(|line| self.new_comments.get(&line))
+            .cloned()
+            .unwrap_or_default();
+        let mut scaffolds = Vec::new();
+        if let Some(old) = o_num.and_then(|line| self.old_comments.get(&line)) {
+            for &comment in old {
+                let mut scaffold = vec![(comment, false)];
+                if let Some(at) = new_comments
+                    .iter()
+                    .position(|other| self.compatible(comment, *other))
+                {
+                    scaffold.push((new_comments.remove(at), true));
+                }
+                scaffolds.push(scaffold);
+            }
+        }
+        for comment in new_comments {
+            scaffolds.push(vec![(comment, true)]);
+        }
+        scaffolds
     }
 
     /// `renderTextChange()`.
     fn render_text_change(
         &self,
-        meta: &mut Metadata,
+        meta: &mut Resources,
         range_start: i64,
         range_len: i64,
         rows: i64,
@@ -733,43 +771,63 @@ impl TwoUp<'_> {
         // map it refuses then is refused here for any changeset.
         let scope_engine = self.scope_engine()?;
         let mut gaps = self.gaps.clone();
-        let mut html = String::new();
+        let mut pieces = Vec::new();
         let mut ii = range_start;
         while ii < range_start + range_len {
             if !self.mask.contains(&ii) {
                 let (top, len) = gaps
                     .pop()
                     .ok_or(unsupported("changesets whose gaps PHP can't render"))?;
-                html.push_str(&self.render_gap_row(
+                pieces.push(Piece::Html(self.render_gap_row(
                     meta,
                     scope_engine.as_ref(),
                     (ii, top, len),
                     rows,
-                )?);
+                )?));
                 ii += len;
                 continue;
             }
-            let (o_num, row) = self.render_line_row(meta, &copy_lines, ii);
+            let (o_num, n_num, row) = self.render_line_row(meta, &copy_lines, ii);
+            let scaffolds = self.scaffolds(o_num, n_num);
             // `$o_num && isset($hunk_starts[$o_num])`.
             if let (Some(line), Some(context)) = (o_num, context_not_available)
                 && line != 0
                 && hunk_starts.contains(&line)
             {
-                html.push_str(context);
+                pieces.push(Piece::Html(context.to_owned()));
             }
-            html.push_str(&row);
+            pieces.push(Piece::Html(row));
             if let Some(context) = context_not_available
                 && ii == rows - 1
             {
-                html.push_str(context);
+                pieces.push(Piece::Html(context.to_owned()));
             }
+            pieces.extend(scaffolds.into_iter().map(Piece::Scaffold));
             ii += 1;
+        }
+        let mut html = String::new();
+        for piece in pieces {
+            match piece {
+                Piece::Html(row) => html.push_str(&row),
+                Piece::Scaffold(views) => {
+                    let context = self
+                        .inline_context
+                        .ok_or(unsupported("inline comments without their context"))?;
+                    let views: Vec<(&Inline, bool)> = views
+                        .iter()
+                        .map(|(index, on_right)| (&self.comments[*index].0, *on_right))
+                        .collect();
+                    html.push_str(&changeset_inlines::render_two_up_scaffold(
+                        meta, context, &views,
+                    )?);
+                }
+            }
         }
         Ok(Self::wrap_change_in_table(&html))
     }
 
     /// `renderShield()`.
-    fn render_shield(&self, meta: &mut Metadata, message: &str, force: &str) -> String {
+    fn render_shield(&self, meta: &mut Resources, message: &str, force: &str) -> String {
         let end = self.cache.old.len();
         let mut range = format!("0-{end}");
         if force == "text" {
@@ -777,7 +835,7 @@ impl TwoUp<'_> {
         }
         let mut content = escape(message);
         if force != "none" {
-            let id = meta.add(json!({"ref": self.reference, "range": range}));
+            let id = meta.add_metadata(json!({"ref": self.reference, "range": range}));
             let _ = write!(
                 content,
                 " <a class=\"complete\" href=\"#\" data-mustcapture=\"1\" \
@@ -972,6 +1030,16 @@ pub(crate) struct Rendering<'a> {
     /// When two sides are compared (`ref=<id>/<vs>`): what differs from a
     /// changeset shown alone.
     pub(crate) comparison: Option<&'a Comparison>,
+    /// The inline comments shown on the changeset, if any.
+    pub(crate) comments: Option<&'a Comments<'a>>,
+}
+
+/// The inline comments the parser shows (`parseInlineComment()`), with
+/// the side each shows on (`true`: the right), not void, in the order
+/// the controller found them; and what their views need.
+pub(crate) struct Comments<'a> {
+    pub(crate) inlines: Vec<(Inline, bool)>,
+    pub(crate) context: &'a changeset_inlines::Context,
 }
 
 /// What the rendering of a comparison of two changesets needs.
@@ -989,13 +1057,14 @@ pub(crate) struct Comparison {
 /// `calculateGapsAndMask()`.
 fn gaps_and_mask(
     cache: &ParseCache,
-    mask_force: &[i64],
+    (mask_force, feedback): (&[i64], &HashSet<i64>),
     range_start: i64,
     range_len: i64,
     lines_context: i64,
 ) -> (Vec<(i64, i64)>, HashSet<i64>) {
     let mut base: HashSet<i64> = cache.visible.iter().copied().collect();
     base.extend(mask_force.iter().copied());
+    base.extend(feedback.iter().copied());
     base.insert(range_start + range_len);
     let mut gaps = Vec::new();
     let mut gap_start = 0;
@@ -1022,8 +1091,179 @@ fn gaps_and_mask(
     (gaps, base)
 }
 
+/// `buildLineBackmaps()`: each line of a side up to `max`, or the
+/// closest line before it which the side has; with whether PHP holds it
+/// as a string (`None`: unknown).
+fn line_backmap(side: &[(i64, Option<LineSpec>)], max: i64) -> HashMap<i64, (i64, Option<bool>)> {
+    let mut map = HashMap::new();
+    for (_, spec) in side {
+        if let Some(spec) = spec
+            && let Some(line) = spec.line
+        {
+            map.insert(line, (line, spec.line_is_text));
+        }
+    }
+    let mut cursor = (1, Some(false));
+    for ii in 1..=max {
+        match map.get(&ii) {
+            Some(found) if found.0 != 0 => cursor = *found,
+            _ => {
+                map.insert(ii, cursor);
+            }
+        }
+    }
+    map
+}
+
+/// The last line number of a side, or 1 (`$old_max_display`).
+fn max_display(side: &[(i64, Option<LineSpec>)]) -> i64 {
+    side.iter()
+        .filter_map(|(_, spec)| spec.as_ref()?.line)
+        .next_back()
+        .unwrap_or(1)
+}
+
+/// The comments in threaded order with their sides, the rows shown
+/// around them, and the comments by the line they display on, on each
+/// side.
+type Placed = (
+    Vec<(Inline, bool)>,
+    HashSet<i64>,
+    HashMap<i64, Vec<usize>>,
+    HashMap<i64, Vec<usize>>,
+);
+
+/// What `render()` does with the comments before the rows render: moves
+/// those on lines the sides don't have back to the closest line, shows
+/// the lines around each (the feedback mask), threads them and files them
+/// by the line they display on.
+fn place_comments(
+    cache: &ParseCache,
+    comments: Vec<(Inline, bool)>,
+    lines_context: i64,
+) -> Result<Placed, PageError> {
+    let max_line = |right: bool| {
+        comments
+            .iter()
+            .filter(|(_, on_right)| *on_right == right)
+            .map(|(inline, _)| inline.line.value())
+            .max()
+            .unwrap_or(0)
+            .max(0)
+    };
+    let old_back = line_backmap(&cache.old, max_line(false));
+    let new_back = line_backmap(&cache.new, max_line(true));
+    let mut old_mask = HashSet::new();
+    let mut new_mask = HashSet::new();
+    let mut placed = Vec::with_capacity(comments.len());
+    for (mut inline, on_right) in comments {
+        let line = inline.line.value();
+        let back = if on_right { &new_back } else { &old_back };
+        if let Some((back_line, is_text)) = back.get(&line).copied()
+            && back_line != line
+        {
+            if let Some(ghost) = &mut inline.ghost {
+                ghost.reason = format!(
+                    "{}\n\nThis comment originally appeared on line {}, but that line does not \
+                     exist in this version of the diff. It has been moved backward to the \
+                     nearest line.",
+                    ghost.reason,
+                    number(line)
+                );
+            }
+            inline.line = match is_text {
+                Some(true) => PhpInt::Str(back_line),
+                Some(false) => PhpInt::Int(back_line),
+                None => return Err(unsupported("comments moved on lines Rust parsed")),
+            };
+            inline.length = PhpInt::Int(0);
+        }
+        let start = (inline.line.value() - lines_context).max(0);
+        let end = inline.line.value() + inline.length.value() + lines_context;
+        let mask = if on_right {
+            &mut new_mask
+        } else {
+            &mut old_mask
+        };
+        mask.extend(start..=end);
+        placed.push((inline, on_right));
+    }
+    let mut feedback = HashSet::new();
+    for (side, mask) in [(&cache.old, &old_mask), (&cache.new, &new_mask)] {
+        for (ii, spec) in side {
+            if let Some(line) = spec.as_ref().and_then(|spec| spec.line)
+                && mask.contains(&line)
+            {
+                feedback.insert(*ii);
+            }
+        }
+    }
+    let sides: HashMap<String, bool> = placed
+        .iter()
+        .map(|(inline, on_right)| (inline.phid.clone(), *on_right))
+        .collect();
+    let threaded: Vec<(Inline, bool)> =
+        changeset_inlines::thread(placed.into_iter().map(|(inline, _)| inline).collect())
+            .into_iter()
+            .map(|inline| {
+                let on_right = sides.get(&inline.phid).copied().unwrap_or(false);
+                (inline, on_right)
+            })
+            .collect();
+    let (old_max, new_max) = (max_display(&cache.old), max_display(&cache.new));
+    let mut old_comments: HashMap<i64, Vec<usize>> = HashMap::new();
+    let mut new_comments: HashMap<i64, Vec<usize>> = HashMap::new();
+    for (index, (inline, on_right)) in threaded.iter().enumerate() {
+        let display = (inline.line.value() + inline.length.value()).max(1);
+        if *on_right {
+            new_comments
+                .entry(display.min(new_max))
+                .or_default()
+                .push(index);
+        } else {
+            old_comments
+                .entry(display.min(old_max))
+                .or_default()
+                .push(index);
+        }
+    }
+    Ok((threaded, feedback, old_comments, new_comments))
+}
+
+/// The shield of a top-level render without expanded comments, and its
+/// type: generated, unchanged, deleted or very large files.
+fn shield(changeset: &Changeset, cache: &ParseCache, rows: i64) -> Option<(String, &'static str)> {
+    if cache.special("attr:generated") {
+        Some((
+            "This file contains generated code, which does not normally need to be reviewed."
+                .to_owned(),
+            "default",
+        ))
+    } else if cache.special("attr:unchanged") {
+        let force = if rows == 0 { "none" } else { "text" };
+        let message = if changeset.change_type == ChangeType::Add {
+            "This is an empty file."
+        } else {
+            "The contents of this file were not changed."
+        };
+        Some((message.to_owned(), force))
+    } else if cache.special("attr:deleted") {
+        Some(("This file was completely deleted.".to_owned(), "default"))
+    } else if changeset.affected_line_count() > LARGE_CHANGE_LINES {
+        Some((
+            format!(
+                "This file has a very large number of changes ({} lines).",
+                number(changeset.affected_line_count())
+            ),
+            "default",
+        ))
+    } else {
+        None
+    }
+}
+
 /// The changeset's markup, as `render()` makes it.
-fn render(rendering: &Rendering<'_>, meta: &mut Metadata) -> Result<String, PageError> {
+fn render(rendering: &Rendering<'_>, meta: &mut Resources) -> Result<String, PageError> {
     let Rendering {
         changeset,
         cache,
@@ -1045,6 +1285,15 @@ fn render(rendering: &Rendering<'_>, meta: &mut Metadata) -> Result<String, Page
             None,
         ),
     };
+    let comments: Vec<(Inline, bool)> = rendering
+        .comments
+        .map(|comments| comments.inlines.clone())
+        .unwrap_or_default();
+    let expanded = comments
+        .iter()
+        .filter(|(inline, _)| !inline.is_hidden)
+        .count();
+    let collapsed = comments.len() - expanded;
     let mut renderer = TwoUp {
         changeset,
         prefixes,
@@ -1056,52 +1305,50 @@ fn render(rendering: &Rendering<'_>, meta: &mut Metadata) -> Result<String, Page
         is_undershield: false,
         gaps: Vec::new(),
         mask: HashSet::new(),
+        comments: Vec::new(),
+        inline_context: rendering.comments.map(|comments| comments.context),
+        old_comments: HashMap::new(),
+        new_comments: HashMap::new(),
     };
-    if is_top_level {
-        let shield = if cache.special("attr:generated") {
-            Some((
-                "This file contains generated code, which does not normally need to be \
-                 reviewed."
-                    .to_owned(),
-                "default",
-            ))
-        } else if cache.special("attr:moveaway") {
+    if is_top_level && expanded == 0 {
+        if cache.special("attr:moveaway") {
             return Ok(renderer.render_changeset_table(""));
-        } else if cache.special("attr:unchanged") {
-            let force = if rows == 0 { "none" } else { "text" };
-            let message = if changeset.change_type == ChangeType::Add {
-                "This is an empty file."
-            } else {
-                "The contents of this file were not changed."
-            };
-            Some((message.to_owned(), force))
-        } else if cache.special("attr:deleted") {
-            Some(("This file was completely deleted.".to_owned(), "default"))
-        } else if changeset.affected_line_count() > LARGE_CHANGE_LINES {
-            Some((
-                format!(
-                    "This file has a very large number of changes ({} lines).",
-                    number(changeset.affected_line_count())
-                ),
-                "default",
-            ))
-        } else {
-            None
-        };
-        if let Some((message, force)) = shield {
+        }
+        if let Some((mut message, mut force)) = shield(changeset, cache, rows) {
+            // With collapsed comments, the shield shows only the lines
+            // around them.
+            if collapsed > 0 {
+                if force == "text" {
+                    force = "default";
+                }
+                let _ = write!(
+                    message,
+                    " This file has {collapsed} collapsed inline comment(s)."
+                );
+            }
             let shield = renderer.render_shield(meta, &message, force);
             return Ok(renderer.render_changeset_table(&shield));
         }
     }
     renderer.is_undershield = mask_force.is_empty() || is_top_level;
+    let lines_context = i64::try_from(phab_diff::view::DEFAULT_LINES_OF_CONTEXT).unwrap_or(8);
+    let mut feedback = HashSet::new();
+    if !comments.is_empty() {
+        let (threaded, mask, old_comments, new_comments) =
+            place_comments(cache, comments, lines_context)?;
+        renderer.comments = threaded;
+        renderer.old_comments = old_comments;
+        renderer.new_comments = new_comments;
+        feedback = mask;
+    }
     let range_start = range_start.unwrap_or(0);
     let range_len = range_len.unwrap_or(rows).min(rows - range_start);
     let (gaps, mask) = gaps_and_mask(
         cache,
-        mask_force,
+        (mask_force, &feedback),
         range_start,
         range_len,
-        i64::try_from(phab_diff::view::DEFAULT_LINES_OF_CONTEXT).unwrap_or(8),
+        lines_context,
     );
     renderer.gaps = gaps;
     renderer.mask = mask;
@@ -1109,43 +1356,8 @@ fn render(rendering: &Rendering<'_>, meta: &mut Metadata) -> Result<String, Page
     Ok(renderer.render_changeset_table(&html))
 }
 
-/// The payload of `newChangesetResponse()`, with the coverage the
-/// controller adds and the metadata of the answer.
-pub(crate) fn response(rendering: &Rendering<'_>, block: i64) -> Result<Value, PageError> {
-    let mut meta = Metadata::new(block);
-    let changeset = render(rendering, &mut meta)?;
-    let mut payload = Map::new();
-    payload.insert("changeset".to_owned(), json!(changeset));
-    payload.insert("undoTemplates".to_owned(), Value::Object(undo_templates()));
-    payload.insert("rendererKey".to_owned(), json!("2up"));
-    payload.insert("highlight".to_owned(), Value::Null);
-    payload.insert("characterEncoding".to_owned(), Value::Null);
-    payload.insert("requestDocumentEngineKey".to_owned(), Value::Null);
-    payload.insert("responseDocumentEngineKey".to_owned(), Value::Null);
-    payload.insert("availableDocumentEngineKeys".to_owned(), json!(["source"]));
-    payload.insert("isHidden".to_owned(), json!(rendering.is_hidden));
-    let digest = hex::encode(Md5::digest(rendering.changeset.filename.as_bytes()));
-    payload.insert(
-        "coverage".to_owned(),
-        json!({ format!("differential-mcoverage-{digest}"): "<em>-</em>" }),
-    );
-    let mut answer = Map::new();
-    answer.insert("error".to_owned(), Value::Null);
-    answer.insert("payload".to_owned(), Value::Object(payload));
-    if !meta.entries.is_empty() {
-        answer.insert("javelin_metadata".to_owned(), Value::Array(meta.entries));
-    }
-    Ok(Value::Object(answer))
-}
-
-/// `newChangesetResponse()` of a changeset shown alone: the rendering,
-/// whose metadata are the page's first (`0_<n>`), the metadata, and the
-/// state the changeset view keeps (`changesetState`).
-pub(crate) fn standalone(
-    rendering: &Rendering<'_>,
-) -> Result<(String, Vec<Value>, Value), PageError> {
-    let mut meta = Metadata::new(0);
-    let changeset = render(rendering, &mut meta)?;
+/// `newChangesetResponse()`'s state of the changeset view.
+fn changeset_state(rendering: &Rendering<'_>) -> Map<String, Value> {
     let mut state = Map::new();
     state.insert("undoTemplates".to_owned(), Value::Object(undo_templates()));
     state.insert("rendererKey".to_owned(), json!("2up"));
@@ -1155,7 +1367,36 @@ pub(crate) fn standalone(
     state.insert("responseDocumentEngineKey".to_owned(), Value::Null);
     state.insert("availableDocumentEngineKeys".to_owned(), json!(["source"]));
     state.insert("isHidden".to_owned(), json!(rendering.is_hidden));
-    Ok((changeset, meta.entries, Value::Object(state)))
+    state
+}
+
+/// The payload of `newChangesetResponse()`, with the coverage the
+/// controller adds; the metadata and resources go to `meta`.
+pub(crate) fn response(
+    rendering: &Rendering<'_>,
+    meta: &mut Resources,
+) -> Result<Value, PageError> {
+    let changeset = render(rendering, meta)?;
+    let mut payload = Map::new();
+    payload.insert("changeset".to_owned(), json!(changeset));
+    payload.extend(changeset_state(rendering));
+    let digest = hex::encode(Md5::digest(rendering.changeset.filename.as_bytes()));
+    payload.insert(
+        "coverage".to_owned(),
+        json!({ format!("differential-mcoverage-{digest}"): "<em>-</em>" }),
+    );
+    Ok(Value::Object(payload))
+}
+
+/// `newChangesetResponse()` of a changeset shown alone, into the page's
+/// resources: the rendering and the state the changeset view keeps
+/// (`changesetState`).
+pub(crate) fn standalone(
+    rendering: &Rendering<'_>,
+    resources: &mut Resources,
+) -> Result<(String, Value), PageError> {
+    let changeset = render(rendering, resources)?;
+    Ok((changeset, Value::Object(changeset_state(rendering))))
 }
 
 /// The text of the side, as the document engines get it
@@ -1232,13 +1473,36 @@ mod tests {
         assert_eq!(engine.scope_start(1), None);
     }
 
+    fn spec(line: i64, is_text: bool) -> LineSpec {
+        LineSpec {
+            kind: None,
+            line: Some(line),
+            line_is_text: Some(is_text),
+            text: "x\n".to_owned(),
+        }
+    }
+
+    #[test]
+    fn missing_lines_map_back_to_the_closest_one() {
+        let side = vec![
+            (0, Some(spec(5, true))),
+            (1, Some(spec(6, false))),
+            (2, None),
+        ];
+        let map = line_backmap(&side, 9);
+        assert_eq!(map[&3], (1, Some(false)));
+        assert_eq!(map[&5], (5, Some(true)));
+        assert_eq!(map[&8], (6, Some(false)));
+        assert_eq!(max_display(&side), 6);
+    }
+
     #[test]
     fn gaps_are_computed_like_php() {
         let cache = ParseCache {
             visible: (0..3).chain(40..43).collect(),
             ..ParseCache::default()
         };
-        let (gaps, mask) = gaps_and_mask(&cache, &[], 0, 43, 8);
+        let (gaps, mask) = gaps_and_mask(&cache, (&[], &HashSet::new()), 0, 43, 8);
         assert_eq!(gaps, vec![(3, 37)]);
         assert!(mask.contains(&2) && !mask.contains(&3) && mask.contains(&40));
     }

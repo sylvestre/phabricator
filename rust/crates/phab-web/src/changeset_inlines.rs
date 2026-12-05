@@ -1,0 +1,1301 @@
+//! The inline comments of the changeset Ajax answer
+//! (`DifferentialChangesetViewController`): the revision's published
+//! comments and the viewer's drafts (`DifferentialDiffInlineCommentQuery`
+//! with `withPublishableComments()`, `withPublishedComments()` and
+//! `needHidden()`), moved from older or newer diffs onto the changesets
+//! shown (`PhabricatorInlineCommentAdjustmentEngine`: "ghosts"), marked up
+//! (`PhabricatorMarkupEngine`, with PHP's markup cache), and drawn as
+//! `PHUIDiffInlineCommentDetailView` in the rows of
+//! `PHUIDiffTwoUpInlineCommentRowScaffold`.
+//!
+//! PHP reads its columns as strings, and numbers what it computes: the
+//! line numbers keep the type PHP gives them ([`PhpInt`]), which their
+//! metadata shows.
+//!
+//! Left to PHP: comments with policies other than public or "All Users",
+//! deleted published comments, suggestions (`newSuggestionView()` renders
+//! a diff), document engines' comments, lint messages (synthetic authors),
+//! line maps PHP hasn't cached, and remarkup Rust can't render like PHP.
+
+use std::collections::{HashMap, HashSet};
+
+use phab_app_differential::storage::Revision;
+use phab_core::Phid;
+use phab_db::{DbError, rows};
+use serde_json::{Map, Value, json};
+
+use crate::diff_html::escape;
+use crate::error::PageError;
+use crate::phui::views::{Button, Icon, Tag};
+use crate::phui::{Attrs, Resources, TagView, div, javelin_tag, phutil_tag};
+use crate::remarkup::{CachedCode, CachedMarkup};
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+fn unsupported(reason: &'static str) -> PageError {
+    PageError::Fallback(reason)
+}
+
+/// An integer as PHP holds it: a string read from MySQL, or a number PHP
+/// computed. Their JSON differs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PhpInt {
+    Int(i64),
+    Str(i64),
+}
+
+impl PhpInt {
+    pub(crate) fn value(self) -> i64 {
+        match self {
+            Self::Int(value) | Self::Str(value) => value,
+        }
+    }
+
+    fn json(self) -> Value {
+        match self {
+            Self::Int(value) => json!(value),
+            Self::Str(value) => json!(value.to_string()),
+        }
+    }
+}
+
+/// `setIsGhost()`: where a comment moved from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ghost {
+    /// The comment is on a newer diff.
+    pub(crate) new: bool,
+    pub(crate) reason: String,
+    pub(crate) href: String,
+    pub(crate) original_id: i64,
+}
+
+/// An inline comment (`DifferentialInlineComment` around its
+/// `DifferentialTransactionComment`).
+#[derive(Debug, Clone)]
+pub(crate) struct Inline {
+    pub(crate) id: i64,
+    pub(crate) phid: String,
+    pub(crate) changeset_id: i64,
+    pub(crate) is_new_file: bool,
+    pub(crate) line: PhpInt,
+    pub(crate) length: PhpInt,
+    pub(crate) author: Phid,
+    pub(crate) content: String,
+    pub(crate) transaction_phid: Option<String>,
+    fixed_state: Option<String>,
+    pub(crate) reply_to: Option<String>,
+    attributes: Map<String, Value>,
+    pub(crate) is_hidden: bool,
+    pub(crate) ghost: Option<Ghost>,
+}
+
+impl Inline {
+    pub(crate) fn is_draft(&self) -> bool {
+        self.transaction_phid.is_none()
+    }
+
+    fn is_editing(&self) -> bool {
+        self.attributes
+            .get("editing")
+            .is_some_and(phab_core::php::is_truthy)
+    }
+
+    /// `getNamedContentState()`: the stored state, if it is an array.
+    fn named_state(&self, key: &str) -> Option<Value> {
+        let map = match self.attributes.get(key)? {
+            Value::Object(map) => map.clone(),
+            Value::Array(list) if list.is_empty() => Map::new(),
+            _ => return None,
+        };
+        Some(state_map(
+            &php_string(map.get("text")),
+            map.get("hasSuggestion")
+                .is_some_and(phab_core::php::is_truthy),
+            &php_string(map.get("suggestionText")),
+        ))
+    }
+
+    /// `getContentState()`: the stored state with the comment's text.
+    fn content_state(&self) -> Value {
+        let (has_suggestion, suggestion) = match self.named_state("inline.state") {
+            Some(state) => (
+                state["hasSuggestion"].as_bool().unwrap_or(false),
+                state["suggestionText"].as_str().unwrap_or("").to_owned(),
+            ),
+            None => (false, String::new()),
+        };
+        state_map(&self.content, has_suggestion, &suggestion)
+    }
+
+    /// `getContentStateMap()`.
+    fn content_state_map(&self) -> Value {
+        json!({
+            "initial": self.named_state("inline.state.initial"),
+            "committed": self.named_state("inline.state.committed"),
+            "active": self.content_state(),
+        })
+    }
+
+    /// `getFixedState()`, with `undone` for anything PHP doesn't know.
+    fn fixed_state(&self) -> &str {
+        match self.fixed_state.as_deref() {
+            Some(state @ ("draft" | "undraft" | "done")) => state,
+            _ => "undone",
+        }
+    }
+
+    /// `getInlineCommentMetadata()`.
+    fn metadata(&self, on_right: bool) -> Map<String, Value> {
+        let state = self.fixed_state();
+        let ghost = self.ghost.as_ref().map_or(Value::Null, |ghost| {
+            json!({
+                "new": ghost.new,
+                "reason": ghost.reason,
+                "href": ghost.href,
+                "originalID": ghost.original_id.to_string(),
+            })
+        });
+        let attribute = |key: &str| self.attributes.get(key).cloned().unwrap_or(Value::Null);
+        let mut metadata = Map::new();
+        for (key, value) in [
+            ("id", json!(self.id.to_string())),
+            ("phid", json!(self.phid)),
+            ("changesetID", json!(self.changeset_id.to_string())),
+            ("number", self.line.json()),
+            ("length", self.length.json()),
+            ("isNewFile", json!(self.is_new_file)),
+            ("replyToCommentPHID", json!(self.reply_to)),
+            ("isDraft", json!(self.is_draft())),
+            ("isFixed", json!(matches!(state, "done" | "draft"))),
+            ("isGhost", ghost),
+            ("isSynthetic", json!(false)),
+            ("isDraftDone", json!(matches!(state, "draft" | "undraft"))),
+            ("isEditing", json!(self.is_editing())),
+            ("documentEngineKey", attribute("documentEngineKey")),
+            ("startOffset", attribute("startOffset")),
+            ("endOffset", attribute("endOffset")),
+            ("on_right", json!(on_right)),
+            ("state", self.content_state_map()),
+        ] {
+            metadata.insert(key.to_owned(), value);
+        }
+        metadata
+    }
+}
+
+/// `(string)idx($map, $key)`.
+fn php_string(value: Option<&Value>) -> String {
+    match value {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Bool(flag)) => if *flag { "1" } else { "" }.to_owned(),
+        Some(Value::Number(number)) => number.to_string(),
+        Some(_) => "Array".to_owned(),
+    }
+}
+
+/// `PhabricatorDiffInlineCommentContentState::newStorageMap()`.
+fn state_map(text: &str, has_suggestion: bool, suggestion: &str) -> Value {
+    json!({
+        "text": text,
+        "hasSuggestion": has_suggestion,
+        "suggestionText": suggestion,
+    })
+}
+
+/// `isEmptyContentState()` of a state map.
+fn is_empty_state(state: &Value) -> bool {
+    let text = state["text"].as_str().unwrap_or("");
+    let suggestion = state["suggestionText"].as_str().unwrap_or("");
+    let has_suggestion = state["hasSuggestion"].as_bool() == Some(true) && !suggestion.is_empty();
+    text.is_empty() && !has_suggestion
+}
+
+/// A changeset the adjustment engine knows: its ID, file name, old file
+/// of a move, and diff.
+#[derive(Debug, Clone)]
+pub(crate) struct Side {
+    pub(crate) id: i64,
+    pub(crate) filename: String,
+    /// `oldFile` of a "move here" change.
+    pub(crate) moved_from: Option<String>,
+    pub(crate) diff_id: i64,
+}
+
+impl Side {
+    pub(crate) fn of(changeset: &phab_diff::Changeset) -> Self {
+        Self {
+            id: changeset.id,
+            filename: changeset.filename.clone(),
+            moved_from: (changeset.change_type == phab_diff::ChangeType::MoveHere)
+                .then(|| changeset.old_file.clone().unwrap_or_default()),
+            diff_id: changeset.diff_id,
+        }
+    }
+}
+
+/// The comment rows of the revision the viewer sees: published ones and
+/// their own drafts which aren't void, newest first, with whether they
+/// collapsed them.
+async fn query<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Revision,
+) -> Result<Vec<Inline>, PageError> {
+    let database = state.database();
+    let table = database.table("differential", "differential_transaction_comment");
+    let sql = format!(
+        "SELECT id, phid, transactionPHID, authorPHID, viewPolicy, content, isDeleted, \
+         changesetID, isNewFile, lineNumber, lineLength, fixedState, replyToCommentPHID, \
+         attributes FROM {table} WHERE changesetID IS NOT NULL AND revisionPHID = ? AND \
+         (transactionPHID IS NOT NULL OR (authorPHID = ? AND isDeleted = 0 AND \
+         transactionPHID IS NULL)) ORDER BY id DESC"
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(revision.phid.as_str())
+        .bind(viewer.user.phid.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    let mut inlines = Vec::with_capacity(found.len());
+    for row in &found {
+        let policy = rows::text(row, "viewPolicy")?;
+        if !matches!(policy.as_str(), "public" | "users") {
+            return Err(unsupported("inline comments with custom policies"));
+        }
+        let transaction_phid = rows::opt_text(row, "transactionPHID")?;
+        if transaction_phid.is_some() && rows::int(row, "isDeleted")? != 0 {
+            return Err(unsupported("deleted inline comments"));
+        }
+        let attributes = match serde_json::from_str::<Value>(&rows::text(row, "attributes")?) {
+            Ok(Value::Object(map)) => map,
+            Ok(Value::Array(list)) if list.is_empty() => Map::new(),
+            _ => return Err(unsupported("inline comments Rust can't read")),
+        };
+        inlines.push(Inline {
+            id: rows::int(row, "id")?,
+            phid: rows::text(row, "phid")?,
+            changeset_id: rows::opt_int(row, "changesetID")?.unwrap_or(0),
+            is_new_file: rows::int(row, "isNewFile")? != 0,
+            line: PhpInt::Str(rows::int(row, "lineNumber")?),
+            length: PhpInt::Str(rows::int(row, "lineLength")?),
+            author: Phid::new(rows::text(row, "authorPHID")?),
+            content: rows::text(row, "content")?,
+            transaction_phid,
+            fixed_state: rows::opt_text(row, "fixedState")?,
+            reply_to: rows::opt_text(row, "replyToCommentPHID")?,
+            attributes,
+            is_hidden: false,
+            ghost: None,
+        });
+    }
+    // `willFilterPage()`: drafts which are void, with the versioned
+    // drafts of those the viewer is editing, are dropped.
+    let drafts = versioned_drafts(state, viewer, &inlines).await?;
+    inlines.retain(|inline| !inline.is_draft() || !is_void(inline, viewer, &drafts));
+    // `didFilterPage()`: `needHidden()`.
+    if !inlines.is_empty() {
+        let sql = format!(
+            "SELECT commentID FROM {} WHERE userPHID = ? AND commentID IN ({})",
+            database.table("differential", "differential_hiddencomment"),
+            phab_db::placeholders(inlines.len())
+        );
+        let hidden: HashSet<i64> = phab_db::bind_all(
+            phab_db::sqlx::query(&sql).bind(viewer.user.phid.as_str()),
+            inlines.iter().map(|inline| inline.id),
+        )
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .iter()
+        .map(|row| rows::int(row, "commentID"))
+        .collect::<Result<_, _>>()?;
+        for inline in &mut inlines {
+            inline.is_hidden = hidden.contains(&inline.id);
+        }
+    }
+    Ok(inlines)
+}
+
+/// `loadAndAttachVersionedDrafts()`: the latest versioned draft of each
+/// comment the viewer is editing, by comment PHID (`None`: no draft).
+pub(crate) async fn versioned_drafts<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    inlines: &[Inline],
+) -> Result<HashMap<String, Option<Value>>, PageError> {
+    let editing: Vec<&str> = inlines
+        .iter()
+        .filter(|inline| inline.is_editing() && inline.author == viewer.user.phid)
+        .map(|inline| inline.phid.as_str())
+        .collect();
+    let mut drafts: HashMap<String, Option<Value>> = editing
+        .iter()
+        .map(|phid| ((*phid).to_owned(), None))
+        .collect();
+    if editing.is_empty() {
+        return Ok(drafts);
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT objectPHID, properties FROM {} WHERE objectPHID IN ({}) AND authorPHID = ? \
+         ORDER BY version ASC",
+        database.table("draft", "draft_versioneddraft"),
+        phab_db::placeholders(editing.len())
+    );
+    let found = phab_db::bind_all(phab_db::sqlx::query(&sql), editing.iter().copied())
+        .bind(viewer.user.phid.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    for row in &found {
+        let properties = rows::json(row, "properties")?;
+        drafts.insert(rows::text(row, "objectPHID")?, Some(properties));
+    }
+    Ok(drafts)
+}
+
+/// `isVoidComment()`: the state the viewer edits is empty.
+pub(crate) fn is_void(
+    inline: &Inline,
+    viewer: &WebUser,
+    drafts: &HashMap<String, Option<Value>>,
+) -> bool {
+    let mut state = inline.content_state();
+    if inline.author == viewer.user.phid
+        && let Some(Some(draft)) = drafts.get(&inline.phid)
+        && let Some(Value::Object(map)) = draft.get("inline.state")
+    {
+        state = state_map(
+            &php_string(map.get("text")),
+            map.get("hasSuggestion")
+                .is_some_and(phab_core::php::is_truthy),
+            &php_string(map.get("suggestionText")),
+        );
+    }
+    is_empty_state(&state)
+}
+
+/// The changesets of comments on neither side: their file names, moves
+/// and diffs (`DifferentialChangesetQuery`).
+async fn load_sides<S: WebState>(state: &S, ids: &[i64]) -> Result<Vec<Side>, PageError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT id, diffID, filename, oldFile, changeType FROM {} WHERE id IN ({})",
+        database.table("differential", "differential_changeset"),
+        phab_db::placeholders(ids.len())
+    );
+    let found = phab_db::bind_all(phab_db::sqlx::query(&sql), ids.iter().copied())
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    found
+        .iter()
+        .map(|row| {
+            let moved = rows::int(row, "changeType")? == phab_diff::ChangeType::MoveHere.value();
+            Ok(Side {
+                id: rows::int(row, "id")?,
+                filename: rows::text(row, "filename")?,
+                moved_from: if moved {
+                    Some(rows::opt_text(row, "oldFile")?.unwrap_or_default())
+                } else {
+                    None
+                },
+                diff_id: rows::int(row, "diffID")?,
+            })
+        })
+        .collect()
+}
+
+/// `needInlineContext()`: PHP reads the lines around each comment on a
+/// changeset of one hunk from the first line, and throws for a comment on
+/// the new side of a deleted file (which has no new path): the answer is
+/// then PHP's error.
+async fn check_contexts<S: WebState>(state: &S, inlines: &[Inline]) -> Result<(), PageError> {
+    let mut ids: Vec<i64> = inlines
+        .iter()
+        .filter(|inline| inline.is_new_file)
+        .filter(|inline| {
+            inline
+                .attributes
+                .get("documentEngineKey")
+                .is_none_or(Value::is_null)
+        })
+        .map(|inline| inline.changeset_id)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT c.changeType, COUNT(h.id) AS hunks, MAX(h.oldOffset) AS oldOffset, \
+         MAX(h.newOffset) AS newOffset FROM {} c LEFT JOIN {} h ON h.changesetID = c.id \
+         WHERE c.id IN ({}) GROUP BY c.id, c.changeType",
+        database.table("differential", "differential_changeset"),
+        database.table("differential", "differential_hunk"),
+        phab_db::placeholders(ids.len())
+    );
+    let found = phab_db::bind_all(phab_db::sqlx::query(&sql), ids.iter().copied())
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    for row in &found {
+        let deleted = phab_diff::ChangeType::from_value(rows::int(row, "changeType")?).is_delete();
+        let simple = rows::int(row, "hunks")? == 1
+            && rows::opt_int(row, "oldOffset")?.unwrap_or(0) <= 1
+            && rows::opt_int(row, "newOffset")?.unwrap_or(0) <= 1;
+        if deleted && simple {
+            return Err(unsupported("inline comments PHP can't read the context of"));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the viewer turned ghosts off (`PhabricatorOlderInlinesSetting`).
+async fn ghosts_disabled<S: WebState>(state: &S, viewer: &WebUser) -> Result<bool, PageError> {
+    let database = state.database();
+    let preferences = phab_app_settings::preferences::load(database, &viewer.user.phid)
+        .await
+        .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let global = phab_app_settings::preferences::load_global(database)
+        .await
+        .map_err(|error| PageError::Internal(Box::new(error)))?;
+    Ok(
+        crate::hovercard::setting(&preferences, global.as_ref(), "diff-ghosts")
+            .is_some_and(|value| value.as_str() == Some("disabled")),
+    )
+}
+
+/// The revision's inline comments the viewer sees, newest first, adjusted
+/// to the changesets shown on the old and new sides
+/// (`PhabricatorInlineCommentAdjustmentEngine::execute()`).
+pub(crate) async fn load<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Revision,
+    old: &[Side],
+    new: &[Side],
+) -> Result<Vec<Inline>, PageError> {
+    if viewer.user.phid.as_str().is_empty() {
+        return Err(unsupported("inline comments of logged-out viewers"));
+    }
+    let inlines = query(state, viewer, revision).await?;
+    check_contexts(state, &inlines).await?;
+    if ghosts_disabled(state, viewer).await? {
+        return Ok(inlines);
+    }
+    let all: Vec<&Side> = old.iter().chain(new).collect();
+    let known: HashSet<i64> = all.iter().map(|side| side.id).collect();
+    let mut others: Vec<i64> = inlines
+        .iter()
+        .map(|inline| inline.changeset_id)
+        .filter(|id| !known.contains(id))
+        .collect();
+    others.sort_unstable();
+    others.dedup();
+    let loaded = load_sides(state, &others).await?;
+    let find = |id: i64| -> Option<&Side> {
+        all.iter()
+            .copied()
+            .find(|side| side.id == id)
+            .or_else(|| loaded.iter().find(|side| side.id == id))
+    };
+    // The file name maps: the oldest changeset of a name on the old map,
+    // the newest on the new one.
+    let mut name_old: HashMap<&str, i64> = HashMap::new();
+    let mut name_new: HashMap<&str, i64> = HashMap::new();
+    let mut moves: HashSet<(i64, &str)> = HashSet::new();
+    for side in &all {
+        let mut names = vec![side.filename.as_str()];
+        if let Some(old_file) = &side.moved_from {
+            names.push(old_file.as_str());
+            moves.insert((side.id, old_file.as_str()));
+        }
+        for name in names {
+            name_old.entry(name).or_insert(side.id);
+            name_new.insert(side.filename.as_str(), side.id);
+        }
+    }
+    let new_ids: HashSet<i64> = new.iter().map(|side| side.id).collect();
+    let mut results = Vec::new();
+    for mut inline in inlines {
+        if known.contains(&inline.changeset_id) {
+            results.push(inline);
+            continue;
+        }
+        let Some(changeset) = find(inline.changeset_id) else {
+            continue;
+        };
+        let is_new = new_ids.contains(&inline.changeset_id);
+        let name_map = if is_new { &name_new } else { &name_old };
+        // A target of `0` is falsy in PHP.
+        if let Some((target, reason)) =
+            ghost_target(changeset, is_new, name_map, &moves).filter(|(id, _)| *id != 0)
+        {
+            inline.ghost = Some(Ghost {
+                new: is_new,
+                reason: reason.to_owned(),
+                href: format!(
+                    "/D{}?id={}#inline-{}",
+                    revision.id, changeset.diff_id, inline.id
+                ),
+                original_id: changeset.id,
+            });
+            inline.changeset_id = target;
+            results.push(inline);
+        }
+    }
+    // Comments on a side their changeset isn't shown on are dropped.
+    let mut keep: HashSet<(i64, bool)> = HashSet::new();
+    for side in old {
+        keep.insert((side.id, false));
+    }
+    for side in new {
+        keep.insert((side.id, true));
+    }
+    results.retain(|inline| keep.contains(&(inline.changeset_id, inline.is_new_file)));
+    adjust_lines(state, &mut results).await?;
+    Ok(results)
+}
+
+/// A line map of the chain a ghost's lines go through: from a changeset
+/// to another, and whether the map is inverted.
+type Step = (i64, i64, bool);
+
+/// Where a comment on another changeset moves: the changeset shown with
+/// its file name (the oldest of the name on the old side, the newest on
+/// the new side), or with the file it was moved from; and why.
+fn ghost_target(
+    changeset: &Side,
+    is_new: bool,
+    name_map: &HashMap<&str, i64>,
+    moves: &HashSet<(i64, &str)>,
+) -> Option<(i64, &'static str)> {
+    if let Some(id) = name_map.get(changeset.filename.as_str()) {
+        let is_move = moves.contains(&(*id, changeset.filename.as_str()));
+        let reason = match (is_new, is_move) {
+            (true, true) => {
+                "This comment was made on a file with the same name as the file this file was \
+                 moved from, but in a newer diff."
+            }
+            (true, false) => {
+                "This comment was made on a file with the same name, but in a newer diff."
+            }
+            (false, true) => {
+                "This comment was made on a file with the same name as the file this file was \
+                 moved from, but in an older diff."
+            }
+            (false, false) => {
+                "This comment was made on a file with the same name, but in an older diff."
+            }
+        };
+        return Some((*id, reason));
+    }
+    let id = name_map.get(changeset.moved_from.as_deref()?)?;
+    let reason = if is_new {
+        "This comment was made on a file which this file was moved to, but in a newer diff."
+    } else {
+        "This comment was made on a file which this file was moved to, but in an older diff."
+    };
+    Some((*id, reason))
+}
+
+/// A line map of the chain a ghost's lines go through: from a changeset
+/// the one shown (`DifferentialLineAdjustmentMap`).
+async fn adjust_lines<S: WebState>(state: &S, inlines: &mut [Inline]) -> Result<(), PageError> {
+    let mut plans: Vec<(usize, Vec<Step>)> = Vec::new();
+    let mut pairs = Vec::new();
+    for (index, inline) in inlines.iter().enumerate() {
+        let Some(ghost) = &inline.ghost else {
+            continue;
+        };
+        let (source, destination) = (ghost.original_id, inline.changeset_id);
+        let mut steps = Vec::new();
+        if inline.is_new_file {
+            steps.push((source, source, true));
+        }
+        steps.push((source, destination, false));
+        if inline.is_new_file {
+            steps.push((destination, destination, false));
+        }
+        for (u, v, _) in &steps {
+            if !pairs.contains(&(*u, *v)) {
+                pairs.push((*u, *v));
+            }
+        }
+        plans.push((index, steps));
+    }
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    let maps = crate::revision_view::adjust::load_maps(state, &pairs).await?;
+    for (index, steps) in plans {
+        let mut chain: Option<crate::revision_view::adjust::LineMap> = None;
+        let mut complete = true;
+        for (u, v, inverse) in steps {
+            let Some(Some(map)) = maps.get(&(u, v)) else {
+                complete = false;
+                break;
+            };
+            let map = if inverse { map.inverse() } else { map.clone() };
+            match &mut chain {
+                Some(chain) => chain.chain(map),
+                None => chain = Some(map),
+            }
+        }
+        let (true, Some(chain)) = (complete, chain) else {
+            continue;
+        };
+        let inline = &mut inlines[index];
+        let head = inline.line.value();
+        let tail = head + inline.length.value();
+        let (_, head_offset, head_line) = chain.map_line(head, false);
+        let (_, _, tail_line) = chain.map_line(tail, true);
+        if let Some(offset) = head_offset {
+            inline.line = PhpInt::Int(head_line + offset);
+        } else {
+            inline.line = PhpInt::Int(head_line);
+            inline.length = PhpInt::Int(tail_line - head_line);
+        }
+    }
+    Ok(())
+}
+
+/// What the detail views need besides the comments: the viewer, the
+/// revision's author, the authors' names and the comments' markup.
+#[derive(Debug)]
+pub(crate) struct Context {
+    pub(crate) viewer: Phid,
+    /// `setObjectOwnerPHID()`: the revision's author.
+    pub(crate) owner: Option<Phid>,
+    /// `setCanMarkDone()`: the viewer is the revision's author.
+    pub(crate) can_mark_done: bool,
+    /// The authors' handle names.
+    pub(crate) names: HashMap<Phid, String>,
+    /// The comments' markup, by text.
+    pub(crate) markup: HashMap<String, String>,
+}
+
+/// `PhabricatorHash::digestWithNamedKey()`'s key, if PHP has made it.
+async fn remarkup_key<S: WebState>(state: &S) -> Result<Option<Vec<u8>>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT keyValue FROM {} WHERE keyName = 'remarkup'",
+        database.table("auth", "auth_hmackey")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    Ok(row
+        .map(|row| rows::text(&row, "keyValue"))
+        .transpose()?
+        .and_then(|value| hex::decode(value).ok())
+        .filter(|key| !key.is_empty()))
+}
+
+/// The markup cache entry of a published comment's text
+/// (`digestRemarkupContent()` of a `DifferentialInlineComment`).
+async fn cached_markup<S: WebState>(
+    state: &S,
+    key: &[u8],
+    content: &str,
+) -> Result<Option<CachedMarkup>, PageError> {
+    let digest = phab_core::hash::hmac_sha256(
+        format!("DifferentialInlineComment\n{content}").as_bytes(),
+        key,
+    )
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let database = state.database();
+    let sql = format!(
+        "SELECT cacheData FROM {} WHERE cacheKey LIKE ?",
+        database.table("cache", "cache_markupcache")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(format!("{digest}@%"))
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    let row = match found.as_slice() {
+        [] => return Ok(None),
+        [row] => row,
+        _ => return Err(unsupported("markup cached more than once")),
+    };
+    let data: Vec<u8> = phab_db::sqlx::Row::try_get(row, "cacheData")
+        .map_err(|error| PageError::from(DbError::from(error)))?;
+    CachedMarkup::parse(&data)
+        .map(Some)
+        .ok_or(unsupported("markup cache entries Rust can't read"))
+}
+
+/// The markup of the comments' texts, as the controller's markup engine
+/// renders them (`addObject()` for each comment, then `process()`): the
+/// published ones from PHP's markup cache, drafts anew. The views the
+/// rules render number their metadata in `resources`, before the
+/// changeset's.
+pub(crate) async fn markup<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    resources: &mut Resources,
+    inlines: &[Inline],
+) -> Result<HashMap<String, String>, PageError> {
+    // One object per text (the key is the text's digest), in the order
+    // they were first added; a published comment uses the cache.
+    let mut texts: Vec<(&str, bool)> = Vec::new();
+    for inline in inlines {
+        if inline.content_state()["hasSuggestion"] == json!(true) {
+            return Err(unsupported("inline comments with suggestions"));
+        }
+        if inline
+            .attributes
+            .get("documentEngineKey")
+            .is_some_and(|key| !key.is_null())
+        {
+            return Err(unsupported("inline comments of document engines"));
+        }
+        match texts.iter_mut().find(|(text, _)| *text == inline.content) {
+            // The object added last for a key is the one processed.
+            Some(entry) => entry.1 = !inline.is_draft(),
+            None => texts.push((&inline.content, !inline.is_draft())),
+        }
+    }
+    let mut cached = Vec::with_capacity(texts.len());
+    let key = if texts.iter().any(|(_, published)| *published) {
+        remarkup_key(state).await?
+    } else {
+        None
+    };
+    for (text, published) in &texts {
+        cached.push(match (&key, published) {
+            (Some(key), true) => cached_markup(state, key, text).await?,
+            _ => None,
+        });
+    }
+    let mut code = CachedCode::default();
+    for entry in cached.iter().flatten() {
+        code.add(&entry.output);
+    }
+    let refs: Vec<&str> = texts.iter().map(|(text, _)| *text).collect();
+    let mut outputs = if refs.is_empty() {
+        Vec::new()
+    } else {
+        crate::remarkup::render_phui_marked(state, &viewer.user.viewer(), &refs, true, Some(&code))
+            .await?
+    };
+    for (output, entry) in outputs.iter_mut().zip(&cached) {
+        if output.contains("remarkup-nav-sequence") {
+            let sequences = entry
+                .as_ref()
+                .map(CachedMarkup::nav_sequences)
+                .unwrap_or_default();
+            if !crate::remarkup::replace_nav_sequences(output, &sequences) {
+                return Err(unsupported("navigation sequences PHP hasn't cached"));
+            }
+        }
+        crate::revision_view::timeline::cached_early_ids(entry.as_ref(), output)?;
+    }
+    crate::remarkup::number_all_marks(resources, &mut outputs, None);
+    Ok(refs
+        .iter()
+        .map(|text| (*text).to_owned())
+        .zip(outputs)
+        .collect())
+}
+
+/// The authors' handle names (usernames).
+pub(crate) async fn names<S: WebState>(
+    state: &S,
+    inlines: &[Inline],
+) -> Result<HashMap<Phid, String>, PageError> {
+    let mut authors: Vec<Phid> = inlines.iter().map(|inline| inline.author.clone()).collect();
+    authors.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    authors.dedup();
+    let users = phab_auth::user::load_users_by_phid(state.database(), &authors).await?;
+    let names: HashMap<Phid, String> = users
+        .into_iter()
+        .map(|user| (user.phid, user.user_name))
+        .collect();
+    if authors.iter().any(|author| !names.contains_key(author)) {
+        return Err(unsupported("inline comments of authors who aren't users"));
+    }
+    Ok(names)
+}
+
+/// A menu item of the comment's dropdown.
+fn menu_item(label: &str, icon: &str, action: &str, key: Option<&str>) -> Value {
+    let mut item = Map::new();
+    item.insert("label".to_owned(), json!(label));
+    item.insert("icon".to_owned(), json!(icon));
+    item.insert("action".to_owned(), json!(action));
+    if let Some(key) = key {
+        item.insert("key".to_owned(), json!(key));
+    }
+    Value::Object(item)
+}
+
+/// The menu of a comment's actions (`menuItems`): editing and deleting
+/// one's drafts, collapsing published comments, replying and quoting, and
+/// the raw remarkup of published ones.
+fn menu_items(context: &Context, inline: &Inline) -> Vec<Value> {
+    let editable = inline.author == context.viewer && inline.is_draft();
+    let mut menu = Vec::new();
+    if editable {
+        menu.push(menu_item("Edit Comment", "fa-pencil", "edit", Some("e")));
+    }
+    // `canHide()`.
+    if !inline.is_draft() {
+        menu.push(menu_item("Collapse", "fa-times", "collapse", Some("q")));
+    }
+    if !editable {
+        menu.push(menu_item(
+            "Reply to Comment",
+            "fa-reply",
+            "reply",
+            Some("r"),
+        ));
+        menu.push(menu_item(
+            "Quote Comment",
+            "fa-quote-left",
+            "quote",
+            Some("R"),
+        ));
+    }
+    if let Some(transaction) = &inline.transaction_phid {
+        let mut item = Map::new();
+        item.insert("label".to_owned(), json!("View Raw Remarkup"));
+        item.insert("icon".to_owned(), json!("fa-code"));
+        item.insert("action".to_owned(), json!("raw"));
+        item.insert(
+            "uri".to_owned(),
+            json!(format!("/transactions/raw/{transaction}/")),
+        );
+        menu.push(Value::Object(item));
+    }
+    if editable {
+        menu.push(menu_item("Delete Comment", "fa-trash-o", "delete", None));
+    }
+    menu
+}
+
+/// The "Done" checkbox of a comment the viewer may mark done, or its
+/// state; with whether it is done and whether that is a draft state.
+fn done_button(
+    resources: &mut Resources,
+    context: &Context,
+    inline: &Inline,
+) -> (String, bool, bool) {
+    // Authors may mark their drafts done.
+    let mark_done = (!inline.is_draft() && context.can_mark_done)
+        || (context.viewer == inline.author && inline.is_draft());
+    let (is_done, draft_state) = match inline.fixed_state() {
+        "draft" => (mark_done, true),
+        "undraft" => (!mark_done, true),
+        "done" => (true, false),
+        _ => (false, false),
+    };
+    // Without the permission, the draft state doesn't show.
+    let draft_state = draft_state && mark_done;
+    let button = if mark_done {
+        let input = javelin_tag(
+            resources,
+            "input",
+            Attrs::new()
+                .with("type", "checkbox")
+                .with("checked", is_done.then_some("checked"))
+                .with("class", "differential-inline-done")
+                .with("sigil", "differential-inline-done"),
+            None,
+        );
+        let spinner = phutil_tag(
+            "span",
+            &Attrs::new().with("class", "differential-inline-done-spinner "),
+            Some(""),
+        );
+        javelin_tag(
+            resources,
+            "label",
+            Attrs::new()
+                .with("class", "differential-inline-done-label ")
+                .with("sigil", "differential-inline-done-label"),
+            Some(&format!("{spinner}{input}Done")),
+        )
+    } else {
+        let (icon, label, class) = if is_done {
+            (
+                Icon::new("fa-check sky msr").render(resources),
+                "Done",
+                "button-done",
+            )
+        } else {
+            (String::new(), "Not Done", "button-not-done")
+        };
+        phutil_tag(
+            "div",
+            &Attrs::new().with("class", format!("done-label {class}")),
+            Some(&format!("{icon}{label}")),
+        )
+    };
+    (button, is_done, draft_state)
+}
+
+/// The ghost's icon, linking to the comment on its diff.
+fn ghost_tag(resources: &mut Resources, ghost: &Ghost) -> String {
+    let (icon, tip) = if ghost.new {
+        ("fa-fast-forward", "View on forward revision")
+    } else {
+        ("fa-fast-backward", "View on previous revision")
+    };
+    let icon = Icon::new(icon)
+        .sigil("has-tooltip")
+        .metadata(json!({"tip": tip, "size": 300}))
+        .render(resources);
+    phutil_tag(
+        "a",
+        &Attrs::new()
+            .with("class", "ghost-icon")
+            .with("href", ghost.href.as_str())
+            .with("target", "_blank"),
+        Some(&icon),
+    )
+}
+
+/// A slim shade tag (`PHUITagView`) with classes.
+fn slim_tag(name: &str, color: &str, classes: &str) -> Tag {
+    Tag {
+        name: name.to_owned(),
+        slim: true,
+        color: Some(color.to_owned()),
+        view: TagView {
+            classes: vec![classes.to_owned()],
+            ..TagView::default()
+        },
+        ..Tag::default()
+    }
+}
+
+/// The comment's actions: the dropdown button of its menu.
+fn actions(resources: &mut Resources) -> String {
+    resources.require("phui-button-bar-css");
+    let button = Button {
+        tag: "a",
+        color: Some("grey"),
+        dropdown: true,
+        aural_label: Some("Inline Actions".to_owned()),
+        icon_last: true,
+        view: TagView {
+            sigils: vec!["inline-action-dropdown".to_owned()],
+            ..TagView::default()
+        },
+        ..Button::default()
+    }
+    .render(resources);
+    TagView {
+        classes: vec!["inline-button-divider".to_owned()],
+        ..TagView::default()
+    }
+    .render(
+        resources,
+        "span",
+        Attrs::new().with("class", "phui-button-bar phui-button-bar-borderless"),
+        Some(&button),
+    )
+}
+
+/// `PHUIDiffInlineCommentDetailView::render()`: the anchor, the comment
+/// and its summary.
+fn render_detail(
+    resources: &mut Resources,
+    context: &Context,
+    inline: &Inline,
+    on_right: bool,
+) -> Result<String, PageError> {
+    resources.require("phui-inline-comment-view-css");
+    let mut metadata = inline.metadata(on_right);
+    let mut classes = vec!["differential-inline-comment", "inline-comment-element"];
+    let ghost = match &inline.ghost {
+        Some(ghost) => {
+            classes.push("inline-comment-ghost");
+            ghost_tag(resources, ghost)
+        }
+        None => String::new(),
+    };
+    if inline.reply_to.is_some() {
+        classes.push("inline-comment-is-reply");
+    }
+    if context.owner.as_ref() == Some(&context.viewer) {
+        classes.push("viewer-is-object-owner");
+    }
+    let menu = menu_items(context, inline);
+    let (done, is_done, draft_state) = done_button(resources, context, inline);
+    if is_done {
+        classes.push("inline-is-done");
+    }
+    if draft_state {
+        classes.push("inline-state-is-draft");
+    }
+    let body_html = context
+        .markup
+        .get(&inline.content)
+        .ok_or(unsupported("inline comments Rust hasn't marked up"))?;
+    let anchor = format!("inline-{}", inline.id);
+    let anchor_tag = phutil_tag(
+        "a",
+        &Attrs::new()
+            .with("name", anchor.as_str())
+            .with("id", anchor.as_str())
+            .with("class", "differential-inline-comment-anchor"),
+        Some(""),
+    );
+    if inline.is_draft() {
+        classes.push("inline-state-is-draft");
+    }
+    let author = context
+        .names
+        .get(&inline.author)
+        .ok_or(unsupported("inline comments of authors who aren't users"))?;
+    let author_owner = (context.owner.as_ref() == Some(&inline.author))
+        .then(|| slim_tag("Author", "yellow", "mml").render(resources));
+    let draft_text = slim_tag("Unsubmitted", "red", "mml inline-draft-text").render(resources);
+    let group_left = div(
+        "inline-head-left",
+        &format!(
+            "{}{}{draft_text}{ghost}",
+            escape(author),
+            author_owner.unwrap_or_default()
+        ),
+    );
+    let actions = if menu.is_empty() {
+        String::new()
+    } else {
+        actions(resources)
+    };
+    let group_right = div("inline-head-right", &format!("{done}{actions}"));
+    let snippet = phab_core::text::truncate(&inline.content, None, Some(96));
+    metadata.insert("snippet".to_owned(), json!(format!("{author}: {snippet}")));
+    metadata.insert("menuItems".to_owned(), Value::Array(menu));
+    let head = javelin_tag(
+        resources,
+        "div",
+        Attrs::new()
+            .with("class", "differential-inline-comment-head grouped")
+            .with("sigil", "differential-inline-header"),
+        Some(&format!("{group_left}{group_right}")),
+    );
+    let body = div(
+        "differential-inline-comment-content",
+        &div("phabricator-remarkup", body_html),
+    );
+    let markup = javelin_tag(
+        resources,
+        "div",
+        Attrs::new()
+            .with("class", classes.join(" "))
+            .with("sigil", "differential-inline-comment")
+            .with("meta", Value::Object(metadata)),
+        Some(&format!("{head}{body}")),
+    );
+    let summary = div(
+        "differential-inline-summary",
+        &format!(
+            "<strong>{}</strong> {}",
+            escape(&format!("{author}:")),
+            escape(&snippet)
+        ),
+    );
+    Ok(format!("{anchor_tag}{markup}{summary}"))
+}
+
+/// `PHUIDiffRevealIconView`.
+fn reveal_icon(resources: &mut Resources) -> String {
+    let icon = Icon::new("fa-comment")
+        .sigil("has-tooltip")
+        .metadata(json!({"tip": "Expand", "align": "E", "size": 275}))
+        .render(resources);
+    javelin_tag(
+        resources,
+        "a",
+        Attrs::new()
+            .with("href", "#")
+            .with("class", "reveal-inline")
+            .with("sigil", "reveal-inline")
+            .with("mustcapture", true),
+        Some(&icon),
+    )
+}
+
+/// `PHUIDiffTwoUpInlineCommentRowScaffold::render()` of one comment, or
+/// of a comment on the left and its companion on the right.
+pub(crate) fn render_two_up_scaffold(
+    resources: &mut Resources,
+    context: &Context,
+    views: &[(&Inline, bool)],
+) -> Result<String, PageError> {
+    let cell = |attributes: Attrs, content: &str| phutil_tag("td", &attributes, Some(content));
+    let anchor = |inline: &Inline| format!("anchor-inline-{}", inline.id);
+    let mut cells = String::new();
+    let is_hidden;
+    match views {
+        [(inline, on_right)] => {
+            is_hidden = inline.is_hidden;
+            let icon = reveal_icon(resources);
+            let view = render_detail(resources, context, inline, *on_right)?;
+            if *on_right {
+                cells.push_str(&cell(Attrs::new().with("class", "n"), ""));
+                cells.push_str(&cell(Attrs::new().with("class", "left"), ""));
+                cells.push_str(&cell(Attrs::new().with("class", "n"), &icon));
+                cells.push_str(&cell(Attrs::new().with("class", "copy"), ""));
+                cells.push_str(&cell(
+                    Attrs::new().with("colspan", "2").with("id", anchor(inline)),
+                    &view,
+                ));
+            } else {
+                cells.push_str(&cell(Attrs::new().with("class", "n"), &icon));
+                cells.push_str(&cell(
+                    Attrs::new()
+                        .with("class", "left")
+                        .with("id", anchor(inline)),
+                    &view,
+                ));
+                cells.push_str(&cell(Attrs::new().with("class", "n"), ""));
+                cells.push_str(&cell(Attrs::new().with("class", "copy"), ""));
+                cells.push_str(&cell(Attrs::new().with("colspan", "2"), ""));
+            }
+        }
+        [(left, false), (right, true)] => {
+            is_hidden = left.is_hidden || right.is_hidden;
+            let left_view = render_detail(resources, context, left, false)?;
+            let right_view = render_detail(resources, context, right, true)?;
+            cells.push_str(&cell(Attrs::new().with("class", "n"), ""));
+            cells.push_str(&cell(
+                Attrs::new().with("class", "left").with("id", anchor(left)),
+                &left_view,
+            ));
+            cells.push_str(&cell(Attrs::new().with("class", "n"), ""));
+            cells.push_str(&cell(Attrs::new().with("class", "copy"), ""));
+            cells.push_str(&cell(
+                Attrs::new().with("colspan", "2").with("id", anchor(right)),
+                &right_view,
+            ));
+        }
+        _ => return Err(unsupported("inline rows Rust can't draw")),
+    }
+    let class = if is_hidden {
+        "inline inline-hidden"
+    } else {
+        "inline"
+    };
+    Ok(javelin_tag(
+        resources,
+        "tr",
+        Attrs::new()
+            .with("class", class)
+            .with("sigil", "inline-row")
+            .with("meta", json!({ "hidden": is_hidden })),
+        Some(&cells),
+    ))
+}
+
+/// `getInlineReplies()`: the replies to `phid`, each followed by its own.
+fn descend(replies: &mut HashMap<String, Vec<Inline>>, phid: &str, out: &mut Vec<Inline>) {
+    for reply in replies.remove(phid).unwrap_or_default() {
+        let phid = reply.phid.clone();
+        out.push(reply);
+        descend(replies, &phid, out);
+    }
+}
+
+/// `PHUIDiffInlineThreader::reorderAndThreadCommments()`: by ID, each
+/// comment followed by its replies, depth first; replies whose parent
+/// isn't there are threads of their own.
+pub(crate) fn thread(inlines: Vec<Inline>) -> Vec<Inline> {
+    let mut sorted = inlines;
+    sorted.sort_by_key(|inline| inline.id);
+    let phids: HashSet<String> = sorted.iter().map(|inline| inline.phid.clone()).collect();
+    let mut replies: HashMap<String, Vec<Inline>> = HashMap::new();
+    let mut top = Vec::new();
+    for inline in sorted {
+        match &inline.reply_to {
+            Some(parent) if phids.contains(parent) => {
+                replies.entry(parent.clone()).or_default().push(inline);
+            }
+            _ => top.push(inline),
+        }
+    }
+    let mut results = Vec::new();
+    for inline in top {
+        let phid = inline.phid.clone();
+        results.push(inline);
+        descend(&mut replies, &phid, &mut results);
+    }
+    // Cycles: what is left, in PHP's order of the parents' first reply.
+    let mut left: Vec<Vec<Inline>> = replies.into_values().collect();
+    left.sort_by_key(|group| group.first().map_or(0, |inline| inline.id));
+    results.extend(left.into_iter().flatten());
+    results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inline(id: i64, phid: &str, reply_to: Option<&str>) -> Inline {
+        Inline {
+            id,
+            phid: phid.to_owned(),
+            changeset_id: 1,
+            is_new_file: true,
+            line: PhpInt::Str(3),
+            length: PhpInt::Str(0),
+            author: Phid::new("PHID-USER-a"),
+            content: "x".to_owned(),
+            transaction_phid: Some("PHID-XACT-DREV-x".to_owned()),
+            fixed_state: None,
+            reply_to: reply_to.map(str::to_owned),
+            attributes: Map::new(),
+            is_hidden: false,
+            ghost: None,
+        }
+    }
+
+    #[test]
+    fn replies_follow_their_parents() {
+        let threaded = thread(vec![
+            inline(4, "d", Some("a")),
+            inline(3, "c", Some("b")),
+            inline(2, "b", Some("a")),
+            inline(1, "a", None),
+            inline(5, "e", Some("missing")),
+        ]);
+        let ids: Vec<i64> = threaded.iter().map(|inline| inline.id).collect();
+        assert_eq!(ids, vec![1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn metadata_keeps_php_types() {
+        let comment = inline(7, "PHID-XCMT-x", None);
+        let metadata = comment.metadata(true);
+        assert_eq!(metadata["id"], json!("7"));
+        assert_eq!(metadata["number"], json!("3"));
+        assert_eq!(metadata["isDraft"], json!(false));
+        assert_eq!(
+            metadata["state"],
+            json!({"initial": null, "committed": null, "active": {"text": "x", "hasSuggestion": false, "suggestionText": ""}})
+        );
+        let keys: Vec<&String> = metadata.keys().collect();
+        assert_eq!(keys.first().map(|key| key.as_str()), Some("id"));
+        assert_eq!(keys.last().map(|key| key.as_str()), Some("state"));
+    }
+
+    #[test]
+    fn void_drafts_are_empty_states() {
+        assert!(is_empty_state(&state_map("", false, "")));
+        assert!(is_empty_state(&state_map("", true, "")));
+        assert!(!is_empty_state(&state_map("", true, "x")));
+        assert!(!is_empty_state(&state_map("x", false, "")));
+    }
+}

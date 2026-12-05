@@ -35,10 +35,11 @@ WWP = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(WWP)
 
 # `PHAB_COMPARE_PROXY` and `PHAB_COMPARE_NGINX` name another stack (as in
-# `write-parity.py`).
+# `write-parity.py`), and `PHAB_COMPARE_RUST` where its nginx container
+# reaches the Rust service.
 PROXY = os.environ.get("PHAB_COMPARE_PROXY", "http://localhost:1090")
 STACK = "http://phabricator.test"
-RUST_URL = "http://phab-rust:8080"
+RUST_URL = os.environ.get("PHAB_COMPARE_RUST", "http://phab-rust:8080")
 NGINX = os.environ.get("PHAB_COMPARE_NGINX", "phabricator-phabricator.test-1")
 
 

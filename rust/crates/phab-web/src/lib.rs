@@ -13,6 +13,7 @@ mod ai_change;
 pub mod assets;
 mod celerity;
 mod changeset_ajax;
+mod changeset_inlines;
 mod changeset_parse;
 mod changeset_view;
 mod comment_edit;

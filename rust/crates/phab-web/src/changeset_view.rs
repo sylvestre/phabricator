@@ -34,6 +34,7 @@ use phab_policy::application;
 use serde_json::Value;
 
 use crate::changeset_ajax::{self, ParseCache, Rendering};
+use crate::changeset_inlines;
 use crate::error::PageError;
 use crate::harbormaster::internal;
 use crate::login::request::LoginRequest;
@@ -308,21 +309,15 @@ async fn phabricator_page<S: WebState>(
         encoding: encoding.as_deref(),
         is_hidden,
         comparison: None,
+        comments: None,
     };
-    let (rendered, metadata, view_state) = changeset_ajax::standalone(&rendering)?;
-    let chrome = Chrome::load(state, viewer, headers).await?;
-    let application_menu = crate::revision_list::application_menu(state, viewer).await?;
-
     let mut resources = crate::phui::Resources::new(0);
     // The list renders with the page (`willRenderPage()` first), the
     // parser first: its metadata are the page's first.
     Chrome::will_render(&mut resources);
-    for (index, entry) in metadata.into_iter().enumerate() {
-        let id = resources.add_metadata(entry);
-        if id != format!("0_{index}") {
-            return Err(PageError::Fallback("metadata Rust can't number"));
-        }
-    }
+    let (rendered, view_state) = changeset_ajax::standalone(&rendering, &mut resources)?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let application_menu = crate::revision_list::application_menu(state, viewer).await?;
     let revision_id = diff.revision_id.filter(|id| *id != 0);
     let list = crate::revision_view::contents::changeset_list(
         &mut resources,
@@ -714,12 +709,6 @@ async fn ajax<S: WebState>(
     (changeset, diff): (Changeset, VisibleDiff),
     reference: String,
 ) -> Result<Response, PageError> {
-    if request.is_post() {
-        let token = request.str("__csrf__").unwrap_or_default();
-        if !viewer.is_valid_csrf_token(token, state.now())? {
-            return Err(PageError::Fallback("invalid CSRF tokens"));
-        }
-    }
     if changeset.file_type != FileType::Text
         || ["old:binary-phid", "new:binary-phid"].iter().any(|key| {
             changeset
@@ -748,18 +737,41 @@ async fn ajax<S: WebState>(
             "changesets with lint messages or coverage",
         ));
     }
-    if let Some(revision) = &revision
-        && has_inlines(state, revision, &changeset).await?
-    {
-        return Err(PageError::Fallback("changesets with inline comments"));
-    }
+    let block = ajax_block(state, viewer, request)?;
+    let mut resources = crate::phui::Resources::new(block);
+    // The left side is the changeset's old file, the right its new one.
+    let comments = match &revision {
+        Some(revision) => {
+            let side = [changeset_inlines::Side::of(&changeset)];
+            Some(
+                inline_comments(
+                    state,
+                    viewer,
+                    revision,
+                    (&side, &side),
+                    ((changeset.id, false), (changeset.id, true)),
+                    &mut resources,
+                )
+                .await?,
+            )
+        }
+        None => None,
+    };
     let range = changeset_ajax::parse_range(request.str("range"));
     let is_top_level = range.0.is_none() && range.1.is_none();
-    let data = parse_cache(state, &changeset)
-        .await?
-        .ok_or(PageError::Fallback("changesets PHP has not rendered yet"))?;
-    let cache = ParseCache::decode(&data, is_top_level)?
-        .ok_or(PageError::Fallback("parse caches PHP would rebuild"))?;
+    let has_comments = comments
+        .as_ref()
+        .is_some_and(|(inlines, _)| !inlines.is_empty());
+    let cache = match parse_cache(state, &changeset).await? {
+        Some(data) => ParseCache::decode(&data, is_top_level && !has_comments)?,
+        None => None,
+    };
+    let cache = match cache {
+        Some(cache) => cache,
+        // PHP parses the changeset again (and caches the parse when
+        // Pygments highlighted it): so does Rust, without the cache.
+        None => process_changeset(state, &changeset, is_top_level && !has_comments).await?,
+    };
     if changeset_ajax::may_use_document_engine(&changeset, &cache) {
         return Err(PageError::Fallback(
             "changesets a document engine may render",
@@ -769,17 +781,13 @@ async fn ajax<S: WebState>(
         return Err(PageError::Fallback("changesets with property changes"));
     }
     let encoding = first_hunk_encoding(state, &changeset).await?;
-    let block = request
-        .str("__metablock__")
-        .map_or(Ok(0), |block| {
-            if block.is_empty() {
-                Ok(0)
-            } else {
-                block.parse::<i64>()
-            }
-        })
-        .map_err(|_| PageError::Fallback("unusual metadata blocks"))?;
     let request = changeset_ajax::Request { reference, range };
+    let shown = comments
+        .as_ref()
+        .map(|(inlines, context)| changeset_ajax::Comments {
+            inlines: inlines.clone(),
+            context,
+        });
     let rendering = Rendering {
         changeset: &changeset,
         cache: &cache,
@@ -787,14 +795,123 @@ async fn ajax<S: WebState>(
         encoding: encoding.as_deref(),
         is_hidden: view_state.is_hidden,
         comparison: None,
+        comments: shown.as_ref(),
     };
-    let answer = changeset_ajax::response(&rendering, block)?;
-    let body = format!("for (;;);{}", phab_conduit::json::encode(&answer));
+    let payload = changeset_ajax::response(&rendering, &mut resources)?;
+    ajax_answer(state, request_headers, &resources, payload)
+}
+
+/// `process()` of a changeset PHP has no usable parse cache of: the
+/// parse PHP computes before it caches it. A top-level render
+/// (`top_level`, without inline comments) skips highlighting shielded
+/// files.
+async fn process_changeset<S: WebState>(
+    state: &S,
+    changeset: &Changeset,
+    top_level: bool,
+) -> Result<ParseCache, PageError> {
+    if state.config().truthy("events.listeners") {
+        return Err(PageError::Fallback("event listeners"));
+    }
+    let engine = crate::syntax::engine(state.config())?;
+    let command = crate::revision::diff_command();
+    let generated_path = is_generated_path(state, &changeset.filename)?;
+    let changeset = changeset.clone();
+    tokio::task::spawn_blocking(move || {
+        let parse = crate::changeset_parse::Parse {
+            changeset: &changeset,
+            is_text: matches!(changeset.file_type, FileType::Text | FileType::Symlink),
+            generated_path,
+            top_level,
+        };
+        crate::changeset_parse::process(&parse, &engine, &command)
+    })
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?
+}
+
+/// The Ajax answer of a payload, with the metadata and the resources the
+/// rendering used (`buildAjaxResponse()`).
+fn ajax_answer<S: WebState>(
+    state: &S,
+    request_headers: &HeaderMap,
+    resources: &crate::phui::Resources,
+    payload: Value,
+) -> Result<Response, PageError> {
+    let map =
+        crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
+    let answer = resources
+        .ajax_answer(&map, state.config(), "default", payload)
+        .ok_or(PageError::Fallback("resources Rust can't find"))?;
+    let body = format!(
+        "for (;;);{}",
+        phab_conduit::json::encode(&Value::Object(answer))
+    );
     Ok(crate::datasource::ajax_response(
         state,
         request_headers,
         body,
     ))
+}
+
+/// The inline comments the parser shows on a rendering of the changesets
+/// `old` and `new` (as the adjustment engine gets them) whose left side
+/// is `left` and right side `right` (a changeset and whether the side is
+/// its new file: `setLeftSideCommentMapping()`,
+/// `setRightSideCommentMapping()`), with the side each shows on, in the
+/// order the controller found them; their markup (whose views number
+/// their metadata in `resources` first, as the controller's markup engine
+/// renders before the parser), the authors' names and what the views
+/// need.
+async fn inline_comments<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Revision,
+    (old, new): (&[changeset_inlines::Side], &[changeset_inlines::Side]),
+    (left, right): ((i64, bool), (i64, bool)),
+    resources: &mut crate::phui::Resources,
+) -> Result<
+    (
+        Vec<(changeset_inlines::Inline, bool)>,
+        changeset_inlines::Context,
+    ),
+    PageError,
+> {
+    let inlines = changeset_inlines::load(state, viewer, revision, old, new).await?;
+    // `isCommentVisibleOnRenderedDiff()`, and which side.
+    let shown: Vec<(changeset_inlines::Inline, bool)> = inlines
+        .iter()
+        .filter_map(|inline| {
+            let at = (inline.changeset_id, inline.is_new_file);
+            if at == right {
+                Some((inline.clone(), true))
+            } else if at == left {
+                Some((inline.clone(), false))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let names = changeset_inlines::names(state, &inlines).await?;
+    let markup = changeset_inlines::markup(state, viewer, resources, &inlines).await?;
+    // `render()` drops the void comments, with the drafts the viewer is
+    // editing.
+    let visible: Vec<changeset_inlines::Inline> =
+        shown.iter().map(|(inline, _)| inline.clone()).collect();
+    let drafts = changeset_inlines::versioned_drafts(state, viewer, &visible).await?;
+    let shown = shown
+        .into_iter()
+        .filter(|(inline, _)| !changeset_inlines::is_void(inline, viewer, &drafts))
+        .collect();
+    let owner = revision.author_phid.clone();
+    let context = changeset_inlines::Context {
+        viewer: viewer.user.phid.clone(),
+        can_mark_done: owner.as_ref() == Some(&viewer.user.phid),
+        owner,
+        names,
+        markup,
+    };
+    Ok((shown, context))
 }
 
 /// The CSRF token of a post, and the metadata block the answer numbers
@@ -1106,14 +1223,11 @@ async fn comparison_ajax<S: WebState>(
         encoding: None,
         is_hidden: view_state.is_hidden,
         comparison: Some(&comparison_view),
+        comments: None,
     };
-    let answer = changeset_ajax::response(&rendering, block)?;
-    let body = format!("for (;;);{}", phab_conduit::json::encode(&answer));
-    Ok(crate::datasource::ajax_response(
-        state,
-        request_headers,
-        body,
-    ))
+    let mut resources = crate::phui::Resources::new(block);
+    let payload = changeset_ajax::response(&rendering, &mut resources)?;
+    ajax_answer(state, request_headers, &resources, payload)
 }
 
 #[cfg(test)]

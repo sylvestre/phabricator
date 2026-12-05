@@ -17,7 +17,7 @@ use crate::state::WebState;
 
 /// An ordered PHP array of line numbers to lists of line numbers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct OrderedMap {
+pub(crate) struct OrderedMap {
     entries: Vec<(i64, Vec<i64>)>,
     index: HashMap<i64, usize>,
 }
@@ -72,7 +72,7 @@ fn lines(value: &Value) -> Option<Vec<i64>> {
 
 /// `DifferentialLineAdjustmentMap`, and the maps chained after it.
 #[derive(Debug, Clone, Default)]
-pub(super) struct LineMap {
+pub(crate) struct LineMap {
     map: OrderedMap,
     inverse: bool,
     next: Option<Box<Self>>,
@@ -103,7 +103,7 @@ impl Nearest {
 }
 
 impl LineMap {
-    pub(super) fn new(map: OrderedMap) -> Self {
+    pub(crate) fn new(map: OrderedMap) -> Self {
         Self {
             map,
             inverse: false,
@@ -140,7 +140,7 @@ impl LineMap {
     }
 
     /// `addMapToChain()`.
-    pub(super) fn chain(&mut self, map: Self) {
+    pub(crate) fn chain(&mut self, map: Self) {
         match &mut self.next {
             Some(next) => next.chain(map),
             None => self.next = Some(Box::new(map)),
@@ -148,7 +148,7 @@ impl LineMap {
     }
 
     /// `mapLine()`: whether the line was deleted, its offset, and the line.
-    pub(super) fn map_line(&self, mut line: i64, is_end: bool) -> (bool, Option<i64>, i64) {
+    pub(crate) fn map_line(&self, mut line: i64, is_end: bool) -> (bool, Option<i64>, i64) {
         let (nearest_map, final_offset) = self.nearest();
         let mut deleted = false;
         let mut offset = None;
@@ -189,7 +189,7 @@ impl LineMap {
     }
 
     /// `newInverseMap()`.
-    pub(super) fn inverse(&self) -> Self {
+    pub(crate) fn inverse(&self) -> Self {
         let mut inverse = OrderedMap::default();
         let mut last = 0;
         for (key, value) in &self.map.entries {
@@ -241,7 +241,7 @@ impl LineMap {
 /// with several hunks, or one not starting at the first line, is never
 /// built (`None`: PHP doesn't adjust the lines); the others are left to
 /// PHP.
-pub(super) async fn load_maps<S: WebState>(
+pub(crate) async fn load_maps<S: WebState>(
     state: &S,
     pairs: &[(i64, i64)],
 ) -> Result<HashMap<(i64, i64), Option<LineMap>>, PageError> {

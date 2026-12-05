@@ -46,7 +46,7 @@
 //! policies other than global and custom ones, and what [`timeline`]
 //! leaves.
 
-mod adjust;
+pub(crate) mod adjust;
 mod comment;
 pub(crate) mod contents;
 pub(crate) mod timeline;
