@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_dashboard::storage::{self, Dashboard, ListFilter, Panel, Policied, Transaction};
 use phab_app_differential::storage as differential;
 use phab_core::{Phid, PhidType};
@@ -24,6 +25,7 @@ use crate::harbormaster::{self, Action, Scope};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::time;
 use crate::timeline::Entry;
 use crate::viewer::WebUser;
@@ -246,9 +248,22 @@ async fn default_list<S: WebState>(
 pub(crate) async fn dashboards<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<ListPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator::dashboards(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            query.as_deref(),
+        )
+        .await;
+    }
     default_list(
         state.as_ref(),
         &viewer,
@@ -257,28 +272,57 @@ pub(crate) async fn dashboards<S: WebState>(
         &uri,
     )
     .await
+    .map(IntoResponse::into_response)
 }
 
 /// `GET /dashboard/query/{key}/`.
 pub(crate) async fn dashboard_query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<ListPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator::dashboards(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     let list = (Kind::Dashboards, key.as_str());
-    list_page(state.as_ref(), &viewer, list, query.as_deref(), &uri).await
+    list_page(state.as_ref(), &viewer, list, query.as_deref(), &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// `GET /dashboard/panel/`.
 pub(crate) async fn panels<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<ListPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator::panels(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            query.as_deref(),
+        )
+        .await;
+    }
     default_list(
         state.as_ref(),
         &viewer,
@@ -287,19 +331,35 @@ pub(crate) async fn panels<S: WebState>(
         &uri,
     )
     .await
+    .map(IntoResponse::into_response)
 }
 
 /// `GET /dashboard/panel/query/{key}/`.
 pub(crate) async fn panel_query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<ListPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator::panels(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     let list = (Kind::Panels, key.as_str());
-    list_page(state.as_ref(), &viewer, list, query.as_deref(), &uri).await
+    list_page(state.as_ref(), &viewer, list, query.as_deref(), &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// A row of "Panel Used By".

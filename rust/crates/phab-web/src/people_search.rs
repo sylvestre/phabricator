@@ -46,6 +46,7 @@ pub(crate) const ENGINE: Engine = Engine {
     can_export: true,
     can_use_in_panel: true,
     menu_crumb_actions: false,
+    application_crumb: None,
     more_navigation: &[],
 };
 

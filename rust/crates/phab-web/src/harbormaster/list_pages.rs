@@ -45,6 +45,7 @@ const BUILDABLES: Engine = Engine {
     can_export: false,
     can_use_in_panel: true,
     menu_crumb_actions: false,
+    application_crumb: None,
     more_navigation: &[
         ("Builds", &[("Browse Builds", "/harbormaster/build/")]),
         (
@@ -71,6 +72,7 @@ const BUILDS: Engine = Engine {
     can_export: false,
     can_use_in_panel: true,
     menu_crumb_actions: false,
+    application_crumb: None,
     more_navigation: &[],
 };
 
@@ -78,6 +80,7 @@ const BUILDS: Engine = Engine {
 /// edit engine's "Create Build Plan" crumb.
 const PLANS: Engine = Engine {
     menu_crumb_actions: true,
+    application_crumb: None,
     ..super::phabricator::PLAN_ENGINE
 };
 

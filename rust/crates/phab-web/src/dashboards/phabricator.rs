@@ -1,0 +1,677 @@
+//! The lists of dashboards, panels and portals in the Phabricator style:
+//! `PhabricatorDashboardSearchEngine`, `PhabricatorDashboardPanelSearchEngine`
+//! and `PhabricatorDashboardPortalSearchEngine` on [`crate::search_page`],
+//! their results as each engine's `renderResultList()` lists them.
+//!
+//! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it:
+//! any query string, more than a page of results, configured forms of
+//! the edit engines (the crumbs' create actions), dashboards with tags,
+//! and authors who aren't users.
+
+use std::collections::HashMap;
+
+use axum::http::HeaderMap;
+use axum::response::Response;
+use phab_app_dashboard::storage::{self, Dashboard, ListFilter, Panel, Portal};
+use phab_core::Phid;
+
+use super::lists::visible_page;
+use crate::error::PageError;
+use crate::hovercard::Handle;
+use crate::phui::Resources;
+use crate::phui::form::{CheckboxLabel, Control, Token};
+use crate::phui::page::Application;
+use crate::phui::views::{Attribute, CrumbAction, Icon, ObjectItem, ObjectList};
+use crate::search_page::{self, Engine, Frame};
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// `PhabricatorDashboardApplication`.
+const DASHBOARDS: Application = Application {
+    class: super::APPLICATION,
+    name: "Dashboards",
+    icon: "fa-dashboard",
+    glyph: "",
+    searchable: false,
+    help: &[],
+};
+
+/// `PhabricatorDashboardSearchEngine`, under the dashboard list
+/// controller's navigation (the engine's).
+const DASHBOARD_ENGINE: Engine = Engine {
+    class: "PhabricatorDashboardSearchEngine",
+    base: "/dashboard/",
+    application_uri: "/dashboard/",
+    parent_crumbs: &[],
+    application: &DASHBOARDS,
+    builtins: crate::search_engines::DASHBOARDS,
+    can_export: false,
+    can_use_in_panel: false,
+    menu_crumb_actions: false,
+    application_crumb: None,
+    more_navigation: &[],
+};
+
+/// `PhabricatorDashboardPanelSearchEngine`, whose controller adds the
+/// "Panels" crumb.
+const PANEL_ENGINE: Engine = Engine {
+    class: "PhabricatorDashboardPanelSearchEngine",
+    base: "/dashboard/panel/",
+    application_uri: "/dashboard/",
+    parent_crumbs: &[("Panels", "/dashboard/panel/")],
+    application: &DASHBOARDS,
+    builtins: crate::search_engines::PANELS,
+    can_export: false,
+    can_use_in_panel: false,
+    menu_crumb_actions: false,
+    application_crumb: None,
+    more_navigation: &[],
+};
+
+/// `PhabricatorDashboardPortalSearchEngine`, whose controller starts the
+/// crumbs with its own "Portals" one.
+const PORTAL_ENGINE: Engine = Engine {
+    class: "PhabricatorDashboardPortalSearchEngine",
+    base: "/portal/",
+    application_uri: "/dashboard/",
+    parent_crumbs: &[],
+    application: &DASHBOARDS,
+    builtins: &[("all", "All Portals")],
+    can_export: false,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
+    application_crumb: Some(("Portals", "/portal/", "fa-compass")),
+    more_navigation: &[],
+};
+
+/// The page size of `PhabricatorApplicationSearchEngine`.
+const PAGE_SIZE: usize = 100;
+
+/// `PhabricatorProjectObjectHasProjectEdgeType::EDGECONST`.
+const OBJECT_HAS_PROJECT: i64 = 41;
+
+/// The "Query" field of the Ferret engines.
+fn fulltext() -> Control {
+    Control::Text {
+        label: "Query".to_owned(),
+        name: "query".to_owned(),
+        value: Some(String::new()),
+        placeholder: None,
+    }
+}
+
+fn tokenizer(label: &str, name: &str, datasource: &str, placeholder: &str) -> Control {
+    Control::Tokenizer {
+        label: label.to_owned(),
+        name: name.to_owned(),
+        datasource: datasource.to_owned(),
+        placeholder: placeholder.to_owned(),
+        tokens: Vec::new(),
+    }
+}
+
+fn options(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(key, name)| ((*key).to_owned(), (*name).to_owned()))
+        .collect()
+}
+
+/// The order control of the Ferret engines.
+fn order() -> Control {
+    Control::Select {
+        label: "Order By".to_owned(),
+        name: "order".to_owned(),
+        value: None,
+        options: options(&[
+            ("newest", "Creation (Newest First)"),
+            ("oldest", "Creation (Oldest First)"),
+            ("relevance", "Relevance"),
+        ]),
+    }
+}
+
+fn tags() -> Control {
+    tokenizer(
+        "Tags",
+        "projectPHIDs",
+        "PhabricatorProjectLogicalDatasource",
+        "Type a project name or function...",
+    )
+}
+
+fn authors(viewer: &WebUser, key: &str) -> Control {
+    let mut control = tokenizer(
+        "Authored By",
+        "authorPHIDs",
+        "PhabricatorPeopleUserFunctionDatasource",
+        "Type a username or function...",
+    );
+    if key == "authored"
+        && let Control::Tokenizer { tokens, .. } = &mut control
+    {
+        let user = &viewer.user;
+        tokens.push(Token {
+            key: user.phid.as_str().to_owned(),
+            value: if user.real_name.is_empty() {
+                user.user_name.clone()
+            } else {
+                format!("{} ({})", user.user_name, user.real_name)
+            },
+            icon: Some("fa-user".to_owned()),
+            color: Some("blue".to_owned()),
+            kind: "object",
+        });
+    }
+    control
+}
+
+fn submit() -> Control {
+    Control::Submit {
+        value: "Search".to_owned(),
+    }
+}
+
+/// Whether forms of the edit engine `engine` were configured, which
+/// changes the crumb's create action (`addActionToCrumbs()`).
+async fn has_form_configurations<S: WebState>(state: &S, engine: &str) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT id FROM {} WHERE engineKey = ? LIMIT 1",
+        database.table("search", "search_editengineconfiguration")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(engine)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some())
+}
+
+/// The create action of an edit engine's default form.
+fn create_action(name: &str, href: &str, icon: &str) -> CrumbAction {
+    CrumbAction {
+        name: name.to_owned(),
+        href: href.to_owned(),
+        icon: Some(icon.to_owned()),
+        workflow: false,
+        disabled: false,
+    }
+}
+
+/// The handles of the authors, as `renderLink()` links them: users only.
+async fn author_handles<S: WebState>(
+    state: &S,
+    phids: &[Phid],
+) -> Result<HashMap<Phid, Handle>, PageError> {
+    let users = phab_auth::user::load_users_by_phid(state.database(), phids).await?;
+    let handles: HashMap<Phid, Handle> = users
+        .into_iter()
+        .map(|user| {
+            let handle = Handle {
+                phid: user.phid.clone(),
+                name: user.user_name.clone(),
+                uri: format!("/p/{}/", user.user_name),
+                closed: user.is_disabled,
+                is_user: true,
+            };
+            (user.phid, handle)
+        })
+        .collect();
+    if phids.iter().any(|phid| !handles.contains_key(phid)) {
+        return Err(PageError::Fallback("an author who isn't a user"));
+    }
+    Ok(handles)
+}
+
+/// Whether any of `objects` has tags.
+async fn has_tags<S: WebState>(state: &S, objects: &[Phid]) -> Result<bool, PageError> {
+    if objects.is_empty() {
+        return Ok(false);
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE src IN ({}) AND type = ? LIMIT 1",
+        database.table("dashboard", "edge"),
+        phab_db::placeholders(objects.len()),
+    );
+    let query = phab_db::bind_all(phab_db::sqlx::query(&sql), objects.iter().map(Phid::as_str))
+        .bind(OBJECT_HAS_PROJECT);
+    Ok(query
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some())
+}
+
+/// `PHUIHandleTagListView` of an object without tags: its slim
+/// placeholder tag.
+const NO_TAGS: &str = "<ul class=\"phabricator-handle-tag-list \"><li \
+     class=\"phabricator-handle-tag-list-item\"><span class=\"phui-tag-view phui-tag-type-shade \
+     phui-tag-placeholder phui-tag-slim phui-tag-shade \"><span class=\"phui-tag-core \">No \
+     Tags</span></span></li></ul>";
+
+/// The filter of a builtin query of dashboards or panels.
+fn filter(viewer: &WebUser, key: &str) -> ListFilter {
+    ListFilter {
+        author: (key == "authored").then(|| viewer.user.phid.clone()),
+        active_only: matches!(key, "open" | "active"),
+    }
+}
+
+/// `/dashboard/` (`key` is `None`) or `/dashboard/query/<key>/` in the
+/// Phabricator style.
+pub(crate) async fn dashboards<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    key: Option<&str>,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let (key, title) = DASHBOARD_ENGINE.check(state, viewer, key, query).await?;
+    if has_form_configurations(state, "dashboard").await? {
+        return Err(PageError::Fallback("configured dashboard forms"));
+    }
+    let database = state.database();
+    let list_filter = filter(viewer, key);
+    let id: fn(&Dashboard) -> i64 = |dashboard| dashboard.id;
+    let (shown, next) = visible_page(state, &viewer.user.viewer(), (None, id), |before, limit| {
+        storage::dashboard_page(database, &list_filter, (before, limit))
+    })
+    .await?;
+    if next.is_some() {
+        return Err(PageError::Fallback("more than a page of dashboards"));
+    }
+    let phids: Vec<Phid> = shown
+        .iter()
+        .map(|dashboard| dashboard.phid.clone())
+        .collect();
+    if has_tags(state, &phids).await? {
+        return Err(PageError::Fallback("dashboards with tags"));
+    }
+    let author_phids: Vec<Phid> = shown
+        .iter()
+        .map(|dashboard| dashboard.author_phid.clone())
+        .collect();
+    let handles = author_handles(state, &author_phids).await?;
+    let frame = Frame::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let items: Vec<ObjectItem> = shown
+        .iter()
+        .map(|dashboard| {
+            let archived = dashboard.is_archived();
+            let background = if archived { "bg-grey" } else { "bg-dark" };
+            let author = &handles[&dashboard.author_phid];
+            ObjectItem {
+                object_name: Some(format!("Dashboard {}", dashboard.id)),
+                header: dashboard.name.clone(),
+                href: Some(dashboard.uri()),
+                disabled: archived,
+                image_icon: Some(Icon::new(format!(
+                    "{} phui-icon-square {background}",
+                    dashboard.icon
+                ))),
+                // `setEpoch()`.
+                icons: vec![(
+                    "none".to_owned(),
+                    frame
+                        .chrome
+                        .dual_datetime(&mut resources, dashboard.date_modified),
+                )],
+                bylines: vec![format!(
+                    "Author: {}",
+                    crate::hovercard::handle_link(&mut resources, author, false)
+                )],
+                attributes: vec![Attribute::Html(NO_TAGS.to_owned())],
+                ..ObjectItem::default()
+            }
+        })
+        .collect();
+    let query = search_page::Query {
+        key,
+        title,
+        controls: vec![
+            fulltext(),
+            authors(viewer, key),
+            Control::Checkboxes {
+                label: "Status".to_owned(),
+                name: "statuses[]".to_owned(),
+                boxes: vec![
+                    (
+                        "active".to_owned(),
+                        CheckboxLabel::Text("Active".to_owned()),
+                        key == "open",
+                    ),
+                    (
+                        "archived".to_owned(),
+                        CheckboxLabel::Text("Archived".to_owned()),
+                        false,
+                    ),
+                ],
+            },
+            Control::Checkboxes {
+                label: "Editable".to_owned(),
+                name: "editable[]".to_owned(),
+                boxes: vec![(
+                    "editable".to_owned(),
+                    CheckboxLabel::Text(String::new()),
+                    false,
+                )],
+            },
+            tags(),
+            order(),
+            submit(),
+        ],
+        crumb_actions: vec![create_action(
+            "Create Dashboard",
+            "/dashboard/edit/form/default/",
+            "fa-plus",
+        )],
+        result_actions: Vec::new(),
+        table: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| {
+            ObjectList {
+                items,
+                no_data: Some("No dashboards found.".to_owned()),
+                ..ObjectList::default()
+            }
+            .render(resources)
+        }),
+    };
+    search_page::render(
+        state,
+        viewer,
+        headers,
+        path,
+        &DASHBOARD_ENGINE,
+        &frame,
+        resources,
+        query,
+    )
+}
+
+/// `getPanelTypeName()`, or the type's key when it isn't known.
+fn panel_type_name(panel: &Panel) -> String {
+    match panel.panel_type.as_str() {
+        "text" => "Text Panel".to_owned(),
+        "query" => "Query Panel".to_owned(),
+        "tabs" => "Tab Panel".to_owned(),
+        "" => "Unknown Type".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// `/dashboard/panel/` (`key` is `None`) or
+/// `/dashboard/panel/query/<key>/` in the Phabricator style.
+pub(crate) async fn panels<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    key: Option<&str>,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let (key, title) = PANEL_ENGINE.check(state, viewer, key, query).await?;
+    let database = state.database();
+    let list_filter = filter(viewer, key);
+    let id: fn(&Panel) -> i64 = |panel| panel.id;
+    let (shown, next) = visible_page(state, &viewer.user.viewer(), (None, id), |before, limit| {
+        storage::panel_page(database, &list_filter, (before, limit))
+    })
+    .await?;
+    if next.is_some() {
+        return Err(PageError::Fallback("more than a page of panels"));
+    }
+    let frame = Frame::load(state, viewer, headers).await?;
+    let resources = Resources::new(0);
+    let mut items = Vec::new();
+    for panel in &shown {
+        let mut attributes = vec![Attribute::Html(crate::diff_html::escape(&panel_type_name(
+            panel,
+        )))];
+        // `addAttribute(idx($properties, 'class'))`: a null attribute
+        // isn't one.
+        match panel.property("class") {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::String(class)) => {
+                attributes.push(Attribute::Html(crate::diff_html::escape(class)));
+            }
+            Some(_) => return Err(PageError::Fallback("a panel class which isn't a string")),
+        }
+        items.push(ObjectItem {
+            object_name: Some(panel.monogram()),
+            header: panel.name.clone(),
+            href: Some(format!("/{}", panel.monogram())),
+            disabled: panel.is_archived,
+            attributes,
+            ..ObjectItem::default()
+        });
+    }
+    let query = search_page::Query {
+        key,
+        title,
+        controls: vec![
+            fulltext(),
+            authors(viewer, key),
+            Control::Select {
+                label: "Status".to_owned(),
+                name: "status".to_owned(),
+                value: Some(if key == "active" { "active" } else { "" }.to_owned()),
+                options: options(&[
+                    ("", "(All Panels)"),
+                    ("active", "Active Panels"),
+                    ("archived", "Archived Panels"),
+                ]),
+            },
+            Control::Select {
+                label: "Panel Type".to_owned(),
+                name: "paneltype".to_owned(),
+                value: Some(String::new()),
+                options: options(&[
+                    ("", "(All Types)"),
+                    ("query", "Query Panel"),
+                    ("tabs", "Tab Panel"),
+                    ("text", "Text Panel"),
+                ]),
+            },
+            order(),
+            submit(),
+        ],
+        crumb_actions: vec![create_action(
+            "Create Panel",
+            "/dashboard/panel/edit/",
+            "fa-plus-square",
+        )],
+        result_actions: Vec::new(),
+        table: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| {
+            ObjectList {
+                items,
+                no_data: Some("No panels found.".to_owned()),
+                ..ObjectList::default()
+            }
+            .render(resources)
+        }),
+    };
+    search_page::render(
+        state,
+        viewer,
+        headers,
+        path,
+        &PANEL_ENGINE,
+        &frame,
+        resources,
+        query,
+    )
+}
+
+/// `/portal/` (`key` is `None`) or `/portal/query/<key>/` in the
+/// Phabricator style.
+pub(crate) async fn portals<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    key: Option<&str>,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let (key, title) = PORTAL_ENGINE.check(state, viewer, key, query).await?;
+    if has_form_configurations(state, "portal").await? {
+        return Err(PageError::Fallback("configured portal forms"));
+    }
+    let database = state.database();
+    let id: fn(&Portal) -> i64 = |portal| portal.id;
+    let (shown, next) = visible_page(state, &viewer.user.viewer(), (None, id), |before, limit| {
+        storage::portal_page(database, (before, limit))
+    })
+    .await?;
+    if next.is_some() || shown.len() > PAGE_SIZE {
+        return Err(PageError::Fallback("more than a page of portals"));
+    }
+    let frame = Frame::load(state, viewer, headers).await?;
+    let resources = Resources::new(0);
+    let items: Vec<ObjectItem> = shown
+        .iter()
+        .map(|portal| ObjectItem {
+            object_name: Some(format!("Portal {}", portal.id)),
+            header: portal.name.clone(),
+            href: Some(portal.uri()),
+            ..ObjectItem::default()
+        })
+        .collect();
+    let query = search_page::Query {
+        key,
+        title,
+        controls: vec![fulltext(), tags(), order(), submit()],
+        crumb_actions: vec![create_action(
+            "Create Portal",
+            "/portal/edit/form/default/",
+            "fa-plus",
+        )],
+        result_actions: Vec::new(),
+        table: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| {
+            ObjectList {
+                items,
+                no_data: Some("No portals found.".to_owned()),
+                ..ObjectList::default()
+            }
+            .render(resources)
+        }),
+    };
+    search_page::render(
+        state,
+        viewer,
+        headers,
+        path,
+        &PORTAL_ENGINE,
+        &frame,
+        resources,
+        query,
+    )
+}
+
+/// `/dashboard/console/` in the Phabricator style
+/// (`PhabricatorDashboardConsoleController`): the big list of portals,
+/// dashboards and panels, in a launcher in the page's footer.
+pub(crate) async fn console<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    use crate::phui::page::{self, Chrome};
+    use crate::phui::views::{Crumb, ObjectBox};
+
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("a query string"));
+    }
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let item = |name: &str, icon: &str, href: &str, text: &str| ObjectItem {
+        header: name.to_owned(),
+        image_icon: Some(Icon::new(icon)),
+        href: Some(href.to_owned()),
+        clickable: true,
+        attributes: vec![Attribute::Html(crate::diff_html::escape(text))],
+        ..ObjectItem::default()
+    };
+    let menu = ObjectList {
+        big: true,
+        items: vec![
+            item(
+                "Portals",
+                "fa-compass",
+                "/portal/",
+                "Portals are collections of dashboards, links, and other resources that can \
+                 provide a high-level overview of a project.",
+            ),
+            item(
+                "Dashboards",
+                "fa-dashboard",
+                "/dashboard/",
+                "Dashboards organize panels, creating a cohesive page for analysis or action.",
+            ),
+            item(
+                "Panels",
+                "fa-line-chart",
+                "/dashboard/panel/",
+                "Panels show queries, charts, and other information to provide insight on a \
+                 particular topic.",
+            ),
+        ],
+        ..ObjectList::default()
+    };
+    let title = "Dashboard Console";
+    let mut menu_box = ObjectBox::new();
+    menu_box.header_text = Some(title.to_owned());
+    menu_box.background = Some("phui-box-white-config".to_owned());
+    menu_box.object_list = Some(menu);
+    let menu_box = menu_box.render(&mut resources);
+    // `PHUILauncherView`.
+    let launcher = crate::phui::TagView::default().render(
+        &mut resources,
+        "div",
+        crate::phui::Attrs::new().with("class", "phui-launcher-view"),
+        Some(&menu_box),
+    );
+    let body = crate::phui::views::two_column_without_header(&mut resources, &launcher);
+    let page = page::Page {
+        title: title.to_owned(),
+        application: &DASHBOARDS,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: DASHBOARDS.name.to_owned(),
+                href: Some("/dashboard/".to_owned()),
+                icon: Some(DASHBOARDS.icon.to_owned()),
+            },
+            Crumb {
+                name: "Console".to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: None,
+        application_menu: Vec::new(),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}

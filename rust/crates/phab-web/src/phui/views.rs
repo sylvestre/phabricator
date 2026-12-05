@@ -1298,6 +1298,10 @@ pub(crate) struct ObjectItem {
     /// `setStatusIcon()`: icon and label.
     pub(crate) status_icon: Option<(String, String)>,
     pub(crate) image_uri: Option<String>,
+    /// `setImageIcon()`, when there is no image.
+    pub(crate) image_icon: Option<Icon>,
+    /// `setClickable()`: the whole item links.
+    pub(crate) clickable: bool,
     pub(crate) subhead: Option<String>,
     /// `addAction()`: list items, shown as icons with their name as a
     /// tooltip.
@@ -1375,9 +1379,18 @@ impl ObjectItem {
         if self.image_uri.is_some() {
             classes.push("phui-oi-with-image");
         }
+        if self.image_icon.is_some() {
+            classes.push("phui-oi-with-image-icon");
+        }
+        let mut sigil = "";
+        if self.clickable {
+            resources.init_behavior("linked-container");
+            classes.push("phui-oi-linked-container");
+            sigil = "linked-container";
+        }
         let tag_attributes = Attrs::new()
             .with("class", classes.join(" "))
-            .with("sigil", "");
+            .with("sigil", sigil);
 
         let mut header_name = String::new();
         if let Some(name) = &self.object_name {
@@ -1525,20 +1538,26 @@ impl ObjectItem {
                 map_views.unwrap_or_default()
             ),
         );
-        let image = self.image_uri.as_ref().map(|uri| {
-            let image = phutil_tag(
+        let image = match (&self.image_uri, &self.image_icon) {
+            (Some(uri), _) => Some(phutil_tag(
                 "div",
                 &Attrs::new()
                     .with("class", "phui-oi-image")
                     .with("style", format!("background-image: url({uri})")),
                 Some(""),
-            );
-            match &self.href {
-                Some(href) if !href.is_empty() => {
-                    phutil_tag("a", &Attrs::new().with("href", href), Some(&image))
-                }
-                _ => image,
+            )),
+            (None, Some(icon)) => Some(phutil_tag(
+                "div",
+                &Attrs::new().with("class", "phui-oi-image-icon"),
+                Some(&icon.render(resources)),
+            )),
+            (None, None) => None,
+        };
+        let image = image.map(|image| match &self.href {
+            Some(href) if !href.is_empty() => {
+                phutil_tag("a", &Attrs::new().with("href", href), Some(&image))
             }
+            _ => image,
         });
         let column0 = status.map(|status| div("phui-oi-col0", &status));
         let column1 = div("phui-oi-col1", &format!("{header}{content}"));
@@ -1657,6 +1676,8 @@ pub(crate) struct ObjectList {
     pub(crate) items: Vec<ObjectItem>,
     pub(crate) flush: bool,
     pub(crate) simple: bool,
+    /// `setBig()`.
+    pub(crate) big: bool,
     pub(crate) no_data: Option<String>,
     /// `newTailButton()`s: text and URI.
     pub(crate) tail: Vec<(String, String)>,
@@ -1679,6 +1700,10 @@ impl ObjectList {
         if self.simple {
             classes.push("phui-oi-list-simple");
             resources.require("phui-oi-simple-ui-css");
+        }
+        if self.big {
+            classes.push("phui-oi-list-big");
+            resources.require("phui-oi-big-ui-css");
         }
         resources.require("phui-oi-list-view-css");
         resources.require("phui-oi-color-css");

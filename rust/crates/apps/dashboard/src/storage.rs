@@ -119,6 +119,8 @@ pub struct Dashboard {
     pub edit_policy: String,
     /// `layoutConfig`, decoded.
     pub layout_config: Value,
+    /// `dateModified`.
+    pub date_modified: i64,
 }
 
 impl Dashboard {
@@ -133,6 +135,7 @@ impl Dashboard {
             view_policy: rows::text(row, "viewPolicy")?,
             edit_policy: rows::text(row, "editPolicy")?,
             layout_config: rows::json(row, "layoutConfig").unwrap_or(Value::Null),
+            date_modified: rows::int(row, "dateModified")?,
         })
     }
 
@@ -343,7 +346,7 @@ impl Policied for Panel {
 const PORTAL_COLUMNS: &str = "id, phid, name, status, viewPolicy, editPolicy, dateCreated, \
                               dateModified";
 const DASHBOARD_COLUMNS: &str = "id, phid, name, status, icon, authorPHID, viewPolicy, \
-                                 editPolicy, layoutConfig";
+                                 editPolicy, layoutConfig, dateModified";
 const PANEL_COLUMNS: &str =
     "id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties";
 

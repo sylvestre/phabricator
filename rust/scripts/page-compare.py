@@ -392,6 +392,16 @@ SURVEY_PAGES = [
         "PHID-REPO-tk2tekowvewl4wfqh24m", "PHID-REPO-paritygit000000",
         "PHID-DREV-5fgap3ce554j55iyper7")]
 
+# Dashboards, panels, portals and the profile menu items showing them,
+# which `seed-dev-dashboards.php` creates on a copy of the development
+# stack (the development data has none).
+DASHBOARD_PAGES = [
+    "/dashboard/", "/dashboard/query/authored/", "/dashboard/query/open/",
+    "/dashboard/query/all/", "/dashboard/panel/", "/dashboard/panel/query/authored/",
+    "/dashboard/panel/query/active/", "/dashboard/panel/query/all/", "/portal/",
+    "/portal/query/all/", "/dashboard/console/",
+]
+
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):
 # PHP's feed shows the version its markup cache kept, whose key doesn't
@@ -436,7 +446,8 @@ PHABRICATOR_PAGES = [
      + READ_ONLY_PAGES
      + EDITED_COMMENT_PAGES
      + NOTEBOOK_PAGES
-     + SURVEY_PAGES)
+     + SURVEY_PAGES
+     + DASHBOARD_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -456,7 +467,8 @@ VIEWER_PAGES = {
     + READ_ONLY_PAGES
     + EDITED_COMMENT_PAGES
     + NOTEBOOK_PAGES
-    + SURVEY_PAGES,
+    + SURVEY_PAGES
+    + DASHBOARD_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
@@ -471,7 +483,8 @@ VIEWER_PAGES = {
     + READ_ONLY_PAGES
     + EDITED_COMMENT_PAGES
     + NOTEBOOK_PAGES
-    + SURVEY_PAGES,
+    + SURVEY_PAGES
+    + DASHBOARD_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
@@ -488,7 +501,8 @@ VIEWER_PAGES = {
     + READ_ONLY_PAGES
     + EDITED_COMMENT_PAGES
     + NOTEBOOK_PAGES
-    + SURVEY_PAGES,
+    + SURVEY_PAGES
+    + DASHBOARD_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

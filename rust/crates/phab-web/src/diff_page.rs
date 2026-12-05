@@ -485,6 +485,7 @@ async fn changeset_list_phabricator<S: WebState>(
         can_export: false,
         can_use_in_panel: false,
         menu_crumb_actions: false,
+        application_crumb: None,
         more_navigation: &[],
     };
     let key = path

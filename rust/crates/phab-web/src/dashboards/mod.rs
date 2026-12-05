@@ -13,6 +13,7 @@ mod adjust;
 mod dashboard;
 mod edit;
 mod lists;
+mod phabricator;
 mod portals;
 mod tabs;
 

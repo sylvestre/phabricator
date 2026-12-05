@@ -7,7 +7,8 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_dashboard::storage::{self, Portal};
 
 use super::APPLICATION;
@@ -16,6 +17,7 @@ use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::response::Page;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::system::{Body, Item, Link, List, PageBuilder, Section, SystemPage};
 use crate::viewer::WebUser;
 
@@ -26,10 +28,16 @@ const PORTAL_ENGINE: &str = "PhabricatorDashboardPortalSearchEngine";
 pub(crate) async fn console<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
+    if style == Style::Phabricator {
+        return super::phabricator::console(state, &viewer, &headers, query.as_deref()).await;
+    }
     let item = |name: &str, uri: &str, icon: &str, text: &str| Item {
         name: name.to_owned(),
         uri: Some(uri.to_owned()),
@@ -64,7 +72,8 @@ pub(crate) async fn console<S: WebState>(
             items,
             empty: String::new(),
         })))
-        .build(state, &viewer, &uri))
+        .build(state, &viewer, &uri)
+        .into_response())
 }
 
 async fn portal_page<S: WebState>(
@@ -116,10 +125,23 @@ async fn portal_page<S: WebState>(
 pub(crate) async fn portals<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
     let state = state.as_ref();
+    if style == Style::Phabricator {
+        return super::phabricator::portals(
+            state,
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(state, APPLICATION).await?;
     if phab_app_harbormaster::web::has_named_queries(
         state.database(),
@@ -130,21 +152,38 @@ pub(crate) async fn portals<S: WebState>(
     {
         return Err(PageError::Fallback("saved search queries"));
     }
-    portal_page(state, &viewer, query.as_deref(), &uri).await
+    portal_page(state, &viewer, query.as_deref(), &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// `GET /portal/query/{key}/`.
 pub(crate) async fn portal_query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
     let state = state.as_ref();
+    if style == Style::Phabricator {
+        return super::phabricator::portals(
+            state,
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(state, APPLICATION).await?;
     if key != "all" {
         return Err(PageError::Fallback("a saved search query"));
     }
-    portal_page(state, &viewer, query.as_deref(), &uri).await
+    portal_page(state, &viewer, query.as_deref(), &uri)
+        .await
+        .map(IntoResponse::into_response)
 }

@@ -248,7 +248,7 @@ async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
         return;
     };
     for cookie in [ALICE, "phsid=alice-token; phab_style=phabricator"] {
-        let response = get(&test_db, "/dashboard/", Some(cookie)).await;
+        let response = get(&test_db, "/applications/", Some(cookie)).await;
         assert_eq!(
             fallback_reason(&response),
             "a page without its Phabricator style"
@@ -261,16 +261,16 @@ async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
         "a page without its Phabricator style"
     );
     // Other fallbacks keep their reason.
-    let response = get(&test_db, "/dashboard/", None).await;
+    let response = get(&test_db, "/applications/", None).await;
     assert_eq!(fallback_reason(&response), "logged out");
 
-    let response = get(&test_db, "/dashboard/", Some(ALICE_MODERN)).await;
+    let response = get(&test_db, "/applications/", Some(ALICE_MODERN)).await;
     let status = response.status();
     let page = text(response).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(
         page.contains(
-            r#"<a href="/rust-ui/style/phabricator?next=%2Fdashboard%2F">Switch to the Phabricator style</a>"#
+            r#"<a href="/rust-ui/style/phabricator?next=%2Fapplications%2F">Switch to the Phabricator style</a>"#
         ),
         "{page}"
     );
@@ -4811,5 +4811,138 @@ async fn read_only_explanations_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    test_db.drop_databases().await;
+}
+
+/// Alice's dashboards (one archived), panels (one only bob sees, one
+/// archived) and a portal.
+async fn insert_dashboards(test_db: &TestDatabase) {
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_dashboard`.dashboard (id, phid, name, layoutConfig, viewPolicy, \
+               editPolicy, dateCreated, dateModified, status, authorPHID, icon) VALUES \
+             (1, 'PHID-DSHB-team', 'Team <b>', '{{}}', 'users', 'users', 1, {modified}, \
+               'active', '{ALICE_PHID}', 'fa-dashboard'), \
+             (2, 'PHID-DSHB-old', 'Old', '{{}}', 'users', 'users', 1, {modified}, 'archived', \
+               '{ALICE_PHID}', 'fa-archive'); \
+             INSERT INTO `{{ns}}_dashboard`.dashboard_panel (id, phid, name, panelType, \
+               viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, \
+               authorPHID) VALUES \
+             (1, 'PHID-DSHP-text', 'Notes', 'text', 'users', 'users', 0, \
+               '{{\"text\":\"Hello\"}}', 1, 1, '{ALICE_PHID}'), \
+             (2, 'PHID-DSHP-query', 'Revisions', 'query', 'users', 'users', 0, \
+               '{{\"class\":\"DifferentialRevisionSearchEngine\",\"key\":\"all\"}}', 1, 1, \
+               '{ALICE_PHID}'), \
+             (3, 'PHID-DSHP-bobs', 'Bobs', 'text', '{BOB_PHID}', 'users', 0, '{{}}', 1, 1, \
+               '{BOB_PHID}'), \
+             (4, 'PHID-DSHP-old', 'Gone', 'text', 'users', 'users', 1, '{{}}', 1, 1, \
+               '{ALICE_PHID}'); \
+             INSERT INTO `{{ns}}_dashboard`.dashboard_portal (id, phid, name, status, \
+               viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES \
+             (1, 'PHID-PRTL-team', 'Team Portal', 'active', 'users', 'users', '{{}}', 1, 1)",
+            modified = NOW - 3_600,
+        ))
+        .await;
+}
+
+/// The lists of dashboards, panels and portals, and the console.
+#[tokio::test]
+async fn dashboard_lists_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_dashboards(&test_db).await;
+    for path in ["/dashboard/", "/dashboard/query/authored/"] {
+        assert_page_contains(
+            &test_db,
+            path,
+            &[
+                "<title>Query: Authored</title>",
+                r#"<a href="/dashboard/edit/form/default/" class="phui-crumbs-action" data-sigil="">"#,
+                concat!(
+                    r#"<li class="phui-oi phui-oi-with-icons phui-oi-with-attrs phui-oi-no-bar phui-oi-disabled phui-oi-with-image-icon phui-oi-standard" data-sigil="">"#,
+                    r#"<div class="phui-oi-frame"><div class="phui-oi-frame-content"><a href="/dashboard/view/2/"><div class="phui-oi-image-icon">"#,
+                    r#"<span class="visual-only phui-icon-view phui-font-fa fa-archive phui-icon-square bg-grey" data-meta="0_"#,
+                ),
+                r#"<span class="phui-oi-objname" data-sigil="ungrabbable">Dashboard 1</span> <a href="/dashboard/view/1/" class="phui-oi-link" title="Team &lt;b&gt;">Team &lt;b&gt;</a>"#,
+                r#"<span class="phui-tag-core ">No Tags</span>"#,
+                r#"<span class="screen-only">Tue, Nov 14, 9:13 PM</span><span class="print-only" aria-hidden="true">2023-11-14 21:13:20 (UTC+0)</span>"#,
+                r#"<div class="phui-oi-byline">Author: <a href="/p/alice/" class="phui-handle phui-link-person">alice</a></div>"#,
+                r#"<a href="/dashboard/query/open/" class="phui-list-item-href" data-sigil=""><span class="phui-list-item-name">Active Dashboards</span></a>"#,
+            ],
+        )
+        .await;
+    }
+    let page = text(get(&test_db, "/dashboard/query/open/", Some(ALICE)).await).await;
+    assert!(
+        page.contains("Dashboard 1") && !page.contains("Dashboard 2"),
+        "{page}"
+    );
+    assert!(!page.contains("Use Results"), "{page}");
+
+    assert_page_contains(
+        &test_db,
+        "/dashboard/panel/query/all/",
+        &[
+            "<title>Query: All Panels</title>",
+            r#"<a href="/dashboard/panel/" class="phui-crumb-view"><span class="phui-crumb-name"> Panels</span> </a>"#,
+            r#"<span class="phui-crumbs-action-name">Create Panel</span>"#,
+            r#"<ul class="phui-oi-attributes"><li class="phui-oi-attribute">Query Panel</li><li class="phui-oi-attribute"><span class="phui-oi-attribute-spacer">·</span>DifferentialRevisionSearchEngine</li></ul>"#,
+            r#"<span class="phui-oi-objname" data-sigil="ungrabbable">W1</span> <a href="/W1" class="phui-oi-link" title="Notes">Notes</a>"#,
+            r#"<option selected="selected" value="">(All Panels)</option>"#,
+        ],
+    )
+    .await;
+    let page = text(get(&test_db, "/dashboard/panel/query/all/", Some(ALICE)).await).await;
+    assert!(
+        page.contains("phui-oi-disabled") && !page.contains("Bobs"),
+        "{page}"
+    );
+    let page = text(get(&test_db, "/dashboard/panel/query/active/", Some(ALICE)).await).await;
+    assert!(!page.contains("Gone"), "{page}");
+
+    assert_page_contains(
+        &test_db,
+        "/portal/",
+        &[
+            "<title>Query: All Portals</title>",
+            r#"<a href="/portal/" class="phui-crumb-view phui-crumb-has-icon"><span class="visual-only phui-icon-view phui-font-fa fa-compass""#,
+            r#"<a href="/portal/edit/form/default/" class="phui-crumbs-action" data-sigil="">"#,
+            r#"href="/dashboard/query/advanced/?query=all""#,
+            r#"<span class="phui-oi-objname" data-sigil="ungrabbable">Portal 1</span> <a href="/portal/view/1/" class="phui-oi-link" title="Team Portal">Team Portal</a>"#,
+            "Add to Dashboard",
+        ],
+    )
+    .await;
+
+    assert_page_contains(
+        &test_db,
+        "/dashboard/console/",
+        &[
+            "<title>Dashboard Console</title>",
+            r#"<div class="phui-launcher-view "><div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-box-white-config ">"#,
+            r#"<ul class="phui-oi-list-view phui-oi-list-big ">"#,
+            r#"<li class="phui-oi phui-oi-with-attrs phui-oi-no-bar phui-oi-enabled phui-oi-with-image-icon phui-oi-linked-container phui-oi-standard" data-sigil="linked-container">"#,
+            r#"<a href="/dashboard/panel/" class="phui-oi-link" title="Panels">Panels</a>"#,
+        ],
+    )
+    .await;
+
+    // Tags, query strings and saved queries go to PHP.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_dashboard`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-DSHB-team', 41, 'PHID-PROJ-x', 1, 0)",
+        )
+        .await;
+    for (path, reason) in [
+        ("/dashboard/", "dashboards with tags"),
+        ("/dashboard/panel/?status=active", "a search query"),
+        ("/portal/query/nope/", "a saved search query"),
+        ("/dashboard/console/?x=1", "a query string"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
     test_db.drop_databases().await;
 }

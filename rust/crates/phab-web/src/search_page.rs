@@ -56,6 +56,9 @@ pub(crate) struct Engine<'a> {
     /// (`buildSideNavView()`): a label and its links.
     pub(crate) more_navigation:
         &'static [(&'static str, &'static [(&'static str, &'static str)])],
+    /// The first crumb of a controller which builds its own instead of the
+    /// application's (`buildApplicationCrumbs()`): name, link and icon.
+    pub(crate) application_crumb: Option<(&'static str, &'static str, &'static str)>,
 }
 
 impl Engine<'_> {
@@ -355,10 +358,17 @@ pub(crate) fn render<S: WebState>(
         title: format!("Query: {title}"),
         application,
         crumb_actions,
-        crumbs: std::iter::once(Crumb {
-            name: application.name.to_owned(),
-            href: Some(engine.application_uri.to_owned()),
-            icon: Some(application.icon.to_owned()),
+        crumbs: std::iter::once(match engine.application_crumb {
+            Some((name, href, icon)) => Crumb {
+                name: name.to_owned(),
+                href: Some(href.to_owned()),
+                icon: Some(icon.to_owned()),
+            },
+            None => Crumb {
+                name: application.name.to_owned(),
+                href: Some(engine.application_uri.to_owned()),
+                icon: Some(application.icon.to_owned()),
+            },
         })
         .chain(engine.parent_crumbs.iter().map(|(name, href)| Crumb {
             name: (*name).to_owned(),
