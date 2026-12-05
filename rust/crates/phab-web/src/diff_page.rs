@@ -8,12 +8,19 @@
 //! The diff page's "Attach To" form posts to PHP (`421`): attaching runs
 //! the revision editor. Left to PHP too: saved and custom changeset
 //! queries.
+//!
+//! In the Phabricator style, the diff page is PHP's: the properties box
+//! with the form, the table of contents and the changesets' placeholders
+//! (the revision page's, `revision_view::contents`), which load later from
+//! `/differential/changeset/`. Diffs with buildables (their coverage and
+//! builds), moved or copied files, more than 100 files and query strings
+//! but `?revisionID=` go to PHP.
 
 use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use phab_app_differential::diff_search::{self, DiffLookup, VisibleDiff};
 use phab_app_differential::storage;
@@ -22,9 +29,15 @@ use phab_policy::application;
 
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
+use crate::phui::form::Control;
+use crate::phui::page::{self, Chrome, DIFFERENTIAL};
+use crate::phui::views::{Crumb, Header, ObjectBox};
+use crate::phui::{Attrs, Resources, phutil_tag};
 use crate::response::Page;
+use crate::revision_view::contents;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// `PhabricatorApplicationSearchEngine` shows this many results a page.
@@ -225,6 +238,8 @@ pub(crate) async fn show<S: WebState>(
     Path(id): Path<String>,
     uri: Uri,
     RawQuery(query): RawQuery,
+    style: Style,
+    headers: HeaderMap,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     viewer
@@ -234,6 +249,9 @@ pub(crate) async fn show<S: WebState>(
     let diff = load_diff(state, &viewer, id).await?;
     if let Some(revision_id) = diff.revision_id.filter(|id| *id != 0) {
         return Ok(redirect(state, &format!("/D{revision_id}?id={}", diff.id)));
+    }
+    if style == Style::Phabricator {
+        return phabricator_page(state, &viewer, &diff, &headers, query.as_deref()).await;
     }
     let revisions =
         selectable_revisions(state, &viewer, selected_revision(query.as_deref())).await?;
@@ -253,6 +271,162 @@ pub(crate) async fn show<S: WebState>(
         changesets: rendered,
     })
     .into_response())
+}
+
+/// Whether the diff has a buildable, whose builds and coverage the page
+/// shows.
+async fn has_buildable<S: WebState>(state: &S, diff: &VisibleDiff) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE buildablePHID = ? LIMIT 1",
+        database.table("harbormaster", "harbormaster_buildable")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(diff.phid.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some())
+}
+
+/// The "Attach To" select: a new revision, or one of the viewer's
+/// (`<optgroup>`s, which `AphrontFormSelectControl` lacks).
+fn attach_select(revisions: &[RevisionOption]) -> String {
+    let escape = crate::diff_html::escape;
+    let mut options = String::from(
+        "<optgroup label=\"Create New Revision\"><option value=\"\">Create a new \
+         Revision...</option></optgroup>",
+    );
+    if !revisions.is_empty() {
+        options.push_str("<optgroup label=\"Update Existing Revision\">");
+        for revision in revisions {
+            options.push_str(&phutil_tag(
+                "option",
+                &Attrs::new()
+                    .with("value", revision.id.to_string())
+                    .with("selected", revision.selected.then_some("selected")),
+                Some(&escape(&revision.label)),
+            ));
+        }
+        options.push_str("</optgroup>");
+    }
+    phutil_tag(
+        "select",
+        &Attrs::new().with("name", "revisionID"),
+        Some(&options),
+    )
+}
+
+/// `DifferentialDiffViewController` in the Phabricator style: the header,
+/// then the properties box with the form, the table of contents and the
+/// changesets.
+async fn phabricator_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    diff: &VisibleDiff,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .any(|(key, _)| key != "revisionID")
+    {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    if has_buildable(state, diff).await? {
+        return Err(PageError::Fallback("diffs with buildables"));
+    }
+    let changesets = contents::load_changesets(state, diff.id).await?;
+    if changesets.len() > 100 {
+        return Err(PageError::Fallback("large diffs"));
+    }
+    let revisions = selectable_revisions(state, viewer, selected_revision(query)).await?;
+    let instructions = crate::remarkup::render_instructions(
+        state,
+        &viewer.user.viewer(),
+        &[
+            "Review the diff for correctness. When you are satisfied, either **create a new \
+             revision** or **update an existing revision**.",
+        ],
+    )
+    .await?
+    .remove(0);
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let application_menu = crate::revision_list::application_menu(state, viewer).await?;
+
+    let mut resources = Resources::new(0);
+    // `PHUITwoColumnView` renders its footer, then its header.
+    let form = crate::phui::form::form_view_with(
+        &mut resources,
+        &viewer.csrf_token,
+        &viewer.user.user_name,
+        None,
+        &[],
+        &[
+            Control::Instructions(String::from_utf8_lossy(instructions.as_bytes()).into_owned()),
+            Control::Markup {
+                label: "Attach To".to_owned(),
+                html: attach_select(&revisions),
+            },
+            Control::Submit {
+                value: "Continue".to_owned(),
+            },
+        ],
+    );
+    // An empty `PHUIPropertyListView` after the form.
+    resources.require("phui-property-list-view-css");
+    let properties = "<div class=\"phui-property-list-view \"><div \
+                      class=\"phui-property-list-section\"></div></div>";
+    let mut properties_box = ObjectBox::new();
+    properties_box.header = Some(Header::new("Properties"));
+    properties_box.background = Some("phui-box-blue-property".to_owned());
+    properties_box.children = Box::new(move |_: &mut Resources| format!("{form}{properties}"));
+    let mut footer = properties_box.render(&mut resources);
+    footer.push_str(&contents::table_of_contents(
+        &mut resources,
+        &changesets,
+        None,
+    ));
+    footer.push_str(&contents::changeset_list(
+        &mut resources,
+        &contents::ListSource::Diff { id: diff.id },
+        None,
+        &changesets,
+        &mut None,
+    ));
+    let title = format!("Diff {}", diff.id);
+    let header = Header::new(title.clone()).render(&mut resources);
+    let body = crate::phui::views::two_column_footer(&mut resources, &header, &footer);
+    let page = page::Page {
+        title: "Diff View".to_owned(),
+        application: &DIFFERENTIAL,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: DIFFERENTIAL.name.to_owned(),
+                href: Some("/differential/".to_owned()),
+                icon: Some(DIFFERENTIAL.icon.to_owned()),
+            },
+            Crumb {
+                name: title,
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: None,
+        application_menu,
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 /// The `after` cursor of the list; other parameters are a query PHP

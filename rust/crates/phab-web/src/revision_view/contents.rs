@@ -22,7 +22,7 @@ use crate::state::WebState;
 /// `getSortKey()` of the query's newest-first list), or a fallback for
 /// what the table of contents doesn't draw like PHP: moves, copies and
 /// generated files.
-pub(super) async fn load_changesets<S: WebState>(
+pub(crate) async fn load_changesets<S: WebState>(
     state: &S,
     diff: i64,
 ) -> Result<Vec<Changeset>, PageError> {
@@ -833,13 +833,16 @@ pub(crate) enum ListSource<'a> {
         render_uri: String,
         commit_phid: &'a str,
     },
+    /// A diff without a revision (`/differential/diff/<id>/`): no
+    /// formation, no inline comments.
+    Diff { id: i64 },
 }
 
 impl ListSource<'_> {
     /// The changeset's reference and the left and right of its metadata.
     fn reference(&self, index: usize, changeset: &Changeset) -> (String, Value) {
         match self {
-            Self::Revision { .. } => {
+            Self::Revision { .. } | Self::Diff { .. } => {
                 let reference = changeset.id.to_string();
                 (reference.clone(), json!(reference))
             }
@@ -855,6 +858,11 @@ impl ListSource<'_> {
     fn view_uris(&self, reference: &str, changeset: &Changeset) -> Vec<(&'static str, String)> {
         let mut uris = Vec::new();
         match self {
+            // No raw files (`setRawFileURIs()`).
+            Self::Diff { .. } => uris.push((
+                "standaloneURI",
+                format!("/differential/changeset/?ref={reference}"),
+            )),
             Self::Revision { .. } => {
                 uris.push((
                     "standaloneURI",
@@ -895,7 +903,7 @@ impl ListSource<'_> {
 
     fn render_uri(&self) -> &str {
         match self {
-            Self::Revision { .. } => "/differential/changeset/",
+            Self::Revision { .. } | Self::Diff { .. } => "/differential/changeset/",
             Self::Commit { render_uri, .. } => render_uri,
         }
     }
@@ -903,20 +911,22 @@ impl ListSource<'_> {
     fn title(&self) -> String {
         match self {
             Self::Revision { target, .. } => format!("Diff {}", target.id),
+            Self::Diff { id } => format!("Diff {id}"),
             Self::Commit { title, .. } => title.clone(),
         }
     }
 
     /// The inline comment endpoints of `differential-populate`.
-    fn inline_uris(&self) -> (String, Option<String>) {
+    fn inline_uris(&self) -> (Option<String>, Option<String>) {
         match self {
             Self::Revision { revision_id, .. } => (
-                format!("/differential/comment/inline/edit/{revision_id}/"),
+                Some(format!("/differential/comment/inline/edit/{revision_id}/")),
                 Some(format!("/differential/revision/inlines/{revision_id}/")),
             ),
             Self::Commit { commit_phid, .. } => {
-                (format!("/diffusion/inline/edit/{commit_phid}/"), None)
+                (Some(format!("/diffusion/inline/edit/{commit_phid}/")), None)
             }
+            Self::Diff { .. } => (None, None),
         }
     }
 }
@@ -1153,9 +1163,15 @@ pub(crate) fn changeset_list(
         ids.push(id);
     }
     resources.require("aphront-tooltip-css");
-    let formation = formation_id
-        .get_or_insert_with(|| resources.unique_id())
-        .clone();
+    // A list outside a formation view has none.
+    let formation = match source {
+        ListSource::Diff { .. } => Value::Null,
+        _ => json!(
+            formation_id
+                .get_or_insert_with(|| resources.unique_id())
+                .clone()
+        ),
+    };
     let strings: serde_json::Map<String, Value> = POPULATE_STRINGS
         .iter()
         .map(|text| ((*text).to_owned(), Value::from(*text)))

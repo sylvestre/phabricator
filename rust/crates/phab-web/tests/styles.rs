@@ -2523,3 +2523,60 @@ async fn inline_comment_lists_render_in_the_phabricator_style() {
     assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn diffs_without_revisions_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Alice's diff of one new file, and D1, which she may update.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, lintStatus, unitStatus, lineCount, dateCreated, dateModified, \
+               viewPolicy) VALUES \
+             (30, 'PHID-DIFF-thirty', NULL, '{ALICE_PHID}', 0, 0, 2, 1, 1, '{ALICE_PHID}'); \
+             INSERT INTO `{{ns}}_differential`.differential_changeset (id, phid, diffID, oldFile, \
+               filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, \
+               addLines, delLines, dateCreated, dateModified) VALUES \
+             (31, 'PHID-DCHG-thirty', 30, NULL, 'a.txt', '[]', 1, 1, '{{}}', '[]', '[]', 2, 0, \
+               1, 1)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/differential/diff/30/",
+        &[
+            "<title>\u{2699} Diff View</title>",
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Diff 30</span> </span></div>"#,
+            r#"<div class="phui-two-column-header"><div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">Diff 30</span>"#,
+            r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-box-blue-property "><div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">Properties</span>"#,
+            r#"<div class="aphront-form-instructions"><div class="phabricator-remarkup"><p>Review the diff for correctness. When you are satisfied, either <strong>create a new revision</strong> or <strong>update an existing revision</strong>.</p></div></div>"#,
+            concat!(
+                r#"<div class="aphront-form-control grouped aphront-form-control-markup"><label class="aphront-form-label" for="UQ0_0">Attach To</label><div class="aphront-form-input">"#,
+                r#"<select name="revisionID"><optgroup label="Create New Revision"><option value="">Create a new Revision...</option></optgroup>"#,
+                r#"<optgroup label="Update Existing Revision"><option value="1">D1 One &lt;b&gt;</option></optgroup></select></div></div>"#,
+            ),
+            r#"<button type="submit" name="__submit__">Continue</button></div></div></div></form><div class="phui-property-list-view "><div class="phui-property-list-section"></div></div></div>"#,
+            r##"<a href="#change-"##,
+            r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-object-box-collapsed phui-box-blue-property "><div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">Diff 30</span>"#,
+            r#"<span class="differential-changeset-path-name" data-sigil="changeset-header-path-name">a.txt</span>"#,
+            // No raw files, no formation, no inline comments.
+            "{&quot;standaloneURI&quot;:&quot;\\/differential\\/changeset\\/?ref=31&quot;,&quot;containerID&quot;",
+            "&quot;formationViewID&quot;:null,&quot;inlineURI&quot;:null,&quot;inlineListURI&quot;:null",
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/differential/diff/30/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_harbormaster`.harbormaster_buildable (id, phid, buildablePHID, \
+               containerPHID, buildableStatus, isManualBuildable, dateCreated, dateModified) \
+             VALUES (1, 'PHID-HMBB-thirty', 'PHID-DIFF-thirty', NULL, 'passed', 0, 1, 1)",
+        )
+        .await;
+    let response = get(&test_db, "/differential/diff/30/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "diffs with buildables");
+    test_db.drop_databases().await;
+}

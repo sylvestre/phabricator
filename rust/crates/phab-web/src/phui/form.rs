@@ -125,6 +125,11 @@ pub(crate) enum Control {
         label: String,
         html: String,
     },
+    /// `AphrontFormMarkupControl`: HTML.
+    Markup {
+        label: String,
+        html: String,
+    },
     /// `appendRemarkupInstructions()`: the rendered remarkup, which takes
     /// no ID.
     Instructions(String),
@@ -192,6 +197,7 @@ impl Control {
             | Self::Date { label, .. }
             | Self::SelectGroups { label, .. }
             | Self::Static { label, .. }
+            | Self::Markup { label, .. }
             | Self::FlagColors { label, .. } => Some(label),
             Self::Submit { .. } | Self::Instructions(_) => None,
         }
@@ -203,6 +209,7 @@ impl Control {
             Self::Tokenizer { .. } => "aphront-form-control-tokenizer",
             Self::Select { .. } | Self::SelectGroups { .. } => "aphront-form-control-select",
             Self::Static { .. } => "aphront-form-control-static",
+            Self::Markup { .. } => "aphront-form-control-markup",
             Self::FlagColors { .. } => "phabricator-flag-select-control",
             Self::Instructions(_) => "",
             Self::Checkboxes { .. } => "aphront-form-control-checkbox",
@@ -548,7 +555,9 @@ impl Control {
                     Some(&rendered),
                 )
             }
-            Self::Static { html, .. } | Self::Instructions(html) => html.clone(),
+            Self::Static { html, .. } | Self::Markup { html, .. } | Self::Instructions(html) => {
+                html.clone()
+            }
             Self::FlagColors { name, colors, .. } => {
                 resources.require("phabricator-flag-css");
                 let mut labels = String::new();
