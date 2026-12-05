@@ -241,6 +241,12 @@ PROJECT_MANAGE_PAGES = [f"/project/manage/{id}/" for id in (1, 3, 6, 7, 20, 38)]
     "/project/view/6/", "/project/view/20/", "/tag/build_reviewers/",
     "/tag/frontend_reviewers/", "/tag/xpcom-reviewers/"]
 
+# The subscribers of revisions (D1, D2, D7, D50 and imported ones with
+# several subscribers), as the dialog's page.
+SUBSCRIBER_LIST_PAGES = [f"/subscriptions/list/PHID-DREV-{phid}/" for phid in (
+    "edjtusnk22iepdwjfktk", "pw4eh5zhfr66pkgngvgf", "kfjm6nxt3s47z5w747zx", "paritypublic00",
+    "xgj4sqpjetwrk56wkyii", "nxrb7nvl52zrgr3422iv", "47vmqwaqznndbhoczzhu")]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -262,7 +268,8 @@ PHABRICATOR_PAGES = [
 ] + (REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("alice") + LIST_PAGES
      + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_ADJACENT_PAGES
      + STORY_PAGES + REVISION_EDIT_PAGES + ["/differential/revision/edit/51/"]
-     + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES)
+     + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES
+     + SUBSCRIBER_LIST_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -270,15 +277,15 @@ VIEWER_PAGES = {
     "alice": PHABRICATOR_PAGES,
     "emilio": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("emilio") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
-    + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES,
+    + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
-    + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES,
+    + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
     + REVISION_EDIT_PAGES + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES
-    + PROJECT_MANAGE_PAGES,
+    + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

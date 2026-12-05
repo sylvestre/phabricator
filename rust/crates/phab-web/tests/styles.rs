@@ -3245,3 +3245,45 @@ async fn project_manage_pages_render_in_the_phabricator_style() {
     );
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn subscriber_lists_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // Bob subscribed after alice: the newest first.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-DREV-two', 21, '{ALICE_PHID}', 1, 0), ('PHID-DREV-two', 21, '{BOB_PHID}', 2, 0)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/subscriptions/list/PHID-DREV-two/",
+        &[
+            "<title>Subscribers</title>",
+            r#"<div class="phui-crumbs-view"><span href="" class="phui-crumb-view phui-crumb-has-icon"><span class="visual-only phui-icon-view phui-font-fa fa-puzzle-piece""#,
+            r#"<form method="POST" class="aphront-dialog-view  aphront-dialog-view-width-form aphront-dialog-object-list" role="dialog" data-sigil="jx-dialog">"#,
+            r#"<div class="aphront-dialog-body grouped"><div class="phui-box phui-box-border phui-object-box mlt mll mlr "><ul class="phui-oi-list-view "><li class="phui-oi phui-oi-no-bar phui-oi-enabled phui-oi-with-image phui-oi-standard" data-sigil=""><div class="phui-oi-frame"><div class="phui-oi-frame-content"><a href="/p/bob/"><div class="phui-oi-image" style="background-image: url(http://phab-rust-1.tail153c3.ts.net/file/data/bob/profile.png)"></div></a>"#,
+            r#"<a href="/p/bob/" class="phui-oi-link" title="bob (Bob Builder)">bob (Bob Builder)</a>"#,
+            r#"<a href="/p/alice/" class="phui-oi-link" title="alice (Alice Liddell)">alice (Alice Liddell)</a>"#,
+            r#"<a href="/D2" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Close</a>"#,
+        ],
+    )
+    .await;
+    let page = text(get(&test_db, "/subscriptions/list/PHID-DREV-two/", Some(ALICE)).await).await;
+    assert!(
+        page.find("/p/bob/").unwrap() < page.find("/p/alice/\" class=\"phui-oi-link").unwrap(),
+        "{page}"
+    );
+    let response = get(
+        &test_db,
+        "/subscriptions/list/PHID-DREV-two/?__ajax__=1",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "Quicksand and Ajax requests");
+    test_db.drop_databases().await;
+}

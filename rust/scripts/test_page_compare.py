@@ -121,6 +121,12 @@ class PhabricatorPagesTest(unittest.TestCase):
         self.assertIn("/tag/build_reviewers/", pages)
         self.assertIn("/project/manage/6/", page_compare.PHABRICATOR_PAGES)
 
+    def test_subscriber_lists_are_checked(self):
+        self.assertIn("/subscriptions/list/PHID-DREV-edjtusnk22iepdwjfktk/",
+                      page_compare.PHABRICATOR_PAGES)
+        _, pages = page_compare.phabricator_pages(["--viewer-pages", "emilio", "s"])
+        self.assertIn("/subscriptions/list/PHID-DREV-xgj4sqpjetwrk56wkyii/", pages)
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

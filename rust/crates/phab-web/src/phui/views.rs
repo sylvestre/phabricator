@@ -795,9 +795,14 @@ pub(crate) fn crumbs(
             .with("sigil", A::Null)
             .with("href", crumb.href.clone())
             .with("class", classes.join(" "));
+        // An empty URI (an application without one) is a `span` too.
         rendered.push_str(&javelin_tag(
             resources,
-            if crumb.href.is_some() { "a" } else { "span" },
+            if crumb.href.as_deref().is_some_and(|href| !href.is_empty()) {
+                "a"
+            } else {
+                "span"
+            },
             attributes,
             Some(&format!("{}{name}", icon.unwrap_or_default())),
         ));
@@ -834,6 +839,10 @@ pub(crate) struct Dialog {
     pub(crate) children: Option<LazyHtml>,
     /// `addSubmitButton()`: its text.
     pub(crate) submit: Option<String>,
+    /// `setWidth(WIDTH_FORM)`.
+    pub(crate) width_form: bool,
+    /// `setObjectList()`: the children hold an object list.
+    pub(crate) object_list: bool,
     pub(crate) cancel_uri: String,
     pub(crate) cancel_text: String,
 }
@@ -922,7 +931,17 @@ impl Dialog {
                 .with("action", self.submit_uri.clone())
                 .with("method", "POST")
                 .with("id", A::Null)
-                .with("class", "aphront-dialog-view ")
+                .with("class", {
+                    // The view's own class, none, comes second.
+                    let mut classes = vec!["aphront-dialog-view", ""];
+                    if self.width_form {
+                        classes.push("aphront-dialog-view-width-form");
+                    }
+                    if self.object_list {
+                        classes.push("aphront-dialog-object-list");
+                    }
+                    classes.join(" ")
+                })
                 .with("sigil", "jx-dialog")
                 .with("role", "dialog"),
             &content,

@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_differential::storage;
 use phab_core::Phid;
 use phab_db::edges;
@@ -35,14 +36,111 @@ pub(crate) struct SubscriberList {
     subscribers: Vec<String>,
 }
 
+/// `PhabricatorSubscriptionsApplication`, as the chrome of its dialogs'
+/// pages, whose titles name no application.
+const SUBSCRIPTIONS_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
+    class: "PhabricatorSubscriptionsApplication",
+    name: "",
+    icon: "fa-puzzle-piece",
+    glyph: "",
+    searchable: false,
+    help: &[],
+};
+
+/// `SubscriptionListDialogBuilder` in the Phabricator style: the
+/// subscribers, users with their profile image, as a page.
+async fn phabricator_list<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    object_uri: String,
+    subscribers: &[Phid],
+) -> Result<Response, PageError> {
+    use crate::phui::views::{Crumb, Dialog, LazyHtml, ObjectBox, ObjectItem, ObjectList};
+
+    if subscribers
+        .iter()
+        .any(|phid| !phid.as_str().starts_with("PHID-USER-"))
+    {
+        return Err(PageError::Fallback("subscribers other than users"));
+    }
+    let database = state.database();
+    let users = phab_auth::user::load_users_by_phid(database, subscribers).await?;
+    let mut items = Vec::new();
+    for phid in subscribers {
+        let user = users
+            .iter()
+            .find(|user| user.phid == *phid)
+            .ok_or(PageError::Fallback("subscribers who don't exist"))?;
+        if user.is_mailing_list || !user.is_approved || !user.is_email_verified {
+            return Err(PageError::Fallback("subscribers Rust can't describe"));
+        }
+        let image = phab_app_people::profile_image::cached_uri(database, state.config(), user)
+            .await?
+            .ok_or(PageError::Fallback("profile images PHP must cache"))?;
+        items.push(ObjectItem {
+            header: if user.real_name.is_empty() {
+                user.user_name.clone()
+            } else {
+                format!("{} ({})", user.user_name, user.real_name)
+            },
+            href: Some(format!("/p/{}/", user.user_name)),
+            disabled: user.is_disabled,
+            image_uri: Some(image),
+            ..ObjectItem::default()
+        });
+    }
+    let list = ObjectList {
+        items,
+        ..ObjectList::default()
+    };
+    let dialog = Dialog {
+        title: "Subscribers".to_owned(),
+        width_form: true,
+        object_list: true,
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            let mut view = ObjectBox::new();
+            view.object_list = Some(list.clone());
+            view.render(resources)
+        }))),
+        cancel_uri: object_uri,
+        cancel_text: "Close".to_owned(),
+        ..Dialog::default()
+    };
+    // The application has no URI: its crumb is a `span`.
+    let crumbs = vec![Crumb {
+        name: "Subscriptions".to_owned(),
+        href: Some(String::new()),
+        icon: Some(SUBSCRIPTIONS_DIALOG.icon.to_owned()),
+    }];
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        headers,
+        &dialog,
+        (&SUBSCRIPTIONS_DIALOG, crumbs),
+    )
+    .await
+}
+
 /// `GET /subscriptions/list/<phid>/`.
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(phid): Path<String>,
     RawQuery(query): RawQuery,
+    style: crate::style::Style,
+    headers: HeaderMap,
     uri: Uri,
-) -> Result<Page<SubscriberList>, PageError> {
+) -> Result<Response, PageError> {
+    if style == crate::style::Style::Phabricator {
+        if let Some(reason) = crate::phui::page::unsupported_request(query.as_deref()) {
+            return Err(PageError::Fallback(reason));
+        }
+        if query.as_deref().is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("query parameters"));
+        }
+    }
     if form_urlencoded::parse(query.as_deref().unwrap_or("").as_bytes())
         .any(|(key, _)| key == "__ajax__" || key == "__dialog__")
     {
@@ -78,6 +176,16 @@ pub(crate) async fn list<S: WebState>(
     .into_iter()
     .map(|edge| edge.dst)
     .collect();
+    if style == crate::style::Style::Phabricator {
+        return phabricator_list(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            format!("/D{}", revision.id),
+            &subscribers,
+        )
+        .await;
+    }
     let scope = Scope::new(state.as_ref(), &viewer);
     let handles = load_handles(state.as_ref(), &scope, &subscribers).await?;
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
@@ -87,7 +195,8 @@ pub(crate) async fn list<S: WebState>(
         object_uri: format!("/D{}", revision.id),
         object_name: format!("D{}: {}", revision.id, revision.title),
         subscribers: subscriber_links(state.as_ref(), &handles, &subscribers).await?,
-    }))
+    })
+    .into_response())
 }
 
 /// The subscribers as `SubscriptionListDialogBuilder` lists them, under
