@@ -352,6 +352,10 @@ fn harbormaster_routes<S: WebState>() -> Router<Arc<S>> {
             routing::get(harbormaster::buildable_list::<S>),
         )
         .route(
+            "/harbormaster/query/{key}/",
+            routing::get(harbormaster::buildable_query::<S>),
+        )
+        .route(
             "/harbormaster/build/{id}/",
             routing::get(harbormaster::build::<S>),
         )

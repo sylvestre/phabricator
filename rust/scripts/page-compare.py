@@ -301,6 +301,14 @@ STACK_DIALOG_PAGES = [f"/search/rel/revision.has-{kind}/PHID-DREV-{phid}/"
                                    "hscfqol4k5fdjgiy6sel")
                       for kind in ("parent", "child")]
 
+# Harbormaster's lists: the buildables, the builds and the build plans,
+# with their builtin queries.
+HARBORMASTER_LIST_PAGES = [
+    "/harbormaster/", "/harbormaster/query/all/", "/harbormaster/build/",
+    "/harbormaster/plan/", "/harbormaster/plan/query/active/", "/harbormaster/plan/query/all/",
+] + [f"/harbormaster/build/query/{key}/"
+     for key in ("initiated", "all", "waiting", "active", "completed")]
+
 # The pages Rust draws in the Phabricator style.
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
@@ -325,7 +333,7 @@ PHABRICATOR_PAGES = [
      + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES
      + SUBSCRIBER_LIST_PAGES + NEW_CHANGES_PAGES + ["/D51/new/"] + HARBORMASTER_PAGES
      + CHANGE_DETAIL_PAGES + FLAG_EDIT_PAGES + SUBSCRIBER_TRANSACTION_PAGES
-     + HANDLE_PAGES + COMPARISON_PAGES + STACK_DIALOG_PAGES)
+     + HANDLE_PAGES + COMPARISON_PAGES + STACK_DIALOG_PAGES + HARBORMASTER_LIST_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -336,20 +344,20 @@ VIEWER_PAGES = {
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
     + NEW_CHANGES_PAGES + HARBORMASTER_PAGES + CHANGE_DETAIL_PAGES
     + FLAG_EDIT_PAGES + SUBSCRIBER_TRANSACTION_PAGES + HANDLE_PAGES + COMPARISON_PAGES
-    + STACK_DIALOG_PAGES,
+    + STACK_DIALOG_PAGES + HARBORMASTER_LIST_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
     + NEW_CHANGES_PAGES + HARBORMASTER_PAGES + CHANGE_DETAIL_PAGES
     + FLAG_EDIT_PAGES + SUBSCRIBER_TRANSACTION_PAGES + HANDLE_PAGES + COMPARISON_PAGES
-    + STACK_DIALOG_PAGES,
+    + STACK_DIALOG_PAGES + HARBORMASTER_LIST_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
     + REVISION_EDIT_PAGES + CHANGESET_PAGES + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES
     + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES + NEW_CHANGES_PAGES + HARBORMASTER_PAGES
     + CHANGE_DETAIL_PAGES + FLAG_EDIT_PAGES + SUBSCRIBER_TRANSACTION_PAGES + HANDLE_PAGES
-    + COMPARISON_PAGES + STACK_DIALOG_PAGES,
+    + COMPARISON_PAGES + STACK_DIALOG_PAGES + HARBORMASTER_LIST_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

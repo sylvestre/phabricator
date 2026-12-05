@@ -173,6 +173,7 @@ check "buildables go to Rust with the opt-in" "rust /B12" -b "$optin" "$site/B12
 check "builds go to Rust with the opt-in" "rust /harbormaster/build/3/1/?l=0" -b "$optin" "$site/harbormaster/build/3/1/?l=0"
 check "build plans go to Rust with the opt-in" "rust /harbormaster/plan/2/" -b "$optin" "$site/harbormaster/plan/2/"
 check "the buildable list goes to Rust with the opt-in" "rust /harbormaster/" -b "$optin" "$site/harbormaster/"
+check "buildable queries go to Rust with the opt-in" "rust /harbormaster/query/all/" -b "$optin" "$site/harbormaster/query/all/"
 check "build queries go to Rust with the opt-in" "rust /harbormaster/build/query/all/" -b "$optin" "$site/harbormaster/build/query/all/"
 check "build logs go to Rust with the opt-in" "rust /harbormaster/log/view/7/" -b "$optin" "$site/harbormaster/log/view/7/"
 check "log downloads go to Rust with the opt-in" "rust /harbormaster/log/download/7/" -b "$optin" "$site/harbormaster/log/download/7/"

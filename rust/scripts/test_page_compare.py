@@ -178,6 +178,10 @@ class PhabricatorPagesTest(unittest.TestCase):
         self.assertIn("/search/rel/revision.has-child/PHID-DREV-edjtusnk22iepdwjfktk/",
                       page_compare.VIEWER_PAGES["bob"])
 
+    def test_harbormaster_lists_are_checked(self):
+        self.assertIn("/harbormaster/build/query/completed/", page_compare.PHABRICATOR_PAGES)
+        self.assertIn("/harbormaster/query/all/", page_compare.VIEWER_PAGES["valentin"])
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

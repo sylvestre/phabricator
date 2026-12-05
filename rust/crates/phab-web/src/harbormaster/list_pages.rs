@@ -1,0 +1,655 @@
+//! Harbormaster's lists in the Phabricator style, on
+//! [`crate::search_page`]: the buildables (`/harbormaster/`,
+//! `HarbormasterBuildableSearchEngine` with the navigation
+//! `HarbormasterBuildableListController` adds), the builds
+//! (`/harbormaster/build/`, `HarbormasterBuildSearchEngine`, listed by
+//! `HarbormasterBuildView`) and the build plans (`/harbormaster/plan/`,
+//! `HarbormasterBuildPlanSearchEngine`, with the "Create Build Plan"
+//! crumb), and their builtin queries.
+//!
+//! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it
+//! (any query string, the pager's next pages too): objects the viewer
+//! can't see (their handles), initiators other than users, plans with
+//! tags, and viewers who may create plans (whose crumb depends on the
+//! edit engine's forms).
+
+use axum::http::HeaderMap;
+use axum::response::Response;
+use phab_app_harbormaster::web as harbormaster;
+use phab_core::Phid;
+
+use super::phabricator::HARBORMASTER;
+use super::{Scope, method_error, status};
+use crate::diff_html::escape;
+use crate::error::PageError;
+use crate::page_handles::PageHandles;
+use crate::phui::Resources;
+use crate::phui::form::{CheckboxLabel, Control, Token};
+use crate::phui::views::{Attribute, CrumbAction, ObjectItem, ObjectList};
+use crate::search_page::{self, Engine, Pager};
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// `PhabricatorApplicationSearchEngine`'s page size.
+const PAGE_SIZE: usize = 100;
+
+/// `HarbormasterBuildableSearchEngine`, with the navigation of
+/// `HarbormasterBuildableListController`.
+const BUILDABLES: Engine = Engine {
+    class: "HarbormasterBuildableSearchEngine",
+    base: "/harbormaster/",
+    application_uri: "/harbormaster/",
+    parent_crumbs: &[],
+    application: &HARBORMASTER,
+    builtins: &[("all", "All Buildables")],
+    can_export: false,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
+    more_navigation: &[
+        ("Builds", &[("Browse Builds", "/harbormaster/build/")]),
+        (
+            "Build Plans",
+            &[("Manage Build Plans", "/harbormaster/plan/")],
+        ),
+    ],
+};
+
+/// `HarbormasterBuildSearchEngine`.
+const BUILDS: Engine = Engine {
+    class: "HarbormasterBuildSearchEngine",
+    base: "/harbormaster/build/",
+    application_uri: "/harbormaster/",
+    parent_crumbs: &[],
+    application: &HARBORMASTER,
+    builtins: &[
+        ("initiated", "My Builds"),
+        ("all", "All Builds"),
+        ("waiting", "Waiting"),
+        ("active", "Active"),
+        ("completed", "Completed"),
+    ],
+    can_export: false,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
+    more_navigation: &[],
+};
+
+/// `HarbormasterBuildPlanSearchEngine`, whose list controller adds the
+/// edit engine's "Create Build Plan" crumb.
+const PLANS: Engine = Engine {
+    menu_crumb_actions: true,
+    ..super::phabricator::PLAN_ENGINE
+};
+
+/// The statuses of the builtin build queries
+/// (`HarbormasterBuildStatus::get*StatusConstants()`).
+fn build_statuses(key: &str) -> &'static [&'static str] {
+    match key {
+        "waiting" => &["inactive", "pending"],
+        "active" => &["building", "paused"],
+        "completed" => &["passed", "failed", "aborted", "error", "deadlocked"],
+        _ => &[],
+    }
+}
+
+/// The "Order By" select of engines ordering by creation.
+fn order_control(extra: &[(&str, &str)]) -> Control {
+    let mut options: Vec<(String, String)> = extra
+        .iter()
+        .map(|(key, name)| ((*key).to_owned(), (*name).to_owned()))
+        .collect();
+    options.push(("newest".to_owned(), "Creation (Newest First)".to_owned()));
+    options.push(("oldest".to_owned(), "Creation (Oldest First)".to_owned()));
+    Control::Select {
+        label: "Order By".to_owned(),
+        name: "order".to_owned(),
+        value: None,
+        options,
+    }
+}
+
+/// An empty tokenizer of the search form.
+fn tokenizer(label: &str, name: &str, datasource: &str, placeholder: &str) -> Control {
+    Control::Tokenizer {
+        label: label.to_owned(),
+        name: name.to_owned(),
+        datasource: datasource.to_owned(),
+        placeholder: placeholder.to_owned(),
+        tokens: Vec::new(),
+    }
+}
+
+fn submit() -> Control {
+    Control::Submit {
+        value: "Search".to_owned(),
+    }
+}
+
+/// `/harbormaster/` (`key` is `None`) or `/harbormaster/query/<key>/`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the query, the handles and the items, in the engine's order"
+)]
+pub(crate) async fn buildables<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    (key, query): (Option<&str>, Option<&str>),
+) -> Result<Response, PageError> {
+    let (key, title) = BUILDABLES.check(state, viewer, key, query).await?;
+    let scope = Scope::new(state, viewer);
+    let page = harbormaster::buildables_page(&scope.request(), PAGE_SIZE, None)
+        .await
+        .map_err(method_error)?;
+    // `getHarbormasterBuildableDisplayPHID()`: a diff shows its revision.
+    let objects: Vec<Phid> = page
+        .items
+        .iter()
+        .map(|buildable| buildable.object_phid.clone())
+        .collect();
+    let revisions = harbormaster::diff_revisions(state.database(), &objects).await?;
+    let mut phids = Vec::new();
+    let mut displays = Vec::new();
+    for buildable in &page.items {
+        let display = revisions
+            .get(&buildable.object_phid)
+            .cloned()
+            .unwrap_or_else(|| buildable.object_phid.clone());
+        phids.push(display.clone());
+        phids.push(buildable.object_phid.clone());
+        if let Some(container) = buildable
+            .container_phid
+            .as_deref()
+            .filter(|container| !container.is_empty())
+        {
+            phids.push(Phid::new(container));
+        }
+        displays.push(display);
+    }
+    let handles = super::load_handles(state, &scope, &phids).await?;
+    let name = |phid: &Phid, full: bool| -> Result<String, PageError> {
+        let handle = super::handle(&handles, phid);
+        if handle.uri.is_none() {
+            return Err(PageError::Fallback("objects the viewer can't see"));
+        }
+        Ok(if full {
+            handle.full_name.clone()
+        } else {
+            handle.name.clone()
+        })
+    };
+    let mut items = Vec::new();
+    for (buildable, display) in page.items.iter().zip(&displays) {
+        let mut attributes = Vec::new();
+        if let Some(container) = buildable
+            .container_phid
+            .as_deref()
+            .filter(|container| !container.is_empty() && *container != display.as_str())
+        {
+            attributes.push(Attribute::Html(escape(&name(
+                &Phid::new(container),
+                false,
+            )?)));
+        }
+        if buildable.object_phid != *display {
+            attributes.push(Attribute::Html(escape(&name(
+                &buildable.object_phid,
+                true,
+            )?)));
+        }
+        let mut icons = Vec::new();
+        if buildable.is_manual {
+            icons.push(("fa-wrench grey".to_owned(), "Manual".to_owned()));
+        }
+        let status = status::buildable(&buildable.status);
+        items.push(ObjectItem {
+            object_name: Some(format!("Buildable {}", buildable.id)),
+            header: name(display, true)?,
+            href: Some(format!("/B{}", buildable.id)),
+            attributes,
+            icons,
+            status_icon: Some((format!("{} {}", status.icon, status.color), status.name)),
+            ..ObjectItem::default()
+        });
+    }
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let controls = buildable_controls();
+    let query = search_page::Query {
+        key,
+        title,
+        controls,
+        crumb_actions: Vec::new(),
+        result_actions: Vec::new(),
+        pager: next_page(path, page.next),
+        results: Box::new(move |resources: &mut Resources| {
+            ObjectList {
+                items,
+                no_data: Some("No buildables found.".to_owned()),
+                ..ObjectList::default()
+            }
+            .render(resources)
+        }),
+    };
+    search_page::render(
+        state,
+        viewer,
+        headers,
+        path,
+        &BUILDABLES,
+        &frame,
+        Resources::new(0),
+        query,
+    )
+}
+
+/// `buildSearchForm()` of the buildables' builtin query.
+fn buildable_controls() -> Vec<Control> {
+    let boxes = [
+        ("preparing", "Preparing"),
+        ("building", "Building"),
+        ("passed", "Passed"),
+        ("failed", "Failed"),
+    ]
+    .iter()
+    .map(|(value, label)| {
+        (
+            (*value).to_owned(),
+            CheckboxLabel::Text((*label).to_owned()),
+            false,
+        )
+    })
+    .collect();
+    let text = |label: &str, name: &str, placeholder: &str| Control::Text {
+        label: label.to_owned(),
+        name: name.to_owned(),
+        value: Some(String::new()),
+        placeholder: Some(placeholder.to_owned()),
+    };
+    vec![
+        text("Objects", "objectPHIDs", "rXabcdef, PHID-DIFF-1234, ..."),
+        text("Containers", "containerPHIDs", "rXYZ, R123, D456, ..."),
+        Control::Checkboxes {
+            label: "Statuses".to_owned(),
+            name: "statuses[]".to_owned(),
+            boxes,
+        },
+        Control::Select {
+            label: "Manual".to_owned(),
+            name: "manual".to_owned(),
+            value: Some(String::new()),
+            options: [
+                ("", "(Show All)"),
+                ("true", "Show Only Manual Builds"),
+                ("false", "Show Only Automated Builds"),
+            ]
+            .iter()
+            .map(|(key, name)| ((*key).to_owned(), (*name).to_owned()))
+            .collect(),
+        },
+        order_control(&[]),
+        submit(),
+    ]
+}
+
+/// The cursor pager's next page.
+fn next_page(path: &str, next: Option<i64>) -> Option<Pager> {
+    next.map(|after| Pager {
+        next: Some(format!("{path}?after={after}")),
+        ..Pager::default()
+    })
+}
+
+/// `/harbormaster/build/` or `/harbormaster/build/query/<key>/`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the query, the handles and the items, in the engine's order"
+)]
+pub(crate) async fn builds<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    (key, query): (Option<&str>, Option<&str>),
+) -> Result<Response, PageError> {
+    let (key, title) = BUILDS.check(state, viewer, key, query).await?;
+    let scope = Scope::new(state, viewer);
+    let request = scope.request();
+    let statuses: Vec<String> = build_statuses(key)
+        .iter()
+        .map(|status| (*status).to_owned())
+        .collect();
+    let initiators = [viewer.user.phid.as_str().to_owned()];
+    let page = harbormaster::builds_page(
+        &request,
+        (!statuses.is_empty()).then_some(&statuses[..]),
+        (key == "initiated").then_some(&initiators[..]),
+        PAGE_SIZE,
+        None,
+    )
+    .await
+    .map_err(method_error)?;
+    // `HarbormasterBuildView`: the buildables' objects and the
+    // initiators, by their handles.
+    let buildables = harbormaster::buildables_by_phid(
+        &request,
+        &page
+            .items
+            .iter()
+            .map(|build| build.buildable_phid.clone())
+            .collect::<Vec<_>>(),
+    )
+    .await
+    .map_err(method_error)?;
+    let plans = harbormaster::plans_by_phid(
+        &request,
+        &page
+            .items
+            .iter()
+            .map(|build| build.plan_phid.clone())
+            .collect::<Vec<_>>(),
+    )
+    .await
+    .map_err(method_error)?;
+    let objects: Vec<Phid> = buildables
+        .iter()
+        .map(|buildable| buildable.object_phid.clone())
+        .collect();
+    let object_handles = super::load_handles(state, &scope, &objects).await?;
+    let initiator_of = |build: &harbormaster::Build| {
+        build
+            .initiator_phid
+            .as_deref()
+            .filter(|phid| phab_core::php::is_truthy_str(phid))
+            .map(Phid::new)
+    };
+    let initiators: Vec<Phid> = page.items.iter().filter_map(initiator_of).collect();
+    let initiator_handles = PageHandles::load(state, viewer, &initiators).await?;
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let mut items = Vec::new();
+    for build in &page.items {
+        let buildable = buildables
+            .iter()
+            .find(|buildable| buildable.phid == build.buildable_phid)
+            .ok_or(PageError::Fallback("a visible build without its buildable"))?;
+        let object = super::handle(&object_handles, &buildable.object_phid);
+        if object.uri.is_none() {
+            return Err(PageError::Fallback("objects the viewer can't see"));
+        }
+        let status = status::build(&build.status);
+        let mut item = ObjectItem {
+            object_name: Some(format!("Build {}", build.id)),
+            header: super::build_name(build, &plans),
+            href: Some(format!("/harbormaster/build/{}/", build.id)),
+            icons: vec![(
+                "none".to_owned(),
+                frame.chrome.dual_datetime(&mut resources, build.dates.0),
+            )],
+            attributes: vec![Attribute::Html(escape(&object.name))],
+            status_icon: Some((format!("{} {}", status.icon, status.color), status.name)),
+            ..ObjectItem::default()
+        };
+        if let Some(initiator) = initiator_of(build) {
+            item.bylines
+                .push(initiator_handles.link(&mut resources, &initiator, false)?);
+        }
+        items.push(item);
+    }
+    let controls = build_controls(viewer, key);
+    let query = search_page::Query {
+        key,
+        title,
+        controls,
+        crumb_actions: Vec::new(),
+        result_actions: Vec::new(),
+        pager: next_page(path, page.next),
+        results: Box::new(move |resources: &mut Resources| {
+            ObjectList {
+                items,
+                no_data: Some("No builds found.".to_owned()),
+                ..ObjectList::default()
+            }
+            .render(resources)
+        }),
+    };
+    search_page::render(
+        state, viewer, headers, path, &BUILDS, &frame, resources, query,
+    )
+}
+
+/// `buildSearchForm()` of a builtin build query: its statuses, and the
+/// viewer as the initiator of "My Builds".
+fn build_controls(viewer: &WebUser, key: &str) -> Vec<Control> {
+    let status_tokens = build_statuses(key)
+        .iter()
+        .map(|key| {
+            let status = status::build(key);
+            Token {
+                key: (*key).to_owned(),
+                value: status.name,
+                icon: Some(status.icon.to_owned()),
+                color: Some(status.color.to_owned()),
+                kind: "",
+            }
+        })
+        .collect();
+    let initiator_tokens = if key == "initiated" {
+        vec![Token {
+            key: viewer.user.phid.as_str().to_owned(),
+            value: format!("{} ({})", viewer.user.user_name, viewer.user.real_name),
+            icon: Some("fa-user".to_owned()),
+            color: Some("blue".to_owned()),
+            kind: "object",
+        }]
+    } else {
+        Vec::new()
+    };
+    vec![
+        tokenizer(
+            "Build Plans",
+            "plans",
+            "HarbormasterBuildPlanDatasource",
+            "Type a build plan name...",
+        ),
+        Control::Tokenizer {
+            label: "Statuses".to_owned(),
+            name: "statuses".to_owned(),
+            datasource: "HarbormasterBuildStatusDatasource".to_owned(),
+            placeholder: "Type a build status name...".to_owned(),
+            tokens: status_tokens,
+        },
+        Control::Tokenizer {
+            label: "Initiators".to_owned(),
+            name: "initiators".to_owned(),
+            datasource: "HarbormasterBuildInitiatorDatasource".to_owned(),
+            placeholder: "Type the name of a user, application or Herald rule...".to_owned(),
+            tokens: initiator_tokens,
+        },
+        order_control(&[]),
+        submit(),
+    ]
+}
+
+/// `/harbormaster/plan/` or `/harbormaster/plan/query/<key>/`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the query, its order and the items, in the engine's order"
+)]
+pub(crate) async fn plans<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    (key, query): (Option<&str>, Option<&str>),
+) -> Result<Response, PageError> {
+    let (key, title) = PLANS.check(state, viewer, key, query).await?;
+    // `addActionToCrumbs()`: viewers who may create plans get the edit
+    // engine's forms.
+    if crate::favorites::has_application_capability(
+        state,
+        &viewer.user.viewer(),
+        super::APPLICATION,
+        ("harbormaster.plans", "admin"),
+    )
+    .await?
+    {
+        return Err(PageError::Fallback("a viewer who can create build plans"));
+    }
+    let scope = Scope::new(state, viewer);
+    let active = ["active".to_owned()];
+    let page = harbormaster::plans_page(
+        &scope.request(),
+        (key == "active").then_some(&active[..]),
+        PAGE_SIZE,
+        None,
+    )
+    .await
+    .map_err(method_error)?;
+    if page.next.is_some() {
+        return Err(PageError::Fallback("more than a page of build plans"));
+    }
+    // The query's default order (`getBuiltinOrders()`): by name, then the
+    // newest first, as MySQL collates the names.
+    let mut plans = page.items;
+    if !plans.is_empty() {
+        let database = state.database();
+        let sql = format!(
+            "SELECT id FROM {} WHERE id IN ({}) ORDER BY name ASC, id DESC",
+            database.table("harbormaster", "harbormaster_buildplan"),
+            phab_db::placeholders(plans.len())
+        );
+        let order = phab_db::bind_all(phab_db::sqlx::query(&sql), plans.iter().map(|plan| plan.id))
+            .fetch_all(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?
+            .iter()
+            .map(|row| phab_db::rows::int(row, "id"))
+            .collect::<Result<Vec<i64>, _>>()?;
+        plans.sort_by_key(|plan| order.iter().position(|id| *id == plan.id));
+    }
+    let plan_phids: Vec<Phid> = plans.iter().map(|plan| plan.phid.clone()).collect();
+    if !phab_db::edges::load_edges(
+        state.database(),
+        &plan_phids,
+        &[phab_db::edges::OBJECT_HAS_PROJECT],
+        None,
+    )
+    .await?
+    .is_empty()
+    {
+        return Err(PageError::Fallback("plans with tags"));
+    }
+    let items: Vec<ObjectItem> = plans
+        .iter()
+        .map(|plan| {
+            let mut icons = Vec::new();
+            if plan.auto_key.is_some() {
+                icons.push(("fa-lock grey".to_owned(), "Autoplan".to_owned()));
+            }
+            ObjectItem {
+                object_name: Some(format!("Plan {}", plan.id)),
+                header: harbormaster::plan_name(plan),
+                href: Some(format!("/harbormaster/plan/{}/", plan.id)),
+                disabled: plan.status == "disabled",
+                icons,
+                attributes: vec![Attribute::Html(NO_PROJECTS.to_owned())],
+                ..ObjectItem::default()
+            }
+        })
+        .collect();
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let controls = plan_controls(key);
+    let query = search_page::Query {
+        key,
+        title,
+        controls,
+        crumb_actions: vec![CrumbAction {
+            name: "Create Build Plan".to_owned(),
+            href: "/harbormaster/plan/edit/nocreate/".to_owned(),
+            icon: Some("fa-plus-square".to_owned()),
+            workflow: true,
+            disabled: true,
+        }],
+        result_actions: Vec::new(),
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| {
+            ObjectList {
+                items,
+                no_data: Some("No build plans found.".to_owned()),
+                ..ObjectList::default()
+            }
+            .render(resources)
+        }),
+    };
+    search_page::render(
+        state,
+        viewer,
+        headers,
+        path,
+        &PLANS,
+        &frame,
+        Resources::new(0),
+        query,
+    )
+}
+
+/// `buildSearchForm()` of a builtin plan query: "Active Plans" checks
+/// the active status.
+fn plan_controls(key: &str) -> Vec<Control> {
+    let boxes = [("active", "Active"), ("disabled", "Disabled")]
+        .iter()
+        .map(|(value, label)| {
+            (
+                (*value).to_owned(),
+                CheckboxLabel::Text((*label).to_owned()),
+                key == "active" && *value == "active",
+            )
+        })
+        .collect();
+    vec![
+        Control::Text {
+            label: "Name Contains".to_owned(),
+            name: "match".to_owned(),
+            value: Some(String::new()),
+            placeholder: None,
+        },
+        Control::Checkboxes {
+            label: "Status".to_owned(),
+            name: "status[]".to_owned(),
+            boxes,
+        },
+        tokenizer(
+            "Subscribers",
+            "subscriberPHIDs",
+            "PhabricatorMetaMTAMailableFunctionDatasource",
+            "Type a username, project, mailing list, package, or function...",
+        ),
+        tokenizer(
+            "Tags",
+            "projectPHIDs",
+            "PhabricatorProjectLogicalDatasource",
+            "Type a project name or function...",
+        ),
+        order_control(&[("name", "Name")]),
+        submit(),
+    ]
+}
+
+/// `PHUIHandleTagListView` of a plan without projects: its slim
+/// placeholder tag.
+const NO_PROJECTS: &str = "<ul class=\"phabricator-handle-tag-list \"><li \
+     class=\"phabricator-handle-tag-list-item\"><span class=\"phui-tag-view phui-tag-type-shade \
+     phui-tag-placeholder phui-tag-slim phui-tag-shade \"><span class=\"phui-tag-core \">No \
+     Projects</span></span></li></ul>";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_build_queries_constrain_statuses() {
+        assert_eq!(build_statuses("waiting"), &["inactive", "pending"]);
+        assert_eq!(build_statuses("all"), &[] as &[&str]);
+    }
+}

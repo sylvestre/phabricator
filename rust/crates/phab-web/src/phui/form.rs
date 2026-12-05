@@ -16,11 +16,21 @@ pub(crate) struct Token {
     pub(crate) value: String,
     pub(crate) icon: Option<String>,
     pub(crate) color: Option<String>,
-    /// `object`, `function` or `disabled`.
+    /// `object`, `function` or `disabled`, or empty for none.
     pub(crate) kind: &'static str,
 }
 
 impl Token {
+    /// The token's type in the tokenizer's configuration: `null` for the
+    /// tokens of datasources without types (an empty `kind`).
+    fn type_value(&self) -> Value {
+        if self.kind.is_empty() {
+            Value::Null
+        } else {
+            json!(self.kind)
+        }
+    }
+
     fn render(&self, resources: &mut Resources, input_name: &str) -> String {
         let mut classes = vec!["jx-tokenizer-token".to_owned()];
         match self.kind {
@@ -504,7 +514,7 @@ impl Control {
                         "src": format!("/typeahead/class/{datasource}/"),
                         "value": map(&|token| json!(token.value)),
                         "icons": map(&|token| json!(token.icon)),
-                        "types": map(&|token| json!(token.kind)),
+                        "types": map(&|token| token.type_value()),
                         "colors": map(&|token| json!(token.color)),
                         "availabilityColors": map(&|_| Value::Null),
                         "limit": null,
@@ -985,7 +995,7 @@ fn edit_tokenizer(
             "src": format!("/typeahead/class/{datasource}/"),
             "value": map(&|token| json!(token.value)),
             "icons": map(&|token| json!(token.icon)),
-            "types": map(&|token| json!(token.kind)),
+            "types": map(&|token| token.type_value()),
             "colors": map(&|token| json!(token.color)),
             "availabilityColors": map(&|_| Value::Null),
             "limit": limit,

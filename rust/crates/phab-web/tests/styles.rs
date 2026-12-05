@@ -248,7 +248,7 @@ async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
         return;
     };
     for cookie in [ALICE, "phsid=alice-token; phab_style=phabricator"] {
-        let response = get(&test_db, "/harbormaster/", Some(cookie)).await;
+        let response = get(&test_db, "/dashboard/", Some(cookie)).await;
         assert_eq!(
             fallback_reason(&response),
             "a page without its Phabricator style"
@@ -261,16 +261,16 @@ async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
         "a page without its Phabricator style"
     );
     // Other fallbacks keep their reason.
-    let response = get(&test_db, "/harbormaster/", None).await;
+    let response = get(&test_db, "/dashboard/", None).await;
     assert_eq!(fallback_reason(&response), "logged out");
 
-    let response = get(&test_db, "/harbormaster/", Some(ALICE_MODERN)).await;
+    let response = get(&test_db, "/dashboard/", Some(ALICE_MODERN)).await;
     let status = response.status();
     let page = text(response).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(
         page.contains(
-            r#"<a href="/rust-ui/style/phabricator?next=%2Fharbormaster%2F">Switch to the Phabricator style</a>"#
+            r#"<a href="/rust-ui/style/phabricator?next=%2Fdashboard%2F">Switch to the Phabricator style</a>"#
         ),
         "{page}"
     );
@@ -3938,5 +3938,77 @@ async fn the_stack_dialogs_render_in_the_phabricator_style() {
     )
     .await;
     assert_eq!(fallback_reason(&response), "query parameters");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn harbormaster_lists_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    // The buildables, with the navigation of their list controller.
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/",
+        &[
+            "<title>\u{267b} Query: All Buildables</title>",
+            r#"<span class="phui-list-item-name">Browse Builds</span>"#,
+            r#"<a href="/harbormaster/plan/" class="phui-list-item-href" data-sigil=""><span class="phui-list-item-name">Manage Build Plans</span>"#,
+            r#"<input type="text" name="objectPHIDs" value="" id="UQ0_5" placeholder="rXabcdef, PHID-DIFF-1234, ..." />"#,
+            r#"<span class="phui-oi-objname" data-sigil="ungrabbable">Buildable 1</span> <a href="/B1" class="phui-oi-link" title="D2: Bug 123 - Two">D2: Bug 123 - Two</a></div><div class="phui-oi-content"><ul class="phui-oi-attributes"><li class="phui-oi-attribute">Diff 20</li>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/query/all/",
+        &[r#"<span class="phui-crumb-name"> All Buildables</span>"#],
+    )
+    .await;
+    // The builds of a status: its tokens, the matching builds.
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/build/query/completed/",
+        &[
+            "<title>\u{267b} Query: Completed</title>",
+            r#"<a class="jx-tokenizer-token red "><span class="phui-icon-view phui-font-fa fa-times-circle"></span>Failed<input type="hidden" name="statuses[]" value="failed" />"#,
+            "&quot;types&quot;:{&quot;passed&quot;:null,",
+            r#"<span class="phui-oi-objname" data-sigil="ungrabbable">Build 1</span> <a href="/harbormaster/build/1/" class="phui-oi-link" title="Try &lt;b&gt;">Try &lt;b&gt;</a>"#,
+            r#"<div class="phui-oi-byline"><a href="/p/bob/" class="phui-handle phui-link-person">bob</a></div>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/build/",
+        &[
+            "<title>\u{267b} Query: My Builds</title>",
+            "No builds found.",
+        ],
+    )
+    .await;
+    // The plans, by name, with the disabled "Create Build Plan" crumb.
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/plan/query/all/",
+        &[
+            r#"<a href="/harbormaster/plan/edit/nocreate/" class="phui-crumbs-action phui-crumbs-action-disabled" data-sigil="workflow">"#,
+            r#"<a href="/harbormaster/plan/" class="phui-crumb-view"><span class="phui-crumb-name"> Build Plans</span>"#,
+            r#"<span class="phui-oi-objname" data-sigil="ungrabbable">Plan 1</span>"#,
+            "No Projects</span>",
+            r#"<option value="name">Name</option>"#,
+        ],
+    )
+    .await;
+    for path in [
+        "/harbormaster/?after=1",
+        "/harbormaster/query/advanced/",
+        "/harbormaster/build/query/failed/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    }
     test_db.drop_databases().await;
 }

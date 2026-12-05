@@ -16,6 +16,7 @@ mod build;
 mod buildable;
 mod command;
 mod forms;
+mod list_pages;
 mod lists;
 mod log;
 mod log_render;
@@ -49,7 +50,8 @@ pub(crate) use forms::{
     buildable_command, plan_behavior, plan_disable, plan_edit, plan_run, step_delete,
 };
 pub(crate) use lists::{
-    build_query, buildables as buildable_list, builds as build_list, plan_query, plans as plan_list,
+    build_query, buildable_query, buildables as buildable_list, builds as build_list, plan_query,
+    plans as plan_list,
 };
 pub(crate) use log::{download as log_download, show as log};
 pub(crate) use log_render::{show as log_render, show_lines as log_render_lines};

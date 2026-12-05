@@ -2,13 +2,15 @@
 //! the default and builtin queries of `HarbormasterBuildableSearchEngine`
 //! ("All Buildables"), `HarbormasterBuildSearchEngine` ("My Builds",
 //! "All Builds"...) and `HarbormasterBuildPlanSearchEngine` ("Active
-//! Plans", "All Plans"). Filters and saved queries are PHP's.
+//! Plans", "All Plans"). Filters and saved queries are PHP's. In the
+//! Phabricator style, the pages are [`super::list_pages`].
 
 use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web as harbormaster;
 use phab_core::{Phid, PhidType};
 use phab_db::edges;
@@ -19,6 +21,7 @@ use crate::error::PageError;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// `PhabricatorApplicationSearchEngine` shows this many results a page.
@@ -138,7 +141,47 @@ async fn display_phid<S: WebState>(state: &S, object: &Phid) -> Result<Phid, Pag
 pub(crate) async fn buildables<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     RawQuery(query): RawQuery,
+    (uri, headers): (Uri, HeaderMap),
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        let context = (None, query.as_deref());
+        return super::list_pages::buildables(&*state, &viewer, &headers, uri.path(), context)
+            .await;
+    }
+    Ok(show_buildables(state, viewer, query, uri)
+        .await?
+        .into_response())
+}
+
+/// `GET /harbormaster/query/<key>/`: the builtin query, "All
+/// Buildables", which the modern page shows as the default one.
+pub(crate) async fn buildable_query<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    style: Style,
+    Path(key): Path<String>,
+    RawQuery(query): RawQuery,
+    (uri, headers): (Uri, HeaderMap),
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        let context = (Some(key.as_str()), query.as_deref());
+        return super::list_pages::buildables(&*state, &viewer, &headers, uri.path(), context)
+            .await;
+    }
+    if key != "all" {
+        return Err(PageError::Fallback("a saved buildable query"));
+    }
+    Ok(show_buildables(state, viewer, query, uri)
+        .await?
+        .into_response())
+}
+
+async fn show_buildables<S: WebState>(
+    state: Arc<S>,
+    viewer: WebUser,
+    query: Option<String>,
     uri: Uri,
 ) -> Result<Page<BuildableList>, PageError> {
     viewer
@@ -208,24 +251,36 @@ pub(crate) async fn buildables<S: WebState>(
 pub(crate) async fn plans<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<PlanList>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        let context = (None, query.as_deref());
+        return super::list_pages::plans(&*state, &viewer, &headers, uri.path(), context).await;
+    }
     viewer
         .require_application(&*state, super::APPLICATION)
         .await?;
     require_builtin_default(state.as_ref(), &viewer, "HarbormasterBuildPlanSearchEngine").await?;
-    show_plans(state, viewer, PLAN_QUERIES[0], query, uri).await
+    Ok(show_plans(state, viewer, PLAN_QUERIES[0], query, uri)
+        .await?
+        .into_response())
 }
 
 /// `GET /harbormaster/plan/query/<key>/`: the builtin queries.
 pub(crate) async fn plan_query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<PlanList>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        let context = (Some(key.as_str()), query.as_deref());
+        return super::list_pages::plans(&*state, &viewer, &headers, uri.path(), context).await;
+    }
     viewer
         .require_application(&*state, super::APPLICATION)
         .await?;
@@ -233,7 +288,9 @@ pub(crate) async fn plan_query<S: WebState>(
         .iter()
         .find(|(builtin, _)| *builtin == key)
         .ok_or(PageError::Fallback("a saved plan query"))?;
-    show_plans(state, viewer, *builtin, query, uri).await
+    Ok(show_plans(state, viewer, *builtin, query, uri)
+        .await?
+        .into_response())
 }
 
 async fn show_plans<S: WebState>(
@@ -301,24 +358,36 @@ async fn show_plans<S: WebState>(
 pub(crate) async fn builds<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<BuildList>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        let context = (None, query.as_deref());
+        return super::list_pages::builds(&*state, &viewer, &headers, uri.path(), context).await;
+    }
     viewer
         .require_application(&*state, super::APPLICATION)
         .await?;
     require_builtin_default(state.as_ref(), &viewer, "HarbormasterBuildSearchEngine").await?;
-    show_builds(state, viewer, BUILD_QUERIES[0], query, uri).await
+    Ok(show_builds(state, viewer, BUILD_QUERIES[0], query, uri)
+        .await?
+        .into_response())
 }
 
 /// `GET /harbormaster/build/query/<key>/`: the builtin queries.
 pub(crate) async fn build_query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<BuildList>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        let context = (Some(key.as_str()), query.as_deref());
+        return super::list_pages::builds(&*state, &viewer, &headers, uri.path(), context).await;
+    }
     viewer
         .require_application(&*state, super::APPLICATION)
         .await?;
@@ -326,7 +395,9 @@ pub(crate) async fn build_query<S: WebState>(
         .iter()
         .find(|(builtin, _, _)| *builtin == key)
         .ok_or(PageError::Fallback("a saved build query"))?;
-    show_builds(state, viewer, *builtin, query, uri).await
+    Ok(show_builds(state, viewer, *builtin, query, uri)
+        .await?
+        .into_response())
 }
 
 async fn show_builds<S: WebState>(
