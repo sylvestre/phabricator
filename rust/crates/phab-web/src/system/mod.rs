@@ -20,6 +20,7 @@ pub(crate) mod object;
 pub(crate) mod policy;
 pub(crate) mod readonly;
 pub(crate) mod search;
+mod search_lists;
 pub(crate) mod services;
 pub(crate) mod site;
 pub(crate) mod spaces;

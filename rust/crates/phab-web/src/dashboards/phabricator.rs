@@ -370,6 +370,7 @@ pub(crate) async fn dashboards<S: WebState>(
         )],
         result_actions: Vec::new(),
         table: false,
+        new_user: false,
         application_menu: None,
         pager: None,
         results: Box::new(move |resources: &mut Resources| {
@@ -487,6 +488,7 @@ pub(crate) async fn panels<S: WebState>(
         )],
         result_actions: Vec::new(),
         table: false,
+        new_user: false,
         application_menu: None,
         pager: None,
         results: Box::new(move |resources: &mut Resources| {
@@ -555,6 +557,7 @@ pub(crate) async fn portals<S: WebState>(
         )],
         result_actions: Vec::new(),
         table: false,
+        new_user: false,
         application_menu: None,
         pager: None,
         results: Box::new(move |resources: &mut Resources| {

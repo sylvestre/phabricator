@@ -705,6 +705,7 @@ pub(crate) async fn render<S: WebState>(
             disabled: false,
         }],
         table: false,
+        new_user: false,
         application_menu: None,
         pager: None,
         results: children,

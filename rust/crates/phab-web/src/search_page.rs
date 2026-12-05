@@ -186,6 +186,10 @@ pub(crate) struct Query<'a> {
     pub(crate) application_menu: Option<Vec<ListItem>>,
     /// The links of the cursor pager, when it shows.
     pub(crate) pager: Option<Pager>,
+    /// Whether the results are the engine's new user view
+    /// (`renderNewUserView()`), which replaces the result list and its
+    /// actions.
+    pub(crate) new_user: bool,
 }
 
 /// `AphrontCursorPagerView`: the links to the first, previous and next
@@ -249,10 +253,11 @@ pub(crate) fn render<S: WebState>(
         table,
         application_menu: controller_menu,
         pager,
+        new_user,
     } = query;
     // "Use Results" (`newBuiltinUseActions()`).
     let mut use_actions = Vec::new();
-    if frame.can_use_dashboards && engine.can_use_in_panel {
+    if frame.can_use_dashboards && engine.can_use_in_panel && !new_user {
         use_actions.push(Action {
             icon: Some("fa-dashboard".to_owned()),
             workflow: true,
@@ -262,14 +267,14 @@ pub(crate) fn render<S: WebState>(
             )
         });
     }
-    if engine.can_export {
+    if engine.can_export && !new_user {
         use_actions.push(Action {
             icon: Some("fa-download".to_owned()),
             workflow: true,
             ..Action::link("Export Data", format!("{}query/{key}/export/", engine.base))
         });
     }
-    let mut action_links = result_actions;
+    let mut action_links = if new_user { Vec::new() } else { result_actions };
     if !use_actions.is_empty() {
         action_links.push(
             Button {

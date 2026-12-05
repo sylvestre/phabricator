@@ -10,7 +10,8 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web::has_named_queries;
 use phab_core::Phid;
 use phab_db::sqlx::Row as _;
@@ -26,6 +27,7 @@ use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
 use crate::response::Page;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::time;
 use crate::viewer::WebUser;
 
@@ -653,30 +655,60 @@ async fn task_data(database: &Database, id: i64) -> Result<serde_json::Value, Pa
 pub(crate) async fn bulk<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::search_lists::bulk_jobs(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            uri.query(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     if has_named_queries(state.database(), &viewer.user.phid, BULK_ENGINE).await? {
         return Err(PageError::Fallback("saved bulk job queries"));
     }
     // The first builtin query: "Authored Jobs" for logged-in viewers.
-    bulk_list(state.as_ref(), &viewer, "authored", &uri).await
+    bulk_list(state.as_ref(), &viewer, "authored", &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// `GET /daemon/bulk/query/<key>/`.
 pub(crate) async fn bulk_query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::search_lists::bulk_jobs(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            uri.query(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     let key = match key.as_str() {
         "authored" => "authored",
         "all" => "all",
         _ => return Err(PageError::Fallback("a saved bulk job query")),
     };
-    bulk_list(state.as_ref(), &viewer, key, &uri).await
+    bulk_list(state.as_ref(), &viewer, key, &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// The jobs of a builtin query, newest first, a page of 100.

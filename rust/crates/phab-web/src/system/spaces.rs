@@ -6,7 +6,8 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web::has_named_queries;
 use phab_core::Phid;
 use phab_db::sqlx::mysql::MySqlRow;
@@ -18,6 +19,7 @@ use super::{Body, Item, Link, List, PageBuilder, Property, Section, SystemPage, 
 use crate::error::PageError;
 use crate::response::Page;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// `PhabricatorSpacesApplication`.
@@ -101,29 +103,59 @@ pub(super) async fn allowed<S: WebState>(
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::search_lists::spaces(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            uri.query(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     if has_named_queries(state.database(), &viewer.user.phid, ENGINE).await? {
         return Err(PageError::Fallback("saved space queries"));
     }
-    render_list(state.as_ref(), &viewer, "active", &uri).await
+    render_list(state.as_ref(), &viewer, "active", &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// `GET /spaces/query/<key>/`.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::search_lists::spaces(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            uri.query(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     let key = match key.as_str() {
         "active" => "active",
         "all" => "all",
         _ => return Err(PageError::Fallback("a saved space query")),
     };
-    render_list(state.as_ref(), &viewer, key, &uri).await
+    render_list(state.as_ref(), &viewer, key, &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 async fn render_list<S: WebState>(

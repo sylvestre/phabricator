@@ -225,6 +225,7 @@ pub(crate) async fn buildables<S: WebState>(
         crumb_actions: Vec::new(),
         result_actions: Vec::new(),
         table: false,
+        new_user: false,
         application_menu: None,
         pager: next_page(path, page.next),
         results: Box::new(move |resources: &mut Resources| {
@@ -409,6 +410,7 @@ pub(crate) async fn builds<S: WebState>(
         crumb_actions: Vec::new(),
         result_actions: Vec::new(),
         table: false,
+        new_user: false,
         application_menu: None,
         pager: next_page(path, page.next),
         results: Box::new(move |resources: &mut Resources| {
@@ -580,6 +582,7 @@ pub(crate) async fn plans<S: WebState>(
         }],
         result_actions: Vec::new(),
         table: false,
+        new_user: false,
         application_menu: None,
         pager: None,
         results: Box::new(move |resources: &mut Resources| {

@@ -111,6 +111,7 @@ async fn setup() -> Option<TestDatabase> {
         "conduit",
         "herald",
         "audit",
+        "worker",
     ])
     .await?;
     let favicons = FAVICONS
@@ -5102,5 +5103,73 @@ async fn standalone_documents_render_in_the_phabricator_style() {
     )
     .await;
     assert_eq!(fallback_reason(&response), "source documents");
+    test_db.drop_databases().await;
+}
+
+/// The lists of spaces and bulk jobs of an install without them: the new
+/// user view of spaces, and empty lists.
+#[tokio::test]
+async fn space_and_bulk_job_lists_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    assert_page_contains(
+        &test_db,
+        "/spaces/",
+        &[
+            "<title>\u{25cb} Query: Active Spaces</title>",
+            r#"<a href="/spaces/create/" class="phui-crumbs-action phui-crumbs-action-disabled" data-sigil="workflow">"#,
+            concat!(
+                r#"<div class="phui-big-info-view "><div class="phui-big-info-icon-container">"#,
+                r#"<span class="visual-only phui-icon-view phui-font-fa fa-th-large phui-big-info-icon" data-meta="0_4" aria-hidden="true"></span></div>"#,
+                r#"<div class="phui-big-info-title">Welcome to Spaces</div>"#,
+            ),
+            r#"<a class="button button-green has-text icon-last phui-button-default " href="/spaces/create/" role="button"><div class="phui-button-text">Create a Space</div></a>"#,
+            "Spaces User Guide",
+        ],
+    )
+    .await;
+    let page = text(get(&test_db, "/spaces/", Some(ALICE)).await).await;
+    assert!(!page.contains("Use Results"), "{page}");
+    assert_page_contains(
+        &test_db,
+        "/spaces/query/all/",
+        &[
+            r#"<option selected="selected" value="">(Show All)</option>"#,
+            "No spaces found.",
+            "Use Results",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/daemon/bulk/",
+        &[
+            "<title>\u{262f} Query: Authored Jobs</title>",
+            r#"<a href="/daemon/bulk/" class="phui-crumb-view"><span class="phui-crumb-name"> Bulk Jobs</span> </a>"#,
+            r#"href="/daemon/query/advanced/?query=authored""#,
+            r#"<input type="hidden" name="authorPHIDs[]" value="PHID-USER-smtgbo5evsea6efnaz7m" />"#,
+            r#"<div class="phui-info-view-body">No data.</div>"#,
+        ],
+    )
+    .await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_spaces`.spaces_namespace (id, phid, namespaceName, viewPolicy, \
+               editPolicy, isDefaultNamespace, description, isArchived, dateCreated, \
+               dateModified) VALUES \
+             (1, 'PHID-SPCE-one', 'One', 'users', 'admin', 1, '', 0, 1, 1); \
+             INSERT INTO `{{ns}}_worker`.worker_bulkjob (phid, authorPHID, jobTypeKey, status, \
+               parameters, size, isSilent, dateCreated, dateModified) VALUES \
+             ('PHID-BULK-one', '{ALICE_PHID}', 'export', 'complete', '{{}}', 1, 0, 1, 1)"
+        ))
+        .await;
+    for (path, reason) in [
+        ("/spaces/", "spaces the viewer can see"),
+        ("/daemon/bulk/", "bulk jobs"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
     test_db.drop_databases().await;
 }

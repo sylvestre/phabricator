@@ -535,6 +535,7 @@ async fn changeset_list_phabricator<S: WebState>(
         crumb_actions: Vec::new(),
         result_actions: Vec::new(),
         table: true,
+        new_user: false,
         application_menu: Some(application_menu),
         pager: None,
         results: Box::new(move |resources: &mut Resources| {

@@ -424,9 +424,16 @@ DOCUMENT_PAGES = [
     for engine in ("image", "hexdump", "void", "source", "nope")
 ] + ["/file/document/hexdump/PHID-FILE-doesnotexist00000/"]
 
+# The lists of spaces (their new user view) and bulk jobs, which the
+# development data doesn't have.
+EMPTY_LIST_PAGES = [
+    "/spaces/", "/spaces/query/active/", "/spaces/query/all/", "/daemon/bulk/",
+    "/daemon/bulk/query/authored/", "/daemon/bulk/query/all/",
+]
+
 # The survey's rows ported on 2026-12-09, for every viewer.
 LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES
-                      + DOCUMENT_PAGES)
+                      + DOCUMENT_PAGES + EMPTY_LIST_PAGES)
 
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):
