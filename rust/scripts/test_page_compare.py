@@ -195,6 +195,10 @@ class PhabricatorPagesTest(unittest.TestCase):
             for page in page_compare.EDITED_COMMENT_PAGES:
                 self.assertIn(page, page_compare.VIEWER_PAGES[name], name)
 
+    def test_notebooks_are_checked(self):
+        self.assertIn("/F149", page_compare.PHABRICATOR_PAGES)
+        self.assertIn("/F153", page_compare.VIEWER_PAGES["bob"])
+
     def test_unknown_viewers_are_refused(self):
         with self.assertRaises(SystemExit):
             page_compare.phabricator_pages(["--viewer-pages", "nobody", "s"])

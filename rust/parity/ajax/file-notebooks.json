@@ -1,0 +1,9 @@
+[
+  {"name": "F149, a notebook (markdown, code with outputs, a magic, images, HTML)", "path": "/file/document/jupyter/PHID-FILE-h57v5xeas65uih35ot5b/", "fields": {"__ajax__": "true", "__metablock__": "2"}},
+  {"name": "F150, a notebook of format 3", "path": "/file/document/jupyter/PHID-FILE-2ysdtcmafborennxwdwr/", "fields": {"__ajax__": "true", "__metablock__": "2"}},
+  {"name": "F151, a notebook without cells", "path": "/file/document/jupyter/PHID-FILE-dwawrphi7cmunykhgkkj/", "fields": {"__ajax__": "true", "__metablock__": "2"}},
+  {"name": "F152, a notebook without nbformat", "path": "/file/document/jupyter/PHID-FILE-rgxbcsfuq5gwbblqjfpl/", "fields": {"__ajax__": "true", "__metablock__": "2"}},
+  {"name": "F153, a JSON list as a notebook", "path": "/file/document/jupyter/PHID-FILE-yyi4outf2ft3zudjixgb/", "fields": {"__ajax__": "true", "__metablock__": "2"}},
+  {"name": "F153 as JSON (left to PHP)", "path": "/file/document/json/PHID-FILE-yyi4outf2ft3zudjixgb/", "fields": {"__ajax__": "true", "__metablock__": "2"}},
+  {"name": "the build log F42 as a notebook (not JSON: PHP's error, left to PHP)", "path": "/file/document/jupyter/PHID-FILE-fpussfnnrzknyahikh2r/", "fields": {"__ajax__": "true", "__metablock__": "2"}}
+]

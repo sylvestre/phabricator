@@ -2590,6 +2590,38 @@ async fn file_pages_render_in_both_styles() {
     test_db.drop_databases().await;
 }
 
+/// A notebook renders later, from the Jupyter engine's Ajax answer.
+#[tokio::test]
+async fn notebooks_render_later_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let notebook = r#"{"nbformat": 4, "cells": []}"#;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_file`.file_storageblob (id, data, dateCreated, dateModified) \
+             VALUES (9, '{notebook}', 1, 1); \
+             INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, secretKey, metadata, \
+               mailKey, viewPolicy, authorPHID) VALUES \
+             (9, 'PHID-FILE-notebook', 'a.ipynb', 'application/json', {}, 'blob', 'raw', '9', \
+               1, 1, 'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', NULL)",
+            notebook.len()
+        ))
+        .await;
+    let response = get(&test_db, "/F9", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    for expected in [
+        r#"aria-hidden="true"></span>Rendering Jupyter Notebook...</div></div>"#,
+        r"&quot;viewKey&quot;:&quot;jupyter&quot;",
+        r"&quot;,&quot;next&quot;:&quot;render&quot;}]",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    test_db.drop_databases().await;
+}
+
 /// A story about `object` made of `transaction`, `offset` seconds ago,
 /// referencing alice.
 fn feed_story(id: u64, offset: u64, object: &str, transaction: &str, author: &str) -> String {

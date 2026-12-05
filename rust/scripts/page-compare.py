@@ -374,6 +374,10 @@ HELP_PAGES = [f"/help/documentation/Phabricator{application}Application/"
 READ_ONLY_PAGES = [f"/readonly/{reason}/"
                    for reason in ("config", "masterless", "unreachable", "severed")]
 
+# Jupyter notebooks (`seed-dev-notebooks.py`, on a copy: F149 to F153),
+# which render later from the Jupyter engine's Ajax answer.
+NOTEBOOK_PAGES = ["/F149", "/F150", "/F151", "/F152", "/F153", "/file/view/149/"]
+
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):
 # PHP's feed shows the version its markup cache kept, whose key doesn't
@@ -416,7 +420,8 @@ PHABRICATOR_PAGES = [
      + NOTIFICATION_CLEAR_PAGES
      + HELP_PAGES
      + READ_ONLY_PAGES
-     + EDITED_COMMENT_PAGES)
+     + EDITED_COMMENT_PAGES
+     + NOTEBOOK_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -434,7 +439,8 @@ VIEWER_PAGES = {
     + NOTIFICATION_CLEAR_PAGES
     + HELP_PAGES
     + READ_ONLY_PAGES
-    + EDITED_COMMENT_PAGES,
+    + EDITED_COMMENT_PAGES
+    + NOTEBOOK_PAGES,
     "valentin": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("valentin") + LIST_PAGES
     + HERALD_RULE_PAGES + DIFFUSION_PAGES + FILE_PAGES + REVISION_EDIT_PAGES + CHANGESET_PAGES
     + TRANSCRIPT_LIST_PAGES + PROJECT_EDIT_PAGES + PROJECT_MANAGE_PAGES + SUBSCRIBER_LIST_PAGES
@@ -447,7 +453,8 @@ VIEWER_PAGES = {
     + NOTIFICATION_CLEAR_PAGES
     + HELP_PAGES
     + READ_ONLY_PAGES
-    + EDITED_COMMENT_PAGES,
+    + EDITED_COMMENT_PAGES
+    + NOTEBOOK_PAGES,
     # Bob's notifications hold Harbormaster's failed builds; diff 9003 is
     # his.
     "bob": LIST_PAGES + STORY_PAGES + ["/", "/feed/", "/differential/diff/9003/"]
@@ -462,7 +469,8 @@ VIEWER_PAGES = {
     + NOTIFICATION_CLEAR_PAGES
     + HELP_PAGES
     + READ_ONLY_PAGES
-    + EDITED_COMMENT_PAGES,
+    + EDITED_COMMENT_PAGES
+    + NOTEBOOK_PAGES,
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

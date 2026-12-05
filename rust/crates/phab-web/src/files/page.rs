@@ -18,7 +18,8 @@
 //! transactions, chunked files and storage Rust doesn't read, view
 //! policies other than global ones, MIME types with capitals, PDFs (the PDF
 //! engine renders a `PhabricatorFileLinkView`) and text other engines than
-//! the source engine show first (JSON, Jupyter notebooks, Remarkup). The
+//! the source engine show first (JSON, Remarkup); notebooks render later,
+//! from the Jupyter engine's Ajax answer ([`super::document`]). The
 //! source engine highlights text with Pygments, as PHP does
 //! ([`crate::syntax`]).
 
@@ -359,6 +360,10 @@ fn document(
     (file, config): (&File, &Config),
     source_text: Option<&SourceText>,
 ) -> Result<String, PageError> {
+    // `shouldRenderAsync()`: the notebook loads later.
+    if engine == Engine::Jupyter {
+        return Ok(loading(resources, engine));
+    }
     if !engine.can_render_complete(kind) && !engine.can_render_partial() {
         return Ok(format!(
             "<div class=\"document-engine-error\">{}</div>",
@@ -416,10 +421,21 @@ fn document(
             let view = crate::phui::source::render(resources, &text.lines, None);
             format!("{}{}", text.messages, div("document-engine-text", &view))
         }
-        Engine::Hexdump | Engine::Pdf | Engine::Jupyter | Engine::Remarkup | Engine::Json => {
+        Engine::Hexdump | Engine::Pdf | Engine::Remarkup | Engine::Json => {
             return Err(PageError::Fallback("a document engine Rust doesn't run"));
         }
+        Engine::Jupyter => unreachable!("rendered later"),
     })
+}
+
+/// `newLoadingContent()`: a spinner and `getDocumentRenderingText()`.
+fn loading(resources: &mut Resources, engine: Engine) -> String {
+    let spinner = Icon::new("fa-gear").class("ph-spin").render(resources);
+    let text = match engine {
+        Engine::Jupyter => "Rendering Jupyter Notebook...",
+        _ => "Loading...",
+    };
+    div("document-engine-loading", &format!("{spinner}{text}"))
 }
 
 /// `newDocumentView()`: the "View Options" and the first engine's
@@ -439,7 +455,7 @@ fn document_box(
         let Some(label) = candidate.label() else {
             continue;
         };
-        let spinner = Icon::new("fa-gear").class("ph-spin").render(resources);
+        let loading_markup = loading(resources, *candidate);
         let key = candidate.key();
         views.push(json!({
             "viewKey": key,
@@ -448,7 +464,7 @@ fn document_box(
             "name": label,
             "engineURI": format!("/file/document/{key}/{}/", file.phid),
             "viewURI": format!("/file/view/{}/{key}/", file.id),
-            "loadingMarkup": div("document-engine-loading", &format!("{spinner}Loading...")),
+            "loadingMarkup": loading_markup,
             "canEncode": candidate.can_encode(),
             "canHighlight": candidate.is_source(),
             "canBlame": candidate.is_source(),
@@ -457,8 +473,11 @@ fn document_box(
     let viewport_id = resources.unique_id();
     let control_id = resources.unique_id();
     let content = document(resources, engine, kind, (file, config), source)?;
-    // An engine which can blame loads it next (`'next' => 'blame'`).
-    let behavior = if engine.is_source() {
+    // An engine which can blame loads it next (`'next' => 'blame'`), and
+    // the notebooks render next.
+    let behavior = if engine == Engine::Jupyter {
+        json!({ "controlID": control_id, "next": "render" })
+    } else if engine.is_source() {
         json!({ "controlID": control_id, "next": "blame" })
     } else {
         json!({ "controlID": control_id })

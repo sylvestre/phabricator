@@ -38,6 +38,7 @@ mod highlight;
 mod home_page;
 mod hovercard;
 mod inline_edit;
+mod jupyter;
 mod local_commits;
 pub mod login;
 mod mute;

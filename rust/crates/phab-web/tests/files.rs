@@ -625,6 +625,35 @@ async fn documents(test_db: &TestDatabase) {
          (480\u{d7}640 px, 21 B)\" src=\"http://phab.test/file/data/key2xxxxxxxxxxxxxxxx/\
          PHID-FILE-2/shot.png\" /></a></div>"
     );
+    // A notebook (of Markdown, which doesn't go to Pygments).
+    let notebook =
+        r#"{"nbformat": 4, "cells": [{"cell_type": "markdown", "source": ["x = 1 < 2, ", "y"]}]}"#;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_file`.file_storageblob (id, data, dateCreated, dateModified) \
+             VALUES (6, '{notebook}', 1, 1); \
+             INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload) VALUES \
+             (6, 'PHID-FILE-6', 'a.ipynb', 'application/json', {}, 'blob', 'raw', '6', 600, \
+               600, 'PHID-USER-alice', 'key6xxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', 0, 0, \
+               NULL, 1)",
+            notebook.len()
+        ))
+        .await;
+    let markup = document_markup(test_db, ajax("/file/document/jupyter/PHID-FILE-6/", ALICE)).await;
+    assert_eq!(
+        markup,
+        "<div class=\"document-engine-jupyter\"><table class=\"jupyter-notebook\"><tr><td \
+         class=\"jupyter-label\"></td><td><div class=\"jupyter-cell-markdown\">x = 1 &lt; 2, \
+         y</div></td></tr></table></div>"
+    );
+    // Text which isn't JSON can't be a notebook: PHP's error.
+    let response = send(test_db, ajax("/file/document/jupyter/PHID-FILE-1/", ALICE)).await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("document errors in Ajax")
+    );
     for (path, cookie, reason) in [
         (
             "/file/document/image/PHID-FILE-1/",

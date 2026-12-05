@@ -50,6 +50,7 @@ enum Engine {
     Hexdump,
     Void,
     Image,
+    Jupyter,
     /// An engine Rust doesn't render.
     Other,
 }
@@ -61,7 +62,8 @@ impl Engine {
             "hexdump" => Some(Self::Hexdump),
             "void" => Some(Self::Void),
             "image" => Some(Self::Image),
-            "json" | "remarkup" | "jupyter" | "pdf" | "audio" | "video" => Some(Self::Other),
+            "jupyter" => Some(Self::Jupyter),
+            "json" | "remarkup" | "pdf" | "audio" | "video" => Some(Self::Other),
             _ => None,
         }
     }
@@ -72,7 +74,7 @@ impl Engine {
             Self::Hexdump => Some(1024 * 1024),
             Self::Image => Some(1024 * 1024 * 64),
             Self::Void => None,
-            Self::Source | Self::Other => Some(1024 * 1024 * 8),
+            Self::Source | Self::Jupyter | Self::Other => Some(1024 * 1024 * 8),
         }
     }
 
@@ -305,14 +307,17 @@ async fn render<S: WebState>(
     });
 
     let data = match engine {
-        Engine::Source | Engine::Hexdump => Some(load_data(state, file).await?),
+        Engine::Source | Engine::Hexdump | Engine::Jupyter => Some(load_data(state, file).await?),
         _ => None,
     };
-    if engine == Engine::Source {
-        // `isProbablyText()`.
+    if matches!(engine, Engine::Source | Engine::Jupyter) {
+        // `isProbablyText()`, and `isProbablyJSON()` for Jupyter.
         let data = data.as_deref().unwrap_or_default();
         let snippet = &data[..data.len().min(SNIPPET_LENGTH)];
         if snippet.contains(&0) {
+            return Ok(unknown());
+        }
+        if engine == Engine::Jupyter && !is_probably_json(data)? {
             return Ok(unknown());
         }
     }
@@ -359,8 +364,33 @@ async fn render<S: WebState>(
             }
             Rendered::Text { messages, text }
         }
+        Engine::Jupyter => {
+            let data = data.unwrap_or_default();
+            let engine = crate::syntax::engine(config)?;
+            let markup =
+                tokio::task::spawn_blocking(move || crate::jupyter::document(&engine, &data))
+                    .await
+                    .map_err(|_| PageError::Fallback("notebooks Rust failed to render"))?
+                    .map_err(|unsupported| PageError::Fallback(unsupported.0))?;
+            Rendered::Markup(markup)
+        }
         Engine::Other => unreachable!("left to PHP above"),
     })
+}
+
+/// `isProbablyJSON()` of the whole file (shorter than the snippet): an
+/// object or a list.
+fn is_probably_json(data: &[u8]) -> Result<bool, PageError> {
+    if data.len() > SNIPPET_LENGTH {
+        return Ok(false);
+    }
+    match serde_json::from_slice::<serde_json::Value>(data) {
+        Ok(value) => Ok(value.is_object() || value.is_array()),
+        Err(error) if error.to_string().contains("recursion limit") => Err(PageError::Fallback(
+            "JSON documents nested too deeply for Rust",
+        )),
+        Err(_) => Ok(false),
+    }
 }
 
 /// The file's data, from the storage engines Rust reads.
