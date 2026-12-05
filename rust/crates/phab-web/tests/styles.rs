@@ -2692,6 +2692,35 @@ async fn webhook_lists_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// The icon picker's dialog, as a page under the Files crumb.
+#[tokio::test]
+async fn icon_set_dialogs_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    assert_page_contains(
+        &test_db,
+        "/file/iconset/people/select/",
+        &[
+            "<title>Choose User Icon</title>",
+            r#"<form action="/file/iconset/people/select/" method="POST" class="aphront-dialog-view " role="dialog" data-sigil="jx-dialog">"#,
+            r#"<div class="icon-grid"><button class="icon-button" name="icon" value="person" type="submit" data-sigil="has-tooltip" data-meta="0_0"><span class="aural-only">Choose &quot;User&quot; Icon</span><span class="visual-only phui-icon-view phui-font-fa fa-user" data-meta="0_1" aria-hidden="true"></span></button>"#,
+            "</button><br /><button",
+            r#"<a href="/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button""#,
+            r#"<span class="phui-crumb-name"> Choose User Icon</span>"#,
+        ],
+    )
+    .await;
+    for (path, reason) in [
+        ("/file/iconset/people/select/?icon=spy", "query parameters"),
+        ("/file/iconset/calendar/select/", "the Calendar icons"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
 /// A notebook renders later, from the Jupyter engine's Ajax answer.
 #[tokio::test]
 async fn notebooks_render_later_in_the_phabricator_style() {

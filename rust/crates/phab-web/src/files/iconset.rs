@@ -7,11 +7,15 @@
 //! and the label, with the icon's metadata and static resources). The
 //! dialog itself is shown as a page.
 //!
+//! In the Phabricator style, the dialog is PHP's as a page, under the
+//! Files crumb ([`phabricator_dialog()`]).
+//!
 //! Left to PHP (`421`): the Calendar icons (the application is dropped),
 //! project icons configured with values which aren't strings, the dialog
 //! in a workflow (Ajax) request, posts with an invalid CSRF token (PHP's
 //! error dialog), viewers with another language or postprocessor
-//! (`hovercard::viewer_time_zone()`) and unusual metadata blocks.
+//! (`hovercard::viewer_time_zone()`) and unusual metadata blocks; in the
+//! Phabricator style, query strings (a selected icon).
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -30,6 +34,7 @@ use crate::login::request::LoginRequest;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{datasource, hovercard};
 
@@ -183,9 +188,11 @@ fn check_csrf<S: WebState>(
 }
 
 /// `GET|POST /file/iconset/{key}/select/`.
+#[expect(clippy::too_many_arguments, reason = "the request's extractors")]
 pub(crate) async fn select<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(key): Path<String>,
     method: Method,
     uri: Uri,
@@ -211,6 +218,12 @@ pub(crate) async fn select<S: WebState>(
     if request.exists("__quicksand__") {
         return Err(PageError::Fallback("a Quicksand request"));
     }
+    if style == Style::Phabricator {
+        if request.is_post() || uri.query().is_some() {
+            return Err(PageError::Fallback("query parameters"));
+        }
+        return phabricator_dialog(state, &viewer, &headers, &set, uri.path()).await;
+    }
 
     // The dialog: the icons, without the disabled ones unless selected.
     let mut buttons = String::from("<div class=\"icon-grid\">");
@@ -235,6 +248,91 @@ pub(crate) async fn select<S: WebState>(
     let shell = Shell::for_user(state.config(), &viewer, set.title, current);
     let dialog = FileDialog::new(shell, set.title, uri.path(), ("Cancel", "/")).body(buttons);
     Ok(Page(dialog).into_response())
+}
+
+/// Files, as the dialog's page shows it: PHP's title has no glyph.
+const FILES_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
+    glyph: "",
+    ..super::search::FILES
+};
+
+/// The dialog in the Phabricator style, as a page: the buttons of the
+/// icons (without the disabled ones), a line break after each row of a
+/// square grid, with their labels as tooltips.
+async fn phabricator_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    set: &IconSet,
+    path: &str,
+) -> Result<Response, PageError> {
+    use crate::phui::{Attrs, javelin_tag, javelin_tag_lazy};
+
+    let mut resources = crate::phui::Resources::new(0);
+    resources.require("phui-icon-set-selector-css");
+    resources.init_behavior("phabricator-tooltips");
+    // `ceil(sqrt(count($icons)))`, of all the icons.
+    let mut breakpoint = 1;
+    while breakpoint * breakpoint < set.icons.len() {
+        breakpoint += 1;
+    }
+    let mut buttons = String::new();
+    let mut shown = 0;
+    for icon in set.icons.iter().filter(|icon| !icon.disabled) {
+        let aural = javelin_tag(
+            &mut resources,
+            "span",
+            Attrs::new().with("aural", true),
+            Some(&escape(&format!("Choose \"{}\" Icon", icon.label))),
+        );
+        let class = icon.class.clone();
+        buttons.push_str(&javelin_tag_lazy(
+            &mut resources,
+            "button",
+            Attrs::new()
+                .with("class", "icon-button")
+                .with("name", "icon")
+                .with("value", icon.key.as_str())
+                .with("type", "submit")
+                .with("sigil", "has-tooltip")
+                .with("meta", crate::phui::A::Meta(json!({ "tip": icon.label }))),
+            move |resources| {
+                Some(format!(
+                    "{aural}{}",
+                    crate::phui::views::Icon::new(class).render(resources)
+                ))
+            },
+        ));
+        shown += 1;
+        if shown % breakpoint == 0 {
+            buttons.push_str("<br />");
+        }
+    }
+    let buttons = format!("<div class=\"icon-grid\">{buttons}</div>");
+    let dialog = crate::phui::views::Dialog {
+        title: set.title.to_owned(),
+        submit_uri: Some(path.to_owned()),
+        children: Some(crate::phui::views::LazyHtml(Arc::new(move |_| {
+            buttons.clone()
+        }))),
+        cancel_uri: "/".to_owned(),
+        cancel_text: "Cancel".to_owned(),
+        ..crate::phui::views::Dialog::default()
+    };
+    let crumbs = vec![crate::phui::views::Crumb {
+        name: "Files".to_owned(),
+        href: Some("/file/".to_owned()),
+        icon: Some("fa-file".to_owned()),
+    }];
+    crate::revision_edit_page::application_dialog_page_in(
+        state,
+        viewer,
+        headers,
+        (resources, &dialog),
+        (&FILES_DIALOG, crumbs),
+        None,
+    )
+    .await
 }
 
 /// The Ajax answer to a chosen icon: its key, and
