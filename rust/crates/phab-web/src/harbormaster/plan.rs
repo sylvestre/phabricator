@@ -6,8 +6,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use askama::Template;
-use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web::{self as harbormaster, Build, Lookup, Plan, Step};
 use phab_core::{Phid, php};
 use phab_policy::application;
@@ -20,6 +21,7 @@ use crate::error::PageError;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::timeline::Entry;
 use crate::viewer::WebUser;
 
@@ -187,14 +189,14 @@ pub(crate) fn can_run_without_edit_capability(plan: &Plan) -> bool {
 
 /// A step in the list.
 pub(crate) struct StepItem {
-    id: i64,
-    label: String,
-    name: String,
-    description_html: String,
+    pub(super) id: i64,
+    pub(super) label: String,
+    pub(super) name: String,
+    pub(super) description_html: String,
     /// The steps it depends on, by name; `None` for missing ones.
-    depends: Vec<Option<String>>,
+    pub(super) depends: Vec<Option<String>>,
     /// The red warning icon: an unknown implementation, or a deadlock.
-    warning: bool,
+    pub(super) warning: bool,
 }
 
 /// A row of the behaviors table.
@@ -386,7 +388,7 @@ fn run_order(edges: &[Vec<Phid>], phids: &[Phid]) -> Vec<(usize, usize, bool)> {
 
 /// `buildStepList()`: the steps in the order they run, numbered by round,
 /// and whether the plan deadlocks.
-fn step_items(steps: &[Step]) -> Result<(Vec<StepItem>, bool), PageError> {
+pub(super) fn step_items(steps: &[Step]) -> Result<(Vec<StepItem>, bool), PageError> {
     let invalid = |step: &Step| harbormaster::implementation_name(&step.class_name).is_none();
     // `getAvailableArtifacts()`, which every valid step calls, fails on
     // the steps of an unknown implementation.
@@ -453,7 +455,7 @@ fn adapter_name(content_type: &str) -> Option<&'static str> {
 
 /// The Herald rules running the plan the viewer can see
 /// (`HeraldRuleListView`), and whether there are more.
-async fn rules<S: WebState>(
+pub(super) async fn rules<S: WebState>(
     state: &S,
     viewer: &WebUser,
     scope: &Scope,
@@ -695,9 +697,21 @@ fn title(
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(id): Path<String>,
-    uri: Uri,
-) -> Result<Page<PlanPage>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+    RawQuery(query): RawQuery,
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator::plan_page(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            &id,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer
         .require_application(&*state, super::APPLICATION)
         .await?;
@@ -771,7 +785,8 @@ pub(crate) async fn show<S: WebState>(
         more_builds,
         timeline,
         actions,
-    }))
+    })
+    .into_response())
 }
 
 /// `buildCurtainView()`.

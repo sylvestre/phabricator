@@ -3509,6 +3509,30 @@ async fn buildable_results_and_builds_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // The plan: its step, behaviors, no rules, the build and the curtain
+    // of a subscribable object with tags.
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/plan/1/",
+        &[
+            "<title>\u{267b} Try &lt;b&gt;</title>",
+            r#"<span class="phui-crumb-name"> Plan 1</span>"#,
+            r#"<span class="phui-oi-objname" data-sigil="ungrabbable">Step 1.1</span> <a href="/harbormaster/step/view/1/" class="phui-oi-link" title="Run">Run</a>"#,
+            "Make an HTTP <strong>GET</strong> request to <strong>ci.example</strong>.",
+            r#"<a class="button button-grey has-icon has-text disabled phui-button-default msl phui-header-action-link" href="/harbormaster/step/add/1/" role="button" data-sigil="workflow">"#,
+            r#"<td class="pri">Hold Drafts</td><td>Always</td>"#,
+            r#"<a class="button button-grey small has-text icon-last disabled phui-button-default " href="/harbormaster/plan/behavior/1/hold-drafts/" role="button" data-sigil="workflow"><div class="phui-button-text">Edit</div></a>"#,
+            "No active Herald rules trigger this build.",
+            r#"<li class="phui-oi-attribute">Diff 20</li>"#,
+            r#"<div class="phui-oi-byline"><a href="/p/bob/" class="phui-handle phui-link-person">bob</a></div>"#,
+            r#"<div class="phui-curtain-panel-header">Tags</div><div class="phui-curtain-panel-body"><em>None</em></div>"#,
+            "Run Plan Manually</a>",
+            "Mute Notifications</a>",
+        ],
+    )
+    .await;
+    let page = text(get(&test_db, "/harbormaster/plan/1/", Some(ALICE)).await).await;
+    assert!(!page.contains("Flag For Later"), "{page}");
     // Runs are of the build's generations.
     let response = get(&test_db, "/harbormaster/build/1/0/", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);

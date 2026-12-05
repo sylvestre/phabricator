@@ -23,12 +23,13 @@ use super::{Scope, method_error};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::object_curtain;
+use crate::object_curtain::ObjectCurtain;
 use crate::page_handles::PageHandles;
 use crate::phui::layout::{StatusItem, Tab, Table, status_list, tab_group};
 use crate::phui::page::{self, Application, Chrome, Page};
 use crate::phui::views::{
-    Action, Button, Crumb, Header, Icon, LazyHtml, ObjectBox, ObjectItem, ObjectList, Tag,
-    property_list,
+    Action, Attribute, Button, Crumb, Header, Icon, LazyHtml, ObjectBox, ObjectItem, ObjectList,
+    Tag, property_list,
 };
 use crate::phui::{Attrs, Resources, TagView, javelin_tag, timeline};
 use crate::search_page::Engine;
@@ -1474,6 +1475,9 @@ struct Title {
     text: String,
     icon: &'static str,
     color: Option<&'static str>,
+    /// Whether the title renders the object's hovercard link after the
+    /// author's, and throws it away (`getCreateObjectTitle()`).
+    discard_object: bool,
 }
 
 /// A shown transaction and its title.
@@ -1482,10 +1486,24 @@ struct Shown<'a> {
     title: Title,
 }
 
-/// `shouldHide()` of what the creation set: empty old values and
-/// defaults.
+/// `shouldHide()` of what the creation set: empty old values (but of the
+/// creation and the policies) and defaults.
 fn hidden_creation(transaction: &Transaction) -> bool {
     if !transaction.metadata_flag("core.create") {
+        return false;
+    }
+    if transaction.metadata_flag("core.default") {
+        return true;
+    }
+    if matches!(
+        transaction.transaction_type.as_str(),
+        "core:create"
+            | "core:view-policy"
+            | "core:edit-policy"
+            | "core:join-policy"
+            | "core:interact-policy"
+            | "core:space"
+    ) {
         return false;
     }
     let empty = match &transaction.old_value {
@@ -1496,7 +1514,7 @@ fn hidden_creation(transaction: &Transaction) -> bool {
         serde_json::Value::Number(number) => number.as_i64() == Some(0),
         serde_json::Value::Bool(_) => false,
     };
-    empty || transaction.metadata_flag("core.default")
+    empty
 }
 
 /// The fields of `HarbormasterHTTPRequestBuildStepImplementation`
@@ -1519,12 +1537,14 @@ fn step_title(transaction: &Transaction, is_http: bool) -> Result<Option<Title>,
         text,
         icon: "fa-pencil",
         color: None,
+        discard_object: false,
     };
     Ok(Some(match transaction.transaction_type.as_str() {
         "harbormaster:step:create" => Title {
             text: " created this build step.".to_owned(),
             icon: "fa-plus",
             color: Some("green"),
+            discard_object: false,
         },
         "harbormaster:step:name"
         | "harbormaster:step:depends"
@@ -1674,7 +1694,12 @@ impl<'a> PhuiTimeline<'a> {
     }
 
     /// The titles render, then the timeline (`buildEvents()`).
-    fn render(&self, resources: &mut Resources, chrome: &Chrome) -> Result<String, PageError> {
+    fn render(
+        &self,
+        resources: &mut Resources,
+        chrome: &Chrome,
+        object: &Phid,
+    ) -> Result<String, PageError> {
         let mut events = Vec::new();
         for group in &self.groups {
             let mut titles = Vec::new();
@@ -1682,6 +1707,11 @@ impl<'a> PhuiTimeline<'a> {
                 let author = self
                     .handles
                     .link(resources, &item.transaction.author_phid, true)?;
+                if item.title.discard_object {
+                    resources.init_behavior("phui-hovercards");
+                    resources
+                        .add_metadata(json!({"hovercardSpec": {"objectPHID": object.as_str()}}));
+                }
                 titles.push(timeline::Title {
                     html: format!("{author}{}", item.title.text),
                     icon: item.title.icon,
@@ -1823,7 +1853,7 @@ pub(crate) async fn step_page<S: WebState>(
         list
     });
     let mut main = properties_box.render(&mut resources);
-    main.push_str(&timeline.render(&mut resources, &chrome)?);
+    main.push_str(&timeline.render(&mut resources, &chrome, &step.phid)?);
     let actions = [
         Action {
             icon: Some("fa-pencil".to_owned()),
@@ -1859,6 +1889,435 @@ pub(crate) async fn step_page<S: WebState>(
                 Some(format!("/harbormaster/plan/{plan_id}/")),
             ),
             (&format!("Step {id}"), None),
+        ]),
+        crumbs_border: true,
+        nav: None,
+        application_menu: PLAN_ENGINE.navigation(None),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
+/// `buildDependsOnList()`, which the controller renders: the steps a step
+/// depends on, as a status list under a header.
+fn depends_on(resources: &mut Resources, depends: &[Option<String>]) -> String {
+    resources.require("harbormaster-css");
+    let items: Vec<StatusItem> = depends
+        .iter()
+        .map(|name| match name {
+            Some(name) => StatusItem {
+                icon: Some((
+                    "fa-check-circle green".to_owned(),
+                    Some("Valid Input".to_owned()),
+                )),
+                target: "Build Step".to_owned(),
+                note: Some(format!("<strong>{}</strong>", escape(name))),
+                highlighted: false,
+            },
+            None => StatusItem {
+                icon: Some((
+                    "fa-exclamation-circle red".to_owned(),
+                    Some("Missing Dependency".to_owned()),
+                )),
+                target: "Build Step".to_owned(),
+                note: Some(
+                    "<strong>ERROR:</strong> This dependency specifies a build step which \
+                     doesn&#039;t exist."
+                        .to_owned(),
+                ),
+                highlighted: false,
+            },
+        })
+        .collect();
+    let list = status_list(resources, &items);
+    crate::phui::div(
+        "harbormaster-artifact-io",
+        &format!(
+            "{}{list}",
+            crate::phui::div("harbormaster-artifact-summary-header", "Depends On")
+        ),
+    )
+}
+
+/// A build of a plan's recent builds (`HarbormasterBuildView`), loaded.
+struct RecentBuild {
+    id: i64,
+    name: String,
+    object: String,
+    initiator: Option<Phid>,
+    date: i64,
+    status: Status,
+}
+
+/// `getTitle()` of a build plan's transactions, after the author's link:
+/// its creation (`getCreateObjectTitle()`, which renders the plan's
+/// hovercard link and throws it away), what the creation set is hidden,
+/// the others are PHP's.
+fn plan_title(transaction: &Transaction) -> Result<Option<Title>, PageError> {
+    if hidden_creation(transaction) {
+        return Ok(None);
+    }
+    match transaction.transaction_type.as_str() {
+        "core:create" => Ok(Some(Title {
+            text: " created this build plan.".to_owned(),
+            icon: "fa-pencil",
+            color: None,
+            discard_object: true,
+        })),
+        _ => Err(PageError::Fallback("a build plan transaction not ported")),
+    }
+}
+
+/// `GET /harbormaster/plan/<id>/` in the Phabricator style
+/// (`HarbormasterPlanViewController`): a build plan's steps, behaviors,
+/// the Herald rules running it, its recent builds and its timeline.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP renders it in one method, whose order the metadata follows"
+)]
+pub(crate) async fn plan_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: &str,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    check_request(state, viewer, query).await?;
+    let id = super::build::digits(id).ok_or(PageError::NotFound)?;
+    let scope = Scope::new(state, viewer);
+    let request = scope.request();
+    let plan = match harbormaster::plan(&request, id)
+        .await
+        .map_err(method_error)?
+    {
+        Lookup::Visible(plan) => plan,
+        Lookup::Missing => return Err(PageError::NotFound),
+        Lookup::Denied => return Err(PageError::PolicyDenied),
+    };
+    if plan.auto_key.is_some() {
+        return Err(PageError::Fallback("autoplans"));
+    }
+    let view_policy = policy_name(&plan.view_policy)?;
+    let can_edit = harbormaster::can_edit_plans(&request, std::slice::from_ref(&plan))
+        .await
+        .map_err(method_error)?
+        .first()
+        .copied()
+        .unwrap_or(false);
+    let steps = harbormaster::steps_of_plan(&request, &plan.phid)
+        .await
+        .map_err(method_error)?;
+    let (steps, deadlocks) = super::plan::step_items(&steps)?;
+    let error = if steps.is_empty() {
+        Some(
+            "This build plan does not have any build steps yet, so it will not do anything \
+             when run.",
+        )
+    } else if deadlocks {
+        Some(
+            "This build plan will deadlock when executed, due to circular dependencies present \
+             in the build plan. Examine the step list and resolve the deadlock.",
+        )
+    } else {
+        None
+    };
+    let (rules, _) = super::plan::rules(state, viewer, &scope, &plan.phid).await?;
+    if !rules.is_empty() {
+        return Err(PageError::Fallback("plans run by Herald rules"));
+    }
+    // `newBuildsView()`: the latest builds the viewer sees.
+    let page = harbormaster::builds_of_plan(&request, &plan.phid, 10)
+        .await
+        .map_err(method_error)?;
+    if page.next.is_some() {
+        // The list's tail button.
+        return Err(PageError::Fallback("more than a page of recent builds"));
+    }
+    let buildables = harbormaster::buildables_by_phid(
+        &request,
+        &page
+            .items
+            .iter()
+            .map(|build| build.buildable_phid.clone())
+            .collect::<Vec<_>>(),
+    )
+    .await
+    .map_err(method_error)?;
+    let objects: Vec<Phid> = buildables
+        .iter()
+        .map(|buildable| buildable.object_phid.clone())
+        .collect();
+    let object_handles = super::load_handles(state, &scope, &objects).await?;
+    let mut builds = Vec::new();
+    for build in &page.items {
+        let buildable = buildables
+            .iter()
+            .find(|buildable| buildable.phid == build.buildable_phid)
+            .ok_or(PageError::Fallback("a visible build without its buildable"))?;
+        builds.push(RecentBuild {
+            id: build.id,
+            name: harbormaster::plan_name(&plan),
+            object: super::handle(&object_handles, &buildable.object_phid)
+                .name
+                .clone(),
+            initiator: build
+                .initiator_phid
+                .as_deref()
+                .filter(|phid| phab_core::php::is_truthy_str(phid))
+                .map(Phid::new),
+            date: build.dates.0,
+            status: status::build(&build.status),
+        });
+    }
+    let initiators: Vec<Phid> = builds
+        .iter()
+        .filter_map(|build| build.initiator.clone())
+        .collect();
+    let initiator_handles = PageHandles::load(state, viewer, &initiators).await?;
+    let transactions =
+        harbormaster::transactions(state.database(), TransactionTable::Plan, &plan.phid).await?;
+    let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, plan_title).await?;
+    let curtain_state = ObjectCurtain::load(state, viewer, &plan.phid, false).await?;
+    if !phab_db::edges::load_destination_phids(
+        state.database(),
+        std::slice::from_ref(&plan.phid),
+        &[phab_db::edges::OBJECT_HAS_PROJECT],
+        None,
+    )
+    .await?
+    .is_empty()
+    {
+        return Err(PageError::Fallback("plans with tags"));
+    }
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    // The controller: the curtain's action list, then the step list's
+    // dependencies, which render at once.
+    let mut resources = Resources::new(0);
+    let action_list_id = resources.unique_id();
+    let items: Vec<ObjectItem> = steps
+        .iter()
+        .map(|step| {
+            let mut item = ObjectItem {
+                object_name: Some(step.label.clone()),
+                header: step.name.clone(),
+                href: Some(format!("/harbormaster/step/view/{}/", step.id)),
+                attributes: vec![Attribute::Html(step.description_html.clone())],
+                ..ObjectItem::default()
+            };
+            if !step.depends.is_empty() {
+                let html = depends_on(&mut resources, &step.depends);
+                item.children
+                    .push(LazyHtml(std::sync::Arc::new(move |_: &mut Resources| {
+                        html.clone()
+                    })));
+            }
+            if step.warning {
+                item.status_icon = Some(("fa-warning red".to_owned(), String::new()));
+            }
+            item
+        })
+        .collect();
+
+    // The main column.
+    let mut main = String::new();
+    if let Some(error) = error {
+        main.push_str(&crate::phui::layout::info_view_icon(
+            &mut resources,
+            "warning",
+            None,
+            Some(&escape(error)),
+        ));
+    }
+    let plan_id = plan.id;
+    let mut add_step = view_all(
+        format!("/harbormaster/step/add/{plan_id}/"),
+        "fa-plus",
+        "Add Build Step",
+    );
+    add_step.disabled = !can_edit;
+    if !can_edit {
+        add_step.view.sigils.push("workflow".to_owned());
+    }
+    let step_list = ObjectList {
+        items,
+        flush: true,
+        no_data: Some("This build plan does not have any build steps yet.".to_owned()),
+        ..ObjectList::default()
+    };
+    let mut steps_box = ObjectBox::new();
+    steps_box.header = Some(Header {
+        action_links: vec![add_step],
+        ..Header::new("Build Steps")
+    });
+    steps_box.background = Some("phui-box-blue-property".to_owned());
+    steps_box.children = Box::new(move |resources: &mut Resources| step_list.render(resources));
+    main.push_str(&steps_box.render(&mut resources));
+    // `newOptionsView()`.
+    let behaviors: Vec<_> = super::plan::BEHAVIORS
+        .iter()
+        .map(|(key, name, _)| (*key, *name, super::plan::plan_option(&plan, key)))
+        .collect();
+    let mut options_box = ObjectBox::new();
+    options_box.header = Some(Header::new("Plan Behaviors"));
+    options_box.background = Some("phui-box-blue-property".to_owned());
+    options_box.collapsed = true;
+    options_box.children = Box::new(move |resources: &mut Resources| {
+        let mut rows = Vec::new();
+        for (key, name, (_, option, icon, description)) in behaviors {
+            let icon = Icon::new(icon).render(resources);
+            let mut edit = Button {
+                text: Some("Edit".to_owned()),
+                color: Some("grey"),
+                size: Some("small"),
+                disabled: !can_edit,
+                icon_last: true,
+                ..Button::link(format!("/harbormaster/plan/behavior/{plan_id}/{key}/"))
+            };
+            edit.view.sigils.push("workflow".to_owned());
+            rows.push(vec![
+                Some(icon),
+                Some(escape(name)),
+                Some(escape(option)),
+                Some(escape(description)),
+                Some(edit.render(resources)),
+            ]);
+        }
+        table(
+            &["", "Name", "Behavior", "Details", ""],
+            vec!["", "pri", "", "wide", ""],
+            rows,
+            None,
+        )
+        .render(resources)
+    });
+    main.push_str(&options_box.render(&mut resources));
+    // `newRulesView()`: no rule runs the plan.
+    let plan_phid = plan.phid.as_str().to_owned();
+    let rule_list = ObjectList {
+        no_data: Some("No active Herald rules trigger this build.".to_owned()),
+        ..ObjectList::default()
+    };
+    let mut rules_box = ObjectBox::new();
+    rules_box.header = Some(Header {
+        action_links: vec![view_all(
+            format!("/herald/?affectedPHID={plan_phid}"),
+            "fa-list-ul",
+            "View All Rules",
+        )],
+        ..Header::new("Run By Herald Rules")
+    });
+    rules_box.background = Some("phui-box-blue-property".to_owned());
+    rules_box.children = Box::new(move |resources: &mut Resources| rule_list.render(resources));
+    main.push_str(&rules_box.render(&mut resources));
+    // `newBuildsView()`: the items' dates render as they are built.
+    let mut build_items = Vec::new();
+    for build in &builds {
+        let date = chrome.dual_datetime(&mut resources, build.date);
+        let mut item = ObjectItem {
+            object_name: Some(format!("Build {}", build.id)),
+            header: build.name.clone(),
+            href: Some(format!("/harbormaster/build/{}/", build.id)),
+            icons: vec![("none".to_owned(), date)],
+            attributes: vec![Attribute::Html(escape(&build.object))],
+            status_icon: Some((
+                format!("{} {}", build.status.icon, build.status.color),
+                build.status.name.clone(),
+            )),
+            ..ObjectItem::default()
+        };
+        if let Some(initiator) = &build.initiator {
+            item.bylines
+                .push(initiator_handles.link(&mut resources, initiator, false)?);
+        }
+        build_items.push(item);
+    }
+    let build_list = ObjectList {
+        items: build_items,
+        no_data: Some("No recent builds.".to_owned()),
+        ..ObjectList::default()
+    };
+    let builds_uri = format!("/harbormaster/build/?plan={plan_phid}");
+    let mut builds_box = ObjectBox::new();
+    builds_box.header = Some(Header {
+        action_links: vec![view_all(builds_uri, "fa-list-ul", "View All Builds")],
+        ..Header::new("Recent Builds")
+    });
+    builds_box.background = Some("phui-box-blue-property".to_owned());
+    builds_box.children = Box::new(move |resources: &mut Resources| build_list.render(resources));
+    main.push_str(&builds_box.render(&mut resources));
+    main.push_str(&timeline.render(&mut resources, &chrome, &plan.phid)?);
+
+    // `buildCurtainView()`, the subscription actions (plans aren't
+    // flaggable) and the panels: tags, referenced files, subscribers.
+    let can_run = (super::plan::can_run_without_edit_capability(&plan) || can_edit)
+        && plan.auto_key.is_none();
+    let (toggle_name, toggle_icon) = if plan.status == "disabled" {
+        ("Enable Plan", "fa-check")
+    } else {
+        ("Disable Plan", "fa-ban")
+    };
+    let mut actions = vec![
+        Action {
+            icon: Some("fa-pencil".to_owned()),
+            disabled: !can_edit,
+            workflow: !can_edit,
+            ..Action::link("Edit Plan", format!("/harbormaster/plan/edit/{plan_id}/"))
+        },
+        Action {
+            icon: Some(toggle_icon.to_owned()),
+            disabled: !can_edit,
+            workflow: true,
+            ..Action::link(
+                toggle_name,
+                format!("/harbormaster/plan/disable/{plan_id}/"),
+            )
+        },
+        Action {
+            icon: Some("fa-play-circle".to_owned()),
+            disabled: !can_run,
+            workflow: true,
+            ..Action::link(
+                "Run Plan Manually",
+                format!("/harbormaster/plan/run/{plan_id}/"),
+            )
+        },
+    ];
+    let mut extension_actions = curtain_state.actions();
+    extension_actions.truncate(2);
+    actions.extend(extension_actions);
+    let side = curtain_state.render(
+        &mut resources,
+        &action_list_id,
+        &actions,
+        vec![("Tags".to_owned(), "<em>None</em>".to_owned())],
+    );
+    let name = harbormaster::plan_name(&plan);
+    let header = Header {
+        icon: Some("fa-ship".to_owned()),
+        action_list_id: Some(action_list_id),
+        policy: Some((
+            plan.phid.as_str().to_owned(),
+            view_policy.0.to_owned(),
+            view_policy.1.to_owned(),
+        )),
+        ..Header::new(name.clone())
+    }
+    .render(&mut resources);
+    let body = crate::phui::views::two_column(&mut resources, &[], &main, &side, &header);
+    let page = Page {
+        title: name,
+        application: &HARBORMASTER,
+        crumb_actions: Vec::new(),
+        crumbs: crumbs(&[
+            ("Build Plans", Some("/harbormaster/plan/".to_owned())),
+            (&format!("Plan {plan_id}"), None),
         ]),
         crumbs_border: true,
         nav: None,
