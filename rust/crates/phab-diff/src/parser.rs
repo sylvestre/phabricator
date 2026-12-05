@@ -436,6 +436,106 @@ impl HunkParser {
     }
 }
 
+/// `parseHunksForHighlightMasks()`: when two diffs are compared, the lines
+/// of each side which the originals changed (added on their side, or
+/// changed on the other), by line number. `changeset_hunks` diff the
+/// texts of the original hunks (`diffOriginals()`).
+pub fn highlight_masks(
+    changeset_hunks: &[Hunk],
+    old_hunks: &[Hunk],
+    new_hunks: &[Hunk],
+) -> Result<(BTreeSet<i64>, BTreeSet<i64>), ParseError> {
+    type Side = BTreeMap<i64, Option<(i64, u8)>>;
+    // PHP's arrays: `$x[] = ...` appends after the largest key.
+    fn append(map: &mut Side, value: Option<(i64, u8)>) {
+        let key = map.keys().next_back().map_or(0, |last| last + 1);
+        map.insert(key, value);
+    }
+    let mut olds = Side::new();
+    let mut news = Side::new();
+    let (mut olds_cursor, mut news_cursor) = (-1_i64, -1_i64);
+    for hunk in changeset_hunks {
+        let (mut n_old, mut n_new) = (hunk.old_offset, hunk.new_offset);
+        for (index, line) in hunk.split_lines().into_iter().enumerate() {
+            let bytes = line.as_bytes();
+            let unknown = || ParseError::LeadingCharacter {
+                character: line.chars().next().unwrap_or_default(),
+                index,
+            };
+            let (Some(&diff_type), Some(&orig_type)) = (bytes.first(), bytes.get(1)) else {
+                return Err(unknown());
+            };
+            match diff_type {
+                b' ' => {
+                    // Lines next to each other share a key.
+                    let key = olds_cursor.max(news_cursor) + 1;
+                    olds.insert(key, None);
+                    news.insert(key, None);
+                    olds_cursor = key;
+                    news_cursor = key;
+                }
+                b'-' => {
+                    append(&mut olds, Some((n_old, orig_type)));
+                    olds_cursor += 1;
+                }
+                b'+' => {
+                    append(&mut news, Some((n_new, orig_type)));
+                    news_cursor += 1;
+                }
+                _ => return Err(unknown()),
+            }
+            // T13539: removed lines and "no newline" markers aren't lines.
+            if orig_type == b'-' || orig_type == b'\\' {
+                continue;
+            }
+            if diff_type != b'+' {
+                n_old += 1;
+            }
+            if diff_type != b'-' {
+                n_new += 1;
+            }
+        }
+    }
+    // `computeOffsets()`: the line of each position of the hunks.
+    let offsets = |hunks: &[Hunk]| -> BTreeMap<i64, i64> {
+        let mut offsets = BTreeMap::new();
+        let mut n = 1;
+        for hunk in hunks {
+            for i in 0..hunk.new_len {
+                offsets.insert(n, hunk.new_offset + i);
+                n += 1;
+            }
+        }
+        offsets
+    };
+    let (offsets_old, offsets_new) = (offsets(old_hunks), offsets(new_hunks));
+    let changed = |side: &Side, other: &Side, i: i64| {
+        let (n, kind) = side.get(&i).copied().flatten()?;
+        let other_changed = other
+            .get(&i)
+            .copied()
+            .flatten()
+            .is_some_and(|(_, other_kind)| other_kind != b' ');
+        (kind == b'+' || (kind == b' ' && other_changed)).then_some(n)
+    };
+    let mut highlight_old = BTreeSet::new();
+    let mut highlight_new = BTreeSet::new();
+    let last = olds
+        .keys()
+        .next_back()
+        .max(news.keys().next_back())
+        .copied();
+    for i in 0..=last.unwrap_or(-1) {
+        if let Some(line) = changed(&olds, &news, i).and_then(|n| offsets_old.get(&n)) {
+            highlight_old.insert(*line);
+        }
+        if let Some(line) = changed(&news, &olds, i).and_then(|n| offsets_new.get(&n)) {
+            highlight_new.insert(*line);
+        }
+    }
+    Ok((highlight_old, highlight_new))
+}
+
 /// `getIndentDepth()`: the visual width of the leading spaces and tabs.
 fn indent_depth(text: &str) -> usize {
     let mut depth = 0;
@@ -564,4 +664,48 @@ pub fn make_context_diff(
         }
     }
     output.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hunk(old_offset: i64, new_offset: i64, changes: &str) -> Hunk {
+        let count = |marker: char| {
+            i64::try_from(
+                changes
+                    .lines()
+                    .filter(|line| line.starts_with([marker, ' ']))
+                    .count(),
+            )
+            .unwrap()
+        };
+        Hunk {
+            old_offset,
+            old_len: count('-'),
+            new_offset,
+            new_len: count('+'),
+            changes: changes.to_owned(),
+        }
+    }
+
+    /// Two diffs changing the same line differently: the line is one the
+    /// originals changed on both sides; the context isn't.
+    #[test]
+    fn highlight_masks_follow_the_originals() {
+        let left = hunk(1, 1, " int x;\n-int y = 1;\n+int y = 2;\n");
+        let right = hunk(1, 1, " int x;\n-int y = 1;\n+int y = 3;\n");
+        let changeset = hunk(1, 1, "  int x;\n -int y = 1;\n-+int y = 2;\n++int y = 3;\n");
+        let (old, new) = highlight_masks(&[changeset], &[left], &[right]).unwrap();
+        assert_eq!(old, BTreeSet::from([2]));
+        assert_eq!(new, BTreeSet::from([2]));
+    }
+
+    #[test]
+    fn highlight_masks_refuse_unknown_lines() {
+        let changeset = hunk(1, 1, "\\ No newline at end of file\n");
+        assert!(highlight_masks(&[changeset], &[], &[]).is_err());
+        let changeset = hunk(1, 1, "");
+        assert!(highlight_masks(&[changeset], &[], &[]).is_err());
+    }
 }

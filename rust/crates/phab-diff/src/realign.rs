@@ -155,6 +155,17 @@ pub fn raw_diff(old: &str, new: &str, command: &DiffCommand) -> Result<String, R
     }
 }
 
+/// `PhabricatorDifferenceEngine::generateChangesetFromFileContent()`: the
+/// hunks of a full-context diff of two texts, as the changeset PHP builds
+/// from it holds them. Runs a process and waits for it.
+pub fn changeset_hunks(
+    old: &str,
+    new: &str,
+    command: &DiffCommand,
+) -> Result<Vec<crate::Hunk>, RealignError> {
+    Ok(unified::parse_hunks(&raw_diff(old, new, command)?)?)
+}
+
 /// `realignDiff()`: replaces the line types of `parser`, built from
 /// `changeset`'s hunks, with those of the whitespace-insensitive diff.
 /// Changesets without the whole files, or with identical sides, are left

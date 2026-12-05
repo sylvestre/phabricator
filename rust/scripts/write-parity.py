@@ -21,19 +21,22 @@ and are compared too; they are started again at the end.
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 import time
 
-PROXY = "http://localhost:1090"
+# Another stack (a copy of the development database, with its own MySQL,
+# PHP and nginx) may be named in the environment.
+PROXY = os.environ.get("PHAB_COMPARE_PROXY", "http://localhost:1090")
 STACK = "http://phabricator.test"
-DB = "phabricator-phabdb-1"
-PHP = "phabricator-phabricator-1"
-WEB = "phabricator-phabricator.test-1"
+DB = os.environ.get("PHAB_COMPARE_DB", "phabricator-phabdb-1")
+PHP = os.environ.get("PHAB_COMPARE_PHP", "phabricator-phabricator-1")
+WEB = os.environ.get("PHAB_COMPARE_NGINX", "phabricator-phabricator.test-1")
 MYSQL = "mysql -uroot -ppassword"
 # How much of a differing row to print.
-WIDTH = int(__import__("os").environ.get("WRITE_PARITY_WIDTH", "300"))
+WIDTH = int(os.environ.get("WRITE_PARITY_WIDTH", "300"))
 
 # Databases restored after every run, whose ignored tables change.
 TOUCHED = {"phabricator_conduit", "phabricator_user", "phabricator_cache"}

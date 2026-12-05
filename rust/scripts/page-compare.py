@@ -33,11 +33,14 @@ adds the pages of R2 which only exist once its history is imported
 """
 
 import html
+import os
 import re
 import subprocess
 import sys
 
-PROXY = "http://localhost:1090"
+# `PHAB_COMPARE_PROXY` and `PHAB_COMPARE_NGINX` name another stack (as in
+# `write-parity.py`).
+PROXY = os.environ.get("PHAB_COMPARE_PROXY", "http://localhost:1090")
 STACK = "http://phabricator.test"
 
 PAGES = [

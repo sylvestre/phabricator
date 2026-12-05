@@ -8,12 +8,17 @@
 //! (`DifferentialChangesetListView` with the parser), around the
 //! rendering of the Ajax answer, from PHP's parse cache: what the Ajax
 //! answer leaves to PHP goes to PHP there too.
-//! Left to PHP (`421`): comparisons between two changesets
-//! (`?ref=<id>/<vs>`), ranges (`?range=`), view state changes
+//! The Ajax answers of comparisons between two changesets
+//! (`?ref=<id>/<vs>`), which PHP never caches, are computed as PHP does
+//! (`newComparisonChangeset()`, the parser's `process()` with Pygments,
+//! `diffOriginals()`; [`crate::changeset_parse`]).
+//! Left to PHP (`421`): the standalone page of a comparison, ranges of the
+//! standalone page (`?range=`), view state changes
 //! (`?highlight=`, `?encoding=`, `?engine=`, `?renderer=`, `?hidden=`),
 //! and the raw files (`?view=old|new`), which PHP stores as files the
 //! first time; a binary file's view goes to its file page, as PHP's does.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use askama::Template;
@@ -57,22 +62,28 @@ pub(crate) struct ChangesetPage {
     changeset: String,
 }
 
-/// `ref`: a changeset ID, or `<id>/<vs>`.
-fn parse_reference(reference: &str) -> Result<i64, PageError> {
+/// `ref`: a changeset ID, or `<id>/<vs>`, where `vs` is the changeset
+/// compared with (`-1`: its own old file; `0`: none).
+fn parse_reference(reference: &str) -> Result<(i64, i64), PageError> {
     let parts: Vec<&str> = reference.split('/').collect();
     let (id, vs) = match parts.as_slice() {
-        [id, vs] => (*id, Some(*vs)),
-        [id, ..] => (*id, None),
-        [] => ("", None),
+        [id, vs] => (*id, *vs),
+        [id, ..] => (*id, "0"),
+        [] => ("", "0"),
     };
-    if vs.is_some_and(|vs| vs != "0") {
-        return Err(PageError::Fallback("comparisons between changesets"));
-    }
-    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+    let number = |text: &str| -> Result<i64, PageError> {
+        let digits = text.strip_prefix('-').unwrap_or(text);
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(PageError::Fallback("unusual changeset references"));
+        }
+        text.parse()
+            .map_err(|_| PageError::Fallback("unusual changeset references"))
+    };
+    let (id, vs) = (number(id)?, number(vs)?);
+    if id < 0 || vs < -1 {
         return Err(PageError::Fallback("unusual changeset references"));
     }
-    id.parse()
-        .map_err(|_| PageError::Fallback("unusual changeset references"))
+    Ok((id, vs))
 }
 
 /// The changeset `id` and its diff, if the viewer sees the diff
@@ -143,7 +154,7 @@ pub(crate) async fn view<S: WebState>(
             PageError::NotFound
         });
     };
-    let id = parse_reference(reference)?;
+    let (id, vs) = parse_reference(reference)?;
     let (changeset, diff) = match load(state, &viewer, id).await {
         Err(PageError::NotFound) if is_ajax => {
             return Err(PageError::Fallback(
@@ -168,6 +179,20 @@ pub(crate) async fn view<S: WebState>(
         .any(|name| request.str(name).is_some())
     {
         return Err(PageError::Fallback("view state changes"));
+    }
+    if vs != 0 && !is_ajax {
+        return Err(PageError::Fallback("the standalone page of comparisons"));
+    }
+    if is_ajax && vs != 0 {
+        let reference = reference.to_owned();
+        return comparison_ajax(
+            state,
+            &viewer,
+            (&request, &headers),
+            (changeset, diff),
+            (vs, reference),
+        )
+        .await;
     }
     if is_ajax {
         let reference = reference.to_owned();
@@ -282,6 +307,7 @@ async fn phabricator_page<S: WebState>(
         request: &request,
         encoding: encoding.as_deref(),
         is_hidden,
+        comparison: None,
     };
     let (rendered, metadata, view_state) = changeset_ajax::standalone(&rendering)?;
     let chrome = Chrome::load(state, viewer, headers).await?;
@@ -760,6 +786,326 @@ async fn ajax<S: WebState>(
         request: &request,
         encoding: encoding.as_deref(),
         is_hidden: view_state.is_hidden,
+        comparison: None,
+    };
+    let answer = changeset_ajax::response(&rendering, block)?;
+    let body = format!("for (;;);{}", phab_conduit::json::encode(&answer));
+    Ok(crate::datasource::ajax_response(
+        state,
+        request_headers,
+        body,
+    ))
+}
+
+/// The CSRF token of a post, and the metadata block the answer numbers
+/// its metadata in.
+fn ajax_block<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<i64, PageError> {
+    if request.is_post() {
+        let token = request.str("__csrf__").unwrap_or_default();
+        if !viewer.is_valid_csrf_token(token, state.now())? {
+            return Err(PageError::Fallback("invalid CSRF tokens"));
+        }
+    }
+    request
+        .str("__metablock__")
+        .map_or(Ok(0), |block| {
+            if block.is_empty() {
+                Ok(0)
+            } else {
+                block.parse::<i64>()
+            }
+        })
+        .map_err(|_| PageError::Fallback("unusual metadata blocks"))
+}
+
+/// Whether a changeset's file (`new` or old) is text without a binary
+/// file.
+fn is_text(changeset: &Changeset, new: bool) -> bool {
+    let key = if new {
+        "new:binary-phid"
+    } else {
+        "old:binary-phid"
+    };
+    changeset.file_type == FileType::Text
+        && changeset
+            .metadata
+            .get(key)
+            .is_none_or(serde_json::Value::is_null)
+}
+
+/// `getNewStateMetadata()` or `getOldStateMetadata()`: the metadata of
+/// one side, without its prefix.
+fn state_metadata(changeset: &Changeset, prefix: &str) -> Vec<(String, Value)> {
+    changeset
+        .metadata
+        .as_object()
+        .map(|map| {
+            map.iter()
+                .filter_map(|(key, value)| {
+                    key.strip_prefix(prefix)
+                        .map(|key| (key.to_owned(), value.clone()))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `newComparisonChangeset()`: the changeset comparing `left`'s new file
+/// with `right`'s, or with `left`'s old file. Its hunks come from
+/// `diff`: call it from a blocking task.
+fn comparison_changeset(
+    left: &Changeset,
+    right: Option<&Changeset>,
+    command: &phab_diff::realign::DiffCommand,
+) -> Result<Changeset, PageError> {
+    let (right_data, right_properties, right_metadata, shared, filename) = match right {
+        Some(right) => (
+            right.make_new_file(),
+            right.new_properties.clone(),
+            state_metadata(right, "new:"),
+            right,
+            right.filename.clone(),
+        ),
+        None => (
+            left.make_old_file(),
+            left.old_properties.clone(),
+            state_metadata(left, "old:"),
+            left,
+            left.filename.clone(),
+        ),
+    };
+    let hunks = phab_diff::realign::changeset_hunks(&left.make_new_file(), &right_data, command)
+        .map_err(|_| PageError::Fallback("comparisons whose diff fails"))?;
+    let mut metadata = serde_json::Map::new();
+    for (key, value) in state_metadata(left, "new:") {
+        metadata.insert(format!("old:{key}"), value);
+    }
+    for (key, value) in right_metadata {
+        metadata.insert(format!("new:{key}"), value);
+    }
+    // `$metadata + $shared_metadata`.
+    if let Some(shared) = shared.metadata.as_object() {
+        for (key, value) in shared {
+            metadata.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    }
+    Ok(Changeset {
+        id: right.unwrap_or(left).id,
+        phid: None,
+        // The comparison has no diff ID: view states compare with 0.
+        diff_id: 0,
+        old_file: Some(left.filename.clone()),
+        filename,
+        away_paths: Vec::new(),
+        change_type: ChangeType::Unknown(0),
+        file_type: FileType::Unknown(0),
+        metadata: Value::Object(metadata),
+        old_properties: left.new_properties.clone(),
+        new_properties: right_properties,
+        add_lines: 0,
+        del_lines: 0,
+        hunks,
+    })
+}
+
+/// Whether `differential.generated-paths` matches the path.
+fn is_generated_path<S: WebState>(state: &S, path: &str) -> Result<bool, PageError> {
+    let patterns = match state.config().value("differential.generated-paths") {
+        None | Some(Value::Null) => return Ok(false),
+        Some(Value::Array(patterns)) => patterns,
+        Some(_) => {
+            return Err(PageError::Fallback(
+                "an unusual differential.generated-paths",
+            ));
+        }
+    };
+    for pattern in patterns {
+        let regex = pattern
+            .as_str()
+            .and_then(|pattern| phab_remarkup::preg::compile_php(pattern.as_bytes()))
+            .ok_or(PageError::Fallback("generated paths PHP can't compile"))?;
+        if phab_remarkup::preg::captures_regex(&regex, path.as_bytes()).is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What a comparison's parse gives: the comparison changeset, its parse
+/// and `diffOriginals()`.
+type ParsedComparison = (
+    Changeset,
+    ParseCache,
+    Option<(BTreeSet<i64>, BTreeSet<i64>)>,
+);
+
+/// The comparison changeset of `left` and `right` and its parse, then
+/// `diffOriginals()` of two diffs' changesets. Runs `diff` and Pygments:
+/// call it from a blocking task.
+fn parse_comparison(
+    left: &Changeset,
+    right: Option<&Changeset>,
+    (engine, command): (
+        &phab_remarkup::syntax::Engine,
+        &phab_diff::realign::DiffCommand,
+    ),
+    (generated_path, top_level): (bool, bool),
+) -> Result<ParsedComparison, PageError> {
+    let comparison = comparison_changeset(left, right, command)?;
+    let parse = crate::changeset_parse::Parse {
+        changeset: &comparison,
+        is_text: false,
+        generated_path,
+        top_level,
+    };
+    let cache = crate::changeset_parse::process(&parse, engine, command)?;
+    let Some(right) = right else {
+        return Ok((comparison, cache, None));
+    };
+    // `diffOriginals()`: the hunks' texts compared.
+    let text = |changeset: &Changeset| -> String {
+        changeset
+            .hunks
+            .iter()
+            .map(|hunk| hunk.changes.as_str())
+            .collect()
+    };
+    let hunks = phab_diff::realign::changeset_hunks(&text(left), &text(right), command)
+        .map_err(|_| PageError::Fallback("comparisons whose diff fails"))?;
+    let highlights = phab_diff::parser::highlight_masks(&hunks, &left.hunks, &right.hunks)
+        .map_err(|_| PageError::Fallback("comparisons PHP can't highlight"))?;
+    Ok((comparison, cache, Some(highlights)))
+}
+
+/// What PHP shows on the sides of a comparison which Rust doesn't render:
+/// lint messages, coverage and inline comments.
+async fn check_comparison_sides<S: WebState>(
+    state: &S,
+    revision: Option<&Revision>,
+    (left, left_diff): (&Changeset, &VisibleDiff),
+    right: Option<(&Changeset, &VisibleDiff)>,
+) -> Result<(), PageError> {
+    for (side, diff) in std::iter::once((left, left_diff)).chain(right) {
+        if has_lint_or_coverage(state, diff, side).await? {
+            return Err(PageError::Fallback(
+                "changesets with lint messages or coverage",
+            ));
+        }
+        if let Some(revision) = revision
+            && has_inlines(state, revision, side).await?
+        {
+            return Err(PageError::Fallback("changesets with inline comments"));
+        }
+    }
+    Ok(())
+}
+
+/// The Ajax answer of a comparison (`ref=<id>/<vs>`): the changeset `id`
+/// against changeset `vs`, or against its own old file (`vs` of `-1`),
+/// parsed and highlighted as PHP does on every request.
+async fn comparison_ajax<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (request, request_headers): (&LoginRequest, &HeaderMap),
+    (changeset, diff): (Changeset, VisibleDiff),
+    (vs, reference): (i64, String),
+) -> Result<Response, PageError> {
+    let block = ajax_block(state, viewer, request)?;
+    if state.config().truthy("events.listeners") {
+        return Err(PageError::Fallback("event listeners"));
+    }
+    // `$left` and `$right`, with the diffs of the sides.
+    let (left, left_diff, right) = if vs == -1 {
+        (changeset, diff, None)
+    } else {
+        let (vs_changeset, vs_diff) = match load(state, viewer, vs).await {
+            Err(PageError::NotFound) => {
+                return Err(PageError::Fallback(
+                    "Ajax requests for changesets not found",
+                ));
+            }
+            found => found?,
+        };
+        (vs_changeset, vs_diff, Some((changeset, diff)))
+    };
+    if !is_text(&left, true)
+        || right
+            .as_ref()
+            .map_or(!is_text(&left, false), |(right, _)| !is_text(right, true))
+    {
+        return Err(PageError::Fallback("changesets which aren't text"));
+    }
+    // The comparison belongs to the left side's diff.
+    let revision = revision(state, viewer, &left_diff).await?;
+    check_comparison_sides(
+        state,
+        revision.as_ref(),
+        (&left, &left_diff),
+        right.as_ref().map(|(right, diff)| (right, diff)),
+    )
+    .await?;
+    let prefixes = match &right {
+        Some((right, _)) => (format!("C{}NL", left.id), format!("C{}NL", right.id)),
+        None => (format!("C{}NL", left.id), format!("C{}OL", left.id)),
+    };
+    let engine = crate::syntax::engine(state.config())?;
+    let command = crate::revision::diff_command();
+    let range = changeset_ajax::parse_range(request.str("range"));
+    let is_top_level = range.0.is_none() && range.1.is_none();
+    let right_changeset = right.as_ref().map(|(right, _)| right.clone());
+    let left_changeset = left.clone();
+    let filename = right_changeset
+        .as_ref()
+        .unwrap_or(&left_changeset)
+        .filename
+        .clone();
+    let generated_path = is_generated_path(state, &filename)?;
+    let (comparison, cache, highlights) = tokio::task::spawn_blocking(move || {
+        parse_comparison(
+            &left_changeset,
+            right_changeset.as_ref(),
+            (&engine, &command),
+            (generated_path, is_top_level),
+        )
+    })
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))??;
+    let container = revision
+        .as_ref()
+        .map_or_else(|| left_diff.phid.clone(), |revision| revision.phid.clone());
+    let view_state = view_state(state, viewer, &container, &comparison).await?;
+    let renderer = match &view_state.renderer {
+        Some(renderer) => Some(renderer.clone()),
+        None if prefers_unified(state, viewer).await? => Some("1up".to_owned()),
+        None => request.str("device").map(str::to_owned),
+    };
+    if renderer.as_deref() == Some("1up") {
+        return Err(PageError::Fallback("the unified renderer"));
+    }
+    if changeset_ajax::may_use_document_engine(&comparison, &cache) {
+        return Err(PageError::Fallback(
+            "changesets a document engine may render",
+        ));
+    }
+    if is_top_level && has_property_changes(&comparison) {
+        return Err(PageError::Fallback("changesets with property changes"));
+    }
+    let request = changeset_ajax::Request { reference, range };
+    let comparison_view = changeset_ajax::Comparison {
+        prefixes,
+        highlights,
+    };
+    let rendering = Rendering {
+        changeset: &comparison,
+        cache: &cache,
+        request: &request,
+        encoding: None,
+        is_hidden: view_state.is_hidden,
+        comparison: Some(&comparison_view),
     };
     let answer = changeset_ajax::response(&rendering, block)?;
     let body = format!("for (;;);{}", phab_conduit::json::encode(&answer));
@@ -778,9 +1124,11 @@ mod tests {
 
     #[test]
     fn references_name_one_changeset() {
-        assert_eq!(parse_reference("12").unwrap(), 12);
-        assert_eq!(parse_reference("12/0").unwrap(), 12);
-        assert!(parse_reference("12/13").is_err());
+        assert_eq!(parse_reference("12").unwrap(), (12, 0));
+        assert_eq!(parse_reference("12/0").unwrap(), (12, 0));
+        assert_eq!(parse_reference("12/13").unwrap(), (12, 13));
+        assert_eq!(parse_reference("12/-1").unwrap(), (12, -1));
+        assert!(parse_reference("12/-2").is_err());
         assert!(parse_reference("x").is_err());
     }
 

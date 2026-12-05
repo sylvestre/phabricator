@@ -4,25 +4,25 @@
 //! side markup of `DifferentialChangesetTwoUpRenderer`, its state and
 //! its Javelin metadata, as PHP's JSON.
 //!
-//! PHP highlights the files with Pygments, which Rust doesn't run: Rust
-//! answers from the parse cache PHP stored when it rendered the changeset
-//! (`differential_changeset_parse_cache`), whose lines are highlighted
-//! already, and never writes it. What the cache can't answer is left to
-//! PHP (`421`), before anything is written: no cache yet, other versions
-//! of it, view state the request changes or the cache doesn't hold
-//! (highlighting, encodings, document engines), comparisons between two
-//! changesets (`ref=<id>/<vs>`: PHP never caches them, it highlights the
-//! interdiff with Pygments on every request), inline comments, lint
+//! A changeset shown alone is answered from the parse cache PHP stored
+//! when it rendered the changeset (`differential_changeset_parse_cache`),
+//! whose lines are highlighted already; Rust never writes it. Comparisons
+//! between two changesets (`ref=<id>/<vs>`), which PHP never caches, are
+//! parsed and highlighted with Pygments on every request, as PHP does
+//! ([`crate::changeset_parse`], [`Comparison`]). What isn't ported is left
+//! to PHP (`421`), before anything is written: no cache yet, other
+//! versions of it, view state the request changes or the cache doesn't
+//! hold (highlighting, encodings, document engines), inline comments, lint
 //! messages and coverage, document engines (Jupyter notebooks, JSON),
 //! property changes, binary and other non-text changesets, the unified
 //! renderer, and text which isn't UTF-8.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use md5::{Digest as _, Md5};
 use phab_db::phpser::{self, Key, Value as Php};
-use phab_diff::{ChangeType, Changeset};
+use phab_diff::{ChangeType, Changeset, FileType};
 use serde_json::{Map, Value, json};
 
 use crate::diff_html::escape;
@@ -83,9 +83,9 @@ impl Html {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LineSpec {
     /// `type`: `+`, `-`, `\`, or empty for context.
-    kind: Option<String>,
-    line: Option<i64>,
-    text: String,
+    pub(crate) kind: Option<String>,
+    pub(crate) line: Option<i64>,
+    pub(crate) text: String,
 }
 
 impl LineSpec {
@@ -104,18 +104,18 @@ impl LineSpec {
 /// The cached parse of a changeset (`getCacheableProperties()`).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ParseCache {
-    visible: HashSet<i64>,
+    pub(crate) visible: HashSet<i64>,
     /// The rows of each side, `None` where the side has no line; the
     /// length is `count()`.
-    old: Vec<(i64, Option<LineSpec>)>,
-    new: Vec<(i64, Option<LineSpec>)>,
-    depth_only: HashMap<i64, String>,
-    old_render: Option<HashMap<i64, Html>>,
-    new_render: Option<HashMap<i64, Html>>,
-    special: HashMap<String, bool>,
+    pub(crate) old: Vec<(i64, Option<LineSpec>)>,
+    pub(crate) new: Vec<(i64, Option<LineSpec>)>,
+    pub(crate) depth_only: HashMap<i64, String>,
+    pub(crate) old_render: Option<HashMap<i64, Html>>,
+    pub(crate) new_render: Option<HashMap<i64, Html>>,
+    pub(crate) special: HashMap<String, bool>,
     /// The old line numbers hunks start at, in their order.
-    hunk_starts: Vec<i64>,
-    highlighting_disabled: bool,
+    pub(crate) hunk_starts: Vec<i64>,
+    pub(crate) highlighting_disabled: bool,
 }
 
 fn utf8(bytes: &[u8]) -> Result<String, PageError> {
@@ -393,6 +393,11 @@ fn dirname(path: &str) -> String {
 /// comparison): the left side is its old file, the right its new one.
 pub(crate) struct TwoUp<'a> {
     changeset: &'a Changeset,
+    /// `getLineIDPrefixes()`: the left and the right side's.
+    prefixes: (String, String),
+    /// The lines the originals of a comparison changed, on each side
+    /// (`diffOriginals()`); others are "rebase" lines.
+    highlights: Option<&'a (BTreeSet<i64>, BTreeSet<i64>)>,
     cache: &'a ParseCache,
     reference: &'a str,
     /// The encoding of the first hunk (`getDataEncoding()`).
@@ -633,6 +638,13 @@ impl TwoUp<'_> {
         let mut o_num = None;
         let mut o_classes = "";
         let mut o_text = None;
+        // `$original && !isset($highlight[$num])`.
+        let rebase = |is_new: bool, line: Option<i64>| {
+            self.highlights.is_some_and(|(old, new)| {
+                let side = if is_new { new } else { old };
+                !line.is_some_and(|line| side.contains(&line))
+            })
+        };
         if let Some(spec) = old_line {
             o_num = spec.line;
             o_text = old_render.get(&ii).map(Html::markup);
@@ -640,6 +652,8 @@ impl TwoUp<'_> {
                 o_classes = if spec.is_no_newline() {
                     o_text = Some(escape(&spec.text));
                     "comment"
+                } else if rebase(false, o_num) {
+                    "old-rebase"
                 } else if new_line.is_none() {
                     "old old-full"
                 } else if cache.depth_only.get(&ii).map(String::as_str) == Some(">") {
@@ -661,6 +675,8 @@ impl TwoUp<'_> {
                 n_classes = if spec.is_no_newline() {
                     n_text = Some(escape(&spec.text));
                     "comment"
+                } else if rebase(true, n_num) {
+                    "new-rebase"
                 } else if old_line.is_none() {
                     "new new-full"
                 } else if cache.depth_only.contains_key(&ii) {
@@ -675,18 +691,18 @@ impl TwoUp<'_> {
             }
         }
 
-        let id = self.changeset.id;
         let number_cell = |id: Option<String>, classes: &str, number: Option<i64>| {
             let id = id.map_or_else(String::new, |id| format!(" id=\"{id}\""));
             let data = number.map_or_else(String::new, |n| format!(" data-n=\"{n}\""));
             format!("<td{id} class=\"{classes} n\"{data}></td>")
         };
+        let (left_prefix, right_prefix) = &self.prefixes;
         let o_id = o_num
             .filter(|line| *line != 0)
-            .map(|line| format!("C{id}OL{line}"));
+            .map(|line| format!("{left_prefix}{line}"));
         let n_id = n_num
             .filter(|line| *line != 0)
-            .map(|line| format!("C{id}NL{line}"));
+            .map(|line| format!("{right_prefix}{line}"));
         let row = format!(
             "<tr>{}<td class=\"{o_classes}\" data-copy-mode=\"copy-l\">{}</td>{}{n_copy}<td \
              class=\"{n_classes}\" colspan=\"2\" data-copy-mode=\"copy-r\">{}</td></tr>",
@@ -796,7 +812,11 @@ impl TwoUp<'_> {
                 "This file was deleted after being copied to {}.",
                 away()
             )),
-            _ => force.then(|| "This file was not modified.".to_owned()),
+            _ if changeset.file_type == FileType::Text => {
+                force.then(|| "This file was not modified.".to_owned())
+            }
+            // The comparison of two diffs has no change or file type.
+            _ => None,
         };
         format_header_messages(&message.into_iter().collect::<Vec<_>>())
     }
@@ -804,7 +824,11 @@ impl TwoUp<'_> {
     /// `renderUndershieldHeader()` of a text file.
     fn render_undershield_header(&self) -> String {
         let mut messages = Vec::new();
-        if !self.changeset.hunks.is_empty() && self.encoding != Some("utf8") {
+        // A comparison has no file type, so no encoding message.
+        if self.changeset.file_type == FileType::Text
+            && !self.changeset.hunks.is_empty()
+            && self.encoding != Some("utf8")
+        {
             messages.push(match self.encoding {
                 Some(encoding) if !encoding.is_empty() => format!(
                     "This file was converted from <strong>{}</strong> for display.",
@@ -945,6 +969,21 @@ pub(crate) struct Rendering<'a> {
     /// `isGeneratedChangeset()` and `differential.generated-paths` are in
     /// the cache; the shields' other conditions are not.
     pub(crate) is_hidden: bool,
+    /// When two sides are compared (`ref=<id>/<vs>`): what differs from a
+    /// changeset shown alone.
+    pub(crate) comparison: Option<&'a Comparison>,
+}
+
+/// What the rendering of a comparison of two changesets needs.
+#[derive(Debug, Clone)]
+pub(crate) struct Comparison {
+    /// `getLineIDPrefixes()`: the left and the right side's, like
+    /// `C12NL`.
+    pub(crate) prefixes: (String, String),
+    /// `diffOriginals()` of the two changesets, flipped: the lines they
+    /// changed, on each side; none for a changeset against its own old
+    /// file (`vs` of `-1`).
+    pub(crate) highlights: Option<(BTreeSet<i64>, BTreeSet<i64>)>,
 }
 
 /// `calculateGapsAndMask()`.
@@ -996,8 +1035,20 @@ fn render(rendering: &Rendering<'_>, meta: &mut Metadata) -> Result<String, Page
     let is_top_level = range_start.is_none() && range_len.is_none();
     let rows = i64::try_from(cache.old.len().max(cache.new.len()))
         .map_err(|_| unsupported("huge changesets"))?;
+    let (prefixes, highlights) = match rendering.comparison {
+        Some(comparison) => (comparison.prefixes.clone(), comparison.highlights.as_ref()),
+        None => (
+            (
+                format!("C{}OL", changeset.id),
+                format!("C{}NL", changeset.id),
+            ),
+            None,
+        ),
+    };
     let mut renderer = TwoUp {
         changeset,
+        prefixes,
+        highlights,
         cache,
         reference: &request.reference,
         encoding: *encoding,

@@ -167,7 +167,7 @@ pub struct ChangesetView {
 
 /// `isGeneratedChangeset()`: the `generated` attribute, trusted values
 /// first.
-fn has_generated_attribute(metadata: &Value) -> bool {
+pub fn has_generated_attribute(metadata: &Value) -> bool {
     ["attributes.trusted", "attributes.untrusted"]
         .iter()
         .find_map(|key| metadata.get(key)?.get("generated"))

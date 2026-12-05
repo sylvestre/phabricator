@@ -70,6 +70,9 @@ fn config() -> Config {
     if let Value::Object(map) = json!({
         "phabricator.base-uri": "http://phab.test/",
         "storage.mysql-engine.max-size": 1_000_000,
+        // Comparisons show their text as is, whatever Pygments the host
+        // has.
+        "pygments.enabled": false,
     }) {
         config.push_layer("test", map);
     }
@@ -452,7 +455,7 @@ async fn changesets_are_shown_alone() {
     for (path, reason) in [
         (
             "/differential/changeset/?ref=10/12",
-            "comparisons between changesets",
+            "the standalone page of comparisons",
         ),
         (
             "/differential/changeset/?ref=10&view=new",
@@ -674,6 +677,82 @@ async fn ajax_requests_rust_cannot_answer_go_to_php() {
     assert_eq!(
         fallback_reason(&send(&test_db, request).await),
         "invalid CSRF tokens"
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn comparisons_are_parsed_like_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Diff 9's `src/a.c` against diff 7's: the line both diffs change
+    // differs ("2" against "3"), and it is a line the originals changed,
+    // so it isn't a "rebase" line.
+    let response = get(&test_db, &ajax_path("12/10", None)).await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    let answer: Value = serde_json::from_str(
+        text(response)
+            .await
+            .strip_prefix("for (;;);")
+            .expect("an Ajax answer"),
+    )
+    .unwrap();
+    let changeset = answer["payload"]["changeset"].as_str().unwrap();
+    assert!(
+        changeset.contains(
+            "<td id=\"C10NL1\" class=\" n\" data-n=\"1\"></td><td class=\"\" \
+             data-copy-mode=\"copy-l\">int x;\n</td>"
+        ),
+        "{changeset}"
+    );
+    assert!(
+        changeset.contains(
+            "<td id=\"C10NL2\" class=\"old n\" data-n=\"2\"></td><td class=\"old\" \
+             data-copy-mode=\"copy-l\">int y = <span class=\"bright\">2</span>;\n</td>"
+        ),
+        "{changeset}"
+    );
+    assert!(
+        changeset.contains(
+            "<td id=\"C12NL2\" class=\"new n\" data-n=\"2\"></td><td class=\"copy\"></td><td \
+             class=\"new\" colspan=\"2\" data-copy-mode=\"copy-r\">int y = <span \
+             class=\"bright\">3</span>;\n</td>"
+        ),
+        "{changeset}"
+    );
+    assert_eq!(answer["payload"]["isHidden"], json!(false));
+
+    // A changeset against its own old file: the new file on the left.
+    let response = get(&test_db, &ajax_path("12/-1", None)).await;
+    let changeset = text(response).await;
+    assert!(changeset.contains("id=\\\"C12NL2\\\""), "{changeset}");
+    assert!(changeset.contains("id=\\\"C12OL2\\\""), "{changeset}");
+    assert!(!changeset.contains("rebase"), "{changeset}");
+
+    // What isn't ported goes to PHP: inline comments on either side,
+    // changesets which don't load, the standalone page.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_transaction_comment (phid, \
+               transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+               contentSource, isDeleted, dateCreated, dateModified, isNewFile, lineNumber, \
+               lineLength, hasReplies, attributes, changesetID, revisionPHID) VALUES \
+             ('PHID-XCMT-1', NULL, 'PHID-USER-alice', 'public', 'PHID-USER-alice', 1, 'Hm', \
+               '{}', 0, 30, 30, 1, 2, 0, 0, '{}', 10, 'PHID-DREV-one')",
+        )
+        .await;
+    assert_eq!(
+        fallback_reason(&get(&test_db, &ajax_path("12/10", None)).await),
+        "changesets with inline comments"
+    );
+    assert_eq!(
+        fallback_reason(&get(&test_db, &ajax_path("12/99", None)).await),
+        "Ajax requests for changesets not found"
+    );
+    assert_eq!(
+        fallback_reason(&get(&test_db, &ajax_path("12/-2", None)).await),
+        "unusual changeset references"
     );
     test_db.drop_databases().await;
 }
