@@ -5325,14 +5325,13 @@ async fn standalone_documents_render_in_the_phabricator_style() {
         &["This file (&quot;PHID-FILE-missing&quot;) does not exist or could not be loaded."],
     )
     .await;
-    // Text documents go to PHP.
-    let response = get(
+    // Text documents render in the source engine's view.
+    assert_page_contains(
         &test_db,
         "/file/document/source/PHID-FILE-text/",
-        Some(ALICE),
+        &[r#"<div class="document-engine-text"><div class="phabricator-source-code-container">"#],
     )
     .await;
-    assert_eq!(fallback_reason(&response), "source documents");
     test_db.drop_databases().await;
 }
 
