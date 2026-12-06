@@ -161,6 +161,8 @@ pub(crate) fn handle_list(resources: &mut Resources, handles: &[HandleItem]) -> 
 #[derive(Debug, Clone)]
 pub(crate) enum MapValue {
     Handles(Vec<HandleItem>),
+    /// HTML rendered by the caller, like `<em>None</em>`.
+    Html(String),
 }
 
 /// A pair of a [`map()`] (`FuelMapItemView`).
@@ -180,6 +182,7 @@ pub(crate) fn map(resources: &mut Resources, classes: &[&str], items: &[MapItem]
     for item in items {
         let value = match &item.value {
             MapValue::Handles(handles) => handle_list(resources, handles),
+            MapValue::Html(html) => html.clone(),
         };
         pairs.push_str(&div(
             "fuel-map-pair",

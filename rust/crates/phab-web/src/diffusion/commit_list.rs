@@ -5,25 +5,44 @@
 //! Commits), listed as `DiffusionCommitGraphView` does with their
 //! auditors. Saved queries, viewers with saved or reordered queries,
 //! filters and query actions are PHP's.
+//!
+//! In the Phabricator style ([`phabricator()`]), the builtin queries'
+//! pages are `PhabricatorApplicationSearchController`'s
+//! ([`crate::search_page`]): the items with their fuel menus, auditors,
+//! authors (users, identities, raw names with their address as a
+//! tooltip) and revisions. More than a page of commits, auditors who
+//! aren't users and users PHP marks as away are PHP's.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_diffusion::commit_search::{self, ListQuery, ListedCommit};
-use phab_core::Phid;
+use phab_core::{Phid, PhidType};
 use phab_db::{edges, rows};
+use serde_json::json;
 
 use super::APPLICATION;
-use super::commits::{self, Commit, Identifiers};
+use super::commits::{self, Commit, Identifiers, Person};
+use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope, method_error, status};
+use crate::phui::Resources;
+use crate::phui::form::{CheckboxLabel, Control, Token};
+use crate::phui::fuel::{HandleItem, MapItem, MapValue, MenuItem};
+use crate::phui::views::{Icon, ObjectItem, ObjectList};
 use crate::response::Page;
+use crate::search_page::{self, Engine, Frame};
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
+
+/// `PhabricatorRepositoryIdentityPHIDType`.
+const IDENTITY: PhidType = PhidType::new(*b"RIDT");
 
 /// The builtin queries of a logged-in viewer (`getBuiltinQueryNames()`).
 const BUILTIN_QUERIES: &[(&str, &str)] = crate::search_engines::COMMITS;
@@ -103,9 +122,10 @@ async fn audits<S: WebState>(
         return Ok(HashMap::new());
     }
     let database = state.database();
+    // `needAuditRequests()`'s query, without an order: MySQL reads the
+    // rows by the unique key, by commit then auditor.
     let sql = format!(
-        "SELECT commitPHID, auditorPHID, auditStatus FROM {} WHERE commitPHID IN ({}) \
-         ORDER BY id",
+        "SELECT * FROM {} WHERE commitPHID IN ({})",
         database.table("repository", "repository_auditrequest"),
         phab_db::placeholders(commits.len())
     );
@@ -458,32 +478,609 @@ async fn query_page<S: WebState>(
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    (style, headers): (Style, HeaderMap),
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<ListPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return phabricator(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
-    query_page(state.as_ref(), &viewer, "active", query.as_deref(), &uri).await
+    query_page(state.as_ref(), &viewer, "active", query.as_deref(), &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// `GET /diffusion/commit/query/{key}/`: a builtin query.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    (style, headers): (Style, HeaderMap),
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<ListPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return phabricator(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     let &(key, _) = BUILTIN_QUERIES
         .iter()
         .find(|(builtin, _)| *builtin == key)
         .ok_or(PageError::Fallback("a saved search query"))?;
-    query_page(state.as_ref(), &viewer, key, query.as_deref(), &uri).await
+    query_page(state.as_ref(), &viewer, key, query.as_deref(), &uri)
+        .await
+        .map(IntoResponse::into_response)
+}
+
+/// `PhabricatorCommitSearchEngine`, under Diffusion's crumbs.
+const ENGINE: Engine = Engine {
+    class: "PhabricatorCommitSearchEngine",
+    base: "/diffusion/commit/",
+    application_uri: "/diffusion/",
+    parent_crumbs: &[("Commits", "/diffusion/commit/")],
+    application: &super::search::DIFFUSION,
+    builtins: BUILTIN_QUERIES,
+    can_export: false,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
+    application_crumb: None,
+    more_navigation: &[],
+};
+
+/// `DiffusionCommitAuditStatus`: the options of the "Audit Status"
+/// field, and whether each is open.
+const AUDIT_STATUSES: [(&str, &str, bool); 6] = [
+    ("none", "No Audits", false),
+    ("needs-audit", "Audit Required", true),
+    ("concern-raised", "Concern Raised", true),
+    ("partially-audited", "Partially Audited", true),
+    ("audited", "Audited", false),
+    ("needs-verification", "Needs Verification", true),
+];
+
+/// `PhabricatorRepositoryIdentityPHIDType`'s handles show this image.
+const IDENTITY_AVATAR: &str = "rsrc/image/avatar.png";
+
+/// `buildSearchForm()` of the builtin query `key`, for the viewer.
+#[expect(clippy::too_many_lines, reason = "the engine's fields, in order")]
+fn controls(viewer: &WebUser, key: &str) -> Vec<Control> {
+    let text = |label: &str, name: &str| Control::Text {
+        label: label.to_owned(),
+        name: name.to_owned(),
+        value: Some(String::new()),
+        placeholder: None,
+    };
+    let viewer_token = || {
+        let user = &viewer.user;
+        vec![Token {
+            key: user.phid.as_str().to_owned(),
+            value: if user.real_name.is_empty() {
+                user.user_name.clone()
+            } else {
+                format!("{} ({})", user.user_name, user.real_name)
+            },
+            icon: Some("fa-user".to_owned()),
+            color: Some("blue".to_owned()),
+            kind: "object",
+        }]
+    };
+    let tokenizer = |label: &str, name: &str, datasource: &str, placeholder: &str, mine: bool| {
+        Control::Tokenizer {
+            label: label.to_owned(),
+            name: name.to_owned(),
+            datasource: datasource.to_owned(),
+            placeholder: placeholder.to_owned(),
+            tokens: if mine { viewer_token() } else { Vec::new() },
+        }
+    };
+    let options = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(key, name)| ((*key).to_owned(), (*name).to_owned()))
+            .collect()
+    };
+    let active = key == "active";
+    let three_state = |label: &str, name: &str, value: &str, names: [&str; 3]| Control::Select {
+        label: label.to_owned(),
+        name: name.to_owned(),
+        value: Some(value.to_owned()),
+        options: options(&[("", names[0]), ("true", names[1]), ("false", names[2])]),
+    };
+    vec![
+        text("Query", "query"),
+        tokenizer(
+            "Responsible Users",
+            "responsiblePHIDs",
+            "DifferentialResponsibleDatasource",
+            "Type a user or project name, or function...",
+            active,
+        ),
+        tokenizer(
+            "Authors",
+            "authorPHIDs",
+            "PhabricatorPeopleUserFunctionDatasource",
+            "Type a username or function...",
+            key == "authored",
+        ),
+        tokenizer(
+            "Auditors",
+            "auditorPHIDs",
+            "DiffusionAuditorFunctionDatasource",
+            "Type a user, project, package name or function...",
+            key == "audited",
+        ),
+        Control::Checkboxes {
+            label: "Audit Status".to_owned(),
+            name: "statuses[]".to_owned(),
+            boxes: AUDIT_STATUSES
+                .iter()
+                .map(|(status, name, open)| {
+                    (
+                        (*status).to_owned(),
+                        CheckboxLabel::Text((*name).to_owned()),
+                        active && *open,
+                    )
+                })
+                .collect(),
+        },
+        tokenizer(
+            "Repositories",
+            "repositoryPHIDs",
+            "DiffusionRepositoryFunctionDatasource",
+            "Type a repository name or function...",
+            false,
+        ),
+        three_state(
+            "Unreachable",
+            "unreachable",
+            if active { "false" } else { "" },
+            [
+                "(Show All)",
+                "Show Only Unreachable Commits",
+                "Hide Unreachable Commits",
+            ],
+        ),
+        three_state(
+            "Permanent",
+            "permanent",
+            "",
+            [
+                "(Show All)",
+                "Show Only Permanent Commits",
+                "Hide Permanent Commits",
+            ],
+        ),
+        text("Ancestors Of", "ancestorsOf"),
+        text("Identifiers", "identifiers"),
+        tokenizer(
+            "Subscribers",
+            "subscriberPHIDs",
+            "PhabricatorMetaMTAMailableFunctionDatasource",
+            "Type a username, project, mailing list, package, or function...",
+            false,
+        ),
+        tokenizer(
+            "Tags",
+            "projectPHIDs",
+            "PhabricatorProjectLogicalDatasource",
+            "Type a project name or function...",
+            false,
+        ),
+        Control::Select {
+            label: "Order By".to_owned(),
+            name: "order".to_owned(),
+            value: None,
+            options: options(&[
+                ("newest", "Commit Date (Newest First)"),
+                ("oldest", "Commit Date (Oldest First)"),
+                ("relevance", "Relevance"),
+                ("importnew", "Import Date (Newest First)"),
+                ("importold", "Import Date (Oldest First)"),
+            ]),
+        },
+        Control::Select {
+            label: "Bucket".to_owned(),
+            name: "bucket".to_owned(),
+            value: active.then(|| "action".to_owned()),
+            options: options(&[
+                ("none", "No Bucketing"),
+                ("action", "Bucket by Required Action"),
+            ]),
+        },
+        Control::Submit {
+            value: "Search".to_owned(),
+        },
+    ]
+}
+
+/// The handles of the authors, auditors and revisions of the commits, as
+/// `FuelHandleListView` shows them.
+struct FuelHandles {
+    items: HashMap<Phid, HandleItem>,
+}
+
+impl FuelHandles {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the users, the identities and the revisions, as PHP loads their handles"
+    )]
+    async fn load<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        context: &Context,
+        listed: &[ListedCommit],
+    ) -> Result<Self, PageError> {
+        let database = state.database();
+        let mut users = Vec::new();
+        let mut identities = Vec::new();
+        for commit in context.commits.values() {
+            if let Some(author) = commit.author_display_phid() {
+                match author.phid_type() {
+                    PhidType::USER => users.push(author),
+                    phid_type if phid_type == IDENTITY => identities.push(author),
+                    _ => return Err(PageError::Fallback("commit authors of other objects")),
+                }
+            }
+        }
+        for audits in context.audits.values() {
+            for audit in audits {
+                if audit.auditor.phid_type() != PhidType::USER {
+                    return Err(PageError::Fallback("auditors who aren't users"));
+                }
+                users.push(audit.auditor.clone());
+            }
+        }
+        users.sort();
+        users.dedup();
+        let mut items = HashMap::new();
+        if phab_auth::user::any_away(database, &users, state.now()).await? != Some(false) {
+            return Err(PageError::Fallback("users PHP marks as away"));
+        }
+        let refs = crate::object_curtain::load_user_refs(state, viewer, &users).await?;
+        for user_ref in refs {
+            let handle = crate::hovercard::Handle {
+                closed: user_ref.user.is_disabled,
+                ..user_ref.handle.clone()
+            };
+            items.insert(
+                handle.phid.clone(),
+                HandleItem {
+                    icon: Some(Icon::image(user_ref.image.clone(), None)),
+                    link: handle_html(&handle),
+                },
+            );
+        }
+        identities.sort();
+        identities.dedup();
+        if !identities.is_empty() {
+            let map = crate::celerity::load()
+                .ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
+            let avatar = map
+                .uri_for_name(IDENTITY_AVATAR)
+                .ok_or(PageError::Fallback(
+                    "resources missing from the Celerity map",
+                ))?;
+            let avatar = state
+                .config()
+                .cdn_uri(&avatar)
+                .map_err(|error| PageError::Internal(Box::new(error)))?;
+            let sql = format!(
+                "SELECT id, phid, identityNameRaw FROM {} WHERE phid IN ({})",
+                database.table("repository", "repository_identity"),
+                phab_db::placeholders(identities.len())
+            );
+            let found = phab_db::bind_all(
+                phab_db::sqlx::query(&sql),
+                identities.iter().map(Phid::as_str),
+            )
+            .fetch_all(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?;
+            for row in &found {
+                let phid = Phid::new(rows::text(row, "phid")?);
+                let handle = crate::hovercard::Handle {
+                    phid: phid.clone(),
+                    name: rows::text(row, "identityNameRaw")?,
+                    uri: format!("/diffusion/identity/view/{}/", rows::int(row, "id")?),
+                    closed: false,
+                    is_user: false,
+                };
+                items.insert(
+                    phid,
+                    HandleItem {
+                        icon: Some(Icon::image(avatar.clone(), None)),
+                        link: handle_html(&handle),
+                    },
+                );
+            }
+        }
+        // The revisions the viewer sees (`loadRevisionMapForCommits()`):
+        // their handle's icon, which the list colors.
+        let listed_phids: Vec<&Phid> = listed.iter().map(|commit| &commit.phid).collect();
+        for edge in &context.revision_edges {
+            if !listed_phids.contains(&&edge.src) {
+                continue;
+            }
+            let Some(handle) = context
+                .handles
+                .get(&edge.dst)
+                .filter(|handle| handle.uri.is_some())
+            else {
+                continue;
+            };
+            let handle = crate::hovercard::Handle {
+                phid: edge.dst.clone(),
+                name: handle.full_name.clone(),
+                uri: handle.uri.clone().unwrap_or_default(),
+                closed: handle.closed,
+                is_user: false,
+            };
+            items.insert(
+                edge.dst.clone(),
+                HandleItem {
+                    icon: Some(Icon::new("fa-cog bluegrey")),
+                    link: handle_html(&handle),
+                },
+            );
+        }
+        Ok(Self { items })
+    }
+
+    fn get(&self, phid: &Phid) -> Result<HandleItem, PageError> {
+        self.items
+            .get(phid)
+            .cloned()
+            .ok_or(PageError::Fallback("handles Rust can't render"))
+    }
+}
+
+/// `renderLink()` of a handle, which renders no metadata.
+fn handle_html(handle: &crate::hovercard::Handle) -> String {
+    let mut resources = Resources::new(0);
+    crate::hovercard::handle_link(&mut resources, handle, false)
+}
+
+/// `DiffusionView::renderName()`: the display name of an email address
+/// with the address as its tooltip, rendered now, or the name as it is.
+fn render_name(resources: &mut Resources, name: &str) -> String {
+    let trimmed = name.trim();
+    if let Some(open) = trimmed.rfind('<').filter(|_| trimmed.ends_with('>')) {
+        let display = trimmed[..open].trim_matches(['\'', '"', ' ']);
+        let address = &trimmed[open + 1..trimmed.len() - 1];
+        if !display.is_empty() && address.contains('@') {
+            resources.init_behavior("phabricator-tooltips");
+            resources.require("aphront-tooltip-css");
+            return crate::phui::javelin_tag(
+                resources,
+                "span",
+                crate::phui::Attrs::new().with("sigil", "has-tooltip").with(
+                    "meta",
+                    json!({ "tip": address, "align": "S", "size": "auto" }),
+                ),
+                Some(&escape(display)),
+            );
+        }
+    }
+    escape(name)
+}
+
+/// `DiffusionCommitGraphView::newObjectItemViews()` of a list's commits,
+/// without a repository: the items, whose raw author names render now.
+fn phui_items(
+    resources: &mut Resources,
+    context: &Context,
+    handles: &FuelHandles,
+    listed: &[&ListedCommit],
+) -> Result<Vec<ObjectItem>, PageError> {
+    let mut order: Vec<&str> = Vec::new();
+    let mut by_hash: HashMap<&str, &ListedCommit> = HashMap::new();
+    for commit in listed {
+        if by_hash.insert(&commit.identifier, commit).is_none() {
+            order.push(&commit.identifier);
+        }
+    }
+    let mut items = Vec::new();
+    for hash in order {
+        let listed = by_hash[hash];
+        let commit = context
+            .commits
+            .get(&listed.phid)
+            .ok_or(PageError::Fallback("a commit which vanished"))?;
+        let (status, uri) = context
+            .builds
+            .as_ref()
+            .and_then(|builds| builds.get(&commit.phid))
+            .map_or_else(
+                || (status::no_builds(), None),
+                |(status, id)| (status::buildable(status), Some(format!("/B{id}"))),
+            );
+        let mut menu = Vec::new();
+        if context.builds.is_some() {
+            menu.push(MenuItem {
+                name: status.name,
+                disabled: uri.is_none(),
+                uri,
+                icon: Some(Icon::new(format!("{} {}", status.icon, status.color))),
+                background: None,
+            });
+        }
+        let (name, icon, color) = commits::audit_status(&commit.audit_status);
+        let none = commit.audit_status == "none";
+        let color = if none { "grey" } else { color };
+        menu.push(MenuItem {
+            name: name.to_owned(),
+            uri: (!none).then(|| listed.repository.commit_uri(&listed.identifier)),
+            icon: Some(Icon::new(format!("{icon} {color}"))),
+            disabled: none,
+            background: Some(color),
+        });
+        // `newAuditorList()`.
+        let auditors = match context.audits.get(&commit.phid) {
+            Some(audits) if !audits.is_empty() => MapValue::Handles(
+                audits
+                    .iter()
+                    .map(|audit| handles.get(&audit.auditor))
+                    .collect::<Result<_, _>>()?,
+            ),
+            _ => MapValue::Html("<em>None</em>".to_owned()),
+        };
+        let mut properties = Vec::new();
+        let author = match commit.author_display_phid() {
+            Some(phid) => Some(MapValue::Handles(vec![handles.get(&phid)?])),
+            None => commit
+                .author()
+                .and_then(|person| match person {
+                    Person::Raw(name) => Some(name),
+                    Person::Phid(_) => None,
+                })
+                .filter(|name| !name.is_empty())
+                .map(|name| MapValue::Html(render_name(resources, &name))),
+        };
+        if let Some(author) = author {
+            properties.push(MapItem {
+                name: "Author".to_owned(),
+                value: author,
+            });
+        }
+        let revisions: Vec<HandleItem> = context
+            .revision_edges
+            .iter()
+            .filter(|edge| edge.src == commit.phid)
+            .filter_map(|edge| handles.items.get(&edge.dst).cloned())
+            .collect();
+        if !revisions.is_empty() {
+            properties.push(MapItem {
+                name: "Revisions".to_owned(),
+                value: MapValue::Handles(revisions),
+            });
+        }
+        // `getCommitDescription()`: the summary, once imported.
+        let imported = commit.has_flags(commits::IMPORTED_PARTIAL);
+        items.push(ObjectItem {
+            object_name: Some(listed.repository.format_commit_name(&listed.identifier)),
+            header: commit.summary.clone(),
+            header_html: (!imported).then(|| commit.description_html()),
+            href: Some(listed.repository.commit_uri(&listed.identifier)),
+            disabled: commit.has_flags(commits::IMPORTED_UNREACHABLE),
+            map_views: vec![
+                vec![MapItem {
+                    name: "Auditors".to_owned(),
+                    value: auditors,
+                }],
+                properties,
+            ],
+            menu,
+            ..ObjectItem::default()
+        });
+    }
+    Ok(items)
+}
+
+/// `/diffusion/commit/` (`key` is `None`) or `/diffusion/commit/query/<key>/`
+/// in the Phabricator style: the builtin query's commits, in the groups
+/// of the required action bucket for "Active Audits".
+pub(crate) async fn phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    key: Option<&str>,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    let me = viewer.user.phid.clone();
+    let (list_query, size) = match key {
+        "active" => (ListQuery::Active(me), BUCKET_PAGE_SIZE),
+        "authored" => (ListQuery::Authored(me), PAGE_SIZE),
+        "audited" => (ListQuery::Audited(me), PAGE_SIZE),
+        _ => (ListQuery::All, PAGE_SIZE),
+    };
+    let scope = Scope::new(state, viewer);
+    let (listed, next) = commit_search::list_page(&scope.request(), &list_query, size, None)
+        .await
+        .map_err(method_error)?;
+    if next.is_some() {
+        return Err(PageError::Fallback("more than a page of commits"));
+    }
+    let context = Context::load(state, viewer, &listed).await?;
+    let handles = FuelHandles::load(state, viewer, &context, &listed).await?;
+    let frame = Frame::load(state, viewer, headers).await?;
+
+    // `renderResultList()`: the lists of the groups, built now.
+    let mut resources = Resources::new(0);
+    // `newObjectItemViews()` requires its CSS first.
+    resources.require("diffusion-css");
+    let mut lists = Vec::new();
+    if key == "active" {
+        for (name, no_data, indexes) in bucket_groups(&listed, &context.audits, &viewer.user.phid) {
+            let commits: Vec<&ListedCommit> = indexes.iter().map(|&index| &listed[index]).collect();
+            lists.push(ObjectList {
+                items: phui_items(&mut resources, &context, &handles, &commits)?,
+                header: Some(name.to_owned()),
+                no_data: Some(no_data.to_owned()),
+                ..ObjectList::default()
+            });
+        }
+    } else {
+        let commits: Vec<&ListedCommit> = listed.iter().collect();
+        lists.push(ObjectList {
+            items: phui_items(&mut resources, &context, &handles, &commits)?,
+            no_data: Some("No commits found.".to_owned()),
+            ..ObjectList::default()
+        });
+    }
+    let query = search_page::Query {
+        key,
+        title,
+        controls: controls(viewer, key),
+        crumb_actions: Vec::new(),
+        result_actions: Vec::new(),
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| {
+            lists
+                .into_iter()
+                .map(|list| list.render(resources))
+                .collect()
+        }),
+    };
+    search_page::render(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_names_show_their_address_as_a_tooltip() {
+        let mut resources = Resources::new(0);
+        assert_eq!(
+            render_name(&mut resources, "nobody <nobody@example.com>"),
+            r#"<span data-sigil="has-tooltip" data-meta="0_0">nobody</span>"#
+        );
+        assert_eq!(render_name(&mut resources, "just a name"), "just a name");
+    }
 
     #[test]
     fn only_the_cursor_is_ported() {

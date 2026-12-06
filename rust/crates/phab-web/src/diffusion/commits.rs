@@ -16,7 +16,7 @@ use crate::error::PageError;
 use crate::harbormaster::Handle;
 
 /// `PhabricatorRepositoryCommit::IMPORTED_MESSAGE | IMPORTED_CHANGE`.
-const IMPORTED_PARTIAL: i64 = 1 | 2;
+pub(crate) const IMPORTED_PARTIAL: i64 = 1 | 2;
 /// `PhabricatorRepositoryCommit::IMPORTED_ALL`.
 pub(crate) const IMPORTED_ALL: i64 = 11;
 /// `PhabricatorRepositoryCommit::IMPORTED_PERMANENT`.

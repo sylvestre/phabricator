@@ -2182,6 +2182,57 @@ async fn insert_imported_commits(test_db: &TestDatabase) {
         .await;
 }
 
+/// Diffusion's commit lists: their items' auditors, authors (users,
+/// identities, raw names) and menus, and the audit buckets.
+#[tokio::test]
+async fn commit_lists_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    insert_imported_commits(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository_auditrequest (auditorPHID, commitPHID, \
+               auditStatus, auditReasons) VALUES ('{ALICE_PHID}', 'PHID-CMIT-merge', 'requested', \
+               '[]'); \
+             UPDATE `{{ns}}_repository`.repository_commit SET authorIdentityPHID = NULL \
+               WHERE id = 11"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/commit/query/all/",
+        &[
+            "<title>Query: All Commits</title>",
+            r#"<a href="/diffusion/commit/" class="phui-crumb-view"><span class="phui-crumb-name"> Commits</span> </a>"#,
+            r#"<span class="phui-oi-objname" data-sigil="ungrabbable">R1:81bcc2f65c2b</span> <a href="/R1:81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4" class="phui-oi-link" title="Merge branch &lt;feature&gt;">Merge branch &lt;feature&gt;</a>"#,
+            r#"<div class="fuel-map-name">Auditors</div><div class="fuel-map-value"><div class="fuel-handle-list-component">"#,
+            r#"<a href="/p/alice/" class="phui-handle phui-link-person">alice</a>"#,
+            r#"<div class="fuel-map-name">Auditors</div><div class="fuel-map-value"><em>None</em></div>"#,
+            r#"<div class="fuel-map-name">Author</div><div class="fuel-map-value"><span data-sigil="has-tooltip" data-meta="0_0">alice</span></div>"#,
+            r#"<option value="none">No Bucketing</option><option value="action">Bucket by Required Action</option>"#,
+        ],
+    )
+    .await;
+    let page = text(get(&test_db, "/diffusion/commit/", Some(ALICE)).await).await;
+    let waiting = page.find("Ready to Audit").expect("the group");
+    let merge = page.find("R1:81bcc2f65c2b").expect("the merge");
+    assert!(waiting < merge, "{page}");
+    assert!(
+        page.contains("None of your commits have active concerns."),
+        "{page}"
+    );
+    for (path, reason) in [
+        ("/diffusion/commit/?authors=alice", "a search query"),
+        ("/diffusion/commit/query/abcdef/", "a saved search query"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn repository_history_renders_in_both_styles() {
     let Some(test_db) = setup().await else {

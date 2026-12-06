@@ -443,11 +443,17 @@ DASHBOARD_VIEW_PAGES = [f"/W{id}" for id in range(1, 6)] + [
     "/project/1/item/view/23/", "/favorites/menu/view/24/", "/favorites/",
 ]
 
+# Diffusion's commit lists: the builtin queries of
+# `PhabricatorCommitSearchEngine` (R2's commits once imported; the audit
+# buckets need audits, which a copy may add through PHP's Conduit).
+COMMIT_LIST_PAGES = ["/diffusion/commit/"] + [
+    f"/diffusion/commit/query/{key}/" for key in ("active", "authored", "audited", "all")]
+
 # The survey's rows ported on 2026-12-09, for every viewer.
 LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES
                       + DOCUMENT_PAGES + EMPTY_LIST_PAGES
                       + ["/diffusion/external/?id=0123456789ab"]
-                      + DASHBOARD_VIEW_PAGES)
+                      + DASHBOARD_VIEW_PAGES + COMMIT_LIST_PAGES)
 
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):
