@@ -326,6 +326,11 @@ pub(crate) async fn save<S: WebState>(
     let form = load_form(state, &viewer, (engine, &key), false).await?;
     let view = view_uri(engine, &form.identifier());
     if form.id.is_some() {
+        // The dialog has no Phabricator-style rendering: PHP draws it
+        // (whatever the method, as nothing is written).
+        if crate::style::Style::from_headers(&headers) == crate::style::Style::Phabricator {
+            return Err(PageError::Fallback("a page without its Phabricator style"));
+        }
         let already = (
             "Already Editable",
             vec!["This form configuration is already editable.".to_owned()],
