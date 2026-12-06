@@ -1,6 +1,6 @@
 # Fabrique – revue de sécurité
 
-2026-12-04 · Sylvestre Ledru
+2026-12-04, mis à jour le 2026-12-06 · Sylvestre Ledru
 
 ## Périmètre
 
@@ -17,7 +17,7 @@ Fabrique est le portage en Rust (axum) du Phabricator de Mozilla, branche `rust-
 5. Les requêtes HTTP sortantes (webhooks, Harbormaster, Review Helper, BMO) et les sous-processus (`git`, détection MIME).
 6. Le rendu HTML (remarkup, pages au style Phabricator) et les en-têtes de sécurité.
 
-Les références de fichiers sont relatives à la racine du dépôt, au commit `d82c1667e8`. Le code n'a jamais eu de modèle de menace ; les listes les plus proches sont dans `RUST_PORT_STATUS.md` (lignes 872-963 et 1156-1168) et le tableau des risques de `RUST_PORT_PLAN.md:229-240`.
+Les références de fichiers sont relatives à la racine du dépôt, au commit `d82c1667e8` pour les sections d'origine et `806261ed2a` pour « Changements depuis le 4 décembre ». Toutes les décisions de sécurité de ce document reviennent à l'équipe de revue : le mainteneur du portage ne les tranche pas. Le code n'a jamais eu de modèle de menace ; les listes les plus proches sont dans `RUST_PORT_STATUS.md` (lignes 872-963 et 1156-1168) et le tableau des risques de `RUST_PORT_PLAN.md:229-240`.
 
 ## Architecture
 
@@ -133,6 +133,35 @@ Le point le plus risqué est le rejeu : nginx renvoie à PHP les réponses 421, 
 - Templates askama : 123 filtres `|safe` dans 56 fichiers, à passer en revue.
 - Pages modernes : CSP `default-src 'self'`, `frame-ancestors 'none'`, `X-Frame-Options: Deny`, `nosniff` (`response.rs:11-33`). Pages au style Phabricator : origine de la CSP non tracée ; les en-têtes de `nginx/site.conf:41-53` ne s'appliquent pas aux réponses de Rust.
 
+## Changements depuis le 4 décembre
+
+Entre `d82c1667e8` et `806261ed2a` (171 commits), Rust sert beaucoup plus de pages dans le style par défaut et de nouvelles écritures. Ce qui touche à la sécurité :
+
+**Contrôle d'accès**
+
+- **Pages d'erreur dessinées par Rust** (`rust/crates/phab-web/src/error_pages.rs`) : la page 404, la page 403 des pages d'administration et la page « You Shall Not Pass » d'une exception de politique, qui explique les règles de la politique de l'objet. Avant, ces cas passaient à PHP (421). À vérifier : que l'explication ne révèle rien de plus que celle de PHP (noms de projets ou d'utilisateurs d'une politique personnalisée, objets d'un espace). Les cas que Rust ne sait pas expliquer exactement (politiques personnalisées dont PHP liste les règles, projets invisibles nommés dans une politique, révisions cachées par leur seul dépôt, installations avec Spaces) restent chez PHP.
+- **Style moderne** : un POST de formulaire sur un objet que le lecteur ne peut ni voir ni modifier reçoit désormais la page 403 de Rust au lieu d'être rejoué par PHP. Le refus arrive avant toute écriture.
+- **Fichiers visibles par l'objet auquel ils sont attachés** (`rust/crates/apps/files/src/search.rs`, `OtherObjects`) : un fichier attaché à une révision, un dépôt ou un journal de build (`HMCL`) est visible de qui voit cet objet, comme dans PHP. Un fichier attaché à un journal que le lecteur ne voit pas s'affiche sans ce journal dans la liste.
+- **Politiques personnalisées** (dialogue `/policy/edit/…`, `policy_edit.rs`) et **changement de la politique d'une révision** (`edit/policies.rs`, aussi par `differential.revision.edit` et `differential.createrawdiff`) : Rust vérifie que l'acteur garde l'accès après le changement, et laisse à PHP les changements combinés avec des abonnés ou des relecteurs.
+- **Refus de PHP reproduits par Rust** (`rust/crates/apps/differential/src/edit/refusals.rs`) : actions sur sa propre révision ou une révision fermée, créations incomplètes, diffs invisibles (texte de l'exception de politique de PHP), `user.edit` sans « Can Disable Users ». Les tests vérifient qu'aucune ligne ne change avant le refus.
+- **Administrateurs** : Rust sert maintenant leurs pages. Le nombre de problèmes de configuration du menu est lu dans `phabricator_cache.cache_general` (`phabricator.setup.issue-keys`, `phui/page.rs`), que PHP écrit. Il peut être faux juste après un redémarrage de PHP-FPM, ou sur une installation à plusieurs hôtes ; un réglage modifié après l'écriture renvoie la page à PHP.
+
+**Contenu et rendu**
+
+- **HTML relu depuis les caches de PHP** : commentaires, résumés, descriptions, panneaux de tableau de bord et aide des typeaheads réutilisent le HTML que PHP a mis dans `cache_markupcache` (clés de commentaire, clés « one-off »). Rust fait donc confiance à ce cache : quiconque peut écrire dans cette table injecte du HTML dans les pages de Rust comme dans celles de PHP.
+- **Coloration syntaxique** : Rust lance `pygmentize` comme PHP (`rust/crates/phab-remarkup/src/syntax.rs`, `PHAB_PYGMENTS_COMMAND`, Pygments 2.19.2 installé dans l'image `rust/Dockerfile`), sur le contenu des fichiers, diffs et commentaires, avec un délai de 15 s au-delà duquel le processus est tué et le texte affiché échappé. À vérifier : les arguments (nom de lexer choisi depuis le nom de fichier ou `syntax.filemap`), l'entrée sur stdin, la sortie réinjectée dans la page après nettoyage.
+- **Notebooks Jupyter** (`rust/crates/phab-web/src/jupyter.rs`) : sorties HTML et JavaScript échappées comme `phutil_tag()`, images en URI `data:`. À vérifier : les types MIME acceptés en `data:`, le Markdown affiché comme texte.
+- **Suggestions, lint, couverture, propriétés de fichiers et documents JSON** dans les changesets : nouveau rendu côté Rust.
+- **Commentaires modifiés** dans le fil d'activité : Rust montre la version que PHP avait mise en cache, comme PHP.
+
+**Écritures nouvellement routées vers Rust** (formulaires) : couper les notifications d'une révision, le dialogue des politiques personnalisées, l'ordre des requêtes enregistrées et la désactivation des requêtes intégrées, la création et la modification des espaces, les formulaires de plans et d'étapes de build et de webhooks, la désactivation et le refus d'utilisateurs. Chacun vérifie le jeton CSRF et laisse à PHP les cas non portés avant toute écriture.
+
+**Tâches de fond** : `phab-worker` ferme maintenant les révisions par commit (`DiffusionUpdateObjectAfterCommitWorker`) : il lit le diff du commit avec `git`, crée des fichiers temporaires pour les binaires, et écrit avec l'éditeur de transactions comme acteur du commit.
+
+**Vérification** : sur une copie du stack de développement, les formulaires web (633 scénarios) et Conduit (776) ne montrent aucune différence avec PHP ; sur le stack lui-même, les pages du style par défaut n’en montrent aucune hors un emoji mal importé. Cette parité montre que Rust fait comme PHP, pas que PHP est sûr.
+
+**Non vérifié** : Lando et les bots de CI (`mozilla/code-review`) n'ont jamais été lancés contre Rust, alors que leurs méthodes d'écriture (`differential.revision.edit`, `harbormaster.*`, `differential.createinline`…) sont routées vers Rust. Seul moz-phab l'a été.
+
 ## Comment tester
 
 Le stack de développement fait tourner PHP et Rust côte à côte ; `rust/README.md`, `rust/TESTING.md` et `rust/DEPLOY.md` décrivent l'installation.
@@ -166,3 +195,9 @@ La comparaison avec PHP montre que Rust fait la même chose que PHP, pas que ce 
 - [ ] Les 123 `|safe` des templates sont-ils tous sur du contenu déjà échappé ?
 - [ ] Quand Rust reproduit un comportement discutable de PHP (jetons d'API en clair, `Access-Control-Allow-Origin: *`, cookies sans `SameSite`), corrige-t-on dans les deux, ou on garde la parité ?
 - [ ] La vérification du groupe d'e-mails Mozilla, sautée quand `bugzilla.url` vaut l'URL de développement, est-elle bien active en production ?
+- [ ] Les pages « You Shall Not Pass » dessinées par Rust révèlent-elles quoi que ce soit de plus que celles de PHP (noms dans les règles d'une politique, objets d'un espace) ?
+- [ ] Faire confiance au HTML de `cache_markupcache` écrit par PHP est-il acceptable, ou faut-il que Rust rende tout lui-même ?
+- [ ] Le lancement de `pygmentize` (arguments, entrée, délai, sortie réinjectée) est-il sûr pour du contenu arbitraire ?
+- [ ] Le compte de problèmes de configuration lu dans le cache, qui peut être périmé, est-il acceptable pour les administrateurs, ou PHP doit-il écrire une information de plus (par exemple l'heure de démarrage du pool) ?
+- [ ] Les écritures que Lando et la CI envoient doivent-elles rester routées vers Rust avant un test de contrat avec ces clients ?
+- [ ] Les 76 méthodes Conduit de lecture, aujourd'hui en mode shadow (PHP répond, Rust compare sans différence), peuvent-elles être servies par Rust ?
