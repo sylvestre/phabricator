@@ -206,10 +206,15 @@ async fn renders_git_patches() {
              (5, 'PHID-DIFF-5', NULL, 'PHID-USER-alice', 0, 0, 1, 1, 1, 'no-one', NULL, 'arc')",
         )
         .await;
-    assert!(matches!(
+    assert_eq!(
         call(&context, "differential.getrawdiff", json!({"diffID": 5})).await,
-        Response::Fallback(_)
-    ));
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "[You Shall Not Pass: Restricted Differential Diff] (Can View) You do not have \
+             permission to view this object. // By default, no one can take this action. The \
+             author of a diff can see it."
+        ))
+    );
 
     test_db.drop_databases().await;
 }

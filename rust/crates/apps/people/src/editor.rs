@@ -20,19 +20,22 @@
 //!
 //! Ported transactions: `user.disable`, `user.admin` (the web's "Make
 //! Administrator", see [`crate::web`]), and `user.approve` without effect.
-//! Left to PHP: approvals (they send mail), configured custom fields, edits
-//! the actor may not make (PHP raises policy exceptions), users without a
+//! The policy exceptions of the edits the actor may not make (disabling
+//! users without "Can Disable Users", an empty edit of another user) are
+//! answered with PHP's message on Conduit; global policies only.
+//! Left to PHP: approvals (they send mail), configured custom fields, the
+//! web's policy exceptions, users without a
 //! conduit certificate or account secret (`save()` makes them up) and
 //! users whose names are not printable ASCII (PHP lowercases name tokens
 //! with `mbstring`).
 
 use phab_auth::user::{is_plain, name_tokens as tokenize};
-use phab_conduit::{ApiRequest, MethodError, pager};
+use phab_conduit::{ApiRequest, MethodError, edit};
 use phab_core::{Phid, PhidType, php, random};
 use phab_db::editor::{self as db_editor, CONDUIT_SOURCE, TransactionRow, WEB_SOURCE};
 use phab_db::{Database, rows, worker};
 use phab_policy::loader::{self, NoExtendedObjects};
-use phab_policy::{Capability, ObjectKind, POLICY_ADMIN, PolicySubject, Viewer};
+use phab_policy::{Capability, ObjectKind, POLICY_ADMIN, POLICY_NOONE, PolicySubject, Viewer};
 use serde_json::json;
 
 /// `PhabricatorPeopleApplication`.
@@ -280,6 +283,48 @@ pub async fn can_disable_users(request: &ApiRequest<'_>) -> Result<bool, MethodE
     )?)
 }
 
+/// The policy exception of `requireApplicationCapability()` for "Can
+/// Disable Users", which the actor lacks: the application's policy is
+/// explained, as the actor sees the application. Policies other than the
+/// global ones are left to PHP.
+fn disable_rejection(request: &ApiRequest<'_>) -> Result<MethodError, MethodError> {
+    let config = &request.context.config;
+    let applications = phab_policy::ApplicationPolicies::from_config(config);
+    let policy = applications.custom_policy(APPLICATION_CLASS, DISABLE_USERS, POLICY_ADMIN);
+    let explanation = edit::global_policy_explanation(policy)
+        .ok_or_else(|| unsupported("users the actor may not disable"))?;
+    Ok(edit::policy_exception(
+        config,
+        "People",
+        (
+            "Can Disable Users",
+            "You do not have permission to disable or enable users.",
+        ),
+        &[explanation],
+    ))
+}
+
+/// The policy exception of `CAN_EDIT` on `user`, which the actor sees but
+/// may not edit: the user's edit policy (administrators for bots and
+/// mailing lists, no one for others) and its special rule.
+fn edit_rejection(request: &ApiRequest<'_>, user: &EditedUser) -> MethodError {
+    let policy = if user.is_system_agent || user.is_mailing_list {
+        POLICY_ADMIN
+    } else {
+        POLICY_NOONE
+    };
+    let explanation = edit::global_policy_explanation(policy).unwrap_or_default();
+    edit::policy_exception(
+        &request.context.config,
+        &user.user_name,
+        (
+            "Can Edit",
+            "You do not have permission to edit this object.",
+        ),
+        &[explanation, "Only you can edit your information."],
+    )
+}
+
 /// `CAN_EDIT` on a user: the user themself, or administrators for bots and
 /// mailing lists.
 fn can_edit(viewer: &Viewer, user: &EditedUser) -> bool {
@@ -330,8 +375,12 @@ async fn validate(
             && disabled != user.is_disabled
         {
             if !is_omnipotent && !can_disable_users(request).await? {
-                // A policy exception, whose message PHP builds.
-                return Err(unsupported("users the actor may not disable"));
+                // A policy exception, which Conduit answers with its
+                // message; the web's dialogs are left to PHP.
+                return Err(match source {
+                    Source::Conduit => disable_rejection(request)?,
+                    _ => unsupported("users the actor may not disable"),
+                });
             }
             if actor == user.phid {
                 errors.push("You can not enable or disable your own account.");
@@ -365,12 +414,10 @@ pub(crate) async fn plan(
 ) -> Result<Plan, MethodError> {
     match plan_from(request, user, changes, Source::Conduit).await? {
         Ok(plan) => Ok(plan),
-        Err(errors) => match errors.as_slice() {
-            [error] => Err(pager::core_error(format!(
-                "Validation errors:\n  - {error}"
-            ))),
-            _ => Err(unsupported("several validation errors")),
-        },
+        Err(errors) => {
+            let errors: Vec<String> = errors.iter().map(|error| (*error).to_owned()).collect();
+            Err(edit::validation_error(&errors))
+        }
     }
 }
 
@@ -408,7 +455,10 @@ pub(crate) async fn plan_from(
     // applyCapabilityChecks(): without transactions, the edit needs
     // CAN_EDIT; the user transactions need nothing.
     if changes.is_empty() && !can_edit(&request.viewer, &user) {
-        return Err(unsupported("edits the actor may not make"));
+        return Err(match source {
+            Source::Conduit => edit_rejection(request, &user),
+            _ => unsupported("edits the actor may not make"),
+        });
     }
 
     let mut transactions = Vec::new();

@@ -10,7 +10,7 @@ use std::fmt::Write;
 
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
 use phab_conduit::search::{self, Clauses, Constraints, IdOrder};
-use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture};
+use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture, edit};
 use phab_core::Phid;
 use phab_db::sqlx::mysql::MySqlRow;
 use phab_db::{Database, DbError, rows};
@@ -307,7 +307,7 @@ pub(crate) async fn query_diffs(
 /// `DifferentialDiffQuery::withIDs(array($id))->executeOne()`: the diff,
 /// or `None` when it doesn't exist or its revision is hidden
 /// (`willFilterPage()` drops it). A hidden diff without a revision raises
-/// a policy exception, which is left to PHP.
+/// a policy exception ([`rejection()`]).
 pub(crate) async fn execute_one(
     request: &ApiRequest<'_>,
     id: i64,
@@ -323,20 +323,118 @@ pub(crate) async fn execute_one(
     if let Some(diff) = found.into_iter().next() {
         return Ok(Some(diff));
     }
-    let database = &request.context.database;
-    let sql = format!(
-        "SELECT revisionID FROM {} WHERE id = ?",
-        database.table("differential", "differential_diff")
-    );
-    if let Some(row) = phab_db::sqlx::query(&sql)
-        .bind(id)
-        .fetch_optional(database.pool())
-        .await?
-        && rows::opt_int(&row, "revisionID")?.unwrap_or(0) == 0
-    {
-        return Err(MethodError::Unsupported("a diff the viewer can't see"));
+    let row = load_row(&request.context.database, ("id", json!(id))).await?;
+    match row {
+        Some(row) if row.revision_id.unwrap_or(0) == 0 => Err(rejection(request, &row).await?),
+        _ => Ok(None),
     }
-    Ok(None)
+}
+
+/// `DifferentialDiffQuery::withPHIDs(array($phid))->executeOne()`, as the
+/// `update` transaction's validation runs it: `Ok(true)` for a visible
+/// diff, `Ok(false)` for one which doesn't exist or whose revision is
+/// hidden, the policy exception of a hidden diff without a revision.
+pub(crate) async fn execute_one_by_phid(
+    request: &ApiRequest<'_>,
+    phid: &str,
+) -> Result<bool, MethodError> {
+    if !visible_diffs(request, &[Phid::new(phid)]).await?.is_empty() {
+        return Ok(true);
+    }
+    let row = load_row(&request.context.database, ("phid", json!(phid))).await?;
+    match row {
+        Some(row) if row.revision_id.unwrap_or(0) == 0 => Err(rejection(request, &row).await?),
+        _ => Ok(false),
+    }
+}
+
+/// The diff whose `column` is `value`, whoever sees it.
+async fn load_row(
+    database: &Database,
+    (column, value): (&str, Value),
+) -> Result<Option<DiffRow>, MethodError> {
+    let mut clauses = Clauses::default();
+    clauses.in_list(column, [value]);
+    let sql = clauses.sql(
+        &format!(
+            "SELECT {COLUMNS} FROM {}",
+            database.table("differential", "differential_diff")
+        ),
+        "",
+    );
+    let row = clauses
+        .bind(phab_db::sqlx::query(&sql))
+        .fetch_optional(database.pool())
+        .await?;
+    Ok(row.as_ref().map(DiffRow::from_row).transpose()?)
+}
+
+/// The policy exception `rejectObject()` raises for `CAN_VIEW` of a diff
+/// without a revision whose own view policy the viewer fails: the policy
+/// filter checks it before the repository's extended policy. It is titled
+/// after the restricted handle, explains the view policy opaquely and
+/// gives the diff's special rule. Diffs hidden by their repository alone
+/// and policies of other kinds are left to PHP.
+pub(crate) async fn rejection(
+    request: &ApiRequest<'_>,
+    row: &DiffRow,
+) -> Result<MethodError, MethodError> {
+    let hidden = || MethodError::Unsupported("a diff the viewer can't see");
+    let context = request.context;
+    let database = &context.database;
+    let viewer = &request.viewer;
+    if viewer.phid.is_none() {
+        return Err(hidden());
+    }
+    let mut subject = row.subject();
+    subject.extended.clear();
+    let refs = [&subject];
+    let facts = phab_policy::loader::load_facts(
+        database,
+        &context.config,
+        viewer,
+        &refs,
+        &Repositories { database },
+        request.now,
+    )
+    .await
+    .map_err(MethodError::internal)?;
+    let passed = phab_policy::filter(viewer, &refs, &[Capability::VIEW], &facts)
+        .map_err(MethodError::internal)?;
+    if passed.first().copied().unwrap_or(true) {
+        return Err(hidden());
+    }
+    let policy = row.view_policy.as_str();
+    let explanation = match edit::global_policy_explanation(policy) {
+        Some(explanation) => explanation.to_owned(),
+        None if policy.starts_with("PHID-USER-") => {
+            let users = phab_auth::user::load_users_by_phid(database, &[Phid::new(policy)]).await?;
+            let user = users.first().ok_or_else(hidden)?;
+            let full_name = if user.real_name.is_empty() {
+                user.user_name.clone()
+            } else {
+                format!("{} ({})", user.user_name, user.real_name)
+            };
+            format!("{full_name} can take this action.")
+        }
+        None if policy.starts_with("PHID-PROJ-") => "Members of a particular project can take \
+                                                    this action. (You can not see this object, \
+                                                    so the name of this project is restricted.)"
+            .to_owned(),
+        None if policy.starts_with("PHID-PLCY-") => {
+            "This object has a custom policy controlling who can take this action.".to_owned()
+        }
+        None => return Err(hidden()),
+    };
+    Ok(edit::policy_exception(
+        &context.config,
+        "Restricted Differential Diff",
+        (
+            "Can View",
+            "You do not have permission to view this object.",
+        ),
+        &[&explanation, "The author of a diff can see it."],
+    ))
 }
 
 /// A diff the viewer may see, as the web pages show it.

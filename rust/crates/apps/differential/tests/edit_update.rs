@@ -894,16 +894,21 @@ async fn updates_wip_revisions_like_moz_phab() {
         ]
     );
 
-    // Changes planned already: moz-phab plans them in a second call.
+    // Changes planned already: PHP refuses (with the text of "Request
+    // Review"); moz-phab plans them in a second call.
     test_db
         .execute(
             "UPDATE `{ns}_differential`.differential_diff SET revisionID = NULL WHERE id = 101",
         )
         .await;
-    assert!(matches!(
+    assert_eq!(
         edit(&context, ALICE, params).await,
-        Response::Fallback(_)
-    ));
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "Validation errors:\n  - You can not request review of this revision because this \
+             revision is already under review and the action would have no effect."
+        ))
+    );
 }
 
 /// The same of a draft, through the API (PHI346), and the next submit
@@ -986,26 +991,70 @@ async fn leaves_the_rest_to_php() {
         return;
     };
     let update = |diff: &str| json!({"type": "update", "value": diff});
-    let refused = [
+    let title = "Revisions must have a title.";
+    let refusals = [
         // Attached to another revision.
-        json!({"objectIdentifier": "D1", "transactions": [update("PHID-DIFF-2")]}),
-        // An update with a review.
-        json!({"objectIdentifier": "D1", "transactions": [
-            update("PHID-DIFF-new"), {"type": "accept", "value": true}]}),
+        (
+            json!({"objectIdentifier": "D1", "transactions": [update("PHID-DIFF-2")]}),
+            "You can not update this revision with the specified diff (\"PHID-DIFF-2\") because \
+             the diff is already attached to another revision.",
+        ),
+        // An update with a review of one's own revision.
+        (
+            json!({"objectIdentifier": "D1", "transactions": [
+                update("PHID-DIFF-new"), {"type": "accept", "value": true}]}),
+            "You can not accept this revision because you are the revision author. You can \
+             only accept revisions you do not own. You can change this behavior by adjusting \
+             the \"differential.allow-self-accept\" setting in Config.",
+        ),
         // Unknown diffs.
-        json!({"objectIdentifier": "D1", "transactions": [update("PHID-DIFF-none")]}),
+        (
+            json!({"objectIdentifier": "D1", "transactions": [update("PHID-DIFF-none")]}),
+            "Specified diff (\"PHID-DIFF-none\") does not exist.",
+        ),
         // A summary PHP reads as a commit message field.
-        json!({"objectIdentifier": "D1", "transactions": [
-            {"type": "summary", "value": "Fixes it.\nTest Plan: none"}]}),
+        (
+            json!({"objectIdentifier": "D1", "transactions": [
+                {"type": "summary", "value": "Fixes it.\nTest Plan: none"}]}),
+            "The value you have entered in \"Summary\" can not be parsed unambiguously when \
+             rendered in a commit message. Edit the message so that keywords like \"Summary:\" \
+             and \"Test Plan:\" do not appear at the beginning of lines. Parsed keys: testPlan.",
+        ),
         // New revisions without a test plan, a diff or a title.
-        json!({"transactions": [update("PHID-DIFF-new"), {"type": "title", "value": "T"}]}),
-        json!({"transactions": [{"type": "title", "value": "T"},
-            {"type": "testPlan", "value": "P"}]}),
-        json!({"transactions": [update("PHID-DIFF-new"), {"type": "testPlan", "value": "P"}]}),
+        (
+            json!({"transactions": [update("PHID-DIFF-new"), {"type": "title", "value": "T"}]}),
+            "You must provide a test plan. Describe the actions you performed to verify the \
+             behavior of this change.",
+        ),
+        (
+            json!({"transactions": [{"type": "title", "value": "T"},
+                {"type": "testPlan", "value": "P"}]}),
+            "You must specify an initial diff when creating a revision.",
+        ),
+        (
+            json!({"transactions": [update("PHID-DIFF-new"),
+                {"type": "testPlan", "value": "P"}]}),
+            title,
+        ),
         // An empty title, the same as a new revision's: PHP validates it
-        // all the same ("Revisions must have a title.").
-        json!({"transactions": [update("PHID-DIFF-new"), {"type": "title", "value": ""},
-            {"type": "testPlan", "value": "P"}]}),
+        // all the same.
+        (
+            json!({"transactions": [update("PHID-DIFF-new"), {"type": "title", "value": ""},
+                {"type": "testPlan", "value": "P"}]}),
+            title,
+        ),
+    ];
+    for (params, error) in refusals {
+        assert_eq!(
+            edit(&context, ALICE, params.clone()).await,
+            Response::Envelope(Envelope::error(
+                "ERR-CONDUIT-CORE",
+                format!("Validation errors:\n  - {error}")
+            )),
+            "{params}"
+        );
+    }
+    let refused = [
         // Files in new revisions, and comments.
         creation(&[json!({"type": "comment", "value": "Hi"})]),
         json!({"transactions": [update("PHID-DIFF-new"), {"type": "title", "value": "T"},
@@ -1024,11 +1073,16 @@ async fn leaves_the_rest_to_php() {
             "{params}"
         );
     }
-    // Bob can't see Alice's diff.
-    assert!(matches!(
+    // Bob can't see Alice's diff: the policy exception.
+    assert_eq!(
         edit(&context, BOB, creation(&[])).await,
-        Response::Fallback(_)
-    ));
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "[You Shall Not Pass: Restricted Differential Diff] (Can View) You do not have \
+             permission to view this object. // alice (Alice) can take this action. The author \
+             of a diff can see it."
+        ))
+    );
     assert_eq!(
         values(
             &test_db,

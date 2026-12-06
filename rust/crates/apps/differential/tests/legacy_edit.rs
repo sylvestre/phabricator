@@ -419,8 +419,14 @@ async fn closes_through_the_editor() {
         ("ERR_NOT_FOUND".to_owned(), json!("Revision was not found."))
     );
     // D1 isn't accepted: PHP refuses to close it.
-    assert!(matches!(
-        close(json!({"revisionID": 1})).await,
-        Response::Fallback(_)
-    ));
+    assert_eq!(
+        error(close(json!({"revisionID": 1})).await),
+        (
+            "ERR-CONDUIT-CORE".to_owned(),
+            json!(
+                "Validation errors:\n  - You can not close this revision because it has not \
+                 been accepted. Revisions must be accepted before they can be closed."
+            )
+        )
+    );
 }

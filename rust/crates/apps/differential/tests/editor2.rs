@@ -239,12 +239,24 @@ async fn closes_like_php() {
         ]
     );
     // Closing it again, or closing a revision which isn't accepted, is
-    // refused by PHP; so is closing someone else's.
-    for (token, id) in [(ALICE, "D1"), (ALICE, "D2"), (BOB, "D2")] {
+    // refused; someone else's is refused as not accepted first.
+    let closed = "You can not close this revision because it has already been closed. Only \
+                  open revisions can be closed.";
+    let not_accepted = "You can not close this revision because it has not been accepted. \
+                        Revisions must be accepted before they can be closed.";
+    for (token, id, error) in [
+        (ALICE, "D1", closed),
+        (ALICE, "D2", not_accepted),
+        (BOB, "D2", not_accepted),
+    ] {
         let params =
             json!({"objectIdentifier": id, "transactions": [{"type": "close", "value": true}]});
-        assert!(
-            matches!(edit(&context, token, params).await, Response::Fallback(_)),
+        assert_eq!(
+            edit(&context, token, params).await,
+            Response::Envelope(phab_conduit::Envelope::error(
+                "ERR-CONDUIT-CORE",
+                format!("Validation errors:\n  - {error}")
+            )),
             "{id}"
         );
     }
@@ -689,7 +701,25 @@ async fn updates_revisions_with_arc_fields() {
             (text("core:comment"), text("null")),
         ]
     );
+    // The new diff is D2's now: refused, once the diff's description is
+    // saved.
+    let params = json!({"id": 1, "diffid": 101, "fields": {
+        "reviewerPHIDs": [],
+    }, "message": "Update."});
+    assert_eq!(
+        invoke(&context, "differential.updaterevision", ALICE, params).await,
+        Response::Envelope(phab_conduit::Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "Validation errors:\n  - You can not update this revision with the specified diff \
+             (\"PHID-DIFF-new\") because the diff is already attached to another revision."
+        ))
+    );
     // A reviewer edit with effect, with the new diff, is still PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET revisionID = NULL WHERE id = 101",
+        )
+        .await;
     let params = json!({"id": 1, "diffid": 101, "fields": {
         "reviewerPHIDs": [],
     }, "message": "Update."});

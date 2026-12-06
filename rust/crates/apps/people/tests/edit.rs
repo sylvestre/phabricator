@@ -229,16 +229,35 @@ async fn edits_users_like_php() {
     let edit = |identifier: Value, transactions: Value| json!({"objectIdentifier": identifier, "transactions": transactions});
     let disable = |value: bool| json!([{"type": "disabled", "value": value}]);
 
-    // Bob may not disable users: PHP raises a policy exception.
-    fallback(
-        &context,
-        BOB,
-        "user.edit",
-        edit(json!("PHID-USER-alice"), disable(true)),
-    )
-    .await;
+    // Bob may not disable users: PHP raises a policy exception, whose
+    // message Conduit answers.
+    let disable_rejection = (
+        "ERR-CONDUIT-CORE".to_owned(),
+        "[You Shall Not Pass: People] (Can Disable Users) You do not have permission to \
+         disable or enable users. // Administrators can take this action."
+            .to_owned(),
+    );
+    assert_eq!(
+        error(
+            &context,
+            BOB,
+            "user.edit",
+            edit(json!("PHID-USER-alice"), disable(true)),
+        )
+        .await,
+        disable_rejection
+    );
     // Nor edit someone else without transactions (CAN_EDIT).
-    fallback(&context, BOB, "user.edit", edit(json!(3), json!([]))).await;
+    assert_eq!(
+        error(&context, BOB, "user.edit", edit(json!(3), json!([]))).await,
+        (
+            "ERR-CONDUIT-CORE".to_owned(),
+            "[You Shall Not Pass: alice] (Can Edit) You do not have permission to edit this \
+             object. // By default, no one can take this action. Only you can edit your \
+             information."
+                .to_owned()
+        )
+    );
     // Left to PHP: custom fields, usernames, creating users, repeated types.
     for params in [
         edit(json!(1), json!([{"type": "title", "value": "Boss"}])),
@@ -380,13 +399,17 @@ async fn edits_users_like_php() {
     // Bob "enables" Carol... who is disabled: he may not. Enabling Bob,
     // who is enabled, has no effect, which anyone may do: the user is
     // saved all the same.
-    fallback(
-        &context,
-        BOB,
-        "user.edit",
-        edit(json!("PHID-USER-carol"), disable(false)),
-    )
-    .await;
+    assert_eq!(
+        error(
+            &context,
+            BOB,
+            "user.edit",
+            edit(json!("PHID-USER-carol"), disable(false)),
+        )
+        .await,
+        disable_rejection
+    );
+    assert_eq!(transactions(&test_db).await.len(), 1);
     let result = answer(
         &context,
         BOB,

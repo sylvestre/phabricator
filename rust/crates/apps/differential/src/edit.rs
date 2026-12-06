@@ -74,6 +74,7 @@ mod merge_checks;
 mod monograms;
 pub mod mute;
 mod policies;
+mod refusals;
 mod reverts;
 mod reviewers;
 mod stack;
@@ -3302,6 +3303,11 @@ async fn plan(
     editor: Editor,
 ) -> Result<Plan, MethodError> {
     let is_new = is_creation(request)?;
+    // PHP's refusals of Conduit edits come before anything else of the
+    // editor.
+    if editor.source == Source::Conduit && editor.acting_as.is_none() {
+        refusals::check(request, is_new).await?;
+    }
     let wanted = wanted(request, (is_new, editor.drafts), &editor.source)?;
     plan_wanted(request, finder, editor, (wanted, is_new)).await
 }

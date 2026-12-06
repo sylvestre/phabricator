@@ -252,6 +252,50 @@ pub fn validation_error(errors: &[String]) -> MethodError {
     pager::core_error(message)
 }
 
+/// The `PhabricatorPolicyException` of `rejectObject()` or
+/// `requireApplicationCapability()`, which Conduit answers with its
+/// message: `[<denied>: <object>] (<capability>) <rejection> // <details>`,
+/// "Access Denied" with `phabricator.serious-business`, the details (the
+/// policy's explanation, then the object's special rules) joined by
+/// spaces. `capability` is `getCapabilityName()` and
+/// `describeCapabilityRejection()`.
+pub fn policy_exception(
+    config: &phab_core::Config,
+    object_name: &str,
+    (capability_name, rejection): (&str, &str),
+    details: &[&str],
+) -> MethodError {
+    let denied = if config.truthy("phabricator.serious-business") {
+        "Access Denied"
+    } else {
+        "You Shall Not Pass"
+    };
+    let details: Vec<&str> = details
+        .iter()
+        .copied()
+        .filter(|detail| !detail.is_empty())
+        .collect();
+    pager::core_error(format!(
+        "[{denied}: {object_name}] ({capability_name}) {rejection} // {}",
+        details.join(" ")
+    ))
+}
+
+/// `getPolicyExplanation()` and `getOpaquePolicyExplanation()` of the
+/// global policies, which say the same; `None` for the others.
+pub fn global_policy_explanation(policy: &str) -> Option<&'static str> {
+    Some(match policy {
+        "public" => {
+            "This object is public and can be viewed by anyone, even if they do not have an \
+             account on this server."
+        }
+        "users" => "Logged in users can take this action.",
+        "admin" => "Administrators can take this action.",
+        "no-one" => "By default, no one can take this action.",
+        _ => return None,
+    })
+}
+
 /// `isEmptyTextTransaction()`: whether the field is empty once the
 /// transactions apply (the last one wins).
 pub fn is_empty_text(current: Option<&str>, new_values: &[&str]) -> bool {
@@ -464,6 +508,35 @@ mod tests {
             validation_error(&["A.".to_owned(), "B.".to_owned()]),
             pager::core_error("Validation errors:\n  - A.\n  - B.".to_owned())
         );
+    }
+
+    #[test]
+    fn words_policy_exceptions_like_php() {
+        let mut config = phab_core::Config::default();
+        let rejection = (
+            "Can Disable Users",
+            "You do not have permission to disable or enable users.",
+        );
+        let admin = global_policy_explanation("admin").unwrap_or_default();
+        assert_eq!(
+            policy_exception(&config, "People", rejection, &[admin, ""]),
+            pager::core_error(
+                "[You Shall Not Pass: People] (Can Disable Users) You do not have permission \
+                 to disable or enable users. // Administrators can take this action."
+                    .to_owned()
+            )
+        );
+        config.push_layer(
+            "test",
+            [("phabricator.serious-business".to_owned(), json!(true))]
+                .into_iter()
+                .collect(),
+        );
+        assert_eq!(
+            policy_exception(&config, "bob", ("Can Edit", "No."), &[]),
+            pager::core_error("[Access Denied: bob] (Can Edit) No. // ".to_owned())
+        );
+        assert_eq!(global_policy_explanation("PHID-PROJ-x"), None);
     }
 
     #[test]

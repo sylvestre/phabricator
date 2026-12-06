@@ -64,6 +64,24 @@ async fn edit(context: &Context, params: Value) -> Response {
     .response
 }
 
+/// The validation errors PHP refuses the edit with, as Conduit answers
+/// them.
+fn refused(response: &Response, errors: &[&str]) -> bool {
+    let mut message = "Validation errors:".to_owned();
+    for error in errors {
+        message.push_str("\n  - ");
+        message.push_str(error);
+    }
+    matches!(
+        response,
+        Response::Envelope(Envelope {
+            error_code: Some(code),
+            error_info: Some(info),
+            ..
+        }) if code == "ERR-CONDUIT-CORE" && *info == message
+    )
+}
+
 fn comment(text: &str) -> Value {
     json!({"objectIdentifier": "D1", "transactions": [{"type": "comment", "value": text}]})
 }
@@ -213,7 +231,6 @@ async fn leaves_the_rest_to_php() {
         comment("See {F1}."),
         comment("   "),
         json!({"objectIdentifier": "D2", "transactions": [{"type": "comment", "value": "Hi"}]}),
-        json!({"transactions": [{"type": "comment", "value": "New"}]}),
         json!({"objectIdentifier": "D1", "transactions": [{"type": "reviewers", "value": []}]}),
     ] {
         assert!(
@@ -221,6 +238,20 @@ async fn leaves_the_rest_to_php() {
             "{params}"
         );
     }
+    // A new revision needs a test plan, a title and a diff.
+    assert!(refused(
+        &edit(
+            &context,
+            json!({"transactions": [{"type": "comment", "value": "New"}]})
+        )
+        .await,
+        &[
+            "You must provide a test plan. Describe the actions you performed to verify the \
+             behavior of this change.",
+            "Revisions must have a title.",
+            "You must specify an initial diff when creating a revision.",
+        ]
+    ));
     // Nothing was written.
     let sql = format!(
         "SELECT COUNT(*) AS n FROM `{}_differential`.differential_transaction",
@@ -474,14 +505,14 @@ async fn accepts_and_updates_the_status() {
             ]
         )
     );
-    // Accepting again is refused, by PHP.
-    assert!(matches!(
-        edit(
+    // Accepting again is refused.
+    assert!(refused(
+        &edit(
             &context,
             json!({"objectIdentifier": "D1", "transactions": [{"type": "accept", "value": true}]})
         )
         .await,
-        Response::Fallback(_)
+        &["You can not accept this revision because you have already accepted it."]
     ));
 
     test_db.drop_databases().await;
@@ -574,12 +605,28 @@ async fn resigns() {
         reviewers[0].1,
         "resigned PHID-DIFF-1 PHID-USER-bob {\"sticky\":null}"
     );
-    // Resigning twice is refused, by PHP; Bob doesn't own D1 either.
-    for kind in ["resign", "plan-changes", "abandon"] {
+    // Resigning twice is refused; Bob doesn't own D1 either.
+    for (kind, error) in [
+        (
+            "resign",
+            "You can not resign from this revision because you have already resigned.",
+        ),
+        (
+            "plan-changes",
+            "You can not plan changes to this revision because you do not own it. Only the \
+             author of a revision can plan changes to it.",
+        ),
+        (
+            "abandon",
+            "You can not abandon this revision because you are not the author. You can only \
+             abandon revisions you own. You can change this behavior by adjusting the \
+             \"differential.always-allow-abandon\" setting in Config.",
+        ),
+    ] {
         let params =
             json!({"objectIdentifier": "D1", "transactions": [{"type": kind, "value": true}]});
         assert!(
-            matches!(edit(&context, params.clone()).await, Response::Fallback(_)),
+            refused(&edit(&context, params.clone()).await, &[error]),
             "{params}"
         );
     }
@@ -623,13 +670,16 @@ async fn takes_author_actions() {
         ]
     );
     // An abandoned revision can't be abandoned again.
-    assert!(matches!(
-        edit(
+    assert!(refused(
+        &edit(
             &context,
             json!({"objectIdentifier": "D1", "transactions": [{"type": "abandon", "value": true}]})
         )
         .await,
-        Response::Fallback(_)
+        &[
+            "You can not abandon this revision because it has already been closed. Only open \
+             revisions can be abandoned."
+        ]
     ));
 
     test_db.drop_databases().await;
@@ -989,7 +1039,8 @@ async fn edits_reviewers() {
                dateModified, conduitCertificate, isSystemAgent, isDisabled, isAdmin, \
                isEmailVerified, isApproved, accountSecret, isEnrolledInMultiFactor, \
                isMailingList) VALUES \
-             (10, 'PHID-USER-erin', 'erin', 'Erin', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0)",
+             (10, 'PHID-USER-erin', 'erin', 'Erin', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0), \
+             (11, 'PHID-USER-alice', 'alice', 'Alice', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0)",
         )
         .await;
     let reviewers = |kind: &str, value: Value| json!({"objectIdentifier": "D1", "transactions": [{"type": kind, "value": value}]});
@@ -1035,13 +1086,27 @@ async fn edits_reviewers() {
             .expect("stamps")
             .contains(&json!({"type": "phid", "key": "removed", "value": ["PHID-USER-erin"]}))
     );
-    // The author, unknown users and edits without effect are PHP's.
-    for value in [
-        json!(["PHID-USER-alice"]),
-        json!(["PHID-USER-nobody"]),
-        json!(["PHID-USER-bob"]),
-        json!(["erin"]),
+    // The author and unknown users are refused; edits without effect and
+    // names are PHP's.
+    for (value, error) in [
+        (
+            "PHID-USER-alice",
+            "The author of a revision can not be a reviewer.",
+        ),
+        (
+            "PHID-USER-nobody",
+            "Reviewer \"PHID-USER-nobody\" is not a valid object.",
+        ),
     ] {
+        assert!(
+            refused(
+                &edit(&context, reviewers("reviewers.add", json!([value]))).await,
+                &[error]
+            ),
+            "{value}"
+        );
+    }
+    for value in [json!(["PHID-USER-bob"]), json!(["erin"])] {
         assert!(
             matches!(
                 edit(&context, reviewers("reviewers.add", value.clone())).await,

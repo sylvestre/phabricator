@@ -134,8 +134,17 @@ fn parse_corpus(corpus: &str, fields: &[Field]) -> (Vec<(Field, String)>, Vec<St
 /// other than the title and the summary it falls back to. A "Summary:"
 /// label counts. Texts with carriage returns are left to PHP.
 pub(crate) fn names_fields(config: &phab_core::Config, text: &str) -> Result<bool, MethodError> {
+    Ok(!named_field_keys(config, text)?.is_empty())
+}
+
+/// The keys of the fields [`names_fields()`] finds, which PHP's error
+/// lists ("Parsed keys: ..."), in the order they first appear.
+pub(crate) fn named_field_keys(
+    config: &phab_core::Config,
+    text: &str,
+) -> Result<Vec<&'static str>, MethodError> {
     if text.is_empty() {
-        return Ok(false);
+        return Ok(Vec::new());
     }
     if text.contains('\r') {
         return Err(MethodError::Unsupported("texts with carriage returns"));
@@ -143,12 +152,6 @@ pub(crate) fn names_fields(config: &phab_core::Config, text: &str) -> Result<boo
     let fields = fields::enabled_fields(config)?;
     let corpus = format!("<placeholder>\n{text}");
     let (texts, _) = parse_corpus(&corpus, &fields);
-    if texts
-        .iter()
-        .any(|(field, _)| !matches!(field, Field::Title | Field::Summary))
-    {
-        return Ok(true);
-    }
     // A labeled summary keeps its key, which PHP reports; the one after
     // the title's blank line doesn't.
     let labels: Vec<String> = Field::Summary
@@ -162,7 +165,12 @@ pub(crate) fn names_fields(config: &phab_core::Config, text: &str) -> Result<boo
             line.split_once(':')
                 .is_some_and(|(label, _)| labels.contains(&label.to_ascii_lowercase()))
         });
-    Ok(labeled)
+    Ok(texts
+        .iter()
+        .map(|(field, _)| *field)
+        .filter(|field| *field != Field::Title && (*field != Field::Summary || labeled))
+        .map(Field::key)
+        .collect())
 }
 
 /// A parsed field value.
