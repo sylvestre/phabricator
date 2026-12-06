@@ -107,7 +107,8 @@ async fn load<S: WebState>(
         .ok_or(PageError::NotFound)?;
     let diff = match crate::diff_page::load_diff(state, viewer, changeset.diff_id).await {
         Ok(diff) => diff,
-        Err(PageError::PolicyDenied) => return Err(PageError::NotFound),
+        // The changeset query drops the changesets of hidden diffs.
+        Err(PageError::PolicyDenied | PageError::Rejected(_)) => return Err(PageError::NotFound),
         Err(error) => return Err(error),
     };
     Ok((changeset, diff))

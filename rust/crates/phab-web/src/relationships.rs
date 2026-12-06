@@ -129,18 +129,20 @@ async fn load<S: WebState>(
     }
     let database = state.database();
     let as_viewer = viewer.user.viewer();
-    let found = storage::load_revisions(database, std::slice::from_ref(&phid)).await?;
-    let revision =
-        storage::visible_revisions(database, state.config(), &as_viewer, found, state.now())
-            .await
-            .map_err(internal)?
-            .pop()
-            .ok_or(PageError::NotFound)?;
+    let revision = storage::load_revisions(database, std::slice::from_ref(&phid))
+        .await?
+        .pop()
+        .ok_or(PageError::NotFound)?;
+    let revision = crate::revision::visible_or_rejected(state, viewer, revision, || {
+        crate::error_pages::Controller::new(&system::search::SEARCH_DIALOG, "/search/")
+    })
+    .await?;
     let can_edit = storage::can_edit(database, state.config(), &as_viewer, &revision, state.now())
         .await
         .map_err(internal)?;
     if !can_edit {
-        return Err(PageError::NotFound);
+        // PHP explains the edit policy.
+        return Err(PageError::Fallback("revisions the viewer can't edit"));
     }
     // `isEnabledForObject()` of the relationship and of its source.
     if !harbormaster::can_use(state, viewer, application::DIFFERENTIAL).await? {
@@ -824,7 +826,12 @@ pub(crate) async fn source<S: WebState>(
     match load(state, &viewer, (&key, &phid)).await {
         Ok(_) => {}
         // PHP's 404 and policy pages, which Rust doesn't answer as JSON.
-        Err(PageError::NotFound | PageError::PolicyDenied | PageError::Roadblock(_)) => {
+        Err(
+            PageError::NotFound
+            | PageError::PolicyDenied
+            | PageError::Rejected(_)
+            | PageError::Roadblock(_),
+        ) => {
             return Err(PageError::Fallback("relationships which don't load"));
         }
         Err(other) => return Err(other),

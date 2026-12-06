@@ -411,9 +411,9 @@ async fn home_and_policies(fixture: &Fixture) {
         page
     );
 
-    // A repository the viewer can't see, as PHP's policy exception.
+    // A repository the viewer can't see: the policy exception.
     let response = get(fixture, "/diffusion/SEC/", ALICE).await;
-    check_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    check_eq!(response.status(), StatusCode::FORBIDDEN);
     let page = self::page(fixture, "/diffusion/SEC/", ROOT).await;
     check!(page.contains("Secret"), page);
     check_eq!(
@@ -603,7 +603,7 @@ async fn commits(fixture: &Fixture) {
     fallback(fixture, &format!("/rGIT{C2}?diff=1")).await;
     check_eq!(
         get(fixture, &format!("/rSEC{C2}"), ALICE).await.status(),
-        StatusCode::MISDIRECTED_REQUEST
+        StatusCode::FORBIDDEN
     );
 }
 
@@ -1183,7 +1183,11 @@ async fn uris_refs_and_lint(fixture: &Fixture) {
         fallback(fixture, "/diffusion/GIT/lint/?lint=E1").await,
         "the details of a lint code"
     );
-    fallback(fixture, "/diffusion/SEC/lint/").await;
+    // The policy exception of a repository Alice can't see.
+    check_eq!(
+        get(fixture, "/diffusion/SEC/lint/", ALICE).await.status(),
+        StatusCode::FORBIDDEN
+    );
 }
 
 /// The Ajax endpoints: documents, inline diffs and the path services.

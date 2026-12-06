@@ -640,7 +640,7 @@ async fn transcripts(test_db: &TestDatabase) {
     );
     assert_eq!(
         status(test_db, "/herald/transcript/2/", ALICE).await,
-        StatusCode::MISDIRECTED_REQUEST
+        StatusCode::FORBIDDEN
     );
     assert_eq!(
         status(test_db, "/herald/transcript/9/", ALICE).await,
@@ -675,8 +675,10 @@ async fn forms(test_db: &TestDatabase) {
     assert!(page.contains("Really enable this rule?"), "{page}");
     assert!(page.contains("Enable Rule</button>"), "{page}");
     assert_eq!(
-        fallback(test_db, "/herald/disable/1/disable/", ALICE).await,
-        "policy exceptions"
+        get(test_db, "/herald/disable/1/disable/", Some(ALICE))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
     for path in [
         "/herald/disable/0/disable/",

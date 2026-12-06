@@ -151,19 +151,28 @@ impl Context {
             .await
             .map_err(|error| Box::new(PageError::from(error).into_response()))?;
         let Some(found) = found.into_values().next() else {
-            return Err(Box::new(PageError::NotFound.into_response()));
+            // `loadDiffusionContext()` required the repository's styles.
+            return Err(Box::new(crate::error_pages::not_found_requiring(&[
+                "diffusion-repository-css",
+            ])));
         };
-        let repository = repository::visible(
+        let visible = repository::visible(
             database,
             state.config(),
             &viewer.user.viewer(),
-            vec![found],
+            vec![found.clone()],
             state.now(),
         )
         .await
         .map_err(|error| Box::new(harbormaster::internal(error).into_response()))?
-        .pop()
-        .ok_or_else(|| Box::new(PageError::PolicyDenied.into_response()))?;
+        .pop();
+        // `DiffusionRequest::newFromDictionary()` raises the policy
+        // exception, after `loadDiffusionContext()` required the styles.
+        let Some(repository) = visible else {
+            return Err(Box::new(
+                view_rejection(state, &found).await.into_response(),
+            ));
+        };
 
         // getCanonicalPath(): the repository's own prefix.
         if matches!(prefix, Prefix::Source | Prefix::Diffusion) {
@@ -483,6 +492,27 @@ impl Context {
     fn shell<S: WebState>(&self, state: &S, viewer: &WebUser, title: &str) -> crate::Shell {
         crate::Shell::for_user(state.config(), viewer, title, &self.current)
     }
+}
+
+/// The policy exception of a repository the viewer can't see, which
+/// `DiffusionRequest::newFromDictionary()` raises after
+/// `loadDiffusionContext()` required the repository's styles.
+async fn view_rejection<S: WebState>(state: &S, repository: &Repository) -> PageError {
+    let view_policy = repository
+        .subject()
+        .policies
+        .get(&phab_policy::Capability::VIEW)
+        .filter(|policy| !policy.is_empty())
+        .map_or("users", String::as_str);
+    crate::error_pages::view_rejection(
+        state,
+        "Repository",
+        view_policy,
+        &[],
+        crate::error_pages::Controller::new(&dialogs::DIFFUSION_DIALOG, "/diffusion/")
+            .requiring(&["diffusion-repository-css"]),
+    )
+    .await
 }
 
 /// What a generated URI changes from the page's (`null` keeps it).

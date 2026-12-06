@@ -137,17 +137,13 @@ async fn editable_revision<S: WebState>(
         .await?
         .pop()
         .ok_or(PageError::NotFound)?;
-    let revision = storage::visible_revisions(
-        database,
-        state.config(),
-        &as_viewer,
-        vec![revision],
-        state.now(),
-    )
-    .await
-    .map_err(internal)?
-    .pop()
-    .ok_or(PageError::Fallback("revisions the viewer can't see"))?;
+    let revision = crate::revision::visible_or_rejected(state, viewer, revision, || {
+        crate::error_pages::Controller::new(
+            &crate::phui::page::DIFFERENTIAL_DIALOG,
+            "/differential/",
+        )
+    })
+    .await?;
     let can_edit = storage::can_edit(database, state.config(), &as_viewer, &revision, state.now())
         .await
         .map_err(internal)?;

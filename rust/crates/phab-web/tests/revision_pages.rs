@@ -260,7 +260,7 @@ async fn small_revision_pages() {
         .await,
         "a transaction of an object not ported"
     );
-    // Only Alice sees D2.
+    // Only Alice sees D2: the policy exception.
     assert_eq!(
         get(
             &test_db,
@@ -269,7 +269,7 @@ async fn small_revision_pages() {
         )
         .await
         .status(),
-        StatusCode::NOT_FOUND
+        StatusCode::FORBIDDEN
     );
     page(
         &test_db,
@@ -307,8 +307,10 @@ async fn small_revision_pages() {
     let for_bob = page(&test_db, "/differential/revision/inlines/1/", BOB).await;
     assert!(for_bob.contains("Only for Bob"), "{for_bob}");
     assert_eq!(
-        fallback(&test_db, "/differential/revision/inlines/2/", BOB).await,
-        "policy exceptions"
+        get(&test_db, "/differential/revision/inlines/2/", BOB)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
     assert_eq!(
         get(&test_db, "/differential/revision/inlines/9/", BOB)
@@ -338,8 +340,10 @@ async fn small_revision_pages() {
         "{empty}"
     );
     assert_eq!(
-        fallback(&test_db, "/differential/revision/paths/2/", BOB).await,
-        "policy exceptions"
+        get(&test_db, "/differential/revision/paths/2/", BOB)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
 }
 

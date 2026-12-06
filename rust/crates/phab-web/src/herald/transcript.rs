@@ -609,7 +609,7 @@ async fn render<S: WebState>(
     // The object query rejects the transcript, which raises a policy
     // exception.
     if harbormaster::handle(&object_handle, &object).uri.is_none() {
-        return Err(PageError::PolicyDenied);
+        return Err(view_rejection(state, transcript_controller()).await);
     }
     let view: &'static str = match view {
         None => "rules",
@@ -1222,8 +1222,8 @@ async fn phabricator<S: WebState>(
     let object = Phid::new(transcript.row.object_phid.as_str());
     let object_handle = load_handles(state, &scope, std::slice::from_ref(&object)).await?;
     if harbormaster::handle(&object_handle, &object).uri.is_none() {
-        // PHP's policy exception.
-        return Err(PageError::Fallback("transcripts the viewer can't see"));
+        // `willFilterPage()` rejects the transcript.
+        return Err(view_rejection(state, transcript_controller()).await);
     }
     let has_transactions = transcript
         .object
@@ -1366,6 +1366,27 @@ async fn phabricator<S: WebState>(
         state.now(),
         html,
     ))
+}
+
+/// The controller of a transcript's page.
+fn transcript_controller() -> crate::error_pages::Controller {
+    crate::error_pages::Controller::new(&super::search::HERALD_DIALOG, "/herald/")
+}
+
+/// The policy exception of a transcript whose object the viewer can't
+/// see: `HeraldTranscriptQuery::willFilterPage()` rejects it.
+pub(crate) async fn view_rejection<S: WebState>(
+    state: &S,
+    controller: crate::error_pages::Controller,
+) -> PageError {
+    crate::error_pages::view_rejection(
+        state,
+        "Herald Transcript",
+        "users",
+        &["To view a transcript, you must be able to view the object the transcript is about."],
+        controller,
+    )
+    .await
 }
 
 #[cfg(test)]

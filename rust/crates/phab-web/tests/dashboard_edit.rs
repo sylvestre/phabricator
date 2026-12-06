@@ -580,7 +580,7 @@ async fn menu_items_are_hidden_pinned_and_reordered_from_the_web() {
     // menu doesn't pin.
     assert_eq!(
         get(&test_db, "/portal/view/2/hide/tail/").await.status(),
-        StatusCode::MISDIRECTED_REQUEST
+        StatusCode::FORBIDDEN
     );
     let response = get(&test_db, "/home/menu/default/home.dashboard/").await;
     assert_eq!(
@@ -832,7 +832,7 @@ async fn menu_item_forms_create_and_edit_items() {
         get(&test_db, "/portal/view/2/new/global/link/")
             .await
             .status(),
-        StatusCode::MISDIRECTED_REQUEST
+        StatusCode::FORBIDDEN
     );
 
     // What PHP refuses, it explains on the form.

@@ -266,13 +266,13 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
         get(&test_db, ALICE, &format!("{BASE}/disable/default/"))
             .await
             .status(),
-        StatusCode::MISDIRECTED_REQUEST
+        StatusCode::FORBIDDEN
     );
     assert_eq!(
         get(&test_db, ALICE, &format!("{BASE}/disable/1/"))
             .await
             .status(),
-        StatusCode::MISDIRECTED_REQUEST
+        StatusCode::FORBIDDEN
     );
     assert_eq!(
         get(&test_db, BOB, &format!("{BASE}/disable/9/"))
@@ -423,7 +423,7 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
         get(&test_db, ALICE, &format!("{BASE}/edit/"))
             .await
             .status(),
-        StatusCode::MISDIRECTED_REQUEST
+        StatusCode::FORBIDDEN
     );
 
     // One publish task per edit.

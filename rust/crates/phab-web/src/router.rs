@@ -876,8 +876,11 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
             routing::get(assets::serve),
         )
         // PHP's workflows post to pages Rust only shows: PHP answers them.
-        .method_not_allowed_fallback(|| async {
-            crate::fallback_response("a request method not ported")
-        })
+        .method_not_allowed_fallback(not_ported)
+        .layer(axum::middleware::from_fn(crate::error_pages::render::<S>))
         .layer(axum::middleware::from_fn(style::resolve))
+}
+
+async fn not_ported() -> axum::response::Response {
+    crate::fallback_response("a request method not ported")
 }

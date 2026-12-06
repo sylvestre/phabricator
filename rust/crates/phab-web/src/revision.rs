@@ -895,6 +895,69 @@ async fn since_last_action<S: WebState>(
     Ok((old.map(|diff| diff.id), None))
 }
 
+/// `revision` if the viewer sees it, or the policy exception
+/// `controller` raises (`executeOne()`). A revision whose own policy the
+/// viewer passes is hidden by its repository (an extended policy), whose
+/// exception goes to PHP.
+pub(crate) async fn visible_or_rejected<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: Revision,
+    controller: impl FnOnce() -> crate::error_pages::Controller,
+) -> Result<Revision, PageError> {
+    let database = state.database();
+    let as_viewer = viewer.user.viewer();
+    let visible = storage::visible_revisions(
+        database,
+        state.config(),
+        &as_viewer,
+        vec![revision.clone()],
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?
+    .pop();
+    if let Some(revision) = visible {
+        return Ok(revision);
+    }
+    let mut subject = revision.subject();
+    subject.extended.clear();
+    let facts = phab_policy::loader::load_facts(
+        database,
+        state.config(),
+        &as_viewer,
+        &[&subject],
+        &phab_policy::loader::NoExtendedObjects,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let own = phab_policy::filter(
+        &as_viewer,
+        &[&subject],
+        &[phab_policy::Capability::VIEW],
+        &facts,
+    )
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    if own.first().copied().unwrap_or(false) {
+        return Err(PageError::Fallback(
+            "policy exceptions of a revision's repository",
+        ));
+    }
+    Err(crate::error_pages::view_rejection(
+        state,
+        "Differential Revision",
+        &revision.view_policy,
+        &[
+            "The owner of a revision can always view and edit it.",
+            "If a revision belongs to a repository, other users must be able to view the \
+             repository in order to view the revision.",
+        ],
+        controller(),
+    )
+    .await)
+}
+
 /// `GET /D{id}` and `GET /D{id}/new/` (`filter_new`): the revision, one of
 /// its diffs (`?id=`) or its raw diff (`?download`). Comparisons between
 /// diffs (`?vs=`, and what `/new/` shows when the diff changed since the
@@ -913,22 +976,17 @@ pub(crate) async fn show<S: WebState>(
         .await?;
     let id = parse_monogram(&monogram).ok_or(PageError::NotFound)?;
     let database = state.database();
-    let as_viewer = viewer.user.viewer();
     let revision = storage::load_revisions_by_id(database, &[id])
         .await?
         .pop()
         .ok_or(PageError::NotFound)?;
-    let revision = storage::visible_revisions(
-        database,
-        state.config(),
-        &as_viewer,
-        vec![revision],
-        state.now(),
-    )
-    .await
-    .map_err(|error| PageError::Internal(Box::new(error)))?
-    .pop()
-    .ok_or(PageError::PolicyDenied)?;
+    let revision = visible_or_rejected(state.as_ref(), &viewer, revision, || {
+        crate::error_pages::Controller::new(
+            &crate::phui::page::DIFFERENTIAL_DIALOG,
+            "/differential/",
+        )
+    })
+    .await?;
 
     let params = ViewParams::parse(query)?;
     let scope = crate::harbormaster::Scope::new(state.as_ref(), &viewer);

@@ -586,7 +586,21 @@ pub(crate) async fn lock<S: WebState>(
     )
     .await?;
     if !can_lock {
-        return Err(PageError::PolicyDenied);
+        return Err(crate::error_pages::application_rejection(
+            state,
+            &viewer,
+            (phab_policy::application::PROJECT, "Projects"),
+            ("project.can.lock", phab_policy::POLICY_ADMIN),
+            (
+                "Can Lock Project Membership",
+                "You do not have permission to lock project membership.",
+            ),
+            crate::error_pages::Controller::new(
+                &crate::project_edit_page::PROJECTS_DIALOG,
+                "/project/",
+            ),
+        )
+        .await);
     }
     let project = editable(state, &viewer, id).await?;
     let done = format!("/project/members/{id}/");

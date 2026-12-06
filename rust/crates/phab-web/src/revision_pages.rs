@@ -157,7 +157,10 @@ pub(crate) async fn close_details<S: WebState>(
             return Err(PageError::Fallback("query parameters"));
         }
     }
-    let (transaction, revision) = transactions::load(state.as_ref(), &viewer, &phid).await?;
+    let (transaction, revision) = transactions::load_in(state.as_ref(), &viewer, &phid, || {
+        crate::error_pages::Controller::new(&page::DIFFERENTIAL_DIALOG, "/differential/")
+    })
+    .await?;
     let revision_uri = format!("/D{}", revision.id);
     if style == Style::Phabricator {
         // `phutil_tag('a', ...)` of the handle's name, without the closed
@@ -223,17 +226,13 @@ async fn visible_revision<S: WebState>(
         .await?
         .pop()
         .ok_or(PageError::NotFound)?;
-    storage::visible_revisions(
-        database,
-        state.config(),
-        &viewer.user.viewer(),
-        vec![revision],
-        state.now(),
-    )
+    crate::revision::visible_or_rejected(state, viewer, revision, || {
+        crate::error_pages::Controller::new(
+            &crate::phui::page::DIFFERENTIAL_DIALOG,
+            "/differential/",
+        )
+    })
     .await
-    .map_err(harbormaster::internal)?
-    .pop()
-    .ok_or(PageError::PolicyDenied)
 }
 
 /// Appends the replies to `phid`, each followed by its own replies.

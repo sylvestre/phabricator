@@ -481,6 +481,38 @@ MANAGE_PAGES = [f"/diffusion/2/manage/{panel}/" for panel in (
     "policies", "storage", "limits", "branches", "staging", "symbols")] + [
     "/source/fabrique-contract/manage/branches/"]
 
+# PHP's 404 page (`Aphront404Response`) on the routes Rust draws: objects
+# which don't exist, and pages of Diffusion, whose controllers require the
+# repository's styles first.
+NOT_FOUND_PAGES = [
+    "/D99999", "/D99999/new/", "/project/view/999/", "/project/profile/999/",
+    "/project/members/999/", "/project/edit/999/", "/project/manage/999/", "/tag/no_such_tag/",
+    "/H999", "/people/revisions/999/", "/F99999", "/file/transforms/99999/", "/B999",
+    "/harbormaster/build/999/", "/harbormaster/plan/999/", "/harbormaster/unit/view/9999/",
+    "/harbormaster/step/view/999/", "/harbormaster/lint/999/", "/W999", "/dashboard/view/999/",
+    "/dashboard/panel/render/999/", "/portal/view/999/", "/diffusion/999/",
+    "/source/nosuchrepo/", "/differential/diff/99999/", "/differential/revision/edit/99999/",
+    "/differential/revision/paths/99999/", "/differential/revision/inlines/99999/",
+    "/differential/changeset/?ref=999999", "/subscriptions/list/PHID-DREV-nosuchrevision00/",
+    "/transactions/detail/PHID-XACT-DREV-nosuchxact00000/",
+    "/transactions/raw/PHID-XACT-DREV-nosuchxact00000/",
+    "/policy/explain/PHID-DREV-nosuchrevision00/view/", "/feed/12345/",
+    "/diffusion/identity/view/999/", "/people/logs/99999/",
+    "/flag/edit/PHID-DREV-nosuchrevision00/", "/herald/disable/999/disable/",
+    "/D9112/new/?id=1", "/D9112/new/?id=9999999",
+]
+
+# The policy exceptions ("You Shall Not Pass") of objects some viewers can't
+# see, on top of those of the other lists (D1 and D2, alice's diffs, F42,
+# W4, the transcripts of hidden revisions, "Can Lock Project Membership"):
+# project 3 (alice, emilio and bob) and D1 (emilio and valentin).
+POLICY_EXCEPTION_PAGES = [
+    "/project/view/3/", "/project/profile/3/", "/project/members/3/",
+    "/project/3/item/view/project.profile/", "/project/3/item/configure/",
+    "/project/members/3/add/", "/project/update/3/join/", "/D1", "/D1/new/", "/D1?id=1",
+    "/differential/revision/closedetails/PHID-XACT-DREV-eyziyfo52uxfxjs/",
+]
+
 # The survey's rows ported on 2026-12-09 and later, for every viewer.
 LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES
                       + DOCUMENT_PAGES + EMPTY_LIST_PAGES
@@ -488,7 +520,8 @@ LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAG
                       + DASHBOARD_VIEW_PAGES + COMMIT_LIST_PAGES
                       + ["/diffusion/2/clone/", "/diffusion/2/compare/"]
                       + APPLICATION_LIST_PAGES + ["/diffusion/lint/"]
-                      + TYPEAHEAD_HELP_PAGES + COMPARE_PAGES + MANAGE_PAGES)
+                      + TYPEAHEAD_HELP_PAGES + COMPARE_PAGES + MANAGE_PAGES
+                      + NOT_FOUND_PAGES + POLICY_EXCEPTION_PAGES)
 
 # Pages only administrators have: the people lists' approval queue.
 ADMIN_PAGES = ["/people/query/approval/"]

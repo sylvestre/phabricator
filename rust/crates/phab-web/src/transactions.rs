@@ -80,6 +80,20 @@ pub(crate) async fn load<S: WebState>(
     viewer: &WebUser,
     phid: &str,
 ) -> Result<(Transaction, Revision), PageError> {
+    load_in(state, viewer, phid, || {
+        crate::error_pages::Controller::new(&TRANSACTIONS_DIALOG, "")
+    })
+    .await
+}
+
+/// [`load()`] for `controller`, which raises the policy exception of a
+/// revision the viewer can't see.
+pub(crate) async fn load_in<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+    controller: impl FnOnce() -> crate::error_pages::Controller,
+) -> Result<(Transaction, Revision), PageError> {
     if !phid.starts_with("PHID-XACT-DREV-") {
         return Err(PageError::Fallback("a transaction of an object not ported"));
     }
@@ -90,17 +104,15 @@ pub(crate) async fn load<S: WebState>(
         .await?
         .ok_or(PageError::NotFound)?;
     let as_viewer = viewer.user.viewer();
-    let revision = storage::visible_revisions(
-        database,
-        state.config(),
-        &as_viewer,
-        storage::load_revisions(database, std::slice::from_ref(&transaction.object_phid)).await?,
-        state.now(),
-    )
-    .await
-    .map_err(internal)?
-    .pop()
-    .ok_or(PageError::NotFound)?;
+    let revision =
+        storage::load_revisions(database, std::slice::from_ref(&transaction.object_phid))
+            .await?
+            .pop()
+            .ok_or(PageError::NotFound)?;
+    // The transaction query loads its object, which raises the policy
+    // exception.
+    let revision =
+        crate::revision::visible_or_rejected(state, viewer, revision, controller).await?;
     let visible = storage::visible_subjects(
         database,
         state.config(),

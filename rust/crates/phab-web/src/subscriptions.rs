@@ -155,17 +155,14 @@ pub(crate) async fn list<S: WebState>(
         .await?;
     let database = state.database();
     let phid = Phid::new(phid);
-    let revision = storage::visible_revisions(
-        database,
-        state.config(),
-        &viewer.user.viewer(),
-        storage::load_revisions(database, std::slice::from_ref(&phid)).await?,
-        state.now(),
-    )
-    .await
-    .map_err(|error| PageError::Internal(Box::new(error)))?
-    .pop()
-    .ok_or(PageError::NotFound)?;
+    let revision = storage::load_revisions(database, std::slice::from_ref(&phid))
+        .await?
+        .pop()
+        .ok_or(PageError::NotFound)?;
+    let revision = crate::revision::visible_or_rejected(state.as_ref(), &viewer, revision, || {
+        crate::error_pages::Controller::new(&SUBSCRIPTIONS_DIALOG, "")
+    })
+    .await?;
     // `loadSubscribersForPHID()`: the newest first.
     let subscribers: Vec<Phid> = edges::load_edges(
         database,
@@ -286,7 +283,11 @@ pub(crate) async fn transaction<S: WebState>(
             return Err(PageError::Fallback("query parameters"));
         }
     }
-    let (transaction, revision) = crate::transactions::load(state.as_ref(), &viewer, &phid).await?;
+    let (transaction, revision) =
+        crate::transactions::load_in(state.as_ref(), &viewer, &phid, || {
+            crate::error_pages::Controller::new(&SUBSCRIPTIONS_DIALOG, "")
+        })
+        .await?;
     let (Some(old), Some(new)) = (
         phid_values(&transaction.old_value),
         phid_values(&transaction.new_value),

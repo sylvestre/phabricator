@@ -201,7 +201,9 @@ async fn get_configured(
     if let Some(cookie) = cookie {
         request = request.header(header::COOKIE, cookie);
     }
+    // The service's state, with which the error pages load their chrome.
     phab_web::router::<State>()
+        .layer(axum::Extension(Arc::clone(&state)))
         .with_state(state)
         .oneshot(request.body(Body::empty()).unwrap())
         .await
@@ -267,12 +269,6 @@ async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
             "a page without its Phabricator style"
         );
     }
-    // Error pages are modern pages too: PHP shows its own.
-    let response = get(&test_db, "/D99", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "a page without its Phabricator style"
-    );
     // Other fallbacks keep their reason.
     let response = get(&test_db, "/conduit/log/", None).await;
     assert_eq!(fallback_reason(&response), "logged out");
@@ -286,6 +282,106 @@ async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
             r#"<a href="/rust-ui/style/phabricator?next=%2Fconduit%2Flog%2F">Switch to the Phabricator style</a>"#
         ),
         "{page}"
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn error_pages_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (3, 'Secret', 'PHID-PROJ-secret', 'x', 1, 1, '0', 'no-one', 'no-one', 'no-one', \
+               'project', 'blue', 'k', 0, 0, 0, 'c', 0, 'k003', '{}', 'default', 'secret')",
+        )
+        .await;
+
+    // `Aphront404Response`: its dialog in a page of no application.
+    let response = get(&test_db, "/D99", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.headers()["x-phab-style"], "phabricator");
+    let page = text(response).await;
+    for expected in [
+        "<title>404 Not Found</title>",
+        r#"<input type="hidden" id="UQ0_"#,
+        r#"name="search:application" data-sigil="global-search-dropdown-app" />"#,
+        concat!(
+            r#"class="phabricator-standard-page-body"><form method="POST" "#,
+            r#"class="aphront-dialog-view " role="dialog" data-sigil="jx-dialog">"#,
+        ),
+        r#"<p class="aphront-dialog-view-paragraph">You arrive at your destination, but there is nothing here.</p>"#,
+        concat!(
+            r#"<a href="http://phab-rust-1.tail153c3.ts.net/" class="button button-grey" "#,
+            r#"name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">"#,
+            "Return to Charted Waters</a>",
+        ),
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    let response = get(&test_db, "/D99", Some(ALICE_MODERN)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(text(response).await.contains("<h1>404 Not Found</h1>"));
+
+    // The policy exception of a project alice can't see, as the project
+    // controllers raise it.
+    let response = get(&test_db, "/project/view/3/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    for expected in [
+        "<title>You Shall Not Pass: Restricted Project</title>",
+        r#"name="search:application" value="PhabricatorProjectApplication""#,
+        concat!(
+            r#"<a href="/project/" class="phui-crumb-view phui-crumb-has-icon">"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-briefcase" data-meta="0_1" "#,
+            r#"aria-hidden="true"></span><span class="phui-crumb-name"> Projects</span> </a>"#,
+        ),
+        r#"<form method="POST" class="aphront-dialog-view aphront-access-dialog" role="dialog" data-sigil="jx-dialog">"#,
+        concat!(
+            r#"<div class="aphront-dialog-body grouped">"#,
+            r#"<div class="aphront-policy-rejection">You do not have permission to view this object.</div>"#,
+            r#"<div class="aphront-capability-details">Users with the &quot;Can View&quot; capability:</div>"#,
+            r#"<ul class="remarkup-list">"#,
+            r#"<li class="remarkup-list-item">By default, no one can take this action.</li>"#,
+            r#"<li class="remarkup-list-item"></li>"#,
+            r#"<li class="remarkup-list-item">Members of a project can always view it.</li></ul></div>"#,
+            r#"<div class="aphront-dialog-tail grouped"><a href="/" class="button button-grey" "#,
+            r#"name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">OK</a></div>"#,
+        ),
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    // `phabricator.serious-business`.
+    let response = get_configured(
+        &test_db,
+        "/project/edit/3/",
+        Some(ALICE),
+        &[("phabricator.serious-business", serde_json::json!(true))],
+    )
+    .await;
+    assert!(
+        text(response)
+            .await
+            .contains("<title>Access Denied: Restricted Project</title>")
+    );
+    let response = get(&test_db, "/project/view/3/", Some(ALICE_MODERN)).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let page = text(response).await;
+    assert!(
+        page.contains("<h1>You Shall Not Pass: Restricted Project</h1>"),
+        "{page}"
+    );
+    // Ajax and Quicksand requests go to PHP.
+    let response = get(&test_db, "/project/view/3/?__ajax__=true", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a page without its Phabricator style"
     );
     test_db.drop_databases().await;
 }
@@ -1227,8 +1323,9 @@ async fn the_revision_page_renders_in_both_styles() {
         ],
     )
     .await;
+    // A diff of another revision: PHP's 404.
     let response = get(&test_db, "/D2/new/?id=19", Some(ALICE)).await;
-    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = get(&test_db, "/D2/new/?large=true", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a query string");
 
@@ -2903,9 +3000,9 @@ async fn file_pages_render_in_both_styles() {
     // listed.
     let response = get(&test_db, "/F7", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::OK);
-    // PHP draws its 404 page.
+    // PHP's 404 page.
     let response = get(&test_db, "/F99", Some(ALICE)).await;
-    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     test_db.drop_databases().await;
 }
 
@@ -3746,8 +3843,16 @@ async fn herald_transcript_lists_render_in_the_phabricator_style() {
     let page = text(get(&test_db, "/herald/transcript/", Some(ALICE)).await).await;
     assert!(!page.contains("/herald/transcript/3/"), "{page}");
     // A cursor the viewer can't load is PHP's policy exception.
-    let response = get(&test_db, "/herald/transcript/?after=3", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "cursors the viewer can't load");
+    assert_page_contains(
+        &test_db,
+        "/herald/transcript/?after=3",
+        &[
+            "<title>You Shall Not Pass: Restricted Herald Transcript</title>",
+            r#"<a href="/herald/transcript/" class="phui-crumb-view"><span class="phui-crumb-name"> Transcripts</span> </a>"#,
+            r#"<li class="remarkup-list-item">Logged in users can take this action.</li><li class="remarkup-list-item"></li><li class="remarkup-list-item">To view a transcript, you must be able to view the object the transcript is about.</li>"#,
+        ],
+    )
+    .await;
     assert_page_contains(
         &test_db,
         "/herald/transcript/?after=2",
@@ -3785,11 +3890,15 @@ async fn herald_transcript_lists_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    let response = get(&test_db, "/herald/transcript/3/", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "transcripts the viewer can't see"
-    );
+    assert_page_contains(
+        &test_db,
+        "/herald/transcript/3/",
+        &[
+            "<title>You Shall Not Pass: Restricted Herald Transcript</title>",
+            r#"<span class="phui-crumb-name"> Herald</span> </a>"#,
+        ],
+    )
+    .await;
     let response = get(&test_db, "/herald/transcript/1/other/", Some(ALICE)).await;
     assert_eq!(
         fallback_reason(&response),
@@ -4046,9 +4155,9 @@ async fn project_dialogs_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    // Projects the viewer can't see are PHP's 404.
+    // Projects which don't exist are PHP's 404.
     let response = get(&test_db, "/project/watch/9/", Some(ALICE)).await;
-    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     test_db.drop_databases().await;
 }
 
@@ -4424,9 +4533,9 @@ async fn buildable_results_and_builds_render_in_the_phabricator_style() {
     .await;
     let response = get(&test_db, "/harbormaster/log/view/2/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "logs without a line map");
-    // Runs are of the build's generations.
+    // Runs are of the build's generations: PHP's 404 for the others.
     let response = get(&test_db, "/harbormaster/build/1/0/", Some(ALICE)).await;
-    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = get(&test_db, "/harbormaster/build/1/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;
@@ -5481,9 +5590,17 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    assert_page_contains(
+        &test_db,
+        "/W3",
+        &[
+            "<title>You Shall Not Pass: Restricted Panel</title>",
+            r#"<a href="/dashboard/" class="phui-crumb-view phui-crumb-has-icon">"#,
+        ],
+    )
+    .await;
     for (path, reason) in [
         ("/W2", "the results of query panels"),
-        ("/W3", "policy exceptions"),
         ("/W1?x=1", "a query string"),
         ("/dashboard/panel/render/1/?x=1", "a parameter not ported"),
     ] {

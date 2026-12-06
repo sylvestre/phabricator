@@ -528,12 +528,19 @@ pub(crate) async fn manage<S: WebState>(
         .await?
         .ok_or(PageError::NotFound)?;
     let as_viewer = viewer.user.viewer();
-    let (mut visible, graph) =
-        policy::visible_projects(database, config, &as_viewer, vec![project], state.now())
-            .await
-            .map_err(internal)?;
+    let (mut visible, graph) = policy::visible_projects(
+        database,
+        config,
+        &as_viewer,
+        vec![project.clone()],
+        state.now(),
+    )
+    .await
+    .map_err(internal)?;
     // The project exists: PHP's executeOne() raises a policy exception.
-    let project = visible.pop().ok_or(PageError::PolicyDenied)?;
+    let Some(project) = visible.pop() else {
+        return Err(crate::projects::view_rejection(state, &project).await);
+    };
     let can_edit = policy::has_capability(
         database,
         config,

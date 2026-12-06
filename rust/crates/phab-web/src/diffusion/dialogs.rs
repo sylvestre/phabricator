@@ -23,7 +23,7 @@ use crate::viewer::WebUser;
 
 /// Diffusion, as its dialogs' pages name it: no application in the
 /// title.
-const DIFFUSION_DIALOG: Application = Application {
+pub(super) const DIFFUSION_DIALOG: Application = Application {
     name: "",
     glyph: "",
     ..DIFFUSION

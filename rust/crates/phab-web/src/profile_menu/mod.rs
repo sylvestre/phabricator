@@ -169,18 +169,20 @@ impl Engine {
                 let project = projects::load_by_id(database, id)
                     .await?
                     .ok_or(PageError::NotFound)?;
-                let project = project_policy::visible_projects(
+                let visible = project_policy::visible_projects(
                     database,
                     state.config(),
                     &as_viewer,
-                    vec![project],
+                    vec![project.clone()],
                     state.now(),
                 )
                 .await
                 .map_err(harbormaster::internal)?
                 .0
-                .pop()
-                .ok_or(PageError::PolicyDenied)?;
+                .pop();
+                let Some(project) = visible else {
+                    return Err(crate::projects::view_rejection(state, &project).await);
+                };
                 let can_edit = project_edit::has(state, viewer, &project, Capability::EDIT).await?;
                 let milestone = project.is_milestone();
                 let mut builtins = vec![

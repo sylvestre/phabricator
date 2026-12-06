@@ -4,6 +4,7 @@ use askama::Template;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 
+use crate::error_pages::ErrorPage;
 use crate::response;
 use crate::shell::Shell;
 
@@ -27,8 +28,12 @@ pub enum PageError {
     /// The object or page does not exist (`Aphront404Response`).
     NotFound,
     /// The viewer may not see the object
-    /// (`PhabricatorPolicyException`).
+    /// (`PhabricatorPolicyException`), for a page whose policy exception
+    /// Rust doesn't explain: PHP's in the Phabricator style.
     PolicyDenied,
+    /// A policy exception, with what PHP's dialog explains
+    /// ([`crate::error_pages`]).
+    Rejected(Box<crate::error_pages::Rejection>),
     /// The request is wrong; the message says how.
     BadRequest(&'static str),
     /// What the user entered can't be saved; the message says why.
@@ -84,9 +89,9 @@ impl From<phab_db::DbError> for PageError {
 
 #[derive(Template)]
 #[template(path = "error.html")]
-struct ErrorPage {
+struct ErrorTemplate {
     shell: Shell,
-    heading: &'static str,
+    heading: String,
     message: String,
     /// Where to go from here, and the link's label.
     action: Option<(&'static str, &'static str)>,
@@ -94,7 +99,7 @@ struct ErrorPage {
     instructions_html: Option<phab_remarkup::Markup>,
 }
 
-impl ErrorPage {
+impl ErrorTemplate {
     fn instructions(&self) -> Option<&str> {
         self.instructions_html
             .as_ref()
@@ -103,20 +108,42 @@ impl ErrorPage {
 }
 
 impl IntoResponse for PageError {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per error, with the page each answers"
+    )]
     fn into_response(self) -> Response {
         let mut action = Some(("/", "Return home"));
         let mut instructions_html = None;
+        // The page the Phabricator style draws instead
+        // ([`crate::error_pages::render`]).
+        let mut error_page = None;
+        // A heading which isn't static (a policy exception's title).
+        let mut title = None;
         let (status, heading, message) = match self {
             Self::Fallback(reason) => return fallback_response(reason),
-            Self::NotFound => (
-                StatusCode::NOT_FOUND,
-                "404 Not Found",
-                "The page you requested was not found.".to_owned(),
-            ),
+            Self::NotFound => {
+                error_page = Some(ErrorPage::NotFound(&[]));
+                (
+                    StatusCode::NOT_FOUND,
+                    "404 Not Found",
+                    "The page you requested was not found.".to_owned(),
+                )
+            }
             // PHP explains which policy stops the viewer, in a dialog named
-            // after the object ("You Shall Not Pass: …") answered with a 200:
-            // PHP renders it.
-            Self::PolicyDenied => return fallback_response("policy exceptions"),
+            // after the object ("You Shall Not Pass: …"); the modern style
+            // says it shortly.
+            Self::PolicyDenied => (
+                StatusCode::FORBIDDEN,
+                "Access Denied",
+                "You do not have permission to see this page.".to_owned(),
+            ),
+            Self::Rejected(rejection) => {
+                let message = rejection.reason.clone();
+                title = Some(rejection.title.clone());
+                error_page = Some(ErrorPage::Rejected(std::sync::Arc::from(rejection)));
+                (StatusCode::FORBIDDEN, "Access Denied", message)
+            }
             Self::Roadblock(Roadblock::NeedsMultiFactor) => {
                 action = Some(("/auth/enroll/", "Add Multi-Factor Auth"));
                 (
@@ -192,13 +219,18 @@ impl IntoResponse for PageError {
                 )
             }
         };
-        let page = ErrorPage {
-            shell: Shell::bare(heading),
+        let heading = title.unwrap_or_else(|| heading.to_owned());
+        let page = ErrorTemplate {
+            shell: Shell::bare(&heading),
             heading,
             message,
             action,
             instructions_html,
         };
-        response::render(status, &page)
+        let mut response = response::render(status, &page);
+        if let Some(error_page) = error_page {
+            response.extensions_mut().insert(error_page);
+        }
+        response
     }
 }

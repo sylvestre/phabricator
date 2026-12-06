@@ -313,7 +313,7 @@ async fn the_dialog_shows_the_related_revisions() {
     let response = get(&test_db, "/search/rel/task.has-parent/PHID-DREV-1/").await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = get(&test_db, "/search/rel/revision.has-parent/PHID-DREV-4/").await;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

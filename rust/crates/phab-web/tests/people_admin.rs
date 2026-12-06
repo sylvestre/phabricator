@@ -304,9 +304,9 @@ async fn disabling(test_db: &TestDatabase) {
 
     // "Can Disable Users" is for administrators; PHP explains the policy.
     let (status, _) = get(test_db, ALICE, "/people/disable/3/").await;
-    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let response = post(test_db, ALICE, "/people/disable/3/", &[]).await;
-    assert_eq!(fallback_reason(&response), "policy exceptions");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(flags(test_db, 3).await, "0 0 1");
     // Without a valid CSRF token, nothing is written.
     let response = post_raw(
@@ -475,7 +475,7 @@ async fn profiles(test_db: &TestDatabase) {
         "{page}"
     );
     let (status, _) = get(test_db, ROOT, "/people/editprofile/2/").await;
-    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let response = post(test_db, ALICE, "/people/editprofile/2/", &[]).await;
     assert_eq!(fallback_reason(&response), "profile edits");
     let (status, _) = get(test_db, ALICE, "/people/editprofile/99/").await;

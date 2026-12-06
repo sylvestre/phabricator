@@ -24,6 +24,14 @@ use crate::search_page::{self, Engine};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
+/// Herald as the chrome of its dialogs' pages, whose titles name no
+/// application.
+pub(crate) const HERALD_DIALOG: Application = Application {
+    name: "",
+    glyph: "",
+    ..HERALD
+};
+
 /// `PhabricatorHeraldApplication`.
 pub(super) const HERALD: Application = Application {
     class: super::APPLICATION,
@@ -360,7 +368,12 @@ async fn check_cursor<S: WebState>(state: &S, scope: &Scope, after: i64) -> Resu
         .get(&object)
         .is_none_or(|handle| handle.uri.is_none())
     {
-        return Err(PageError::Fallback("cursors the viewer can't load"));
+        return Err(super::transcript::view_rejection(
+            state,
+            crate::error_pages::Controller::new(&HERALD_DIALOG, "/herald/")
+                .with_crumb("Transcripts", Some("/herald/transcript/")),
+        )
+        .await);
     }
     Ok(())
 }

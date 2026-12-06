@@ -32,7 +32,7 @@ use crate::viewer::WebUser;
 
 /// Projects as the chrome of its dialogs' pages, whose titles name no
 /// application.
-const PROJECTS_DIALOG: Application = Application {
+pub(crate) const PROJECTS_DIALOG: Application = Application {
     name: "",
     glyph: "",
     ..PROJECTS

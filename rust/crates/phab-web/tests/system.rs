@@ -229,7 +229,7 @@ async fn configuration_is_for_administrators(test_db: &TestDatabase) {
         "/daemon/task/1/",
     ] {
         let response = get(test_db, path, ALICE).await;
-        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
     }
     test_db
         .execute(
@@ -537,8 +537,8 @@ async fn activity_logs(test_db: &TestDatabase) {
     );
     for path in ["/people/logs/", "/people/logs/query/all/"] {
         assert_eq!(
-            fallback_reason(&get(test_db, path, ALICE).await),
-            "policy exceptions"
+            get(test_db, path, ALICE).await.status(),
+            StatusCode::FORBIDDEN
         );
     }
     assert_eq!(
@@ -566,8 +566,8 @@ async fn activity_logs(test_db: &TestDatabase) {
     );
     assert!(!entry.contains("10.0.0.2"), "{entry}");
     assert_eq!(
-        fallback_reason(&get(test_db, "/people/logs/3/", ALICE).await),
-        "policy exceptions"
+        get(test_db, "/people/logs/3/", ALICE).await.status(),
+        StatusCode::FORBIDDEN
     );
     let entry = page(test_db, "/people/logs/3/", ROOT).await;
     assert!(
@@ -819,7 +819,7 @@ async fn daemon_logs_and_bulk_jobs(test_db: &TestDatabase) {
         ))
         .await;
     let response = get(test_db, "/daemon/log/", ALICE).await;
-    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let logs = page(test_db, "/daemon/log/", ROOT).await;
     assert!(
         logs.contains("<a href=\"/daemon/log/1/\">PhabricatorTaskmasterDaemon</a>"),

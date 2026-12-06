@@ -828,7 +828,7 @@ async fn projects_are_archived_and_locked_from_the_web() {
 
     // Locking needs `project.can.lock`, which administrators have.
     let (status, _) = get(&test_db, "/project/lock/1/").await;
-    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(status, StatusCode::FORBIDDEN);
     test_db
         .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE id = 2")
         .await;

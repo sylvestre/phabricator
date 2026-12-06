@@ -90,6 +90,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/status", routing::get(status))
         .route("/api/{method}", routing::any(conduit))
         .merge(phab_web::router::<AppState>())
+        // The web pages' error pages load the chrome with it.
+        .layer(axum::Extension(Arc::clone(&state)))
         .layer(RequestDecompressionLayer::new())
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
         // 503 rather than 504, which nginx would replay against PHP.

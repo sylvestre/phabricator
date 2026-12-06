@@ -178,7 +178,7 @@ async fn load_for_done<S: WebState>(
         .ok_or(PageError::Fallback("changesets which don't load"))?;
     let diff = match crate::diff_page::load_diff(state, viewer, changeset).await {
         Ok(diff) => diff,
-        Err(PageError::NotFound | PageError::PolicyDenied) => {
+        Err(PageError::NotFound | PageError::PolicyDenied | PageError::Rejected(_)) => {
             return Err(PageError::Fallback("diffs which don't load"));
         }
         Err(error) => return Err(error),

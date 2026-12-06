@@ -233,12 +233,12 @@ async fn pages_linked_from_mail() {
         fallback(&test_db, "/transactions/detail/PHID-XACT-TASK-1/", BOB).await,
         "a transaction of an object not ported"
     );
-    // Only Alice sees D2.
+    // Only Alice sees D2: the policy exception.
     assert_eq!(
         get(&test_db, "/transactions/detail/PHID-XACT-DREV-hid/", BOB)
             .await
             .status(),
-        StatusCode::NOT_FOUND
+        StatusCode::FORBIDDEN
     );
     page(&test_db, "/transactions/detail/PHID-XACT-DREV-hid/", ALICE).await;
 
@@ -291,11 +291,18 @@ async fn pages_linked_from_mail() {
         "/transactions/remove/PHID-XACT-DREV-sum/",
         "/transactions/raw/PHID-XACT-DREV-sum/",
         "/transactions/quote/PHID-XACT-DREV-sum/",
-        "/transactions/raw/PHID-XACT-DREV-hid/",
     ] {
         assert_eq!(
             get(&test_db, path, BOB).await.status(),
             StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    // The policy exception of a revision Bob can't see.
+    for path in ["/transactions/raw/PHID-XACT-DREV-hid/"] {
+        assert_eq!(
+            get(&test_db, path, BOB).await.status(),
+            StatusCode::FORBIDDEN,
             "{path}"
         );
     }
@@ -343,7 +350,6 @@ async fn pages_linked_from_mail() {
         // Not a policy transaction.
         "/transactions/new/PHID-XACT-DREV-sum/",
         "/transactions/new/PHID-XACT-APPS-none/",
-        "/transactions/new/PHID-XACT-DREV-hid/",
     ] {
         assert_eq!(
             get(&test_db, path, BOB).await.status(),
@@ -351,6 +357,13 @@ async fn pages_linked_from_mail() {
             "{path}"
         );
     }
+    // The policy exception of a revision Bob can't see.
+    assert_eq!(
+        get(&test_db, "/transactions/new/PHID-XACT-DREV-hid/", BOB)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
     page(&test_db, "/transactions/old/PHID-XACT-DREV-odd/", BOB).await;
     assert_eq!(
         fallback(&test_db, "/transactions/new/PHID-XACT-DREV-odd/", BOB).await,

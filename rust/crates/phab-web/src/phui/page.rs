@@ -1181,7 +1181,11 @@ impl Chrome {
                 .with("id", application_id)
                 .with("sigil", "global-search-dropdown-app")
                 .with("name", "search:application")
-                .with("value", application.class),
+                // A page of no application (the 404 page) has no value.
+                .with(
+                    "value",
+                    (!application.class.is_empty()).then_some(application.class),
+                ),
             None,
         );
         let button = phutil_tag(

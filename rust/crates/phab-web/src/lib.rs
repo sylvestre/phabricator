@@ -25,6 +25,7 @@ mod diff_page;
 mod diffusion;
 mod edit_engines;
 mod error;
+mod error_pages;
 mod favorites;
 mod feed;
 mod feed_builder;
@@ -103,6 +104,7 @@ mod viewer;
 mod web_edit;
 
 pub use error::{FALLBACK_HEADER, PageError, fallback_response};
+pub use error_pages::Rejection;
 pub use response::html_response;
 pub use router::router;
 pub use shell::{Motd, Shell};

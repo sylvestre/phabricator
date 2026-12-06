@@ -148,7 +148,8 @@ fn current(uri: &Uri) -> &str {
     uri.path_and_query().map_or("/", |path| path.as_str())
 }
 
-/// The project `id` the viewer sees: PHP answers 404 for the others.
+/// The project `id` the viewer sees: PHP answers 404 for projects which
+/// don't exist and raises a policy exception for the others.
 pub(crate) async fn load<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -160,18 +161,21 @@ pub(crate) async fn load<S: WebState>(
     let project = storage::load_by_id(state.database(), id)
         .await?
         .ok_or(PageError::NotFound)?;
-    policy::visible_projects(
+    let visible = policy::visible_projects(
         state.database(),
         state.config(),
         &viewer.user.viewer(),
-        vec![project],
+        vec![project.clone()],
         state.now(),
     )
     .await
     .map_err(internal)?
     .0
-    .pop()
-    .ok_or(PageError::NotFound)
+    .pop();
+    match visible {
+        Some(project) => Ok(project),
+        None => Err(crate::projects::view_rejection(state, &project).await),
+    }
 }
 
 pub(crate) async fn has<S: WebState>(

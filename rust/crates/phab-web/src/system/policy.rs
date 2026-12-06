@@ -369,18 +369,14 @@ async fn explain_revision<S: WebState>(
     use crate::phui::views::{Dialog, LazyHtml, Tag};
     use phab_app_differential::storage;
     let database = state.database();
-    let internal = |error: storage::VisibilityError| PageError::Internal(Box::new(error));
-    let revision = storage::visible_revisions(
-        database,
-        state.config(),
-        &viewer.user.viewer(),
-        storage::load_revisions(database, &[Phid::new(phid)]).await?,
-        state.now(),
-    )
-    .await
-    .map_err(internal)?
-    .pop()
-    .ok_or(PageError::NotFound)?;
+    let revision = storage::load_revisions(database, &[Phid::new(phid)])
+        .await?
+        .pop()
+        .ok_or(PageError::NotFound)?;
+    let revision = crate::revision::visible_or_rejected(state, viewer, revision, || {
+        crate::error_pages::Controller::new(&POLICY_DIALOG, "")
+    })
+    .await?;
     let (identifier, capability_name) = match capability {
         "view" => (revision.view_policy.clone(), "Can View"),
         "edit" => (revision.edit_policy.clone(), "Can Edit"),

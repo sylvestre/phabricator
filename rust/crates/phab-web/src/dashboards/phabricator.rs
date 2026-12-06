@@ -26,6 +26,13 @@ use crate::search_page::{self, Engine, Frame};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
+/// Dashboards as the chrome of its dialogs' pages, whose titles name no
+/// application.
+pub(super) const DASHBOARDS_DIALOG: Application = Application {
+    name: "",
+    ..DASHBOARDS
+};
+
 /// `PhabricatorDashboardApplication`.
 pub(super) const DASHBOARDS: Application = Application {
     class: super::APPLICATION,

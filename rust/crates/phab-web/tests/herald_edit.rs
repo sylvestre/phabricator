@@ -262,7 +262,7 @@ async fn rules_are_disabled_and_enabled_from_the_web() {
     };
     // Only administrators may edit global rules.
     let response = post(&test_db, "alice", "/herald/disable/1/disable/", &[]).await;
-    assert_eq!(fallback_reason(&response), "policy exceptions");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     // Without a CSRF token, PHP explains.
     let request = Request::post("/herald/disable/1/disable/")
         .header(header::COOKIE, "phsid=root-token; phab_ui=rust")
@@ -471,7 +471,7 @@ async fn rules_are_created_and_edited_from_the_web() {
         "/herald/edit/?content_type=differential&rule_type=global",
     )
     .await;
-    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST, "{body}");
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
     let path = "/herald/edit/?content_type=differential&rule_type=global";
     let form = |name: &'static str, rule: &'static str| {
@@ -652,8 +652,10 @@ async fn rules_are_created_and_edited_from_the_web() {
     .await;
     assert_eq!(fallback_reason(&response), "edits without effect");
     assert_eq!(
-        fallback_reason(&post(&test_db, "alice", "/herald/edit/1/", &[]).await),
-        "policy exceptions"
+        post(&test_db, "alice", "/herald/edit/1/", &[])
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
     test_db.drop_databases().await;
 }
@@ -801,12 +803,14 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
         "{body}"
     );
     let (status, _) = page(&test_db, "alice", "/herald/webhook/view/2/").await;
-    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = page(&test_db, "alice", "/herald/webhook/view/9/").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(
-        fallback_reason(&post(&test_db, "alice", "/herald/webhook/test/1/", &[]).await),
-        "policy exceptions"
+        post(&test_db, "alice", "/herald/webhook/test/1/", &[])
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
 
     // A test request about the webhook itself.
@@ -1002,8 +1006,10 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
         "posts which aren't the edit form's"
     );
     assert_eq!(
-        fallback_reason(&post(&test_db, "alice", "/herald/webhook/edit/1/", &[]).await),
-        "policy exceptions"
+        post(&test_db, "alice", "/herald/webhook/edit/1/", &[])
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
     assert_eq!(
         fallback_reason(&post(&test_db, "root", "/herald/webhook/edit/", &[]).await),

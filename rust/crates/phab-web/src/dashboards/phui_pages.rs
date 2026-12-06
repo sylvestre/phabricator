@@ -579,17 +579,33 @@ async fn visible_panel<S: WebState>(
         .await?
         .pop()
         .ok_or(PageError::NotFound)?;
-    storage::visible(
+    let visible = storage::visible(
         state.database(),
         state.config(),
         &viewer.user.viewer(),
-        vec![panel],
+        vec![panel.clone()],
         state.now(),
     )
     .await
     .map_err(internal)?
-    .pop()
-    .ok_or(PageError::PolicyDenied)
+    .pop();
+    match visible {
+        Some(panel) => Ok(panel),
+        None => Err(view_rejection(state, "Panel", &panel.view_policy).await),
+    }
+}
+
+/// The policy exception of a panel or dashboard the viewer can't see, as
+/// the dashboard controllers raise it (`executeOne()`).
+async fn view_rejection<S: WebState>(state: &S, type_name: &str, view_policy: &str) -> PageError {
+    crate::error_pages::view_rejection(
+        state,
+        type_name,
+        view_policy,
+        &[],
+        crate::error_pages::Controller::new(&super::phabricator::DASHBOARDS_DIALOG, "/dashboard/"),
+    )
+    .await
 }
 
 /// `GET /W<id>` in the Phabricator style
@@ -891,17 +907,20 @@ async fn visible_dashboard<S: WebState>(
         .await?
         .pop()
         .ok_or(PageError::NotFound)?;
-    storage::visible(
+    let visible = storage::visible(
         state.database(),
         state.config(),
         &viewer.user.viewer(),
-        vec![dashboard],
+        vec![dashboard.clone()],
         state.now(),
     )
     .await
     .map_err(internal)?
-    .pop()
-    .ok_or(PageError::PolicyDenied)
+    .pop();
+    match visible {
+        Some(dashboard) => Ok(dashboard),
+        None => Err(view_rejection(state, "Dashboard", &dashboard.view_policy).await),
+    }
 }
 
 /// `GET /dashboard/view/<id>/` in the Phabricator style
@@ -1111,7 +1130,10 @@ pub(crate) async fn render_page<S: WebState>(
     }
     viewer.require_application(state, APPLICATION).await?;
     let panel = match visible_panel(state, viewer, id).await {
-        Err(PageError::PolicyDenied) => return Err(PageError::NotFound),
+        // The Ajax handler's error, which Rust doesn't answer.
+        Err(PageError::Rejected(_)) if parameters.ajax => {
+            return Err(PageError::Fallback("panels the viewer can't see"));
+        }
         other => other?,
     };
     // `getStrList()`.

@@ -673,7 +673,7 @@ async fn plans(test_db: &TestDatabase) {
 
     assert_eq!(
         status(test_db, "/harbormaster/plan/2/", ROOT).await,
-        StatusCode::MISDIRECTED_REQUEST
+        StatusCode::FORBIDDEN
     );
     assert_eq!(
         status(test_db, "/harbormaster/plan/9/", ROOT).await,
@@ -1182,8 +1182,10 @@ async fn forms(test_db: &TestDatabase) {
     let page = page_as(test_db, "/harbormaster/plan/disable/1/", ROOT).await;
     assert!(page.contains("Disable Build Plan</h1>"), "{page}");
     assert_eq!(
-        fallback(test_db, "/harbormaster/plan/disable/1/", Some(ALICE)).await,
-        "policy exceptions"
+        get(test_db, "/harbormaster/plan/disable/1/", Some(ALICE))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
     let response = post_as_root(test_db, "/harbormaster/plan/disable/1/", &[]).await;
     assert_eq!(response.status(), StatusCode::FOUND);
@@ -1256,16 +1258,20 @@ async fn forms(test_db: &TestDatabase) {
     .await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     assert_eq!(
-        fallback(test_db, "/harbormaster/plan/run/1/", Some(ALICE)).await,
-        "policy exceptions"
+        get(test_db, "/harbormaster/plan/run/1/", Some(ALICE))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
 
     // Deleting a step, from its dialog only.
     let page = page_as(test_db, "/harbormaster/step/delete/2/", ROOT).await;
     assert!(page.contains("Really Delete Step?</h1>"), "{page}");
     assert_eq!(
-        fallback(test_db, "/harbormaster/step/delete/2/", Some(ALICE)).await,
-        "policy exceptions"
+        get(test_db, "/harbormaster/step/delete/2/", Some(ALICE))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
     let response = post_as_root(test_db, "/harbormaster/step/delete/2/", &[]).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
@@ -1299,8 +1305,10 @@ async fn forms(test_db: &TestDatabase) {
         "{page}"
     );
     assert_eq!(
-        fallback(test_db, "/harbormaster/plan/edit/1/", Some(ALICE)).await,
-        "policy exceptions"
+        get(test_db, "/harbormaster/plan/edit/1/", Some(ALICE))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
     let response = post_as_root(
         test_db,
@@ -1476,8 +1484,10 @@ async fn forms(test_db: &TestDatabase) {
         "dependency changes"
     );
     assert_eq!(
-        fallback(test_db, "/harbormaster/step/edit/1/", Some(ALICE)).await,
-        "policy exceptions"
+        get(test_db, "/harbormaster/step/edit/1/", Some(ALICE))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
 }
 

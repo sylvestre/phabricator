@@ -60,8 +60,10 @@ use crate::{diff_html, time};
 const APPLICATION: &str = "PhabricatorFilesApplication";
 
 /// Files, as the pages of its controllers' dialogs show it: their title
-/// has no glyph.
-const FILES_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
+/// has no glyph, nor the application's name
+/// (`PhabricatorController::willSendResponse()` sets neither).
+pub(crate) const FILES_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
+    name: "",
     glyph: "",
     ..search::FILES
 };
@@ -252,13 +254,36 @@ async fn load_visible<S: WebState>(
             .map(|log| log.phid)
             .collect(),
     };
-    files::search::visible_files_with(&request, candidates, &others)
+    let candidate = candidates.first().cloned();
+    let visible = files::search::visible_files_with(&request, candidates, &others)
         .await
         .map_err(method_error)?
         .into_iter()
-        .next()
-        // PHP's policy exception page.
-        .ok_or(PageError::Fallback("a file the viewer can't see"))
+        .next();
+    match (visible, candidate) {
+        (Some(file), _) => Ok(file),
+        (None, Some(file)) => Err(view_rejection(state, &file).await),
+        (None, None) => Err(PageError::NotFound),
+    }
+}
+
+/// The policy exception of a file the viewer can't see, as the file
+/// controllers raise it (`executeOne()`; `willFilterPage()` rejects the
+/// transforms of files the viewer can't see the same way). Builtin files
+/// and profile images, which everyone sees, never get here.
+async fn view_rejection<S: WebState>(state: &S, file: &File) -> PageError {
+    crate::error_pages::view_rejection(
+        state,
+        "File",
+        &file.view_policy,
+        &[
+            "The user who uploaded a file can always view and edit it.",
+            "Files attached to objects are visible to users who can view those objects.",
+            "Thumbnails are visible only to users who can view the original file.",
+        ],
+        crate::error_pages::Controller::new(&FILES_DIALOG, "/file/"),
+    )
+    .await
 }
 
 /// `PhabricatorFileStorageFormat::getStorageFormatName()`.

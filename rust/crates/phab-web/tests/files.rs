@@ -439,8 +439,8 @@ async fn file_pages(test_db: &TestDatabase) {
 
     // Root's image: hidden from Alice (PHP's policy page), shown to Root.
     assert_eq!(
-        fallback(test_db, "/F2", &[("cookie", ALICE)]).await,
-        "a file the viewer can't see"
+        get(test_db, "/F2", &[("cookie", ALICE)]).await.status(),
+        StatusCode::FORBIDDEN
     );
     let page_text = page(test_db, "/F2", ROOT).await;
     assert!(
@@ -491,8 +491,10 @@ async fn file_pages(test_db: &TestDatabase) {
 
     // Root's image is hidden from Alice, until it is a thumbnail of F1.
     assert_eq!(
-        fallback(test_db, "/file/transforms/2/", &[("cookie", ALICE)]).await,
-        "a file the viewer can't see"
+        get(test_db, "/file/transforms/2/", &[("cookie", ALICE)])
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
     test_db
         .execute(

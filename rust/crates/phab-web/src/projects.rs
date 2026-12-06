@@ -80,14 +80,36 @@ async fn visible<S: WebState>(
         state.database(),
         state.config(),
         viewer,
-        vec![project],
+        vec![project.clone()],
         state.now(),
     )
     .await
     .map_err(|error| PageError::Internal(Box::new(error)))?;
     // The project exists: PHP's executeOne() raises a policy exception.
-    let project = visible.pop().ok_or(PageError::PolicyDenied)?;
-    Ok((project, graph))
+    match visible.pop() {
+        Some(project) => Ok((project, graph)),
+        None => Err(view_rejection(state, &project).await),
+    }
+}
+
+/// The policy exception of a project the viewer can't see, as the
+/// project controllers raise it (`executeOne()`). Subprojects and
+/// milestones, which their parent's policies hide too, go to PHP.
+pub(crate) async fn view_rejection<S: WebState>(state: &S, project: &Project) -> PageError {
+    if project.parent_phid.is_some() {
+        return PageError::Fallback("policy exceptions of subprojects");
+    }
+    crate::error_pages::view_rejection(
+        state,
+        "Project",
+        &project.view_policy,
+        &["Members of a project can always view it."],
+        crate::error_pages::Controller::new(
+            &crate::project_edit_page::PROJECTS_DIALOG,
+            "/project/",
+        ),
+    )
+    .await
 }
 
 async fn user_items<S: WebState>(state: &S, phids: &[Phid]) -> Result<Vec<Item>, PageError> {
