@@ -2,11 +2,15 @@
 //! `PhabricatorPeopleSearchEngine` on [`crate::search_page`], with the
 //! users listed as its `renderResultList()` lists them.
 //!
+//! Administrators get the engine's "Approval Queue", its "Has MFA" field
+//! and icon, the approval queue's addresses and actions, "Create New
+//! User" and the "User Administration" links.
+//!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it:
 //! lists with more than a page of users, and users whose profile image
 //! PHP hasn't cached yet.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -20,7 +24,7 @@ use crate::error::PageError;
 use crate::phui::Resources;
 use crate::phui::form::Control;
 use crate::phui::page::Application;
-use crate::phui::views::{Attribute, ObjectItem, ObjectList};
+use crate::phui::views::{Attribute, CrumbAction, ListItem, ObjectItem, ObjectList};
 use crate::search_page::{self, Engine};
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -50,29 +54,34 @@ pub(crate) const ENGINE: Engine = Engine {
     more_navigation: &[],
 };
 
+/// The engine as administrators see it: with "Approval Queue", and the
+/// "User Administration" links `buildSideNavView()` adds.
+const ADMIN_ENGINE: Engine = Engine {
+    builtins: &[
+        ("active", "Active"),
+        ("all", "All"),
+        ("approval", "Approval Queue"),
+    ],
+    more_navigation: &[(
+        "User Administration",
+        &[
+            ("Activity Logs", "/people/logs/"),
+            ("Email Invitations", "/people/invite/"),
+        ],
+    )],
+    ..ENGINE
+};
+
+/// The engine as a viewer sees it.
+fn engine(is_admin: bool) -> &'static Engine<'static> {
+    if is_admin { &ADMIN_ENGINE } else { &ENGINE }
+}
+
 /// `buildSideNavView()` of `PhabricatorPeopleController` without a user
 /// name: the engine's queries, with administrators' "Approval Queue" and
 /// "User Administration".
-pub(crate) fn navigation(is_admin: bool) -> Vec<crate::phui::views::ListItem> {
-    if !is_admin {
-        return ENGINE.navigation(None);
-    }
-    Engine {
-        builtins: &[
-            ("active", "Active"),
-            ("all", "All"),
-            ("approval", "Approval Queue"),
-        ],
-        more_navigation: &[(
-            "User Administration",
-            &[
-                ("Activity Logs", "/people/logs/"),
-                ("Email Invitations", "/people/invite/"),
-            ],
-        )],
-        ..ENGINE
-    }
-    .navigation(None)
+pub(crate) fn navigation(is_admin: bool) -> Vec<ListItem> {
+    engine(is_admin).navigation(None)
 }
 
 /// The three-state fields of the engine: key, label and options.
@@ -121,8 +130,8 @@ const THREE_STATES: [(&str, &str, [&str; 3]); 5] = [
 ];
 
 /// The controls of the search form (`buildSearchForm()`) of a builtin
-/// query, for a viewer who isn't an administrator.
-fn controls(key: &str) -> Vec<Control> {
+/// query; administrators get "Has MFA".
+fn controls(key: &str, is_admin: bool) -> Vec<Control> {
     let text = |label: &str, name: &str| Control::Text {
         label: label.to_owned(),
         name: name.to_owned(),
@@ -140,11 +149,21 @@ fn controls(key: &str) -> Vec<Control> {
         text("Usernames", "usernames"),
         text("Name Contains", "nameLike"),
     ];
-    for (name, label, options) in THREE_STATES {
-        let value = if name == "isDisabled" && key == "active" {
-            "false"
-        } else {
-            ""
+    let mfa = (
+        "mfa",
+        "Has MFA",
+        [
+            "(Show All)",
+            "Show Only Users With MFA",
+            "Hide Users With MFA",
+        ],
+    );
+    let admin_fields = if is_admin { &[mfa][..] } else { &[] };
+    for &(name, label, options) in THREE_STATES.iter().chain(admin_fields) {
+        let value = match (name, key) {
+            ("isDisabled", "active" | "approval") => "false",
+            ("needsApproval", "approval") => "true",
+            _ => "",
         };
         controls.push(Control::Select {
             label: label.to_owned(),
@@ -178,19 +197,20 @@ fn controls(key: &str) -> Vec<Control> {
     controls
 }
 
-/// Whether the primary address of each user is verified
-/// (`loadPrimaryEmail()`).
-async fn verified_addresses<S: WebState>(
+/// The primary address of each user (`loadPrimaryEmail()`), and whether
+/// it is verified.
+async fn primary_addresses<S: WebState>(
     state: &S,
     phids: &[Phid],
-) -> Result<HashMap<Phid, bool>, PageError> {
-    let mut verified = HashMap::new();
+) -> Result<HashMap<Phid, (String, bool)>, PageError> {
+    let mut addresses = HashMap::new();
     if phids.is_empty() {
-        return Ok(verified);
+        return Ok(addresses);
     }
     let database = state.database();
     let sql = format!(
-        "SELECT userPHID, isVerified FROM {} WHERE isPrimary = 1 AND userPHID IN ({})",
+        "SELECT userPHID, address, isVerified FROM {} \
+         WHERE isPrimary = 1 AND userPHID IN ({})",
         database.table("user", "user_email"),
         phab_db::placeholders(phids.len())
     );
@@ -199,12 +219,42 @@ async fn verified_addresses<S: WebState>(
         .await
         .map_err(DbError::from)?
     {
-        verified.insert(
+        addresses.insert(
             Phid::new(rows::text(&row, "userPHID")?),
-            rows::flag(&row, "isVerified")?,
+            (
+                rows::text(&row, "address")?,
+                rows::flag(&row, "isVerified")?,
+            ),
         );
     }
-    Ok(verified)
+    Ok(addresses)
+}
+
+/// The users enrolled in multi-factor authentication as PHP caches it
+/// (`isEnrolledInMultiFactor`, which `getIsEnrolledInMultiFactor()`
+/// reads).
+async fn enrolled_in_multi_factor<S: WebState>(
+    state: &S,
+    phids: &[Phid],
+) -> Result<HashSet<Phid>, PageError> {
+    let mut enrolled = HashSet::new();
+    if phids.is_empty() {
+        return Ok(enrolled);
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT phid FROM {} WHERE isEnrolledInMultiFactor = 1 AND phid IN ({})",
+        database.table("user", "user"),
+        phab_db::placeholders(phids.len())
+    );
+    for row in phab_db::bind_all(phab_db::sqlx::query(&sql), phids.iter().map(Phid::as_str))
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?
+    {
+        enrolled.insert(Phid::new(rows::text(&row, "phid")?));
+    }
+    Ok(enrolled)
 }
 
 /// `/people/` (`key` is `None`) or `/people/query/<key>/` in the
@@ -221,10 +271,16 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    let is_admin = viewer.user.is_admin;
+    let engine = engine(is_admin);
+    let (key, title) = engine.check(state, viewer, key, query).await?;
+    let is_approval = key == "approval";
     let mut constraints = Map::new();
-    if key == "active" {
+    if key == "active" || is_approval {
         constraints.insert("isDisabled".to_owned(), json!(false));
+    }
+    if is_approval {
+        constraints.insert("needsApproval".to_owned(), json!(true));
     }
     let mut params = Map::new();
     params.insert("constraints".to_owned(), Value::Object(constraints));
@@ -256,7 +312,12 @@ pub(crate) async fn render<S: WebState>(
             .into_iter()
             .map(|user| (user.phid.clone(), user))
             .collect();
-    let verified = verified_addresses(state, &phids).await?;
+    let addresses = primary_addresses(state, &phids).await?;
+    let enrolled = if is_admin {
+        enrolled_in_multi_factor(state, &phids).await?
+    } else {
+        HashSet::new()
+    };
     let frame = search_page::Frame::load(state, viewer, headers).await?;
 
     // `renderResultList()`.
@@ -273,7 +334,8 @@ pub(crate) async fn render<S: WebState>(
         } else {
             format!("{} ({})", user.user_name, user.real_name)
         };
-        let email = if verified.get(phid).copied().unwrap_or(false) {
+        let address = addresses.get(phid);
+        let email = if address.is_some_and(|(_, verified)| *verified) {
             "Verified"
         } else {
             "Unverified"
@@ -288,12 +350,15 @@ pub(crate) async fn render<S: WebState>(
             &frame.chrome.datetime(*date_created),
         )));
         item.attributes.push(Attribute::Html(email.to_owned()));
+        if let Some((address, _)) = address.filter(|_| is_approval) {
+            item.attributes.push(Attribute::Html(escape(address)));
+        }
         if user.is_disabled {
             item.icons
                 .push(("fa-ban".to_owned(), "Disabled".to_owned()));
             item.disabled = true;
         }
-        if !user.is_approved {
+        if !is_approval && !user.is_approved {
             item.icons
                 .push(("fa-clock-o".to_owned(), "Needs Approval".to_owned()));
         }
@@ -307,6 +372,23 @@ pub(crate) async fn render<S: WebState>(
             item.icons
                 .push(("fa-envelope-o".to_owned(), "Mailing List".to_owned()));
         }
+        if enrolled.contains(phid) {
+            item.icons
+                .push(("fa-lock".to_owned(), "Has MFA".to_owned()));
+        }
+        if is_admin && is_approval {
+            for (icon, name, action) in [
+                ("fa-ban", "Disable", "disapprove"),
+                ("fa-thumbs-o-up", "Approve", "approve"),
+            ] {
+                let mut action = ListItem {
+                    icon: Some(icon.to_owned()),
+                    ..ListItem::link(name, format!("/people/{action}/{}/", user.id))
+                };
+                action.view.sigils.push("workflow".to_owned());
+                item.actions.push(action);
+            }
+        }
         items.push(item);
     }
 
@@ -315,8 +397,19 @@ pub(crate) async fn render<S: WebState>(
         result_actions: Vec::new(),
         key,
         title,
-        controls: controls(key),
-        crumb_actions: Vec::new(),
+        controls: controls(key, is_admin),
+        // `buildApplicationCrumbs()` of `PhabricatorPeopleListController`.
+        crumb_actions: if is_admin {
+            vec![CrumbAction {
+                name: "Create New User".to_owned(),
+                href: "/people/create/".to_owned(),
+                icon: Some("fa-plus-square".to_owned()),
+                workflow: false,
+                disabled: false,
+            }]
+        } else {
+            Vec::new()
+        },
         table: false,
         new_user: false,
         application_menu: None,
@@ -331,6 +424,6 @@ pub(crate) async fn render<S: WebState>(
         }),
     };
     search_page::render(
-        state, viewer, headers, path, &ENGINE, &frame, resources, query,
+        state, viewer, headers, path, engine, &frame, resources, query,
     )
 }

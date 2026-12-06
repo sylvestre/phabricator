@@ -143,11 +143,6 @@ impl Engine<'_> {
         viewer
             .require_application(state, self.application.class)
             .await?;
-        if viewer.user.is_admin && self.class == "PhabricatorPeopleSearchEngine" {
-            // Their builtin queries ("Approval Queue"), fields ("Has MFA")
-            // and the users' actions differ.
-            return Err(PageError::Fallback("the people lists of administrators"));
-        }
         let builtin = self
             .builtin(key)
             .ok_or(PageError::Fallback("a saved search query"))?;

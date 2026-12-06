@@ -5525,6 +5525,49 @@ async fn the_chrome_counts_the_setup_issues_of_administrators() {
 }
 
 #[tokio::test]
+async fn administrators_get_the_approval_queue_and_multi_factor_enrollment() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    record_setup_issues(&test_db, "[]", NOW - 10).await;
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET isAdmin = 1 WHERE userName = 'alice'; \
+             UPDATE `{{ns}}_user`.user SET isApproved = 0, isEnrolledInMultiFactor = 1 \
+               WHERE userName = 'bob'; \
+             INSERT INTO `{{ns}}_user`.user_email (phid, userPHID, address, isVerified, \
+               isPrimary, dateCreated, dateModified) VALUES \
+             ('PHID-EADR-bob', '{BOB_PHID}', 'bob@example.com', 0, 1, 1, 1)"
+        ))
+        .await;
+    let common = [
+        r#"<a href="/people/create/" class="phui-crumbs-action""#,
+        r#"<a href="/people/query/approval/" class="phui-list-item-href""#,
+        r#"<a href="/people/logs/" class="phui-list-item-href""#,
+        r#"<option selected="selected" value="">(Show All)</option><option value="true">Show Only Users With MFA</option>"#,
+    ];
+    let mut expected = common.to_vec();
+    expected.extend([
+        r#"<span class="phui-oi-icon-label">Needs Approval</span>"#,
+        r#"<span class="phui-oi-icon-label">Has MFA</span>"#,
+    ]);
+    assert_page_contains(&test_db, "/people/query/all/", &expected).await;
+    let mut expected = common.to_vec();
+    expected.extend([
+        r#"<span class="phui-oi-attribute-spacer">·</span>bob@example.com</li>"#,
+        r#"href="/people/approve/"#,
+        r#"href="/people/disapprove/"#,
+        r#"<option selected="selected" value="true">Show Only Unapproved Users</option>"#,
+    ]);
+    assert_page_contains(&test_db, "/people/query/approval/", &expected).await;
+    let response = get(&test_db, "/people/query/approval/", Some(ALICE)).await;
+    let page = text(response).await;
+    assert!(!page.contains("Needs Approval</span>"), "{page}");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn the_chrome_shows_footers_fonts_and_unverified_addresses() {
     let Some(test_db) = setup().await else {
         return;

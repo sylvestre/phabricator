@@ -94,6 +94,11 @@ class PhabricatorPagesTest(unittest.TestCase):
         self.assertEqual(len(page_compare.PHABRICATOR_PAGES),
                          len(set(page_compare.PHABRICATOR_PAGES)))
 
+    def test_administrators_pages_are_checked(self):
+        _, pages = page_compare.phabricator_pages(["--viewer-pages", "admin", "s"])
+        self.assertIn("/people/query/approval/", pages)
+        self.assertIn("/settings/user/admin/", pages)
+
     def test_revision_edit_forms_are_checked(self):
         self.assertIn("/differential/revision/edit/1/", page_compare.PHABRICATOR_PAGES)
         self.assertIn("/differential/revision/edit/51/", page_compare.PHABRICATOR_PAGES)
