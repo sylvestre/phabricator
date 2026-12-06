@@ -419,6 +419,9 @@ pub(crate) struct Formation {
     pub(crate) width_key: Option<&'static str>,
     pub(crate) head: Vec<ListItem>,
     pub(crate) tail: Vec<ListItem>,
+    /// The page's footer, which `PHUIFormationView::setFooter()` appends
+    /// to the content column.
+    pub(crate) footer: String,
 }
 
 impl Formation {
@@ -531,7 +534,7 @@ impl Formation {
         let mut formation_id = None;
         let content = div(
             "phui-formation-view-content",
-            &content(resources, &mut formation_id),
+            &format!("{}{}", content(resources, &mut formation_id), self.footer),
         );
         let expander_id = resources.unique_id();
         let expander_icon = Icon::new("fa-chevron-right grey").render(resources);

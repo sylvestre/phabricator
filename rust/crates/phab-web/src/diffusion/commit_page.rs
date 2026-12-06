@@ -824,6 +824,7 @@ pub(crate) async fn render<S: WebState>(
             key_item("Hide Panel", "fa-chevron-left", "f"),
             key_item("Keyboard Reference", "fa-keyboard-o", "?"),
         ],
+        footer: chrome.footer().to_owned(),
     };
     let name = local_name(repository, &commit.identifier);
     let mut failure: Option<PageError> = None;

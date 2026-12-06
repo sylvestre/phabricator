@@ -112,6 +112,7 @@ async fn setup() -> Option<TestDatabase> {
         "herald",
         "audit",
         "worker",
+        "config",
     ])
     .await?;
     let favicons = FAVICONS
@@ -168,18 +169,29 @@ async fn setup() -> Option<TestDatabase> {
 }
 
 async fn get(test_db: &TestDatabase, path: &str, cookie: Option<&str>) -> Response {
+    get_configured(test_db, path, cookie, &[]).await
+}
+
+/// [`get()`] with more configuration.
+async fn get_configured(
+    test_db: &TestDatabase,
+    path: &str,
+    cookie: Option<&str>,
+    more: &[(&str, serde_json::Value)],
+) -> Response {
     let mut config = Config::default();
-    config.push_layer(
-        "test",
-        serde_json::Map::from_iter([
-            ("phabricator.base-uri".to_owned(), serde_json::json!(BASE)),
-            (
-                "security.alternate-file-domain".to_owned(),
-                serde_json::json!(BASE),
-            ),
-            ("phabricator.timezone".to_owned(), serde_json::json!("UTC")),
-        ]),
-    );
+    let mut layer = serde_json::Map::from_iter([
+        ("phabricator.base-uri".to_owned(), serde_json::json!(BASE)),
+        (
+            "security.alternate-file-domain".to_owned(),
+            serde_json::json!(BASE),
+        ),
+        ("phabricator.timezone".to_owned(), serde_json::json!("UTC")),
+    ]);
+    for (key, value) in more {
+        layer.insert((*key).to_owned(), value.clone());
+    }
+    config.push_layer("test", layer);
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
@@ -5431,3 +5443,157 @@ async fn unknown_externals_render_in_the_phabricator_style() {
     );
     test_db.drop_databases().await;
 }
+
+/// The general cache row of the setup issues PHP's checks found, written
+/// at `created`.
+async fn record_setup_issues(test_db: &TestDatabase, keys: &str, created: i64) {
+    let key = "phabricator.setup.issue-keys";
+    test_db
+        .execute(&format!(
+            "REPLACE INTO `{{ns}}_cache`.cache_general (cacheKeyHash, cacheKey, cacheFormat, \
+               cacheData, cacheCreated, cacheExpires) VALUES ('{}', '{key}', 'raw', '{keys}', \
+               {created}, NULL)",
+            hash::digest_for_index(key.as_bytes())
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn the_chrome_counts_the_setup_issues_of_administrators() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    // Until PHP's checks ran, PHP draws the page.
+    let response = get(&test_db, "/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "setup issues PHP hasn't recorded"
+    );
+
+    record_setup_issues(
+        &test_db,
+        r#"["mysql.local_infile","cluster.mailers"]"#,
+        NOW - 60,
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/",
+        &[
+            concat!(
+                r#"<div class="visual-only phabricator-main-menu-alerts" aria-hidden="true">"#,
+                r#"<a href="/notification/" class="alert-notifications" id="UQ0_"#,
+            ),
+            r#"<a href="/config/issue/" class="alert-notifications setup-unread" id="UQ0_"#,
+            r#"<span class="phabricator-main-menu-setup-icon phui-icon-view phui-font-fa fa-exclamation-circle" data-sigil="menu-icon"></span>"#,
+            r#"class="phabricator-main-menu-setup-count">2</span></a></div>"#,
+            r#"<span class="aural-only">No notifications. <a href="/config/issue/">2 unresolved issues.</a></span>"#,
+            r"&quot;uri&quot;:&quot;\/config\/issue\/panel\/&quot;,&quot;countType&quot;:null,&quot;countNumber&quot;:null,&quot;unreadClass&quot;:&quot;setup-unread&quot;",
+            r"&quot;setup-check-https&quot;:[{&quot;server_https&quot;:false,",
+            "This server thinks you are using HTTP, but your client is convinced that it is using HTTPS.",
+        ],
+    )
+    .await;
+
+    // A configuration change newer than the checks: they run again on
+    // PHP's next request.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_config`.config_entry (phid, namespace, configKey, value, \
+               isDeleted, dateCreated, dateModified) VALUES ('PHID-CONF-1', 'default', \
+               'config.ignore-issues', '{{\"cluster.mailers\":true}}', 0, {now}, {now})",
+            now = NOW - 30
+        ))
+        .await;
+    let response = get(&test_db, "/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "setup issues PHP hasn't recorded"
+    );
+
+    // Without open issues, no bubble.
+    record_setup_issues(&test_db, "[]", NOW - 10).await;
+    let response = get(&test_db, "/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(!page.contains("/config/issue/"), "{page}");
+    assert!(page.contains("setup-check-https"), "{page}");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn the_chrome_shows_footers_fonts_and_unverified_addresses() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user_preferences (phid, userPHID, preferences, \
+               dateCreated, dateModified, builtinKey) VALUES \
+             ('PHID-PSET-alice', '{ALICE_PHID}', \
+               '{{\"monospaced\":\"14px \\\\\"Fira Code\\\\\", monospace;}}\"}}', 1, 1, NULL)"
+        ))
+        .await;
+    let footer = serde_json::json!([
+        {"name": "Privacy <Policy>", "href": "https://example.com/privacy"},
+        {"name": "Local", "href": "/home/"},
+        {"name": "Text", "href": "javascript:alert(1)"},
+    ]);
+    let response = get_configured(&test_db, "/", Some(ALICE), &[("ui.footer-items", footer)]).await;
+    let status = response.status();
+    let headers = response.headers().clone();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{headers:?} {page}");
+    for expected in [
+        // `filterMonospacedCSSRule()` drops what isn't a letter, a digit,
+        // a space or one of `,"./-`.
+        r#"<style type="text/css">.PhabricatorMonospaced, .phabricator-remarkup .remarkup-code-block .remarkup-code { font: 14px "Fira Code", monospace !important; } </style>"#,
+        concat!(
+            r#"<div class="phabricator-standard-page-footer grouped">"#,
+            r#"<a href="https://example.com/privacy">Privacy &lt;Policy&gt;</a> · "#,
+            r#"<a href="/home/">Local</a> · <span>Text</span></div>"#,
+        ),
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    // Without a cached count, the unread notifications are counted as PHP
+    // counts them.
+    test_db
+        .execute(&format!(
+            "DELETE FROM `{{ns}}_user`.user_cache WHERE cacheKey = 'user.notification.count.v1'; \
+             INSERT INTO `{{ns}}_feed`.feed_storynotification (userPHID, primaryObjectPHID, \
+               chronologicalKey, hasViewed) VALUES ('{ALICE_PHID}', 'PHID-DREV-one', 1, 0), \
+             ('{ALICE_PHID}', 'PHID-DREV-one', 2, 1)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/readonly/config/",
+        &[
+            r#"class="alert-notifications alert-unread" id="UQ0_"#,
+            r#"class="phabricator-main-menu-alert-count">1</span>"#,
+        ],
+    )
+    .await;
+
+    // The menu links an unverified address to the viewer's addresses.
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isEmailVerified = 0 WHERE userName = 'alice'")
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/readonly/config/",
+        &[
+            r#"<a href="/settings/user/alice/page/email/" class="setup-unread" id="UQ0_"#,
+            r#"<span class="phabricator-main-menu-setup-icon phui-icon-view phui-font-fa fa-user" data-sigil="menu-icon"></span>"#,
+            r#"class="phabricator-main-menu-setup-count" id="UQ0_"#,
+            r"&quot;uri&quot;:&quot;\/settings\/issue\/&quot;,&quot;unreadClass&quot;:&quot;setup-unread&quot;}",
+        ],
+    )
+    .await;
+    test_db.drop_databases().await;
+}
+

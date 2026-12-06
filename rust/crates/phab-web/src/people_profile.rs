@@ -633,7 +633,7 @@ pub(crate) async fn revisions<S: WebState>(
     let page = frame.page(
         format!("Recent Revisions \u{b7} {}", frame.user.user_name),
         ("Revisions", Some("Recent Revisions")),
-        crate::people_search::ENGINE.navigation(None),
+        crate::people_search::navigation(viewer.user.is_admin),
     );
     let config = state.config();
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;

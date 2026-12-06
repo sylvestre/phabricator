@@ -358,10 +358,14 @@ async fn the_panel_renders_like_php() {
         Some("phantom notifications PHP discards")
     );
 
-    // No cached count.
+    // Without a cached count, the notifications are counted as PHP
+    // counts them: the phantom one too.
     test_db.execute("DELETE FROM `{ns}_user`.user_cache").await;
     let response = panel(&test_db).await;
-    assert_eq!(fallback(&response), Some("an unread count PHP must cache"));
+    assert_eq!(
+        fallback(&response),
+        Some("phantom notifications PHP discards")
+    );
     test_db.drop_databases().await;
 }
 

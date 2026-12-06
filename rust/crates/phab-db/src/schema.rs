@@ -20,7 +20,13 @@ pub const CONTRACT: &[TableContract] = &[
     TableContract {
         database: "config",
         table: "config_entry",
-        columns: &["namespace", "configKey", "value", "isDeleted"],
+        columns: &[
+            "namespace",
+            "configKey",
+            "value",
+            "isDeleted",
+            "dateModified",
+        ],
     },
     TableContract {
         database: "user",

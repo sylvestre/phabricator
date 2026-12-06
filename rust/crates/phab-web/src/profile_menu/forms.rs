@@ -36,7 +36,7 @@ use super::configure::{custom_or_global, redirect};
 use super::writes::{require_writes, select};
 use super::{Engine, MenuRef, Owner, resolve};
 use crate::error::PageError;
-use crate::login::request::{LoginRequest, is_valid_local_uri};
+use crate::login::request::{LoginRequest, is_valid_uri_for_link};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
@@ -235,19 +235,7 @@ fn posted(request: &LoginRequest, field: &Field) -> Value {
 
 /// `PhabricatorEnv::isValidURIForLink()`.
 fn is_valid_link<S: WebState>(state: &S, uri: &str) -> bool {
-    if is_valid_local_uri(uri) {
-        return true;
-    }
-    let Ok(protocol) = phab_remarkup::uri::protocol(uri.as_bytes()) else {
-        return false;
-    };
-    let protocol = String::from_utf8_lossy(&protocol);
-    !protocol.is_empty()
-        && state
-            .config()
-            .object("uri.allowed-protocols")
-            .is_some_and(|protocols| protocols.contains_key(protocol.as_ref()))
-        && phab_remarkup::uri::domain(uri.as_bytes()).is_some()
+    is_valid_uri_for_link(state.config(), uri)
 }
 
 /// Whether the viewer sees the object a datasource field names

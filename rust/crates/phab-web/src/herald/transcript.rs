@@ -1198,9 +1198,6 @@ async fn phabricator<S: WebState>(
     if query.is_some_and(|query| !query.is_empty()) {
         return Err(PageError::Fallback("query parameters"));
     }
-    if viewer.user.is_admin {
-        return Err(PageError::Fallback("the setup issues of administrators"));
-    }
     viewer.require_application(state, APPLICATION).await?;
     let id: i64 =
         (!id.is_empty() && !id.starts_with('0') && id.bytes().all(|b| b.is_ascii_digit()))

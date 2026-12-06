@@ -122,6 +122,14 @@ pub(crate) async fn show<S: WebState>(
         return Err(PageError::Fallback("a workflow request"));
     }
     let (title, mut paragraphs, button) = explanation(&reason).ok_or(PageError::NotFound)?;
+    if viewer.user.is_admin {
+        paragraphs.push(
+            "As an administrator, you can review status information from the <a \
+             href=\"/config/cluster/databases/\">Cluster Database Status</a> control panel. \
+             This may provide more information about the current state of affairs."
+                .to_owned(),
+        );
+    }
     if style == crate::style::Style::Phabricator {
         if let Some(reason) = crate::phui::page::unsupported_request(query.as_deref()) {
             return Err(PageError::Fallback(reason));
@@ -129,7 +137,6 @@ pub(crate) async fn show<S: WebState>(
         if query.is_some_and(|query| !query.is_empty()) {
             return Err(PageError::Fallback("query parameters"));
         }
-        // Administrators' pages (the chrome counts setup issues) are PHP's.
         let dialog = crate::phui::views::Dialog {
             title: title.to_owned(),
             submit_uri: Some(uri.path().to_owned()),
@@ -152,14 +159,6 @@ pub(crate) async fn show<S: WebState>(
             (&SYSTEM_DIALOG, crumbs),
         )
         .await;
-    }
-    if viewer.user.is_admin {
-        paragraphs.push(
-            "As an administrator, you can review status information from the <a \
-             href=\"/config/cluster/databases/\">Cluster Database Status</a> control panel. \
-             This may provide more information about the current state of affairs."
-                .to_owned(),
-        );
     }
     let body: String = paragraphs
         .iter()

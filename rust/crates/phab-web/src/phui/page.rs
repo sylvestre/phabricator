@@ -6,11 +6,11 @@
 //! Javelin initializers at the end.
 //!
 //! What it loads ([`Chrome::load()`]) falls back to PHP for the viewers
-//! and installs it doesn't draw like PHP: administrators (whose menu
-//! counts setup issues), unverified addresses, read-only mode, custom
-//! logos and favicons, uncached favicons, notification counts and profile
-//! images, and the settings [`crate::hovercard::viewer_time_zone()`]
-//! leaves to PHP.
+//! and installs it doesn't draw like PHP: administrators whose setup
+//! issues PHP hasn't recorded since the configuration last changed
+//! ([`setup_issue_count()`]), read-only cluster databases, uncached
+//! favicons and profile images, and the settings
+//! [`crate::hovercard::viewer_time_zone()`] leaves to PHP.
 
 use axum::http::HeaderMap;
 use phab_core::Config;
@@ -86,6 +86,18 @@ pub(crate) struct Chrome {
     /// The unread notification count, when Notifications is installed
     /// for the viewer.
     notifications: Option<i64>,
+    /// The open setup issues an administrator's menu counts.
+    setup_issues: Option<usize>,
+    /// Whether the viewer is an administrator, whose pages check the
+    /// protocol (`setup-check-https`), and whether the request came over
+    /// HTTPS.
+    admin: bool,
+    server_https: bool,
+    /// Whether the viewer's primary address is unverified, which the menu
+    /// shows with a link to their addresses.
+    unverified: bool,
+    /// Whether the install is in read-only mode (`cluster.read-only`).
+    read_only: bool,
     /// 76, 120 and 152 pixel icons, the 64 pixel favicon and the one
     /// with the unread dot.
     favicons: [String; 5],
@@ -109,7 +121,51 @@ pub(crate) struct Chrome {
     /// The Fabrique logo, from the file domain the page's policy allows.
     brand_image: String,
     motd: Option<(String, String)>,
+    /// `renderFooter()`: the footer items, rendered.
+    footer: Option<String>,
     map: std::sync::Arc<ResourceMap>,
+}
+
+/// `renderFooter()`: the links (or text) of `ui.footer-items`.
+fn footer(config: &Config) -> Result<Option<String>, PageError> {
+    let unusual = || PageError::Fallback("unusual footer items");
+    let items = match config.value("ui.footer-items") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Array(items)) if items.is_empty() => return Ok(None),
+        Some(Value::Array(items)) => items,
+        Some(_) => return Err(unusual()),
+    };
+    let mut foot = Vec::new();
+    for item in items {
+        // `PhabricatorCustomUIFooterConfigType`: PHP repairs an invalid
+        // value to the default (`repairConfig()`), after its setup checks.
+        let Value::Object(item) = item else {
+            return Err(unusual());
+        };
+        if item.keys().any(|key| key != "name" && key != "href") {
+            return Err(unusual());
+        }
+        let Some(Value::String(name)) = item.get("name") else {
+            return Err(unusual());
+        };
+        let href = match item.get("href") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(href)) => {
+                crate::login::request::is_valid_uri_for_link(config, href).then_some(href)
+            }
+            Some(_) => return Err(unusual()),
+        };
+        let tag = if href.is_some() { "a" } else { "span" };
+        foot.push(phutil_tag(
+            tag,
+            &Attrs::new().with("href", href.map(String::as_str)),
+            Some(&escape(name)),
+        ));
+    }
+    Ok(Some(div(
+        "phabricator-standard-page-footer grouped",
+        &foot.join(" \u{b7} "),
+    )))
 }
 
 /// The favicons of `newFavicons()` and the menu: width and emblem.
@@ -152,13 +208,38 @@ mod ser {
     }
 }
 
+/// A configuration value as PHP decodes it, for `serialize()`; `None` for
+/// floats, whose serialization Rust doesn't reproduce.
+fn php_value(value: &serde_json::Value) -> Option<phab_db::phpser::Value> {
+    use phab_db::phpser::{Key, Value};
+    Some(match value {
+        serde_json::Value::Null => Value::Null,
+        serde_json::Value::Bool(flag) => Value::Bool(*flag),
+        serde_json::Value::Number(number) => Value::Int(number.as_i64()?),
+        serde_json::Value::String(text) => Value::Str(text.as_bytes().to_vec()),
+        serde_json::Value::Array(list) => Value::Array(
+            (0_i64..)
+                .zip(list)
+                .map(|(index, item)| Some((Key::Int(index), php_value(item)?)))
+                .collect::<Option<_>>()?,
+        ),
+        serde_json::Value::Object(map) => Value::Array(
+            map.iter()
+                .map(|(key, item)| {
+                    Some((Key::from_bytes(key.as_bytes().to_vec()), php_value(item)?))
+                })
+                .collect::<Option<_>>()?,
+        ),
+    })
+}
+
 /// The immutable cache keys of the favicons (`PhabricatorFaviconRefQuery`),
 /// without the cache namespace.
 fn favicon_keys(config: &Config) -> Result<Vec<String>, PageError> {
     use phab_db::phpser::{Key, Value};
     use ser::{digest, k, s};
 
-    let resources: Vec<(Key, Value)> = (0_i64..)
+    let mut resources: Vec<(Key, Value)> = (0_i64..)
         .zip(FAVICON_RESOURCES.iter())
         .map(|(index, (source, size, emblem))| {
             let mut entry = vec![
@@ -175,6 +256,34 @@ fn favicon_keys(config: &Config) -> Result<Vec<String>, PageError> {
             (Key::Int(index), Value::Array(entry))
         })
         .collect();
+    // `getAllResources()`: the custom resources (`ui.favicons`) after the
+    // builtin ones, `array_merge()` numbering them on.
+    let unusual = || PageError::Fallback("unusual custom favicons");
+    let custom = match config.value("ui.favicons") {
+        None | Some(serde_json::Value::Null) => Vec::new(),
+        Some(serde_json::Value::Array(list)) => list.clone(),
+        Some(_) => return Err(unusual()),
+    };
+    for (index, resource) in (i64::try_from(resources.len()).map_err(|_| unusual())?..).zip(custom)
+    {
+        let serde_json::Value::Object(resource) = resource else {
+            return Err(unusual());
+        };
+        // `array('source-type' => 'file', 'default' => false) + $resource`.
+        let mut entry = vec![
+            (k("source-type"), s("file")),
+            (k("default"), Value::Bool(false)),
+        ];
+        for (key, value) in &resource {
+            if key != "source-type" && key != "default" {
+                entry.push((
+                    Key::from_bytes(key.as_bytes().to_vec()),
+                    php_value(value).ok_or_else(unusual)?,
+                ));
+            }
+        }
+        resources.push((Key::Int(index), Value::Array(entry)));
+    }
     let production = config.uri("/").map_err(internal)?;
     let cdn = match config.value("security.alternate-file-domain") {
         None | Some(serde_json::Value::Null) => Value::Null,
@@ -221,12 +330,6 @@ fn cache_namespace(config: &Config) -> Result<String, PageError> {
 /// The favicons PHP cached; PHP builds and caches missing ones.
 async fn favicons<S: WebState>(state: &S) -> Result<[String; 5], PageError> {
     let config = state.config();
-    if config
-        .value("ui.favicons")
-        .is_some_and(|value| !matches!(value, serde_json::Value::Array(list) if list.is_empty()))
-    {
-        return Err(PageError::Fallback("custom favicons"));
-    }
     let namespace = cache_namespace(config)?;
     let database = state.database();
     let sql = format!(
@@ -258,6 +361,62 @@ async fn favicons<S: WebState>(state: &S) -> Result<[String; 5], PageError> {
         .map_err(|_| PageError::Fallback("favicons PHP must cache"))
 }
 
+/// `PhabricatorSetupCheck::getOpenSetupIssueKeys()` as the menu counts
+/// them: the unignored issues PHP's setup checks found.
+///
+/// PHP keeps the keys in APC, which Rust can't read, and writes them to
+/// the general cache whenever the checks run (`setOpenSetupIssueKeys()`,
+/// on the first request after PHP-FPM starts and after a configuration
+/// change). While APC holds open issues, every request reads them again
+/// from the general cache (`willProcessRequest()`), so the menu counts what
+/// the cache holds; while APC holds none, the cache holds the empty list
+/// the same run wrote. A configuration change newer than the cache (the
+/// checks run again on PHP's next request, `PhabricatorConfigEditor`
+/// clearing APC) and a cache PHP hasn't written, or collected after 30
+/// days, go to PHP.
+async fn setup_issue_count<S: WebState>(state: &S) -> Result<usize, PageError> {
+    const KEY: &str = "phabricator.setup.issue-keys";
+    let unknown = || PageError::Fallback("setup issues PHP hasn't recorded");
+    let database = state.database();
+    let sql = format!(
+        "SELECT cacheData, cacheFormat, cacheCreated, cacheExpires FROM {} \
+         WHERE cacheKeyHash = ? AND cacheKey = ?",
+        database.table("cache", "cache_general")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(phab_core::hash::digest_for_index(KEY.as_bytes()))
+        .bind(KEY)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .ok_or_else(unknown)?;
+    if phab_db::rows::text(&row, "cacheFormat")? != "raw"
+        || phab_db::rows::opt_int(&row, "cacheExpires")?.is_some_and(|expires| expires != 0)
+    {
+        return Err(unknown());
+    }
+    let created = phab_db::rows::int(&row, "cacheCreated")?;
+    let sql = format!(
+        "SELECT MAX(dateModified) AS modified FROM {}",
+        database.table("config", "config_entry")
+    );
+    let changed = phab_db::sqlx::query(&sql)
+        .fetch_one(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    if phab_db::rows::opt_int(&changed, "modified")?.is_some_and(|modified| modified > created) {
+        return Err(unknown());
+    }
+    // `getOpenSetupIssueKeysFromDatabase()`: `phutil_json_decode()` of a
+    // non-empty string.
+    let data = phab_db::rows::opt_text(&row, "cacheData")?.unwrap_or_default();
+    match serde_json::from_str::<Value>(&data) {
+        Ok(Value::Array(keys)) => Ok(keys.len()),
+        Ok(Value::Object(keys)) => Ok(keys.len()),
+        _ => Err(unknown()),
+    }
+}
+
 impl Chrome {
     /// What the page needs, or a fallback for what Rust doesn't draw.
     #[expect(
@@ -272,29 +431,27 @@ impl Chrome {
         let config = state.config();
         let database = state.database();
         let user = &viewer.user;
-        if user.is_admin {
-            return Err(PageError::Fallback("the setup issues of administrators"));
-        }
-        if !user.is_email_verified {
-            return Err(PageError::Fallback("unverified addresses"));
-        }
-        if config.is_read_only() {
-            return Err(PageError::Fallback("read-only mode"));
+        let setup_issues = if user.is_admin {
+            Some(setup_issue_count(state).await?)
+        } else {
+            None
+        };
+        // `cluster.read-only`, whose reason is the configuration unless
+        // PHP's cluster databases give another (no master, a master it
+        // can't reach).
+        let read_only = config.is_read_only();
+        if read_only
+            && config
+                .value("cluster.databases")
+                .is_some_and(phab_core::php::is_truthy)
+        {
+            return Err(PageError::Fallback("read-only cluster databases"));
         }
         if headers.contains_key("x-phabricator-via") {
             return Err(PageError::Fallback("proxied requests"));
         }
-        // The brand is Fabrique's, whatever wordmark the install chose:
-        // users can tell which side drew the page. Custom logo images stay
-        // with PHP.
-        match config.value("ui.logo") {
-            None | Some(Value::Null) => {}
-            Some(Value::Object(logo))
-                if !logo
-                    .get("logoImagePHID")
-                    .is_some_and(phab_core::php::is_truthy) => {}
-            Some(_) => return Err(PageError::Fallback("custom logos")),
-        }
+        // The brand is Fabrique's, whatever logo and wordmark the install
+        // chose (`ui.logo`): users can tell which side drew the page.
         let brand_image = config
             .cdn_uri(&crate::assets::uri(crate::assets::BRAND))
             .map_err(internal)?;
@@ -323,9 +480,16 @@ impl Chrome {
         {
             return Err(PageError::Fallback("saved global searches"));
         }
+        // `getHead()`: `!empty()` of the setting, through
+        // `filterMonospacedCSSRule()`.
         let monospaced = match setting("monospaced") {
             None => None,
-            Some(Value::String(font)) if font.is_empty() => None,
+            Some(Value::String(font)) if font.is_empty() || font == "0" => None,
+            Some(Value::String(font)) => Some(
+                font.chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || " ,\"./-".contains(*c))
+                    .collect(),
+            ),
             Some(_) => return Err(PageError::Fallback("custom monospaced fonts")),
         };
         let title_glyphs = match setting("titles") {
@@ -362,11 +526,7 @@ impl Chrome {
             if crate::harbormaster::can_use(state, viewer, "PhabricatorNotificationsApplication")
                 .await?
             {
-                Some(
-                    crate::notification_panel::cached_unread_count(database, &user.phid)
-                        .await?
-                        .ok_or(PageError::Fallback("notification counts PHP must cache"))?,
-                )
+                Some(crate::notification_panel::unread_count(database, &user.phid).await?)
             } else {
                 None
             };
@@ -385,11 +545,7 @@ impl Chrome {
         };
         let motd =
             crate::shell::Motd::from_config(config).map(|motd| (motd.title, motd.message_html));
-        match config.value("ui.footer-items") {
-            None | Some(Value::Null) => {}
-            Some(Value::Array(items)) if items.is_empty() => {}
-            Some(_) => return Err(PageError::Fallback("footer items")),
-        }
+        let footer = footer(config)?;
         let hisec = viewer
             .session
             .high_security_until
@@ -401,6 +557,11 @@ impl Chrome {
             csrf_token: viewer.csrf_token.clone(),
             profile_image,
             notifications,
+            setup_issues,
+            admin: user.is_admin,
+            server_https: crate::php_headers::is_https(headers),
+            unverified: !user.is_email_verified,
+            read_only,
             favicons: favicons(state).await?,
             favorites,
             time_zone_offset,
@@ -417,9 +578,19 @@ impl Chrome {
             theme,
             brand_image,
             motd,
+            footer,
             map: celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?,
         })
     }
+}
+
+/// Whether a page's content starts with a `PHUIFormationView`, which
+/// `willRenderPage()` gives the footer to.
+fn is_formation(body: &str) -> bool {
+    body.starts_with("<table ")
+        && body
+            .split_once('>')
+            .is_some_and(|(tag, _)| tag.contains(r#" class="phui-formation-view""#))
 }
 
 /// `AphrontSideNavFilterView`: the menu, the selected item's key.
@@ -482,6 +653,17 @@ impl Chrome {
     /// The viewer's profile image.
     pub(crate) fn profile_image(&self) -> &str {
         &self.profile_image
+    }
+
+    /// Whether the viewer is an administrator.
+    pub(crate) fn is_admin(&self) -> bool {
+        self.admin
+    }
+
+    /// `renderFooter()`, which the content column of a formation view
+    /// holds.
+    pub(crate) fn footer(&self) -> &str {
+        self.footer.as_deref().unwrap_or_default()
     }
 
     pub(crate) fn date(&self, epoch: i64) -> String {
@@ -614,14 +796,43 @@ impl Chrome {
         format!("{screen}{print}")
     }
 
-    /// `renderNotificationMenu()`: the bubble, its dropdown and the aural
-    /// text.
+    /// `renderNotificationMenu()`: the bubbles (notifications, setup
+    /// issues, an unverified address), their dropdowns and the aural text.
     fn notification_menu(&self, resources: &mut Resources) -> (String, String, String) {
         resources.require("phabricator-notification-css");
         resources.require("phabricator-notification-menu-css");
-        let Some(count) = self.notifications else {
-            return (String::new(), String::new(), String::new());
-        };
+        // The setup bubble takes the classes of the notification bubble
+        // too, as PHP adds its own to the same list.
+        let mut classes = vec!["alert-notifications"];
+        let mut aural = Vec::new();
+        let (mut bubbles, mut dropdowns) = (String::new(), String::new());
+        if let Some(count) = self.notifications {
+            let (bubble, dropdown, text) = self.notification_bubble(resources, &mut classes, count);
+            bubbles.push_str(&bubble);
+            dropdowns.push_str(&dropdown);
+            aural.push(text);
+        }
+        if let Some(count) = self.setup_issues.filter(|count| *count > 0) {
+            let (bubble, dropdown, text) = self.setup_bubble(resources, &mut classes, count);
+            bubbles.push_str(&bubble);
+            dropdowns.push_str(&dropdown);
+            aural.push(text);
+        }
+        if self.unverified {
+            let (bubble, dropdown) = self.address_bubble(resources);
+            bubbles.push_str(&bubble);
+            dropdowns.push_str(&dropdown);
+        }
+        (bubbles, dropdowns, aural.join(" "))
+    }
+
+    /// The notification bubble, its dropdown and its aural text.
+    fn notification_bubble(
+        &self,
+        resources: &mut Resources,
+        classes: &mut Vec<&'static str>,
+        count: i64,
+    ) -> (String, String, String) {
         let count_id = resources.unique_id();
         let dropdown_id = resources.unique_id();
         let bubble_id = resources.unique_id();
@@ -660,15 +871,14 @@ impl Chrome {
                 .with("sigil", "menu-icon"),
             Some(""),
         );
-        let mut classes = "alert-notifications".to_owned();
         if count > 0 {
-            classes.push_str(" alert-unread");
+            classes.push("alert-unread");
         }
         let bubble = phutil_tag(
             "a",
             &Attrs::new()
                 .with("href", "/notification/")
-                .with("class", classes)
+                .with("class", classes.join(" "))
                 .with("id", &bubble_id),
             Some(&format!("{icon_tag}{count_tag}")),
         );
@@ -698,6 +908,140 @@ impl Chrome {
             Some(""),
         );
         (bubble, dropdown, aural)
+    }
+
+    /// An administrator's bubble of open setup issues, its dropdown and
+    /// its aural text.
+    fn setup_bubble(
+        &self,
+        resources: &mut Resources,
+        classes: &mut Vec<&'static str>,
+        count: usize,
+    ) -> (String, String, String) {
+        let setup_id = resources.unique_id();
+        let count_id = resources.unique_id();
+        let dropdown_id = resources.unique_id();
+        let aural = phutil_tag(
+            "a",
+            &Attrs::new().with("href", "/config/issue/"),
+            Some(&format!(
+                "{} unresolved issues.",
+                crate::system::thousands(i64::try_from(count).unwrap_or(i64::MAX))
+            )),
+        );
+        let count_tag = phutil_tag(
+            "span",
+            &Attrs::new()
+                .with("id", &count_id)
+                .with("class", "phabricator-main-menu-setup-count"),
+            Some(&count.to_string()),
+        );
+        let icon_tag = javelin_tag(
+            resources,
+            "span",
+            Attrs::new()
+                .with(
+                    "class",
+                    "phabricator-main-menu-setup-icon phui-icon-view phui-font-fa fa-exclamation-circle",
+                )
+                .with("sigil", "menu-icon"),
+            Some(""),
+        );
+        classes.push("setup-unread");
+        let bubble = phutil_tag(
+            "a",
+            &Attrs::new()
+                .with("href", "/config/issue/")
+                .with("class", classes.join(" "))
+                .with("id", &setup_id),
+            Some(&format!("{icon_tag}{count_tag}")),
+        );
+        resources.init_behavior_with(
+            "notification-dropdown",
+            json!({
+                "bubbleID": setup_id,
+                "countID": count_id,
+                "dropdownID": dropdown_id,
+                "loadingText": "Loading...",
+                "uri": "/config/issue/panel/",
+                "countType": null,
+                "countNumber": null,
+                "unreadClass": "setup-unread",
+                "favicon": self.favicons[3],
+                "message_favicon": self.favicons[4],
+            }),
+        );
+        let dropdown = javelin_tag(
+            resources,
+            "div",
+            Attrs::new()
+                .with("id", dropdown_id)
+                .with("class", "phabricator-notification-menu")
+                .with("sigil", "phabricator-notification-menu")
+                .with("style", "display: none;"),
+            Some(""),
+        );
+        (bubble, dropdown, aural)
+    }
+
+    /// The bubble of a viewer whose address is unverified, linking to
+    /// their addresses, and its dropdown.
+    fn address_bubble(&self, resources: &mut Resources) -> (String, String) {
+        let bubble_id = resources.unique_id();
+        let count_id = resources.unique_id();
+        let dropdown_id = resources.unique_id();
+        let icon = javelin_tag(
+            resources,
+            "span",
+            Attrs::new()
+                .with(
+                    "class",
+                    "phabricator-main-menu-setup-icon phui-icon-view phui-font-fa fa-user",
+                )
+                .with("sigil", "menu-icon"),
+            None,
+        );
+        let count = javelin_tag(
+            resources,
+            "span",
+            Attrs::new()
+                .with("class", "phabricator-main-menu-setup-count")
+                .with("id", &count_id),
+            Some("1"),
+        );
+        let bubble = phutil_tag(
+            "a",
+            &Attrs::new()
+                .with(
+                    "href",
+                    format!("/settings/user/{}/page/email/", self.user_name),
+                )
+                .with("class", "setup-unread")
+                .with("id", &bubble_id),
+            Some(&format!("{icon}{count}")),
+        );
+        resources.init_behavior_with(
+            "notification-dropdown",
+            json!({
+                "bubbleID": bubble_id,
+                "countID": count_id,
+                "dropdownID": dropdown_id,
+                "loadingText": "Loading...",
+                "uri": "/settings/issue/",
+                "unreadClass": "setup-unread",
+            }),
+        );
+        let dropdown = javelin_tag(
+            resources,
+            "div",
+            Attrs::new()
+                .with("id", dropdown_id)
+                .with("class", "phabricator-notification-menu")
+                .with("sigil", "phabricator-notification-menu")
+                .with("style", "display: none;"),
+            None,
+        );
+        (bubble, dropdown)
     }
 
     /// `getGlobalSearchScopeItems()`.
@@ -1191,6 +1535,24 @@ impl Chrome {
                 "ignore": self.ignore_offset,
             }),
         );
+        if self.admin {
+            let (server, client) = if self.server_https {
+                ("HTTPS", "HTTP")
+            } else {
+                ("HTTP", "HTTPS")
+            };
+            resources.init_behavior_with(
+                "setup-check-https",
+                json!({
+                    "server_https": self.server_https,
+                    "doc_name": "See Documentation",
+                    "doc_href": "https://secure.phabricator.com/diviner/find/?name=Configuring%20a%20Preamble%20Script&type=article&jump=1",
+                    "message": format!(
+                        "This server thinks you are using {server}, but your client is convinced that it is using {client}. This is a serious misconfiguration with subtle, but significant, consequences."
+                    ),
+                }),
+            );
+        }
         resources.init_behavior("lightbox-attachments");
         resources.init_behavior("aphront-form-disable-on-submit");
         resources.init_behavior("toggle-class");
@@ -1214,6 +1576,15 @@ impl Chrome {
                 "message": "Your session is in high security mode. When you finish using it, click here to leave.",
             }),
         );
+        if self.read_only {
+            resources.init_behavior_with(
+                "read-only-warning",
+                json!({
+                    "message": "This server is in read-only mode.",
+                    "uri": "/readonly/config/",
+                }),
+            );
+        }
         let menu = self.main_menu(resources, page.application, &page.application_menu);
 
         // `getHead()`.
@@ -1271,8 +1642,15 @@ impl Chrome {
                 .render_resources_of_type(&map, config, postprocessor, "css")
                 .ok_or_else(missing)?,
         );
-        if self.monospaced.is_some() {
-            return Err(PageError::Fallback("custom monospaced fonts"));
+        if let Some(font) = &self.monospaced {
+            // `hsprintf()` of the filtered rule, which PHP marks safe: its
+            // quotes aren't escaped.
+            head.push_str(
+                "<style type=\"text/css\">.PhabricatorMonospaced, \
+                 .phabricator-remarkup .remarkup-code-block .remarkup-code { font: ",
+            );
+            head.push_str(font);
+            head.push_str(" !important; } </style>");
         }
         head.push_str(
             &resources
@@ -1284,7 +1662,14 @@ impl Chrome {
         let motd = self.motd.as_ref().map(|(title, message)| {
             super::views::info_view(resources, "warning", Some(title), message)
         });
-        let content = Self::page_body(resources, page, body);
+        // A formation view holds the footer in its content column
+        // (`PHUIFormationView::setFooter()`, [`Self::footer()`]).
+        let footer = if is_formation(body) {
+            ""
+        } else {
+            self.footer.as_deref().unwrap_or_default()
+        };
+        let content = Self::page_body(resources, page, body, footer);
         let main_page = phutil_tag(
             "div",
             &Attrs::new()
@@ -1354,9 +1739,7 @@ impl Chrome {
 
     /// `renderPageBodyContent()`: the navigation with the crumbs and the
     /// content, or the crumbs and the content.
-    fn page_body(resources: &mut Resources, page: &Page, body: &str) -> String {
-        // `renderFooter()`: installs with footer items go to PHP.
-        let footer = "";
+    fn page_body(resources: &mut Resources, page: &Page, body: &str, footer: &str) -> String {
         let Some(nav) = &page.nav else {
             // A page which draws its crumbs itself (in a formation view).
             if page.crumbs.is_empty() && page.crumb_actions.is_empty() {
@@ -1524,6 +1907,41 @@ mod tests {
     use axum::http::HeaderValue;
 
     use super::*;
+
+    #[test]
+    fn formation_views_are_recognized() {
+        assert!(is_formation(
+            r#"<table id="UQ0_3" class="phui-formation-view" data-sigil="phuix-formation-view"><tbody>"#
+        ));
+        assert!(!is_formation(
+            r#"<div class="phui-box"><table class="phui-formation-view">"#
+        ));
+        assert!(!is_formation(r#"<table class="aphront-table-view">"#));
+    }
+
+    #[test]
+    fn footers_render_like_php() {
+        let mut config = Config::default();
+        config.push_layer(
+            "test",
+            serde_json::Map::from_iter([(
+                "ui.footer-items".to_owned(),
+                json!([
+                    {"name": "Terms & Conditions", "href": "https://example.com/terms"},
+                    {"name": "Bad", "href": "javascript:alert(1)"},
+                ]),
+            )]),
+        );
+        assert_eq!(
+            footer(&config).unwrap().as_deref(),
+            Some(concat!(
+                r#"<div class="phabricator-standard-page-footer grouped">"#,
+                r#"<a href="https://example.com/terms">Terms &amp; Conditions</a> · "#,
+                r#"<span>Bad</span></div>"#,
+            ))
+        );
+        assert_eq!(footer(&Config::default()).unwrap(), None);
+    }
 
     #[test]
     fn devices_are_guessed_like_php() {

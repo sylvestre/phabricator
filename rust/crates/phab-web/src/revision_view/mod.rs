@@ -1079,6 +1079,7 @@ pub(crate) async fn render<S: WebState>(
             key_item("Hide Panel", "fa-chevron-left", "f"),
             key_item("Keyboard Reference", "fa-keyboard-o", "?"),
         ],
+        footer: chrome.footer().to_owned(),
     };
     let mut failure: Option<PageError> = None;
     let body = formation.render(&mut resources, |resources, formation_id| {

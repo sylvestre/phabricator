@@ -50,6 +50,31 @@ pub(crate) const ENGINE: Engine = Engine {
     more_navigation: &[],
 };
 
+/// `buildSideNavView()` of `PhabricatorPeopleController` without a user
+/// name: the engine's queries, with administrators' "Approval Queue" and
+/// "User Administration".
+pub(crate) fn navigation(is_admin: bool) -> Vec<crate::phui::views::ListItem> {
+    if !is_admin {
+        return ENGINE.navigation(None);
+    }
+    Engine {
+        builtins: &[
+            ("active", "Active"),
+            ("all", "All"),
+            ("approval", "Approval Queue"),
+        ],
+        more_navigation: &[(
+            "User Administration",
+            &[
+                ("Activity Logs", "/people/logs/"),
+                ("Email Invitations", "/people/invite/"),
+            ],
+        )],
+        ..ENGINE
+    }
+    .navigation(None)
+}
+
 /// The three-state fields of the engine: key, label and options.
 const THREE_STATES: [(&str, &str, [&str; 3]); 5] = [
     (

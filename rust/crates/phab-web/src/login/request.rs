@@ -381,6 +381,23 @@ pub(crate) fn is_valid_local_uri(uri: &str) -> bool {
     bytes.next() == Some(b'/') && bytes.next() != Some(b'/')
 }
 
+/// `PhabricatorEnv::isValidURIForLink()`: a local URI, or a remote one
+/// with an allowed protocol and a domain.
+pub(crate) fn is_valid_uri_for_link(config: &Config, uri: &str) -> bool {
+    if is_valid_local_uri(uri) {
+        return true;
+    }
+    let Ok(protocol) = phab_remarkup::uri::protocol(uri.as_bytes()) else {
+        return false;
+    };
+    let protocol = String::from_utf8_lossy(&protocol);
+    !protocol.is_empty()
+        && config
+            .object("uri.allowed-protocols")
+            .is_some_and(|protocols| protocols.contains_key(protocol.as_ref()))
+        && phab_remarkup::uri::domain(uri.as_bytes()).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use rstest::rstest;

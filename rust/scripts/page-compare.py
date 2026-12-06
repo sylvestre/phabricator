@@ -557,6 +557,9 @@ VIEWER_PAGES = {
     + NOTEBOOK_PAGES
     + SURVEY_PAGES
     + LATER_SURVEY_PAGES,
+    # An administrator: the menu counts the open setup issues, and pages
+    # check the protocol.
+    "admin": PHABRICATOR_PAGES + settings_pages("admin"),
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

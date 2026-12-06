@@ -1626,8 +1626,10 @@ impl Timeline {
                 continue;
             }
             // The author's comments are editable and removable (the
-            // revision lets everyone who sees it interact).
+            // revision lets everyone who sees it interact), and
+            // administrators may remove any.
             let is_own = transaction.author == self.viewer && transaction.has_comment();
+            let is_removable = is_own || (chrome.is_admin() && transaction.has_comment());
             let is_edited = transaction.comment_version > 1;
             edited |= is_edited;
             let phid = transaction.phid.as_str();
@@ -1667,7 +1669,7 @@ impl Timeline {
                     )
                 });
             }
-            if is_own {
+            if is_removable {
                 items.push(Action::divider());
                 items.push(Action {
                     icon: Some("fa-trash-o".to_owned()),

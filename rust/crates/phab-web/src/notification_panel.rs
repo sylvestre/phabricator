@@ -104,6 +104,26 @@ pub(crate) async fn cached_unread_count(
         .map_err(|_| PageError::Fallback("unusual unread counts"))
 }
 
+/// `getUnreadNotificationCount()`: the cached count, or the count PHP
+/// computes when the cache holds none
+/// (`PhabricatorUserNotificationCountCacheType::newValueForUsers()`, which
+/// PHP then caches: Rust doesn't write it).
+pub(crate) async fn unread_count(database: &Database, user: &Phid) -> Result<i64, PageError> {
+    if let Some(count) = cached_unread_count(database, user).await? {
+        return Ok(count);
+    }
+    let sql = format!(
+        "SELECT COUNT(*) AS n FROM {} WHERE userPHID = ? AND hasViewed = 0",
+        database.table("feed", "feed_storynotification")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(user.as_str())
+        .fetch_one(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    Ok(rows::int(&row, "n")?)
+}
+
 /// `prunePhantomNotifications()` writes when an unread notification is
 /// about an object the viewer can't see: that is left to PHP. Objects
 /// other than revisions aren't checked here.
@@ -517,9 +537,7 @@ pub(crate) async fn panel<S: WebState>(
     let time = time_format(state, &viewer).await?;
     let map = celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
 
-    let count = cached_unread_count(state.database(), &viewer.user.phid)
-        .await?
-        .ok_or(PageError::Fallback("an unread count PHP must cache"))?;
+    let count = unread_count(state.database(), &viewer.user.phid).await?;
     if count != 0 {
         check_phantoms(state, &viewer).await?;
     }
