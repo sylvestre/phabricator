@@ -75,8 +75,10 @@ async fn sees_revision<S: WebState>(
 
 /// `GET /herald/test/` in the Phabricator style: the form asking for an
 /// object (`loadTestObject()` before a post), in a box under the
-/// "Test Console" header, with Herald's application menu. Posts (the
-/// dry run, which writes a transcript) and query strings go to PHP.
+/// "Test Console" header, with Herald's application menu. Query strings
+/// go to PHP, and so do posts which render the form again (its errors,
+/// the choice of event): only the dry run, which writes a transcript and
+/// goes to it whatever the style, is Rust's.
 async fn phabricator_console<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -172,6 +174,13 @@ pub(crate) async fn test_console<S: WebState>(
     viewer.require_application(&*state, APPLICATION).await?;
     let state = state.as_ref();
     if style == Style::Phabricator {
+        if method == Method::POST && uri.query().is_none() {
+            let request = LoginRequest::new(method, uri.clone(), headers, &body);
+            return match post(state, &viewer, request).await? {
+                Posted::DryRun(response) => Ok(response),
+                Posted::Form { .. } => Err(PageError::Fallback("forms of posts")),
+            };
+        }
         return phabricator_console(state, &viewer, &headers, &uri, method == Method::GET).await;
     }
     let markup =
@@ -190,39 +199,82 @@ pub(crate) async fn test_console<S: WebState>(
     if !request.is_post() {
         return Ok(Page(page).into_response());
     }
-    // `isFormPost()`.
-    web_edit::check_form_post(state, &viewer, &request)?;
+    match post(state, &viewer, request).await? {
+        Posted::DryRun(response) => Ok(response),
+        Posted::Form { name, form } => {
+            page.object_name = name;
+            match form {
+                Form::NameRequired => {
+                    page.name_error = Some("Required");
+                    page.errors.push("An object name is required.");
+                }
+                Form::NameInvalid => {
+                    page.name_error = Some("Invalid");
+                    page.errors.push("No object exists with that name.");
+                }
+                Form::Adapter => {
+                    page.adapter = Some((
+                        "Differential Revisions",
+                        "Test rules which run when a revision is created or updated.",
+                    ));
+                }
+            }
+            Ok(Page(page).into_response())
+        }
+    }
+}
+
+/// What a post of the console shows again.
+enum Form {
+    /// "An object name is required."
+    NameRequired,
+    /// "No object exists with that name."
+    NameInvalid,
+    /// The choice of event for the revision.
+    Adapter,
+}
+
+/// The answer to a post of the console: the dry run's redirect, or the
+/// form again with the object name posted.
+enum Posted {
+    DryRun(Response),
+    Form { name: String, form: Form },
+}
+
+/// A post of the console (`isFormPost()`): the object, then the event,
+/// then the dry run.
+async fn post<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: LoginRequest,
+) -> Result<Posted, PageError> {
+    web_edit::check_form_post(state, viewer, &request)?;
     let name = request
         .str("object_name")
         .unwrap_or_default()
         .trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B'])
         .to_owned();
-    page.object_name.clone_from(&name);
+    let form = |form: Form| Posted::Form {
+        name: name.clone(),
+        form,
+    };
     // `if (!$v_name)`: "0" is no name either.
     if !phab_core::php::is_truthy_str(&name) {
-        page.name_error = Some("Required");
-        page.errors.push("An object name is required.");
-        return Ok(Page(page).into_response());
+        return Ok(form(Form::NameRequired));
     }
     let id = revision_id(&name).ok_or(PageError::Fallback("objects other than revisions"))?;
-    if !sees_revision(state, &viewer, id).await? {
-        page.name_error = Some("Invalid");
-        page.errors.push("No object exists with that name.");
-        return Ok(Page(page).into_response());
+    if !sees_revision(state, viewer, id).await? {
+        return Ok(form(Form::NameInvalid));
     }
     // Only the revision adapter tests revisions.
     if request.str("adapter") != Some("differential") {
-        page.adapter = Some((
-            "Differential Revisions",
-            "Test rules which run when a revision is created or updated.",
-        ));
-        return Ok(Page(page).into_response());
+        return Ok(form(Form::Adapter));
     }
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
     let context = web_edit::context(state);
-    let api = web_edit::request(state, &context, &viewer, Map::new());
+    let api = web_edit::request(state, &context, viewer, Map::new());
     let transcript = phab_app_differential::edit::herald_dry_run(&api, id)
         .await
         .map_err(|error| match error {
@@ -232,7 +284,10 @@ pub(crate) async fn test_console<S: WebState>(
                 PageError::Internal(Box::new(std::io::Error::other(error)))
             }
         })?;
-    Ok(request.redirect(state.config(), &format!("/herald/transcript/{transcript}/")))
+    Ok(Posted::DryRun(request.redirect(
+        state.config(),
+        &format!("/herald/transcript/{transcript}/"),
+    )))
 }
 
 #[cfg(test)]

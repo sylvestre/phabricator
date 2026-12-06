@@ -149,22 +149,39 @@ async fn csrf_token(test_db: &TestDatabase, user: &str) -> String {
 }
 
 async fn send(test_db: &TestDatabase, request: Request<Body>) -> Response {
+    send_styled(test_db, request, true).await
+}
+
+/// Sends `request` in the modern style, or in the default Phabricator
+/// style.
+async fn send_styled(test_db: &TestDatabase, request: Request<Body>, modern: bool) -> Response {
     let config = config();
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
         config,
     });
-    phab_web::router::<State>()
-        .layer(axum::middleware::map_request(modern_style))
-        .with_state(state)
-        .oneshot(request)
-        .await
-        .unwrap()
+    let router = phab_web::router::<State>();
+    let router = if modern {
+        router.layer(axum::middleware::map_request(modern_style))
+    } else {
+        router
+    };
+    router.with_state(state).oneshot(request).await.unwrap()
 }
 
 /// Posts a form as `user`, with `__form__` and a valid CSRF token.
 async fn post(test_db: &TestDatabase, user: &str, path: &str, pairs: &[(&str, &str)]) -> Response {
+    post_styled(test_db, user, (path, pairs), true).await
+}
+
+/// Posts a form as [`post()`] does, in the modern style or not.
+async fn post_styled(
+    test_db: &TestDatabase,
+    user: &str,
+    (path, pairs): (&str, &[(&str, &str)]),
+    modern: bool,
+) -> Response {
     let token = csrf_token(test_db, user).await;
     let mut all = vec![("__form__", "1"), ("__csrf__", token.as_str())];
     all.extend_from_slice(pairs);
@@ -177,7 +194,7 @@ async fn post(test_db: &TestDatabase, user: &str, path: &str, pairs: &[(&str, &s
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from(body))
         .unwrap();
-    send(test_db, request).await
+    send_styled(test_db, request, modern).await
 }
 
 /// Gets a page as `user`: its status and body.
@@ -721,11 +738,20 @@ async fn the_test_console_runs_the_rules_dry() {
         .unwrap();
     assert!(String::from_utf8_lossy(&body).contains("name=\"adapter\" value=\"differential\""),);
 
-    let response = post(
+    // In the Phabricator style, the forms posts render go to PHP; the dry
+    // run only redirects, whatever the style.
+    for pairs in [&[("object_name", " ")][..], &[("object_name", "D1")]] {
+        let response = post_styled(&test_db, "alice", ("/herald/test/", pairs), false).await;
+        assert_eq!(fallback_reason(&response), "forms of posts");
+    }
+    let response = post_styled(
         &test_db,
         "alice",
-        "/herald/test/",
-        &[("object_name", "D1"), ("adapter", "differential")],
+        (
+            "/herald/test/",
+            &[("object_name", "D1"), ("adapter", "differential")],
+        ),
+        false,
     )
     .await;
     assert_eq!(
