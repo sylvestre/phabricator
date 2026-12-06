@@ -26,10 +26,12 @@ rest.
 
 For each scenario, the script dumps every `phabricator_*` database, posts
 the form to the first side, records the rows added and removed and the
-answer (its status and `Location`), restores the databases it changed,
-then does the same on the second side, and compares, once the values
-each run makes up are normalized, as `write-parity.py` does (it reuses
-its code). The session's own row is ignored: both sides extend it when
+answer (its status, `Location` and page), restores the databases it
+changed, then does the same on the second side, and compares, once the
+values each run makes up are normalized, as `write-parity.py` does (it
+reuses its code). The pages of answers which aren't redirects (the
+dialogs of PHP's refusals, forms with errors) are compared too, their
+CSRF tokens and the main menu's brand aside, as `page-compare.py` does. The session's own row is ignored: both sides extend it when
 they load the user.
 
 A side is `php` (through nginx, with X-Phab-Skip-Rust) or `rust` (the
@@ -254,29 +256,56 @@ def answer(headers):
     return status, location
 
 
+# The brand of the main menu (Fabrique's on Rust's pages) and the CSRF
+# tokens, which `page-compare.py` replaces too.
+BRAND = re.compile(r'<a class="phabricator-main-menu-brand" href="/">.*?</a>')
+CSRF_TOKEN = re.compile(r"B@[a-z0-9]+")
+
+
+def page(body):
+    """A page as the sides are compared: its CSRF tokens and brand
+    replaced."""
+    return BRAND.sub("BRAND", CSRF_TOKEN.sub("CSRF", body), count=1)
+
+
 def post(side, scenario, phsid, token):
+    """The status, the Location and the page of the answer."""
     path = expand(scenario["path"])
     content_type, body = form_body(scenario, token)
     if side == "php":
-        out = WP.sh(["curl", "-s", "-o", "/dev/null", "-D", "-",
+        out = WP.sh(["curl", "-s", "-D", "-",
                      "-H", "X-Phab-Skip-Rust: 1", "-x", WP.PROXY,
                      "-b", f"phsid={phsid}",
                      "-H", f"Content-Type: {content_type}",
                      "--data-binary", body, f"{WP.STACK}{path}"])
-        return answer(out.decode("utf-8", "replace").splitlines())
+        head, _, page_body = out.partition(b"\r\n\r\n")
+        while page_body.startswith(b"HTTP/"):
+            head, _, page_body = page_body.partition(b"\r\n\r\n")
+        status, location = answer(head.decode("latin-1").splitlines())
+        return status, location, page(page_body.decode("utf-8", "replace"))
     if side == "rust":
         request = json.dumps({"url": f"{RUST_URL}{path}", "phsid": phsid,
                               "body": body, "type": content_type})
         out = WP.sh(["docker", "exec", "-i", CLIENT, "php", "-r", POST],
                     stdin=request.encode())
-        headers = json.loads(out)["headers"]
+        answered = json.loads(out)
+        headers = answered["headers"]
         status, location = answer(headers)
         if status == 421:
             # Rust leaves the form to PHP, and wrote nothing.
             WP.fallback_reason("\n".join(headers))
             return None
-        return status, location
+        return status, location, page(answered["body"])
     raise ValueError(side)
+
+
+def same_pages(answer_a, answer_b):
+    """Whether two answers show the same page: the pages of redirects
+    aren't compared, the others (dialogs, forms with errors) must be the
+    same, CSRF tokens and brand aside."""
+    if 300 <= (answer_a[0] or 0) < 400:
+        return True
+    return answer_a[2] == answer_b[2]
 
 
 def run_side(side, scenario, phsid, token, saved, before, known):
@@ -331,13 +360,23 @@ def main():
                         continue
                     (answer_a, added_a, removed_a) = results[0]
                     (answer_b, added_b, removed_b) = results[1]
+                    pages_same = same_pages(answer_a, answer_b)
                     same = (added_a == added_b and removed_a == removed_b
-                            and answer_a == answer_b)
+                            and answer_a[:2] == answer_b[:2] and pages_same)
                     status = "same" if same else "DIFFERENT"
                     print(f"{status}: {scenario['name']} "
                           f"({len(added_a)} rows added, "
-                          f"{len(removed_a)} removed, answers {answer_a} "
-                          f"{answer_b})")
+                          f"{len(removed_a)} removed, answers "
+                          f"{answer_a[:2]} {answer_b[:2]})")
+                    if not pages_same:
+                        page_a, page_b = answer_a[2], answer_b[2]
+                        at = next((i for i, (a, b) in
+                                   enumerate(zip(page_a, page_b)) if a != b),
+                                  min(len(page_a), len(page_b)))
+                        print(f"    {sides[0]} page: "
+                              f"{page_a[max(at - 80, 0):at + 120]!r}")
+                        print(f"    {sides[1]} page: "
+                              f"{page_b[max(at - 80, 0):at + 120]!r}")
                     if args.show:
                         WP.show("added", added_a)
                         WP.show("removed", removed_a)
