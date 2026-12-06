@@ -2268,12 +2268,12 @@ as the table says.
 | 13 | `/policy/explain/PHID-APPS-…/<capability>/`, `/policy/edit/…/` | The explanations of applications' and revisions' policies ported 2026-12-08 (revisions' now routed); the custom policy dialog fails in PHP as a page (it is an Ajax dialog), so it stays PHP's | an application's policies, a revision's header; custom policies on edit forms |
 | 14 | `/help/keyboardshortcut/`, `/help/documentation/<application>/` | The documentation ported 2026-12-08; the shortcuts as a page are PHP's `400` (an Ajax dialog) | "?" and the help menu |
 | 15 | `/notification/clear/`, `/notification/panel/` as a page | The dialog ported 2026-12-08; the panel is an Ajax answer (already Rust's) | "Mark All Read" |
-| 16 | `/diffusion/commit/[query/<key>/]`, `/diffusion/identity/…`, `/diffusion/{lint,external}/`, `/{repo}/{clone,compare,change,uri/view,manage}/…` | Modern only (Diffusion's lists and repository management); files of a repository are the document engines'; Identities' list (`/diffusion/identity/`) ported 2026-12-08 (later); unknown externals (`/diffusion/external/`) 2026-12-09; the commit lists (`DiffusionCommitGraphView` in lists, with authors of every kind and audit buckets) 2026-12-09 (later), with the "Clone Repository" dialog of repositories without URIs and "Compare Against"; `/diffusion/lint/` 2026-12-10; a repository's lint, the clone URIs, the comparisons and repository management are modern only | Diffusion, which Mozilla's reviewers rarely browse (Searchfox) |
+| 16 | `/diffusion/commit/[query/<key>/]`, `/diffusion/identity/…`, `/diffusion/{lint,external}/`, `/{repo}/{clone,compare,change,uri/view,manage}/…` | Modern only (Diffusion's lists and repository management); files of a repository are the document engines'; Identities' list (`/diffusion/identity/`) ported 2026-12-08 (later); unknown externals (`/diffusion/external/`) 2026-12-09; the commit lists (`DiffusionCommitGraphView` in lists, with authors of every kind and audit buckets) 2026-12-09 (later), with the "Clone Repository" dialog of repositories without URIs and "Compare Against"; `/diffusion/lint/` 2026-12-10; the clone URIs, the comparisons and the management panels which are property lists (Policies, Storage, Limits, Branches, Staging Area, Symbols) 2026-12-10 (later); a repository's lint (PHP fails on it), Basics, URIs and History, changes, URI pages, refs, identities and the edit forms are modern only | Diffusion, which Mozilla's reviewers rarely browse (Searchfox) |
 | 17 | `/herald/{test,new,create}/`, `/herald/webhook/…` | Modern only: the test console, the rule creation forms and webhooks; The webhook lists and the test console's first form ported 2026-12-08 (later); rule creation menus and the object form ported 2026-12-09; the console's posts are PHP's | Herald's administrators |
-| 18 | `/dashboard/…`, `/W<id>`, `/portal/…`, `/home/menu/view/<id>/`, `/project/<id>/item/view/…`, `/favorites/`, menu reordering | The lists of dashboards, panels and portals, the dashboard console and the dashboard items of profile menus (their pencil, favorites linking to the item) ported 2026-12-09, against `rust/scripts/seed-dev-dashboards.php`'s data; dashboards (arrange mode included), panels (`/W<id>`, `/dashboard/panel/render/<id>/` and its Ajax answers), portals and the dashboard items' pages 2026-12-09 (later), with the panel rendering engine; other query panels' results and other menu items are PHP's | custom menus |
+| 18 | `/dashboard/…`, `/W<id>`, `/portal/…`, `/home/menu/view/<id>/`, `/project/<id>/item/view/…`, `/favorites/`, menu reordering | The lists of dashboards, panels and portals, the dashboard console and the dashboard items of profile menus (their pencil, favorites linking to the item) ported 2026-12-09, against `rust/scripts/seed-dev-dashboards.php`'s data; dashboards (arrange mode included), panels (`/W<id>`, `/dashboard/panel/render/<id>/` and its Ajax answers), portals and the dashboard items' pages 2026-12-09 (later), with the panel rendering engine; menus without content ("No Content"), text panels' cached code and navigation sequences, and the results of the people's and repositories' query panels 2026-12-10 (later); other query panels' results and other menu items are PHP's | custom menus |
 | 19 | `/file/{info,transforms}/…`, `/file/document/…`, `/file/ui/curtain/list/…`, `/file/iconset/…/select/`, `/file/upload/` | Modern only: file details, document engines and the icon chooser; The icon picker and "Referenced Files" ported 2026-12-08 (later), and notebooks on `/F<id>` with the Jupyter engine's Ajax answer; transforms (`/file/transforms/<id>/`) and the standalone page of the `hexdump`, `image` and `void` engines and of the errors 2026-12-09 (`/file/info/` is a redirect); the source engine's standalone page 2026-12-09 (later); the other engines are PHP's | file links and uploads |
 | 20 | `/transactions/{history,raw,edit,remove}/<xact>/`, `/transactions/{new,old}/…`, `/transactions/editengine/…` | The comment dialogs and the custom policy values ported 2026-12-08 (revision comments; inline comments' histories, deleted comments and MFA are PHP's); `/transactions/showolder/` is an Ajax answer; the form configurations are modern only | editing one's comments; administrators |
-| 21 | `/applications/…`, `/conduit/…`, `/daemon/bulk/`, `/spaces/…`, `/S<id>`, `/mail/detail/<id>/`, `/readonly/…`, `/typeahead/help/…`, `/search/edit/…`, `/reviewhelper/request/<id>/`, `/auth/session/downgrade/`, `/people/logs/<id>/`, `/people/disapprove/<id>/`, `/harbormaster/` lists, plans and logs | Modern only; the lists of spaces and bulk jobs of installs without them (the new user view of spaces, empty lists) ported 2026-12-09; the lists of applications and Conduit methods (`/applications/[query/<key>/]`, `/conduit/[query/<key>/]`) 2026-12-10; `/typeahead/help/…` (a remarkup document in `PHUIDocumentView`, with navigation sequences PHP's markup cache holds) and the rest are still PHP's | administrators and developers |
+| 21 | `/applications/…`, `/conduit/…`, `/daemon/bulk/`, `/spaces/…`, `/S<id>`, `/mail/detail/<id>/`, `/readonly/…`, `/typeahead/help/…`, `/search/edit/…`, `/reviewhelper/request/<id>/`, `/auth/session/downgrade/`, `/people/logs/<id>/`, `/people/disapprove/<id>/`, `/harbormaster/` lists, plans and logs | Modern only; the lists of spaces and bulk jobs of installs without them (the new user view of spaces, empty lists) ported 2026-12-09; the lists of applications and Conduit methods (`/applications/[query/<key>/]`, `/conduit/[query/<key>/]`) 2026-12-10; `/typeahead/help/…` (`PHUIRemarkupView` from PHP's markup cache in a `PHUIDocumentView`) 2026-12-10 (later); the rest are still PHP's | administrators and developers |
 
 ## 2026-12-06: the new changes, Harbormaster, change details and the revision's dialogs in the Phabricator style
 
@@ -3000,3 +3000,82 @@ order; the table says what each row leaves.
   1938 passed.
 - `page-compare.py` lists the administrator's pages (`VIEWER_PAGES["admin"]`: alice's list and
   admin's settings) and `APPLICATION_LIST_PAGES` and `/diffusion/lint/` for every viewer.
+
+
+## 2026-12-10 (later): administrators' remaining pages, one-off remarkup caches, Diffusion's comparisons, clone URIs and management panels in the Phabricator style
+
+- **Administrators.** The people lists (`people_search.rs`): the engine as administrators see it
+  ("Approval Queue" with the users' addresses and the "Disable" and "Approve" actions, the "Has
+  MFA" field and icon read from `isEnrolledInMultiFactor` as `getIsEnrolledInMultiFactor()` does,
+  "Create New User" and the "User Administration" links). The lists of repositories, build plans
+  and webhooks of viewers who can create them: the builtin form's crumb
+  (`search_page::CreateForm`, `addActionToCrumbs()`; configured forms of the engine go to PHP).
+  The revision and project edit forms of viewers who can manage the form: "Edit Form
+  Configuration" links to the form `loadDefaultEditConfiguration()` picks
+  (`web_edit::edit_form_identifier()`: the first enabled edit form by `getEditSortKey()`, by ID,
+  or `default` for a builtin never saved; forms some viewers can't see, and stored forms next to
+  a builtin form never saved, go to PHP). Profile menus without content (an item the viewer
+  can't see, or none): the "Empty" page with "No Content" (`newNoContentView()`). What admin's
+  run leaves to PHP now is the same as for other viewers: policy exception pages ("You Shall
+  Not Pass", 29 pages: objects only alice sees, alice's settings), pages without a Phabricator
+  style, commits not imported and project 1's "Manage" page.
+- **One-off remarkup.** `PHUIRemarkupView`'s markup cache key is `remarkup(<digest of the text>,
+  <digest of serialize(array('toc' => null))>)@<version>@<custom rules>`
+  (`remarkup::oneoff_cache_fragment()`, `GsQsT4XwhXMx` for the options); Rust reads the entry
+  under that prefix (the version and the digest of the custom rules PHP appends are matched by
+  `LIKE`, as for comments) and takes its code blocks and navigation sequences, with the metadata
+  IDs of the render which filled the cache (`render_phui_views()`); text with navigation
+  sequences PHP hasn't cached goes to PHP ("one-off markup PHP hasn't cached"). Used by every
+  `PHUIRemarkupView` Rust renders: revisions' summaries and test plans, project descriptions,
+  repository and build step descriptions, unit test details, the subproject warning. Dashboard
+  text panels (`PhabricatorMarkupOneOff` without a fragment) read `<digest>:oneoff@…` the same
+  way. `/typeahead/help/<class>/` (`system/typeahead_help.rs`): the remarkup in a
+  `PHUIDocumentView` (`phui::layout::document_view()`, `Header::tall`).
+- **Diffusion.** "Clone Repository" with URIs to show (`DiffusionCloneURIView`: the input, the
+  "External" select and credential buttons); the comparisons of two refs
+  (`history_page::compare()`): the commit graph with parents filtered (`setFilterParents()`) or
+  "Up To Date" (`renderStatusMessage()`, flush), the curtain ("Reverse Comparison", "Compare
+  Against..."), and the "Compare Against" dialog with the refs when they are the same, unknown
+  or defaulted (the default branch proposed); the management panels which are property lists
+  (`manage::phabricator()`): Policies (global policies), Storage, Limits, Branches (with "View
+  Branches" on the default branch), Staging Area and Symbols (without sources), in the panels'
+  navigation, under the profile header. A repository's lint page stays PHP's: PHP fails on it
+  (`pht()` of `renderPathLinks()`'s array: "Array to string conversion"; a code's details
+  without a branch: a `TypeError`). Basics (the working copy's status), URIs and History are
+  PHP's.
+- **Query panels.** The results of query panels of the people (`people_search::items()`) and of
+  the repositories (`diffusion::list::panel_items()`), without a limit;
+  `seed-dev-dashboards.php` now creates them last (W6 and W7).
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database
+  (its own MySQL, PHP from the `phabricator-phabricator` image on copies of the app and repo
+  volumes, nginx with `rust/nginx`, the Rust service of this branch as uid 10001), with the
+  dashboards seeded and indexed, as alice, emilio, valentin, bob and admin; the approval queue
+  and "Has MFA" with carol unapproved and bob enrolled, clone URIs with R2's URIs displayed and
+  text panels with code and navigation sequences checked on samples. Full `page-compare.py
+  --style phabricator` runs: without R2 imported, alice 580 same, 28 PHP's; emilio and valentin
+  430/118; bob 355/83; admin 574/48; with `--imported` (R2 imported with `bin/repository
+  discover` and `refs` and the taskmaster, the queued publish tasks held; the audits of
+  2026-12-09), alice 597/25, emilio and valentin 447/115, bob 373/79, admin 591/45. The only
+  differences are the known D9115 emoji of the copy's data (4 pages for alice, emilio, valentin
+  and admin, 1 for bob). `parity/ajax/dashboard-panels.json` as alice: 11 same, 1 left to PHP
+  (the rendering cycle). Workspace tests with MySQL: 1942 passed.
+- `page-compare.py` lists `ADMIN_PAGES` (the approval queue), `TYPEAHEAD_HELP_PAGES`,
+  `COMPARE_PAGES`, `MANAGE_PAGES`, the query panels W6 and W7 and the menus' "No Content" items.
+
+### Survey, final state (2026-12-10 later)
+
+The routes whose Phabricator-style GET still always goes to PHP (probed as alice; the survey
+table above is updated):
+
+| Routes | Why |
+|---|---|
+| `/people/{commits,manage}/<id>/`, `/project/subprojects/<id>/` | Modern only (row 11) |
+| `/policy/edit/…/`, `/help/keyboardshortcut/` | Ajax dialogs PHP fails on as pages (rows 13, 14) |
+| `/{repo}/lint/` | PHP fails on it |
+| `/{repo}/manage/` (Basics), `/{repo}/manage/{uris,history}/`, `/{repo}/{change,refs,uri/view}/…`, `/diffusion/identity/view/<id>/`, `/diffusion/{commit,identity}/edit/<id>/` | Modern only (row 16) |
+| `/herald/edit/`, `/herald/webhook/view/<id>/` | Modern only (row 17) |
+| query panels of other engines (projects, Herald, files…) | Their results aren't rendered (row 18) |
+| `/file/{info,upload}/…` | Modern only (row 19) |
+| `/transactions/editengine/…` | Modern only (row 20) |
+| `/S<id>`, `/mail/detail/<id>/`, `/auth/session/downgrade/`, `/people/logs/<id>/`, `/people/disapprove/<id>/`, `/conduit/method/<name>/`, `/harbormaster/log/render/<id>/`, `/daemon/`, `/config/` | Modern only, or policy exceptions (row 21) |
+| every object the viewer can't see | PHP's "You Shall Not Pass" policy exception page (`PhabricatorPolicyRequestExceptionHandler`) and 404 page aren't drawn by Rust: most of what emilio's, valentin's and bob's runs leave to PHP |

@@ -54,7 +54,7 @@ of the applications, and one module per page):
 | Route | Page |
 |---|---|
 | `/differential/`, `/differential/query/<key>/` | The revision list and its builtin queries (`active`, `action-with-needs-changes`, `action-not-accepted`, `authored`, `all`; `revision_list.rs`) |
-| `/people/`, `/people/query/<key>/` | The people list and its builtin queries (`active`, `all`; `people_search.rs`) |
+| `/people/`, `/people/query/<key>/` | The people list and its builtin queries (`active`, `all`, and administrators' `approval` with "Has MFA" and the approval actions; `people_search.rs`) |
 | `/project/`, `/project/query/<key>/`, `/project/filter/<filter>/` | The project list and its builtin queries (`joined`, `watching`, `active`, `all`; `project_search.rs`) |
 | `/project/profile/<id>/` | A project's profile, with its description, when its recent activity holds only stories Rust draws like PHP (`project_profile.rs`, `feed_builder.rs`) |
 | `/`, `/home/` | The home page: the home menu and the builtin home page's panels, the active revisions, repositories and recent activity (`home_page.rs`) |
@@ -72,7 +72,7 @@ of the applications, and one module per page):
 | `/flag/`, `/flag/query/all/`, `/flag/view/<view>/` | The viewer's flags, of revisions (`flag_search.rs`) |
 | `/file/`, `/file/query/<key>/` | The file list and its builtin queries (`authored`, `all`; `files/search.rs`) |
 | `/herald/`, `/herald/query/<key>/` | Herald's rule list and its builtin queries (`authored`, `active`, `all`; `herald/search.rs`) |
-| `/diffusion/`, `/diffusion/query/<key>/` | The repository list and its builtin queries (`active`, `all`), for viewers who can't create repositories (`diffusion/search.rs`) |
+| `/diffusion/`, `/diffusion/query/<key>/` | The repository list and its builtin queries (`active`, `all`), with the builtin form's crumb for viewers who can create repositories (`diffusion/search.rs`) |
 | `/H<id>` | A Herald rule of revisions: its details, its conditions and actions with PHP's handle lists, its curtain and its timeline (`herald/rule_page.rs`, `page_handles.rs`, `object_curtain.rs`, `phui/timeline.rs`) |
 | `/source/<x>/`, `/diffusion/<x>/`, `/source/<x>/repository/<branch>/` | A Git repository's home: the listing of the branch's root, its README and the branch menu, or why there is nothing to browse ("No Default Branch", "No Such Branch", "Empty Repository"; `diffusion/home_page.rs`) |
 | `/source/<x>/history/<branch>/` | The history of a Git branch: the commit graph and the commits with their Fuel menus and authors (`diffusion/history_page.rs`, `phui/fuel.rs`) |
@@ -105,19 +105,28 @@ of the applications, and one module per page):
 | `/people/revisions/<id>/` | A user's recent revisions, with the profile's header and menu (`people_profile.rs`, `revision_list.rs`) |
 | `/F<id>`, `/file/view/<id>/` | A file: the document engine's first view (image, audio, video, none, or text in the source engine, highlighted with Pygments, `phui/source.rs`) with its "View Options", the "File Metadata" tabs, the curtain, the timeline and the comment form (`files/page.rs`, `phui/comment.rs`, which the revision page's form uses too); notebooks render later, from the Jupyter engine's answer (`/file/document/jupyter/<phid>/`, `jupyter.rs`) |
 | `/diffusion/identity/`, `/diffusion/identity/query/all/` | Diffusion's identities (`diffusion/identity_search.rs`) |
-| `/herald/webhook/`, `/herald/webhook/query/<key>/` | Herald's webhooks (`active`, `all`; `herald/webhook_search.rs`), for viewers who can't create them |
+| `/herald/webhook/`, `/herald/webhook/query/<key>/` | Herald's webhooks (`active`, `all`; `herald/webhook_search.rs`), with the builtin form's crumb for viewers who can create them |
 | `/herald/test/` | Herald's test console, its first form (`herald/test_console.rs`) |
 | `/file/iconset/<key>/select/`, `/file/ui/curtain/list/<phid>/` | The icon picker and "Referenced Files", as pages (`files/iconset.rs`, `files/curtain.rs`) |
 | `/dashboard/`, `/dashboard/query/<key>/`, `/dashboard/panel/[query/<key>/]`, `/portal/[query/<key>/]`, `/dashboard/console/` | The lists of dashboards, panels and portals and their builtin queries, and the dashboard console (`dashboards/phabricator.rs`) |
 | `/herald/new/`, `/herald/create/` | Herald's rule creation menus (content types, rule types) and the object form of object rules (`herald/create.rs`) |
 | `/file/transforms/<id>/`, `/file/document/<engine>/<phid>/` | A file's transforms, and the standalone page of the `hexdump`, `image` and `void` document engines and of their errors (`files/transforms.rs`, `files/document.rs`) |
 | `/spaces/[query/<key>/]`, `/daemon/bulk/[query/<key>/]` | The lists of spaces and bulk jobs while the viewer sees none: the new user view of spaces, empty lists (`system/search_lists.rs`) |
-| `/W<id>`, `/dashboard/view/<id>/`, `/dashboard/panel/render/<id>/` | A panel, a dashboard (in arrange mode for its editors, with "Manage Panel" menus) and a panel alone or as the Ajax answer of an asynchronous panel: the panel rendering engine (`dashboards/phui_panels.rs`: text panels with revisions' object tags, tab panels and their navbars, query panels' placeholders and the active revisions), the "Used By" tables, curtains and timelines (`dashboards/phui_pages.rs`) |
-| `/portal/view/<id>/[view/<item>/]`, `/home/menu/view/<item>/`, `/project/<id>/item/view/<item>/`, `/favorites/[menu/view/<item>/]` | The pages of profile menus' dashboard items (`profile_menu/phabricator.rs`) |
+| `/W<id>`, `/dashboard/view/<id>/`, `/dashboard/panel/render/<id>/` | A panel, a dashboard (in arrange mode for its editors, with "Manage Panel" menus) and a panel alone or as the Ajax answer of an asynchronous panel: the panel rendering engine (`dashboards/phui_panels.rs`: text panels with revisions' object tags and the code and navigation sequences PHP cached, tab panels and their navbars, query panels' placeholders and the results of the active revisions, the people and the repositories), the "Used By" tables, curtains and timelines (`dashboards/phui_pages.rs`) |
+| `/portal/view/<id>/[view/<item>/]`, `/home/menu/view/<item>/`, `/project/<id>/item/view/<item>/`, `/favorites/[menu/view/<item>/]` | The pages of profile menus' dashboard items, and "No Content" for items the viewer can't see (`profile_menu/phabricator.rs`) |
 | `/diffusion/commit/`, `/diffusion/commit/query/<key>/` | Diffusion's commit lists, with the audit buckets of "Active Audits" (`diffusion/commit_list.rs`) |
-| `/source/<x>/clone/`, `/source/<x>/compare/` | "Clone Repository" of repositories without URIs to show, and "Compare Against", as pages (`diffusion/dialogs.rs`) |
+| `/source/<x>/clone/`, `/source/<x>/compare/` | "Clone Repository" with the URIs to clone from, "Compare Against" as pages (`diffusion/dialogs.rs`), and the comparisons of two refs: the commit graph or "Up To Date" (`diffusion/history_page.rs`) |
 | `/applications/[query/<key>/]`, `/conduit/[query/<key>/]` | The lists of applications (the launcher by group) and of Conduit methods (`system/phabricator_lists.rs`) |
 | `/diffusion/lint/` | The viewer's lint codes, with the owner filter (`diffusion/global.rs`) |
+| `/source/<x>/manage/<panel>/` | A repository's management panels which are property lists: Policies, Storage, Limits, Branches, Staging Area and Symbols (`diffusion/manage.rs`) |
+| `/typeahead/help/<class>/` | A typeahead's function help, the `PHUIRemarkupView` of PHP's markup cache in a `PHUIDocumentView` (`system/typeahead_help.rs`, `remarkup::render_phui_views()`) |
+
+One-off remarkup (`PHUIRemarkupView`: revisions' summaries and test plans,
+project descriptions, repository and build step descriptions, unit test
+details, the typeahead's help; and dashboards' text panels) shows the code
+blocks and the navigation sequences PHP's markup cache holds under the
+one-off's key (`remarkup(<digest>, <digest>)@…`, or `<digest>:oneoff@…`):
+text with navigation sequences PHP hasn't cached yet goes to PHP.
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for every
 viewer the chrome draws (`phui/page.rs`): administrators (the open setup
