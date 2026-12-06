@@ -1002,6 +1002,10 @@ async fn leaves_the_rest_to_php() {
         json!({"transactions": [{"type": "title", "value": "T"},
             {"type": "testPlan", "value": "P"}]}),
         json!({"transactions": [update("PHID-DIFF-new"), {"type": "testPlan", "value": "P"}]}),
+        // An empty title, the same as a new revision's: PHP validates it
+        // all the same ("Revisions must have a title.").
+        json!({"transactions": [update("PHID-DIFF-new"), {"type": "title", "value": ""},
+            {"type": "testPlan", "value": "P"}]}),
         // Files in new revisions, and comments.
         creation(&[json!({"type": "comment", "value": "Hi"})]),
         json!({"transactions": [update("PHID-DIFF-new"), {"type": "title", "value": "T"},

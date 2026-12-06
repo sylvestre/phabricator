@@ -2436,17 +2436,19 @@ const TITLE_LENGTH: usize = 255;
 /// `CAN_EDIT` (PHP raises a policy exception otherwise). Returns the old
 /// title. An unchanged title has no effect, yet PHP still saves and
 /// publishes the revision; that is left to it, as are the empty and
-/// overlong titles PHP refuses.
+/// overlong titles PHP refuses. They are refused first: PHP validates a
+/// transaction whether it has an effect or not, so a new revision's empty
+/// title, the same as its empty initial one, is refused too.
 async fn plan_title(
     request: &ApiRequest<'_>,
     revision: &mut Revision,
     title: String,
 ) -> Result<String, MethodError> {
-    if title == revision.title {
-        return Err(MethodError::Unsupported(NO_EFFECT));
-    }
     if title.is_empty() || title.len() > TITLE_LENGTH {
         return Err(MethodError::Unsupported("titles PHP refuses"));
+    }
+    if title == revision.title {
+        return Err(MethodError::Unsupported(NO_EFFECT));
     }
     if !can_edit(request, revision).await? {
         return Err(MethodError::Unsupported("edits the actor may not make"));
