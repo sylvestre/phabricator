@@ -30,8 +30,11 @@ answer (its status, `Location` and page), restores the databases it
 changed, then does the same on the second side, and compares, once the
 values each run makes up are normalized, as `write-parity.py` does (it
 reuses its code). The pages of answers which aren't redirects (the
-dialogs of PHP's refusals, forms with errors) are compared too, their
-CSRF tokens and the main menu's brand aside, as `page-compare.py` does. The session's own row is ignored: both sides extend it when
+dialogs of PHP's refusals, forms with errors) are compared too when Rust
+draws them in the Phabricator style (`X-Phab-Style`), their CSRF tokens
+and the main menu's brand aside, as `page-compare.py` does; the pages
+Rust keeps in its own layout after a form, as a write may be behind them,
+aren't PHP's by design. The session's own row is ignored: both sides extend it when
 they load the user.
 
 A side is `php` (through nginx, with X-Phab-Skip-Rust) or `rust` (the
@@ -268,8 +271,17 @@ def page(body):
     return BRAND.sub("BRAND", CSRF_TOKEN.sub("CSRF", body), count=1)
 
 
+def phabricator_style(headers):
+    """Whether Rust drew the page in the Phabricator style (PHP's markup):
+    the pages Rust keeps in its own layout after a form (a write may be
+    behind them, `style::resolve()`) aren't PHP's by design."""
+    return any(line.lower().replace(" ", "") == "x-phab-style:phabricator"
+               for line in headers)
+
+
 def post(side, scenario, phsid, token):
-    """The status, the Location and the page of the answer."""
+    """The status, the Location and the page of the answer, and whether
+    it is in the Phabricator style."""
     path = expand(scenario["path"])
     content_type, body = form_body(scenario, token)
     if side == "php":
@@ -282,7 +294,8 @@ def post(side, scenario, phsid, token):
         while page_body.startswith(b"HTTP/"):
             head, _, page_body = page_body.partition(b"\r\n\r\n")
         status, location = answer(head.decode("latin-1").splitlines())
-        return status, location, page(page_body.decode("utf-8", "replace"))
+        return (status, location, page(page_body.decode("utf-8", "replace")),
+                True)
     if side == "rust":
         request = json.dumps({"url": f"{RUST_URL}{path}", "phsid": phsid,
                               "body": body, "type": content_type})
@@ -295,15 +308,17 @@ def post(side, scenario, phsid, token):
             # Rust leaves the form to PHP, and wrote nothing.
             WP.fallback_reason("\n".join(headers))
             return None
-        return status, location, page(answered["body"])
+        return (status, location, page(answered["body"]),
+                phabricator_style(headers))
     raise ValueError(side)
 
 
 def same_pages(answer_a, answer_b):
     """Whether two answers show the same page: the pages of redirects
-    aren't compared, the others (dialogs, forms with errors) must be the
-    same, CSRF tokens and brand aside."""
-    if 300 <= (answer_a[0] or 0) < 400:
+    aren't compared, nor those Rust keeps in its own layout after a form;
+    the others (dialogs, forms with errors) must be the same, CSRF tokens
+    and brand aside."""
+    if 300 <= (answer_a[0] or 0) < 400 or not (answer_a[3] and answer_b[3]):
         return True
     return answer_a[2] == answer_b[2]
 
