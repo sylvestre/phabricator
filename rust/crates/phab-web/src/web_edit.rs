@@ -27,11 +27,12 @@
 //! forms, inline comments marked "done" in a draft (PHP publishes the
 //! states with the comment), drafts the editor leaves to PHP (being
 //! edited, replying to unpublished comments), comment actions other
-//! than the review and author actions, "Close" and the reviewer, subscriber and tag
-//! changes ("Commandeer", and "Reopen" where configuration allows it), reviewer or tag changes which both add and remove, files
-//! attached by drag and drop, and every edit the editor leaves to PHP
-//! (which includes the other edits PHP refuses or finds without effect,
-//! which it explains in a dialog).
+//! than the review and author actions, "Close" and the reviewer,
+//! subscriber and tag changes ("Commandeer", and "Reopen" where
+//! configuration allows it), reviewer or tag changes which both add and
+//! remove, files attached by drag and drop, and every edit the editor
+//! leaves to PHP (which includes the other edits PHP refuses or finds
+//! without effect, which it explains in a dialog).
 
 use std::sync::Arc;
 
