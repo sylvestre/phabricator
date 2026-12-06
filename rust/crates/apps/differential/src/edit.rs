@@ -3172,7 +3172,7 @@ async fn plan_states(
     wanted: &mut Wanted,
     (revision, facts): (&mut Revision, &Facts),
     (actor, is_new): (&str, bool),
-    commit: Option<&close_by_commit::Commit>,
+    (source, commit): (&Source, Option<&close_by_commit::Commit>),
 ) -> Result<StateEdits, MethodError> {
     // An inline state requires CAN_EDIT (`getLegacyRequiredCapabilities()`),
     // even without effect.
@@ -3218,10 +3218,21 @@ async fn plan_states(
         }
         None => None,
     };
+    // PHP's refusal is explained for a Conduit call whose only other
+    // transaction is a comment: no other transaction type can add its
+    // errors to the validation exception.
+    let explains = matches!(source, Source::Conduit)
+        && wanted.order == [Action::AiChange]
+        && wanted.inlines.is_empty()
+        && wanted.inline_done.is_empty()
+        && wanted
+            .comment
+            .as_deref()
+            .is_none_or(|comment| !comment.trim().is_empty());
     let ai_change = match &wanted.ai_change {
         Some(edit) => {
             let (planned, property) =
-                ai_change::plan(request, (revision, facts), edit, actor).await?;
+                ai_change::plan(request, (revision, facts), edit, (actor, explains)).await?;
             properties.push(property);
             Some(planned)
         }
@@ -3317,7 +3328,7 @@ async fn plan_wanted(
         &mut wanted,
         (&mut revision, &facts),
         (&actor, is_new),
-        commit.as_ref(),
+        (&source, commit.as_ref()),
     )
     .await?;
     let (title, texts) = plan_fields(request, &wanted, &mut revision, &old_texts).await?;

@@ -4,6 +4,8 @@
 
 // The fixtures build JSON values.
 #![allow(clippy::needless_pass_by_value)]
+// One database, many refusals: creating schemas is slow.
+#![allow(clippy::too_many_lines)]
 
 use phab_conduit::{Context, Envelope, HttpRequest, Mode, Registry, Response, call};
 use phab_core::Config;
@@ -115,6 +117,18 @@ async fn properties(test_db: &TestDatabase, id: i64) -> Value {
     serde_json::from_str(&texts(test_db, &sql).await[0]).expect("JSON")
 }
 
+/// The message of PHP's validation exception, as Conduit answers it.
+fn refused_with(response: &Response, message: &str) -> bool {
+    matches!(
+        response,
+        Response::Envelope(Envelope {
+            error_code: Some(code),
+            error_info: Some(info),
+            ..
+        }) if code == "ERR-CONDUIT-CORE" && *info == format!("Validation errors:\n  - {message}")
+    )
+}
+
 fn answered(response: &Response) -> bool {
     matches!(
         response,
@@ -197,36 +211,130 @@ async fn requests_an_approval_like_php() {
 }
 
 #[tokio::test]
-async fn leaves_refused_requests_to_php() {
+async fn refuses_requests_like_php() {
     let Some((test_db, context)) = setup().await else {
         return;
     };
     let change = 11;
+    let kind = "\"kind\" must be one of: merge-conflict, requested-edit.";
+    let change_id = "\"changeDiffID\" must be the ID of the diff holding the AI change.";
+    let inactive = |id: &str| {
+        format!(
+            "Diff {id} is not the active diff of this revision. Request the approval after \
+             uploading the AI change, and before any other update."
+        )
+    };
     let cases = [
-        json!("yes"),
-        json!([]),
-        json!({"kind": null, "changeDiffID": change}),
-        json!({"kind": "vibes", "changeDiffID": change}),
-        json!({"kind": "merge-conflict", "summary": "Kept the beta API."}),
-        json!({"kind": "merge-conflict", "changeDiffID": 10}),
-        json!({"kind": "merge-conflict", "changeDiffID": 0}),
-        json!({"kind": "merge-conflict", "changeDiffID": 11.0}),
-        json!({"kind": "merge-conflict", "changeDiffID": change, "baseDiffID": 2}),
-        json!({"kind": "merge-conflict", "changeDiffID": change, "baseDiffID": change}),
-        json!({"kind": "merge-conflict", "changeDiffID": change, "baseDiffID": ""}),
-        json!({"kind": "merge-conflict", "changeDiffID": change, "approver": "someone"}),
-        json!({"kind": "merge-conflict", "changeDiffID": change, "summary": ["x"]}),
-        json!({"kind": "merge-conflict", "changeDiffID": change, "summary": "a".repeat(32769)}),
-        json!({"kind": "merge-conflict", "changeDiffID": change, "confidence": "a".repeat(65)}),
-        json!({"kind": "merge-conflict", "changeDiffID": change, "details": "a".repeat(32769)}),
+        (
+            json!("yes"),
+            "An AI change request must be a map.".to_owned(),
+        ),
+        (
+            json!(null),
+            "An AI change request must be a map.".to_owned(),
+        ),
+        // A list is a PHP array, keyed by position.
+        (json!([]), kind.to_owned()),
+        (
+            json!(["merge-conflict"]),
+            "An AI change request has unknown keys: 0. Valid keys are: kind, changeDiffID, \
+             baseDiffID, summary, confidence, details."
+                .to_owned(),
+        ),
+        (
+            json!({"kind": null, "changeDiffID": change}),
+            kind.to_owned(),
+        ),
+        (
+            json!({"kind": "vibes", "changeDiffID": change}),
+            kind.to_owned(),
+        ),
+        (
+            json!({"kind": "merge-conflict", "summary": "Kept the beta API."}),
+            change_id.to_owned(),
+        ),
+        (
+            json!({"kind": "merge-conflict", "changeDiffID": 10}),
+            inactive("10"),
+        ),
+        (
+            json!({"kind": "merge-conflict", "changeDiffID": "0010"}),
+            inactive("0010"),
+        ),
+        (
+            json!({"kind": "merge-conflict", "changeDiffID": 0}),
+            change_id.to_owned(),
+        ),
+        (
+            json!({"kind": "merge-conflict", "changeDiffID": 11.0}),
+            change_id.to_owned(),
+        ),
+        (
+            json!({"kind": "merge-conflict", "changeDiffID": change, "baseDiffID": 2}),
+            "Diff 2 does not belong to this revision.".to_owned(),
+        ),
+        (
+            json!({"kind": "merge-conflict", "changeDiffID": change, "baseDiffID": change}),
+            "\"baseDiffID\" and \"changeDiffID\" must be different diffs.".to_owned(),
+        ),
+        (
+            json!({"kind": "merge-conflict", "changeDiffID": change, "baseDiffID": ""}),
+            "\"baseDiffID\" must be the ID of the diff to compare the change with.".to_owned(),
+        ),
+        (
+            json!({"kind": "merge-conflict", "changeDiffID": change, "approver": "someone",
+                "by": "me"}),
+            "An AI change request has unknown keys: approver, by. Valid keys are: kind, \
+             changeDiffID, baseDiffID, summary, confidence, details."
+                .to_owned(),
+        ),
+        (
+            json!({"kind": "merge-conflict", "changeDiffID": change, "summary": ["x"]}),
+            "\"summary\" must be a string.".to_owned(),
+        ),
+        (
+            json!({"kind": "merge-conflict", "changeDiffID": change, "summary": "a".repeat(32769)}),
+            "\"summary\" must be at most 32,768 bytes long.".to_owned(),
+        ),
+        (
+            json!({"kind": "merge-conflict", "changeDiffID": change, "confidence": "a".repeat(65)}),
+            "\"confidence\" must be at most 64 bytes long.".to_owned(),
+        ),
+        (
+            json!({"kind": "merge-conflict", "changeDiffID": change, "details": "a".repeat(32769)}),
+            "\"details\" must be at most 32,768 bytes long.".to_owned(),
+        ),
     ];
-    for value in cases {
+    for (value, message) in cases {
         let response = edit(&context, request(value.clone())).await;
-        assert!(
-            matches!(response, Response::Fallback(_)),
-            "{value}: {response:?}"
-        );
+        assert!(refused_with(&response, &message), "{value}: {response:?}");
     }
+    // With a comment too.
+    let refused = transactions(
+        1,
+        json!([
+            {"type": "comment", "value": "Lando resolved it."},
+            {"type": "ai-change.request", "value": "yes"},
+        ]),
+    );
+    let response = edit(&context, refused).await;
+    assert!(
+        refused_with(&response, "An AI change request must be a map."),
+        "{response:?}"
+    );
+    // With another transaction, whose type could add errors, PHP explains.
+    let response = edit(
+        &context,
+        transactions(
+            1,
+            json!([
+                {"type": "title", "value": "Uplift it"},
+                {"type": "ai-change.request", "value": "yes"},
+            ]),
+        ),
+    )
+    .await;
+    assert!(matches!(response, Response::Fallback(_)), "{response:?}");
     // `DifferentialAIChangeEditorExtension`: not with an update.
     let response = edit(
         &context,
@@ -357,12 +465,18 @@ async fn approves_like_php() {
 
     // Approved already.
     let response = edit(&context, approve(1, json!(11))).await;
-    assert!(matches!(response, Response::Fallback(_)), "{response:?}");
+    assert!(
+        refused_with(
+            &response,
+            "The AI change in this revision has already been approved."
+        ),
+        "{response:?}"
+    );
     test_db.drop_databases().await;
 }
 
 #[tokio::test]
-async fn leaves_refused_approvals_to_php() {
+async fn refuses_approvals_like_php() {
     let Some((test_db, context)) = setup().await else {
         return;
     };
@@ -370,30 +484,52 @@ async fn leaves_refused_approvals_to_php() {
     store_request(&test_db, 3, 3).await;
     // D1's request is for a diff which isn't active any more.
     store_request(&test_db, 1, 10).await;
-    for (id, value) in [
-        (2, json!(2)),
-        (3, json!(3)),
-        (1, json!(10)),
-        (1, json!(11)),
-        (1, json!(true)),
-        (1, Value::Null),
+    let lapsed = "This revision has been updated since the AI change, so it no longer needs an \
+                  approval.";
+    for (id, value, message) in [
+        (2, 2, "This revision has no AI change to approve."),
+        (
+            3,
+            3,
+            "This revision is closed, so its AI change can no longer be approved.",
+        ),
+        (1, 10, lapsed),
+        (1, 11, lapsed),
     ] {
-        let response = edit(&context, approve(id, value.clone())).await;
+        let response = edit(&context, approve(id, json!(value))).await;
+        assert!(
+            refused_with(&response, message),
+            "D{id} {value}: {response:?}"
+        );
+    }
+    // Values which aren't integers are refused by their parameter type.
+    for value in [json!(true), Value::Null] {
+        let response = edit(&context, approve(1, value.clone())).await;
         assert!(
             matches!(response, Response::Fallback(_)),
-            "D{id} {value}: {response:?}"
+            "{value}: {response:?}"
         );
     }
     // A stale page approves the diff it saw.
     store_request(&test_db, 1, 11).await;
     let response = edit(&context, approve(1, json!(10))).await;
-    assert!(matches!(response, Response::Fallback(_)), "{response:?}");
+    assert!(
+        refused_with(
+            &response,
+            "The pending AI change is in diff 11. Reload the revision and check that change \
+             before approving it."
+        ),
+        "{response:?}"
+    );
     // Bots can't approve.
     test_db
         .execute("UPDATE `{ns}_user`.user SET isSystemAgent = 1 WHERE phid = 'PHID-USER-bob'")
         .await;
     let response = edit(&context, approve(1, json!(11))).await;
-    assert!(matches!(response, Response::Fallback(_)), "{response:?}");
+    assert!(
+        refused_with(&response, "Bots can not approve an AI change."),
+        "{response:?}"
+    );
     test_db
         .execute("UPDATE `{ns}_user`.user SET isSystemAgent = 0 WHERE phid = 'PHID-USER-bob'")
         .await;
