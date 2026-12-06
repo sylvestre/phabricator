@@ -304,6 +304,9 @@ async fn plan(
     let mut transactions = Vec::new();
     let mut errors = Vec::new();
     for change in changes {
+        // A transaction without effect is dropped before it applies
+        // (`filterTransactions()`): it leaves the repository as it was.
+        let unchanged = edited.clone();
         let (kind, old, new) = match change {
             Change::Name(name) => {
                 if name.is_empty() {
@@ -391,7 +394,11 @@ async fn plan(
                 )
             }
         };
-        transactions.push(Planned::new(PhidType::REPOSITORY, kind, (old, new)));
+        let planned = Planned::new(PhidType::REPOSITORY, kind, (old, new));
+        if !planned.has_effect() {
+            edited = unchanged;
+        }
+        transactions.push(planned);
     }
     Ok((transactions, edited, errors))
 }

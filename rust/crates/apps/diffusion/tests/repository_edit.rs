@@ -2,7 +2,7 @@
 //!
 //! Alice, who calls, edits repository 1; repository 2 has the callsign
 //! `OTHER` and the short name `other`; she can see repository 3 but not
-//! edit it.
+//! edit it; repository 4 publishes, without saying so in its details.
 
 // One fixture, many scenarios: creating schemas is slow.
 #![allow(clippy::too_many_lines)]
@@ -32,7 +32,9 @@ const SEED: &str = "\
     (2, 'PHID-REPO-two', 'Two', 'OTHER', 'other', 'git', '[]', 1, 1, 'users', 'users', \
       'users', '/var/repo/2/', NULL), \
     (3, 'PHID-REPO-three', 'Three', 'THREE', NULL, 'git', '{}', 1, 1, 'users', 'admin', \
-      'users', '/var/repo/3/', NULL); \
+      'users', '/var/repo/3/', NULL), \
+    (4, 'PHID-REPO-four', 'Four', NULL, NULL, 'git', '{\"tracking-enabled\":\"active\"}', 1, 1, \
+      'users', 'users', 'users', '/var/repo/4/', NULL); \
     INSERT INTO `{ns}_repository`.repository_statusmessage (repositoryID, statusType, \
       statusCode, parameters, epoch, messageCount) VALUES \
     (1, 'needs-update', 'okay', '[]', 5, 1), (1, 'fetch', 'okay', '[]', 5, 1)";
@@ -222,6 +224,52 @@ async fn edits_repositories() {
         )
         .await,
         ["NULL | NULL"]
+    );
+
+    // Publishing a repository which publishes has no effect: PHP drops the
+    // transaction before it applies, so `herald-disabled` stays unset.
+    let response = call(
+        &context,
+        edit(
+            json!(4),
+            json!([
+                {"type": "name", "value": "Four!"},
+                {"type": "description", "value": ""},
+                {"type": "status", "value": "active"},
+                {"type": "publish", "value": true},
+            ]),
+        ),
+    )
+    .await;
+    let Response::Envelope(Envelope {
+        result,
+        error_code: None,
+        ..
+    }) = response
+    else {
+        panic!("expected an answer, got {response:?}");
+    };
+    assert_eq!(result["transactions"].as_array().map(Vec::len), Some(3));
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CONCAT_WS(' | ', name, details) AS value \
+             FROM `{ns}_repository`.repository WHERE id = 4",
+        )
+        .await,
+        [
+            "Four! | {\"tracking-enabled\":\"active\",\"description\":\"\",\
+          \"newly-initialized\":false}"
+        ]
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT transactionType AS value FROM `{ns}_repository`.repository_transaction \
+             WHERE objectPHID = 'PHID-REPO-four' ORDER BY id",
+        )
+        .await,
+        ["repo:name", "repo:description", "repo:activate"]
     );
 
     // Validation errors.
