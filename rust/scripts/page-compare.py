@@ -465,6 +465,14 @@ TYPEAHEAD_HELP_PAGES = [f"/typeahead/help/{source}/" for source in (
     "DifferentialReviewerDatasource", "DifferentialBlockingReviewerDatasource",
     "PhabricatorPeopleDatasource", "PhabricatorProjectDatasource")]
 
+# Comparisons of R2's refs: the commits of one but not the other (once
+# R2 is imported), "Up To Date", and the dialog for the same or unknown
+# refs.
+COMPARE_PAGES = ["/diffusion/2/compare/?" + query for query in (
+    "head=master&against=feature", "head=master&against=v1", "head=v2&against=v1",
+    "head=feature&against=master", "head=v1&against=master", "head=master&against=master",
+    "head=nope&against=master", "head=feature")]
+
 # The survey's rows ported on 2026-12-09 and later, for every viewer.
 LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES
                       + DOCUMENT_PAGES + EMPTY_LIST_PAGES
@@ -472,7 +480,7 @@ LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAG
                       + DASHBOARD_VIEW_PAGES + COMMIT_LIST_PAGES
                       + ["/diffusion/2/clone/", "/diffusion/2/compare/"]
                       + APPLICATION_LIST_PAGES + ["/diffusion/lint/"]
-                      + TYPEAHEAD_HELP_PAGES)
+                      + TYPEAHEAD_HELP_PAGES + COMPARE_PAGES)
 
 # Pages only administrators have: the people lists' approval queue.
 ADMIN_PAGES = ["/people/query/approval/"]

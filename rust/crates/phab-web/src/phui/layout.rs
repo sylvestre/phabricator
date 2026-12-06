@@ -42,6 +42,17 @@ pub(crate) fn info_view_icon(
     title: Option<&str>,
     body: Option<&str>,
 ) -> String {
+    info_view_icon_flush(resources, severity, title, body, false)
+}
+
+/// [`info_view_icon()`], flush (`setFlush()`) when `flush`.
+pub(crate) fn info_view_icon_flush(
+    resources: &mut Resources,
+    severity: &str,
+    title: Option<&str>,
+    body: Option<&str>,
+    flush: bool,
+) -> String {
     let icon = match severity {
         "error" => Some("fa-exclamation-circle"),
         "warning" => Some("fa-exclamation-triangle"),
@@ -51,6 +62,9 @@ pub(crate) fn info_view_icon(
         _ => None,
     };
     let mut class = format!("phui-info-view phui-info-severity-{severity} grouped");
+    if flush {
+        class.push_str(" phui-info-view-flush");
+    }
     if icon.is_some() {
         class.push_str(" phui-info-has-icon");
     }

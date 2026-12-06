@@ -1,11 +1,11 @@
 //! The dialogs of Diffusion's repository pages in the Phabricator style,
 //! as pages: "Clone Repository" (`DiffusionCloneController`), with the
 //! URIs to show (`DiffusionCloneURIView`) or "Repository has no URIs
-//! set.", and "Compare Against" (`DiffusionCompareController`) before a
-//! request names both refs.
+//! set.", and "Compare Against" (`DiffusionCompareController`) until a
+//! request names two refs to compare.
 //!
 //! Left to PHP (`421`): URIs `PhutilURI` may read differently, ambiguous
-//! refs, query strings, and the comparisons themselves.
+//! refs, and query strings but the refs of a comparison.
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -176,8 +176,29 @@ pub(crate) async fn clone<S: WebState>(
     dialog_page(state, viewer, headers, (&dialog, &[])).await
 }
 
-/// `GET <repository>/compare/` in the Phabricator style, without refs:
-/// the "Compare Against" dialog with the branch as the head.
+/// The `head` and `against` of a comparison's query string, or why PHP
+/// answers it.
+fn compare_params(query: Option<&str>) -> Result<(String, String), PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    let mut head = String::new();
+    let mut against = String::new();
+    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        match key.as_ref() {
+            "head" => head = value.into_owned(),
+            "against" => against = value.into_owned(),
+            _ => return Err(PageError::Fallback("a query string")),
+        }
+    }
+    Ok((head, against))
+}
+
+/// `GET <repository>/compare/` in the Phabricator style
+/// (`DiffusionCompareController`): the comparison of two refs which
+/// resolve to different commits ([`super::history_page::compare()`]), or
+/// else the "Compare Against" dialog with the refs, the head defaulting to
+/// the branch and the other ref to the default branch.
 pub(crate) async fn compare<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -185,26 +206,46 @@ pub(crate) async fn compare<S: WebState>(
     context: Context,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    check_query(query)?;
-    let head = context
-        .commit
-        .clone()
-        .filter(|commit| !commit.is_empty())
-        .unwrap_or_else(|| context.branch.clone());
-    // Without `against`, the default branch is proposed unless it is the
-    // head: then PHP compares nothing and asks.
-    if context.default_branch() != head {
-        return Err(PageError::Fallback(
-            "comparisons against the default branch",
-        ));
+    let (mut head, mut against) = compare_params(query)?;
+    if head.is_empty() {
+        head = context
+            .commit
+            .clone()
+            .filter(|commit| !commit.is_empty())
+            .unwrap_or_else(|| context.branch.clone());
     }
-    let resolved = context
+    let mut must_prompt = false;
+    if against.is_empty() {
+        let default_branch = context.default_branch();
+        if default_branch != head {
+            against = default_branch;
+            // PHP asks the viewer to confirm a default.
+            must_prompt = true;
+        }
+    }
+    if head == "0" || against == "0" {
+        // `array_filter()` drops them.
+        return Err(PageError::Fallback("refs named \"0\""));
+    }
+    let refs: Vec<String> = [&head, &against]
+        .into_iter()
+        .filter(|name| !name.is_empty())
+        .cloned()
+        .collect();
+    let mut resolved = context
         .drequest
-        .resolve_refs(&context.scope.request(), std::slice::from_ref(&head), &[])
+        .resolve_refs(&context.scope.request(), &refs, &[])
         .await
         .map_err(method_error)?;
-    if !resolved.contains_key(&Key::from_text(&head)) {
-        return Err(PageError::Fallback("a head which doesn't resolve"));
+    let head_matches = resolved.shift_remove(&Key::from_text(&head));
+    let against_matches = resolved.shift_remove(&Key::from_text(&against));
+    let identical = head == against
+        || matches!((&head_matches, &against_matches), (Some(head), Some(against))
+            if head.clone().into_json() == against.clone().into_json());
+    let both = head != against && head_matches.is_some() && against_matches.is_some();
+    if !must_prompt && both && !identical {
+        return super::history_page::compare(state, viewer, headers, context, (&head, &against))
+            .await;
     }
     let user_name = viewer.user.user_name.clone();
     let controls = vec![
@@ -217,7 +258,7 @@ pub(crate) async fn compare<S: WebState>(
         Control::Text {
             label: "Against".to_owned(),
             name: "against".to_owned(),
-            value: Some(String::new()),
+            value: Some(against),
             placeholder: None,
         },
     ];

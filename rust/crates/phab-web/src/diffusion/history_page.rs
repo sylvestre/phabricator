@@ -4,6 +4,10 @@
 //! day's header on the first commit of each day, each item with its menu
 //! ("Browse Repository", the builds and the audit) and its author.
 //!
+//! The comparisons of two refs (`DiffusionCompareController`) show the
+//! same graph, of the commits on the head but not on the other ref
+//! ([`compare()`]).
+//!
 //! Left to PHP (`421`), on top of what [`super::phabricator::check()`]
 //! leaves it: more than a page of commits, paths (the header's path
 //! links, and no graph), symbolic commits (the header's tag), commits
@@ -210,6 +214,192 @@ pub(super) async fn graph_items<S: WebState>(
     Ok(items)
 }
 
+/// `DiffusionCommitGraphView::render()` of a first and last page of
+/// `changes` (`setIsHead()`, `setIsTail()`) whose items are `items`: the
+/// graph of `result`'s parents (only those among the commits shown when
+/// `filter_parents`), then each commit's list, with the day's header on
+/// the first commit of each day.
+fn graph_table(
+    resources: &mut Resources,
+    chrome: &Chrome,
+    result: &Value,
+    (changes, items): (&[(String, Option<i64>)], Vec<ObjectItem>),
+    filter_parents: bool,
+) -> Result<String, PageError> {
+    let mut epochs = Vec::new();
+    for (_, epoch) in changes {
+        epochs.push(epoch.ok_or(PageError::Fallback("path changes without a date"))?);
+    }
+    let mut parents = super::graph::parents_of(result);
+    if filter_parents {
+        super::graph::filter_parents(&mut parents);
+    }
+    let mut graph = Vec::new();
+    if !parents.is_empty() {
+        let (rows, count) = super::graph::render(&parents, true, true);
+        for row in rows {
+            graph.push(javelin_tag(
+                resources,
+                "div",
+                Attrs::new().with("sigil", "commit-graph").with(
+                    "meta",
+                    json!({"line": row.line, "split": row.split, "join": row.join}),
+                ),
+                Some(""),
+            ));
+        }
+        resources.init_behavior_with(
+            "diffusion-commit-graph",
+            json!({"count": count, "height": null}),
+        );
+    }
+    let mut last_date = None;
+    let mut rows = String::new();
+    for (index, (epoch, item)) in epochs.iter().zip(items).enumerate() {
+        let date = chrome.date(*epoch);
+        let header = (last_date.as_ref() != Some(&date)).then(|| date.clone());
+        last_date = Some(date);
+        let list = ObjectList {
+            items: vec![item],
+            flush: true,
+            header,
+            ..ObjectList::default()
+        }
+        .render(resources);
+        let mut cells = String::new();
+        if let Some(path) = graph.get(index) {
+            cells.push_str(&phutil_tag(
+                "td",
+                &Attrs::new().with("class", "diffusion-commit-graph-path-cell"),
+                Some(path),
+            ));
+        }
+        cells.push_str(&phutil_tag(
+            "td",
+            &Attrs::new().with("class", "diffusion-commit-graph-content-cell"),
+            Some(&list),
+        ));
+        rows.push_str(&phutil_tag("tr", &Attrs::new(), Some(&cells)));
+    }
+    Ok(phutil_tag(
+        "table",
+        &Attrs::new().with("class", "diffusion-commit-graph-table"),
+        Some(&rows),
+    ))
+}
+
+/// The comparison of `head` and `against` in the Phabricator style
+/// (`DiffusionCompareController` once both refs resolve to different
+/// commits): the commits on `head` but not on `against`, or "Up To
+/// Date", with the curtain's "Reverse Comparison" and "Compare
+/// Against...".
+pub(super) async fn compare<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    context: Context,
+    (head, against): (&str, &str),
+) -> Result<Response, PageError> {
+    let result = context
+        .call(
+            &Query(HistoryQuery),
+            json!({
+                "commit": head,
+                "against": against,
+                "path": context.path,
+                "offset": 0,
+                "limit": PAGE_SIZE + 1,
+            }),
+        )
+        .await?;
+    let changes = path_changes(result.get("pathChanges").unwrap_or(&Value::Null));
+    if changes.len() > usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX) {
+        return Err(PageError::Fallback("more than a page of commits"));
+    }
+    let hashes: Vec<String> = changes.iter().map(|(hash, _)| hash.clone()).collect();
+    let items = if hashes.is_empty() {
+        Vec::new()
+    } else {
+        graph_items(state, viewer, &context, &hashes).await?
+    };
+    let chrome = phabricator::chrome(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    // `loadDiffusionContext()`, then the controller.
+    resources.require("diffusion-repository-css");
+    resources.require("diffusion-css");
+    Chrome::will_render(&mut resources);
+    // `newCurtainView()` gives the action list its ID.
+    let action_list_id = resources.unique_id();
+    let main = if changes.is_empty() {
+        // `renderStatusMessage()`.
+        let message = format!(
+            "There are no commits on <strong>{}</strong> that are not already on <strong>{}</strong>.",
+            crate::diff_html::escape(head),
+            crate::diff_html::escape(against)
+        );
+        crate::phui::layout::info_view_icon_flush(
+            &mut resources,
+            "notice",
+            Some("Up To Date"),
+            Some(&message),
+            true,
+        )
+    } else {
+        graph_table(&mut resources, &chrome, &result, (&changes, items), true)?
+    };
+    let actions = vec![
+        crate::phui::views::Action {
+            icon: Some("fa-refresh".to_owned()),
+            ..crate::phui::views::Action::link(
+                "Reverse Comparison",
+                context.compare_uri(Some(against), Some(head)),
+            )
+        },
+        crate::phui::views::Action {
+            icon: Some("fa-code-fork".to_owned()),
+            workflow: true,
+            ..crate::phui::views::Action::link(
+                "Compare Against...",
+                context.compare_uri(Some(head), None),
+            )
+        },
+    ];
+    let side = crate::phui::views::curtain(&mut resources, &action_list_id, &actions, &[]);
+    let header = crate::phui::views::Header {
+        text_html: Some(format!(
+            "Changes on <em>{}</em> but not <em>{}</em>",
+            crate::diff_html::escape(head),
+            crate::diff_html::escape(against)
+        )),
+        action_list_id: Some(action_list_id),
+        ..crate::phui::views::Header::default()
+    }
+    .render(&mut resources);
+    let body = crate::phui::views::two_column(&mut resources, &[], &main, &side, &header);
+    let page = crate::phui::page::Page {
+        title: format!(
+            "{} \u{b7} {}",
+            context.repository.name,
+            context.repository.display_name()
+        ),
+        application: &super::search::DIFFUSION,
+        crumb_actions: Vec::new(),
+        crumbs: phabricator::crumbs(&context, &Last::View("Compare")),
+        crumbs_border: true,
+        nav: None,
+        application_menu: Vec::new(),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(crate::phui::page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
 /// `GET /source/<x>/history/<branch>/` in the Phabricator style.
 #[expect(
     clippy::too_many_lines,
@@ -249,10 +439,6 @@ pub(super) async fn render<S: WebState>(
     }
     let hashes: Vec<String> = changes.iter().map(|(hash, _)| hash.clone()).collect();
     let items = graph_items(state, viewer, &context, &hashes).await?;
-    let mut epochs = Vec::new();
-    for (_, epoch) in &changes {
-        epochs.push(epoch.ok_or(PageError::Fallback("path changes without a date"))?);
-    }
     let chrome = phabricator::chrome(state, viewer, headers).await?;
 
     let mut resources = Resources::new(0);
@@ -262,59 +448,7 @@ pub(super) async fn render<S: WebState>(
     Chrome::will_render(&mut resources);
 
     // `render()`: the graph renders first, then the rows.
-    let parents = super::graph::parents_of(&result);
-    let mut graph = Vec::new();
-    if !parents.is_empty() {
-        let (rows, count) = super::graph::render(&parents, true, true);
-        for row in rows {
-            graph.push(javelin_tag(
-                &mut resources,
-                "div",
-                Attrs::new().with("sigil", "commit-graph").with(
-                    "meta",
-                    json!({"line": row.line, "split": row.split, "join": row.join}),
-                ),
-                Some(""),
-            ));
-        }
-        resources.init_behavior_with(
-            "diffusion-commit-graph",
-            json!({"count": count, "height": null}),
-        );
-    }
-    let mut last_date = None;
-    let mut rows = String::new();
-    for (index, (epoch, item)) in epochs.iter().zip(items).enumerate() {
-        let date = chrome.date(*epoch);
-        let header = (last_date.as_ref() != Some(&date)).then(|| date.clone());
-        last_date = Some(date);
-        let list = ObjectList {
-            items: vec![item],
-            flush: true,
-            header,
-            ..ObjectList::default()
-        }
-        .render(&mut resources);
-        let mut cells = String::new();
-        if let Some(path) = graph.get(index) {
-            cells.push_str(&phutil_tag(
-                "td",
-                &Attrs::new().with("class", "diffusion-commit-graph-path-cell"),
-                Some(path),
-            ));
-        }
-        cells.push_str(&phutil_tag(
-            "td",
-            &Attrs::new().with("class", "diffusion-commit-graph-content-cell"),
-            Some(&list),
-        ));
-        rows.push_str(&phutil_tag("tr", &Attrs::new(), Some(&cells)));
-    }
-    let mut footer = phutil_tag(
-        "table",
-        &Attrs::new().with("class", "diffusion-commit-graph-table"),
-        Some(&rows),
-    );
+    let mut footer = graph_table(&mut resources, &chrome, &result, (&changes, items), false)?;
     // The pager of a single page, in its box.
     resources.require("phui-box-css");
     let pager = {

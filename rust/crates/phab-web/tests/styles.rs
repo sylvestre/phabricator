@@ -2315,8 +2315,13 @@ async fn repository_dialogs_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    let response = get(&test_db, "/diffusion/1/compare/?head=master", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "a query string");
+    // A head without another ref: the dialog, the head filled in.
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/compare/?head=master",
+        &[r#"<input type="text" name="head" value="master" id="UQ0_0" />"#],
+    )
+    .await;
 
     // An external URI which always displays.
     test_db
@@ -2336,6 +2341,57 @@ async fn repository_dialogs_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    test_db.drop_databases().await;
+}
+
+/// The comparisons of two refs: the commits of one but not the other,
+/// "Up To Date", or the dialog when the refs are the same.
+#[tokio::test]
+async fn repository_comparisons_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    let _directory = insert_working_copy(&test_db).await;
+    insert_imported_commits(&test_db).await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/compare/?head=master&against=v1",
+        &[
+            "<title>Parity &lt;i&gt; \u{b7} R1</title>",
+            r#"<span class="phui-header-header">Changes on <em>master</em> but not <em>v1</em></span>"#,
+            r#"<a href="/diffusion/1/compare/?head=v1&amp;against=master" class="phabricator-action-view-item">"#,
+            r#"<a href="/diffusion/1/compare/?head=master" class="phabricator-action-view-item" data-sigil="workflow">"#,
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Compare</span> </span>"#,
+            r#"<div class="phui-main-column"><table class="diffusion-commit-graph-table"><tr><td class="diffusion-commit-graph-path-cell"><div data-sigil="commit-graph" data-meta="0_0"></div></td>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/compare/?head=feature&against=master",
+        &[
+            r#"<h1 class="phui-info-view-head">Up To Date</h1><div class="phui-info-view-body">There are no commits on <strong>feature</strong> that are not already on <strong>master</strong>.</div>"#,
+            "phui-info-view-flush",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/compare/?head=master&against=master",
+        &[
+            "<title>Compare Against</title>",
+            r#"<input type="text" name="against" value="master""#,
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/diffusion/1/compare/?head=master&against=v1&offset=1",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "a query string");
     test_db.drop_databases().await;
 }
 
