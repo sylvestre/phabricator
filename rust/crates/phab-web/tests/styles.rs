@@ -2233,6 +2233,43 @@ async fn commit_lists_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// The "Clone Repository" and "Compare Against" dialogs of a Git
+/// repository, as pages.
+#[tokio::test]
+async fn repository_dialogs_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    let _directory = insert_working_copy(&test_db).await;
+    test_db
+        .execute("UPDATE `{ns}_repository`.repository_uri SET isDisabled = 1")
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/clone/",
+        &[
+            "<title>Clone Repository</title>",
+            r#"<div class="phui-info-view-body">Repository has no URIs set.</div>"#,
+            r#"<a href="/diffusion/1/repository/master/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Close</a>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/compare/",
+        &[
+            "<title>Compare Against</title>",
+            r#"<input type="text" name="head" value="master" id="UQ0_0" />"#,
+            r#"<a href="/diffusion/1/browse/" class="button button-grey" name="__cancel__""#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/diffusion/1/compare/?head=master", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a query string");
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn repository_history_renders_in_both_styles() {
     let Some(test_db) = setup().await else {

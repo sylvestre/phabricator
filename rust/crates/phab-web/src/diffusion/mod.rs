@@ -23,6 +23,7 @@ mod commit_list;
 mod commit_page;
 mod commits;
 mod compare;
+mod dialogs;
 mod document;
 mod edit;
 mod global;
@@ -859,6 +860,9 @@ async fn dispatch<S: WebState>(
                 Ok(context) => context,
                 Err(response) => return Ok(*response),
             };
+            if request.style == Style::Phabricator {
+                return dialogs::compare(&*state, &viewer, &request.headers, context, query).await;
+            }
             return compare::page(&*state, &viewer, context, query).await;
         }
         "browse" if request.style == Style::Phabricator => {
@@ -888,6 +892,9 @@ async fn dispatch<S: WebState>(
             home_page::render(&*state, &viewer, &request.headers, context, query).await
         }
         "repository" => home::page(&*state, &viewer, context, offset).await,
+        "clone" if request.style == Style::Phabricator => {
+            dialogs::clone(&*state, &viewer, &request.headers, context, query).await
+        }
         "clone" => uris::clone(&*state, &viewer, context).await,
         "refs" => ref_table::page(&*state, &viewer, context).await,
         "history" if request.style == Style::Phabricator => {

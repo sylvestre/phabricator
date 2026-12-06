@@ -453,7 +453,8 @@ COMMIT_LIST_PAGES = ["/diffusion/commit/"] + [
 LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES
                       + DOCUMENT_PAGES + EMPTY_LIST_PAGES
                       + ["/diffusion/external/?id=0123456789ab"]
-                      + DASHBOARD_VIEW_PAGES + COMMIT_LIST_PAGES)
+                      + DASHBOARD_VIEW_PAGES + COMMIT_LIST_PAGES
+                      + ["/diffusion/2/clone/", "/diffusion/2/compare/"])
 
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):
