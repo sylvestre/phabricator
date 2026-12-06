@@ -8,9 +8,9 @@
 //!
 //! Left to PHP (`421`), on top of what [`crate::project_edit`] refuses
 //! (milestones, subprojects, custom fields...) and the page's chrome:
-//! viewers who can manage the form, colors the configuration doesn't
-//! list, and what the policy controls can't list
-//! ([`crate::policy_control`]).
+//! colors the configuration doesn't list, and what the policy controls
+//! can't list ([`crate::policy_control`]). Viewers who can manage the
+//! form get its configuration's link.
 //!
 //! The dialogs of the project controllers (joining, leaving, watching,
 //! silencing, archiving and locking) are pages too, in [`dialog`].
@@ -121,9 +121,11 @@ pub(crate) async fn render<S: WebState>(
         ("edit", phab_policy::POLICY_ADMIN),
     )
     .await?;
-    if can_manage {
-        return Err(PageError::Fallback("viewers who can manage the form"));
-    }
+    let manage = if can_manage {
+        Some(crate::web_edit::edit_form_identifier(state, "projects.project").await?)
+    } else {
+        None
+    };
     let description = storage::load_stored_description(database, &project.phid)
         .await?
         .unwrap_or_default();
@@ -186,7 +188,12 @@ pub(crate) async fn render<S: WebState>(
     }
     .dropdown_menu(
         &mut resources,
-        &crate::revision_edit_page::form_actions("projects.project", "/project/edit/", id),
+        &crate::revision_edit_page::form_actions(
+            "projects.project",
+            "/project/edit/",
+            id,
+            manage.as_deref(),
+        ),
     );
     let mut controls = vec![
         Control::EditText {

@@ -2845,6 +2845,41 @@ async fn webhook_lists_render_in_the_phabricator_style() {
     assert!(page.contains("phui-oi-disabled"), "{page}");
     let response = get(&test_db, "/herald/webhook/?statuses[]=x", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+
+    // Administrators create webhooks, build plans and repositories with
+    // the builtin forms; configured forms go to PHP.
+    record_setup_issues(&test_db, "[]", NOW - 10).await;
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    for (path, form) in [
+        ("/herald/webhook/", "/herald/webhook/edit/form/default/"),
+        (
+            "/harbormaster/plan/",
+            "/harbormaster/plan/edit/form/default/",
+        ),
+        ("/diffusion/", "/diffusion/edit/form/default/"),
+    ] {
+        assert_page_contains(
+            &test_db,
+            path,
+            &[&format!(
+                r#"<a href="{form}" class="phui-crumbs-action" data-sigil=""><span class="visual-only phui-icon-view phui-font-fa fa-plus""#
+            )],
+        )
+        .await;
+    }
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
+               builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, \
+               dateModified, isEdit, createOrder, editOrder, subtype) VALUES \
+             (1, 'PHID-FORM-1', 'herald.webhook', 'default', 'Create Webhook', 'users', \
+               '{}', 1, 1, 1, 1, 1, 0, 0, 'default')",
+        )
+        .await;
+    let response = get(&test_db, "/herald/webhook/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "configured create forms");
     test_db.drop_databases().await;
 }
 
@@ -3306,6 +3341,46 @@ async fn the_revision_edit_form_renders_in_the_phabricator_style() {
         ],
     )
     .await;
+    // Administrators manage the form: the builtin one, then the first
+    // stored edit form.
+    record_setup_issues(&test_db, "[]", NOW - 10).await;
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    let configuration = |form: &str| {
+        format!(
+            r"href=\&quot;\/transactions\/editengine\/differential.revision\/view\/{form}\/\&quot;"
+        )
+    };
+    let page = text(get(&test_db, "/differential/revision/edit/1/", Some(ALICE)).await).await;
+    assert!(page.contains(&configuration("default")), "{page}");
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
+               builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, \
+               dateModified, isEdit, createOrder, editOrder, subtype) VALUES \
+             (1, 'PHID-FORM-1', 'differential.revision', 'default', 'Create Revision', \
+               'users', '{}', 0, 1, 1, 1, 0, 0, 0, 'default'), \
+             (2, 'PHID-FORM-2', 'differential.revision', NULL, 'Edit Form', 'users', '{}', \
+               0, 0, 1, 1, 1, 0, 0, 'default')",
+        )
+        .await;
+    let page = text(get(&test_db, "/differential/revision/edit/1/", Some(ALICE)).await).await;
+    assert!(page.contains(&configuration("2")), "{page}");
+    test_db
+        .execute(
+            "UPDATE `{ns}_search`.search_editengineconfiguration SET viewPolicy = 'admin' \
+             WHERE id = 2",
+        )
+        .await;
+    let response = get(&test_db, "/differential/revision/edit/1/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "forms some viewers can't see");
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_search`.search_editengineconfiguration; \
+             UPDATE `{ns}_user`.user SET isAdmin = 0 WHERE userName = 'alice'",
+        )
+        .await;
     // The create form without a diff is PHP's dialog.
     assert_page_contains(
         &test_db,

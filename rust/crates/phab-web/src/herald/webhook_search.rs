@@ -5,8 +5,8 @@
 //! application menu.
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it:
-//! any query string, more than a page of webhooks, and viewers who can
-//! create webhooks (the crumb's action).
+//! any query string, more than a page of webhooks, and configured webhook
+//! forms for viewers who can create webhooks (the crumb's action).
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -18,7 +18,7 @@ use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::phui::Resources;
 use crate::phui::form::{CheckboxLabel, Control};
-use crate::phui::views::{Attribute, CrumbAction, ObjectItem, ObjectList};
+use crate::phui::views::{Attribute, ObjectItem, ObjectList};
 use crate::search_page::{self, Engine};
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -101,16 +101,15 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     let (key, title) = ENGINE.check(state, viewer, key, query).await?;
-    if crate::favorites::has_application_capability(
-        state,
-        &viewer.user.viewer(),
-        super::APPLICATION,
-        ("herald.webhooks", "admin"),
-    )
-    .await?
-    {
-        return Err(PageError::Fallback("a viewer who can create webhooks"));
+    let create = search_page::CreateForm {
+        engine: "herald.webhook",
+        application: super::APPLICATION,
+        capability: ("herald.webhooks", "admin"),
+        name: "Create Webhook",
+        edit_uri: "/herald/webhook/edit/",
     }
+    .crumb_action(state, viewer)
+    .await?;
     let statuses: Option<&[&str]> = (key == "active").then_some(&["firehose", "enabled"]);
     // `PhabricatorCursorPagedPolicyAwareQuery`: pages of rows until a page
     // of them is visible.
@@ -149,13 +148,7 @@ pub(crate) async fn render<S: WebState>(
         key,
         title,
         controls: controls(key),
-        crumb_actions: vec![CrumbAction {
-            name: "Create Webhook".to_owned(),
-            href: "/herald/webhook/edit/nocreate/".to_owned(),
-            icon: Some("fa-plus-square".to_owned()),
-            workflow: true,
-            disabled: true,
-        }],
+        crumb_actions: vec![create],
         result_actions: Vec::new(),
         table: false,
         // `HeraldController` builds Herald's menu.

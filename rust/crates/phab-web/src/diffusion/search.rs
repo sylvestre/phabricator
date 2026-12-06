@@ -5,8 +5,8 @@
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] and the
 //! list's items leave it: any query string, more than a page of
-//! repositories, configured repository forms, and viewers who can create
-//! repositories (the crumb's form link).
+//! repositories and configured repository forms. Viewers who can create
+//! repositories get the builtin form's crumb.
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -15,7 +15,7 @@ use crate::error::PageError;
 use crate::phui::Resources;
 use crate::phui::form::{CheckboxLabel, Control};
 use crate::phui::page::Application;
-use crate::phui::views::{CrumbAction, ObjectList};
+use crate::phui::views::ObjectList;
 use crate::search_page::{self, Engine};
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -151,16 +151,15 @@ pub(crate) async fn render<S: WebState>(
         return Err(PageError::Fallback("configured repository forms"));
     }
     let form = &crate::favorites::QUICK_CREATE[1];
-    if crate::favorites::has_application_capability(
-        state,
-        &viewer.user.viewer(),
-        form.application,
-        form.capability,
-    )
-    .await?
-    {
-        return Err(PageError::Fallback("a viewer who can create repositories"));
+    let create = search_page::CreateForm {
+        engine: form.engine,
+        application: form.application,
+        capability: form.capability,
+        name: form.name,
+        edit_uri: "/diffusion/edit/",
     }
+    .crumb_action(state, viewer)
+    .await?;
     let frame = search_page::Frame::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
     let (items, has_more) = super::list::panel_items(
@@ -179,13 +178,7 @@ pub(crate) async fn render<S: WebState>(
         key,
         title,
         controls: controls(key),
-        crumb_actions: vec![CrumbAction {
-            name: "Create Repository".to_owned(),
-            href: "/diffusion/edit/nocreate/".to_owned(),
-            icon: Some("fa-plus-square".to_owned()),
-            workflow: true,
-            disabled: true,
-        }],
+        crumb_actions: vec![create],
         result_actions: Vec::new(),
         table: false,
         new_user: false,

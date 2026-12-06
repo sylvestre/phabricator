@@ -430,6 +430,64 @@ pub(crate) async fn has_configured_forms<S: WebState>(state: &S) -> Result<bool,
     Ok(first_form(&forms).is_some_and(|properties| changes_fields(&properties)))
 }
 
+/// The identifier (`getIdentifier()`: the ID, or the builtin key of a
+/// form never saved) of the form `loadDefaultEditConfiguration()` edits
+/// objects of `engine_key` with: the first enabled edit form by
+/// `getEditSortKey()`, stored or the builtin default. Forms some viewers
+/// can't see, and stored forms next to a builtin form never saved (whose
+/// place among them depends on its name), go to PHP.
+pub(crate) async fn edit_form_identifier<S: WebState>(
+    state: &S,
+    engine_key: &str,
+) -> Result<String, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT id, builtinKey, name, isDisabled, isEdit, editOrder, viewPolicy FROM {} \
+         WHERE engineKey = ?",
+        database.table("search", "search_editengineconfiguration")
+    );
+    let rows = phab_db::sqlx::query(&sql)
+        .bind(engine_key)
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    if rows.is_empty() {
+        return Ok("default".to_owned());
+    }
+    let mut has_builtin = false;
+    let mut forms: Vec<(String, i64)> = Vec::new();
+    for row in &rows {
+        let builtin = phab_db::rows::opt_text(row, "builtinKey")?;
+        has_builtin |= builtin.as_deref() == Some("default");
+        if !matches!(
+            phab_db::rows::text(row, "viewPolicy")?.as_str(),
+            phab_policy::POLICY_USER | phab_policy::POLICY_PUBLIC
+        ) {
+            return Err(PageError::Fallback("forms some viewers can't see"));
+        }
+        if phab_db::rows::int(row, "isDisabled")? != 0 || phab_db::rows::int(row, "isEdit")? == 0 {
+            continue;
+        }
+        let id = phab_db::rows::int(row, "id")?;
+        forms.push((
+            sort_key(
+                phab_db::rows::int(row, "editOrder")?,
+                &phab_db::rows::text(row, "name")?,
+                id,
+            ),
+            id,
+        ));
+    }
+    if !has_builtin {
+        return Err(PageError::Fallback("stored forms next to the builtin one"));
+    }
+    forms
+        .iter()
+        .min_by(|left, right| left.0.cmp(&right.0))
+        .map(|(_, id)| id.to_string())
+        .ok_or(PageError::Fallback("objects without an edit form"))
+}
+
 /// `getSortKey()`: forms never reordered come last, then by name and ID.
 fn sort_key(order: i64, name: &str, id: i64) -> String {
     let group = if order == 0 { 'B' } else { 'A' };

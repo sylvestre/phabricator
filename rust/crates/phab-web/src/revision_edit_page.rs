@@ -358,9 +358,29 @@ pub(crate) async fn create_form<S: WebState>(
 }
 
 /// `buildEditFormActions()` of an engine (`engine_key`) whose objects edit
-/// at `edit_base` (`/differential/revision/edit/`): the viewer can't
-/// manage the form.
-pub(crate) fn form_actions(engine_key: &str, edit_base: &str, id: i64) -> Vec<Action> {
+/// at `edit_base` (`/differential/revision/edit/`): `manage` is the
+/// identifier of the form, for viewers who can manage it.
+pub(crate) fn form_actions(
+    engine_key: &str,
+    edit_base: &str,
+    id: i64,
+    manage: Option<&str>,
+) -> Vec<Action> {
+    let edit_configuration = match manage {
+        Some(form) => Action {
+            icon: Some("fa-pencil".to_owned()),
+            ..Action::link(
+                "Edit Form Configuration",
+                format!("/transactions/editengine/{engine_key}/view/{form}/"),
+            )
+        },
+        None => Action {
+            icon: Some("fa-pencil".to_owned()),
+            disabled: true,
+            workflow: true,
+            ..Action::link("Edit Form Configuration", format!("{edit_base}nomanage/"))
+        },
+    };
     vec![
         Action {
             name: "Configuration".to_owned(),
@@ -374,12 +394,7 @@ pub(crate) fn form_actions(engine_key: &str, edit_base: &str, id: i64) -> Vec<Ac
                 format!("/transactions/editengine/{engine_key}/"),
             )
         },
-        Action {
-            icon: Some("fa-pencil".to_owned()),
-            disabled: true,
-            workflow: true,
-            ..Action::link("Edit Form Configuration", format!("{edit_base}nomanage/"))
-        },
+        edit_configuration,
         Action {
             name: "Documentation".to_owned(),
             kind: Some("label"),
@@ -422,9 +437,11 @@ pub(crate) async fn render<S: WebState>(
         ("edit", phab_policy::POLICY_ADMIN),
     )
     .await?;
-    if can_manage {
-        return Err(PageError::Fallback("viewers who can manage the form"));
-    }
+    let manage = if can_manage {
+        Some(crate::web_edit::edit_form_identifier(state, "differential.revision").await?)
+    } else {
+        None
+    };
     let stored = Stored::load(state, revision).await?;
     let form = Form::of_revision(state, revision, &stored).await?;
     let view_policy = form.view_policy.clone().unwrap_or_default();
@@ -463,7 +480,12 @@ pub(crate) async fn render<S: WebState>(
     }
     .dropdown_menu(
         &mut resources,
-        &form_actions("differential.revision", "/differential/revision/edit/", id),
+        &form_actions(
+            "differential.revision",
+            "/differential/revision/edit/",
+            id,
+            manage.as_deref(),
+        ),
     );
     let tokenizer =
         |key: &str, label: &str, tokens: Vec<Token>, limit: Option<i64>, initial: Vec<String>| {

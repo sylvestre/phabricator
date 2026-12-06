@@ -10,8 +10,8 @@
 //! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it
 //! (any query string, the pager's next pages too): objects the viewer
 //! can't see (their handles), initiators other than users, plans with
-//! tags, and viewers who may create plans (whose crumb depends on the
-//! edit engine's forms).
+//! tags, and configured plan forms for viewers who may create plans
+//! (whose crumb lists the edit engine's forms).
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -25,7 +25,7 @@ use crate::error::PageError;
 use crate::page_handles::PageHandles;
 use crate::phui::Resources;
 use crate::phui::form::{CheckboxLabel, Control, Token};
-use crate::phui::views::{Attribute, CrumbAction, ObjectItem, ObjectList};
+use crate::phui::views::{Attribute, ObjectItem, ObjectList};
 use crate::search_page::{self, Engine, Pager};
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -495,16 +495,15 @@ pub(crate) async fn plans<S: WebState>(
     let (key, title) = PLANS.check(state, viewer, key, query).await?;
     // `addActionToCrumbs()`: viewers who may create plans get the edit
     // engine's forms.
-    if crate::favorites::has_application_capability(
-        state,
-        &viewer.user.viewer(),
-        super::APPLICATION,
-        ("harbormaster.plans", "admin"),
-    )
-    .await?
-    {
-        return Err(PageError::Fallback("a viewer who can create build plans"));
+    let create = search_page::CreateForm {
+        engine: "harbormaster.buildplan",
+        application: super::APPLICATION,
+        capability: ("harbormaster.plans", "admin"),
+        name: "Create Build Plan",
+        edit_uri: "/harbormaster/plan/edit/",
     }
+    .crumb_action(state, viewer)
+    .await?;
     let scope = Scope::new(state, viewer);
     let active = ["active".to_owned()];
     let page = harbormaster::plans_page(
@@ -573,13 +572,7 @@ pub(crate) async fn plans<S: WebState>(
         key,
         title,
         controls,
-        crumb_actions: vec![CrumbAction {
-            name: "Create Build Plan".to_owned(),
-            href: "/harbormaster/plan/edit/nocreate/".to_owned(),
-            icon: Some("fa-plus-square".to_owned()),
-            workflow: true,
-            disabled: true,
-        }],
+        crumb_actions: vec![create],
         result_actions: Vec::new(),
         table: false,
         new_user: false,

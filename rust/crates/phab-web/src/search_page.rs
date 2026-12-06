@@ -160,6 +160,70 @@ impl Engine<'_> {
     }
 }
 
+/// An edit engine's "Create" crumb, as `addActionToCrumbs()` adds it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CreateForm {
+    /// The engine's `ENGINECONST`.
+    pub(crate) engine: &'static str,
+    /// The application whose capability creates the objects, and the
+    /// capability with its default policy.
+    pub(crate) application: &'static str,
+    pub(crate) capability: (&'static str, &'static str),
+    /// `getObjectCreateShortText()`, the builtin form's name.
+    pub(crate) name: &'static str,
+    /// The engine's edit URI (`/diffusion/edit/`).
+    pub(crate) edit_uri: &'static str,
+}
+
+impl CreateForm {
+    /// The crumb action: the builtin form's for viewers who can create
+    /// objects, the disabled `nocreate/` link for the others. Configured
+    /// forms (renamed, disabled, more than one) go to PHP.
+    pub(crate) async fn crumb_action<S: WebState>(
+        &self,
+        state: &S,
+        viewer: &WebUser,
+    ) -> Result<CrumbAction, PageError> {
+        let can_create = crate::favorites::has_application_capability(
+            state,
+            &viewer.user.viewer(),
+            self.application,
+            self.capability,
+        )
+        .await?;
+        if !can_create {
+            return Ok(CrumbAction {
+                name: self.name.to_owned(),
+                href: format!("{}nocreate/", self.edit_uri),
+                icon: Some("fa-plus-square".to_owned()),
+                workflow: true,
+                disabled: true,
+            });
+        }
+        let database = state.database();
+        let sql = format!(
+            "SELECT id FROM {} WHERE engineKey = ? LIMIT 1",
+            database.table("search", "search_editengineconfiguration")
+        );
+        if phab_db::sqlx::query(&sql)
+            .bind(self.engine)
+            .fetch_optional(database.pool())
+            .await
+            .map_err(DbError::from)?
+            .is_some()
+        {
+            return Err(PageError::Fallback("configured create forms"));
+        }
+        Ok(CrumbAction {
+            name: self.name.to_owned(),
+            href: format!("{}form/default/", self.edit_uri),
+            icon: Some("fa-plus".to_owned()),
+            workflow: false,
+            disabled: false,
+        })
+    }
+}
+
 /// The page of a builtin query: what the engine renders of it.
 pub(crate) struct Query<'a> {
     pub(crate) key: &'static str,
