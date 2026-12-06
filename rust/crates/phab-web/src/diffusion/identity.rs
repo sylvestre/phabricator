@@ -290,9 +290,16 @@ pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<String>,
-    uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+    (uri, style, headers): (Uri, crate::style::Style, axum::http::HeaderMap),
+) -> Result<axum::response::Response, PageError> {
+    use axum::response::IntoResponse;
+
     viewer.require_application(&*state, APPLICATION).await?;
+    if style == crate::style::Style::Phabricator
+        && let Some(reason) = crate::phui::page::unsupported_request(uri.query())
+    {
+        return Err(PageError::Fallback(reason));
+    }
     crate::system::no_query(&uri)?;
     let state = state.as_ref();
     let id = crate::system::parse_id(&id)?;
@@ -324,6 +331,9 @@ pub(crate) async fn view<S: WebState>(
         return Err(PageError::Fallback("an identity with referenced files"));
     }
     let handles = handles(state, &viewer, std::slice::from_ref(&identity)).await?;
+    if style == crate::style::Style::Phabricator {
+        return phabricator_view(state, &viewer, &headers, &identity, (&handles, show_files)).await;
+    }
     // `buildPropertyValue()`.
     let value = |phid: &Option<String>| match phid.as_deref() {
         Some(UNASSIGNED) => "<em>Explicitly Unassigned</em>".to_owned(),
@@ -369,7 +379,149 @@ pub(crate) async fn view<S: WebState>(
             Body::Html("<p class=\"muted\">None</p>".to_owned()),
         ));
     }
-    Ok(page.build(state, &viewer, &uri))
+    Ok(page.build(state, &viewer, &uri).into_response())
+}
+
+/// `DiffusionIdentityViewController` in the Phabricator style: the
+/// curtain ("Edit Identity", which every user may, and the "Referenced
+/// Files" panel), the assignments and the timeline of an identity
+/// without transactions. Users Rust doesn't link like PHP's handles
+/// (disabled ones) go to PHP.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP builds the page in one method, whose order the metadata follows"
+)]
+async fn phabricator_view<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &axum::http::HeaderMap,
+    identity: &Identity,
+    (handles, show_files): (&HashMap<Phid, Handle>, bool),
+) -> Result<axum::response::Response, PageError> {
+    use crate::phui::Resources;
+    use crate::phui::views::{Action, Crumb, Header, ObjectBox, Tag};
+
+    // `buildPropertyValue()`: `renderHandle()` of the users.
+    let value = |phid: &Option<String>| -> Result<String, PageError> {
+        Ok(match phid.as_deref() {
+            Some(UNASSIGNED) => "<em>Explicitly Unassigned</em>".to_owned(),
+            None => "<em>None</em>".to_owned(),
+            Some(phid) => {
+                let handle = harbormaster::handle(handles, &Phid::new(phid));
+                match &handle.uri {
+                    Some(uri) if !handle.closed && phid.starts_with("PHID-USER-") => format!(
+                        "<a href=\"{}\" class=\"phui-handle phui-link-person\">{}</a>",
+                        crate::diff_html::escape(uri),
+                        crate::diff_html::escape(&handle.name)
+                    ),
+                    _ => return Err(PageError::Fallback("identities of users Rust can't link")),
+                }
+            }
+        })
+    };
+    let properties = vec![
+        (
+            "Email Address",
+            crate::diff_html::escape(identity.email.as_deref().unwrap_or("")),
+        ),
+        ("Effective User", value(&identity.effective)?),
+        ("Automatically Detected User", value(&identity.automatic)?),
+        ("Assigned To", value(&identity.manual)?),
+    ];
+    let tag = if identity.effective.is_some() {
+        ("green", "fa-check", "Assigned")
+    } else {
+        ("indigo", "fa-bomb", "Unassigned")
+    };
+    let chrome = crate::phui::page::Chrome::load(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    // `newCurtainView()` gives the action list its ID.
+    let action_list_id = resources.unique_id();
+    // `PHUITwoColumnView`: the main column, the curtain, then the header.
+    let mut assignments = ObjectBox::new();
+    assignments.header = Some(Header {
+        text_tag: Some(Tag {
+            name: tag.2.to_owned(),
+            icon: Some(tag.1.to_owned()),
+            color: Some(tag.0.to_owned()),
+            ..Tag::default()
+        }),
+        ..Header::new("Identity Assignments")
+    });
+    assignments.background = Some("phui-box-blue-property".to_owned());
+    assignments.children = Box::new(move |resources: &mut Resources| {
+        crate::phui::div(
+            "phui-property-list-view ",
+            &crate::phui::views::property_list(resources, &properties),
+        )
+    });
+    let mut main = assignments.render(&mut resources);
+    main.push_str(&crate::phui::timeline::render(
+        &mut resources,
+        &chrome,
+        &[],
+        &serde_json::json!([]),
+        true,
+    ));
+    // Every user may edit identities (the most open policy).
+    let actions = [Action {
+        icon: Some("fa-pencil".to_owned()),
+        ..Action::link(
+            "Edit Identity",
+            format!("/diffusion/identity/edit/{}/", identity.id),
+        )
+    }];
+    let mut panels = Vec::new();
+    if show_files {
+        panels.push((
+            "Referenced Files".to_owned(),
+            crate::object_curtain::ref_list(&mut resources, ""),
+        ));
+    }
+    let side = crate::phui::views::curtain(&mut resources, &action_list_id, &actions, &panels);
+    let header = Header {
+        action_list_id: Some(action_list_id),
+        icon: Some("fa-globe".to_owned()),
+        ..Header::new(identity.name.clone())
+    }
+    .render(&mut resources);
+    let body = crate::phui::views::two_column(&mut resources, &[], &main, &side, &header);
+    let title = format!("Identity {}", identity.id);
+    let page = crate::phui::page::Page {
+        title: title.clone(),
+        application: &super::search::DIFFUSION,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: "Diffusion".to_owned(),
+                href: Some("/diffusion/".to_owned()),
+                icon: Some("fa-code".to_owned()),
+            },
+            Crumb {
+                name: "Identities".to_owned(),
+                href: Some("/diffusion/identity/".to_owned()),
+                icon: None,
+            },
+            Crumb {
+                name: title,
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: None,
+        application_menu: Vec::new(),
+        classes: Vec::new(),
+    };
+    let config = state.config();
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(crate::phui::page::html_response(
+        config,
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 #[cfg(test)]

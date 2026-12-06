@@ -527,7 +527,12 @@ POLICY_EXCEPTION_PAGES = [
 # projects' subprojects (project 3 hides from alice, emilio and bob).
 PROFILE_PAGES = [f"/people/{page}/{id}/" for page in ("commits", "manage")
                  for id in (1, 2, 4, 5, 6, 7, 77, 83, 999)] + [
-    f"/project/subprojects/{id}/" for id in (1, 2, 3, 6, 7, 20, 38, 999)]
+    f"/project/subprojects/{id}/" for id in (1, 2, 3, 6, 7, 20, 38, 999)] + [
+    # Survey row 16: Diffusion's identities.
+    f"/diffusion/identity/view/{id}/" for id in (1, 2, 3, 4, 5)] + [
+    # Survey row 21: 404s, and the 403 of the pages for administrators.
+    "/herald/webhook/view/1/", "/S1", "/mail/detail/1/", "/daemon/", "/config/",
+    "/daemon/task/1/", "/config/settings/"]
 
 # The survey's rows ported on 2026-12-09 and later, for every viewer.
 LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES

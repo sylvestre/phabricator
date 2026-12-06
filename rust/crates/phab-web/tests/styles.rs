@@ -3144,6 +3144,27 @@ async fn identity_lists_render_in_the_phabricator_style() {
         page.find("Identity 1").unwrap(),
     );
     assert!(bob < alice, "newest first");
+    // An identity's page: the assignments, the curtain and the timeline.
+    assert_page_contains(
+        &test_db,
+        "/diffusion/identity/view/2/",
+        &[
+            "<title>Identity 2</title>",
+            r#"<a href="/diffusion/identity/" class="phui-crumb-view"><span class="phui-crumb-name"> Identities</span> </a>"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-globe phui-header-icon" data-meta="0_4" aria-hidden="true"></span>Someone &lt;someone@example.com&gt;</span>"#,
+            r#"<a href="/diffusion/identity/edit/2/" class="phabricator-action-view-item">"#,
+            r#"<span class="phui-header-header">Identity Assignments<span class="phui-tag-view phui-tag-type-shade phui-tag-indigo phui-tag-shade phui-tag-icon-view "><span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-bomb" data-meta="0_0" aria-hidden="true"></span>Unassigned</span></span></span>"#,
+            r#"<dt class="phui-property-list-key">Assigned To </dt><dd class="phui-property-list-value"><em>Explicitly Unassigned</em> </dd>"#,
+            r#"<div class="phui-timeline-event-view phui-timeline-spacer"></div><div class="phui-timeline-event-view the-worlds-end"></div>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/identity/view/3/",
+        &[r#"<dt class="phui-property-list-key">Effective User </dt><dd class="phui-property-list-value"><a href="/p/bob/" class="phui-handle phui-link-person">bob</a> </dd>"#],
+    )
+    .await;
     for (path, reason) in [
         ("/diffusion/identity/?match=a", "a search query"),
         ("/diffusion/identity/query/nope/", "a saved search query"),
