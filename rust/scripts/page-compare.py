@@ -523,9 +523,11 @@ POLICY_EXCEPTION_PAGES = [
     "/file/delete/1/", "/settings/user/florian/", "/people/logs/query/all/",
 ]
 
-# Survey row 11: the users' recent commits and "Manage" pages.
+# Survey row 11: the users' recent commits and "Manage" pages, and the
+# projects' subprojects (project 3 hides from alice, emilio and bob).
 PROFILE_PAGES = [f"/people/{page}/{id}/" for page in ("commits", "manage")
-                 for id in (1, 2, 4, 5, 6, 7, 77, 83, 999)]
+                 for id in (1, 2, 4, 5, 6, 7, 77, 83, 999)] + [
+    f"/project/subprojects/{id}/" for id in (1, 2, 3, 6, 7, 20, 38, 999)]
 
 # The survey's rows ported on 2026-12-09 and later, for every viewer.
 LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES

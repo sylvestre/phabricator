@@ -32,9 +32,148 @@ use crate::project_profile::ProjectMenu;
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
-/// The menu's builtin keys of the project's profile and of this page.
+/// The menu's builtin keys of the project's profile, of this page and of
+/// the subprojects' page.
 const ITEM_PROFILE: &str = "project.profile";
 const ITEM_MANAGE: &str = "project.manage";
+const ITEM_SUBPROJECTS: &str = "project.subprojects";
+
+/// `GET /project/subprojects/<id>/` in the Phabricator style
+/// (`PhabricatorProjectSubprojectsController`), for a project without
+/// subprojects or milestones: the curtain of the actions which create
+/// them (without the extensions of an object's curtain), and their empty
+/// lists. Projects with children, which are subprojects or milestones
+/// themselves, and what [`ProjectMenu`] refuses go to PHP.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP builds the page in one method, whose order the metadata follows"
+)]
+pub(crate) async fn subprojects<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: i64,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    let menu = ProjectMenu::load(state, viewer, id, ITEM_SUBPROJECTS).await?;
+    let project = menu.project();
+    let database = state.database();
+    let config = state.config();
+    if !storage::load_children(database, &project.phid)
+        .await?
+        .is_empty()
+    {
+        return Err(PageError::Fallback(
+            "projects with subprojects or milestones",
+        ));
+    }
+    let as_viewer = viewer.user.viewer();
+    let can_edit = policy::has_capability(
+        database,
+        config,
+        &as_viewer,
+        project,
+        Capability::EDIT,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let can_create = crate::favorites::has_application_capability(
+        state,
+        &as_viewer,
+        phab_policy::application::PROJECT,
+        ("project.create", phab_policy::POLICY_USER),
+    )
+    .await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    // The menu's picture item.
+    resources.require("people-picture-menu-item-css");
+    // `newCurtainView()` gives the action list its ID.
+    let action_list_id = resources.unique_id();
+    // `buildCurtainView()`: the first subproject warns first.
+    let can_child = can_create && can_edit;
+    let actions = vec![
+        Action {
+            icon: Some("fa-plus".to_owned()),
+            disabled: false,
+            workflow: true,
+            ..if can_child {
+                Action::link("Create Subproject", format!("/project/warning/{id}/"))
+            } else {
+                Action {
+                    disabled: true,
+                    ..Action::link("Create Subproject", format!("/project/edit/?parent={id}"))
+                }
+            }
+        },
+        Action {
+            icon: Some("fa-plus".to_owned()),
+            disabled: !can_child,
+            workflow: !can_child,
+            ..Action::link("Create Milestone", format!("/project/edit/?milestone={id}"))
+        },
+    ];
+    let name = project.name.clone();
+    // The controller's, then the page's.
+    resources.require("project-view-css");
+    // `PHUITwoColumnView`: the main column, the curtain, then the header.
+    let mut main = String::new();
+    for (kind, no_data) in [
+        ("Subprojects", "This project has no subprojects."),
+        ("Milestones", "This project has no milestones."),
+    ] {
+        let mut list_box = ObjectBox::new();
+        list_box.header_text = Some(format!("{name} {kind}"));
+        list_box.background = Some("phui-box-blue-property".to_owned());
+        list_box.children = Box::new(move |resources: &mut Resources| {
+            crate::phui::views::ObjectList {
+                no_data: Some(no_data.to_owned()),
+                ..crate::phui::views::ObjectList::default()
+            }
+            .render(resources)
+        });
+        main.push_str(&list_box.render(&mut resources));
+    }
+    let side = crate::phui::views::curtain(
+        &mut resources,
+        &action_list_id,
+        &actions,
+        &[
+            (
+                "Subprojects".to_owned(),
+                "Subprojects can be created for this project.".to_owned(),
+            ),
+            (
+                "Milestones".to_owned(),
+                "Milestones can be created for this project.".to_owned(),
+            ),
+        ],
+    );
+    let header = Header {
+        action_list_id: Some(action_list_id),
+        icon: Some("fa-sitemap".to_owned()),
+        ..Header::new("Subprojects and Milestones")
+    }
+    .render(&mut resources);
+    let body = crate::phui::views::two_column(
+        &mut resources,
+        &["project-view-home", "project-view-people-home"],
+        &main,
+        &side,
+        &header,
+    );
+    let page = menu.page("Subprojects", menu.crumbs("Subprojects"));
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(page::html_response(config, headers, state.now(), html))
+}
 
 /// `GET /project/view/<id>/` and `/tag/<slug>/`
 /// (`PhabricatorProjectViewController`): the page of the menu's default

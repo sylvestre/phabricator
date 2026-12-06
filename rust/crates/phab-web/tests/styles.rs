@@ -1064,6 +1064,20 @@ async fn profile_commits_and_manage_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // A project's subprojects and milestones: none yet.
+    assert_page_contains(
+        &test_db,
+        "/project/subprojects/1/",
+        &[
+            "<title>Alpha &lt;i&gt; \u{b7} Subprojects</title>",
+            r#"<span class="phui-header-header"><span class="visual-only phui-icon-view phui-font-fa fa-sitemap phui-header-icon""#,
+            r#"<a href="/project/warning/1/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+            r#"<div class="phui-curtain-panel-header">Milestones</div><div class="phui-curtain-panel-body">Milestones can be created for this project.</div>"#,
+            r#"<span class="phui-header-header">Alpha &lt;i&gt; Subprojects</span>"#,
+            r#"<div class="phui-info-view-body">This project has no milestones.</div>"#,
+        ],
+    )
+    .await;
     // Users with transactions are PHP's.
     test_db
         .execute(&format!(

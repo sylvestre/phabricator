@@ -404,8 +404,18 @@ pub(crate) async fn subprojects<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
-    uri: Uri,
-) -> Result<Page<SubprojectsPage>, PageError> {
+    (uri, style, headers): (Uri, Style, HeaderMap),
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return crate::project_manage_page::subprojects(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            id,
+            uri.query(),
+        )
+        .await;
+    }
     let (project, graph) = visible_by_id(state.as_ref(), &viewer, id).await?;
     let lists = if project.is_milestone() {
         None
@@ -452,7 +462,8 @@ pub(crate) async fn subprojects<S: WebState>(
         name,
         uri: project.uri(),
         lists,
-    }))
+    })
+    .into_response())
 }
 
 /// `PhabricatorApplicationSearchEngine` shows this many results a page.
