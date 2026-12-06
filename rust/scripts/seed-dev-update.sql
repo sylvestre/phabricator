@@ -1,7 +1,8 @@
 -- Diffs no revision has yet, for the write-parity scenarios of
 -- differential.revision.edit's `update` transaction and of creations
--- (parity/writes/create.json), which can't create diffs themselves: each
--- scenario is a single call. Load it after scripts/seed-dev-stack.sh:
+-- (parity/writes/create-alice.json, alice's token), which can't create diffs
+-- themselves: each scenario is a single call. Load it after
+-- scripts/seed-dev-stack.sh:
 --
 --   docker exec -i phabricator-phabdb-1 sh -c 'mysql -uroot -ppassword' \
 --     < rust/scripts/seed-dev-update.sql
@@ -70,3 +71,10 @@ INSERT IGNORE INTO phabricator_differential.differential_viewstate
 SELECT phid, 'PHID-DIFF-parityupdate0001', '{"engine":"default"}',
   1794602000, 1794602000
   FROM phabricator_user.user WHERE userName = 'alice';
+
+-- The diffs stay free: a createrevision run outside write-parity.py
+-- attached 9001 to a new revision of the dev stack (D54, 2026-11-23), and
+-- every creation and update with it went to PHP since ("diffs attached to
+-- revisions"). The scenarios using them detach them too, in their `sql`.
+UPDATE phabricator_differential.differential_diff SET revisionID = NULL
+  WHERE id IN (9001, 9002, 9003);

@@ -2,7 +2,7 @@
 -- calls `moz-phab submit` makes (parity/writes/mozphab.json), which run
 -- with the admin's API token: an administrator's Bugzilla bug ID is not
 -- checked with BMO, and only the author may request review; and alice's,
--- for parity/writes/mozphab-users.json (see the end). Load it after
+-- for parity/writes/mozphab-users-alice.json (see the end). Load it after
 -- scripts/seed-dev-stack.sh; loading it twice changes nothing:
 --
 --   docker exec -i phabricator-phabdb-1 sh -c 'mysql -uroot -ppassword' \
@@ -104,7 +104,7 @@ JOIN phabricator_user.user user ON user.userName = reviewer.name;
 -- D9104: changes planned on diff 9106 before it ever broadcast (a --wip
 -- creation), which the next submit without --wip publishes.
 --
--- Alice's, for parity/writes/mozphab-users.json (her token, after
+-- Alice's, for parity/writes/mozphab-users-alice.json (her token, after
 -- scripts/seed-dev-bmo.sql), whose bug IDs PHP checks with BMO:
 -- 9111 and 9113: her unattached diffs, for new revisions and updates.
 -- D9111: under review on diff 9112, for bug 1890001, which bob reviews.

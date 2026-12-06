@@ -68,6 +68,16 @@ show no differences over a period that covers its real callers (moz-phab,
 Lando, the bots). The fallback rate in `/status` tells how much of the
 method is really ported.
 
+The write corpora (`parity/writes/`, `parity/web-writes/`) run with the
+admin's API token or session, except the files ending in `-alice`, which
+run with alice's (`write-parity.py` and `web-write-parity.py` take either).
+A scenario sets up what it needs in its own `sql` (undone with the rest),
+so the corpora keep testing Rust as the development data changes; the
+seeds `scripts/seed-dev-update.sql`, `seed-dev-mozphab.sql`,
+`seed-dev-bmo.sql` and `seed-dev-ai-change.sql` add the rest. A scenario
+Rust leaves to PHP is reported with the reason of its `421`: check that it
+is the one the scenario's name expects.
+
 ### 9. Web flows
 
 Pages in the Phabricator style ([`README.md`](README.md)) are PHP's HTML:

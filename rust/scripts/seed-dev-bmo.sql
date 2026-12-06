@@ -3,7 +3,7 @@
 -- are checked with BMO (rust/docker/fake-bmo, the fake-bmo service at
 -- http://bmo.test) as they are in production: DifferentialBugzillaBugIDValidator
 -- asks BMO for users who aren't administrators. Carol keeps no account,
--- which PHP refuses. For parity/writes/mozphab-users.json (alice's token)
+-- which PHP refuses. For parity/writes/mozphab-users-alice.json (alice's token)
 -- and parity/writes/mozphab-no-bmo.json (carol's token). Load it after
 -- scripts/seed-dev-stack.sh; loading it twice changes nothing:
 --
