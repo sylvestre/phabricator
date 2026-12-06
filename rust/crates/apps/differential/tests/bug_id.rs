@@ -216,7 +216,10 @@ async fn sets_bugs_bmo_confirms() {
              exist.",
         ),
         ("1004", "Bugzilla Bug ID: 1004 does not exist (404)."),
-        ("1005", "Bugzilla Bug ID: Bugzilla responded with a 500 error."),
+        (
+            "1005",
+            "Bugzilla Bug ID: Bugzilla responded with a 500 error.",
+        ),
         (" #word", "Bugzilla Bug ID must be a valid bug number"),
     ] {
         assert_eq!(
