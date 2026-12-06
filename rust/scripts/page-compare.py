@@ -441,6 +441,9 @@ DASHBOARD_VIEW_PAGES = [f"/W{id}" for id in range(1, 6)] + [
     f"/dashboard/panel/render/{id}/" for id in range(1, 6)] + [
     "/portal/view/1/", "/portal/view/1/view/21/", "/home/menu/view/22/",
     "/project/1/item/view/23/", "/favorites/menu/view/24/", "/favorites/",
+    # Items no one sees: "No Content".
+    "/portal/view/1/view/99/", "/home/menu/view/99/", "/project/1/item/view/99/",
+    "/favorites/menu/view/99/",
 ]
 
 # Diffusion's commit lists: the builtin queries of

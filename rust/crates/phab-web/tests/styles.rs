@@ -5253,6 +5253,17 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
         )
         .await;
     }
+    // An item the viewer can't see, or none: "No Content".
+    assert_page_contains(
+        &test_db,
+        "/portal/view/1/view/99/",
+        &[
+            "<title>Empty</title>",
+            r#"<a href="/portal/view/1/" class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Team Portal</span> </a>"#,
+            r#"<div class="phui-info-view phui-info-severity-nodata grouped "><h1 class="phui-info-view-head">No Content</h1><div class="phui-info-view-body">No visible menu items can render content.</div></div>"#,
+        ],
+    )
+    .await;
     for (path, reason) in [
         ("/W2", "the results of query panels"),
         ("/W3", "policy exceptions"),

@@ -5,10 +5,13 @@
 //! (`PhabricatorDashboardProfileMenuItem::newPageContent()`), rendered by
 //! `PhabricatorDashboardRenderingEngine` without arrange mode.
 //!
+//! Menus without an item to show (none, or none matching the URI) show
+//! `newNoContentView()`'s "No Content" in the "Empty" page.
+//!
 //! Left to PHP (`421`): items of other kinds (the home page, links,
 //! labels, "Manage Portal"), archived or invalid dashboards and menus
-//! without content ("Empty" views), on top of what the dashboard, the
-//! navigation and the chrome leave it (projects' pictures, subprojects).
+//! without any item, on top of what the dashboard, the navigation and the
+//! chrome leave it (projects' pictures, subprojects).
 
 use axum::http::{HeaderMap, Uri};
 use axum::response::Response;
@@ -100,7 +103,6 @@ pub(crate) async fn item_page<S: WebState>(
             .first()
             .copied(),
     };
-    let selected = selected.ok_or(PageError::Fallback("a menu without content"))?;
     // `getHighlightedItemKey()`: a link to the page itself wins over the
     // selected item.
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
@@ -113,16 +115,24 @@ pub(crate) async fn item_page<S: WebState>(
                 .is_some_and(|view_uri| view_uri == current)
         })
         .collect();
-    let highlighted = if matching.contains(&selected) || matching.is_empty() {
-        Some(selected)
-    } else {
-        matching.first().copied()
+    let highlighted = match selected {
+        Some(selected) if matching.contains(&selected) || matching.is_empty() => Some(selected),
+        _ => matching.first().copied(),
     };
-    let dashboard = match &resolved[selected].content {
-        ItemContent::Dashboard(Some(dashboard)) if !dashboard.is_archived() => dashboard.clone(),
-        _ => return Err(PageError::Fallback("menu items other than dashboards")),
+    if resolved.iter().all(|resolved| resolved.view.is_none()) {
+        // PHP adds an empty label to draw the menu.
+        return Err(PageError::Fallback("a menu without items"));
+    }
+    let dashboard = match selected {
+        None => None,
+        Some(selected) => match &resolved[selected].content {
+            ItemContent::Dashboard(Some(dashboard)) if !dashboard.is_archived() => {
+                Some(dashboard.clone())
+            }
+            _ => return Err(PageError::Fallback("menu items other than dashboards")),
+        },
     };
-    let title = resolved[selected].name.clone();
+    let title = selected.map(|selected| resolved[selected].name.clone());
     let storage = match engine.owner {
         Owner::Home => Some(
             phab_app_files::storage::Engines::from_config(state.config())
@@ -138,10 +148,24 @@ pub(crate) async fn item_page<S: WebState>(
     if image.is_some() {
         resources.require("people-picture-menu-item-css");
     }
-    let mut body =
-        crate::dashboards::render_phabricator_dashboard(state, viewer, &mut resources, &dashboard)
-            .await?;
-    if let Some(storage) = storage {
+    let mut body = match &dashboard {
+        Some(dashboard) => {
+            crate::dashboards::render_phabricator_dashboard(
+                state,
+                viewer,
+                &mut resources,
+                dashboard,
+            )
+            .await?
+        }
+        None => crate::phui::views::info_view(
+            &mut resources,
+            "nodata",
+            Some("No Content"),
+            "No visible menu items can render content.",
+        ),
+    };
+    if let (Some(storage), Some(_)) = (storage, &dashboard) {
         // `PhabricatorHomeProfileMenuEngine::buildItemViewContent()`.
         body.push_str(&crate::home_page::global_upload_target(
             &mut resources,
@@ -150,25 +174,22 @@ pub(crate) async fn item_page<S: WebState>(
         ));
     }
     let nav = crate::project_profile::menu_list_items(resolved, highlighted, image.as_deref())?;
-    let (application, crumbs) = match &engine.owner {
+    // `buildApplicationCrumbsForEditEngine()`, then the item's name.
+    let (application, mut crumbs) = match &engine.owner {
         Owner::Home => (&crate::home_page::HOME, Vec::new()),
         Owner::Favorites => (
             &FAVORITES,
-            vec![
-                crumb(
-                    FAVORITES.name,
-                    Some("/favorites/".to_owned()),
-                    Some(FAVORITES.icon),
-                ),
-                crumb(&title, None, None),
-            ],
+            vec![crumb(
+                FAVORITES.name,
+                Some("/favorites/".to_owned()),
+                Some(FAVORITES.icon),
+            )],
         ),
         Owner::Portal(portal) => (
             &PORTALS,
             vec![
                 crumb("Portals", Some("/portal/".to_owned()), Some("fa-compass")),
                 crumb(&portal.name, Some(portal.uri()), None),
-                crumb(&title, None, None),
             ],
         ),
         Owner::Project(project) => (
@@ -184,12 +205,14 @@ pub(crate) async fn item_page<S: WebState>(
                     Some(format!("/project/profile/{}/", project.id)),
                     None,
                 ),
-                crumb(&title, None, None),
             ],
         ),
     };
+    if let (Some(title), false) = (&title, matches!(engine.owner, Owner::Home)) {
+        crumbs.push(crumb(title, None, None));
+    }
     let page = Page {
-        title,
+        title: title.unwrap_or_else(|| "Empty".to_owned()),
         application,
         crumb_actions: Vec::new(),
         crumbs,
