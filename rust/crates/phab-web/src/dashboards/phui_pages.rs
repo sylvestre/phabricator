@@ -6,14 +6,17 @@
 //! the Ajax answers of asynchronous panels), with the panel rendering
 //! engine of [`super::phui_panels`] and `PhabricatorDashboardRenderingEngine`.
 //!
+//! The "Used By" tables list what PHP's indexer recorded: the dashboards
+//! and tab panels holding a panel, the menus showing a dashboard.
+//!
 //! Left to PHP (`421`), on top of what the panel engine leaves it: view
-//! policies other than global and custom ones, dashboards and panels the
-//! viewer flagged, with referenced files or tags, the "Used By" tables of
-//! dashboards in menus and of panels on dashboards (PHP's indexer fills
-//! them), transactions without a ported title (policies, mentions, panel
-//! properties) or comments, and requests with parameters Rust doesn't
-//! know.
+//! policies other than global, custom and user ones, dashboards and
+//! panels the viewer flagged, with referenced files or tags, "Used By"
+//! rows of hidden or archived objects, transactions without a ported
+//! title (mentions, panel properties) or comments, and requests with
+//! parameters Rust doesn't know.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::body::Bytes;
@@ -38,17 +41,104 @@ use crate::state::WebState;
 use crate::style::Style;
 use crate::viewer::WebUser;
 
-/// The icon and short name of a view policy in a header
-/// (`PhabricatorPolicy::getShortName()`): global and custom policies.
-fn policy_name(policy: &str) -> Result<(&'static str, &'static str), PageError> {
-    match policy {
-        "public" => Ok(("fa-globe", "Public")),
-        "users" => Ok(("fa-users", "All Users")),
-        _ if policy.starts_with("PHID-PLCY-") => Ok(("fa-certificate", "Custom Policy")),
-        _ => Err(PageError::Fallback(
-            "policies other than global and custom ones",
-        )),
+/// The users whose PHIDs are policies, by PHID.
+type PolicyUsers = HashMap<Phid, phab_auth::User>;
+
+/// A user's handle name (`getFullName()`).
+fn user_full_name(user: &phab_auth::User) -> String {
+    if user.real_name.is_empty() {
+        user.user_name.clone()
+    } else {
+        format!("{} ({})", user.user_name, user.real_name)
     }
+}
+
+/// The icon and short name of a view policy in a header
+/// (`PhabricatorPolicy::getShortName()`): global, custom and user
+/// policies.
+fn policy_name(policy: &str, users: &PolicyUsers) -> Result<(String, String), PageError> {
+    let named = |icon: &str, name: &str| Ok((icon.to_owned(), name.to_owned()));
+    match policy {
+        "public" => named("fa-globe", "Public"),
+        "users" => named("fa-users", "All Users"),
+        _ if policy.starts_with("PHID-PLCY-") => named("fa-certificate", "Custom Policy"),
+        _ => match users.get(&Phid::new(policy)) {
+            Some(user) => Ok(("fa-user".to_owned(), user_full_name(user))),
+            None => Err(PageError::Fallback(
+                "policies other than global, custom and user ones",
+            )),
+        },
+    }
+}
+
+/// The users the policies of an object and of its transactions name.
+async fn policy_users<S: WebState>(
+    state: &S,
+    policies: &[&str],
+    transactions: &[phab_app_harbormaster::web::Transaction],
+) -> Result<PolicyUsers, PageError> {
+    let mut phids: Vec<Phid> = policies
+        .iter()
+        .filter(|policy| policy.starts_with("PHID-USER-"))
+        .map(|policy| Phid::new(*policy))
+        .collect();
+    for transaction in transactions {
+        if matches!(
+            transaction.transaction_type.as_str(),
+            "core:view-policy" | "core:edit-policy"
+        ) {
+            for value in [&transaction.old_value, &transaction.new_value] {
+                if let Some(policy) = value
+                    .as_str()
+                    .filter(|policy| policy.starts_with("PHID-USER-"))
+                {
+                    phids.push(Phid::new(policy));
+                }
+            }
+        }
+    }
+    phids.sort();
+    phids.dedup();
+    Ok(
+        phab_auth::user::load_users_by_phid(state.database(), &phids)
+            .await?
+            .into_iter()
+            .map(|user| (user.phid.clone(), user))
+            .collect(),
+    )
+}
+
+/// `renderPolicyName()`: `PhabricatorPolicyRef::newTransactionLink()` of
+/// a global, custom or user policy, in `state` (`old` or `new`).
+fn policy_link(
+    policy: &Value,
+    state: &str,
+    transaction: &phab_app_harbormaster::web::Transaction,
+    users: &PolicyUsers,
+) -> Result<String, PageError> {
+    let policy = policy
+        .as_str()
+        .ok_or(PageError::Fallback("an unusual policy transaction"))?;
+    Ok(match policy {
+        "public" => "Public".to_owned(),
+        "users" => "All Users".to_owned(),
+        "admin" => "Administrators".to_owned(),
+        "no-one" => "No One".to_owned(),
+        _ if policy.starts_with("PHID-PLCY-") => format!(
+            "<a href=\"/transactions/{state}/{}/\" data-sigil=\"workflow\">Custom Policy</a>",
+            transaction.phid.as_str()
+        ),
+        _ => {
+            let user = users
+                .get(&Phid::new(policy))
+                .ok_or(PageError::Fallback("policies of other objects"))?;
+            format!(
+                "<a href=\"/p/{}/\">{}</a>",
+                escape(&user.user_name),
+                escape(&user_full_name(user))
+            )
+        }
+    })
 }
 
 /// Checks a request: no parameters but those PHP's pages ignore.
@@ -145,10 +235,26 @@ fn value(value: &Value) -> Result<String, PageError> {
 /// after the author's link; `None` for those PHP hides.
 fn title(
     transaction: &phab_app_harbormaster::web::Transaction,
+    users: &PolicyUsers,
 ) -> Result<Option<TimelineTitle>, PageError> {
     if hidden_creation(transaction) {
         return Ok(None);
     }
+    let policy = |what: &str| -> Result<TimelineTitle, PageError> {
+        let new = policy_link(&transaction.new_value, "new", transaction, users)?;
+        let text = if transaction.metadata_flag("core.create") {
+            format!(" created this object with {what} \"{new}\".")
+        } else {
+            let old = policy_link(&transaction.old_value, "old", transaction, users)?;
+            format!(" changed the {what} from \"{old}\" to \"{new}\".")
+        };
+        Ok(TimelineTitle {
+            text,
+            icon: "fa-lock",
+            color: None,
+            discard_object: false,
+        })
+    };
     let edit = |text: String| TimelineTitle {
         text,
         icon: "fa-pencil",
@@ -182,6 +288,8 @@ fn title(
             value(new)?
         )),
         "panels" => edit(" changed the panels on this dashboard.".to_owned()),
+        "core:view-policy" => policy("visibility")?,
+        "core:edit-policy" => policy("edit policy")?,
         "dashboard:status" => match new.as_str() {
             Some("active") => edit(" activated this dashboard.".to_owned()),
             Some("archived") => edit(" archived this dashboard.".to_owned()),
@@ -241,13 +349,224 @@ fn crumbs(more: &[(&str, Option<String>)]) -> Vec<Crumb> {
     crumbs
 }
 
-/// A "Used By" box: its header and table.
-fn usage_box(resources: &mut Resources, title: &str, table: Table) -> String {
+/// A row of a "Used By" table: the handle's icon, then HTML cells.
+struct UsageRow {
+    icon: String,
+    cells: Vec<String>,
+}
+
+/// `renderLink()` of an open handle.
+fn handle_link(uri: &str, name: &str) -> String {
+    phutil_tag(
+        "a",
+        &Attrs::new().with("href", uri).with("class", "phui-handle"),
+        Some(&escape(name)),
+    )
+}
+
+/// A "Used By" box: its header, and its table, whose icons render with
+/// it.
+fn usage_box(
+    resources: &mut Resources,
+    title: &str,
+    mut table: Table,
+    rows: Vec<UsageRow>,
+) -> String {
     let mut usage = ObjectBox::new();
     usage.header = Some(Header::new(title));
     usage.collapsed = true;
-    usage.children = Box::new(move |resources: &mut Resources| table.render(resources));
+    usage.children = Box::new(move |resources: &mut Resources| {
+        for row in rows {
+            let mut cells = vec![Some(Icon::new(row.icon).render(resources))];
+            cells.extend(row.cells.into_iter().map(Some));
+            table.rows.push(cells);
+        }
+        table.render(resources)
+    });
     usage.render(resources)
+}
+
+/// `newUsageView()` of a panel: the dashboards and panels which hold it
+/// (`PhabricatorDashboardPanelUsedByObjectEdgeType`), as their handles
+/// show them; hidden, archived or other objects are PHP's.
+async fn panel_usage<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    panel: &Panel,
+) -> Result<Vec<UsageRow>, PageError> {
+    let database = state.database();
+    let as_viewer = viewer.user.viewer();
+    let mut rows = Vec::new();
+    for phid in storage::panel_users(database, &panel.phid).await? {
+        let row = match phid.phid_type() {
+            storage::DASHBOARD => {
+                let found = storage::load_dashboards(database, std::slice::from_ref(&phid)).await?;
+                let dashboard =
+                    storage::visible(database, state.config(), &as_viewer, found, state.now())
+                        .await
+                        .map_err(internal)?
+                        .pop()
+                        .filter(|dashboard| !dashboard.is_archived())
+                        .ok_or(PageError::Fallback(
+                            "panels on hidden or archived dashboards",
+                        ))?;
+                UsageRow {
+                    icon: "fa-dashboard".to_owned(),
+                    cells: vec![
+                        "Dashboard".to_owned(),
+                        handle_link(&dashboard.uri(), &dashboard.name),
+                    ],
+                }
+            }
+            storage::PANEL => {
+                let found = storage::load_panels(database, std::slice::from_ref(&phid)).await?;
+                let container =
+                    storage::visible(database, state.config(), &as_viewer, found, state.now())
+                        .await
+                        .map_err(internal)?
+                        .pop()
+                        .filter(|container| !container.is_archived)
+                        .ok_or(PageError::Fallback("panels in hidden or archived panels"))?;
+                let monogram = container.monogram();
+                UsageRow {
+                    icon: "fa-window-maximize".to_owned(),
+                    cells: vec![
+                        "Panel".to_owned(),
+                        handle_link(
+                            &format!("/{monogram}"),
+                            &format!("{monogram} {}", container.name),
+                        ),
+                    ],
+                }
+            }
+            _ => return Err(PageError::Fallback("panels in other objects")),
+        };
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+/// The handle link of the owner of a personal item (`renderLink()`):
+/// users PHP marks (disabled, away) are PHP's.
+async fn owner_link<S: WebState>(state: &S, owner: &Phid) -> Result<String, PageError> {
+    let database = state.database();
+    let user = phab_auth::user::load_users_by_phid(database, std::slice::from_ref(owner))
+        .await?
+        .pop()
+        .ok_or(PageError::Fallback("personal items of other objects"))?;
+    if user.is_disabled
+        || phab_auth::user::any_away(database, std::slice::from_ref(owner), state.now()).await?
+            != Some(false)
+    {
+        return Err(PageError::Fallback("owners PHP marks"));
+    }
+    Ok(phutil_tag(
+        "a",
+        &Attrs::new()
+            .with("href", format!("/p/{}/", user.user_name))
+            .with("class", "phui-handle phui-link-person"),
+        Some(&escape(&user.user_name)),
+    ))
+}
+
+/// `newUsageView()` of a dashboard: the menus with an item showing it,
+/// global or the viewer's, as their handles show them; archived or other
+/// menus, and owners PHP marks, are PHP's.
+async fn dashboard_usage<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    dashboard: &Dashboard,
+) -> Result<Vec<UsageRow>, PageError> {
+    let database = state.database();
+    let as_viewer = viewer.user.viewer();
+    let mut items = phab_app_dashboard::menu::items_affecting(
+        database,
+        &dashboard.phid,
+        Some(&viewer.user.phid),
+    )
+    .await?;
+    // `newUsageSortVector()`: global, then personal, by ID.
+    items.sort_by_key(|item| (item.custom_phid.is_some(), item.id));
+    let mut rows = Vec::new();
+    for item in &items {
+        let profile = &item.profile_phid;
+        let (icon, kind, menu) = match profile.as_str() {
+            "PHID-APPS-PhabricatorHomeApplication" => (
+                "fa-home".to_owned(),
+                "Home Menu",
+                handle_link("/home/", "Home"),
+            ),
+            "PHID-APPS-PhabricatorFavoritesApplication" => (
+                "fa-bookmark".to_owned(),
+                "Favorites Menu",
+                handle_link("/favorites/", "Favorites"),
+            ),
+            _ if profile.phid_type() == storage::PORTAL => {
+                let found = storage::load_portals(database, std::slice::from_ref(profile)).await?;
+                // The query drops the items of menus the viewer can't see.
+                let Some(portal) =
+                    storage::visible(database, state.config(), &as_viewer, found, state.now())
+                        .await
+                        .map_err(internal)?
+                        .pop()
+                else {
+                    continue;
+                };
+                if portal.status == "archived" {
+                    return Err(PageError::Fallback("dashboards in archived portals"));
+                }
+                (
+                    "fa-compass".to_owned(),
+                    "Portal Menu",
+                    handle_link(&portal.uri(), &portal.name),
+                )
+            }
+            _ if profile.phid_type() == phab_core::PhidType::PROJECT => {
+                let found = phab_app_project::storage::load_by_phid(
+                    database,
+                    std::slice::from_ref(profile),
+                )
+                .await?;
+                let (mut visible, _) = phab_app_project::policy::visible_projects(
+                    database,
+                    state.config(),
+                    &as_viewer,
+                    found,
+                    state.now(),
+                )
+                .await
+                .map_err(internal)?;
+                let Some(project) = visible.pop() else {
+                    continue;
+                };
+                if project.is_archived() || project.parent_phid.is_some() {
+                    return Err(PageError::Fallback(
+                        "dashboards in archived projects or subprojects",
+                    ));
+                }
+                // The handle's icon: `getDisplayIconIcon()`.
+                let icons = phab_app_project::typeahead::Icons::load(state.config());
+                let Some(Value::String(icon)) = icons.display_icon(&project) else {
+                    return Err(PageError::Fallback("unusual project icons"));
+                };
+                (
+                    icon,
+                    "Project Menu",
+                    handle_link(&project.uri(), &project.name),
+                )
+            }
+            _ => return Err(PageError::Fallback("dashboards in other menus")),
+        };
+        let owner = match &item.custom_phid {
+            None => "Global".to_owned(),
+            Some(owner) => owner_link(state, owner).await?,
+        };
+        rows.push(UsageRow {
+            icon,
+            cells: vec![kind.to_owned(), menu, owner],
+        });
+    }
+    Ok(rows)
 }
 
 /// The panel with this ID, if the viewer can see it.
@@ -290,7 +609,6 @@ pub(crate) async fn panel_page<S: WebState>(
     check_query(query)?;
     viewer.require_application(state, APPLICATION).await?;
     let panel = visible_panel(state, viewer, id).await?;
-    let policy = policy_name(&panel.view_policy)?;
     let can_edit = storage::can_edit(
         state.database(),
         state.config(),
@@ -301,15 +619,15 @@ pub(crate) async fn panel_page<S: WebState>(
     .await
     .map_err(internal)?;
     check_curtain(state, viewer, &panel.phid).await?;
-    if !storage::panel_users(state.database(), &panel.phid)
-        .await?
-        .is_empty()
-    {
-        return Err(PageError::Fallback("panels on dashboards"));
-    }
+    let usage = panel_usage(state, viewer, &panel).await?;
     let scope = Scope::new(state, viewer);
     let transactions = transactions(state, "dashboard_paneltransaction", &panel.phid).await?;
-    let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, title).await?;
+    let users = policy_users(state, &[&panel.view_policy], &transactions).await?;
+    let policy = policy_name(&panel.view_policy, &users)?;
+    let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, |transaction| {
+        title(transaction, &users)
+    })
+    .await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
 
     // The controller: the curtain's action list, then the panel.
@@ -336,13 +654,14 @@ pub(crate) async fn panel_page<S: WebState>(
     let mut main = rendered.render(&mut resources);
     let table = Table {
         column_classes: vec!["center", "", "pri wide"],
+        zebra: true,
         no_data: Some(
             "This panel is not used on any dashboard or inside any other panel container."
                 .to_owned(),
         ),
         ..Table::default()
     };
-    main.push_str(&usage_box(&mut resources, "Panel Used By", table));
+    main.push_str(&usage_box(&mut resources, "Panel Used By", table, usage));
     main.push_str(&timeline.render(&mut resources, &chrome, &panel.phid)?);
 
     let (archive_name, archive_icon) = if panel.is_archived {
@@ -384,11 +703,7 @@ pub(crate) async fn panel_page<S: WebState>(
         icon: Some("fa-window-maximize".to_owned()),
         action_list_id: Some(action_list_id),
         status: Some(status),
-        policy: Some((
-            panel.phid.as_str().to_owned(),
-            policy.0.to_owned(),
-            policy.1.to_owned(),
-        )),
+        policy: Some((panel.phid.as_str().to_owned(), policy.0, policy.1)),
         ..Header::new(panel.name.clone())
     }
     .render(&mut resources);
@@ -607,7 +922,6 @@ pub(crate) async fn dashboard_page<S: WebState>(
     check_query(query)?;
     viewer.require_application(state, APPLICATION).await?;
     let dashboard = visible_dashboard(state, viewer, id).await?;
-    let policy = policy_name(&dashboard.view_policy)?;
     let can_edit = storage::can_edit(
         state.database(),
         state.config(),
@@ -625,19 +939,15 @@ pub(crate) async fn dashboard_page<S: WebState>(
     {
         return Err(PageError::Fallback("dashboards with tags"));
     }
-    if !phab_app_dashboard::menu::items_affecting(
-        state.database(),
-        &dashboard.phid,
-        Some(&viewer.user.phid),
-    )
-    .await?
-    .is_empty()
-    {
-        return Err(PageError::Fallback("dashboards in menus"));
-    }
+    let usage = dashboard_usage(state, viewer, &dashboard).await?;
     let scope = Scope::new(state, viewer);
     let transactions = transactions(state, "dashboard_transaction", &dashboard.phid).await?;
-    let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, title).await?;
+    let users = policy_users(state, &[&dashboard.view_policy], &transactions).await?;
+    let policy = policy_name(&dashboard.view_policy, &users)?;
+    let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, |transaction| {
+        title(transaction, &users)
+    })
+    .await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
 
     // The controller: the curtain's action list, then the dashboard.
@@ -654,10 +964,16 @@ pub(crate) async fn dashboard_page<S: WebState>(
             "Global/Personal".to_owned(),
         ],
         column_classes: vec!["center", "", "pri", "wide"],
+        zebra: true,
         no_data: Some("This dashboard has not been added to any menus.".to_owned()),
         ..Table::default()
     };
-    main.push_str(&usage_box(&mut resources, "Dashboard Used By", table));
+    main.push_str(&usage_box(
+        &mut resources,
+        "Dashboard Used By",
+        table,
+        usage,
+    ));
     main.push_str(&timeline.render(&mut resources, &chrome, &dashboard.phid)?);
 
     let mut actions = vec![
@@ -706,11 +1022,7 @@ pub(crate) async fn dashboard_page<S: WebState>(
             color: Some(status.1.to_owned()),
             ..Tag::default()
         }),
-        policy: Some((
-            dashboard.phid.as_str().to_owned(),
-            policy.0.to_owned(),
-            policy.1.to_owned(),
-        )),
+        policy: Some((dashboard.phid.as_str().to_owned(), policy.0, policy.1)),
         ..Header::new(dashboard.name.clone())
     }
     .render(&mut resources);
@@ -990,8 +1302,12 @@ mod tests {
 
     #[test]
     fn policies_name_global_and_custom_ones() {
-        assert_eq!(policy_name("users").unwrap().1, "All Users");
-        assert_eq!(policy_name("PHID-PLCY-x").unwrap().0, "fa-certificate");
-        assert!(policy_name("PHID-USER-x").is_err());
+        let users = PolicyUsers::new();
+        assert_eq!(policy_name("users", &users).unwrap().1, "All Users");
+        assert_eq!(
+            policy_name("PHID-PLCY-x", &users).unwrap().0,
+            "fa-certificate"
+        );
+        assert!(policy_name("PHID-USER-x", &users).is_err());
     }
 }

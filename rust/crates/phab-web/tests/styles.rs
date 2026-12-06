@@ -4951,6 +4951,7 @@ async fn dashboard_lists_render_in_the_phabricator_style() {
 /// Dashboards in arrange mode, panels and the panel rendering engine's
 /// pages, and what they leave to PHP.
 #[tokio::test]
+#[expect(clippy::too_many_lines, reason = "one fixture, each page of it")]
 async fn dashboard_pages_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -5024,6 +5025,28 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
                NULL)",
         )
         .await;
+    // What PHP's indexer records: the panel on the dashboard, the item
+    // showing the dashboard.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_dashboard`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-DSHP-text', 72, 'PHID-DSHB-team', 1, 0); \
+             INSERT INTO `{ns}_search`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-PANL-parity0portal1', 70, 'PHID-DSHB-team', 1, 0)",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/W1",
+        &[r#"<td>Dashboard</td><td class="pri wide"><a href="/dashboard/view/1/" class="phui-handle">Team &lt;b&gt;</a></td>"#],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/dashboard/view/1/",
+        &[r#"<td>Portal Menu</td><td class="pri"><a href="/portal/view/1/" class="phui-handle">Team Portal</a></td><td class="wide">Global</td>"#],
+    )
+    .await;
     for path in ["/portal/view/1/", "/portal/view/1/view/21/"] {
         assert_page_contains(
             &test_db,
