@@ -401,10 +401,6 @@ pub(super) async fn compare<S: WebState>(
 }
 
 /// `GET /source/<x>/history/<branch>/` in the Phabricator style.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the query, then the graph view, in PHP's order"
-)]
 pub(super) async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,

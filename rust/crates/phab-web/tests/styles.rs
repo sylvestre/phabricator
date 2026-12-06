@@ -2362,7 +2362,7 @@ async fn repository_management_panels_render_in_the_phabricator_style() {
             r#"<dt class="phui-property-list-key">Clone/Fetch Timeout </dt><dd class="phui-property-list-value"><em>Default (900 Seconds)</em> </dd>"#,
             r#"<span class="phui-header-header"><a href="/diffusion/1/">R1</a></span>"#,
             "Diffusion%20User%20Guide%3A%20Managing%20Repositories",
-            r#"/diffusion/edit/1/page/limits/"#,
+            "/diffusion/edit/1/page/limits/",
         ],
     )
     .await;
