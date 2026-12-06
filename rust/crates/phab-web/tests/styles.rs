@@ -5291,6 +5291,30 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
         )
         .await;
     }
+    // A text panel's navigation sequences are the one-off's PHP cached
+    // (`<digest>:oneoff@…`).
+    let text = "See {nav name=Tags}.";
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_dashboard`.dashboard_panel SET properties = \
+               '{{\"text\":\"{text}\"}}' WHERE id = 1"
+        ))
+        .await;
+    let response = get(&test_db, "/W1", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "one-off markup PHP hasn't cached"
+    );
+    let nav = r#"<span class="remarkup-nav-sequence"><span class="phui-tag-view phui-tag-type-shade phui-tag-grey phui-tag-shade "><span class="phui-tag-core ">Tags</span></span></span>"#;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_cache`.cache_markupcache (cacheKey, cacheData, metadata, \
+               dateCreated, dateModified) VALUES ('{}:oneoff@22@x', X'{}', '[]', 1, 1)",
+            hash::digest_for_index(text.as_bytes()),
+            hex::encode(markup_cache_entry("<p>See \x011Z.</p>", &[("\x011Z", nav)]))
+        ))
+        .await;
+    assert_page_contains(&test_db, "/W1", &[&format!("<p>See {nav}.</p>")]).await;
     // An item the viewer can't see, or none: "No Content".
     assert_page_contains(
         &test_db,

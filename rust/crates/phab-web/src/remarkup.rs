@@ -398,7 +398,9 @@ pub(crate) async fn render_phui_readme<S: WebState>(
 /// line breaks (the `nolinebreaks` engine), whose markup engine has a
 /// context object everyone who can log in sees: mentions of disabled
 /// users, whom PHP's policy filter may mark as unable to see it, are
-/// PHP's.
+/// PHP's. Its block views and code blocks come from PHP's markup cache
+/// (`getMarkupFieldKey()` without a fragment: `<digest>:oneoff@…`), as
+/// [`render_phui_views()`] reads them.
 pub(crate) async fn render_phui_oneoff<S: WebState>(
     state: &S,
     viewer: &Viewer,
@@ -425,7 +427,11 @@ pub(crate) async fn render_phui_oneoff<S: WebState>(
             "mentions of disabled users in a context",
         ));
     }
-    let mut outputs = render_phui_with(state, viewer, &[text], (false, None), config).await?;
+    let fragment = format!(
+        "{}:oneoff",
+        phab_core::hash::digest_for_index(text.as_bytes())
+    );
+    let mut outputs = render_phui_cached(state, viewer, &[text], &[fragment], config).await?;
     Ok(outputs.pop().unwrap_or_default())
 }
 
@@ -666,10 +672,29 @@ pub(crate) async fn render_phui_views<S: WebState>(
     viewer: &Viewer,
     texts: &[&str],
 ) -> Result<Vec<String>, PageError> {
+    let fragments: Vec<String> = texts
+        .iter()
+        .map(|text| oneoff_cache_fragment(text, None))
+        .collect();
+    let config = phab_app_differential::markup::engine_config(state.config());
+    render_phui_cached(state, viewer, texts, &fragments, config).await
+}
+
+/// [`render_phui_marked()`] of `texts` with `config`, whose block views
+/// and code blocks come from PHP's markup cache entries under `fragments`
+/// ([`cached_markup()`]); texts whose block views PHP hasn't cached go to
+/// PHP.
+async fn render_phui_cached<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    texts: &[&str],
+    fragments: &[String],
+    config: phab_remarkup::Config,
+) -> Result<Vec<String>, PageError> {
     let mut cached = Vec::with_capacity(texts.len());
     let mut code = CachedCode::default();
-    for text in texts {
-        let entry = cached_markup(state, &oneoff_cache_fragment(text, None)).await?;
+    for fragment in fragments {
+        let entry = cached_markup(state, fragment).await?;
         if let Some(entry) = &entry {
             code.add(&entry.output);
         }
@@ -678,7 +703,7 @@ pub(crate) async fn render_phui_views<S: WebState>(
     if let Ok(engine) = crate::syntax::engine(state.config()) {
         code.highlight_missing(engine);
     }
-    let mut outputs = render_phui_marked(state, viewer, texts, true, Some(&code)).await?;
+    let mut outputs = render_phui_with(state, viewer, texts, (true, Some(&code)), config).await?;
     for (output, entry) in outputs.iter_mut().zip(&cached) {
         match entry {
             Some(entry) => {
