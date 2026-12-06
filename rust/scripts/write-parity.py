@@ -8,7 +8,9 @@ For each scenario, the script dumps every `phabricator_*` database, runs the
 call on the first side, records the rows it added and removed, restores the
 databases it changed, then does the same on the second side. Then
 it compares the two sets of row changes, once the values each run makes up
-(new PHIDs, the current time, random keys) are normalized.
+(new PHIDs, the current time, random keys) are normalized, and the errors
+of the answers: their code and their text (`error_info`), as PHP's
+refusals are answered by Rust too.
 
 A side is `php` (through nginx, with X-Phab-Skip-Rust) or `rust` (the Rust
 service itself). `--sides php,php` checks the harness: PHP against itself
@@ -340,8 +342,11 @@ def main():
                         (answer_b, added_b, removed_b) = results[1]
                         errors = (answer_a.get("error_code"),
                                   answer_b.get("error_code"))
+                        infos = (answer_a.get("error_info"),
+                                 answer_b.get("error_info"))
                         same = (added_a == added_b and removed_a == removed_b
-                                and errors[0] == errors[1])
+                                and errors[0] == errors[1]
+                                and infos[0] == infos[1])
                         if same:
                             break
                     if None in results:
@@ -359,6 +364,9 @@ def main():
                         show("removed", removed_a)
                     if not same:
                         failures += 1
+                        if infos[0] != infos[1]:
+                            for side, info in zip(sides, infos):
+                                print(f"    {side} error: {info!r}"[:WIDTH])
                         show(f"only {sides[0]} added", added_a - added_b)
                         show(f"only {sides[1]} added", added_b - added_a)
                         show(f"only {sides[0]} removed", removed_a - removed_b)
