@@ -481,6 +481,52 @@ async fn creates_revisions_with_parents() {
     }
 }
 
+/// The merge conflict rechecks of a new revision on top of D2, in a
+/// checked repository: the parent's inverse edit runs first
+/// (`didCommitTransactions()`), and its `queueChecks()` lists D2 and the
+/// new revision above it as `DifferentialRevisionQuery` orders them,
+/// latest `dateModified` first, then highest ID: both were saved in the
+/// same second, so the new revision comes first. Then the new revision's
+/// own `queueCheck()` of its diff. (PHP lists D2 first when its inverse
+/// edit is saved a second later than the new revision: a race of PHP's,
+/// which `--sides php,php` shows on `mozphab.json`.)
+#[tokio::test]
+async fn queues_the_merge_checks_of_new_revisions_like_php() {
+    let Some((test_db, mut context)) = setup().await else {
+        return;
+    };
+    if let Value::Object(map) = json!({
+        "merge.conflict.enabled": true,
+        "merge.conflict.repository-phids": ["PHID-REPO-git"],
+    }) {
+        context.config.push_layer("test", map);
+    }
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision \
+             SET repositoryPHID = 'PHID-REPO-git' WHERE id = 2",
+        )
+        .await;
+    let params = creation(&[json!({"type": "parents.add", "value": ["PHID-DREV-2"]})]);
+    let result = answer(edit(&context, ALICE, params).await);
+    let phid = result["object"]["phid"].as_str().unwrap_or_default();
+    let sql = "SELECT CONCAT_WS(' ', task.objectPHID, data.data) AS value \
+               FROM `{ns}_worker`.worker_activetask task \
+               JOIN `{ns}_worker`.worker_taskdata data ON data.id = task.dataID \
+               WHERE task.taskClass = 'RevisionMergeConflictWorker' ORDER BY task.id";
+    let check = |revision: &str, diff: &str| {
+        format!("{revision} {{\"revisionPHID\":\"{revision}\",\"diffPHID\":\"{diff}\"}}")
+    };
+    assert_eq!(
+        values(&test_db, sql).await,
+        [
+            check(phid, "PHID-DIFF-new"),
+            check("PHID-DREV-2", "PHID-DIFF-2"),
+            check(phid, "PHID-DIFF-new"),
+        ]
+    );
+}
+
 /// A new revision's summary and test plan with a mention, a dependency
 /// and a reference: the subscription of the mentioned user, then the
 /// "depends on" edge, then the mention edge, after the fields

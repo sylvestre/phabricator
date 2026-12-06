@@ -16,6 +16,11 @@ must not differ.
 
 The daemons are stopped while it runs, so queued tasks stay in the queue
 and are compared too; they are started again at the end.
+
+A scenario with `races` (saying why PHP's rows depend on timing, like
+rows ordered by a date which an edit crossing a second changes) runs
+again while the sides differ, up to `RACE_RUNS` times in all: it is the
+same when one run is. `--sides php,php` shows such races.
 """
 
 import argparse
@@ -35,6 +40,8 @@ DB = os.environ.get("PHAB_COMPARE_DB", "phabricator-phabdb-1")
 PHP = os.environ.get("PHAB_COMPARE_PHP", "phabricator-phabricator-1")
 WEB = os.environ.get("PHAB_COMPARE_NGINX", "phabricator-phabricator.test-1")
 MYSQL = "mysql -uroot -ppassword"
+# How many times a scenario with `races` runs at most.
+RACE_RUNS = 4
 # How much of a differing row to print.
 WIDTH = int(os.environ.get("WRITE_PARITY_WIDTH", "300"))
 
@@ -294,18 +301,25 @@ def main():
         for path in args.files:
             with open(path) as scenarios:
                 for scenario in json.load(scenarios):
-                    results = [run_side(side, scenario, args.token, saved,
-                                        before, known) for side in sides]
+                    for run in range(RACE_RUNS if "races" in scenario else 1):
+                        results = [run_side(side, scenario, args.token, saved,
+                                            before, known) for side in sides]
+                        if None in results:
+                            break
+                        (answer_a, added_a, removed_a) = results[0]
+                        (answer_b, added_b, removed_b) = results[1]
+                        errors = (answer_a.get("error_code"),
+                                  answer_b.get("error_code"))
+                        same = (added_a == added_b and removed_a == removed_b
+                                and errors[0] == errors[1])
+                        if same:
+                            break
                     if None in results:
                         print(f"left to PHP: {scenario['name']}")
                         continue
-                    (answer_a, added_a, removed_a) = results[0]
-                    (answer_b, added_b, removed_b) = results[1]
-                    errors = (answer_a.get("error_code"),
-                              answer_b.get("error_code"))
-                    same = (added_a == added_b and removed_a == removed_b
-                            and errors[0] == errors[1])
                     status = "same" if same else "DIFFERENT"
+                    if run:
+                        status += f" after {run + 1} runs"
                     print(f"{status}: {scenario['name']} "
                           f"({len(added_a)} rows added, "
                           f"{len(removed_a)} removed, errors {errors})")
