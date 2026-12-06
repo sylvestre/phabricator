@@ -674,7 +674,7 @@ pub(crate) async fn warning<S: WebState>(
                     https://secure.phabricator.com/diviner/find/?name=Projects%20User%20Guide&type=article&jump=1 \
                     | Projects User Guide ]] in the documentation for details. This process can \
                     not be undone.";
-        let rendered = crate::remarkup::render_phui(state, &viewer.user.viewer(), &[help])
+        let rendered = crate::remarkup::render_phui_views(state, &viewer.user.viewer(), &[help])
             .await?
             .remove(0);
         let html = crate::phui::div("phabricator-remarkup", &rendered);

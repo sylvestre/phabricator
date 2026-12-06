@@ -424,7 +424,7 @@ pub(crate) async fn render<S: WebState>(
         .filter(|text| !text.is_empty())
     {
         Some(text) => Some(
-            crate::remarkup::render_phui(state, &viewer.user.viewer(), &[text])
+            crate::remarkup::render_phui_views(state, &viewer.user.viewer(), &[text])
                 .await?
                 .remove(0),
         ),

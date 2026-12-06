@@ -459,13 +459,20 @@ APPLICATION_LIST_PAGES = [
     "/conduit/", "/conduit/query/modern/", "/conduit/query/all/",
 ]
 
+# The typeahead's help, a one-off remarkup document (`PHUIRemarkupView`)
+# PHP's markup cache holds once PHP rendered it.
+TYPEAHEAD_HELP_PAGES = [f"/typeahead/help/{source}/" for source in (
+    "DifferentialReviewerDatasource", "DifferentialBlockingReviewerDatasource",
+    "PhabricatorPeopleDatasource", "PhabricatorProjectDatasource")]
+
 # The survey's rows ported on 2026-12-09 and later, for every viewer.
 LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES
                       + DOCUMENT_PAGES + EMPTY_LIST_PAGES
                       + ["/diffusion/external/?id=0123456789ab"]
                       + DASHBOARD_VIEW_PAGES + COMMIT_LIST_PAGES
                       + ["/diffusion/2/clone/", "/diffusion/2/compare/"]
-                      + APPLICATION_LIST_PAGES + ["/diffusion/lint/"])
+                      + APPLICATION_LIST_PAGES + ["/diffusion/lint/"]
+                      + TYPEAHEAD_HELP_PAGES)
 
 # Pages only administrators have: the people lists' approval queue.
 ADMIN_PAGES = ["/people/query/approval/"]

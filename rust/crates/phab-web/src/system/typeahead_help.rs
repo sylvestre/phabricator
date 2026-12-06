@@ -3,20 +3,38 @@
 //! for the datasources Rust implements. Other classes (PHP answers those it
 //! doesn't know with a 404, which Rust can't tell apart) and datasource
 //! parameters go to PHP.
+//!
+//! In the Phabricator style, the document is a `PHUIRemarkupView` in a
+//! `PHUIDocumentView`, rendered as PHP's markup cache holds the one-off
+//! ([`crate::remarkup::render_phui_view()`]).
 
 use std::sync::Arc;
 
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse as _, Response};
 
-use super::{Body, PageBuilder, Section, SystemPage};
+use super::{Body, PageBuilder, Section};
 use crate::error::PageError;
-use crate::response::Page;
+use crate::phui::Resources;
+use crate::phui::page::{self, Application, Chrome};
+use crate::phui::views::{Crumb, Header};
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// `PhabricatorTypeaheadApplication`.
 const APPLICATION: &str = "PhabricatorTypeaheadApplication";
+
+/// `PhabricatorTypeaheadApplication`, as the chrome of its pages.
+const TYPEAHEAD: Application = Application {
+    class: APPLICATION,
+    name: "Typeahead",
+    icon: "fa-puzzle-piece",
+    glyph: "",
+    searchable: false,
+    help: &[],
+};
 
 /// A function of `getDatasourceFunctions()`.
 struct Function {
@@ -118,10 +136,11 @@ fn document(functions: &[Function]) -> String {
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(class): Path<String>,
     RawQuery(query): RawQuery,
-    uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+) -> Result<Response, PageError> {
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
     let has_parameters = form_urlencoded::parse(query.as_deref().unwrap_or_default().as_bytes())
@@ -140,11 +159,63 @@ pub(crate) async fn show<S: WebState>(
     {
         return Err(PageError::NotFound);
     }
+    if style == Style::Phabricator {
+        if let Some(reason) = page::unsupported_request(query.as_deref()) {
+            return Err(PageError::Fallback(reason));
+        }
+        return phabricator(state, &viewer, &headers, &document(functions)).await;
+    }
     let html = super::remarkup_html(state, &viewer, &document(functions)).await?;
     Ok(PageBuilder::new("Typeahead Function Help")
         .icon("fa-book")
         .section(Section::untitled(Body::Html(html)))
-        .build(state, &viewer, &uri))
+        .build(state, &viewer, &uri)
+        .into_response())
+}
+
+/// The page in the Phabricator style: the remarkup in a `PHUIDocumentView`.
+async fn phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    text: &str,
+) -> Result<Response, PageError> {
+    let title = "Typeahead Function Help";
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    crate::phui::layout::document_view_resources(&mut resources);
+    let content =
+        crate::remarkup::render_phui_view(state, &viewer.user.viewer(), &mut resources, text)
+            .await?;
+    let body = crate::phui::layout::document_view(&mut resources, &Header::new(title), &content);
+    let page = page::Page {
+        title: title.to_owned(),
+        application: &TYPEAHEAD,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: TYPEAHEAD.name.to_owned(),
+                href: Some(String::new()),
+                icon: Some(TYPEAHEAD.icon.to_owned()),
+            },
+            Crumb {
+                name: "Function Help".to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: None,
+        application_menu: Vec::new(),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 #[cfg(test)]

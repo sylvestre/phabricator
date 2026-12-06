@@ -991,7 +991,7 @@ pub(crate) async fn render<S: WebState>(
         } else {
             Some(div(
                 "phabricator-remarkup",
-                &crate::remarkup::render_phui(state, &user.viewer(), &[text.as_str()])
+                &crate::remarkup::render_phui_views(state, &user.viewer(), &[text.as_str()])
                     .await?
                     .remove(0),
             ))

@@ -628,9 +628,13 @@ pub(crate) async fn profile<S: WebState>(
         None
     } else {
         Some(
-            crate::remarkup::render_phui(state, &viewer.user.viewer(), &[description.as_str()])
-                .await?
-                .remove(0),
+            crate::remarkup::render_phui_views(
+                state,
+                &viewer.user.viewer(),
+                &[description.as_str()],
+            )
+            .await?
+            .remove(0),
         )
     };
     let policy_name = match project.view_policy.as_str() {

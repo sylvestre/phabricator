@@ -190,7 +190,7 @@ pub(crate) async fn full_details_with<S: WebState>(
                 "unit test details too long to summarize",
             ));
         }
-        let html = remarkup::render_phui(state, viewer, &[details])
+        let html = remarkup::render_phui_views(state, viewer, &[details])
             .await?
             .remove(0);
         return Ok((crate::phui::div("phabricator-remarkup", &html), false));
@@ -235,7 +235,7 @@ async fn details<S: WebState>(
         ));
     }
     if phui {
-        let html = remarkup::render_phui(state, viewer, &[details])
+        let html = remarkup::render_phui_views(state, viewer, &[details])
             .await?
             .remove(0);
         return Ok((Some(crate::phui::div("phabricator-remarkup", &html)), false));

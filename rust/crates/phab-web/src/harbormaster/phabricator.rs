@@ -1264,9 +1264,13 @@ pub(crate) async fn build_page<S: WebState>(
             None
         } else {
             Some(
-                crate::remarkup::render_phui(state, &scope.viewer(), &[step.description.as_str()])
-                    .await?
-                    .remove(0),
+                crate::remarkup::render_phui_views(
+                    state,
+                    &scope.viewer(),
+                    &[step.description.as_str()],
+                )
+                .await?
+                .remove(0),
             )
         };
         let mut variables = target.variables.clone();
@@ -1811,9 +1815,13 @@ pub(crate) async fn step_page<S: WebState>(
         None
     } else {
         Some(
-            crate::remarkup::render_phui(state, &scope.viewer(), &[step.description.as_str()])
-                .await?
-                .remove(0),
+            crate::remarkup::render_phui_views(
+                state,
+                &scope.viewer(),
+                &[step.description.as_str()],
+            )
+            .await?
+            .remove(0),
         )
     };
     let transactions =

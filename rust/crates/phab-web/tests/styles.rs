@@ -1544,6 +1544,44 @@ async fn the_revision_page_shows_the_code_and_navigation_php_cached() {
         ],
     )
     .await;
+
+    // The summary is a `PHUIRemarkupView`: a one-off, cached under the
+    // digests of its text and of its options (`array('toc' => null)`).
+    let summary = "Summary {nav icon=tags, name=Tags}.";
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_differential`.differential_revision SET summary = '{summary}'"
+        ))
+        .await;
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "one-off markup PHP hasn't cached"
+    );
+    let key = format!(
+        "remarkup({}, {})@22@1yD0jTAH5R.U",
+        hash::digest_for_index(summary.as_bytes()),
+        hash::digest_for_index(b"a:1:{s:3:\"toc\";N;}")
+    );
+    assert!(key.ends_with(", GsQsT4XwhXMx)@22@1yD0jTAH5R.U"), "{key}");
+    let entry = markup_cache_entry("<p>Summary \x011Z.</p>", &[("\x011Z", nav)]);
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_cache`.cache_markupcache (cacheKey, cacheData, metadata, \
+               dateCreated, dateModified) VALUES ('{key}', X'{}', '[]', 1, 1)",
+            hex::encode(entry)
+        ))
+        .await;
+    assert_page_contains(&test_db, "/D2", &[&format!("<p>Summary {nav}.</p>")]).await;
+
+    // The typeahead's help is a one-off whose navigation sequences PHP
+    // renders as it fills the cache.
+    let path = "/typeahead/help/DifferentialReviewerDatasource/";
+    let response = get(&test_db, path, Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "one-off markup PHP hasn't cached"
+    );
     test_db.drop_databases().await;
 }
 

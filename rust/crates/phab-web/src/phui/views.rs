@@ -1094,6 +1094,8 @@ pub(crate) struct Header {
     pub(crate) classes: Vec<String>,
     /// `setSubheader()`, as HTML.
     pub(crate) subheader: Option<String>,
+    /// `setTall()`, which `PHUIDocumentView::setHeader()` calls.
+    pub(crate) tall: bool,
 }
 
 impl Header {
@@ -1114,7 +1116,7 @@ impl Header {
         if self.profile {
             classes.push("phui-profile-header");
         }
-        if self.status.is_some() || self.policy.is_some() || self.subheader.is_some() {
+        if self.tall || self.status.is_some() || self.policy.is_some() || self.subheader.is_some() {
             classes.push("phui-header-tall");
         }
         let mut right = String::new();

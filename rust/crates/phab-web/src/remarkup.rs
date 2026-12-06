@@ -595,6 +595,149 @@ fn checked_output(
     Ok(output)
 }
 
+/// The metadata mark of a view a block rule renders as it marks text up.
+const EARLY_MARK: &str = "\x02early\x02";
+
+/// The key `PHUIRemarkupView::getContentCacheFragment()` gives a one-off
+/// rendering of `text` (`PhabricatorMarkupOneOff::getMarkupFieldKey()`),
+/// before the engine's version and custom rules PHP appends
+/// (`@<version>@<rules>`): the digests of the text and of the options
+/// (`array('toc' => $generate_toc)`, serialized).
+pub(crate) fn oneoff_cache_fragment(text: &str, generate_toc: Option<bool>) -> String {
+    use phab_db::phpser::{Key, Value};
+    let toc = generate_toc.map_or(Value::Null, Value::Bool);
+    let options = phab_db::phpser::serialize(&Value::Array(vec![(Key::Str(b"toc".to_vec()), toc)]));
+    format!(
+        "remarkup({}, {})",
+        phab_core::hash::digest_for_index(text.as_bytes()),
+        phab_core::hash::digest_for_index(&options)
+    )
+}
+
+/// The entry of PHP's markup cache (`loadPreprocessorCaches()`) whose key
+/// starts with `fragment` and `@`: PHP appends the engine's version and a
+/// digest of its custom rules, which Rust doesn't know. More than one entry
+/// (an older version's) goes to PHP.
+pub(crate) async fn cached_markup<S: WebState>(
+    state: &S,
+    fragment: &str,
+) -> Result<Option<CachedMarkup>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT cacheData FROM {} WHERE cacheKey LIKE ?",
+        database.table("cache", "cache_markupcache")
+    );
+    let pattern: String = fragment
+        .chars()
+        .flat_map(|c| match c {
+            '%' | '_' | '\\' => vec!['\\', c],
+            c => vec![c],
+        })
+        .chain("@%".chars())
+        .collect();
+    let found = phab_db::sqlx::query(&sql)
+        .bind(pattern)
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let row = match found.as_slice() {
+        [] => return Ok(None),
+        [row] => row,
+        _ => return Err(PageError::Fallback("markup cached more than once")),
+    };
+    let data: Vec<u8> = phab_db::sqlx::Row::try_get(row, "cacheData")
+        .map_err(|error| PageError::from(phab_db::DbError::from(error)))?;
+    CachedMarkup::parse(&data)
+        .map(Some)
+        .ok_or(PageError::Fallback("markup cache entries Rust can't read"))
+}
+
+/// `PHUIRemarkupView`s without options (`PhabricatorMarkupOneOff` with
+/// the default engine, preserving line breaks) and without a context
+/// object, marked up as PHP does when its markup cache holds the one-offs
+/// (`remarkup(<digest>, <digest>)@…`): with the code blocks it highlighted
+/// and the views block rules rendered (navigation sequences) with the
+/// metadata IDs of the render which filled the cache; the views
+/// `restore()` renders keep their marks, for the caller to number when PHP
+/// renders the view ([`number_marks()`]). Texts whose block views PHP
+/// hasn't cached go to PHP.
+pub(crate) async fn render_phui_views<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    texts: &[&str],
+) -> Result<Vec<String>, PageError> {
+    let mut cached = Vec::with_capacity(texts.len());
+    let mut code = CachedCode::default();
+    for text in texts {
+        let entry = cached_markup(state, &oneoff_cache_fragment(text, None)).await?;
+        if let Some(entry) = &entry {
+            code.add(&entry.output);
+        }
+        cached.push(entry);
+    }
+    if let Ok(engine) = crate::syntax::engine(state.config()) {
+        code.highlight_missing(engine);
+    }
+    let mut outputs = render_phui_marked(state, viewer, texts, true, Some(&code)).await?;
+    for (output, entry) in outputs.iter_mut().zip(&cached) {
+        match entry {
+            Some(entry) => {
+                if output.contains("remarkup-nav-sequence")
+                    && !replace_nav_sequences(output, &entry.nav_sequences())
+                {
+                    return Err(PageError::Fallback(
+                        "navigation sequences unlike PHP's cached ones",
+                    ));
+                }
+                if output.contains(EARLY_MARK) {
+                    let ids = data_meta_ids(&entry.output);
+                    if ids.len() != output.matches(EARLY_MARK).count() {
+                        return Err(PageError::Fallback("markup cache entries Rust can't read"));
+                    }
+                    for id in ids {
+                        *output = output.replacen(EARLY_MARK, &id, 1);
+                    }
+                }
+            }
+            None if output.contains(EARLY_MARK) || output.contains("remarkup-nav-sequence") => {
+                return Err(PageError::Fallback("one-off markup PHP hasn't cached"));
+            }
+            None => {}
+        }
+    }
+    Ok(outputs)
+}
+
+/// One [`render_phui_views()`], rendered now: its marks numbered, in the
+/// `phabricator-remarkup` block `didMarkupText()` wraps it in.
+pub(crate) async fn render_phui_view<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    resources: &mut crate::phui::Resources,
+    text: &str,
+) -> Result<String, PageError> {
+    let mut output = render_phui_views(state, viewer, &[text])
+        .await?
+        .pop()
+        .unwrap_or_default();
+    number_marks(resources, &mut output);
+    resources.require("phabricator-remarkup-css");
+    Ok(crate::phui::div("phabricator-remarkup", &output))
+}
+
+/// The metadata IDs (`data-meta`) of a cached rendering, in order.
+fn data_meta_ids(output: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut rest = output;
+    while let Some(at) = rest.find("data-meta=\"") {
+        rest = &rest[at + "data-meta=\"".len()..];
+        let Some(end) = rest.find('"') else { break };
+        ids.push(rest[..end].to_owned());
+        rest = &rest[end..];
+    }
+    ids
+}
+
 /// Numbers the metadata marks of an output of [`render_phui()`] (see
 /// [`number_all_marks()`]).
 pub(crate) fn number_marks(resources: &mut crate::phui::Resources, output: &mut String) {
@@ -1396,6 +1539,26 @@ async fn resolve_spaces<S: WebState>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oneoff_fragments_are_php_keys() {
+        // The options digest of the copy's cache entries.
+        assert_eq!(
+            oneoff_cache_fragment("x", None),
+            format!(
+                "remarkup({}, GsQsT4XwhXMx)",
+                phab_core::hash::digest_for_index(b"x")
+            )
+        );
+        assert_ne!(
+            oneoff_cache_fragment("x", Some(true)),
+            oneoff_cache_fragment("x", None)
+        );
+        assert_eq!(
+            data_meta_ids(r#"<a data-meta="0_1"><b data-meta="1_2">"#),
+            ["0_1", "1_2"]
+        );
+    }
 
     /// A cache entry as PHP serializes it: a navigation sequence behind
     /// a bold text's token, a code block, an icon view.

@@ -625,3 +625,43 @@ impl Formation {
         )
     }
 }
+
+/// What `PHUIDocumentView::getTagContent()` requires before it renders its
+/// children: its CSS and the `phabricator-reveal-content` behavior.
+pub(crate) fn document_view_resources(resources: &mut Resources) {
+    resources.require("phui-document-view-css");
+    resources.require("phui-document-view-pro-css");
+    resources.init_behavior("phabricator-reveal-content");
+}
+
+/// `PHUIDocumentView` without a curtain, a table of contents, a banner or
+/// a foot: `header` (made tall by `setHeader()`) above `content`, its
+/// children, which the caller rendered after [`document_view_resources()`].
+pub(crate) fn document_view(
+    resources: &mut Resources,
+    header: &super::views::Header,
+    content: &str,
+) -> String {
+    document_view_resources(resources);
+    let header = super::views::Header {
+        tall: true,
+        ..header.clone()
+    }
+    .render(resources);
+    let main = div("phui-document-content-view", content);
+    let outer = div(
+        "phui-document-content-outer",
+        &div("phui-document-content-inner", &main),
+    );
+    let inner = div("phui-document-inner", &format!("{header}{outer}"));
+    let view = div(
+        "phui-document-view phui-document-view-pro has-no-curtain",
+        &div("phui-document-content", &inner),
+    );
+    TagView::default().render(
+        resources,
+        "div",
+        Attrs::new().with("class", "phui-document-container"),
+        Some(&view),
+    )
+}
