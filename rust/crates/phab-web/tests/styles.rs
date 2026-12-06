@@ -2613,6 +2613,7 @@ async fn insert_files(test_db: &TestDatabase) {
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines, reason = "one fixture, each page of it")]
 async fn file_pages_render_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;
@@ -2708,6 +2709,21 @@ async fn file_pages_render_in_both_styles() {
         ),
         "{page}"
     );
+    // The source engine's standalone page shows the same view.
+    assert_page_contains(
+        &test_db,
+        "/file/document/source/PHID-FILE-source/",
+        &[
+            "<title>\u{21ea} Document</title>",
+            "<div class=\"phui-box phui-box-border phui-object-box mlt mll mlr \
+             phui-box-blue-property \"><div class=\"document-engine-text\"><div \
+             class=\"phabricator-source-code-container\"><table \
+             class=\"phabricator-source-code-view remarkup-code PhabricatorMonospaced\" \
+             data-sigil=\"phabricator-source has-symbols\" data-meta=\"0_0\">",
+            "class=\"phabricator-source-code\">a &lt;b&gt;\n</td></tr>",
+        ],
+    )
+    .await;
     // A file archiving a build log the viewer can't see: the log isn't
     // listed.
     let response = get(&test_db, "/F7", Some(ALICE)).await;

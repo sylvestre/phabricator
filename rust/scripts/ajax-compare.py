@@ -11,8 +11,10 @@ A scenario posts one request as the user of the session cookie:
      "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "{D1}"}}}}
 
 A field which is a list or an object is sent JSON-encoded; `{D3}` and
-`{@alice}` are the PHIDs of revision D3 and user alice, as in
-`web-write-parity.py`, and `{csrf}` a CSRF token of the session (from
+`{@alice}` are the PHIDs of revision D3 and user alice, `{W1}`,
+`{dashboard:1}` and `{portal:1}` those of a panel, a dashboard and a
+portal by ID, as in `web-write-parity.py`, and `{csrf}` a CSRF token of
+the session (from
 PHP's `/D1`, for the form posts of PHP's dialogs, like the icon picker's).
 PHP answers through nginx with `X-Phab-Skip-Rust`, before Rust unless
 `--rust-first` (to see how Rust renders what PHP hasn't cached yet);

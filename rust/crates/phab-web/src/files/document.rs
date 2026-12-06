@@ -5,8 +5,9 @@
 //!
 //! Ported engines: `hexdump`, `void` and `image`, whose markup the Ajax
 //! answer carries byte for byte (they require no static resources), and
-//! `source` on the standalone page, where Rust shows the text without
-//! PHP's Pygments highlighting. Unknown engines and engines which can't
+//! `source` on the standalone page: Rust's modern page shows the text
+//! without PHP's Pygments highlighting, the Phabricator style highlights
+//! it as PHP does (`PhabricatorSourceCodeView`). Unknown engines and engines which can't
 //! render the file show PHP's error on the page.
 //!
 //! Left to PHP (`421`): the other engines (`source` in Ajax, with
@@ -156,10 +157,12 @@ fn read_request(query: Option<&str>, body: &[u8]) -> Request {
 /// The rendered document, or PHP's error message.
 enum Rendered {
     Markup(String),
-    /// Text for the standalone page, with PHP's messages.
+    /// Text for the standalone page, with PHP's messages and the file's
+    /// name (which picks the highlighter's language).
     Text {
         messages: Vec<String>,
         text: String,
+        name: String,
     },
     Error(String),
 }
@@ -227,7 +230,7 @@ pub(crate) async fn document<S: WebState>(
     }
     let html = match rendered {
         Rendered::Markup(markup) => markup,
-        Rendered::Text { messages, text } => {
+        Rendered::Text { messages, text, .. } => {
             let messages: String = messages.iter().map(|text| message(text)).collect();
             format!(
                 "{messages}<div class=\"document-engine-text\"><pre class=\"file-text\">{}\
@@ -249,8 +252,8 @@ pub(crate) async fn document<S: WebState>(
 
 /// The standalone page in the Phabricator style: the document's markup, or
 /// PHP's error with its icon, in a blue box in the footer of a two column
-/// view, under the Files crumb. Text documents (the source engine's
-/// `PhabricatorSourceCodeView`) go to PHP.
+/// view, under the Files crumb; text documents in the source engine's
+/// `PhabricatorSourceCodeView`, highlighted with Pygments.
 async fn phabricator_page<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -264,12 +267,38 @@ async fn phabricator_page<S: WebState>(
     if let Some(reason) = page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
     }
+    // The source engine highlights the text with Pygments, as
+    // `highlightWithFilename()` does; the larger files' message is PHP's.
+    let lines = match &rendered {
+        Rendered::Text { messages, .. } if !messages.is_empty() => {
+            return Err(PageError::Fallback(
+                "source documents too large to highlight",
+            ));
+        }
+        Rendered::Text { text, name, .. } => {
+            let engine = crate::syntax::engine(state.config())?;
+            let (text, name) = (text.clone(), name.clone());
+            let content = tokio::task::spawn_blocking(move || {
+                let language = engine.language_from_filename(name.as_bytes());
+                engine.highlight_source(language.as_deref(), text.as_bytes())
+            })
+            .await
+            .map_err(|error| PageError::Internal(Box::new(error)))?
+            .map_err(|unsupported| PageError::Fallback(unsupported.0))?;
+            Some(crate::phui::source::split_lines(&content))
+        }
+        _ => None,
+    };
     let chrome = Chrome::load(state, viewer, headers).await?;
     let mut resources = crate::phui::Resources::new(0);
     // `newErrorResponse()` renders its icon at once.
     let content = match rendered {
         Rendered::Markup(markup) => markup,
-        Rendered::Text { .. } => return Err(PageError::Fallback("source documents")),
+        Rendered::Text { .. } => {
+            let view =
+                crate::phui::source::render(&mut resources, &lines.unwrap_or_default(), None);
+            crate::phui::div("document-engine-text", &view)
+        }
         Rendered::Error(error) => format!(
             "<div class=\"document-engine-error\">{} {}</div>",
             Icon::new("fa-exclamation-triangle red").render(&mut resources),
@@ -335,6 +364,10 @@ pub(crate) async fn ajax_markup<S: WebState>(
 }
 
 /// `newRenderResponse()` of a file the viewer can see.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one branch per engine, as PHP's engines render"
+)]
 async fn render<S: WebState>(
     state: &S,
     file: &File,
@@ -429,7 +462,11 @@ async fn render<S: WebState>(
                     files::format_bytes(HIGHLIGHT_LIMIT)
                 ));
             }
-            Rendered::Text { messages, text }
+            Rendered::Text {
+                messages,
+                text,
+                name: file.name.clone(),
+            }
         }
         Engine::Jupyter => {
             let data = data.unwrap_or_default();
