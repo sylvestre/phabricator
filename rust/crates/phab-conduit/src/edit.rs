@@ -196,6 +196,27 @@ pub fn boolean(kind: &str, value: &Value, strictly_typed: bool) -> Result<bool, 
     ))
 }
 
+/// The value of an `int` edit type (`ConduitIntParameterType`,
+/// `parseIntValue()`): integers, and in form-encoded calls strings of
+/// digits.
+pub fn integer(kind: &str, value: &Value, strictly_typed: bool) -> Result<i64, MethodError> {
+    match value {
+        // JSON floats, and integers beyond PHP's, decode to floats.
+        Value::Number(number) if !number.is_f64() => {
+            if let Some(integer) = number.as_i64() {
+                return Ok(integer);
+            }
+        }
+        Value::String(text)
+            if !strictly_typed && !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            return text.parse().map_err(|_| refused(kind, "Integer overflow."));
+        }
+        _ => {}
+    }
+    Err(refused(kind, "Expected integer, got something else."))
+}
+
 /// The value of a `list<string>` edit type (`ConduitStringListParameterType`).
 pub fn string_list(value: &Value) -> Result<Vec<String>, MethodError> {
     let Value::Array(items) = value else {
@@ -459,6 +480,35 @@ mod tests {
                  recognized. Valid types are: a, mfa."
                     .to_owned()
             ))
+        );
+    }
+
+    #[test]
+    fn reads_integers_like_php() {
+        assert_eq!(integer("n", &serde_json::json!(3), true), Ok(3));
+        assert_eq!(integer("n", &serde_json::json!(-3), true), Ok(-3));
+        assert_eq!(integer("n", &serde_json::json!("007"), false), Ok(7));
+        let refused = |message: &str| {
+            Err(pager::core_error(format!(
+                "Exception when processing transaction of type \"n\": Error while reading \
+                 \"value\": {message}"
+            )))
+        };
+        let expected = refused("Expected integer, got something else.");
+        for value in [
+            serde_json::json!("3"),
+            serde_json::json!(3.0),
+            serde_json::json!(true),
+            Value::Null,
+            serde_json::json!(9_223_372_036_854_775_808_u64),
+        ] {
+            assert_eq!(integer("n", &value, true), expected, "{value}");
+        }
+        assert_eq!(integer("n", &serde_json::json!("-3"), false), expected);
+        assert_eq!(integer("n", &serde_json::json!(""), false), expected);
+        assert_eq!(
+            integer("n", &serde_json::json!("99999999999999999999"), false),
+            refused("Integer overflow.")
         );
     }
 

@@ -412,6 +412,9 @@ fn wanted(
         return Err(MethodError::Unsupported("creations not ported"));
     }
     let mut wanted = Wanted::default();
+    // How Conduit's parameter types read the values (`strict` for JSON
+    // parameters); the forms' values are left alone.
+    let typing = matches!(source, Source::Conduit).then_some(request.strictly_typed);
     for transaction in transactions {
         match (
             transaction.get("type").and_then(Value::as_str),
@@ -487,7 +490,7 @@ fn wanted(
                 wanted.order.push(Action::Update);
                 wanted.state_trigger.get_or_insert(wanted.order.len());
             }
-            (Some(kind), Some(value)) => wanted_field(&mut wanted, kind, value)?,
+            (Some(kind), Some(value)) => wanted_field(&mut wanted, (kind, value), typing)?,
             _ => return Err(MethodError::Unsupported("transactions not ported")),
         }
     }
@@ -631,8 +634,12 @@ fn follows(order: &[Action], first: Action, then: Action) -> bool {
 }
 
 /// A custom field, once each, an AI change transaction, or a list
-/// transaction.
-fn wanted_field(wanted: &mut Wanted, kind: &str, value: &Value) -> Result<(), MethodError> {
+/// transaction. `typing` is how Conduit's parameter types read the value.
+fn wanted_field(
+    wanted: &mut Wanted,
+    (kind, value): (&str, &Value),
+    typing: Option<bool>,
+) -> Result<(), MethodError> {
     if let Some(policy) = policies::Kind::of_conduit_key(kind) {
         if wanted.order.contains(&Action::Policy(policy)) {
             return Err(MethodError::Unsupported("transactions not ported"));
@@ -645,7 +652,7 @@ fn wanted_field(wanted: &mut Wanted, kind: &str, value: &Value) -> Result<(), Me
         if wanted.ai_change.is_some() {
             return Err(MethodError::Unsupported("transactions not ported"));
         }
-        wanted.ai_change = Some(ai_change::parse(kind, value)?);
+        wanted.ai_change = Some(ai_change::parse(kind, value, typing)?);
         wanted.order.push(Action::AiChange);
         return Ok(());
     }
@@ -3312,6 +3319,7 @@ async fn plan_wanted(
     wanted.continues = !matches!(source, Source::Web { .. });
     let (mut revision, mut facts, old_texts) =
         load_target(request, &mut wanted, is_new, &actor).await?;
+    ai_change::check_readable(wanted.ai_change.as_ref(), is_new)?;
     let inlines = plan_inlines(request, &mut wanted, &revision, drafts, &actor).await?;
     let mut subscription = plan_subscription(
         request,

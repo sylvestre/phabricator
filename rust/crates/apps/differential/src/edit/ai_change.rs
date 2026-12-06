@@ -12,12 +12,12 @@
 //! with PHP's validation error when the Conduit call has no other
 //! transaction than a comment, so that no other transaction type adds its
 //! errors to the list; otherwise it is left to PHP, and so are approvals
-//! whose value isn't an integer (refused by their parameter type) and a
-//! request sent with a diff update (`DifferentialAIChangeEditorExtension`).
-//! A request replaces the
-//! revision's `mozilla.ai-change` property, and any approval with it; an
-//! approval records its approver and time there. Both need `CAN_EDIT`, as
-//! modular transactions do (`getRequiredCapabilities()`).
+//! of the forms whose value isn't an integer, and a request sent with a
+//! diff update (`DifferentialAIChangeEditorExtension`). A Conduit approval
+//! whose value isn't an integer gets the exception of its parameter type.
+//! A request replaces the revision's `mozilla.ai-change` property, and any
+//! approval with it; an approval records its approver and time there. Both
+//! need `CAN_EDIT`, as modular transactions do (`getRequiredCapabilities()`).
 
 use phab_conduit::{ApiRequest, MethodError, edit};
 use phab_core::php;
@@ -41,20 +41,48 @@ pub(super) enum Wanted {
     Request(Value),
     /// `ai-change.approve`: the diff ID (`ConduitIntParameterType`).
     Approve(i64),
+    /// An approval whose value Conduit's parameter type refuses: PHP's
+    /// exception (`getConduitTransactions()`), which comes once the
+    /// revision is loaded.
+    Unreadable(MethodError),
 }
 
-/// The transaction of `kind`, once its Conduit parameter type accepts
-/// `value`. An approval without an integer is refused (a bad parameter, or
-/// "Tick ..." for `null`), which is left to PHP.
-pub(super) fn parse(kind: &str, value: &Value) -> Result<Wanted, MethodError> {
+/// The transaction of `kind`, once its Conduit parameter type reads
+/// `value`: an approval needs an integer (`ConduitIntParameterType`, read
+/// as `typing` says for a Conduit call, [`Wanted::Unreadable`] otherwise).
+/// A form's approval without one ("Tick ..." for `null`) is left to PHP.
+pub(super) fn parse(
+    kind: &str,
+    value: &Value,
+    typing: Option<bool>,
+) -> Result<Wanted, MethodError> {
     if kind == "ai-change.request" {
         return Ok(Wanted::Request(value.clone()));
     }
-    value
-        .as_i64()
-        .filter(|_| !value.is_f64())
-        .map(Wanted::Approve)
-        .ok_or(MethodError::Unsupported("AI change approvals PHP refuses"))
+    match typing {
+        Some(strictly_typed) => Ok(match edit::integer(kind, value, strictly_typed) {
+            Ok(diff_id) => Wanted::Approve(diff_id),
+            Err(error) => Wanted::Unreadable(error),
+        }),
+        None => value
+            .as_i64()
+            .filter(|_| !value.is_f64())
+            .map(Wanted::Approve)
+            .ok_or(MethodError::Unsupported("AI change approvals PHP refuses")),
+    }
+}
+
+/// Raises the exception of an [`Wanted::Unreadable`] approval: PHP reads
+/// the values once the revision is loaded, before anything else. New
+/// revisions with an AI change are left to PHP.
+pub(super) fn check_readable(wanted: Option<&Wanted>, is_new: bool) -> Result<(), MethodError> {
+    match wanted {
+        Some(Wanted::Unreadable(_)) if is_new => {
+            Err(MethodError::Unsupported("creations not ported"))
+        }
+        Some(Wanted::Unreadable(error)) => Err(error.clone()),
+        _ => Ok(()),
+    }
 }
 
 /// The keys a request may have, in PHP's order (`$known_keys`).
@@ -182,6 +210,7 @@ pub(super) async fn plan(
                 .map_err(|message| refuse(message, "AI change approvals PHP refuses"))?;
             (APPROVE_TYPE, json!(diff_id), data)
         }
+        Wanted::Unreadable(error) => return Err(error.clone()),
     };
     if !super::can_edit(request, revision).await? {
         return Err(MethodError::Unsupported("edits the actor may not make"));
@@ -424,21 +453,46 @@ mod tests {
 
     #[test]
     fn approvals_take_integers() {
+        for typing in [Some(true), None] {
+            assert_eq!(
+                parse("ai-change.approve", &json!(3), typing),
+                Ok(Wanted::Approve(3))
+            );
+            for value in [
+                json!(true),
+                json!(null),
+                json!("3"),
+                json!(3.0),
+                json!(["3"]),
+            ] {
+                assert!(
+                    !matches!(
+                        parse("ai-change.approve", &value, typing),
+                        Ok(Wanted::Approve(_))
+                    ),
+                    "{value}"
+                );
+            }
+        }
+        // Conduit's parameter type explains; form-encoded calls send strings.
         assert_eq!(
-            parse("ai-change.approve", &json!(3)),
+            parse("ai-change.approve", &json!(true), Some(true)),
+            Ok(Wanted::Unreadable(phab_conduit::pager::core_error(
+                "Exception when processing transaction of type \"ai-change.approve\": Error \
+                 while reading \"value\": Expected integer, got something else."
+                    .to_owned()
+            )))
+        );
+        assert_eq!(
+            parse("ai-change.approve", &json!("3"), Some(false)),
             Ok(Wanted::Approve(3))
         );
-        for value in [
-            json!(true),
-            json!(null),
-            json!("3"),
-            json!(3.0),
-            json!(["3"]),
-        ] {
-            assert!(parse("ai-change.approve", &value).is_err(), "{value}");
-        }
         assert_eq!(
-            parse("ai-change.request", &json!("yes")),
+            parse("ai-change.approve", &json!(true), None),
+            Err(MethodError::Unsupported("AI change approvals PHP refuses"))
+        );
+        assert_eq!(
+            parse("ai-change.request", &json!("yes"), Some(true)),
             Ok(Wanted::Request(json!("yes")))
         );
     }

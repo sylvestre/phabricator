@@ -503,10 +503,16 @@ async fn refuses_approvals_like_php() {
         );
     }
     // Values which aren't integers are refused by their parameter type.
-    for value in [json!(true), Value::Null] {
+    for value in [json!(true), json!("11"), Value::Null] {
         let response = edit(&context, approve(1, value.clone())).await;
         assert!(
-            matches!(response, Response::Fallback(_)),
+            matches!(
+                &response,
+                Response::Envelope(Envelope { error_info: Some(info), .. })
+                    if info == "Exception when processing transaction of type \
+                        \"ai-change.approve\": Error while reading \"value\": Expected \
+                        integer, got something else."
+            ),
             "{value}: {response:?}"
         );
     }
