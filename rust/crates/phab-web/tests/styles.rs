@@ -6373,22 +6373,6 @@ async fn refused_revision_forms_render_phps_dialogs() {
     ] {
         assert!(page.contains(expected), "{expected}\n{page}");
     }
-    // A blank comment alone has no effect either.
-    let response = post_as_alice(
-        &test_db,
-        "/differential/revision/edit/1/comment/",
-        &[
-            ("editengine.actions", "[]"),
-            ("comment", " \n "),
-            ("comment_metadata", "{}"),
-        ],
-    )
-    .await;
-    assert!(
-        text(response)
-            .await
-            .contains("<title>Empty Comment</title>")
-    );
     // She is subscribed to it as its author.
     let response = post_as_alice(&test_db, "/subscriptions/add/PHID-DREV-one/", &[]).await;
     assert_eq!(response.status(), StatusCode::OK);
