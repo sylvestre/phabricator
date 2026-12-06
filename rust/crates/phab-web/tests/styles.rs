@@ -6415,6 +6415,14 @@ async fn refused_revision_forms_render_phps_dialogs() {
         .await
         .unwrap();
     assert_eq!(phab_db::rows::int(&row, "n").unwrap(), 0);
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn unwritten_dialogs_of_posts_go_to_php_by_default() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
     // A dialog without its Phabricator-style rendering, drawn before any
     // write, is PHP's even for a post.
     test_db

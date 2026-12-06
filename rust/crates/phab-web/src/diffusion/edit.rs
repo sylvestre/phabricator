@@ -294,10 +294,12 @@ pub(crate) async fn repository<S: WebState>(
         Vec::new(),
         panel,
     );
-    Ok(match dialog.link {
+    let response = match dialog.link {
         Some(name) => page.with_link(name, doclink(name)).into_response(),
         None => page.into_response(),
-    })
+    };
+    // Nothing is written: viewers in the Phabricator style get PHP's.
+    Ok(crate::style::unwritten(response))
 }
 
 /// `isPublishingDisabled()`, as a boolean.

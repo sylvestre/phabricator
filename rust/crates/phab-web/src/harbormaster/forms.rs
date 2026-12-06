@@ -126,6 +126,36 @@ fn buildable_prompt(command: Command, all: bool) -> &'static str {
     }
 }
 
+/// The title and text of the buildable's dialog, for `builds` builds of
+/// which `sendable` take the command.
+fn buildable_dialog_text(
+    command: Command,
+    builds: usize,
+    sendable: usize,
+) -> (String, &'static str) {
+    if builds == 0 {
+        (
+            "No Builds".to_owned(),
+            "This buildable has no builds, so you can not issue any commands.",
+        )
+    } else if sendable == 0 {
+        (
+            "Unable to Send Command".to_owned(),
+            "You can not send this command to any of the current builds for this buildable.",
+        )
+    } else {
+        let count = i64::try_from(builds).unwrap_or(i64::MAX);
+        (
+            format!(
+                "Really {} {} build(s)?",
+                command.key(),
+                crate::system::thousands(count)
+            ),
+            buildable_prompt(command, sendable == builds),
+        )
+    }
+}
+
 /// `newBuildableConfirmPromptWarnings()`: only restarts warn.
 fn buildable_warnings(command: Command, sendable: &[&BuildState<'_>]) -> Vec<&'static str> {
     let mut warnings = Vec::new();
@@ -220,40 +250,23 @@ pub(crate) async fn buildable_command<S: WebState>(
         }
     }
 
-    let (title, body) = if states.is_empty() {
-        (
-            "No Builds".to_owned(),
-            "This buildable has no builds, so you can not issue any commands.",
-        )
-    } else if sendable.is_empty() {
-        (
-            "Unable to Send Command".to_owned(),
-            "You can not send this command to any of the current builds for this buildable.",
-        )
-    } else {
-        let count = i64::try_from(states.len()).unwrap_or(i64::MAX);
-        (
-            format!(
-                "Really {} {} build(s)?",
-                command.key(),
-                crate::system::thousands(count)
-            ),
-            buildable_prompt(command, sendable.len() == states.len()),
-        )
-    };
+    let (title, body) = buildable_dialog_text(command, states.len(), sendable.len());
     let warnings = buildable_warnings(command, &sendable);
-    Ok(Page(BuildableCommandPage {
-        shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
-        title,
-        icon: command.icon(),
-        rows,
-        body,
-        warnings,
-        action: uri.path().to_owned(),
-        submit: (!sendable.is_empty()).then_some(command.buildable_name()),
-        cancel: done,
-    })
-    .into_response())
+    // Nothing is written: viewers in the Phabricator style get PHP's.
+    Ok(crate::style::unwritten(
+        Page(BuildableCommandPage {
+            shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
+            title,
+            icon: command.icon(),
+            rows,
+            body,
+            warnings,
+            action: uri.path().to_owned(),
+            submit: (!sendable.is_empty()).then_some(command.buildable_name()),
+            cancel: done,
+        })
+        .into_response(),
+    ))
 }
 
 /// The plan `id` the viewer may edit (`requireCapabilities()` with
@@ -586,15 +599,18 @@ pub(crate) async fn plan_run<S: WebState>(
         error = Some("You must choose a revision or commit to build.");
     }
     let title = "Run Build Plan Manually";
-    Ok(Page(RunPage {
-        shell: Shell::for_user(state.config(), &viewer, title, current(&uri)),
-        id,
-        error,
-        value,
-        action: uri.path().to_owned(),
-        cancel,
-    })
-    .into_response())
+    // Nothing is written: viewers in the Phabricator style get PHP's.
+    Ok(crate::style::unwritten(
+        Page(RunPage {
+            shell: Shell::for_user(state.config(), &viewer, title, current(&uri)),
+            id,
+            error,
+            value,
+            action: uri.path().to_owned(),
+            cancel,
+        })
+        .into_response(),
+    ))
 }
 
 /// `GET|POST /harbormaster/step/delete/{id}/`.

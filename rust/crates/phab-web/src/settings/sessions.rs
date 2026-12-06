@@ -70,7 +70,10 @@ pub(crate) async fn terminate<S: WebState>(
                 "(You can not terminate your current login session. To terminate it, log out.)",
             )
             .cancel(PANEL_URI, "Cancel");
-        return Ok(dialog.render(state, &viewer, request));
+        // Nothing is written: viewers in the Phabricator style get PHP's.
+        return Ok(crate::style::unwritten(
+            dialog.render(state, &viewer, request),
+        ));
     }
     if dialog::is_dialog_form_post(state, &viewer, &request)? {
         dialog::require_writable(state)?;
@@ -99,7 +102,9 @@ pub(crate) async fn terminate<S: WebState>(
             .paragraphs
             .push(Paragraph::bold("Really terminate session ", prefix, "?"));
     }
-    Ok(dialog.render(state, &viewer, request))
+    Ok(crate::style::unwritten(
+        dialog.render(state, &viewer, request),
+    ))
 }
 
 /// `GET|POST /auth/session/downgrade/`: leaves high security.

@@ -332,11 +332,10 @@ pub(crate) async fn save<S: WebState>(
             None,
         );
         // Nothing is written: viewers in the Phabricator style get PHP's.
-        let mut response =
+        return Ok(crate::style::unwritten(
             project_edit::dialog_page(state, &viewer, &uri, already, Vec::new(), view)
-                .into_response();
-        response.extensions_mut().insert(crate::style::Unwritten);
-        return Ok(response);
+                .into_response(),
+        ));
     }
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if !request.is_post() {

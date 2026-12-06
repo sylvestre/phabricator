@@ -99,16 +99,14 @@ fn dialog<S: WebState>(
     (title, paragraph, submit): Dialog,
     cancel: String,
 ) -> Response {
-    let mut response = project_edit::dialog(
+    crate::style::unwritten(project_edit::dialog(
         state,
         viewer,
         uri,
         (title, vec![paragraph], submit),
         Vec::new(),
         cancel,
-    );
-    response.extensions_mut().insert(crate::style::Unwritten);
-    response
+    ))
 }
 
 /// `hide/<item>/`.

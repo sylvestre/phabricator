@@ -63,6 +63,12 @@ pub(crate) struct ModernPage;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Unwritten;
 
+/// `response`, marked [`Unwritten`].
+pub(crate) fn unwritten(mut response: Response) -> Response {
+    response.extensions_mut().insert(Unwritten);
+    response
+}
+
 /// Resolves the request's style once, for the handlers, and sends the
 /// modern pages of viewers in the Phabricator style to PHP.
 ///
