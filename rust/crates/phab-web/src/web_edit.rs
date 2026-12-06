@@ -15,17 +15,23 @@
 //! edge (`PhabricatorDraftEngine::synchronize()`, which finds no draft
 //! left: the edit published the others).
 //!
+//! The form drops the revision actions the viewer can't take (their
+//! fields have no comment action: `isActionAvailable()`), as PHP's does;
+//! a post which then amounts to an empty comment alone gets PHP's "Empty
+//! Comment" dialog, as a page, and so does a subscription of an author or
+//! reviewer ("Automatically Subscribed"), in the Phabricator style.
+//!
 //! Left to PHP (`421`, before writing): workflow (Ajax) requests, previews
 //! and "continue" requests, hisec posts, invalid CSRF tokens, drafts
 //! (whose subscribers raise warnings), revisions with configured edit
 //! forms, inline comments marked "done" in a draft (PHP publishes the
 //! states with the comment), drafts the editor leaves to PHP (being
 //! edited, replying to unpublished comments), comment actions other
-//! than the review and author actions and the reviewer, subscriber and tag
-//! changes, reviewer or tag changes which both add and remove, files
+//! than the review and author actions, "Close" and the reviewer, subscriber and tag
+//! changes ("Commandeer", and "Reopen" where configuration allows it), reviewer or tag changes which both add and remove, files
 //! attached by drag and drop, and every edit the editor leaves to PHP
-//! (which includes those PHP refuses or finds without effect, which it
-//! explains in a dialog).
+//! (which includes the other edits PHP refuses or finds without effect,
+//! which it explains in a dialog).
 
 use std::sync::Arc;
 
@@ -43,6 +49,7 @@ use serde_json::{Map, Value, json};
 
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::phui::views::{Dialog, LazyHtml};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -66,6 +73,24 @@ const ACTIONS: &[(&str, bool)] = &[
     ("plan-changes", false),
     ("abandon", false),
     ("reclaim", false),
+    ("close", false),
+];
+
+/// The `ACTIONKEY`s of every revision action
+/// (`DifferentialRevisionActionTransaction::loadAllActions()`): the form
+/// drops those the viewer can't take (`isActionAvailable()`), which have no
+/// comment action.
+const REVISION_ACTIONS: &[&str] = &[
+    "accept",
+    "reject",
+    "resign",
+    "request-review",
+    "plan-changes",
+    "abandon",
+    "reclaim",
+    "close",
+    "commandeer",
+    "reopen",
 ];
 
 /// The tokenizer fields of the comment form (`setUseEdgeTransactions()`):
@@ -554,15 +579,66 @@ async fn purge_drafts<S: WebState>(
     Ok(())
 }
 
+/// What a post of the comment form did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Posted {
+    /// The edit was saved.
+    Saved,
+    /// Nothing was: the post amounts to an empty comment alone, which
+    /// PHP's editor finds without effect, and the form explains in its
+    /// "Empty Comment" dialog.
+    EmptyComment,
+}
+
+/// Drops the revision actions of `form` the viewer can't take on revision
+/// `id`: their fields have no comment action
+/// (`shouldGenerateTransactionsFromComment()`), so PHP's form ignores
+/// them.
+async fn drop_unavailable_actions<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    form: &mut CommentForm,
+) -> Result<(), PageError> {
+    let kinds: Vec<&str> = form
+        .actions
+        .iter()
+        .map(|action| action.kind.as_str())
+        .filter(|kind| REVISION_ACTIONS.contains(kind))
+        .collect();
+    if kinds.is_empty() {
+        return Ok(());
+    }
+    let context = context(state);
+    let mut params = Map::new();
+    params.insert("objectIdentifier".to_owned(), json!(id));
+    let request = request(state, &context, viewer, params);
+    let available = edit::available_actions(&request, &kinds)
+        .await
+        .map_err(editor_error)?
+        .ok_or(PageError::Fallback(
+            "actions whose availability isn't ported",
+        ))?;
+    let unavailable: Vec<String> = kinds
+        .iter()
+        .zip(available)
+        .filter(|(_, available)| !available)
+        .map(|(kind, _)| (*kind).to_owned())
+        .collect();
+    form.actions
+        .retain(|action| !unavailable.contains(&action.kind));
+    Ok(())
+}
+
 /// Posts `form` on revision `id` as the viewer, as PHP's comment form does,
-/// when Rust writes what PHP would; [`PageError::Fallback`] otherwise,
-/// before anything is written.
+/// when Rust writes what PHP would, or knows PHP's refusal;
+/// [`PageError::Fallback`] otherwise, before anything is written.
 pub(crate) async fn comment<S: WebState>(
     state: &S,
     viewer: &WebUser,
     id: i64,
-    form: CommentForm,
-) -> Result<(), PageError> {
+    mut form: CommentForm,
+) -> Result<Posted, PageError> {
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
@@ -577,6 +653,7 @@ pub(crate) async fn comment<S: WebState>(
         return Err(PageError::Fallback("configured revision forms"));
     }
     let actor = viewer.user.phid.as_str();
+    drop_unavailable_actions(state, viewer, id, &mut form).await?;
     let (transactions, needs_edit) = transactions(&form).map_err(PageError::Fallback)?;
     if needs_edit {
         let can_edit = storage::can_edit(
@@ -593,11 +670,41 @@ pub(crate) async fn comment<S: WebState>(
             return Err(PageError::Fallback("actions the viewer may not take"));
         }
     }
+    let empty = form.comment.as_deref().unwrap_or_default().is_empty();
     let source = Source::Web {
         remarkup_control: form.metadata,
     };
-    apply(state, viewer, (id, transactions), source, true).await?;
-    purge_drafts(state, &revision, actor).await
+    match apply(state, viewer, (id, transactions), source, true).await {
+        Err(PageError::Fallback(edit::EMPTY_COMMENT)) if empty => return Ok(Posted::EmptyComment),
+        applied => applied?,
+    }
+    purge_drafts(state, &revision, actor).await?;
+    Ok(Posted::Saved)
+}
+
+/// `PhabricatorApplicationTransactionNoEffectResponse` of an empty comment
+/// alone, as a page: the "Empty Comment" dialog, which lists the comment's
+/// `getNoEffectDescription()`, in Differential's chrome. The modern style
+/// has no such page.
+async fn empty_comment_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: i64,
+) -> Result<Response, PageError> {
+    if crate::style::Style::from_headers(headers) != crate::style::Style::Phabricator {
+        return Err(PageError::Fallback("dialogs in the modern style"));
+    }
+    let list = "<ul class=\"remarkup-list\"><li class=\"remarkup-list-item\">You can not post \
+                an empty comment.</li></ul>";
+    let dialog = Dialog {
+        title: "Empty Comment".to_owned(),
+        children: Some(LazyHtml(Arc::new(|_| list.to_owned()))),
+        cancel_uri: format!("/D{id}"),
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
+    crate::revision_edit_page::dialog_page(state, viewer, headers, &dialog).await
 }
 
 /// Whether the request is a plain form post PHP's controllers accept
@@ -693,6 +800,7 @@ pub(crate) async fn comment_form<S: WebState>(
         .await?;
     let id = crate::revision::parse_monogram(&format!("D{id}"))
         .ok_or(PageError::Fallback("unusual revision IDs"))?;
+    let page_headers = headers.clone();
     let request = LoginRequest::new(method, uri, headers, &body);
     check_form_post(state.as_ref(), &viewer, &request)?;
     for name in ["__preview__", "__continue__"] {
@@ -701,8 +809,12 @@ pub(crate) async fn comment_form<S: WebState>(
         }
     }
     let form = CommentForm::from_request(&request).map_err(PageError::Fallback)?;
-    comment(state.as_ref(), &viewer, id, form).await?;
-    Ok(back(state.as_ref(), request, id))
+    match comment(state.as_ref(), &viewer, id, form).await? {
+        Posted::Saved => Ok(back(state.as_ref(), request, id)),
+        Posted::EmptyComment => {
+            empty_comment_dialog(state.as_ref(), &viewer, &page_headers, id).await
+        }
+    }
 }
 
 /// `POST /subscriptions/{add|delete}/{phid}/`: the viewer subscribes to a
@@ -724,6 +836,7 @@ pub(crate) async fn subscription<S: WebState>(
         _ => return Err(PageError::Fallback("unusual subscription actions")),
     };
     viewer.require_application(&*state, SUBSCRIPTIONS).await?;
+    let page_headers = headers.clone();
     let request = LoginRequest::new(method, uri, headers, &body);
     check_form_post(state.as_ref(), &viewer, &request)?;
     let phid = Phid::new(phid.as_str());
@@ -748,7 +861,22 @@ pub(crate) async fn subscription<S: WebState>(
             .iter()
             .any(|reviewer| reviewer.phid.as_str() == actor && reviewer.status != "resigned");
     if is_automatic {
-        return Err(PageError::Fallback("automatic subscriptions"));
+        // `buildErrorResponse()`'s dialog; the modern style has no such
+        // page.
+        if crate::style::Style::from_headers(&page_headers) != crate::style::Style::Phabricator {
+            return Err(PageError::Fallback("automatic subscriptions"));
+        }
+        return crate::subscriptions::error_dialog_page(
+            state.as_ref(),
+            &viewer,
+            &page_headers,
+            (
+                "Automatically Subscribed",
+                "You are automatically subscribed to this object.",
+            ),
+            format!("/D{}", revision.id),
+        )
+        .await;
     }
     let kind = if is_add {
         "subscribers.add"

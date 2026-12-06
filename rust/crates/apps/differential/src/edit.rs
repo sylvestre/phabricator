@@ -88,6 +88,7 @@ use phab_app_herald::engine::{self, Adapter, Applied, Evaluation, Rule, Subject}
 use phab_conduit::{ApiRequest, Context, Method, MethodError, MethodFuture};
 use phab_core::{Phid, PhidType, php, random};
 use phab_db::{Database, edges, rows, worker};
+pub use refusals::available_actions;
 use serde_json::{Map, Value, json};
 
 use crate::search::{self, Constraints, Order, Revisions};
@@ -166,6 +167,11 @@ const PROJECT_HAS_OBJECT: i64 = 42;
 /// no effect (`setContinueOnNoEffect()`); an edit of nothing else is left
 /// to PHP, which still saves and publishes the revision.
 const NO_EFFECT: &str = "edits without effect";
+
+/// The comment form's edit of an empty comment alone, which PHP's editor
+/// refuses as without effect (`PhabricatorApplicationTransactionNoEffectException`):
+/// the form explains it in its "Empty Comment" dialog.
+pub const EMPTY_COMMENT: &str = "empty comments";
 
 /// `DifferentialHeraldStateReasons::REASON_DRAFT`.
 const DRAFT_REASON: &str = "differential.draft";
@@ -3522,7 +3528,22 @@ async fn plan_inlines(
         inlines::plan(request, revision, &wanted.inlines, actor).await?
     };
     if wanted.empty_comment && planned.planned.is_empty() {
-        return Err(MethodError::Unsupported("empty comments"));
+        // PHP's editor finds the comment without effect: alone, the form
+        // explains it in a dialog; with the inline states the edit
+        // publishes, it asks whether to apply them.
+        let states = inline_state::Wanted {
+            explicit: &[],
+            explicit_first: false,
+        };
+        if inline_state::plan(request, revision, actor, &states)
+            .await?
+            .is_some()
+        {
+            return Err(MethodError::Unsupported(
+                "empty comments with inline states",
+            ));
+        }
+        return Err(MethodError::Unsupported(EMPTY_COMMENT));
     }
     // getLegacyRequiredCapabilities(): CAN_EDIT, or a policy exception.
     if !planned.planned.is_empty() && !can_edit(request, revision).await? {

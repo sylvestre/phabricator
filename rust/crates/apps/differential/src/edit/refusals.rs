@@ -13,11 +13,15 @@
 //!
 //! A refusal is answered when every transaction of the call is one whose
 //! validation Rust knows entirely: comments and texts without remarkup
-//! effects (which would add transactions), the review and author actions
-//! and "Close" as the defaults, a title, a summary or a test plan, a diff,
-//! and reviewers added or set as users' PHIDs. Then the errors are PHP's,
-//! all of them, in its order. Otherwise, or when the edit is valid, the
-//! editor plans it as usual, and leaves the refusals it finds to PHP.
+//! effects (which would add transactions), the review and author actions,
+//! "Close", "Commandeer" and "Reopen" as the defaults, a title, a summary
+//! or a test plan, a diff, and reviewers added or set as users' PHIDs.
+//! Then the errors are PHP's, all of them, in its order. Otherwise, or
+//! when the edit is valid, the editor plans it as usual, and leaves the
+//! refusals it finds to PHP.
+//!
+//! The same `validateAction()` tells the comment form which actions the
+//! viewer may take ([`available_actions()`]): it drops the others.
 
 use phab_conduit::{ApiRequest, MethodError, edit};
 use phab_core::{Phid, PhidType};
@@ -35,8 +39,10 @@ use crate::storage::Revision;
 enum Kind {
     Abandon,
     Close,
+    Commandeer,
     PlanChanges,
     Reclaim,
+    Reopen,
     RequestReview,
     Accept,
     Reject,
@@ -90,6 +96,8 @@ fn action(kind: &str) -> Option<Kind> {
         "request-review" => Kind::RequestReview,
         "reclaim" => Kind::Reclaim,
         "close" => Kind::Close,
+        "commandeer" => Kind::Commandeer,
+        "reopen" => Kind::Reopen,
         _ => return None,
     })
 }
@@ -336,6 +344,23 @@ fn author_error(
             "You can not close this revision because you are not the author. You can only close \
              revisions you own. You can change this behavior by adjusting the \
              \"differential.always-allow-close\" setting in Config.",
+        ),
+        // Abandoned revisions may be commandeered (PHI985).
+        Kind::Commandeer if closed && status != "abandoned" => Some(
+            "You can not commandeer this revision because it has already been closed. You can \
+             only commandeer open or abandoned revisions.",
+        ),
+        Kind::Commandeer if author => {
+            Some("You can not commandeer this revision because you are already the author.")
+        }
+        Kind::Reopen if status != "published" => Some(
+            "You can not reopen this revision because it is not closed. Only closed revisions \
+             can be reopened.",
+        ),
+        Kind::Reopen if !config.truthy("differential.allow-reopen") => Some(
+            "You can not reopen this revision because configuration prevents any revision from \
+             being reopened. You can change this behavior by adjusting the \
+             \"differential.allow-reopen\" setting in Config.",
         ),
         _ => None,
     }
@@ -584,6 +609,81 @@ async fn is_secure_member(request: &ApiRequest<'_>, actor: &str) -> Result<bool,
     }
 }
 
+/// The revision the edit applies to, its facts and the reviewers the
+/// actor has authority over; `None` when the editor can't load it (it
+/// leaves that to PHP as it would) or authority over its reviewers isn't
+/// ported (packages).
+async fn load(
+    request: &ApiRequest<'_>,
+    is_new: bool,
+    actor: &str,
+) -> Result<Option<(Revision, Facts, Vec<String>)>, MethodError> {
+    let (revision, facts) = if is_new {
+        let (mut revision, facts) = super::new_revision(request, actor);
+        // The new revision's ID is 0 until saved, which no diff names.
+        revision.id = -1;
+        (revision, facts)
+    } else {
+        let Ok(revision) = super::load_revision(request).await else {
+            return Ok(None);
+        };
+        let facts = Facts::load(&request.context.database, &revision).await?;
+        (revision, facts)
+    };
+    let reviewer_kinds = [PhidType::USER, PhidType::PROJECT];
+    if revision
+        .reviewers
+        .iter()
+        .any(|reviewer| !reviewer_kinds.contains(&reviewer.phid.phid_type()))
+    {
+        return Ok(None);
+    }
+    let authority = super::reviewer_authority(&request.context.database, &facts, actor).await?;
+    Ok(Some((revision, facts, authority)))
+}
+
+/// `isActionAvailable()` of the revision actions `kinds` (`accept`,
+/// `reopen`, ...) on the revision of the request's `objectIdentifier`, for
+/// its viewer: whether `validateAction()` passes. The comment form drops
+/// the others (they have no comment action). `None` when Rust can't tell:
+/// actions it doesn't know, revisions the editor can't load.
+pub async fn available_actions(
+    request: &ApiRequest<'_>,
+    kinds: &[&str],
+) -> Result<Option<Vec<bool>>, MethodError> {
+    let Some(actor) = request.viewer.phid.as_ref().map(Phid::as_str) else {
+        return Ok(None);
+    };
+    let Some(kinds) = kinds
+        .iter()
+        .map(|kind| action(kind))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let Some((revision, facts, authority)) = load(request, false, actor).await? else {
+        return Ok(None);
+    };
+    let target = Target {
+        revision: &revision,
+        facts: &facts,
+        authority: &authority,
+        actor,
+    };
+    let secure = kinds.contains(&Kind::RequestReview) && is_secure_member(request, actor).await?;
+    // Planning changes to a draft is refused from the web (the comment
+    // form's validation has no editor, so it fails for drafts too).
+    if target.is_draft() && kinds.contains(&Kind::PlanChanges) {
+        return Ok(None);
+    }
+    Ok(Some(
+        kinds
+            .iter()
+            .map(|kind| action_error(request, *kind, &target, secure).is_none())
+            .collect(),
+    ))
+}
+
 /// PHP's refusal of the Conduit edit of the request, when Rust knows all
 /// of its errors: `Err` with the answer. `Ok` when the edit is valid or
 /// its validation isn't ported, which the editor then plans.
@@ -602,30 +702,9 @@ pub(super) async fn check(request: &ApiRequest<'_>, is_new: bool) -> Result<(), 
     if transactions.is_empty() {
         return Ok(());
     }
-    let (revision, facts) = if is_new {
-        let (mut revision, facts) = super::new_revision(request, &actor);
-        // The new revision's ID is 0 until saved, which no diff names.
-        revision.id = -1;
-        (revision, facts)
-    } else {
-        // What the editor can't load, it leaves to PHP as it would.
-        let Ok(revision) = super::load_revision(request).await else {
-            return Ok(());
-        };
-        let facts = Facts::load(&request.context.database, &revision).await?;
-        (revision, facts)
-    };
-    // Authority over reviewers other than users and projects (packages)
-    // isn't ported.
-    let reviewer_kinds = [PhidType::USER, PhidType::PROJECT];
-    if revision
-        .reviewers
-        .iter()
-        .any(|reviewer| !reviewer_kinds.contains(&reviewer.phid.phid_type()))
-    {
+    let Some((revision, facts, authority)) = load(request, is_new, &actor).await? else {
         return Ok(());
-    }
-    let authority = super::reviewer_authority(&request.context.database, &facts, &actor).await?;
+    };
     let target = Target {
         revision: &revision,
         facts: &facts,

@@ -47,6 +47,43 @@ const SUBSCRIPTIONS_DIALOG: crate::phui::page::Application = crate::phui::page::
     help: &[],
 };
 
+/// `PhabricatorSubscriptionsEditController::buildErrorResponse()`, as a
+/// page: a dialog of `message` (text) with a "Cancel" button to the
+/// object's URI.
+pub(crate) async fn error_dialog_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (title, message): (&str, &'static str),
+    cancel_uri: String,
+) -> Result<Response, PageError> {
+    use crate::phui::views::{Crumb, Dialog, LazyHtml};
+
+    let dialog = Dialog {
+        title: title.to_owned(),
+        children: Some(LazyHtml(Arc::new(move |_| {
+            crate::diff_html::escape(message)
+        }))),
+        cancel_uri,
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
+    // The application has no URI: its crumb is a `span`.
+    let crumbs = vec![Crumb {
+        name: "Subscriptions".to_owned(),
+        href: Some(String::new()),
+        icon: Some(SUBSCRIPTIONS_DIALOG.icon.to_owned()),
+    }];
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        headers,
+        &dialog,
+        (&SUBSCRIPTIONS_DIALOG, crumbs),
+    )
+    .await
+}
+
 /// `SubscriptionListDialogBuilder` in the Phabricator style: the
 /// subscribers, users with their profile image, as a page.
 async fn phabricator_list<S: WebState>(

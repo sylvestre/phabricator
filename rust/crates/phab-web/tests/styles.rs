@@ -6267,3 +6267,137 @@ async fn all_lint_renders_in_both_styles() {
     assert_eq!(fallback_reason(&response), "lint of another owner or code");
     test_db.drop_databases().await;
 }
+
+/// A form post of Alice's in the Phabricator style, with a CSRF token of
+/// her session.
+async fn post_as_alice(test_db: &TestDatabase, path: &str, pairs: &[(&str, &str)]) -> Response {
+    let phab_auth::Outcome::Done(key) =
+        phab_auth::csrf::load_key(test_db.database()).await.unwrap()
+    else {
+        panic!("no CSRF key");
+    };
+    // The column is `binary(64)`: a secret of 64 bytes reads back as it is.
+    let account_secret = "a".repeat(64);
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET accountSecret = '{account_secret}' WHERE phid = \
+             '{ALICE_PHID}'"
+        ))
+        .await;
+    let secret = phab_auth::csrf::CsrfSecret::for_session(
+        &phab_core::Phid::new(ALICE_PHID),
+        &account_secret,
+        &session_key("alice-token"),
+    );
+    let token = phab_auth::csrf::new_token(&secret, &key, NOW).unwrap();
+    let mut pairs = pairs.to_vec();
+    pairs.extend([("__form__", "1"), ("__csrf__", token.as_str())]);
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish();
+    let mut config = Config::default();
+    config.push_layer(
+        "test",
+        serde_json::Map::from_iter([
+            ("phabricator.base-uri".to_owned(), serde_json::json!(BASE)),
+            (
+                "security.alternate-file-domain".to_owned(),
+                serde_json::json!(BASE),
+            ),
+            ("phabricator.timezone".to_owned(), serde_json::json!("UTC")),
+        ]),
+    );
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    phab_web::router::<State>()
+        .layer(axum::Extension(Arc::clone(&state)))
+        .with_state(state)
+        .oneshot(
+            Request::post(path)
+                .header(header::COOKIE, ALICE)
+                .header(header::HOST, "phabricator.test")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn refused_revision_forms_render_phps_dialogs() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Alice can't accept her own revision: the comment form drops the
+    // action, and an empty comment alone has no effect.
+    let response = post_as_alice(
+        &test_db,
+        "/differential/revision/edit/1/comment/",
+        &[
+            (
+                "editengine.actions",
+                r#"[{"type":"accept","value":true,"initialValue":null}]"#,
+            ),
+            ("comment", ""),
+            ("comment_metadata", "{}"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers().get(FALLBACK_HEADER)
+    );
+    let page = text(response).await;
+    for expected in [
+        "<title>Empty Comment</title>",
+        r#"<span class="phui-crumb-name"> Differential</span> </a>"#,
+        concat!(
+            r#"<form method="POST" class="aphront-dialog-view " role="dialog" "#,
+            r#"data-sigil="jx-dialog">"#
+        ),
+        concat!(
+            r#"<span class="phui-header-header">Empty Comment</span></div>"#,
+            r#"<div class="phui-header-col3"></div></div></h1></div></div>"#,
+            r#"<div class="aphront-dialog-body grouped"><ul class="remarkup-list">"#,
+            r#"<li class="remarkup-list-item">You can not post an empty comment.</li></ul>"#,
+            r#"</div><div class="aphront-dialog-tail grouped"><a href="/D1" "#,
+            r#"class="button button-grey" name="__cancel__" "#,
+            r#"data-sigil="jx-workflow-button" data-meta="0_0">Cancel</a></div></form>"#,
+        ),
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    // She is subscribed to it as its author.
+    let response = post_as_alice(&test_db, "/subscriptions/add/PHID-DREV-one/", &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    for expected in [
+        "<title>Automatically Subscribed</title>",
+        concat!(
+            r#"<span href="" class="phui-crumb-view phui-crumb-has-icon">"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-puzzle-piece" "#,
+        ),
+        concat!(
+            r#"<div class="aphront-dialog-body grouped">You are automatically subscribed to "#,
+            r#"this object.</div><div class="aphront-dialog-tail grouped"><a href="/D1" "#,
+        ),
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    let sql = format!(
+        "SELECT COUNT(*) AS n FROM `{}_differential`.differential_transaction",
+        test_db.database().namespace()
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .fetch_one(test_db.database().pool())
+        .await
+        .unwrap();
+    assert_eq!(phab_db::rows::int(&row, "n").unwrap(), 0);
+    test_db.drop_databases().await;
+}

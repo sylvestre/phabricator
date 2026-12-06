@@ -534,7 +534,11 @@ pub(crate) async fn submit<S: WebState>(
             return Ok(see_other(&format!("/D{id}")));
         };
         return match web_edit::comment(state.as_ref(), &viewer, id, comment.clone()).await {
-            Ok(()) => Ok(see_other(&format!("/D{id}"))),
+            Ok(web_edit::Posted::Saved) => Ok(see_other(&format!("/D{id}"))),
+            // PHP explains it.
+            Ok(web_edit::Posted::EmptyComment) => {
+                post_to_php(state.as_ref(), &viewer, id, &comment).await
+            }
             Err(PageError::Fallback(reason)) => {
                 tracing::info!(reason, "comment form left to PHP");
                 post_to_php(state.as_ref(), &viewer, id, &comment).await
