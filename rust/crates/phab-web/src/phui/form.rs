@@ -118,6 +118,12 @@ pub(crate) enum Control {
         name: String,
         boxes: Vec<(String, CheckboxLabel, bool)>,
     },
+    /// `AphrontFormCheckboxControl` whose boxes have their own names:
+    /// name, value, label and whether it is checked, for each box.
+    NamedCheckboxes {
+        label: String,
+        boxes: Vec<(String, String, CheckboxLabel, bool)>,
+    },
     /// `AphrontFormDateControl` of an optional date which is off: the
     /// day and time it starts at (today, `12:00 AM`) in the viewer's
     /// formats.
@@ -271,6 +277,8 @@ pub(crate) enum CheckboxLabel {
     Shade { color: String, name: String },
     /// Text.
     Text(String),
+    /// HTML.
+    Html(String),
 }
 
 impl CheckboxLabel {
@@ -284,6 +292,7 @@ impl CheckboxLabel {
                 )
             }
             Self::Text(text) => escape(text),
+            Self::Html(html) => html.clone(),
             Self::Shade { color, name } => {
                 resources.require("phui-tag-view-css");
                 let core = phutil_tag(
@@ -318,6 +327,7 @@ impl Control {
             | Self::Tokenizer { label, .. }
             | Self::Select { label, .. }
             | Self::Checkboxes { label, .. }
+            | Self::NamedCheckboxes { label, .. }
             | Self::Date { label, .. }
             | Self::SelectGroups { label, .. }
             | Self::Static { label, .. }
@@ -353,7 +363,9 @@ impl Control {
             Self::File { .. } => "aphront-form-file-text",
             Self::Handles { .. } => "aphront-form-control-handles",
             Self::Divider => "aphront-form-control-divider",
-            Self::Checkboxes { .. } => "aphront-form-control-checkbox",
+            Self::Checkboxes { .. } | Self::NamedCheckboxes { .. } => {
+                "aphront-form-control-checkbox"
+            }
             Self::Date { .. } => "aphront-form-control-date",
             Self::Submit { .. } | Self::SubmitCancel { .. } | Self::SubmitCancelText { .. } => {
                 "aphront-form-control-submit"
@@ -676,9 +688,24 @@ impl Control {
                     Some(&rendered),
                 )
             }
-            Self::Checkboxes { name, boxes, .. } => {
+            Self::Checkboxes { .. } | Self::NamedCheckboxes { .. } => {
+                let boxes: Vec<(&str, &str, &CheckboxLabel, bool)> = match self {
+                    Self::Checkboxes { name, boxes, .. } => boxes
+                        .iter()
+                        .map(|(value, label, checked)| {
+                            (name.as_str(), value.as_str(), label, *checked)
+                        })
+                        .collect(),
+                    Self::NamedCheckboxes { boxes, .. } => boxes
+                        .iter()
+                        .map(|(name, value, label, checked)| {
+                            (name.as_str(), value.as_str(), label, *checked)
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
                 let mut rows = String::new();
-                for (value, label, checked) in boxes {
+                for (name, value, label, checked) in boxes {
                     let id = resources.unique_id();
                     let checkbox = phutil_tag(
                         "input",

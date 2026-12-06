@@ -1379,6 +1379,8 @@ pub(crate) struct ObjectItem {
     pub(crate) actions: Vec<ListItem>,
     /// `setSideColumn()` of a `PHUIButtonBarView`: its buttons.
     pub(crate) side_buttons: Vec<Button>,
+    /// `setSideColumn()` of a single `PHUIButtonView`.
+    pub(crate) side_button: Option<Button>,
     /// `newMapView()`: the property lists, in a grid after the
     /// attributes.
     pub(crate) map_views: Vec<Vec<super::fuel::MapItem>>,
@@ -1638,12 +1640,19 @@ impl ObjectItem {
                 &format!("{icons}{}", bylines.unwrap_or_default()),
             )
         });
-        let column3 = (!self.side_buttons.is_empty()).then(|| {
-            div(
+        let column3 = if self.side_buttons.is_empty() {
+            self.side_button.as_ref().map(|button| {
+                div(
+                    "phui-oi-col2 phui-oi-side-column",
+                    &button.render(resources),
+                )
+            })
+        } else {
+            Some(div(
                 "phui-oi-col2 phui-oi-side-column",
                 &button_bar(resources, &self.side_buttons),
-            )
-        });
+            ))
+        };
         let table = div(
             "phui-oi-table",
             &div(

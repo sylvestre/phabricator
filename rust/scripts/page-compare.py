@@ -449,12 +449,20 @@ DASHBOARD_VIEW_PAGES = [f"/W{id}" for id in range(1, 6)] + [
 COMMIT_LIST_PAGES = ["/diffusion/commit/"] + [
     f"/diffusion/commit/query/{key}/" for key in ("active", "authored", "audited", "all")]
 
-# The survey's rows ported on 2026-12-09, for every viewer.
+# Survey row 21: the lists of applications (the launcher, by group) and
+# Conduit methods (by application name, with their statuses).
+APPLICATION_LIST_PAGES = [
+    "/applications/", "/applications/query/launcher/", "/applications/query/all/",
+    "/conduit/", "/conduit/query/modern/", "/conduit/query/all/",
+]
+
+# The survey's rows ported on 2026-12-09 and later, for every viewer.
 LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES
                       + DOCUMENT_PAGES + EMPTY_LIST_PAGES
                       + ["/diffusion/external/?id=0123456789ab"]
                       + DASHBOARD_VIEW_PAGES + COMMIT_LIST_PAGES
-                      + ["/diffusion/2/clone/", "/diffusion/2/compare/"])
+                      + ["/diffusion/2/clone/", "/diffusion/2/compare/"]
+                      + APPLICATION_LIST_PAGES)
 
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):

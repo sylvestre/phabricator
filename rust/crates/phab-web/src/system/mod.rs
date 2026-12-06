@@ -17,6 +17,7 @@ pub(crate) mod help;
 pub(crate) mod home;
 pub(crate) mod mail;
 pub(crate) mod object;
+mod phabricator_lists;
 pub(crate) mod policy;
 pub(crate) mod readonly;
 pub(crate) mod search;

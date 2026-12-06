@@ -9,7 +9,8 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web::has_named_queries;
 use phab_policy::ApplicationPolicies;
 
@@ -19,6 +20,7 @@ use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::response::Page;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// `PhabricatorConduitApplication`.
@@ -30,7 +32,7 @@ const ENGINE: &str = "PhabricatorConduitSearchEngine";
 /// `PhabricatorConduitMethodQuery` as the viewer: methods of installed
 /// applications they can see, not internal, with the statuses of the
 /// query.
-async fn visible_methods<S: WebState>(
+pub(super) async fn visible_methods<S: WebState>(
     state: &S,
     viewer: &WebUser,
     deprecated: bool,
@@ -92,29 +94,59 @@ pub(super) async fn methods_where<S: WebState>(
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator_lists::methods(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            uri.query(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     if has_named_queries(state.database(), &viewer.user.phid, ENGINE).await? {
         return Err(PageError::Fallback("saved method queries"));
     }
-    render_list(state.as_ref(), &viewer, "modern", &uri).await
+    render_list(state.as_ref(), &viewer, "modern", &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// `GET /conduit/query/<key>/`.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator_lists::methods(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            uri.query(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     let key = match key.as_str() {
         "modern" => "modern",
         "all" => "all",
         _ => return Err(PageError::Fallback("a saved method query")),
     };
-    render_list(state.as_ref(), &viewer, key, &uri).await
+    render_list(state.as_ref(), &viewer, key, &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// The icon and label of a method's status, if it isn't stable.

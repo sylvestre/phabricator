@@ -6,7 +6,8 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web::has_named_queries;
 use phab_policy::{ApplicationPolicies, Capability};
 
@@ -17,6 +18,7 @@ use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::response::Page;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// `PhabricatorApplicationsApplication`.
@@ -37,41 +39,70 @@ fn navigation(current: &str) -> Vec<Link> {
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator_lists::applications(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            uri.query(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     if has_named_queries(state.database(), &viewer.user.phid, ENGINE).await? {
         return Err(PageError::Fallback("saved application queries"));
     }
-    render_list(state.as_ref(), &viewer, "launcher", &uri).await
+    render_list(state.as_ref(), &viewer, "launcher", &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// `GET /applications/query/<key>/`.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::phabricator_lists::applications(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            uri.query(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     let key = match key.as_str() {
         "launcher" => "launcher",
         "all" => "all",
         _ => return Err(PageError::Fallback("a saved application query")),
     };
-    render_list(state.as_ref(), &viewer, key, &uri).await
+    render_list(state.as_ref(), &viewer, key, &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
-/// The applications of a query, as `PhabricatorApplicationQuery` filters
-/// them: listed, the launcher's installed and launchable, and visible to
-/// the viewer.
-async fn render_list<S: WebState>(
+/// The applications of a builtin query, as `PhabricatorApplicationQuery`
+/// filters them (listed, the launcher's installed and launchable, and
+/// visible to the viewer) and `renderResultList()` groups them: by group
+/// for the launcher, the name of each group, in one group otherwise.
+pub(crate) async fn listed<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    key: &'static str,
-    uri: &Uri,
-) -> Result<Page<SystemPage>, PageError> {
-    no_query(uri)?;
+    key: &str,
+) -> Result<Vec<(&'static str, Vec<&'static Application>)>, PageError> {
     let policies = ApplicationPolicies::from_config(state.config());
     let mut applications: Vec<&Application> = catalog::applications()
         .iter()
@@ -116,7 +147,18 @@ async fn render_list<S: WebState>(
     } else {
         vec![("", applications)]
     };
+    Ok(groups)
+}
 
+async fn render_list<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    key: &'static str,
+    uri: &Uri,
+) -> Result<Page<SystemPage>, PageError> {
+    no_query(uri)?;
+    let policies = ApplicationPolicies::from_config(state.config());
+    let groups = listed(state, viewer, key).await?;
     let title = if key == "launcher" {
         "Launcher"
     } else {

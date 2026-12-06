@@ -261,7 +261,7 @@ async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
         return;
     };
     for cookie in [ALICE, "phsid=alice-token; phab_style=phabricator"] {
-        let response = get(&test_db, "/applications/", Some(cookie)).await;
+        let response = get(&test_db, "/conduit/log/", Some(cookie)).await;
         assert_eq!(
             fallback_reason(&response),
             "a page without its Phabricator style"
@@ -274,16 +274,16 @@ async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
         "a page without its Phabricator style"
     );
     // Other fallbacks keep their reason.
-    let response = get(&test_db, "/applications/", None).await;
+    let response = get(&test_db, "/conduit/log/", None).await;
     assert_eq!(fallback_reason(&response), "logged out");
 
-    let response = get(&test_db, "/applications/", Some(ALICE_MODERN)).await;
+    let response = get(&test_db, "/conduit/log/", Some(ALICE_MODERN)).await;
     let status = response.status();
     let page = text(response).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(
         page.contains(
-            r#"<a href="/rust-ui/style/phabricator?next=%2Fapplications%2F">Switch to the Phabricator style</a>"#
+            r#"<a href="/rust-ui/style/phabricator?next=%2Fconduit%2Flog%2F">Switch to the Phabricator style</a>"#
         ),
         "{page}"
     );
@@ -5597,3 +5597,45 @@ async fn the_chrome_shows_footers_fonts_and_unverified_addresses() {
     test_db.drop_databases().await;
 }
 
+#[tokio::test]
+async fn the_application_and_method_lists_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    assert_both_styles(
+        &test_db,
+        "/applications/",
+        "\u{f04} Query: Launcher",
+        &[
+            r#"<option selected="selected" value="true">Show Installed Applications</option>"#,
+            r#"<h1 class="phui-oi-list-header">Core Applications</h1><ul class="phui-oi-list-view ">"#,
+            r#"<a href="/differential/"><div class="phui-oi-image-icon"><span class="visual-only phui-icon-view phui-font-fa fa-cog" data-meta="0_"#,
+            r#"<a href="/differential/" class="phui-oi-link" title="Differential">Differential</a></div><div class="phui-oi-content"><ul class="phui-oi-attributes"><li class="phui-oi-attribute">Pre-Commit Review</li></ul></div></div><div class="phui-oi-col2 phui-oi-side-column"><a class="button button-grey has-icon has-text phui-button-default " href="/applications/view/PhabricatorDifferentialApplication/" role="button">"#,
+            r#"<h1 class="phui-oi-list-header">Developer Tools</h1>"#,
+            r"\/dashboard\/panel\/install\/PhabricatorAppSearchEngine\/launcher\/",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/applications/query/all/",
+        &[r#"<div class="phui-oi-name"><a href="/conduit/" class="phui-oi-link" title="Conduit">Conduit</a>"#],
+    )
+    .await;
+    assert_both_styles(
+        &test_db,
+        "/conduit/query/all/",
+        "\u{21f5} Query: All Methods",
+        &[
+            r#"<input id="UQ0_7" type="checkbox" name="isDeprecated" value="1" checked="checked" /></td><th><label for="UQ0_7"><strong>Deprecated Methods</strong>: Show old methods"#,
+            r#"<ul class="phui-oi-list-view "><h1 class="phui-oi-list-header">conduit</h1>"#,
+            r#"<a href="/conduit/method/conduit.ping/" class="phui-oi-link" title="conduit.ping">conduit.ping</a>"#,
+            r#"<span class="phui-oi-icon-label">Deprecated</span>"#,
+            r#"<span class="phui-list-item-name">Call Logs</span>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/conduit/query/nope/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a saved search query");
+    test_db.drop_databases().await;
+}
