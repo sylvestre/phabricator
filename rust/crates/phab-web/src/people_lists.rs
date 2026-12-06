@@ -596,8 +596,12 @@ pub(crate) async fn manage<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
-    uri: Uri,
-) -> Result<Page<ManagePage>, PageError> {
+    (uri, style, headers): (Uri, crate::style::Style, axum::http::HeaderMap),
+) -> Result<axum::response::Response, PageError> {
+    if style == crate::style::Style::Phabricator {
+        return crate::people_profile::manage(state.as_ref(), &viewer, &headers, id, uri.query())
+            .await;
+    }
     viewer
         .require_application(&*state, application::PEOPLE)
         .await?;
@@ -639,5 +643,6 @@ pub(crate) async fn manage<S: WebState>(
         actions,
         user_name: user.user_name,
         real_name: user.real_name,
-    }))
+    })
+    .into_response())
 }

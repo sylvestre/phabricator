@@ -1030,6 +1030,57 @@ async fn feed_stories_show_the_version_of_edited_comments_php_cached() {
 }
 
 #[tokio::test]
+async fn profile_commits_and_manage_pages_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    // Bob's commits: none.
+    assert_page_contains(
+        &test_db,
+        "/people/commits/5/",
+        &[
+            "<title>\u{265f} Recent Commits \u{b7} bob</title>",
+            r#"<a href="/people/commits/5/" class="phui-list-item-href" data-sigil="">"#,
+            r#"<span class="phui-crumb-name"> Recent Commits</span>"#,
+            r#"<div class="phui-two-column-content phui-two-column-footer"><table class="diffusion-commit-graph-table"></table></div>"#,
+        ],
+    )
+    .await;
+    // Bob's "Manage" page, as alice sees it.
+    assert_page_contains(
+        &test_db,
+        "/people/manage/5/",
+        &[
+            "<title>\u{265f} Manage User \u{b7} bob</title>",
+            r##"<a class="button button-grey has-icon has-text phui-button-default phui-mobile-menu msl phui-header-action-link" href="#" role="button" data-sigil="phui-dropdown-menu""##,
+            r#"<li id="UQ0_3" class="phabricator-action-view phabricator-action-view-disabled phabricator-action-view-href action-has-icon" style=""><a href="/people/editprofile/5/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+            r#"<a href="/people/disable/5/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+            r#"<a href="/flag/edit/PHID-USER-gjsswwcaxvzc2p3qhkkk/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+            r#"<div class="phui-curtain-panel-header">Referenced Files</div>"#,
+            r#"<span class="phui-header-header">Details</span>"#,
+            r#"<dt class="phui-property-list-key">User Since </dt>"#,
+            r#"<div class="phui-timeline-event-view phui-timeline-spacer"></div><div class="phui-timeline-event-view the-worlds-end"></div>"#,
+        ],
+    )
+    .await;
+    // Users with transactions are PHP's.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-USER-rename01', '{ALICE_PHID}', '{BOB_PHID}', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'user.rename', '\"bobby\"', '\"bob\"', '{{}}', '{{}}', \
+               1, 1)"
+        ))
+        .await;
+    let response = get(&test_db, "/people/manage/5/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a user with transactions");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn user_profiles_render_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;

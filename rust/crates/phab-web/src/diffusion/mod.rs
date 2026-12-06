@@ -19,7 +19,7 @@ mod browse_page;
 mod change;
 mod commit;
 mod commit_edit;
-mod commit_list;
+pub(crate) mod commit_list;
 mod commit_page;
 mod commits;
 mod compare;

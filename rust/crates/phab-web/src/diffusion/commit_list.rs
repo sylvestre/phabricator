@@ -14,6 +14,7 @@
 //! aren't users and users PHP marks as away are PHP's.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use askama::Template;
@@ -376,9 +377,12 @@ pub(crate) async fn user_commits<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
-    uri: Uri,
-) -> Result<Page<UserCommits>, PageError> {
+    (uri, style, headers): (Uri, Style, HeaderMap),
+) -> Result<Response, PageError> {
     let state = state.as_ref();
+    if style == Style::Phabricator {
+        return crate::people_profile::commits(state, &viewer, &headers, id, uri.query()).await;
+    }
     viewer
         .require_application(state, phab_policy::application::PEOPLE)
         .await?;
@@ -406,7 +410,8 @@ pub(crate) async fn user_commits<S: WebState>(
         user_name: user.user_name,
         real_name: user.real_name,
         items,
-    }))
+    })
+    .into_response())
 }
 
 async fn query_page<S: WebState>(
@@ -881,13 +886,98 @@ fn render_name(resources: &mut Resources, name: &str) -> String {
     escape(name)
 }
 
+/// The commits of a user's profile
+/// (`PhabricatorPeopleProfileCommitsController::buildCommitsView()`): a
+/// `DiffusionCommitGraphView` of their newest commits, without a
+/// repository nor auditors, loaded.
+pub(crate) struct UserCommitGraph {
+    listed: Vec<ListedCommit>,
+    context: Context,
+    handles: FuelHandles,
+}
+
+impl UserCommitGraph {
+    /// The newest commits `author` wrote, as the viewer sees them.
+    pub(crate) async fn load<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        author: &Phid,
+    ) -> Result<Self, PageError> {
+        let scope = Scope::new(state, viewer);
+        let query = ListQuery::ByAuthor(author.clone());
+        let (listed, _) =
+            commit_search::list_page(&scope.request(), &query, USER_COMMIT_LIMIT, None)
+                .await
+                .map_err(method_error)?;
+        let context = Context::load(state, viewer, &listed).await?;
+        let handles = FuelHandles::load(state, viewer, &context, &listed).await?;
+        Ok(Self {
+            listed,
+            context,
+            handles,
+        })
+    }
+
+    /// `DiffusionCommitGraphView::render()` without parents: a row per
+    /// commit, its item in a flush list, with the date's header on the
+    /// first commit of each day (`newObjectItemRows()`).
+    pub(crate) fn render(
+        &self,
+        resources: &mut Resources,
+        chrome: &crate::phui::page::Chrome,
+    ) -> Result<String, PageError> {
+        resources.require("diffusion-css");
+        let commits: Vec<&ListedCommit> = self.listed.iter().collect();
+        let items = phui_items(resources, &self.context, &self.handles, &commits, false)?;
+        let mut epochs = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for listed in &self.listed {
+            if seen.insert(listed.identifier.as_str()) {
+                let commit = self
+                    .context
+                    .commits
+                    .get(&listed.phid)
+                    .ok_or(PageError::Fallback("a commit which vanished"))?;
+                epochs.push(commit.epoch);
+            }
+        }
+        let mut last_date = None;
+        let mut rows = String::new();
+        for (epoch, item) in epochs.into_iter().zip(items) {
+            let date = chrome.date(epoch);
+            let header = (last_date.as_ref() != Some(&date)).then(|| date.clone());
+            last_date = Some(date);
+            let list = ObjectList {
+                items: vec![item],
+                flush: true,
+                header,
+                ..ObjectList::default()
+            }
+            .render(resources);
+            let _ = write!(
+                rows,
+                "<tr><td class=\"diffusion-commit-graph-content-cell\">{list}</td></tr>"
+            );
+        }
+        Ok(format!(
+            "<table class=\"diffusion-commit-graph-table\">{rows}</table>"
+        ))
+    }
+}
+
 /// `DiffusionCommitGraphView::newObjectItemViews()` of a list's commits,
-/// without a repository: the items, whose raw author names render now.
+/// without a repository: the items, whose raw author names render now,
+/// with their auditors (`setShowAuditors()`) or not.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the item's actions, then its maps, as PHP builds them"
+)]
 fn phui_items(
     resources: &mut Resources,
     context: &Context,
     handles: &FuelHandles,
     listed: &[&ListedCommit],
+    show_auditors: bool,
 ) -> Result<Vec<ObjectItem>, PageError> {
     let mut order: Vec<&str> = Vec::new();
     let mut by_hash: HashMap<&str, &ListedCommit> = HashMap::new();
@@ -979,13 +1069,17 @@ fn phui_items(
             header_html: (!imported).then(|| commit.description_html()),
             href: Some(listed.repository.commit_uri(&listed.identifier)),
             disabled: commit.has_flags(commits::IMPORTED_UNREACHABLE),
-            map_views: vec![
-                vec![MapItem {
-                    name: "Auditors".to_owned(),
-                    value: auditors,
-                }],
-                properties,
-            ],
+            map_views: if show_auditors {
+                vec![
+                    vec![MapItem {
+                        name: "Auditors".to_owned(),
+                        value: auditors,
+                    }],
+                    properties,
+                ]
+            } else {
+                vec![properties]
+            },
             menu,
             ..ObjectItem::default()
         });
@@ -1032,7 +1126,7 @@ pub(crate) async fn phabricator<S: WebState>(
         for (name, no_data, indexes) in bucket_groups(&listed, &context.audits, &viewer.user.phid) {
             let commits: Vec<&ListedCommit> = indexes.iter().map(|&index| &listed[index]).collect();
             lists.push(ObjectList {
-                items: phui_items(&mut resources, &context, &handles, &commits)?,
+                items: phui_items(&mut resources, &context, &handles, &commits, true)?,
                 header: Some(name.to_owned()),
                 no_data: Some(no_data.to_owned()),
                 ..ObjectList::default()
@@ -1041,7 +1135,7 @@ pub(crate) async fn phabricator<S: WebState>(
     } else {
         let commits: Vec<&ListedCommit> = listed.iter().collect();
         lists.push(ObjectList {
-            items: phui_items(&mut resources, &context, &handles, &commits)?,
+            items: phui_items(&mut resources, &context, &handles, &commits, true)?,
             no_data: Some("No commits found.".to_owned()),
             ..ObjectList::default()
         });

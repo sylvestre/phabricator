@@ -206,6 +206,17 @@ impl ProfileFrame {
         resources: &mut Resources,
         viewer: &WebUser,
     ) -> Result<String, PageError> {
+        self.header_with_actions(resources, viewer, None)
+    }
+
+    /// [`Self::header()`] of a page with a curtain, whose actions the
+    /// header's "Actions" button shows on small screens.
+    pub(crate) fn header_with_actions(
+        &self,
+        resources: &mut Resources,
+        viewer: &WebUser,
+        action_list_id: Option<String>,
+    ) -> Result<String, PageError> {
         let user = &self.user;
         let (status_icon, status_color, status_name) = if user.is_disabled {
             ("fa-ban".to_owned(), "red", "Disabled".to_owned())
@@ -232,6 +243,7 @@ impl ProfileFrame {
                 can_edit.then(|| format!("/people/picture/{}/", user.id)),
             )),
             classes: vec!["people-profile-header".to_owned()],
+            action_list_id,
             tags: header_tags(user),
             status: Some(Tag {
                 name: status_name,
@@ -581,6 +593,316 @@ pub(crate) async fn render<S: WebState>(
 /// (`PhabricatorPeopleProfileRevisionsController`): the profile's header
 /// and menu around the user's latest revisions the viewer sees
 /// (`DifferentialRevisionListView`).
+/// `/people/manage/<id>/` in the Phabricator style
+/// (`PhabricatorPeopleProfileManageController`): the profile's header, the
+/// curtain (`buildCurtain()` and the flag's action, the "Referenced
+/// Files" panel), the custom fields' "Details" and the user's
+/// transactions. Users with transactions, a blurb, files or a flag of the
+/// viewer go to PHP.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP builds the page in one method, whose order the metadata follows"
+)]
+pub(crate) async fn manage<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: i64,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    use crate::phui::views::{Action, ObjectBox, property_list};
+
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("a query string"));
+    }
+    viewer.require_application(state, PEOPLE.class).await?;
+    let database = state.database();
+    let config = state.config();
+    let user = phab_auth::user::load_user_by_id(database, id)
+        .await?
+        .ok_or(PageError::NotFound)?;
+    let frame = ProfileFrame::load(state, viewer, user).await?;
+    let user = &frame.user;
+    if !frame.user_profile.blurb.is_empty() {
+        return Err(PageError::Fallback("a blurb"));
+    }
+    if has_transactions(state, &user.phid).await? {
+        return Err(PageError::Fallback("a user with transactions"));
+    }
+    crate::object_curtain::refuse_files_and_flags(state, viewer, &user.phid).await?;
+    let usable = viewer
+        .can_see_applications(
+            state,
+            &["PhabricatorFilesApplication", "PhabricatorFlagsApplication"],
+        )
+        .await?;
+    if usable.iter().any(|usable| !usable) {
+        return Err(PageError::Fallback("viewers who can't use files or flags"));
+    }
+    let installed = match viewer
+        .require_application(state, "PhabricatorCalendarApplication")
+        .await
+    {
+        Ok(()) | Err(PageError::PolicyDenied) => true,
+        Err(PageError::NotFound) => false,
+        Err(other) => return Err(other),
+    };
+    let date_created = profile::date_created(database, &user.phid)
+        .await?
+        .ok_or(PageError::Fallback("a user Rust can't load"))?;
+    let reviewed =
+        phab_app_differential::storage::load_open_revisions_reviewed_by(database, &user.phid)
+            .await?;
+    let reviewed = phab_app_differential::storage::visible_revisions(
+        database,
+        config,
+        &viewer.user.viewer(),
+        reviewed,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let review_queue = crate::people::review_queue_length(&reviewed, &user.phid);
+    let context = crate::web_edit::context(state);
+    let request = crate::web_edit::request(state, &context, viewer, serde_json::Map::new());
+    let has_disable = phab_app_people::can_disable_users(&request)
+        .await
+        .map_err(crate::harbormaster::method_error)?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    // `buildProfileHeader()`, then `newCurtainView()`, which gives the
+    // action list its ID.
+    resources.require("project-view-css");
+    let action_list_id = resources.unique_id();
+    // `newNavigation()`: the picture item.
+    resources.require("people-picture-menu-item-css");
+
+    // `PHUITwoColumnView`: the property section, the timeline, the
+    // curtain, then the header.
+    let user_phid = user.phid.as_str().to_owned();
+    let mut properties = vec![(
+        "User Since",
+        escape(&format!(
+            "{} ({})",
+            chrome.datetime(date_created),
+            profile::relative_time(state.now() - date_created, 2)
+        )),
+    )];
+    let roles = profile::roles(user);
+    if !roles.is_empty() {
+        properties.push(("Roles", escape(&roles.join(", "))));
+    }
+    // `PhabricatorUserStatusField`, with Calendar installed.
+    if installed && !user.is_disabled {
+        properties.push((
+            "Availability",
+            r#"<div class="">Available</div>"#.to_owned(),
+        ));
+    }
+    properties.push((
+        "Review Queue",
+        format!(
+            "<a href=\"/differential/?responsiblePHIDs%5B0%5D={user_phid}\
+             &statuses%5B0%5D=open()&order=newest&bucket=action\">{review_queue}</a>"
+        ),
+    ));
+    let mut details = ObjectBox::new();
+    details.header = Some(Header::new("Details"));
+    details.background = Some("phui-box-blue-property".to_owned());
+    details.children =
+        Box::new(move |resources: &mut Resources| property_list(resources, &properties));
+    let mut main = details.render(&mut resources);
+    // `buildTransactionTimeline()` of no transactions, terminated.
+    main.push_str(&crate::phui::timeline::render(
+        &mut resources,
+        &chrome,
+        &[],
+        &serde_json::json!([]),
+        true,
+    ));
+
+    // `buildCurtain()`, then the flags' listener.
+    let is_self = user.phid == viewer.user.phid;
+    let can_edit = is_self;
+    let is_admin = viewer.user.is_admin;
+    let can_admin = is_admin && !is_self;
+    let can_disable = has_disable && !is_self;
+    let can_welcome = is_admin && !user.is_disabled;
+    let edit_action = |name: &str, icon: &str, uri: String| Action {
+        icon: Some(icon.to_owned()),
+        disabled: !can_edit,
+        workflow: !can_edit,
+        ..Action::link(name, uri)
+    };
+    let workflow_action = |name: &str, icon: &str, uri: String, enabled: bool| Action {
+        icon: Some(icon.to_owned()),
+        disabled: !enabled,
+        workflow: true,
+        ..Action::link(name, uri)
+    };
+    let (empower_name, empower_icon) = if user.is_admin {
+        ("Remove Administrator", "fa-arrow-circle-o-down")
+    } else {
+        ("Make Administrator", "fa-arrow-circle-o-up")
+    };
+    let (disable_name, disable_icon) = if user.is_disabled {
+        ("Enable User", "fa-check-circle-o")
+    } else {
+        ("Disable User", "fa-ban")
+    };
+    let actions = vec![
+        edit_action(
+            "Edit Profile",
+            "fa-pencil",
+            format!("/people/editprofile/{id}/"),
+        ),
+        edit_action(
+            "Edit Profile Picture",
+            "fa-picture-o",
+            format!("/people/picture/{id}/"),
+        ),
+        edit_action(
+            "Edit Settings",
+            "fa-wrench",
+            format!("/settings/user/{}/", user.user_name),
+        ),
+        workflow_action(
+            empower_name,
+            empower_icon,
+            format!("/people/empower/{id}/"),
+            can_admin,
+        ),
+        workflow_action(
+            "Change Username",
+            "fa-tag",
+            format!("/people/rename/{id}/"),
+            is_admin,
+        ),
+        workflow_action(
+            "Send Welcome Email",
+            "fa-envelope",
+            format!("/people/welcome/{id}/"),
+            can_welcome,
+        ),
+        Action::divider(),
+        workflow_action(
+            disable_name,
+            disable_icon,
+            format!("/people/disable/{id}/"),
+            can_disable,
+        ),
+        workflow_action(
+            "Delete User",
+            "fa-times",
+            format!("/people/delete/{id}/"),
+            can_admin,
+        ),
+        Action::divider(),
+        Action {
+            icon: Some("fa-flag".to_owned()),
+            workflow: true,
+            ..Action::link("Flag For Later", format!("/flag/edit/{user_phid}/"))
+        },
+    ];
+    let files = crate::object_curtain::ref_list(&mut resources, "");
+    let side = crate::phui::views::curtain(
+        &mut resources,
+        &action_list_id,
+        &actions,
+        &[("Referenced Files".to_owned(), files)],
+    );
+    let header = frame.header_with_actions(&mut resources, viewer, Some(action_list_id))?;
+    let body = crate::phui::views::two_column(
+        &mut resources,
+        &["project-view-home", "project-view-people-home"],
+        &main,
+        &side,
+        &header,
+    );
+    let page = frame.page(
+        format!("Manage User \u{b7} {}", user.user_name),
+        ("Manage", Some("Manage")),
+        crate::people_search::navigation(viewer.user.is_admin),
+    );
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(page::html_response(config, headers, state.now(), html))
+}
+
+/// Whether the user has transactions (`PhabricatorUserTransaction`).
+async fn has_transactions<S: WebState>(state: &S, user: &Phid) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE objectPHID = ? LIMIT 1",
+        database.table("user", "user_transaction")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(user.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .is_some())
+}
+
+/// `/people/commits/<id>/` in the Phabricator style
+/// (`PhabricatorPeopleProfileCommitsController`): the profile's header and
+/// the user's newest commits (`DiffusionCommitGraphView`).
+pub(crate) async fn commits<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: i64,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("a query string"));
+    }
+    viewer.require_application(state, PEOPLE.class).await?;
+    let user = phab_auth::user::load_user_by_id(state.database(), id)
+        .await?
+        .ok_or(PageError::NotFound)?;
+    // `isClassInstalledForViewer()`, or a 404.
+    if !crate::harbormaster::can_use(state, viewer, "PhabricatorDiffusionApplication").await? {
+        return Err(PageError::NotFound);
+    }
+    let frame = ProfileFrame::load(state, viewer, user).await?;
+    let graph =
+        crate::diffusion::commit_list::UserCommitGraph::load(state, viewer, &frame.user.phid)
+            .await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    // `buildProfileHeader()`, then `newNavigation()`'s picture item.
+    resources.require("project-view-css");
+    resources.require("people-picture-menu-item-css");
+    // The graph renders with the page, after its packages.
+    Chrome::will_render(&mut resources);
+    let footer = graph.render(&mut resources, &chrome)?;
+    let header = frame.header(&mut resources, viewer)?;
+    let body = crate::phui::views::two_column_with_footer(
+        &mut resources,
+        &["project-view-home", "project-view-people-home"],
+        "",
+        "",
+        &header,
+        &footer,
+    );
+    let page = frame.page(
+        format!("Recent Commits \u{b7} {}", frame.user.user_name),
+        ("Commits", Some("Recent Commits")),
+        crate::people_search::navigation(viewer.user.is_admin),
+    );
+    let config = state.config();
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(page::html_response(config, headers, state.now(), html))
+}
+
 pub(crate) async fn revisions<S: WebState>(
     state: &S,
     viewer: &WebUser,
