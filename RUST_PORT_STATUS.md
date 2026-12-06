@@ -3288,3 +3288,119 @@ What stays with PHP, by reason (each scenario's name says so, or the reason is a
   missing build, space or revision, dialogs of refused commands).
 
 Workspace tests with MySQL: 1953 passed.
+
+## 2026-12-12 (later): PHP's refusals in Rust
+
+Many write scenarios went to PHP only because PHP refuses them and Rust didn't write PHP's
+answer. Rust answers them now, before anything is written (the tests check that no row
+changes):
+
+- **`differential.revision.edit`** (`edit/refusals.rs`), and the legacy `createcomment`,
+  `createrevision`, `updaterevision` and `close`, which run it. Once the editor leaves an edit
+  to PHP (valid edits don't validate twice, nor ask BMO twice), Rust checks whether PHP refuses
+  it, and answers PHP's `PhabricatorApplicationTransactionValidationException` when every
+  transaction of the call is one whose validation it knows: comments and texts without
+  remarkup effects (which would add transactions), the review and author actions, "Close",
+  "Commandeer" and "Reopen" (`validateAction()`'s texts: own revision, closed, already in that
+  state, not the author, not accepted, `differential.allow-self-accept`, the `always-allow-*`
+  settings, #secure-revision for "Request Review"), a title (too long), a summary or a test
+  plan (`validateMessageCorpus()`, with the keys it parsed), a diff (unknown, attached to
+  another revision or as an older version), users as reviewers (unknown, the author),
+  Mozilla's Bugzilla bug ID (format, `bugzilla.require_bugs`, actors without a BMO account or
+  identifier, and BMO's documented answers: no, 404, 500) and the AI change request (with
+  `DifferentialAIChangeEditorExtension`'s error of a request with a diff update). PHP
+  validates every type of the editor, even without a transaction of it: a new revision's
+  missing title, test plan and diff are errors (missing fields are dropped on existing
+  revisions, `setContinueOnMissingFields()`). The errors come in `getTransactionTypes()`'s
+  order, which is neither the call's nor alphabetical: the custom fields, then the
+  descendants of `DifferentialRevisionTransactionType` depth first, library by library
+  (`PhutilSymbolLoader`): the actions, then the reviews (Accept, Reject and Resign extend
+  `DifferentialRevisionReviewTransaction`), then the other types, then Mozilla's; checked on
+  the copy with several errors at once. A diff the actor can't see raises the policy
+  exception of `executeOne()` in the update's validation, over every other error: `[You Shall
+  Not Pass: Restricted Differential Diff] (Can View) ... // <author> can take this action. The
+  author of a diff can see it.` (`diff_search::rejection()`, for diffs without a revision whose
+  own view policy the actor fails); `differential.getrawdiff`, `getdiff`, `setdiffproperty`,
+  `createrevision` and `updaterevision` raise it the same way.
+- **`user.edit`**: the policy exceptions of disabling users without "Can Disable Users" and of
+  an empty edit of another user (`CAN_EDIT`, "Only you can edit your information."), for global
+  policies (`phab_conduit::edit::policy_exception()`), and several validation errors at once.
+- **The comment form** drops the revision actions the viewer can't take, as PHP's form does
+  (their fields have no comment action: `isActionAvailable()`, the same `validateAction()`),
+  and "Close" is ported. A post which then amounts to an empty comment alone gets PHP's
+  "Empty Comment" dialog (`PhabricatorApplicationTransactionNoEffectResponse`) as a page,
+  when nothing else comes with it: no inline comment in a pending state (which makes an inline
+  state transaction, even without effect) and no implicit subscription (even an empty comment
+  subscribes its author, `isCommentTransaction()`, and PHP then asks whether to apply that):
+  "accept D6 (abandoned)", "request review of D1 (needs review already)", "reopen D6". "Accept
+  D1" by its author with a comment posts the comment alone. (A blank comment is posted: PHP
+  saves it.)
+- **Subscribe and Unsubscribe** of a revision's author or reviewer: PHP's "Automatically
+  Subscribed" dialog, as a page.
+
+The parity scripts compare more: `write-parity.py` compares the texts of the errors
+(`error_info`), not only their codes, and `web-write-parity.py` the pages of answers which
+aren't redirects, when Rust draws them in the Phabricator style (CSRF tokens and the brand
+aside, as `page-compare.py`). That comparison found dialogs Rust drew in its own layout for
+viewers in the Phabricator style, after a post but before any write: the profile menus'
+("Mandatory Item", "Not Defaultable", "Already Default"), a saved form's "Already Editable",
+Harbormaster's buildable commands and manual runs, Diffusion's repository actions, the
+session terminations. They are PHP's now (`style::Unwritten`: replaying the post can't write
+twice); the pages Rust keeps in its own layout after a form, as a write may be behind them,
+stay so by design and aren't compared. New scenarios: `parity/writes/refusals-alice.json` and
+`parity/web-writes/refusals-alice.json` (alice's token and session), `getdiff.json`'s hidden
+diff. PHP's races: `races` on `mozphab.json`'s creation depending on D9102 and
+`legacy-alice.json`'s "createrevision with a tag", which the runs hit.
+
+Every `parity/writes/*.json` (admin's token, alice's for the `-alice` files) and
+`parity/web-writes/*.json` (admin's session, alice's for the `-alice` files) on a copy of the
+development database (its own MySQL, PHP from the `phabricator-phabricator` image on copies of
+the app and repo volumes, nginx with `rust/nginx`, the Rust service as uid 10001), before (this
+branch's base, da7ee089dd) and after, same / left to PHP / different, for the corpora which
+changed (the web "before" compared statuses and rows only):
+
+| corpus | before | after |
+|---|---|---|
+| `writes/accept-alice` | 3 / 2 / 0 | 5 / 0 / 0 |
+| `writes/actions-alice` | 8 / 3 / 0 | 11 / 0 / 0 |
+| `writes/ai-change` | 27 / 3 / 0 | 29 / 1 / 0 |
+| `writes/create-alice` | 18 / 8 / 0 | 26 / 0 / 0 |
+| `writes/editor2-alice` | 18 / 9 / 0 | 23 / 4 / 0 |
+| `writes/legacy-alice` | 33 / 6 / 0 | 37 / 2 / 0 |
+| `writes/merge-checks` | 6 / 2 / 0 | 8 / 0 / 0 |
+| `writes/mozphab` | 19 / 6 / 1 (PHP's race) | 22 / 4 / 0 |
+| `writes/mozphab-users-alice` | 7 / 4 / 0 | 11 / 0 / 0 |
+| `writes/refusals-alice` | (new) | 24 / 0 / 0 |
+| `writes/reject-alice` | 2 / 2 / 0 | 3 / 1 / 0 |
+| `writes/reviewers` | 9 / 2 / 0 | 10 / 1 / 0 |
+| `writes/several` | 9 / 4 / 0 | 11 / 2 / 0 |
+| `writes/users-alice` | 9 / 6 / 0 | 12 / 3 / 0 |
+| `web-writes/actions-alice` | 14 / 7 / 0 | 20 / 1 / 0 |
+| `web-writes/inlines` | 5 / 1 / 0 | 6 / 0 / 0 |
+| `web-writes/refusals-alice` | (new) | 8 / 0 / 0 |
+| `web-writes/subscriptions` | 3 / 5 / 0 | 5 / 3 / 0 |
+| `web-writes/diffusion-admin` | 11 / 9 / 0 | 10 / 10 / 0 (`Unwritten`) |
+| `web-writes/editengine-forms` | 17 / 8 / 0 | 16 / 9 / 0 (`Unwritten`) |
+| `web-writes/harbormaster-forms` | 12 / 8 / 0 | 8 / 12 / 0 (`Unwritten`) |
+| `web-writes/menu-items` | 16 / 5 / 0 | 12 / 9 / 0 (`Unwritten`) |
+| `web-writes/settings-alice` | 15 / 8 / 0 | 13 / 10 / 0 (`Unwritten`) |
+
+Totals: `parity/writes/` 595 / 156 / 1 (752 scenarios) before, 659 / 117 / 0 (776) after;
+`parity/web-writes/` 371 / 254 / 0 (625) before, 376 / 257 / 0 (633) after. The scenarios
+`Unwritten` moves to PHP were "same" on their status alone: Rust's page was its own layout, not
+PHP's. Workspace tests with MySQL: 1959 passed.
+
+Still left to PHP:
+
+- "Commandeer" (the author and reviewers swap), "Reopen" where configuration allows it, and
+  several valid actions in one edit ("accept and reject": PHP applies both).
+- Edits without effect which PHP's editor continues on (Conduit, the subscribe action, the
+  project and Herald forms): PHP saves the object, runs Herald and publishes all the same.
+- The comment form's other dialogs: actions with no effect ("N Action(s) Have No Effect",
+  "Post as Comment"), an empty comment with inline states or an implicit subscription ("Action
+  With No Effect", "Apply Remaining Actions"); blank comments.
+- Refusals with transactions whose validation isn't ported (subscribers, tags, policies,
+  other custom fields, AI change approvals, remarkup with effects), diffs hidden by their
+  revision or repository alone, policy exceptions of custom or project policies, BMO's other
+  answers and failed requests (which PHP logs).
+- The forms' own errors (addresses, tokens, project names) and the web's policy exceptions.
