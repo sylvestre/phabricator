@@ -203,28 +203,36 @@ async fn sets_bugs_bmo_confirms() {
     );
     assert_eq!(stored_bug(&test_db).await, ["1002"]);
     // Every other answer is PHP's validation error.
-    for bug in ["1003", "1004", "1005"] {
-        assert!(
-            matches!(
-                edit(&context, ALICE, set_bug(bug)).await,
-                Response::Fallback(_)
-            ),
+    let refused = |error: &str| {
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            format!("Validation errors:\n  - {error}"),
+        ))
+    };
+    for (bug, error) in [
+        (
+            "1003",
+            "Bugzilla Bug ID:  You do not have permission to view this bug or the bug does not \
+             exist.",
+        ),
+        ("1004", "Bugzilla Bug ID: 1004 does not exist (404)."),
+        ("1005", "Bugzilla Bug ID: Bugzilla responded with a 500 error."),
+        (" #word", "Bugzilla Bug ID must be a valid bug number"),
+    ] {
+        assert_eq!(
+            edit(&context, ALICE, set_bug(bug)).await,
+            refused(error),
             "{bug}"
         );
     }
     // Bob has no BMO account.
-    assert!(matches!(
-        edit(&context, BOB, set_bug("1002")).await,
-        Response::Fallback(_)
-    ));
+    let no_account = refused("This transaction's user's account ID could not be found.");
+    assert_eq!(edit(&context, BOB, set_bug("1002")).await, no_account);
     // Nor has Alice without the provider configuration's account.
     test_db
         .execute("UPDATE `{ns}_user`.user_externalaccount SET providerConfigPHID = 'PHID-AUTH-x'")
         .await;
-    assert!(matches!(
-        edit(&context, ALICE, set_bug("1002")).await,
-        Response::Fallback(_)
-    ));
+    assert_eq!(edit(&context, ALICE, set_bug("1002")).await, no_account);
     assert_eq!(stored_bug(&test_db).await, ["1002"]);
     test_db.drop_databases().await;
 }
@@ -259,10 +267,13 @@ async fn leaves_bmo_failures_to_php() {
         unreachable!()
     };
     context.config.push_layer("required", values);
-    assert!(matches!(
+    assert_eq!(
         edit(&context, ALICE, params).await,
-        Response::Fallback(_)
-    ));
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "Validation errors:\n  - Bugzilla Bug ID is required"
+        ))
+    );
     assert_eq!(stored_bug(&test_db).await, [""]);
     test_db.drop_databases().await;
 }

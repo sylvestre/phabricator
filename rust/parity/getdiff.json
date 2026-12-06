@@ -20,5 +20,6 @@
   {"name": "getdiff: unknown revision", "method": "differential.getdiff", "token": "$PHAB_REPLAY_TOKEN", "params": {"revision_id": 99}},
   {"name": "getdiff: nothing", "method": "differential.getdiff", "token": "$PHAB_REPLAY_TOKEN", "params": {}},
   {"name": "getdiff: zero", "method": "differential.getdiff", "token": "$PHAB_REPLAY_TOKEN", "params": {"diff_id": 0}},
-  {"name": "getdiff: float", "method": "differential.getdiff", "token": "$PHAB_REPLAY_TOKEN", "params": {"diff_id": 1.5}}
+  {"name": "getdiff: float", "method": "differential.getdiff", "token": "$PHAB_REPLAY_TOKEN", "params": {"diff_id": 1.5}},
+  {"name": "getdiff: hidden diff without a revision (the policy exception)", "method": "differential.getdiff", "token": "$PHAB_REPLAY_TOKEN", "params": {"diff_id": 901}}
 ]

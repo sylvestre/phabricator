@@ -1,0 +1,10 @@
+[
+  {"name": "web: an empty comment on D3 (Empty Comment dialog)", "path": "/differential/revision/edit/3/comment/", "fields": {"editengine.actions": [], "comment": "", "comment_metadata": "{}"}},
+  {"name": "web: reclaim D1 (not abandoned: dropped, Empty Comment dialog)", "path": "/differential/revision/edit/1/comment/", "fields": {"editengine.actions": [{"type": "reclaim", "value": true, "initialValue": null}], "comment": "", "comment_metadata": "{}"}},
+  {"name": "web: resign from D1 with a comment (not a reviewer: the comment alone)", "path": "/differential/revision/edit/1/comment/", "fields": {"editengine.actions": [{"type": "resign", "value": true, "initialValue": null}], "comment": "Not mine to resign from.", "comment_metadata": "{}"}},
+  {"name": "web: reopen D6 with a comment (dropped: the comment alone)", "path": "/differential/revision/edit/6/comment/", "fields": {"editengine.actions": [{"type": "reopen", "value": true, "initialValue": null}], "comment": "Still needed?", "comment_metadata": "{}"}},
+  {"name": "web: commandeer D1 (own revision: dropped, Empty Comment dialog)", "path": "/differential/revision/edit/1/comment/", "fields": {"editengine.actions": [{"type": "commandeer", "value": true, "initialValue": null}], "comment": "", "comment_metadata": "{}"}},
+  {"name": "web: abandon D3 and accept it (abandoning dropped, the accept applied)", "path": "/differential/revision/edit/3/comment/", "fields": {"editengine.actions": [{"type": "abandon", "value": true, "initialValue": null}, {"type": "accept", "value": true, "initialValue": null}], "comment": "", "comment_metadata": "{}"}},
+  {"name": "web: subscribe to D1 (author: Automatically Subscribed dialog)", "path": "/subscriptions/add/{D1}/", "fields": {}},
+  {"name": "web: unsubscribe from D3 (reviewer: Automatically Subscribed dialog)", "path": "/subscriptions/delete/{D3}/", "fields": {}}
+]

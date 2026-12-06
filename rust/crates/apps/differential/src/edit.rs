@@ -3309,13 +3309,22 @@ async fn plan(
     editor: Editor,
 ) -> Result<Plan, MethodError> {
     let is_new = is_creation(request)?;
-    // PHP's refusals of Conduit edits come before anything else of the
-    // editor.
-    if editor.source == Source::Conduit && editor.acting_as.is_none() {
-        refusals::check(request, is_new).await?;
+    let explains = editor.source == Source::Conduit && editor.acting_as.is_none();
+    let planned = match wanted(request, (is_new, editor.drafts), &editor.source) {
+        Ok(wanted) => plan_wanted(request, finder, editor, (wanted, is_new)).await,
+        Err(error) => Err(error),
+    };
+    match planned {
+        // What the editor leaves to PHP may be an edit PHP refuses, whose
+        // answer Rust gives when it knows all of its errors; valid edits
+        // never get there, so they don't validate twice (nor ask BMO
+        // twice).
+        Err(MethodError::Unsupported(reason)) if explains => {
+            refusals::check(request, is_new).await?;
+            Err(MethodError::Unsupported(reason))
+        }
+        planned => planned,
     }
-    let wanted = wanted(request, (is_new, editor.drafts), &editor.source)?;
-    plan_wanted(request, finder, editor, (wanted, is_new)).await
 }
 
 /// Plans the `wanted` transactions.

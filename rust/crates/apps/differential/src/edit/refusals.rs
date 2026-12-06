@@ -15,10 +15,12 @@
 //! validation Rust knows entirely: comments and texts without remarkup
 //! effects (which would add transactions), the review and author actions,
 //! "Close", "Commandeer" and "Reopen" as the defaults, a title, a summary
-//! or a test plan, a diff, and reviewers added or set as users' PHIDs.
+//! or a test plan, a diff, reviewers added or set as users' PHIDs, and
+//! Mozilla's Bugzilla bug ID (which BMO is asked about, as PHP does).
 //! Then the errors are PHP's, all of them, in its order. Otherwise, or
 //! when the edit is valid, the editor plans it as usual, and leaves the
-//! refusals it finds to PHP.
+//! refusals it finds to PHP. The check only runs once the editor left an
+//! edit to PHP: valid edits don't validate twice.
 //!
 //! The same `validateAction()` tells the comment form which actions the
 //! viewer may take ([`available_actions()`]): it drops the others.
@@ -34,9 +36,12 @@ use crate::storage::Revision;
 /// `getTransactionTypes()`: `newModularTransactionTypes()` lists the
 /// descendants of `DifferentialRevisionTransactionType` depth first, each
 /// class's children by name (`PhutilSymbolLoader::selectDescendantsOf()`):
-/// the actions, the reviews among them last, then the other types.
+/// the actions, the reviews among them last, then the other types. The
+/// custom fields (`core:customfield`) come before them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
+    /// Mozilla's `bugzilla.bug-id` custom field.
+    BugId,
     Abandon,
     Close,
     Commandeer,
@@ -69,11 +74,14 @@ enum Explained {
     Update(String),
     /// The reviewers a `reviewers.add` or `reviewers.set` names.
     Reviewers(Vec<String>),
+    /// The Bugzilla bug ID set.
+    BugId(String),
 }
 
 impl Explained {
     fn kind(&self) -> Kind {
         match self {
+            Self::BugId(_) => Kind::BugId,
             Self::Comment => Kind::Comment,
             Self::Action(kind) => *kind,
             Self::Title(_) => Kind::Title,
@@ -127,6 +135,7 @@ fn explained(request: &ApiRequest<'_>) -> Option<Vec<Explained>> {
                 Explained::Text(field, text.clone())
             }
             ("update", value) => Explained::Update(super::update::parse(value).ok()?),
+            ("bugzilla.bug-id", Value::String(bug)) => Explained::BugId(bug.clone()),
             ("reviewers.add" | "reviewers.set", Value::Array(items)) => {
                 let phids = items
                     .iter()
@@ -470,6 +479,41 @@ fn corpus_error(
     )))
 }
 
+/// The errors of one transaction's type, `None` when one isn't known.
+/// `secure` says whether the actor is a member of #secure-revision.
+async fn transaction_errors(
+    request: &ApiRequest<'_>,
+    transaction: &Explained,
+    (target, secure): (Option<&Target<'_>>, bool),
+    (revision, actor): (&Revision, &str),
+) -> Result<Option<Vec<Error>>, MethodError> {
+    let one = |error: Option<String>| {
+        Ok(Some(
+            error.map(|error| (error, false)).into_iter().collect(),
+        ))
+    };
+    match transaction {
+        Explained::Title(title) if title.len() > super::TITLE_LENGTH => one(Some(
+            "Revision title is too long: the maximum length of a revision title is 255 bytes."
+                .to_owned(),
+        )),
+        Explained::Comment | Explained::Title(_) => one(None),
+        Explained::Action(kind) => match target {
+            Some(target) => one(action_error(request, *kind, target, secure).map(str::to_owned)),
+            // Actions of new revisions: only moz-phab's "Plan Changes",
+            // which the author may take on the draft.
+            None if *kind == Kind::PlanChanges => one(None),
+            None => Ok(None),
+        },
+        Explained::Reviewers(phids) => Ok(Some(reviewer_errors(request, revision, phids).await?)),
+        Explained::Text(field, text) => one(corpus_error(request, *field, text)?),
+        Explained::Update(phid) => one(update_error(request, revision, phid).await?),
+        Explained::BugId(bug) => Ok(super::bugzilla::validate(request, bug, actor)
+            .await?
+            .map(|found| found.into_iter().map(|error| (error, false)).collect())),
+    }
+}
+
 /// `isEmptyTextTransaction()` of a field which is empty before the edit.
 fn is_empty(new: Option<&String>) -> bool {
     new.is_none_or(String::is_empty)
@@ -481,7 +525,7 @@ async fn errors(
     request: &ApiRequest<'_>,
     transactions: &[Explained],
     (target, is_new): (Option<&Target<'_>>, bool),
-    revision: &Revision,
+    (revision, actor): (&Revision, &str),
 ) -> Result<Option<Vec<Error>>, MethodError> {
     let mut sorted: Vec<&Explained> = transactions.iter().collect();
     sorted.sort_by_key(|transaction| transaction.kind());
@@ -498,7 +542,6 @@ async fn errors(
             _ => None,
         });
     let mut errors: Vec<Error> = Vec::new();
-    let mut secure = None;
     let mut test_plan_checked = false;
     let mut title_checked = false;
     // The types without a transaction which validate all the same, at their
@@ -527,46 +570,24 @@ async fn errors(
             }
         }
     };
+    let secure = match target {
+        Some(target) if transactions.contains(&Explained::Action(Kind::RequestReview)) => {
+            is_secure_member(request, target.actor).await?
+        }
+        _ => false,
+    };
     for transaction in sorted {
         ambient(
             transaction.kind(),
             &mut errors,
             (&mut test_plan_checked, &mut title_checked),
         );
-        match transaction {
-            Explained::Title(title) if title.len() > super::TITLE_LENGTH => errors.push((
-                "Revision title is too long: the maximum length of a revision title is 255 \
-                 bytes."
-                    .to_owned(),
-                false,
-            )),
-            Explained::Comment | Explained::Title(_) => {}
-            Explained::Action(kind) => {
-                // Actions of new revisions: only moz-phab's "Plan Changes",
-                // which the author may take on the draft.
-                let Some(target) = target else {
-                    if *kind == Kind::PlanChanges {
-                        continue;
-                    }
-                    return Ok(None);
-                };
-                if *kind == Kind::RequestReview && secure.is_none() {
-                    secure = Some(is_secure_member(request, target.actor).await?);
-                }
-                let error = action_error(request, *kind, target, secure.unwrap_or(false));
-                errors.extend(error.map(|error| (error.to_owned(), false)));
-            }
-            Explained::Reviewers(phids) => {
-                errors.extend(reviewer_errors(request, revision, phids).await?);
-            }
-            Explained::Text(field, text) => {
-                errors.extend(corpus_error(request, *field, text)?.map(|error| (error, false)));
-            }
-            Explained::Update(phid) => {
-                let error = update_error(request, revision, phid).await?;
-                errors.extend(error.map(|error| (error, false)));
-            }
-        }
+        let found =
+            transaction_errors(request, transaction, (target, secure), (revision, actor)).await?;
+        let Some(found) = found else {
+            return Ok(None);
+        };
+        errors.extend(found);
     }
     ambient(
         Kind::Update,
@@ -712,7 +733,14 @@ pub(super) async fn check(request: &ApiRequest<'_>, is_new: bool) -> Result<(), 
         actor: &actor,
     };
     let target = (!is_new).then_some(&target);
-    let Some(errors) = errors(request, &transactions, (target, is_new), &revision).await? else {
+    let Some(errors) = errors(
+        request,
+        &transactions,
+        (target, is_new),
+        (&revision, &actor),
+    )
+    .await?
+    else {
         return Ok(());
     };
     // Existing revisions continue on missing fields.
