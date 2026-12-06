@@ -498,10 +498,7 @@ async fn what_rust_does_not_write_goes_to_php() {
             "UPDATE `{ns}_differential`.differential_revision SET editPolicy = 'PHID-USER-alice'",
         )
         .await;
-    assert_eq!(
-        fallback_reason(&get(&test_db).await),
-        "revisions the viewer can't edit"
-    );
+    assert_eq!(get(&test_db).await.status(), StatusCode::FORBIDDEN);
 }
 
 /// Asks for the modern style, which these tests check: the Phabricator

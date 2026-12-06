@@ -387,6 +387,36 @@ async fn error_pages_render_in_both_styles() {
 }
 
 #[tokio::test]
+async fn edit_policy_exceptions_and_403_pages_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // The edit capability of an object the viewer sees, explained.
+    assert_page_contains(
+        &test_db,
+        "/settings/user/bob/",
+        &[
+            "<title>You Shall Not Pass: bob</title>",
+            r#"<div class="aphront-policy-rejection">You do not have permission to edit this object.</div>"#,
+            r#"<li class="remarkup-list-item">By default, no one can take this action.</li><li class="remarkup-list-item"></li><li class="remarkup-list-item">Only you can edit your information.</li>"#,
+        ],
+    )
+    .await;
+    // `Aphront403Response`: the pages for administrators.
+    let response = get(&test_db, "/people/logs/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let page = text(response).await;
+    for expected in [
+        "<title>403 Forbidden</title>",
+        r#"<p class="aphront-dialog-view-paragraph">You do not have privileges to access the requested page.</p>"#,
+        r#"<a href="/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Yikes!</a>"#,
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn the_revision_list_renders_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;

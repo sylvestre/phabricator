@@ -437,7 +437,15 @@ async fn load_target<S: WebState>(
                 "administrators editing the settings of a bot or mailing list",
             ));
         }
-        return Err(PageError::PolicyDenied);
+        // `PhabricatorUser::getPolicy()`: no one edits other users.
+        return Err(crate::error_pages::edit_rejection(
+            state,
+            viewer,
+            (&user.user_name, phab_policy::POLICY_NOONE),
+            &["Only you can edit your information."],
+            crate::error_pages::Controller::new(&phabricator::SETTINGS_DIALOG, "/settings/"),
+        )
+        .await);
     }
     if user.is_system_agent || user.is_mailing_list {
         // Their preferences are editable by administrators only.

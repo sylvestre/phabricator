@@ -29,6 +29,14 @@ use crate::search_page::{self, Engine};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
+/// People as the chrome of its dialogs' pages, whose titles name no
+/// application.
+pub(crate) const PEOPLE_DIALOG: Application = Application {
+    name: "",
+    glyph: "",
+    ..PEOPLE
+};
+
 /// `PhabricatorPeopleApplication`.
 pub(crate) const PEOPLE: Application = Application {
     class: "PhabricatorPeopleApplication",

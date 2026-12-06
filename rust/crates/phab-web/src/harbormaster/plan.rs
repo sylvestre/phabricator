@@ -183,6 +183,66 @@ pub(crate) fn behavior_option(plan: &Plan, behavior: &str) -> &'static str {
 }
 
 /// `HarbormasterBuildPlan::canRunWithoutEditCapability()`.
+/// The controller of a plan's forms and dialogs: Harbormaster's crumb and
+/// "Build Plans".
+fn plan_controller() -> crate::error_pages::Controller {
+    crate::error_pages::Controller::new(&super::phabricator::HARBORMASTER_DIALOG, "/harbormaster/")
+        .with_crumb("Build Plans", Some("/harbormaster/plan/"))
+}
+
+/// The policy exception of a plan the viewer can't edit, titled after its
+/// handle ("Plan <id> <name>"), with the rules of
+/// `HarbormasterBuildPlanPolicyCodex`, active unless the plan runs
+/// without the edit capability.
+pub(crate) async fn edit_rejection<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    plan: &Plan,
+) -> PageError {
+    let rules: &[&str] = if can_run_without_edit_capability(plan) {
+        &[]
+    } else {
+        &[
+            "You must have edit permission on this build plan to pause, abort, resume, or \
+             restart it.",
+            "You must have edit permission on this build plan to run it manually.",
+        ]
+    };
+    crate::error_pages::edit_rejection(
+        state,
+        viewer,
+        (
+            &format!("Plan {} {}", plan.id, plan.name),
+            &plan.edit_policy,
+        ),
+        rules,
+        plan_controller(),
+    )
+    .await
+}
+
+/// The policy exception of a step of a plan the viewer can't edit:
+/// `HarbormasterBuildStep` has its plan's policies. Steps without a name
+/// go to PHP.
+pub(crate) async fn step_edit_rejection<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    step: &Step,
+    plan: &Plan,
+) -> PageError {
+    let Some(name) = step.name.as_deref().filter(|name| !name.is_empty()) else {
+        return PageError::Fallback("policy exceptions of steps without a name");
+    };
+    crate::error_pages::edit_rejection(
+        state,
+        viewer,
+        (name, &plan.edit_policy),
+        &["A build step has the same policies as its build plan."],
+        plan_controller(),
+    )
+    .await
+}
+
 pub(crate) fn can_run_without_edit_capability(plan: &Plan) -> bool {
     behavior_option(plan, "runnable") == "view"
 }

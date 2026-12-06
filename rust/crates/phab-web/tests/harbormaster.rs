@@ -1267,11 +1267,12 @@ async fn forms(test_db: &TestDatabase) {
     // Deleting a step, from its dialog only.
     let page = page_as(test_db, "/harbormaster/step/delete/2/", ROOT).await;
     assert!(page.contains("Really Delete Step?</h1>"), "{page}");
+    // A step without a name: PHP's policy exception.
     assert_eq!(
         get(test_db, "/harbormaster/step/delete/2/", Some(ALICE))
             .await
             .status(),
-        StatusCode::FORBIDDEN
+        StatusCode::MISDIRECTED_REQUEST
     );
     let response = post_as_root(test_db, "/harbormaster/step/delete/2/", &[]).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);

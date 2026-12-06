@@ -57,7 +57,15 @@ pub(super) async fn load_editable<S: WebState>(
         .phid;
     let file = load_visible(state, viewer, &phid).await?;
     if file.author_phid.as_ref() != Some(&viewer.user.phid) {
-        return Err(PageError::Fallback("a file the viewer can't edit"));
+        // `PhabricatorFile::getPolicy()`: no one but the author edits.
+        return Err(crate::error_pages::edit_rejection(
+            state,
+            viewer,
+            (&file.monogram(), phab_policy::POLICY_NOONE),
+            &["The user who uploaded a file can always view and edit it."],
+            crate::error_pages::Controller::new(&super::FILES_DIALOG, "/file/"),
+        )
+        .await);
     }
     Ok(file)
 }

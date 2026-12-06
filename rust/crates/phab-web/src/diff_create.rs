@@ -148,7 +148,16 @@ async fn editable_revision<S: WebState>(
         .await
         .map_err(internal)?;
     if !can_edit {
-        return Err(PageError::Fallback("revisions the viewer can't edit"));
+        return Err(crate::revision::edit_rejection(
+            state,
+            viewer,
+            &revision,
+            crate::error_pages::Controller::new(
+                &crate::phui::page::DIFFERENTIAL_DIALOG,
+                "/differential/",
+            ),
+        )
+        .await);
     }
     Ok(revision)
 }

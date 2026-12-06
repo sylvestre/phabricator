@@ -219,6 +219,10 @@ async fn post(test_db: &TestDatabase, path: &str, fields: &[(&str, &str)]) -> Re
 /// A post which goes to PHP: its path, its fields and why.
 type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
 
+/// The reason of the cases which answer the policy exception (in the
+/// modern style, its access denied page) instead of going to PHP.
+const POLICY_EXCEPTION: &str = "policy exception";
+
 fn fallback_reason(response: &Response) -> &str {
     assert_eq!(
         response.status(),
@@ -442,11 +446,15 @@ async fn what_the_diff_forms_do_not_write_goes_to_php() {
         (
             "/differential/revision/update/2/",
             &[("diff", RAW_DIFF)],
-            "revisions the viewer can't edit",
+            POLICY_EXCEPTION,
         ),
     ];
     for (path, fields, reason) in cases {
         let response = post(&test_db, path, fields).await;
+        if *reason == POLICY_EXCEPTION {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+            continue;
+        }
         let actual = fallback_reason(&response);
         // The parser's own reasons vary with the diff.
         if *reason == "diffs which are not Git diffs" {
@@ -634,7 +642,7 @@ async fn what_the_attach_form_does_not_write_goes_to_php() {
         (
             "/differential/revision/attach/101/to/2/",
             &[],
-            "revisions the viewer can't edit",
+            POLICY_EXCEPTION,
         ),
         (
             "/differential/revision/attach/101/to/",
@@ -649,7 +657,11 @@ async fn what_the_attach_form_does_not_write_goes_to_php() {
     ];
     for (path, changes, reason) in cases {
         let response = post(&test_db, path, &attach_fields(changes)).await;
-        assert_eq!(fallback_reason(&response), *reason, "{path} {changes:?}");
+        if *reason == POLICY_EXCEPTION {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        } else {
+            assert_eq!(fallback_reason(&response), *reason, "{path} {changes:?}");
+        }
     }
     assert_eq!(
         get(&test_db, "/differential/revision/attach/999/to/1/")

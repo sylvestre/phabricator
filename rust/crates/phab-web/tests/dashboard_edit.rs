@@ -277,8 +277,8 @@ async fn panels_and_portals_are_edited_from_the_web() {
         "the form of query panels"
     );
     assert_eq!(
-        fallback_reason(&get(&test_db, "/dashboard/panel/edit/3/").await),
-        "objects the viewer can't edit"
+        get(&test_db, "/dashboard/panel/edit/3/").await.status(),
+        StatusCode::FORBIDDEN
     );
     assert_eq!(
         get(&test_db, "/dashboard/panel/edit/99/").await.status(),
@@ -391,10 +391,10 @@ async fn panels_and_dashboards_are_archived_from_the_web() {
     assert!(body.contains("Archive Panel?"), "{body}");
     let (_, body) = page(&test_db, "/dashboard/panel/archive/4/").await;
     assert!(body.contains("Activate Panel?"), "{body}");
-    // PHP's query requires CAN_EDIT: Bob sees PHP's policy dialog.
+    // PHP's query requires CAN_EDIT: Bob sees the policy exception.
     assert_eq!(
-        fallback_reason(&get(&test_db, "/dashboard/panel/archive/3/").await),
-        "objects the viewer can't edit"
+        get(&test_db, "/dashboard/panel/archive/3/").await.status(),
+        StatusCode::FORBIDDEN
     );
 
     let response = post(&test_db, "/dashboard/panel/archive/1/", &[]).await;

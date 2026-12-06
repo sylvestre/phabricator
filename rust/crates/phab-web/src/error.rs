@@ -27,6 +27,9 @@ pub enum PageError {
     Fallback(&'static str),
     /// The object or page does not exist (`Aphront404Response`).
     NotFound,
+    /// The page is for administrators (`shouldRequireAdmin()`:
+    /// `Aphront403Response`).
+    Forbidden,
     /// The viewer may not see the object
     /// (`PhabricatorPolicyException`), for a page whose policy exception
     /// Rust doesn't explain: PHP's in the Phabricator style.
@@ -128,6 +131,14 @@ impl IntoResponse for PageError {
                     StatusCode::NOT_FOUND,
                     "404 Not Found",
                     "The page you requested was not found.".to_owned(),
+                )
+            }
+            Self::Forbidden => {
+                error_page = Some(ErrorPage::Forbidden);
+                (
+                    StatusCode::FORBIDDEN,
+                    "403 Forbidden",
+                    "You do not have privileges to access the requested page.".to_owned(),
                 )
             }
             // PHP explains which policy stops the viewer, in a dialog named

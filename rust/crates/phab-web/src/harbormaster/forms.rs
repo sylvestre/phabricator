@@ -280,7 +280,7 @@ async fn editable_plan<S: WebState>(
         .await
         .map_err(method_error)?;
     if !can_edit.first().copied().unwrap_or(false) {
-        return Err(PageError::PolicyDenied);
+        return Err(super::plan::edit_rejection(state, viewer, &plan).await);
     }
     Ok(plan)
 }
@@ -556,7 +556,7 @@ pub(crate) async fn plan_run<S: WebState>(
             .await
             .map_err(method_error)?;
         if !can_edit.first().copied().unwrap_or(false) {
-            return Err(PageError::PolicyDenied);
+            return Err(super::plan::edit_rejection(state, &viewer, &plan).await);
         }
     }
     let cancel = format!("/harbormaster/plan/{id}/");
@@ -630,7 +630,7 @@ pub(crate) async fn step_delete<S: WebState>(
         .await
         .map_err(method_error)?;
     if !can_edit.first().copied().unwrap_or(false) {
-        return Err(PageError::PolicyDenied);
+        return Err(super::plan::step_edit_rejection(state, &viewer, &step, &plan).await);
     }
     let done = format!("/harbormaster/plan/{}/", plan.id);
     let form = LoginRequest::new(method, uri.clone(), headers, &body);

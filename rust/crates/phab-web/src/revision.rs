@@ -895,6 +895,24 @@ async fn since_last_action<S: WebState>(
     Ok((old.map(|diff| diff.id), None))
 }
 
+/// The policy exception of `revision`, which the viewer sees but can't
+/// edit, as `controller` raises it (`requireCapabilities()`).
+pub(crate) async fn edit_rejection<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Revision,
+    controller: crate::error_pages::Controller,
+) -> PageError {
+    crate::error_pages::edit_rejection(
+        state,
+        viewer,
+        (&format!("D{}", revision.id), &revision.edit_policy),
+        &["The owner of a revision can always view and edit it."],
+        controller,
+    )
+    .await
+}
+
 /// `revision` if the viewer sees it, or the policy exception
 /// `controller` raises (`executeOne()`). A revision whose own policy the
 /// viewer passes is hidden by its repository (an extended policy), whose

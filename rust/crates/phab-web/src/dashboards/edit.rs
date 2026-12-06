@@ -193,9 +193,87 @@ pub(super) async fn visible<S: WebState, T: Policied>(
     Ok(Some((row, can_edit)))
 }
 
+/// The handle name of an object of the forms, for the policy exception
+/// of the viewers who can't edit it; `None` for the objects whose
+/// controllers Rust doesn't draw it for.
+pub(super) trait Named {
+    fn object_name(&self) -> Option<&str>;
+    /// The type of its restricted handle.
+    fn type_name(&self) -> Option<&'static str>;
+}
+
+impl Named for Dashboard {
+    fn object_name(&self) -> Option<&str> {
+        Some(&self.name)
+    }
+
+    fn type_name(&self) -> Option<&'static str> {
+        Some("Dashboard")
+    }
+}
+
+impl Named for Panel {
+    fn object_name(&self) -> Option<&str> {
+        Some(&self.name)
+    }
+
+    fn type_name(&self) -> Option<&'static str> {
+        Some("Panel")
+    }
+}
+
+impl Named for storage::Portal {
+    fn object_name(&self) -> Option<&str> {
+        None
+    }
+
+    fn type_name(&self) -> Option<&'static str> {
+        None
+    }
+}
+
+/// The policy exception of the object of `rows` the viewer can't see, or
+/// PHP's 404 when there is none.
+async fn view_rejection<S: WebState, T: Policied + Named>(state: &S, rows: &[T]) -> PageError {
+    let Some(row) = rows.first() else {
+        return PageError::NotFound;
+    };
+    let Some(type_name) = row.type_name() else {
+        return PageError::Fallback("objects the viewer can't see");
+    };
+    crate::error_pages::view_rejection(
+        state,
+        type_name,
+        row.view_policy(),
+        &[],
+        crate::error_pages::Controller::new(&super::phabricator::DASHBOARDS_DIALOG, "/dashboard/"),
+    )
+    .await
+}
+
+/// The policy exception of an object the viewer sees but can't edit, as
+/// the dashboard controllers raise it (`requireCapabilities()`).
+async fn edit_rejection<S: WebState, T: Policied + Named>(
+    state: &S,
+    viewer: &WebUser,
+    row: &T,
+) -> PageError {
+    let Some(name) = row.object_name() else {
+        return PageError::Fallback("objects the viewer can't edit");
+    };
+    crate::error_pages::edit_rejection(
+        state,
+        viewer,
+        (name, row.edit_policy()),
+        &[],
+        crate::error_pages::Controller::new(&super::phabricator::DASHBOARDS_DIALOG, "/dashboard/"),
+    )
+    .await
+}
+
 /// The object an edit form edits: PHP answers 404 for objects the viewer
 /// can't see and explains its policy for those they can't edit.
-async fn editable<S: WebState, T: Policied>(
+async fn editable<S: WebState, T: Policied + Named + Clone>(
     state: &S,
     viewer: &WebUser,
     rows: Vec<T>,
@@ -205,11 +283,11 @@ async fn editable<S: WebState, T: Policied>(
     if uri.query().is_some_and(|query| !query.is_empty()) {
         return Err(PageError::Fallback("edit forms with parameters"));
     }
-    let (row, can_edit) = visible(state, viewer, rows)
-        .await?
-        .ok_or(PageError::NotFound)?;
+    let Some((row, can_edit)) = visible(state, viewer, rows.clone()).await? else {
+        return Err(view_rejection(state, &rows).await);
+    };
     if !can_edit {
-        return Err(PageError::Fallback("objects the viewer can't edit"));
+        return Err(edit_rejection(state, viewer, &row).await);
     }
     Ok(row)
 }
@@ -488,17 +566,17 @@ pub(crate) async fn dashboard_edit<S: WebState>(
 
 /// The object an archive action changes: PHP's query requires
 /// `CAN_VIEW` and `CAN_EDIT`. It answers 404 for objects the viewer can't
-/// see; for those it can see but not edit, the policy exception is PHP's
-/// "You Shall Not Pass" dialog, which is left to PHP.
-async fn archivable<S: WebState, T: Policied>(
+/// see; for those it can see but not edit, the policy exception
+/// ("You Shall Not Pass").
+async fn archivable<S: WebState, T: Policied + Named + Clone>(
     state: &S,
     viewer: &WebUser,
     rows: Vec<T>,
 ) -> Result<T, PageError> {
-    match visible(state, viewer, rows).await? {
+    match visible(state, viewer, rows.clone()).await? {
         Some((row, true)) => Ok(row),
-        Some((_, false)) => Err(PageError::Fallback("objects the viewer can't edit")),
-        None => Err(PageError::NotFound),
+        Some((row, false)) => Err(edit_rejection(state, viewer, &row).await),
+        None => Err(view_rejection(state, &rows).await),
     }
 }
 

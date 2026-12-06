@@ -36,6 +36,8 @@ pub(crate) enum ErrorPage {
     /// `Aphront404Response`, after the controller required these
     /// resources.
     NotFound(&'static [&'static str]),
+    /// `Aphront403Response`, of the pages for administrators.
+    Forbidden,
     /// A policy exception, as `PhabricatorPolicyRequestExceptionHandler`
     /// shows it.
     Rejected(Arc<Rejection>),
@@ -132,6 +134,7 @@ fn application_name(application: &Application) -> &'static str {
         "PhabricatorHarbormasterApplication" => "Harbormaster",
         "PhabricatorDiffusionApplication" => "Diffusion",
         "PhabricatorPeopleApplication" => "People",
+        "PhabricatorSettingsApplication" => "Settings",
         _ => application.name,
     }
 }
@@ -179,7 +182,20 @@ pub(crate) async fn view_rejection<S: WebState>(
     special_rules: &[&str],
     controller: Controller,
 ) -> PageError {
-    match view_rejection_of(state, type_name, view_policy, special_rules, controller).await {
+    let object_name = format!("Restricted {type_name}");
+    view_rejection_named(state, &object_name, view_policy, special_rules, controller).await
+}
+
+/// [`view_rejection()`] of an object whose handle has another name: an
+/// object without a PHID gets `PHID-VOID`'s, "Unknown Object (VOID)".
+pub(crate) async fn view_rejection_named<S: WebState>(
+    state: &S,
+    object_name: &str,
+    view_policy: &str,
+    special_rules: &[&str],
+    controller: Controller,
+) -> PageError {
+    match view_rejection_of(state, object_name, view_policy, special_rules, controller).await {
         Ok(rejection) => PageError::Rejected(Box::new(rejection)),
         Err(error) => error,
     }
@@ -187,7 +203,7 @@ pub(crate) async fn view_rejection<S: WebState>(
 
 async fn view_rejection_of<S: WebState>(
     state: &S,
-    type_name: &str,
+    object_name: &str,
     view_policy: &str,
     special_rules: &[&str],
     controller: Controller,
@@ -201,7 +217,7 @@ async fn view_rejection_of<S: WebState>(
     };
     let explanation = opaque_explanation(view_policy, |_| full_name)
         .ok_or(PageError::Fallback("policy exceptions of unusual policies"))?;
-    let title = format!("{}: Restricted {type_name}", access_denied(state));
+    let title = format!("{}: {object_name}", access_denied(state));
     Ok(Rejection {
         title,
         reason: "You do not have permission to view this object.".to_owned(),
@@ -215,6 +231,50 @@ async fn view_rejection_of<S: WebState>(
         crumbs: controller.crumbs,
         required: controller.required,
     })
+}
+
+/// The policy exception of an object the viewer sees but can't edit
+/// (`rejectObject()` for `CAN_EDIT`): titled after its handle's object
+/// name, with the explanation of its edit policy, which names its
+/// project or user (`getPolicyExplanation()`), and its special rules
+/// (`describeAutomaticCapability()`, as text, one list item). Custom
+/// policies (whose rules PHP lists) and projects the viewer can't see go
+/// to PHP, as installs with Spaces.
+pub(crate) async fn edit_rejection<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (object_name, edit_policy): (&str, &str),
+    special_rules: &[&str],
+    controller: Controller,
+) -> PageError {
+    let rejected = async {
+        if crate::hovercard::spaces_exist(state).await? {
+            return Err(PageError::Fallback("policy exceptions with Spaces"));
+        }
+        let policy = if edit_policy.is_empty() {
+            "users".to_owned()
+        } else {
+            edit_policy.to_owned()
+        };
+        let explanation = explanation(state, viewer, &policy).await?;
+        Ok(Rejection {
+            title: format!("{}: {object_name}", access_denied(state)),
+            reason: "You do not have permission to edit this object.".to_owned(),
+            capability_name: "Can Edit".to_owned(),
+            details: [
+                escape(&explanation),
+                String::new(),
+                special_rules.iter().map(|rule| escape(rule)).collect(),
+            ],
+            application: controller.application,
+            crumbs: controller.crumbs,
+            required: controller.required,
+        })
+    };
+    match rejected.await {
+        Ok(rejection) => PageError::Rejected(Box::new(rejection)),
+        Err(error) => error,
+    }
 }
 
 /// A capability of an application the viewer lacks
@@ -241,25 +301,12 @@ pub(crate) async fn application_rejection<S: WebState>(
         let policy = applications
             .custom_policy(class, phab_policy::Capability(capability.0), capability.1)
             .to_owned();
-        let described =
-            crate::system::policy::describe(state, viewer, std::slice::from_ref(&policy)).await?;
-        let described = described
-            .get(&policy)
-            .ok_or(PageError::Fallback("policy exceptions of unusual policies"))?;
-        let restricted_project = policy.starts_with("PHID-PROJ-")
-            && described
-                .explanation
-                .starts_with("Members of a particular project");
-        if described.is_custom || restricted_project {
-            return Err(PageError::Fallback(
-                "policy exceptions explaining custom policies or restricted projects",
-            ));
-        }
+        let explanation = explanation(state, viewer, &policy).await?;
         Ok(Rejection {
             title: format!("{}: {name}", access_denied(state)),
             reason: rejection.to_owned(),
             capability_name: capability_name.to_owned(),
-            details: [escape(&described.explanation), String::new(), String::new()],
+            details: [escape(&explanation), String::new(), String::new()],
             application: controller.application,
             crumbs: controller.crumbs,
             required: controller.required,
@@ -269,6 +316,38 @@ pub(crate) async fn application_rejection<S: WebState>(
         Ok(rejection) => PageError::Rejected(Box::new(rejection)),
         Err(error) => error,
     }
+}
+
+/// `PhabricatorPolicy::getPolicyExplanation()` of a policy the viewer may
+/// see explained: its project's or user's full name. Custom policies
+/// (whose rules PHP lists after it) and projects the viewer can't see go
+/// to PHP.
+async fn explanation<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    policy: &str,
+) -> Result<String, PageError> {
+    if policy.starts_with("PHID-USER-") {
+        let full_name = user_full_name(state, policy).await?;
+        return opaque_explanation(policy, |_| full_name)
+            .ok_or(PageError::Fallback("policy exceptions of unusual policies"));
+    }
+    let policy = policy.to_owned();
+    let described =
+        crate::system::policy::describe(state, viewer, std::slice::from_ref(&policy)).await?;
+    let described = described
+        .get(&policy)
+        .ok_or(PageError::Fallback("policy exceptions of unusual policies"))?;
+    let restricted_project = policy.starts_with("PHID-PROJ-")
+        && described
+            .explanation
+            .starts_with("Members of a particular project");
+    if described.is_custom || restricted_project {
+        return Err(PageError::Fallback(
+            "policy exceptions explaining custom policies or restricted projects",
+        ));
+    }
+    Ok(described.explanation.clone())
 }
 
 /// "You Shall Not Pass", or "Access Denied" with
@@ -321,7 +400,12 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
         return response;
     };
     let drawn = match &error_page {
-        ErrorPage::NotFound(required) => not_found(state.as_ref(), &headers, required).await,
+        ErrorPage::NotFound(required) => {
+            no_controller_dialog(state.as_ref(), &headers, NOT_FOUND, required).await
+        }
+        ErrorPage::Forbidden => {
+            no_controller_dialog(state.as_ref(), &headers, FORBIDDEN, &[]).await
+        }
         ErrorPage::Rejected(rejection) => rejected(state.as_ref(), &headers, rejection).await,
     };
     match drawn {
@@ -336,23 +420,57 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
     }
 }
 
-/// `Aphront404Response::buildResponseString()`: its dialog in a page of
-/// no controller.
-async fn not_found<S: WebState>(
+/// The dialog of an error page drawn without a controller: its status,
+/// title, paragraphs, and cancel button (`None` for the install's home).
+struct NoControllerDialog {
+    status: StatusCode,
+    title: &'static str,
+    paragraphs: &'static [&'static str],
+    cancel: (Option<&'static str>, &'static str),
+}
+
+/// `Aphront404Response::buildResponseString()`.
+const NOT_FOUND: NoControllerDialog = NoControllerDialog {
+    status: StatusCode::NOT_FOUND,
+    title: "404 Not Found",
+    paragraphs: &[
+        "You arrive at your destination, but there is nothing here.",
+        "Perhaps the real treasure was the friends you made along the way.",
+    ],
+    // `PhabricatorEnv::getURI('/')`.
+    cancel: (None, "Return to Charted Waters"),
+};
+
+/// `Aphront403Response::buildResponseString()`, without a forbidden text.
+const FORBIDDEN: NoControllerDialog = NoControllerDialog {
+    status: StatusCode::FORBIDDEN,
+    title: "403 Forbidden",
+    paragraphs: &["You do not have privileges to access the requested page."],
+    cancel: (Some("/"), "Yikes!"),
+};
+
+/// The dialog of `Aphront404Response` or `Aphront403Response` in a page
+/// of no controller, after the controller required `required`.
+async fn no_controller_dialog<S: WebState>(
     state: &S,
     headers: &HeaderMap,
+    shown: NoControllerDialog,
     required: &[&str],
 ) -> Result<Response, PageError> {
     let viewer = WebUser::from_headers(state, headers).await?;
     let config = state.config();
     let dialog = Dialog {
-        title: "404 Not Found".to_owned(),
-        paragraphs: vec![
-            "You arrive at your destination, but there is nothing here.".to_owned(),
-            "Perhaps the real treasure was the friends you made along the way.".to_owned(),
-        ],
-        cancel_uri: config.uri("/")?,
-        cancel_text: "Return to Charted Waters".to_owned(),
+        title: shown.title.to_owned(),
+        paragraphs: shown
+            .paragraphs
+            .iter()
+            .map(|paragraph| (*paragraph).to_owned())
+            .collect(),
+        cancel_uri: match shown.cancel.0 {
+            Some(uri) => uri.to_owned(),
+            None => config.uri("/")?,
+        },
+        cancel_text: shown.cancel.1.to_owned(),
         ..Dialog::default()
     };
     let chrome = Chrome::load(state, &viewer, headers).await?;
@@ -373,7 +491,7 @@ async fn not_found<S: WebState>(
     };
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;
     let mut response = page::html_response(config, headers, state.now(), html);
-    *response.status_mut() = StatusCode::NOT_FOUND;
+    *response.status_mut() = shown.status;
     Ok(response)
 }
 

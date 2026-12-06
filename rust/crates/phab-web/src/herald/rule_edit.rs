@@ -209,7 +209,7 @@ async fn existing<S: WebState>(state: &S, viewer: &WebUser, id: i64) -> Result<E
         .pop()
         .ok_or(PageError::PolicyDenied)?;
     if !can_edit(state, &scope, &rule).await? {
-        return Err(PageError::PolicyDenied);
+        return Err(super::rule::edit_rejection(state, viewer, &rule).await);
     }
     if rule.content_type != REVISIONS {
         return Err(PageError::Fallback(

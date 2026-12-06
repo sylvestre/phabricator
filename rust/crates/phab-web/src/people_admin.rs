@@ -169,7 +169,7 @@ fn require_admin(viewer: &WebUser) -> Result<(), PageError> {
     if viewer.user.is_admin {
         Ok(())
     } else {
-        Err(PageError::Fallback("pages for administrators"))
+        Err(PageError::Forbidden)
     }
 }
 
@@ -238,7 +238,18 @@ async fn require_disable_capability<S: WebState>(
     {
         Ok(())
     } else {
-        Err(PageError::PolicyDenied)
+        Err(crate::error_pages::application_rejection(
+            state,
+            viewer,
+            (application::PEOPLE, "People"),
+            ("people.disable.users", phab_policy::POLICY_ADMIN),
+            (
+                "Can Disable Users",
+                "You do not have permission to disable or enable users.",
+            ),
+            crate::error_pages::Controller::new(&crate::people_search::PEOPLE_DIALOG, "/people/"),
+        )
+        .await)
     }
 }
 
@@ -614,7 +625,20 @@ pub(crate) async fn edit_profile<S: WebState>(
     let can_edit = viewer.user.phid == user.phid
         || (viewer.user.is_admin && (user.is_system_agent || user.is_mailing_list));
     if !can_edit {
-        return Err(PageError::PolicyDenied);
+        // `PhabricatorUser::getPolicy()`.
+        let policy = if user.is_system_agent || user.is_mailing_list {
+            phab_policy::POLICY_ADMIN
+        } else {
+            phab_policy::POLICY_NOONE
+        };
+        return Err(crate::error_pages::edit_rejection(
+            state,
+            &viewer,
+            (&user.user_name, policy),
+            &["Only you can edit your information."],
+            crate::error_pages::Controller::new(&crate::people_search::PEOPLE_DIALOG, "/people/"),
+        )
+        .await);
     }
     if method == Method::POST {
         return Err(PageError::Fallback("profile edits"));

@@ -974,10 +974,12 @@ async fn deletes(test_db: &TestDatabase) {
         dialog.contains("<p>Permanently delete \"a.zip\"? This action can not be undone.</p>"),
         "{dialog}"
     );
-    // Alice can see it, not edit it: PHP's policy page.
+    // Alice can see it, not edit it: the policy exception.
     assert_eq!(
-        fallback(test_db, "/file/delete/3/", &[("cookie", ALICE)]).await,
-        "a file the viewer can't edit"
+        get(test_db, "/file/delete/3/", &[("cookie", ALICE)])
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
     let response = get(test_db, "/file/delete/5/", &[("cookie", ROOT)]).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
@@ -1067,8 +1069,10 @@ async fn edits(test_db: &TestDatabase) {
     assert!(form.contains("Edit File: notes &#34;v1&#34;.txt"), "{form}");
     assert!(form.contains("name=\"policy.view\""), "{form}");
     assert_eq!(
-        fallback(test_db, "/file/edit/2/", &[("cookie", ALICE)]).await,
-        "a file the viewer can't edit"
+        get(test_db, "/file/edit/2/", &[("cookie", ALICE)])
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
     assert_eq!(
         fallback(test_db, "/file/edit/5/", &[("cookie", ROOT)]).await,

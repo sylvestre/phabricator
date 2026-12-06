@@ -38,6 +38,14 @@ use crate::search_page::Engine;
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
+/// Harbormaster as the chrome of its dialogs' pages, whose titles name no
+/// application.
+pub(crate) const HARBORMASTER_DIALOG: Application = Application {
+    name: "",
+    glyph: "",
+    ..HARBORMASTER
+};
+
 /// `PhabricatorHarbormasterApplication`.
 pub(crate) const HARBORMASTER: Application = Application {
     class: super::APPLICATION,

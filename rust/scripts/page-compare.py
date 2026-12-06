@@ -511,6 +511,16 @@ POLICY_EXCEPTION_PAGES = [
     "/project/3/item/view/project.profile/", "/project/3/item/configure/",
     "/project/members/3/add/", "/project/update/3/join/", "/D1", "/D1/new/", "/D1?id=1",
     "/differential/revision/closedetails/PHID-XACT-DREV-eyziyfo52uxfxjs/",
+    # The edit capability of objects the viewer sees (global rules, alice's
+    # dashboards and panels, the build plan, other users' files and
+    # settings), "Can Disable Users", and the 403 of the pages for
+    # administrators.
+    "/herald/disable/3/disable/", "/herald/edit/1/", "/herald/edit/3/",
+    "/harbormaster/plan/edit/1/", "/harbormaster/plan/disable/1/", "/harbormaster/plan/run/1/",
+    "/harbormaster/step/edit/1/", "/harbormaster/step/delete/1/", "/people/disable/2/",
+    "/dashboard/edit/1/", "/dashboard/archive/1/", "/dashboard/panel/edit/1/",
+    "/dashboard/panel/archive/1/", "/dashboard/panel/edit/4/", "/file/edit/1/",
+    "/file/delete/1/", "/settings/user/florian/", "/people/logs/query/all/",
 ]
 
 # The survey's rows ported on 2026-12-09 and later, for every viewer.

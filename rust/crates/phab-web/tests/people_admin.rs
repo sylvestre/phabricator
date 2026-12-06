@@ -341,7 +341,7 @@ async fn approvals(test_db: &TestDatabase) {
 
     // Approving: for administrators, and the post is PHP's (mail).
     let (status, _) = get(test_db, ALICE, "/people/approve/4/").await;
-    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let page = dialog(test_db, ROOT, "/people/approve/4/via/profile/").await;
     assert!(page.contains("Confirm Approval"), "{page}");
     assert!(page.contains("Allow <strong>dave</strong> to access this server?"));
@@ -369,10 +369,11 @@ async fn approvals(test_db: &TestDatabase) {
 }
 
 async fn empowering(test_db: &TestDatabase) {
+    // `Aphront403Response`, before any write.
     let (status, _) = get(test_db, ALICE, "/people/empower/3/").await;
-    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let response = post(test_db, ALICE, "/people/empower/3/", &[]).await;
-    assert_eq!(fallback_reason(&response), "pages for administrators");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let page = dialog(test_db, ROOT, "/people/empower/3/").await;
     assert!(page.contains("Make Administrator?"), "{page}");
     assert!(page.contains("Empower <strong>carol</strong> as an administrator?"));

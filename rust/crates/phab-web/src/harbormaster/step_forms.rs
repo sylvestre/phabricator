@@ -116,7 +116,7 @@ async fn editable_plan<S: WebState>(
         .await
         .map_err(method_error)?;
     if !can_edit.first().copied().unwrap_or(false) {
-        return Err(PageError::PolicyDenied);
+        return Err(super::plan::edit_rejection(state, viewer, &plan).await);
     }
     Ok(plan)
 }
@@ -260,7 +260,7 @@ async fn editable_step<S: WebState>(
         .await
         .map_err(method_error)?;
     if !can_edit.first().copied().unwrap_or(false) {
-        return Err(PageError::PolicyDenied);
+        return Err(super::plan::step_edit_rejection(state, viewer, &step, plan).await);
     }
     let (_, implementation, ..) = IMPLEMENTATIONS
         .iter()

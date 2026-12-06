@@ -29,6 +29,13 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 
 /// `PhabricatorSettingsApplication`.
+/// Settings as the chrome of its dialogs' pages, whose titles name no
+/// application.
+pub(super) const SETTINGS_DIALOG: Application = Application {
+    name: "",
+    ..SETTINGS
+};
+
 const SETTINGS: Application = Application {
     class: APPLICATION,
     name: "Settings",

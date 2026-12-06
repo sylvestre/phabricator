@@ -565,9 +565,10 @@ async fn activity_logs(test_db: &TestDatabase) {
         "{entry}"
     );
     assert!(!entry.contains("10.0.0.2"), "{entry}");
+    // Spaces exist: PHP explains the policy.
     assert_eq!(
-        get(test_db, "/people/logs/3/", ALICE).await.status(),
-        StatusCode::FORBIDDEN
+        fallback_reason(&get(test_db, "/people/logs/3/", ALICE).await),
+        "policy exceptions with Spaces"
     );
     let entry = page(test_db, "/people/logs/3/", ROOT).await;
     assert!(

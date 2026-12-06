@@ -141,8 +141,13 @@ async fn load<S: WebState>(
         .await
         .map_err(internal)?;
     if !can_edit {
-        // PHP explains the edit policy.
-        return Err(PageError::Fallback("revisions the viewer can't edit"));
+        return Err(crate::revision::edit_rejection(
+            state,
+            viewer,
+            &revision,
+            crate::error_pages::Controller::new(&system::search::SEARCH_DIALOG, "/search/"),
+        )
+        .await);
     }
     // `isEnabledForObject()` of the relationship and of its source.
     if !harbormaster::can_use(state, viewer, application::DIFFERENTIAL).await? {

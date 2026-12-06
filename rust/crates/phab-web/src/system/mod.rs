@@ -357,7 +357,7 @@ pub(crate) async fn require_admin<S: WebState>(
 ) -> Result<(), PageError> {
     viewer.require_application(state, application).await?;
     if !viewer.user.is_admin {
-        return Err(PageError::PolicyDenied);
+        return Err(PageError::Forbidden);
     }
     Ok(())
 }

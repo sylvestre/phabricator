@@ -70,7 +70,7 @@ pub(crate) async fn disable<S: WebState>(
         .pop()
         .ok_or(PageError::PolicyDenied)?;
     if !can_edit(state, &scope, &rule).await? {
-        return Err(PageError::PolicyDenied);
+        return Err(super::rule::edit_rejection(state, &viewer, &rule).await);
     }
     let is_disable = action == "disable";
     let request = LoginRequest::new(method, uri.clone(), headers, &body);

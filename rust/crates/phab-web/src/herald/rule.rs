@@ -82,6 +82,36 @@ pub(crate) async fn can_edit<S: WebState>(
         .map_err(harbormaster::internal)
 }
 
+/// The policy exception of a rule the viewer can't edit
+/// (`requireCapabilities()`): its edit policy (`HeraldRule::getPolicy()`)
+/// and `describeAutomaticCapability()`.
+pub(crate) async fn edit_rejection<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    rule: &RuleRow,
+) -> PageError {
+    let (policy, special) = match rule.rule_type.as_str() {
+        "global" => (
+            herald::global_rules_policy(state.config()),
+            "Global Herald rules can be edited by users with the \"Can Manage Global Rules\" \
+             Herald application permission.",
+        ),
+        "personal" => (
+            rule.author_phid.as_str().to_owned(),
+            "A personal rule can only be edited by its owner.",
+        ),
+        _ => return PageError::Fallback("an object Herald rule"),
+    };
+    crate::error_pages::edit_rejection(
+        state,
+        viewer,
+        (&format!("H{}", rule.id), &policy),
+        &[special],
+        crate::error_pages::Controller::new(&super::search::HERALD_DIALOG, "/herald/"),
+    )
+    .await
+}
+
 /// `HeraldRuleQuery::validateRuleAuthors()`.
 pub(crate) async fn has_valid_author<S: WebState>(
     state: &S,

@@ -271,8 +271,19 @@ pub(crate) async fn view<S: WebState>(
         .transpose()?
         .ok_or(PageError::NotFound)?;
     if !log.is_visible_to(&viewer) {
-        // `executeOne()` raises a policy exception, which PHP explains.
-        return Err(PageError::PolicyDenied);
+        // `executeOne()` raises the policy exception of the log, which has
+        // no PHID: its handle is `PHID-VOID`'s.
+        return Err(crate::error_pages::view_rejection_named(
+            state,
+            "Unknown Object (VOID)",
+            phab_policy::POLICY_NOONE,
+            &[
+                "Users can view their activity and activity that affects them.",
+                "Administrators can always view all activity.",
+            ],
+            crate::error_pages::Controller::new(&crate::people_search::PEOPLE_DIALOG, "/people/"),
+        )
+        .await);
     }
     let handles = handles(state, &viewer, std::slice::from_ref(&log)).await?;
     let mut properties = vec![
