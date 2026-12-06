@@ -322,7 +322,7 @@ async fn refuses_requests_like_php() {
         refused_with(&response, "An AI change request must be a map."),
         "{response:?}"
     );
-    // With another transaction, whose type could add errors, PHP explains.
+    // With another transaction, whose type adds no error here.
     let response = edit(
         &context,
         transactions(
@@ -334,8 +334,12 @@ async fn refuses_requests_like_php() {
         ),
     )
     .await;
-    assert!(matches!(response, Response::Fallback(_)), "{response:?}");
-    // `DifferentialAIChangeEditorExtension`: not with an update.
+    assert!(
+        refused_with(&response, "An AI change request must be a map."),
+        "{response:?}"
+    );
+    // `DifferentialAIChangeEditorExtension`: not with an update; its error
+    // comes after every type's (diff 10 is an older diff of D1).
     let response = edit(
         &context,
         transactions(
@@ -347,7 +351,17 @@ async fn refuses_requests_like_php() {
         ),
     )
     .await;
-    assert!(matches!(response, Response::Fallback(_)), "{response:?}");
+    assert_eq!(
+        response,
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "Validation errors:\n  - You can not update this revision with the specified diff \
+             (\"PHID-DIFF-10\") because this diff is already attached to the revision as an \
+             older version of the change.\n  - An AI change approval can't be requested in the \
+             same edit as a diff update. Upload the AI change's diff first, then request the \
+             approval in its own edit."
+        ))
+    );
     assert!(
         properties(&test_db, 1)
             .await

@@ -15,8 +15,10 @@
 //! validation Rust knows entirely: comments and texts without remarkup
 //! effects (which would add transactions), the review and author actions,
 //! "Close", "Commandeer" and "Reopen" as the defaults, a title, a summary
-//! or a test plan, a diff, reviewers added or set as users' PHIDs, and
-//! Mozilla's Bugzilla bug ID (which BMO is asked about, as PHP does).
+//! or a test plan, a diff, reviewers added or set as users' PHIDs,
+//! Mozilla's Bugzilla bug ID (which BMO is asked about, as PHP does) and
+//! AI change request (with `DifferentialAIChangeEditorExtension`'s error of
+//! a request with a diff update, after every type's).
 //! Then the errors are PHP's, all of them, in its order. Otherwise, or
 //! when the edit is valid, the editor plans it as usual, and leaves the
 //! refusals it finds to PHP. The check only runs once the editor left an
@@ -57,6 +59,9 @@ enum Kind {
     TestPlan,
     Title,
     Update,
+    /// Mozilla's `ai-change.request`: its library's types come after
+    /// Phabricator's (`selectAndLoadSymbols()` goes library by library).
+    AiRequest,
     /// `core:comment`, which comes before the modular types and validates
     /// nothing.
     Comment,
@@ -76,12 +81,15 @@ enum Explained {
     Reviewers(Vec<String>),
     /// The Bugzilla bug ID set.
     BugId(String),
+    /// Mozilla's AI change request, any value.
+    AiRequest(Value),
 }
 
 impl Explained {
     fn kind(&self) -> Kind {
         match self {
             Self::BugId(_) => Kind::BugId,
+            Self::AiRequest(_) => Kind::AiRequest,
             Self::Comment => Kind::Comment,
             Self::Action(kind) => *kind,
             Self::Title(_) => Kind::Title,
@@ -136,6 +144,7 @@ fn explained(request: &ApiRequest<'_>) -> Option<Vec<Explained>> {
             }
             ("update", value) => Explained::Update(super::update::parse(value).ok()?),
             ("bugzilla.bug-id", Value::String(bug)) => Explained::BugId(bug.clone()),
+            ("ai-change.request", value) => Explained::AiRequest(value.clone()),
             ("reviewers.add" | "reviewers.set", Value::Array(items)) => {
                 let phids = items
                     .iter()
@@ -511,6 +520,17 @@ async fn transaction_errors(
         Explained::BugId(bug) => Ok(super::bugzilla::validate(request, bug, actor)
             .await?
             .map(|found| found.into_iter().map(|error| (error, false)).collect())),
+        // `validateRequest()`, against the revision before the edit.
+        Explained::AiRequest(_) if target.is_none() => one(Some(
+            "An AI change can only be requested on an existing revision. Create the revision \
+             first, then request the approval."
+                .to_owned(),
+        )),
+        Explained::AiRequest(value) => {
+            one(super::ai_change::plan_request(request, revision, value)
+                .await?
+                .err())
+        }
     }
 }
 
@@ -529,6 +549,54 @@ async fn errors(
 ) -> Result<Option<Vec<Error>>, MethodError> {
     let mut sorted: Vec<&Explained> = transactions.iter().collect();
     sorted.sort_by_key(|transaction| transaction.kind());
+    let mut pending = ambient_errors(request, transactions, is_new, revision);
+    let secure = match target {
+        Some(target) if transactions.contains(&Explained::Action(Kind::RequestReview)) => {
+            is_secure_member(request, target.actor).await?
+        }
+        _ => false,
+    };
+    let mut errors: Vec<Error> = Vec::new();
+    for transaction in sorted {
+        let reached = pending
+            .iter()
+            .take_while(|(kind, _)| *kind <= transaction.kind());
+        errors.extend(reached.map(|(_, error)| error.clone()).collect::<Vec<_>>());
+        pending.retain(|(kind, _)| *kind > transaction.kind());
+        let found =
+            transaction_errors(request, transaction, (target, secure), (revision, actor)).await?;
+        let Some(found) = found else {
+            return Ok(None);
+        };
+        errors.extend(found);
+    }
+    errors.extend(pending.into_iter().map(|(_, error)| error));
+    // `DifferentialAIChangeEditorExtension`, after every type.
+    let has = |kind: Kind| {
+        transactions
+            .iter()
+            .any(|transaction| transaction.kind() == kind)
+    };
+    if has(Kind::AiRequest) && has(Kind::Update) {
+        errors.push((
+            "An AI change approval can't be requested in the same edit as a diff update. Upload \
+             the AI change's diff first, then request the approval in its own edit."
+                .to_owned(),
+            false,
+        ));
+    }
+    Ok(Some(errors))
+}
+
+/// The errors of the types which validate without a transaction of
+/// theirs, with the type: a new revision's missing test plan and title,
+/// and a revision without a diff.
+fn ambient_errors(
+    request: &ApiRequest<'_>,
+    transactions: &[Explained],
+    is_new: bool,
+    revision: &Revision,
+) -> Vec<(Kind, Error)> {
     let title = transactions
         .iter()
         .find_map(|transaction| match transaction {
@@ -541,69 +609,31 @@ async fn errors(
             Explained::Text(TextField::TestPlan, text) => Some(text),
             _ => None,
         });
-    let mut errors: Vec<Error> = Vec::new();
-    let mut test_plan_checked = false;
-    let mut title_checked = false;
-    // The types without a transaction which validate all the same, at their
-    // place: a new revision's test plan and title.
-    let ambient = |kind: Kind, errors: &mut Vec<Error>, checked: (&mut bool, &mut bool)| {
-        let required = request
-            .context
-            .config
-            .value("differential.require-test-plan-field")
-            .is_none_or(phab_core::php::is_truthy);
-        if kind >= Kind::TestPlan && !*checked.0 {
-            *checked.0 = true;
-            if is_new && required && is_empty(test_plan) {
-                errors.push((
-                    "You must provide a test plan. Describe the actions you performed to verify \
-                     the behavior of this change."
-                        .to_owned(),
-                    true,
-                ));
-            }
-        }
-        if kind >= Kind::Title && !*checked.1 {
-            *checked.1 = true;
-            if is_new && is_empty(title) {
-                errors.push(("Revisions must have a title.".to_owned(), true));
-            }
-        }
-    };
-    let secure = match target {
-        Some(target) if transactions.contains(&Explained::Action(Kind::RequestReview)) => {
-            is_secure_member(request, target.actor).await?
-        }
-        _ => false,
-    };
-    for transaction in sorted {
-        ambient(
-            transaction.kind(),
-            &mut errors,
-            (&mut test_plan_checked, &mut title_checked),
-        );
-        let found =
-            transaction_errors(request, transaction, (target, secure), (revision, actor)).await?;
-        let Some(found) = found else {
-            return Ok(None);
-        };
-        errors.extend(found);
-    }
-    ambient(
-        Kind::Update,
-        &mut errors,
-        (&mut test_plan_checked, &mut title_checked),
-    );
+    let required = request
+        .context
+        .config
+        .value("differential.require-test-plan-field")
+        .is_none_or(phab_core::php::is_truthy);
     let updates = transactions
         .iter()
         .any(|transaction| matches!(transaction, Explained::Update(_)));
-    if !updates && revision.active_diff_phid.is_none() {
+    let mut errors = Vec::new();
+    if is_new && required && is_empty(test_plan) {
+        let error = "You must provide a test plan. Describe the actions you performed to verify \
+                     the behavior of this change.";
+        errors.push((Kind::TestPlan, (error.to_owned(), true)));
+    }
+    if is_new && is_empty(title) {
         errors.push((
-            "You must specify an initial diff when creating a revision.".to_owned(),
-            false,
+            Kind::Title,
+            ("Revisions must have a title.".to_owned(), true),
         ));
     }
-    Ok(Some(errors))
+    if !updates && revision.active_diff_phid.is_none() {
+        let error = "You must specify an initial diff when creating a revision.";
+        errors.push((Kind::Update, (error.to_owned(), false)));
+    }
+    errors
 }
 
 /// `PhabricatorProjectQuery::withMemberPHIDs()` and

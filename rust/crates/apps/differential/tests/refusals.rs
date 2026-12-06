@@ -392,6 +392,22 @@ async fn refuses_creations_like_php() {
                  because the diff is already attached to another revision.",
             ],
         ),
+        // Mozilla's types come after Phabricator's, its editor extension
+        // after every type.
+        (
+            create(json!([
+                {"type": "ai-change.request", "value": {"kind": "merge-conflict", "changeDiffID": 6}},
+                {"type": "update", "value": "PHID-DIFF-6"},
+                {"type": "title", "value": "AI"},
+            ])),
+            vec![
+                TEST_PLAN,
+                "An AI change can only be requested on an existing revision. Create the \
+                 revision first, then request the approval.",
+                "An AI change approval can't be requested in the same edit as a diff update. \
+                 Upload the AI change's diff first, then request the approval in its own edit.",
+            ],
+        ),
     ];
     for (params, errors) in cases {
         assert_eq!(

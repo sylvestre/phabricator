@@ -275,7 +275,7 @@ fn check_request(value: &Value) -> Result<Map<String, Value>, Refusal> {
 
 /// `validateRequest()` then `generateNewValue()`: the new value of a
 /// request PHP accepts on `revision`, or the message of PHP's refusal.
-async fn plan_request(
+pub(super) async fn plan_request(
     request: &ApiRequest<'_>,
     revision: &Revision,
     value: &Value,
