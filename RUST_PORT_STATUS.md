@@ -3153,3 +3153,36 @@ day's git history):
 - Pages in the Phabricator style after the error pages (a99035943e): alice 707 same / 11
   PHP's, emilio and valentin 652 / 6, bob 540 / 8, admin 703 / 29; the only differences are
   D9115's emoji. Changeset Ajax answers: 0 different.
+## 2026-12-11 (later): the two Conduit write regressions of the full run
+
+The coordinator's full run of `parity/writes/*.json` on the development stack found two
+differences; every other corpus was the same.
+
+- **`conduit2.json`, "rename and describe R2 at once"**: a real Rust bug, there since the
+  port of `diffusion.repository.edit` (1df2ff70b4). `"publish": true` on a repository which
+  publishes has no effect (`repo:notify`, old `1`, new `1`), so PHP drops the transaction
+  before `applyInternalEffects()` and R2's `details` get no `herald-disabled`; Rust dropped the
+  transaction but kept its effect, writing `"herald-disabled":0`. It shows whenever R2's details
+  have no `herald-disabled` key, as in the current development data. `plan()` now leaves the
+  repository as it was for every transaction without effect (`tests/repository_edit.rs`:
+  repository 4).
+- **`mozphab.json`, the creations on top of D9102**: not a regression, and nothing changed in
+  Rust or PHP. PHP queues the `RevisionMergeConflictWorker` tasks in two orders: the parent's
+  inverse edit runs after the new revision commits (`didCommitTransactions()`), and its
+  `queueChecks()` lists the parent and the new revision by `DifferentialRevisionQuery`'s
+  order, `dateModified` then ID. When the parent is saved in the same second as the new
+  revision, the new one comes first (as Rust always queues them); when it is saved in the next
+  second, the parent comes first, as in the coordinator's run. `write-parity.py --sides
+  php,php` shows the race (about one run in four on the copy). `tests/edit_update.rs`
+  (`queues_the_merge_checks_of_new_revisions_like_php`) pins Rust's order.
+- `write-parity.py`: a scenario with `races` (why PHP's rows depend on timing) runs again while
+  the sides differ, up to four times in all, and is the same when one run is ("same after N
+  runs"); `mozphab.json`'s four creations on top of D9102 have it.
+- Checked on a copy of the development database (its own MySQL, PHP from the
+  `phabricator-phabricator` image on copies of the app and repo volumes, nginx with
+  `rust/nginx`, the Rust service of this branch as uid 10001): `conduit2.json` 37 same, 19
+  PHP's, 0 different; `mozphab.json` 20 same, 6 PHP's, 0 different. Every
+  `parity/writes/*.json` with admin's token: 518 same, 234 left to PHP, 0 different (none
+  needed a second run). Every `parity/web-writes/*.json` (admin's session, the `-alice` ones
+  with alice's): 337 same, 288 left to PHP, 0 different. Workspace tests with MySQL: 1952
+  passed.
