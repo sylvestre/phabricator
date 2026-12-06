@@ -3538,16 +3538,11 @@ async fn plan_inlines(
     };
     if wanted.empty_comment && planned.planned.is_empty() {
         // PHP's editor finds the comment without effect: alone, the form
-        // explains it in a dialog; with the inline states the edit
-        // publishes, it asks whether to apply them.
-        let states = inline_state::Wanted {
-            explicit: &[],
-            explicit_first: false,
-        };
-        if inline_state::plan(request, revision, actor, &states)
-            .await?
-            .is_some()
-        {
+        // explains it in a dialog. Inline comments with pending states make
+        // an inline state transaction (`newInlineStateTransaction()`), even
+        // without effect, and the form posts no comment then: that is
+        // another of its dialogs, or an edit.
+        if inline_state::has_pending(request, revision, actor).await? {
             return Err(MethodError::Unsupported(
                 "empty comments with inline states",
             ));

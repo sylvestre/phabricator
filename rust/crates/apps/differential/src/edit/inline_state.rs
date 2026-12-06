@@ -180,6 +180,16 @@ pub(super) async fn plan(
     }))
 }
 
+/// Whether `newInlineStateTransaction()` makes a transaction: the actor
+/// has inline comments with pending states, whether or not they change.
+pub(super) async fn has_pending(
+    request: &ApiRequest<'_>,
+    revision: &Revision,
+    actor: &str,
+) -> Result<bool, MethodError> {
+    Ok(!plan_pending(request, revision, actor).await?.is_empty())
+}
+
 /// The pending states `newInlineStateTransaction()` publishes: each
 /// comment, its state and its author.
 async fn plan_pending(
