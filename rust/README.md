@@ -112,6 +112,10 @@ of the applications, and one module per page):
 | `/herald/new/`, `/herald/create/` | Herald's rule creation menus (content types, rule types) and the object form of object rules (`herald/create.rs`) |
 | `/file/transforms/<id>/`, `/file/document/<engine>/<phid>/` | A file's transforms, and the standalone page of the `hexdump`, `image` and `void` document engines and of their errors (`files/transforms.rs`, `files/document.rs`) |
 | `/spaces/[query/<key>/]`, `/daemon/bulk/[query/<key>/]` | The lists of spaces and bulk jobs while the viewer sees none: the new user view of spaces, empty lists (`system/search_lists.rs`) |
+| `/W<id>`, `/dashboard/view/<id>/`, `/dashboard/panel/render/<id>/` | A panel, a dashboard (in arrange mode for its editors, with "Manage Panel" menus) and a panel alone or as the Ajax answer of an asynchronous panel: the panel rendering engine (`dashboards/phui_panels.rs`: text panels with revisions' object tags, tab panels and their navbars, query panels' placeholders and the active revisions), the "Used By" tables, curtains and timelines (`dashboards/phui_pages.rs`) |
+| `/portal/view/<id>/[view/<item>/]`, `/home/menu/view/<item>/`, `/project/<id>/item/view/<item>/`, `/favorites/[menu/view/<item>/]` | The pages of profile menus' dashboard items (`profile_menu/phabricator.rs`) |
+| `/diffusion/commit/`, `/diffusion/commit/query/<key>/` | Diffusion's commit lists, with the audit buckets of "Active Audits" (`diffusion/commit_list.rs`) |
+| `/source/<x>/clone/`, `/source/<x>/compare/` | "Clone Repository" of repositories without URIs to show, and "Compare Against", as pages (`diffusion/dialogs.rs`) |
 
 They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and
 installs the chrome supports: administrators (whose menu counts setup

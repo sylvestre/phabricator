@@ -2268,10 +2268,10 @@ as the table says.
 | 13 | `/policy/explain/PHID-APPS-…/<capability>/`, `/policy/edit/…/` | The explanations of applications' and revisions' policies ported 2026-12-08 (revisions' now routed); the custom policy dialog fails in PHP as a page (it is an Ajax dialog), so it stays PHP's | an application's policies, a revision's header; custom policies on edit forms |
 | 14 | `/help/keyboardshortcut/`, `/help/documentation/<application>/` | The documentation ported 2026-12-08; the shortcuts as a page are PHP's `400` (an Ajax dialog) | "?" and the help menu |
 | 15 | `/notification/clear/`, `/notification/panel/` as a page | The dialog ported 2026-12-08; the panel is an Ajax answer (already Rust's) | "Mark All Read" |
-| 16 | `/diffusion/commit/[query/<key>/]`, `/diffusion/identity/…`, `/diffusion/{lint,external}/`, `/{repo}/{clone,compare,change,uri/view,manage}/…` | Modern only (Diffusion's lists and repository management); files of a repository are the document engines'; Identities' list (`/diffusion/identity/`) ported 2026-12-08 (later); unknown externals (`/diffusion/external/`) 2026-12-09; the commit lists (`DiffusionCommitGraphView` in lists, with authors of every kind and audit buckets), lint, clone, compare and repository management are modern only | Diffusion, which Mozilla's reviewers rarely browse (Searchfox) |
+| 16 | `/diffusion/commit/[query/<key>/]`, `/diffusion/identity/…`, `/diffusion/{lint,external}/`, `/{repo}/{clone,compare,change,uri/view,manage}/…` | Modern only (Diffusion's lists and repository management); files of a repository are the document engines'; Identities' list (`/diffusion/identity/`) ported 2026-12-08 (later); unknown externals (`/diffusion/external/`) 2026-12-09; the commit lists (`DiffusionCommitGraphView` in lists, with authors of every kind and audit buckets) 2026-12-09 (later), with the "Clone Repository" dialog of repositories without URIs and "Compare Against"; lint, the clone URIs, the comparisons and repository management are modern only | Diffusion, which Mozilla's reviewers rarely browse (Searchfox) |
 | 17 | `/herald/{test,new,create}/`, `/herald/webhook/…` | Modern only: the test console, the rule creation forms and webhooks; The webhook lists and the test console's first form ported 2026-12-08 (later); rule creation menus and the object form ported 2026-12-09; the console's posts are PHP's | Herald's administrators |
-| 18 | `/dashboard/…`, `/W<id>`, `/portal/…`, `/home/menu/view/<id>/`, `/project/<id>/item/view/…`, `/favorites/`, menu reordering | The lists of dashboards, panels and portals, the dashboard console and the dashboard items of profile menus (their pencil, favorites linking to the item) ported 2026-12-09, against `rust/scripts/seed-dev-dashboards.php`'s data; dashboards, panels (`/W<id>`), portals and items' pages are PHP's: the panel rendering engine (text panels' object references, tab panels' tab lists, query panels' asynchronous rendering, arrange mode and its "Manage Panel" menus) and the timelines of dashboard and panel transactions aren't ported | custom menus |
-| 19 | `/file/{info,transforms}/…`, `/file/document/…`, `/file/ui/curtain/list/…`, `/file/iconset/…/select/`, `/file/upload/` | Modern only: file details, document engines and the icon chooser; The icon picker and "Referenced Files" ported 2026-12-08 (later), and notebooks on `/F<id>` with the Jupyter engine's Ajax answer; transforms (`/file/transforms/<id>/`) and the standalone page of the `hexdump`, `image` and `void` engines and of the errors 2026-12-09 (`/file/info/` is a redirect); the source engine's standalone page and the other engines are PHP's | file links and uploads |
+| 18 | `/dashboard/…`, `/W<id>`, `/portal/…`, `/home/menu/view/<id>/`, `/project/<id>/item/view/…`, `/favorites/`, menu reordering | The lists of dashboards, panels and portals, the dashboard console and the dashboard items of profile menus (their pencil, favorites linking to the item) ported 2026-12-09, against `rust/scripts/seed-dev-dashboards.php`'s data; dashboards (arrange mode included), panels (`/W<id>`, `/dashboard/panel/render/<id>/` and its Ajax answers), portals and the dashboard items' pages 2026-12-09 (later), with the panel rendering engine; other query panels' results and other menu items are PHP's | custom menus |
+| 19 | `/file/{info,transforms}/…`, `/file/document/…`, `/file/ui/curtain/list/…`, `/file/iconset/…/select/`, `/file/upload/` | Modern only: file details, document engines and the icon chooser; The icon picker and "Referenced Files" ported 2026-12-08 (later), and notebooks on `/F<id>` with the Jupyter engine's Ajax answer; transforms (`/file/transforms/<id>/`) and the standalone page of the `hexdump`, `image` and `void` engines and of the errors 2026-12-09 (`/file/info/` is a redirect); the source engine's standalone page 2026-12-09 (later); the other engines are PHP's | file links and uploads |
 | 20 | `/transactions/{history,raw,edit,remove}/<xact>/`, `/transactions/{new,old}/…`, `/transactions/editengine/…` | The comment dialogs and the custom policy values ported 2026-12-08 (revision comments; inline comments' histories, deleted comments and MFA are PHP's); `/transactions/showolder/` is an Ajax answer; the form configurations are modern only | editing one's comments; administrators |
 | 21 | `/applications/…`, `/conduit/…`, `/daemon/bulk/`, `/spaces/…`, `/S<id>`, `/mail/detail/<id>/`, `/readonly/…`, `/typeahead/help/…`, `/search/edit/…`, `/reviewhelper/request/<id>/`, `/auth/session/downgrade/`, `/people/logs/<id>/`, `/people/disapprove/<id>/`, `/harbormaster/` lists, plans and logs | Modern only; the lists of spaces and bulk jobs of installs without them (the new user view of spaces, empty lists) ported 2026-12-09 | administrators and developers |
 
@@ -2852,3 +2852,80 @@ order; the table says what each row leaves.
   `DOCUMENT_PAGES`, `EMPTY_LIST_PAGES` and an unknown external (`LATER_SURVEY_PAGES`) for every
   viewer; the dashboard pages compare the seeded data on a copy, PHP's empty lists elsewhere.
 
+
+## 2026-12-09 (later): the dashboard panel rendering engine, dashboards, menu items, commit lists and Diffusion's dialogs in the Phabricator style
+
+- **Remarkup object references** (`phab_remarkup::rules::object`): with `phui_tags`, references
+  to revisions (`D1`, `D1#anchor`, `{D1}`) render as PHP's `renderHovertag()` tags
+  (`PHUITagView` of type `object`, struck out when closed), whose hovercards are numbered as
+  `didMarkupText()` renders them, before the mentions `restore()` renders
+  (`phab_remarkup::storage::OBJECT_MARK`, `remarkup::number_all_marks()`); other objects stay
+  PHP's. `remarkup::render_phui_oneoff()` is `PhabricatorMarkupOneOff`'s `nolinebreaks` engine
+  with a context object (mentions of disabled users go to PHP). Every page rendering comments
+  (timelines, feed, profiles) now draws references to revisions instead of falling back.
+- **The panel rendering engine** (`dashboards/phui_panels.rs`,
+  `PhabricatorDashboardPanelRenderingEngine`): the panel's content and header render as the
+  engine builds them, its box (`renderPanelDiv()`) when the page renders it (`PanelBox`).
+  Header modes `normal` (query panels' "View All"), `none` and `edit` (the monogram and the
+  "Manage Panel" menu: "Customize Query", "Edit Panel", "View Panel Details", "Remove Panel",
+  rendered at once by `setDropdownMenu()`); error boxes ("Restricted Panel", "Invalid Panel",
+  unknown types); text panels (the remarkup above, the panel as context); tab panels (the
+  navbar, each tab's action icon menu in edit mode, "Add Tab..." rendered twice as PHP does,
+  `getID()` keeping its items' IDs: `views::dropdown_metadata_keeping_ids()`, `ListItem::dropdown`,
+  then each tab's panel rendered at once); query panels' asynchronous placeholders (the
+  `dashboard-async-panel` behavior) and, rendered at once, the active revisions
+  (`revision_list::Panel`, the home page's panel). Left to PHP: other query panels' results,
+  tab panels without tabs or whose tabs aren't a list, nested panels and cycles.
+- **Pages** (`dashboards/phui_pages.rs`): `/W<id>` (the panel in edit mode, "Panel Used By",
+  the curtain with "Flag For Later" and "Referenced Files", the timeline), `/dashboard/view/<id>/`
+  (`PhabricatorDashboardRenderingEngine` in arrange mode for editors: the columns' "Create
+  Panel" and "Add Existing Panel", the move behavior; "Dashboard Used By"), and
+  `/dashboard/panel/render/<id>/`, its "Standalone View" and the Ajax answers which fill the
+  asynchronous panels (`panelMarkup`), now routed in `rust/nginx/rust-web.conf` (checked in
+  `test-nginx-routing.sh`). The "Used By" tables list what PHP's indexer records (the
+  dashboards and tab panels holding a panel, the home, favorites, portal and project menus
+  showing a dashboard: `bin/search index` fills them on a copy). Transaction titles: creation,
+  renames, icons, layouts, panels, archiving and policies (global, custom and user policies,
+  as `PhabricatorPolicyRef::newTransactionLink()` renders them; user policies in headers too).
+  The dashboard and panel transactions now carry their ID and content source.
+- **Menu items** (`profile_menu/phabricator.rs`): `/portal/view/<id>/[view/<item>/]`,
+  `/home/menu/view/<item>/` (with the upload target), `/project/<id>/item/view/<item>/` and
+  `/favorites/[menu/view/<item>/]`: the dashboard of a dashboard item without arrange mode,
+  the menu and its crumbs. Fixed on the way: the favorites menu's builtin forms show to every
+  viewer who can use their application, as its dropdown lists them (`profile_menu::resolve()`
+  checked the create capability: "Create Repository" was missing for alice). Other items,
+  archived or invalid dashboards and menus without content go to PHP.
+- **Survey row 16**: `/diffusion/commit/[query/<key>/]` (`commit_list.rs` on `search_page.rs`):
+  the engine's form, `DiffusionCommitGraphView`'s items without a repository (no "Browse
+  Repository"), their fuel menus, auditors (`<em>None</em>`, users with their pictures),
+  authors (users with their pictures, identities with the default avatar, raw names through
+  `DiffusionView::renderName()`, whose tooltip renders at once), the revisions the viewer sees
+  (`loadRevisionMapForCommits()`), and the five groups of "Active Audits"; the audit requests
+  are read in MySQL's order of PHP's query (by commit then auditor). Audits were created on the
+  copy through PHP's `diffusion.commit.edit` (alice's R2 commits audited by bob and emilio,
+  bob's rVCT commit by alice). `/source/<x>/clone/` ("Repository has no URIs set.") and
+  `/source/<x>/compare/` ("Compare Against" before both refs are named) as pages
+  (`diffusion/dialogs.rs`). Lint, the clone URIs, the comparisons and repository management
+  are still PHP's.
+- **Survey row 19**: the source engine's standalone page (`/file/document/source/<phid>/`),
+  highlighted with Pygments in `PhabricatorSourceCodeView` (checked on a file uploaded on the
+  copy through `file.upload`); larger files' message goes to PHP.
+- Not done: row 21 (`/applications/`, `/conduit/`, `/typeahead/help/`), lint and repository
+  management.
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database
+  (its own MySQL, PHP from the `phabricator-phabricator` image on copies of the app and repo
+  volumes, nginx with `rust/nginx`, the Rust service of this branch as uid 10001 in the
+  `phabricator-phab-rust` image), with the dashboards seeded and indexed, as alice, emilio,
+  valentin and bob. Full `page-compare.py --style phabricator` runs: without R2 imported (on a
+  fresh copy, PHP restarted so that it caches the copy's favicons), alice 549 same, 25 PHP's;
+  emilio and valentin 397/117; bob 322/82; with `--imported` (R2 imported with `bin/repository
+  discover` and `refs` and the taskmaster, the queued publish tasks held; the audits above),
+  alice 558/30, emilio and valentin 406/122, bob 331/87. The only differences are the known
+  D9115 emoji of the copy's data (4 pages for alice, emilio and valentin, 1 for bob).
+  `parity/ajax/dashboard-panels.json`: alice 9 same, 1 left to PHP (the rendering cycle);
+  emilio, valentin and bob 8/2 (W4 is alice's). Workspace tests with MySQL: 1932 passed.
+- `page-compare.py` lists `DASHBOARD_VIEW_PAGES` (panels, dashboards, their render pages and
+  the menu items' pages), `COMMIT_LIST_PAGES` and the clone and compare dialogs for every
+  viewer; `parity/ajax/dashboard-panels.json` posts the asynchronous panels' requests
+  (`ajax-compare.py`, with `{W1}`, `{dashboard:1}` and `{portal:1}`, which `web-write-parity.py`
+  now expands to the copy's PHIDs).
