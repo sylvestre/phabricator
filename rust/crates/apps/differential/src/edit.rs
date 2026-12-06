@@ -3341,7 +3341,7 @@ async fn plan_wanted(
     let (mut revision, mut facts, old_texts) =
         load_target(request, &mut wanted, is_new, &actor).await?;
     ai_change::check_readable(wanted.ai_change.as_ref(), is_new)?;
-    let inlines = plan_inlines(request, &mut wanted, &revision, drafts, &actor).await?;
+    let inlines = plan_inlines(request, &mut wanted, (&revision, &facts), drafts, &actor).await?;
     let mut subscription = plan_subscription(
         request,
         &revision,
@@ -3524,7 +3524,7 @@ async fn finish_plan(
 async fn plan_inlines(
     request: &ApiRequest<'_>,
     wanted: &mut Wanted,
-    revision: &Revision,
+    (revision, facts): (&Revision, &Facts),
     drafts: bool,
     actor: &str,
 ) -> Result<inlines::Inlines, MethodError> {
@@ -3545,6 +3545,13 @@ async fn plan_inlines(
         if inline_state::has_pending(request, revision, actor).await? {
             return Err(MethodError::Unsupported(
                 "empty comments with inline states",
+            ));
+        }
+        // Even an empty comment subscribes its author (`isCommentTransaction()`):
+        // PHP then asks whether to apply that alone.
+        if implies_subscription(&request.context.database, revision, facts, actor).await? {
+            return Err(MethodError::Unsupported(
+                "empty comments which subscribe their author",
             ));
         }
         return Err(MethodError::Unsupported(EMPTY_COMMENT));
