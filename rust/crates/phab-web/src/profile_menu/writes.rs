@@ -90,7 +90,8 @@ async fn apply<S: WebState>(
     Ok(())
 }
 
-/// Shows `dialog`, which posts to the page and cancels to `cancel`.
+/// Shows `dialog`, which posts to the page and cancels to `cancel`. Nothing
+/// is written before it: viewers in the Phabricator style get PHP's.
 fn dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -98,14 +99,16 @@ fn dialog<S: WebState>(
     (title, paragraph, submit): Dialog,
     cancel: String,
 ) -> Response {
-    project_edit::dialog(
+    let mut response = project_edit::dialog(
         state,
         viewer,
         uri,
         (title, vec![paragraph], submit),
         Vec::new(),
         cancel,
-    )
+    );
+    response.extensions_mut().insert(crate::style::Unwritten);
+    response
 }
 
 /// `hide/<item>/`.

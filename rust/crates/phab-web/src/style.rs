@@ -58,13 +58,19 @@ impl Style {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ModernPage;
 
+/// Marks a page drawn before anything was written, like the dialog of an
+/// action a form refuses: replaying its request can't write twice.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Unwritten;
+
 /// Resolves the request's style once, for the handlers, and sends the
 /// modern pages of viewers in the Phabricator style to PHP.
 ///
 /// Only when replaying the request can't write twice: the pages of `GET`
-/// and `HEAD` requests, and the client errors of forms (`400`, a form
-/// Rust refused before writing). Other answers to a form keep the modern
-/// look, as a write may be behind them (a `503` after PHP timed out).
+/// and `HEAD` requests, the client errors of forms (`400`, a form Rust
+/// refused before writing) and the pages marked [`Unwritten`]. Other
+/// answers to a form keep the modern look, as a write may be behind them
+/// (a `503` after PHP timed out).
 pub async fn resolve(mut request: Request, next: Next) -> Response {
     let style = Style::from_headers(request.headers());
     let safe = matches!(*request.method(), Method::GET | Method::HEAD);
@@ -72,7 +78,9 @@ pub async fn resolve(mut request: Request, next: Next) -> Response {
     let response = next.run(request).await;
     if style == Style::Phabricator
         && response.extensions().get::<ModernPage>().is_some()
-        && (safe || response.status().is_client_error())
+        && (safe
+            || response.status().is_client_error()
+            || response.extensions().get::<Unwritten>().is_some())
     {
         return crate::fallback_response("a page without its Phabricator style");
     }

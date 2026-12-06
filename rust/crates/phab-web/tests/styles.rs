@@ -6415,5 +6415,26 @@ async fn refused_revision_forms_render_phps_dialogs() {
         .await
         .unwrap();
     assert_eq!(phab_db::rows::int(&row, "n").unwrap(), 0);
+    // A dialog without its Phabricator-style rendering, drawn before any
+    // write, is PHP's even for a post.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
+               builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, \
+               dateModified, isEdit, createOrder, editOrder, subtype) VALUES \
+             (2, 'PHID-FORM-2', 'differential.revision', 'default', 'Edit Form', 'users', '{}', \
+               0, 0, 1, 1, 1, 0, 0, 'default')",
+        )
+        .await;
+    let response = post_as_alice(
+        &test_db,
+        "/transactions/editengine/differential.revision/save/default/",
+        &[],
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a page without its Phabricator style"
+    );
     test_db.drop_databases().await;
 }

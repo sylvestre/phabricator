@@ -326,20 +326,17 @@ pub(crate) async fn save<S: WebState>(
     let form = load_form(state, &viewer, (engine, &key), false).await?;
     let view = view_uri(engine, &form.identifier());
     if form.id.is_some() {
-        // The dialog has no Phabricator-style rendering: PHP draws it
-        // (whatever the method, as nothing is written).
-        if crate::style::Style::from_headers(&headers) == crate::style::Style::Phabricator {
-            return Err(PageError::Fallback("a page without its Phabricator style"));
-        }
         let already = (
             "Already Editable",
             vec!["This form configuration is already editable.".to_owned()],
             None,
         );
-        return Ok(
+        // Nothing is written: viewers in the Phabricator style get PHP's.
+        let mut response =
             project_edit::dialog_page(state, &viewer, &uri, already, Vec::new(), view)
-                .into_response(),
-        );
+                .into_response();
+        response.extensions_mut().insert(crate::style::Unwritten);
+        return Ok(response);
     }
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if !request.is_post() {
