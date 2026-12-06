@@ -327,6 +327,47 @@ async fn comments_are_written_from_the_web() {
 }
 
 #[tokio::test]
+async fn actions_the_viewer_cant_take_are_dropped() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Bob can't reclaim Alice's D1, which isn't abandoned: the form posts
+    // the comment alone, as PHP's does.
+    let response = comment(
+        &test_db,
+        r#"[{"type":"reclaim","value":true,"initialValue":null}]"#,
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        transactions(&test_db).await,
+        vec![format!(
+            r#"core:comment {WEB_SOURCE} {{"remarkup.control":[],"core.groupID":"G"}}"#
+        )]
+    );
+    // He may commandeer it, which isn't ported; he can't reopen it (it
+    // isn't closed), and without a comment the empty comment alone is
+    // PHP's dialog, which the modern style leaves to PHP.
+    let response = comment(
+        &test_db,
+        r#"[{"type":"commandeer","value":true,"initialValue":null},
+            {"type":"reopen","value":true,"initialValue":null}]"#,
+        &[("comment", "")],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "comment actions not ported");
+    let response = comment(
+        &test_db,
+        r#"[{"type":"reopen","value":true,"initialValue":null}]"#,
+        &[("comment", "")],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "dialogs in the modern style");
+    assert_eq!(transactions(&test_db).await.len(), 1);
+}
+
+#[tokio::test]
 async fn changing_subscribers_adds_them() {
     let Some(test_db) = setup().await else {
         return;
