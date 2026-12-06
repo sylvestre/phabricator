@@ -116,13 +116,21 @@ of the applications, and one module per page):
 | `/portal/view/<id>/[view/<item>/]`, `/home/menu/view/<item>/`, `/project/<id>/item/view/<item>/`, `/favorites/[menu/view/<item>/]` | The pages of profile menus' dashboard items (`profile_menu/phabricator.rs`) |
 | `/diffusion/commit/`, `/diffusion/commit/query/<key>/` | Diffusion's commit lists, with the audit buckets of "Active Audits" (`diffusion/commit_list.rs`) |
 | `/source/<x>/clone/`, `/source/<x>/compare/` | "Clone Repository" of repositories without URIs to show, and "Compare Against", as pages (`diffusion/dialogs.rs`) |
+| `/applications/[query/<key>/]`, `/conduit/[query/<key>/]` | The lists of applications (the launcher by group) and of Conduit methods (`system/phabricator_lists.rs`) |
+| `/diffusion/lint/` | The viewer's lint codes, with the owner filter (`diffusion/global.rs`) |
 
-They are PHP's page byte for byte, CSRF tokens and the brand aside, for the viewers and
-installs the chrome supports: administrators (whose menu counts setup
-issues), unverified addresses, read-only mode, custom logos, favicons,
-fonts and footers, and favicons, notification counts or profile images
-PHP hasn't cached yet go to PHP. Every other page is modern-only: in the
-Phabricator style it is PHP's.
+They are PHP's page byte for byte, CSRF tokens and the brand aside, for every
+viewer the chrome draws (`phui/page.rs`): administrators (the open setup
+issues their menu counts are the ones PHP's checks last wrote to the
+general cache, `phabricator.setup.issue-keys`, which PHP reads back on
+every request while it has open issues; a configuration change newer than
+that write, or no write, goes to PHP, until PHP's next request runs the
+checks again), unverified addresses, read-only mode (`cluster.read-only`),
+custom logos, favicons, monospaced fonts and footers, and notification
+counts PHP hasn't cached (counted as PHP counts them). Favicons and profile
+images PHP hasn't cached yet, and read-only installs with cluster databases
+go to PHP. Every other page is modern-only: in the Phabricator style it is
+PHP's.
 
 Pages ported so far (modern style):
 

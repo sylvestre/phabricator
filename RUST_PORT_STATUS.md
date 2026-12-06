@@ -2268,12 +2268,12 @@ as the table says.
 | 13 | `/policy/explain/PHID-APPS-…/<capability>/`, `/policy/edit/…/` | The explanations of applications' and revisions' policies ported 2026-12-08 (revisions' now routed); the custom policy dialog fails in PHP as a page (it is an Ajax dialog), so it stays PHP's | an application's policies, a revision's header; custom policies on edit forms |
 | 14 | `/help/keyboardshortcut/`, `/help/documentation/<application>/` | The documentation ported 2026-12-08; the shortcuts as a page are PHP's `400` (an Ajax dialog) | "?" and the help menu |
 | 15 | `/notification/clear/`, `/notification/panel/` as a page | The dialog ported 2026-12-08; the panel is an Ajax answer (already Rust's) | "Mark All Read" |
-| 16 | `/diffusion/commit/[query/<key>/]`, `/diffusion/identity/…`, `/diffusion/{lint,external}/`, `/{repo}/{clone,compare,change,uri/view,manage}/…` | Modern only (Diffusion's lists and repository management); files of a repository are the document engines'; Identities' list (`/diffusion/identity/`) ported 2026-12-08 (later); unknown externals (`/diffusion/external/`) 2026-12-09; the commit lists (`DiffusionCommitGraphView` in lists, with authors of every kind and audit buckets) 2026-12-09 (later), with the "Clone Repository" dialog of repositories without URIs and "Compare Against"; lint, the clone URIs, the comparisons and repository management are modern only | Diffusion, which Mozilla's reviewers rarely browse (Searchfox) |
+| 16 | `/diffusion/commit/[query/<key>/]`, `/diffusion/identity/…`, `/diffusion/{lint,external}/`, `/{repo}/{clone,compare,change,uri/view,manage}/…` | Modern only (Diffusion's lists and repository management); files of a repository are the document engines'; Identities' list (`/diffusion/identity/`) ported 2026-12-08 (later); unknown externals (`/diffusion/external/`) 2026-12-09; the commit lists (`DiffusionCommitGraphView` in lists, with authors of every kind and audit buckets) 2026-12-09 (later), with the "Clone Repository" dialog of repositories without URIs and "Compare Against"; `/diffusion/lint/` 2026-12-10; a repository's lint, the clone URIs, the comparisons and repository management are modern only | Diffusion, which Mozilla's reviewers rarely browse (Searchfox) |
 | 17 | `/herald/{test,new,create}/`, `/herald/webhook/…` | Modern only: the test console, the rule creation forms and webhooks; The webhook lists and the test console's first form ported 2026-12-08 (later); rule creation menus and the object form ported 2026-12-09; the console's posts are PHP's | Herald's administrators |
 | 18 | `/dashboard/…`, `/W<id>`, `/portal/…`, `/home/menu/view/<id>/`, `/project/<id>/item/view/…`, `/favorites/`, menu reordering | The lists of dashboards, panels and portals, the dashboard console and the dashboard items of profile menus (their pencil, favorites linking to the item) ported 2026-12-09, against `rust/scripts/seed-dev-dashboards.php`'s data; dashboards (arrange mode included), panels (`/W<id>`, `/dashboard/panel/render/<id>/` and its Ajax answers), portals and the dashboard items' pages 2026-12-09 (later), with the panel rendering engine; other query panels' results and other menu items are PHP's | custom menus |
 | 19 | `/file/{info,transforms}/…`, `/file/document/…`, `/file/ui/curtain/list/…`, `/file/iconset/…/select/`, `/file/upload/` | Modern only: file details, document engines and the icon chooser; The icon picker and "Referenced Files" ported 2026-12-08 (later), and notebooks on `/F<id>` with the Jupyter engine's Ajax answer; transforms (`/file/transforms/<id>/`) and the standalone page of the `hexdump`, `image` and `void` engines and of the errors 2026-12-09 (`/file/info/` is a redirect); the source engine's standalone page 2026-12-09 (later); the other engines are PHP's | file links and uploads |
 | 20 | `/transactions/{history,raw,edit,remove}/<xact>/`, `/transactions/{new,old}/…`, `/transactions/editengine/…` | The comment dialogs and the custom policy values ported 2026-12-08 (revision comments; inline comments' histories, deleted comments and MFA are PHP's); `/transactions/showolder/` is an Ajax answer; the form configurations are modern only | editing one's comments; administrators |
-| 21 | `/applications/…`, `/conduit/…`, `/daemon/bulk/`, `/spaces/…`, `/S<id>`, `/mail/detail/<id>/`, `/readonly/…`, `/typeahead/help/…`, `/search/edit/…`, `/reviewhelper/request/<id>/`, `/auth/session/downgrade/`, `/people/logs/<id>/`, `/people/disapprove/<id>/`, `/harbormaster/` lists, plans and logs | Modern only; the lists of spaces and bulk jobs of installs without them (the new user view of spaces, empty lists) ported 2026-12-09 | administrators and developers |
+| 21 | `/applications/…`, `/conduit/…`, `/daemon/bulk/`, `/spaces/…`, `/S<id>`, `/mail/detail/<id>/`, `/readonly/…`, `/typeahead/help/…`, `/search/edit/…`, `/reviewhelper/request/<id>/`, `/auth/session/downgrade/`, `/people/logs/<id>/`, `/people/disapprove/<id>/`, `/harbormaster/` lists, plans and logs | Modern only; the lists of spaces and bulk jobs of installs without them (the new user view of spaces, empty lists) ported 2026-12-09; the lists of applications and Conduit methods (`/applications/[query/<key>/]`, `/conduit/[query/<key>/]`) 2026-12-10; `/typeahead/help/…` (a remarkup document in `PHUIDocumentView`, with navigation sequences PHP's markup cache holds) and the rest are still PHP's | administrators and developers |
 
 ## 2026-12-06: the new changes, Harbormaster, change details and the revision's dialogs in the Phabricator style
 
@@ -2929,3 +2929,74 @@ order; the table says what each row leaves.
   viewer; `parity/ajax/dashboard-panels.json` posts the asynchronous panels' requests
   (`ajax-compare.py`, with `{W1}`, `{dashboard:1}` and `{portal:1}`, which `web-write-parity.py`
   now expands to the copy's PHIDs).
+
+
+## 2026-12-10: administrators and the chrome's other fallbacks, the lists of applications and Conduit methods, and all lint in the Phabricator style
+
+- **Administrators.** The menu counts `PhabricatorSetupCheck::getOpenSetupIssueKeys()`, which
+  reads PHP's setup cache (APCu, shared by the PHP-FPM pool, which Rust can't read). The keys
+  get there two ways: `PhabricatorSetupEngine::execute()` runs the checks on the first request
+  after PHP-FPM starts, or after a configuration change (`PhabricatorConfigEditor` clears APC),
+  and writes the unignored keys (`getUnignoredIssueKeys()`, after `config.ignore-issues`) to APC
+  and to the general cache (`phabricator_cache.cache_general`, key
+  `phabricator.setup.issue-keys`, JSON); and `willProcessRequest()`, while APC holds open
+  issues, reads the general cache again on every request and puts its value back in APC (T10876).
+  So the count PHP draws is the general cache's whenever APC holds issues, and when APC holds
+  none, the general cache holds the empty list the same run wrote. Rust reads that row
+  (`phui::page::setup_issue_count()`) and draws the bubble, its dropdown behavior and the aural
+  text as `renderNotificationMenu()` does (the setup bubble takes the notification bubble's
+  classes, as PHP adds its own to the same list), and the `setup-check-https` behavior of
+  administrators (the request's protocol, `X-Forwarded-Proto`). What goes to PHP: no row (PHP
+  never ran its checks, a fatal issue deleted it, or the garbage collector removed it after 30
+  days), a row in another format, and a configuration entry modified after the row was written
+  (the checks run again on PHP's next request; a change made with `bin/config` from the command
+  line doesn't clear APC, so those pages stay PHP's until PHP-FPM restarts). Not exact: a pool
+  restarted since its last check, until its first request (PHP runs the checks again then), and
+  installs with several web hosts, whose APC may hold none while another host wrote issues. A
+  value PHP writes on each check would remove both (a timestamp of the pool's start next to the
+  keys); PHP isn't changed. Pages which differ for administrators otherwise: "Remove Comment"
+  on every comment of a revision's timeline (`setIsRemovable()` for administrators), the people
+  application's menu ("Approval Queue", "User Administration") on `/people/revisions/<id>/`,
+  the paragraph of `/readonly/<reason>/`; the people lists (their "Has MFA" field and the users'
+  actions) still go to PHP.
+- **The chrome's other fallbacks** (`phui/page.rs`): unverified addresses (the user bubble
+  linking to the viewer's addresses), read-only mode (`cluster.read-only`: the
+  `read-only-warning` behavior; with cluster databases PHP may be read-only for other reasons:
+  PHP's), custom logos (the brand is Fabrique's anyway), custom favicons (`ui.favicons`, whose
+  resources enter the cache keys' configuration digest as `getAllResources()` merges them),
+  monospaced fonts (`filterMonospacedCSSRule()`, the style after the CSS), footers
+  (`ui.footer-items`, valid as `PhabricatorCustomUIFooterConfigType` checks them, else PHP
+  repairs them to none: PHP's; in formation views the footer goes in the content column,
+  `Formation::footer`), and notification counts PHP hasn't cached (counted as
+  `newValueForUsers()` counts them, the panel's Ajax answer too). Favicons and profile images
+  PHP hasn't cached are still PHP's: building them writes files.
+- **Survey row 21**: `/applications/[query/<key>/]` and `/conduit/[query/<key>/]`
+  (`system/phabricator_lists.rs`): the launcher's groups and each application's item (image
+  icon, Extension and Prototype tags, "Uninstalled", the "Configure" button as a single side
+  column, `ObjectItem::side_button`), the methods by application name with their statuses
+  (icons and status icons) and the stability checkboxes (`Control::NamedCheckboxes`). Left:
+  `/typeahead/help/<class>/` (`PHUIRemarkupView` in a `PHUIDocumentView`: its navigation
+  sequences come from PHP's markup cache under the one-off's key, `remarkup(<digest>,
+  <digest>)@…`, which Rust doesn't compute yet) and the rest of the row.
+- **Survey row 16**: `/diffusion/lint/` (`diffusion/global.rs`): the owner filter (a `GET` form,
+  `phui::form::get_form_view()`, with the viewer's token) and the table of codes; its links now
+  encode the code with `rawurlencode()`, as `PhutilURI` does (`%20`, not `+`), in both styles.
+  Left: a repository's lint, the clone URIs of repositories with URIs to show, the comparisons
+  and repository management, and the query panels of other engines (the copy's panels only use
+  the revision engine, which Rust renders).
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database
+  (its own MySQL, PHP from the `phabricator-phabricator` image on copies of the app and repo
+  volumes, nginx with `rust/nginx`, the Rust service of this branch as uid 10001), with the
+  dashboards seeded and indexed, as alice, emilio, valentin, bob and admin; the custom favicon,
+  logo, footer, read-only mode, monospaced font (emilio, set through PHP's settings editor),
+  unverified address (carol) and uncached notification counts checked on sample pages (footers
+  on revision and commit pages too), the lint table with lint messages inserted on the copy.
+  Full `page-compare.py --style phabricator` runs: without R2 imported, alice 556 same, 25 PHP's;
+  emilio and valentin 404/117; bob 329/82; admin (`--viewer-pages admin`, new) 523/71; with
+  `--imported` (R2 imported with `bin/repository discover` and `refs` and the taskmaster, the
+  queued publish tasks held; the audits of 2026-12-09), alice 565/30, emilio and valentin
+  413/122, bob 338/87, admin 532/76. The only differences are the known D9115 emoji of the copy's
+  data (4 pages for alice, emilio, valentin and admin, 1 for bob). Workspace tests with MySQL:
+  1938 passed.
+- `page-compare.py` lists the administrator's pages (`VIEWER_PAGES["admin"]`: alice's list and
+  admin's settings) and `APPLICATION_LIST_PAGES` and `/diffusion/lint/` for every viewer.
