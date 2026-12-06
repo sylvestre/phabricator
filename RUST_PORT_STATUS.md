@@ -3141,3 +3141,15 @@ day's git history):
 - `page-compare.py` lists `NOT_FOUND_PAGES`, `POLICY_EXCEPTION_PAGES` (with the edit and
   application capabilities and the 403s) and `PROFILE_PAGES` (users' commits and "Manage"
   pages, subprojects, refs, identities, the row 21 404s and 403s) for every viewer.
+
+## 2026-12-11 (coordinator): full write regression and the error pages on the dev stack
+
+- Every write corpus on the dev stack, at f0fbf3feb9 (admin's token and session; alice's for
+  the `-alice` files): web forms 625 scenarios in 52 corpora, 0 different; Conduit 752
+  scenarios in 41 corpora, 3 different: `mozphab.json` "create a revision on top of D9102"
+  (with and without `--wip`: the two `RevisionMergeConflictWorker` tasks queued in the other
+  order) and `conduit2.json` "rename and describe R2 at once" (the repository row). Being
+  fixed.
+- Pages in the Phabricator style after the error pages (a99035943e): alice 707 same / 11
+  PHP's, emilio and valentin 652 / 6, bob 540 / 8, admin 703 / 29; the only differences are
+  D9115's emoji. Changeset Ajax answers: 0 different.
