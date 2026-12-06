@@ -35,7 +35,8 @@ they load the user.
 A side is `php` (through nginx, with X-Phab-Skip-Rust) or `rust` (the
 Rust service itself, from inside the PHP container, without following
 redirects). When Rust answers 421, it left the form to PHP: the scenario
-is reported `left to PHP`. `--sides php,php` checks the harness.
+is reported `left to PHP`, with the reason Rust gives (`X-Phab-Fallback`).
+`--sides php,php` checks the harness.
 
 The daemons are stopped while it runs, so queued tasks stay in the queue
 and are compared too; they are started again at the end.
@@ -268,9 +269,11 @@ def post(side, scenario, phsid, token):
                               "body": body, "type": content_type})
         out = WP.sh(["docker", "exec", "-i", CLIENT, "php", "-r", POST],
                     stdin=request.encode())
-        status, location = answer(json.loads(out)["headers"])
+        headers = json.loads(out)["headers"]
+        status, location = answer(headers)
         if status == 421:
             # Rust leaves the form to PHP, and wrote nothing.
+            WP.fallback_reason("\n".join(headers))
             return None
         return status, location
     raise ValueError(side)
@@ -323,7 +326,8 @@ def main():
                                         saved, before, known)
                                for side in sides]
                     if None in results:
-                        print(f"left to PHP: {scenario['name']}")
+                        print(f"left to PHP: {scenario['name']} "
+                              f"({WP.last_fallback})")
                         continue
                     (answer_a, added_a, removed_a) = results[0]
                     (answer_b, added_b, removed_b) = results[1]

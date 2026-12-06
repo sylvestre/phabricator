@@ -17,6 +17,11 @@ must not differ.
 The daemons are stopped while it runs, so queued tasks stay in the queue
 and are compared too; they are started again at the end.
 
+A scenario's optional `sql` statements run on both sides before the call
+(to set up the data it needs, as in `web-write-parity.py`), and are undone
+with the rest. When Rust leaves a call to PHP, the reason it gives
+(`X-Phab-Fallback`) follows the scenario's name.
+
 A scenario with `races` (saying why PHP's rows depend on timing, like
 rows ordered by a date which an edit crossing a second changes) runs
 again while the sides differ, up to `RACE_RUNS` times in all: it is the
@@ -182,13 +187,33 @@ def call(side, scenario, token):
              f"http://phab-rust:8080/api/{scenario['method']}"],
             capture_output=True)
         if b" 421 " in done.stderr:
-            # Rust leaves the call to PHP, and wrote nothing.
+            # Rust leaves the call to PHP, and wrote nothing, so asking
+            # again for the reason (BusyBox's wget doesn't print the
+            # headers of an error) changes nothing.
+            again = subprocess.run(
+                ["docker", "exec", WEB, "curl", "-s", "-o", "/dev/null",
+                 "-D", "-", "--data-binary", body,
+                 f"http://phab-rust:8080/api/{scenario['method']}"],
+                capture_output=True)
+            fallback_reason(again.stdout.decode("utf-8", "replace"))
             return None
         done.check_returncode()
         out = done.stdout
     else:
         raise ValueError(side)
     return json.loads(out)
+
+
+# Why Rust left the last call to PHP: its `X-Phab-Fallback` header.
+FALLBACK = re.compile(r"^\s*x-phab-fallback:\s*(.*)$", re.I | re.M)
+last_fallback = ""
+
+
+def fallback_reason(headers):
+    """Keeps the reason of a 421 answer's `X-Phab-Fallback` header."""
+    global last_fallback
+    match = FALLBACK.search(headers)
+    last_fallback = match.group(1).strip() if match else ""
 
 
 # A row whose first columns are its ID and its PHID.
@@ -263,10 +288,15 @@ def normalize(changes, known, started, finished):
 def run_side(side, scenario, token, saved, before, known):
     initial = counters()
     started = int(time.time())
+    for statement in scenario.get("sql", []):
+        sh(["docker", "exec", "-i", DB, "sh", "-c", f"{MYSQL} 2>/dev/null"],
+           stdin=statement.encode())
     answer = call(side, scenario, token)
     finished = int(time.time())
     moved = {row[0] for row in counters() ^ initial}
     if answer is None:
+        if "sql" in scenario:
+            moved |= changed_databases(before, rows(dump())) | TOUCHED
         restore(saved, moved)
         return None
     after = rows(dump())
@@ -315,7 +345,8 @@ def main():
                         if same:
                             break
                     if None in results:
-                        print(f"left to PHP: {scenario['name']}")
+                        print(f"left to PHP: {scenario['name']} "
+                              f"({last_fallback})")
                         continue
                     status = "same" if same else "DIFFERENT"
                     if run:
