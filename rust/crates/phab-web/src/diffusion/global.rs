@@ -59,15 +59,14 @@ fn severity_name(severity: &str) -> Option<&'static str> {
     })
 }
 
-/// A `generateURI()` with the `lint` parameter.
+/// A `generateURI()` with the `lint` parameter, which `PhutilURI` encodes
+/// with `rawurlencode()`.
 fn lint_uri(repository: &Repository, action: &str, code: Option<&str>) -> String {
     let base = uri::generate(repository, action, Target::default());
     match code {
         Some(code) => format!(
-            "{base}?{}",
-            form_urlencoded::Serializer::new(String::new())
-                .append_pair("lint", code)
-                .finish()
+            "{base}?lint={}",
+            String::from_utf8_lossy(&phab_remarkup::uri::rawurlencode(code.as_bytes()))
         ),
         None => base,
     }
@@ -103,11 +102,135 @@ async fn branch_repositories<S: WebState>(
     Ok(branches)
 }
 
+/// `/diffusion/lint/` in the Phabricator style: the filter of owners (the
+/// viewer) and the table of the codes, `rows` (HTML cells), under "All
+/// Lint".
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP renders the page in one method: the form, the table, the page"
+)]
+async fn phabricator_lint<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    rows: Vec<Vec<String>>,
+) -> Result<Response, PageError> {
+    use crate::phui::form::{Control, Token};
+    use crate::phui::layout::Table;
+    use crate::phui::page::{self, Chrome};
+    use crate::phui::views::{Crumb, Header, ObjectBox};
+    use crate::phui::{Resources, div};
+
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let user = &viewer.user;
+    let owner = Token {
+        key: user.phid.as_str().to_owned(),
+        value: if user.real_name.is_empty() {
+            user.user_name.clone()
+        } else {
+            format!("{} ({})", user.user_name, user.real_name)
+        },
+        icon: Some("fa-user".to_owned()),
+        color: Some("blue".to_owned()),
+        kind: "object",
+    };
+    let controls = [
+        Control::EditTokenizer {
+            label: "Owner".to_owned(),
+            name: "owner".to_owned(),
+            datasource: "PhabricatorPeopleDatasource".to_owned(),
+            placeholder: "Type a username...".to_owned(),
+            tokens: vec![owner],
+            limit: Some(1),
+            initial: Vec::new(),
+        },
+        Control::Submit {
+            value: "Filter".to_owned(),
+        },
+    ];
+    // `PHUITwoColumnView` renders its footer, then its header: the
+    // filter (`AphrontListFilterView`), then the table's box.
+    let form = crate::phui::form::get_form_view(&mut resources, &user.user_name, &controls);
+    resources.require("aphront-list-filter-view-css");
+    let filter = div(
+        "aphront-list-filter-wrap",
+        &div(
+            "aphront-list-filter-view",
+            &div("aphront-list-filter-view-content", &form),
+        ),
+    );
+    let table = Table {
+        headers: [
+            "Problems",
+            "Files",
+            "Repository",
+            "Severity",
+            "Code",
+            "Name",
+            "Example",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        column_classes: vec!["n", "n", "", "", "pri", "", ""],
+        zebra: true,
+        rows: rows
+            .into_iter()
+            .map(|row| row.into_iter().map(Some).collect())
+            .collect(),
+        ..Table::default()
+    };
+    let mut table_box = ObjectBox::new();
+    table_box.header_text = Some("Lint".to_owned());
+    table_box.background = Some("phui-box-blue-property".to_owned());
+    table_box.collapsed = true;
+    table_box.children = Box::new(move |resources: &mut Resources| table.render(resources));
+    let footer = format!("{filter}{}", table_box.render(&mut resources));
+    let header = Header {
+        icon: Some("fa-code".to_owned()),
+        ..Header::new("All Lint")
+    }
+    .render(&mut resources);
+    let body =
+        crate::phui::views::two_column_with_footer(&mut resources, &[], "", "", &header, &footer);
+    let diffusion = &super::search::DIFFUSION;
+    let page = page::Page {
+        title: "Lint".to_owned(),
+        application: diffusion,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: diffusion.name.to_owned(),
+                href: Some("/diffusion/".to_owned()),
+                icon: Some(diffusion.icon.to_owned()),
+            },
+            Crumb {
+                name: "All Lint".to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: None,
+        application_menu: Vec::new(),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
 /// `GET /diffusion/lint/`: the codes of the viewer's lint messages, most
 /// frequent first (`loadLintCodes()`).
 pub(crate) async fn lint<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
 ) -> Result<axum::response::Response, PageError> {
     viewer.require_application(&*state, APPLICATION).await?;
@@ -164,6 +287,9 @@ pub(crate) async fn lint<S: WebState>(
             escape(&rows::text(row, "maxName")?),
             escape(&rows::text(row, "maxDescription")?),
         ]);
+    }
+    if style == Style::Phabricator {
+        return phabricator_lint(state, &viewer, &headers, table_rows).await;
     }
     let scope = Scope::new(state, &viewer);
     let owner =

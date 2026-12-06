@@ -1334,6 +1334,34 @@ pub(crate) fn form_view_with(
     )
 }
 
+/// `AphrontFormView::render()` of a form sent with `GET` to the page's
+/// own URI (`setMethod('GET')`): no CSRF inputs.
+pub(crate) fn get_form_view(
+    resources: &mut Resources,
+    user_name: &str,
+    controls: &[Control],
+) -> String {
+    resources.require("phui-form-view-css");
+    let rendered: String = controls
+        .iter()
+        .map(|control| control.render(resources, user_name))
+        .collect();
+    let layout = div("phui-form-view", &rendered);
+    super::page::form(
+        resources,
+        "",
+        Attrs::new()
+            .with("class", "")
+            .with("action", A::Null)
+            .with("method", "GET")
+            .with("enctype", A::Null)
+            .with("sigil", A::Null)
+            .with("meta", A::Null)
+            .with("id", A::Null),
+        &layout,
+    )
+}
+
 /// [`form_view_with()`] of a form with an encoding (`setEncType()`):
 /// `multipart/form-data` for file uploads.
 pub(crate) fn form_view_encoded(

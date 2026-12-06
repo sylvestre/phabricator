@@ -5639,3 +5639,52 @@ async fn the_application_and_method_lists_render_in_both_styles() {
     assert_eq!(fallback_reason(&response), "a saved search query");
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn all_lint_renders_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    assert_both_styles(
+        &test_db,
+        "/diffusion/lint/",
+        "Lint",
+        &[
+            concat!(
+                r#"<div class="phui-two-column-content phui-two-column-footer"><div class="aphront-list-filter-wrap"><div class="aphront-list-filter-view"><div class="aphront-list-filter-view-content"><form class="" method="GET"><div class="phui-form-view">"#,
+                r#"<div class="aphront-form-control grouped aphront-form-control-tokenizer"><label class="aphront-form-label" for="UQ0_0">Owner</label>"#,
+            ),
+            r#"<a class="jx-tokenizer-token blue "><span class="phui-icon-view phui-font-fa fa-user"></span>alice (Alice Liddell)<input type="hidden" name="owner[]" value="PHID-USER-smtgbo5evsea6efnaz7m" />"#,
+            r#"<button type="submit" name="__submit__">Filter</button>"#,
+            r#"<tr class="no-data"><td colspan="7">No data available.</td></tr>"#,
+            r#"<span class="phui-crumb-name"> All Lint</span>"#,
+        ],
+    )
+    .await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository_branch (id, repositoryID, name, \
+               lintCommit, dateCreated, dateModified) VALUES (1, 1, 'master', NULL, 1, 1); \
+             INSERT INTO `{{ns}}_repository`.repository_lintmessage (branchID, path, line, \
+               authorPHID, code, severity, name, description) VALUES \
+             (1, '/a', 1, '{ALICE_PHID}', 'E 1&', 'error', 'Bad', 'Very <bad>'), \
+             (1, '/b', 1, '{ALICE_PHID}', 'E 1&', 'warning', 'Bad', 'x'), \
+             (1, '/a', 2, '{ALICE_PHID}', 'W2', 'advice', 'Meh', 'y')"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/lint/",
+        &[concat!(
+            r#"<tr><td class="n"><a href="/diffusion/1/lint/?lint=E%201%26">2</a></td>"#,
+            r#"<td class="n"><a href="/diffusion/1/browse/?lint=E%201%26">2</a></td>"#,
+            r#"<td><a href="/diffusion/1/lint/">R1</a></td><td>Warning</td>"#,
+            r#"<td class="pri">E 1&amp;</td><td>Bad</td><td>x</td></tr><tr class="alt">"#,
+        )],
+    )
+    .await;
+    let response = get(&test_db, "/diffusion/lint/?owner%5B%5D=x", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "lint of another owner or code");
+    test_db.drop_databases().await;
+}
