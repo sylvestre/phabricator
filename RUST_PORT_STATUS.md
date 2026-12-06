@@ -3186,3 +3186,105 @@ differences; every other corpus was the same.
   needed a second run). Every `parity/web-writes/*.json` (admin's session, the `-alice` ones
   with alice's): 337 same, 288 left to PHP, 0 different. Workspace tests with MySQL: 1952
   passed.
+
+## 2026-12-12: write corpora which tested nothing
+
+Several write corpora were all or mostly "left to PHP" on the development data, so they
+checked nothing of Rust. Why, scenario by scenario (`write-parity.py` and
+`web-write-parity.py` now print the reason of Rust's `421` after each "left to PHP"):
+
+- **The wrong token or session.** The runs give admin's token or session to every file but the
+  `-alice` ones, and most of these corpora were written for alice ("reject D1 (own
+  revision)", "a diff alice can't see", "alice disables bob"): admin isn't D1's author nor D3's
+  reviewer, and can't see alice's diffs. Renamed to `-alice`: `parity/writes/` `reject`,
+  `accept`, `actions`, `users`, `mozphab-users`, `editor2`, `legacy`, `create`, and
+  `parity/web-writes/` `actions`, `settings`, `differential-comment-edits`,
+  `differential-inline-editor`, `projects`. `ai-change.json` stays admin's (alice can't see
+  D4 and D5); `subscriptions.json` too: its setup subscribes admin now, and "own revision"
+  is admin's D9103 (with alice, D7 is a revision she reviews, so every subscription there is
+  automatic, and D5 is hidden from her by the dev stack's custom policy).
+- **Data the dev stack moved.** A `createrevision` run outside `write-parity.py` attached diff
+  9001 to a new D54 (2026-11-23): every creation and update with it went to PHP since ("diffs
+  attached to revisions"). The scenarios using 9001–9003 (`create-alice`, `editor2-alice`,
+  `legacy-alice`) detach them in their own `sql`, which `write-parity.py` now runs as
+  `web-write-parity.py` does (before the call, on both sides, undone with the rest), and
+  `scripts/seed-dev-update.sql` detaches them too. `projects-alice.json` named projects 1 and
+  2, "Build Reviewers" and "Frontend Reviewers" in the old seed; they are 6 and 7 since the
+  demo data, project 1 being `bmo-core-security`. `users-alice.json` edited "user 2 (herself
+  in the seed)": phab-bot now, alice is 4.
+- **Rust fallbacks broader than PHP's behaviour**, ported with tests:
+  `differential.revision.edit` refuses AI change requests and approvals PHP refuses with its
+  validation errors (`ai_change.rs`: every message of `validateRequest()`,
+  `validateAction()` and the pending diff check, `PhutilNumber`'s `32,768` included) when the
+  Conduit call has no other transaction than a comment, so that no other transaction type can
+  add its errors; a Conduit approval whose value isn't an integer gets
+  `ConduitIntParameterType`'s exception (`phab_conduit::edit::integer`, strict or
+  form-encoded), raised once the revision is loaded, as `getConduitTransactions()` does.
+  `user.edit` answers unknown users (`No object exists with ID/PHID`) and values which aren't
+  booleans (`ConduitBoolParameterType`) with PHP's exceptions, in PHP's order (types, object,
+  values). The messages were compared with PHP's on the copy (all the same). Herald's test
+  console in the Phabricator style sent every post to PHP; the dry run's post answers only a
+  redirect to the transcript, whatever the style, so Rust runs it there too (posts which render
+  the form again stay PHP's: "forms of posts").
+- **A Rust bug the corpora had hidden**: a new revision's empty title equals its initial empty
+  one, so Rust dropped the transaction as without effect and created the revision; PHP
+  validates it all the same ("Revisions must have a title."). Refusals now come before the
+  no-effect check (`plan_title`).
+- **PHP's own race**: the publish task of a new revision lists its tags by their edges'
+  `dateCreated`, so Herald's tag and the transaction's swap when Herald adds its edge a second
+  later (`--sides php,php` shows it): `races` on "create a revision with reviewers, a
+  subscriber and a tag".
+
+Before / after on a copy of the development database (its own MySQL, PHP from the
+`phabricator-phabricator` image on copies of the app and repo volumes, nginx with
+`rust/nginx`, the Rust service of this branch as uid 10001), same / left to PHP / different:
+
+| corpus | before (admin) | after |
+|---|---|---|
+| `writes/create` → `create-alice` | 0 / 26 / 0 | 18 / 8 / 0 |
+| `writes/reject` → `reject-alice` | 0 / 4 / 0 | 2 / 2 / 0 |
+| `writes/actions` → `actions-alice` | 1 / 10 / 0 | 8 / 3 / 0 |
+| `writes/accept` → `accept-alice` | 2 / 3 / 0 | 3 / 2 / 0 |
+| `writes/editor2` → `editor2-alice` | 10 / 17 / 0 | 18 / 9 / 0 |
+| `writes/legacy` → `legacy-alice` | 17 / 22 / 0 (coordinator's run) | 33 / 6 / 0 |
+| `writes/ai-change` (admin) | 8 / 22 / 0 | 27 / 3 / 0 |
+| `writes/users` → `users-alice` | 6 / 9 / 0 | 9 / 6 / 0 |
+| `writes/mozphab-users` → `mozphab-users-alice` | 3 / 8 / 0 | 7 / 4 / 0 |
+| `web-writes/actions` → `actions-alice` | 4 / 17 / 0 | 14 / 7 / 0 |
+| `web-writes/settings` → `settings-alice` | 6 / 17 / 0 | 15 / 8 / 0 |
+| `web-writes/differential-comment-edits` → `-alice` | 0 / 6 / 0 | 4 / 2 / 0 |
+| `web-writes/differential-inline-editor` → `-alice` | 2 / 9 / 0 | 10 / 1 / 0 |
+| `web-writes/projects` → `projects-alice` | 7 / 12 / 0 | 9 / 10 / 0 |
+| `web-writes/subscriptions` (admin) | 4 / 4 / 0 | 3 / 5 / 0 |
+| `web-writes/herald-transactions` (admin) | 1 / 8 / 0 | 3 / 6 / 0 |
+
+What stays with PHP, by reason (each scenario's name says so, or the reason is a refusal):
+
+- PHP's refusals, whose messages Rust doesn't write (Rust falls back rather than answer them):
+  reviews and author actions PHP refuses (own revision, closed, already in that state, not the
+  author; `reject-alice`, `accept-alice`, `actions-alice`, `legacy-alice`, `web-writes/actions-alice`),
+  closes PHP refuses (`editor2-alice`), creations without a test plan, a diff or a title, diffs
+  alice can't see or which don't exist, reviewers PHP refuses (`create-alice`, `legacy-alice`),
+  bug IDs BMO doesn't confirm (`mozphab-users-alice`, 4), users alice may not edit or disable
+  (`users-alice`, PHP's policy exceptions), custom field values PHP refuses (`editor2-alice`).
+- Not ported: edits whose every transaction has no effect (`editor2-alice` 3,
+  `subscriptions`, `projects-alice`), several actions in one edit, texts PHP reads as commit
+  message fields, the `title` custom field and monograms of `user.edit`, creating users, comment
+  actions (commandeer, reopen, close), inline editor's "save an edit", edits of removed comments
+  or comments with remarkup effects, the request and approval of an AI change in one edit, the
+  forms' own errors (AI change approvals, tokens, addresses, editor links on a refused domain),
+  workflow and non-dialog posts, automatic subscriptions.
+- `web-writes/spaces-create-alice.json` (1 / 8): alice has no "Can Create Spaces" on the
+  development stack (the application's default, administrators); the scenarios need the
+  `spaces.create` policy set to users, which their `sql` can't do (PHP caches the
+  configuration). `saved-query-order-alice.json` (5 / 6): disabling builtin queries by key is
+  for administrators (PHP's policy exception). `revision-edit-policies-alice.json` (3 / 6)
+  and `policy-edit-alice.json` (7 / 7): policies which exclude alice and the scenarios named
+  "left to PHP". `mozphab-no-bmo.json` is meant for carol's token, which the runs don't use.
+- The other corpora the 2026-12-11 totals list with many PHP's (`dashboards`,
+  `herald-webhook-forms`, `harbormaster-edit-forms`, `harbormaster`,
+  `spaces`, `differential-diffs`, `fallbacks`, `relationships`) leave to PHP what their names
+  say, or PHP's refusals and pages Rust has no Phabricator-style rendering of (the 404 of a
+  missing build, space or revision, dialogs of refused commands).
+
+Workspace tests with MySQL: 1953 passed.
