@@ -473,6 +473,12 @@ COMPARE_PAGES = ["/diffusion/2/compare/?" + query for query in (
     "head=feature&against=master", "head=v1&against=master", "head=master&against=master",
     "head=nope&against=master", "head=feature")]
 
+# A repository's management panels which are property lists, for every
+# viewer (alice and bob can't edit R2; admin can).
+MANAGE_PAGES = [f"/diffusion/2/manage/{panel}/" for panel in (
+    "policies", "storage", "limits", "branches", "staging", "symbols")] + [
+    "/source/fabrique-contract/manage/branches/"]
+
 # The survey's rows ported on 2026-12-09 and later, for every viewer.
 LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAGES
                       + DOCUMENT_PAGES + EMPTY_LIST_PAGES
@@ -480,7 +486,7 @@ LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAG
                       + DASHBOARD_VIEW_PAGES + COMMIT_LIST_PAGES
                       + ["/diffusion/2/clone/", "/diffusion/2/compare/"]
                       + APPLICATION_LIST_PAGES + ["/diffusion/lint/"]
-                      + TYPEAHEAD_HELP_PAGES + COMPARE_PAGES)
+                      + TYPEAHEAD_HELP_PAGES + COMPARE_PAGES + MANAGE_PAGES)
 
 # Pages only administrators have: the people lists' approval queue.
 ADMIN_PAGES = ["/people/query/approval/"]

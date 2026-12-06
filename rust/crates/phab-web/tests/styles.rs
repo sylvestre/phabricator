@@ -2344,6 +2344,56 @@ async fn repository_dialogs_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// The management panels of a repository which are property lists.
+#[tokio::test]
+async fn repository_management_panels_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    let _directory = insert_working_copy(&test_db).await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/manage/limits/",
+        &[
+            "<title>Limits \u{b7} R1</title>",
+            r#"<li class="phui-list-item-view phui-list-item-type-label "><div class="" data-sigil=""><span class="phui-list-item-name">Builds</span></div></li>"#,
+            r#"<span class="phui-crumb-name"> Manage</span>"#,
+            r#"<dt class="phui-property-list-key">Clone/Fetch Timeout </dt><dd class="phui-property-list-value"><em>Default (900 Seconds)</em> </dd>"#,
+            r#"<span class="phui-header-header"><a href="/diffusion/1/">R1</a></span>"#,
+            "Diffusion%20User%20Guide%3A%20Managing%20Repositories",
+            r#"/diffusion/edit/1/page/limits/"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/manage/policies/",
+        &[
+            r#"<a href="/policy/explain/PHID-REPO-parity/view/" data-sigil="workflow">All Users</a>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/manage/storage/",
+        &[
+            r#"<th class="right wide">Writing</th>"#,
+            "This is not a cluster repository.",
+            "Cluster%3A%20Repositories",
+        ],
+    )
+    .await;
+    for (path, reason) in [
+        ("/diffusion/1/manage/", "a management panel not ported"),
+        ("/diffusion/1/manage/uris/", "a management panel not ported"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
 /// The comparisons of two refs: the commits of one but not the other,
 /// "Up To Date", or the dialog when the refs are the same.
 #[tokio::test]

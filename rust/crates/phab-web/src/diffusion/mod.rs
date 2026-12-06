@@ -750,6 +750,16 @@ async fn dispatch<S: WebState>(
             Ok(context) => context,
             Err(response) => return Ok(*response),
         };
+        if request.style == Style::Phabricator {
+            return manage::phabricator(
+                &*state,
+                &viewer,
+                &request.headers,
+                context,
+                panel.as_deref(),
+            )
+            .await;
+        }
         return manage::page(&*state, &viewer, context, panel.as_deref()).await;
     }
     if action == "uri" || action == "edit" {

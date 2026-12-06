@@ -6,6 +6,12 @@
 //! Left to PHP: the URIs panel (the builtin URIs), History (the
 //! repository's transactions), repositories served by a cluster and
 //! installs with Spaces.
+//!
+//! In the Phabricator style ([`phabricator()`]), the panels whose content
+//! is a property list: Policies (global policies), Storage, Limits,
+//! Branches, Staging Area and Symbols (without sources), in the side
+//! navigation of the panels, under the repository's profile header; Basics
+//! (the working copy's status) is PHP's too.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -1160,6 +1166,253 @@ pub(crate) async fn page<S: WebState>(
         actions: curtain(repository, selected, can_edit),
     })
     .into_response())
+}
+
+/// `PhabricatorEnv::getDoclink()` as `PhutilURI` writes it: the name
+/// with `rawurlencode()`.
+fn phui_doclink(name: &str) -> String {
+    format!(
+        "https://secure.phabricator.com/diviner/find/?name={}&type=article&jump=1",
+        String::from_utf8_lossy(&phab_remarkup::uri::rawurlencode(name.as_bytes()))
+    )
+}
+
+/// `renderPolicyDescriptions()` of a global policy, as a link to its
+/// explanation; other policies go to PHP.
+fn phui_policy_link(
+    repository: &Repository,
+    capability: &str,
+    policy: &str,
+) -> Result<String, PageError> {
+    let name = match policy {
+        "public" => "Public (No Login Required)",
+        "users" => "All Users",
+        "admin" => "Administrators",
+        "no-one" => "No One",
+        _ => return Err(PageError::Fallback("policies other than global ones")),
+    };
+    Ok(format!(
+        "<a href=\"/policy/explain/{}/{capability}/\" data-sigil=\"workflow\">{name}</a>",
+        escape(repository.phid.as_str())
+    ))
+}
+
+/// `GET /source/<x>/manage/[<panel>/]` in the Phabricator style
+/// (`DiffusionRepositoryManagePanelsController`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the panel, then the page around it, in PHP's order"
+)]
+pub(crate) async fn phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &axum::http::HeaderMap,
+    context: Context,
+    panel: Option<&str>,
+) -> Result<Response, PageError> {
+    use crate::phui::Resources;
+    use crate::phui::page::{Chrome, Page as PhuiPage, SideNav};
+    use crate::phui::views::{self, Button, Crumb, Header, Icon, ListItem, ObjectBox, Tag};
+
+    let repository = &context.repository;
+    let panels = panels(repository);
+    let selected = panel.unwrap_or("basics");
+    let Some(current) = panels.iter().find(|(key, ..)| *key == selected) else {
+        return Err(PageError::NotFound);
+    };
+    if !matches!(
+        selected,
+        "policies" | "storage" | "limits" | "branches" | "staging" | "symbols"
+    ) {
+        return Err(PageError::Fallback("a management panel not ported"));
+    }
+    if repository.subject().space.clone().flatten().is_some() {
+        return Err(PageError::Fallback("repositories in spaces"));
+    }
+    let storage = storage(state, repository).await?;
+    if storage.service.is_some() {
+        return Err(PageError::Fallback("a repository served by a cluster"));
+    }
+    if selected == "symbols" && !strings(repository.detail("symbol-sources")).is_empty() {
+        return Err(PageError::Fallback("symbols from other repositories"));
+    }
+    let can_edit = repository::can_edit(
+        state.database(),
+        state.config(),
+        &viewer.user.viewer(),
+        repository,
+        state.now(),
+    )
+    .await
+    .map_err(internal)?;
+    let (notice, mut boxes) =
+        content(state, viewer, &context, selected, &storage, can_edit).await?;
+    if notice.is_some() {
+        return Err(PageError::Fallback("a management panel's notice"));
+    }
+    if selected == "policies" {
+        let [view, edit] = policies_of(repository);
+        boxes[0].properties = vec![
+            ("Visible To", phui_policy_link(repository, view.0, &view.1)?),
+            (
+                "Editable By",
+                phui_policy_link(repository, edit.0, &edit.1)?,
+            ),
+        ];
+    }
+    let image = super::home_page::profile_image(state, &context).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+
+    let mut resources = Resources::new(0);
+    // `loadDiffusionContext()`.
+    resources.require("diffusion-repository-css");
+    if selected == "storage" {
+        // `buildClusterStatusPanel()`, as the panel builds its content.
+        resources.init_behavior("phabricator-tooltips");
+    }
+    // `newActionList()`, as the panel builds its curtain.
+    let action_list_id = resources.unique_id();
+    // The boxes (`newBox()`), then the curtain and the header.
+    let mut main = String::new();
+    for panel_box in boxes {
+        let mut object_box = ObjectBox::new();
+        object_box.header = Some(Header::new(panel_box.title.clone()));
+        object_box.background = Some("phui-box-blue-property".to_owned());
+        object_box.children = Box::new(move |resources: &mut Resources| {
+            if let Some(table) = &panel_box.table {
+                let headers: Vec<String> =
+                    table.headers.iter().map(|header| escape(header)).collect();
+                return crate::phui::layout::Table {
+                    headers,
+                    column_classes: vec!["", "", "", "right wide", "", "date"],
+                    no_data: Some(table.empty.to_owned()),
+                    ..crate::phui::layout::Table::default()
+                }
+                .render(resources);
+            }
+            views::property_list(resources, &panel_box.properties)
+        });
+        main.push_str(&object_box.render(&mut resources));
+    }
+    let default_branch = repository.default_branch().unwrap_or_default();
+    let actions: Vec<views::Action> = curtain(repository, selected, can_edit)
+        .into_iter()
+        .map(|action| {
+            let href = match action.name {
+                "Cluster Documentation" => phui_doclink("Cluster: Repositories"),
+                // A `DiffusionRequest` without a branch: the default one.
+                "View Branches" => super::uri::generate(
+                    repository,
+                    "branches",
+                    super::uri::Target {
+                        branch: &default_branch,
+                        ..super::uri::Target::default()
+                    },
+                ),
+                _ => action.href,
+            };
+            views::Action {
+                icon: Some(action.icon.to_owned()),
+                disabled: action.disabled,
+                workflow: action.disabled,
+                ..views::Action::link(action.name, href)
+            }
+        })
+        .collect();
+    let side = views::curtain(&mut resources, &action_list_id, &actions, &[]);
+    // `buildHeaderView()`.
+    let (status_icon, status_color, status) = if repository.is_tracked() {
+        ("fa-check", "bluegrey", "Active")
+    } else {
+        ("fa-ban", "indigo", "Inactive")
+    };
+    let button = |text: &str, icon: &str, href: String| Button {
+        text: Some(text.to_owned()),
+        icon: Some(Icon::new(icon)),
+        color: Some("grey"),
+        ..Button::link(href)
+    };
+    let header = Header {
+        profile: true,
+        href: Some(repository.uri()),
+        image: Some((image, None)),
+        status: Some(Tag {
+            name: status.to_owned(),
+            icon: Some(status_icon.to_owned()),
+            color: Some(status_color.to_owned()),
+            ..Tag::default()
+        }),
+        action_links: vec![
+            button("View Repository", "fa-code", repository.uri()),
+            button(
+                "Help",
+                "fa-book",
+                phui_doclink("Diffusion User Guide: Managing Repositories"),
+            ),
+        ],
+        action_list_id: Some(action_list_id),
+        ..Header::new(repository.display_name())
+    }
+    .render(&mut resources);
+    let body = views::two_column(&mut resources, &[], &main, &side, &header);
+    // `renderSideNav()`: the panels by group.
+    let base = format!("{}manage/", repository.uri());
+    let mut nav = Vec::new();
+    for (key, name, group, icon) in &panels {
+        if let Some(group) = group {
+            nav.push(ListItem::label(*group));
+        }
+        let mut item = ListItem {
+            icon: Some(icon.clone()),
+            ..ListItem::link(*name, format!("{base}{key}/"))
+        };
+        if *key == selected {
+            item.view.classes.push("phui-list-item-selected".to_owned());
+        }
+        nav.push(item);
+    }
+    let page = PhuiPage {
+        title: format!("{} \u{b7} {}", current.1, repository.display_name()),
+        application: &super::search::DIFFUSION,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: super::search::DIFFUSION.name.to_owned(),
+                href: Some("/diffusion/".to_owned()),
+                icon: Some(super::search::DIFFUSION.icon.to_owned()),
+            },
+            Crumb {
+                name: repository.display_name(),
+                href: Some(repository.uri()),
+                icon: None,
+            },
+            Crumb {
+                name: "Manage".to_owned(),
+                href: Some(base.clone()),
+                icon: None,
+            },
+            Crumb {
+                name: current.1.to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: Some(SideNav {
+            items: nav.clone(),
+            profile_menu: false,
+        }),
+        // `setNavigation()`: the navigation is the mobile menu too.
+        application_menu: nav,
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(crate::phui::page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 #[cfg(test)]
