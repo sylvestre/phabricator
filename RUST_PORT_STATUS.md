@@ -3062,20 +3062,82 @@ order; the table says what each row leaves.
 - `page-compare.py` lists `ADMIN_PAGES` (the approval queue), `TYPEAHEAD_HELP_PAGES`,
   `COMPARE_PAGES`, `MANAGE_PAGES`, the query panels W6 and W7 and the menus' "No Content" items.
 
-### Survey, final state (2026-12-10 later)
+### Survey, final state (2026-12-11)
 
 The routes whose Phabricator-style GET still always goes to PHP (probed as alice; the survey
-table above is updated):
+table above is updated; 2026-12-10's state, before the error pages, is in the section of that
+day's git history):
 
 | Routes | Why |
 |---|---|
-| `/people/{commits,manage}/<id>/`, `/project/subprojects/<id>/` | Modern only (row 11) |
+| `/project/subprojects/<id>/` of projects with subprojects or milestones | Their lists aren't rendered (row 11; none in the development data) |
 | `/policy/edit/…/`, `/help/keyboardshortcut/` | Ajax dialogs PHP fails on as pages (rows 13, 14) |
 | `/{repo}/lint/` | PHP fails on it |
-| `/{repo}/manage/` (Basics), `/{repo}/manage/{uris,history}/`, `/{repo}/{change,refs,uri/view}/…`, `/diffusion/identity/view/<id>/`, `/diffusion/{commit,identity}/edit/<id>/` | Modern only (row 16) |
-| `/herald/edit/`, `/herald/webhook/view/<id>/` | Modern only (row 17) |
+| `/{repo}/manage/` (Basics), `/{repo}/manage/{uris,history}/`, `/{repo}/{change,uri/view}/…`, `/diffusion/{commit,identity}/edit/<id>/` | Modern only (row 16) |
+| `/herald/edit/`, `/herald/webhook/view/<id>/` of webhooks the viewer sees | Modern only (row 17) |
 | query panels of other engines (projects, Herald, files…) | Their results aren't rendered (row 18) |
 | `/file/{info,upload}/…` | Modern only (row 19) |
 | `/transactions/editengine/…` | Modern only (row 20) |
-| `/S<id>`, `/mail/detail/<id>/`, `/auth/session/downgrade/`, `/people/logs/<id>/`, `/people/disapprove/<id>/`, `/conduit/method/<name>/`, `/harbormaster/log/render/<id>/`, `/daemon/`, `/config/` | Modern only, or policy exceptions (row 21) |
-| every object the viewer can't see | PHP's "You Shall Not Pass" policy exception page (`PhabricatorPolicyRequestExceptionHandler`) and 404 page aren't drawn by Rust: most of what emilio's, valentin's and bob's runs leave to PHP |
+| `/S<id>`, `/mail/detail/<id>/` of objects which exist, `/auth/session/downgrade/`, `/people/disapprove/<id>/`, `/conduit/method/<name>/`, `/harbormaster/log/render/<id>/`, `/daemon/` and `/config/` for administrators | Modern only (row 21); their 404s and the 403 of non-administrators render in Rust |
+| policy exceptions of applications the viewer can't see, of objects with custom policies explained (their rules), of revisions hidden by their repository, in installs with Spaces, of steps without a name, and of portals | `error_pages.rs` doesn't explain them yet |
+
+## 2026-12-11: PHP's error pages, users' commits and "Manage" pages, subprojects, identities and ref tables in the Phabricator style
+
+- **Error pages** (`crates/phab-web/src/error_pages.rs`). `PageError::NotFound` renders PHP's
+  404 page (`Aphront404Response`: its dialog in a page of no controller, no application in the
+  search form, status 404, after the resources the controller required, e.g. Diffusion's
+  `diffusion-repository-css`), the new `PageError::Forbidden` PHP's 403 of the pages for
+  administrators (`shouldRequireAdmin()`, `Aphront403Response`), and the new
+  `PageError::Rejected` the policy exception's dialog
+  (`PhabricatorPolicyRequestExceptionHandler`, as `PhabricatorController::willSendResponse()`
+  shows dialogs: the controller's crumbs and application, no application in the title): the
+  rejection, "Users with the "<capability>" capability:" and the three items of
+  `getMoreInfo()` (the explanation, a custom policy's rules, the special rules joined). The
+  errors leave an `ErrorPage` in their answer; the `error_pages::render` middleware, between the
+  handlers and `style::resolve`, draws it with the viewer's chrome from the state the server
+  puts in the requests' extensions (`axum::Extension<Arc<AppState>>` in `phab-server`); without
+  it, for forms, Ajax and Quicksand requests and in developer mode (the stack trace), the
+  modern page goes to PHP as before. View rejections (`view_rejection()`: "Restricted <type>",
+  `getOpaquePolicyExplanation()`, `describeAutomaticCapability()`): projects (every project
+  controller, the menus, the dialogs), revisions (the revision page and `/new/`, inline
+  comments and paths, edit and update forms, subscribers, transactions' dialogs and change
+  details, stack dialogs, policy explanations, close details; `visible_or_rejected()`:
+  revisions whose own policy passes are hidden by their repository, PHP's), diffs without a
+  revision, files and transforms, Herald transcripts (and a list cursor the viewer can't see),
+  panels and dashboards, repositories (after Diffusion's styles), activity logs ("Unknown
+  Object (VOID)"). Edit rejections (`edit_rejection()`: the object's name,
+  `getPolicyExplanation()` with the project's or user's full name): revisions, Herald rules
+  (global and personal), build plans (`HarbormasterBuildPlanPolicyCodex`'s rules unless the plan
+  runs without edit) and steps, dashboards and panels (forms and archive dialogs), files, users
+  (settings, profile edits). Application capabilities (`application_rejection()`): "Can Lock
+  Project Membership", "Can Disable Users". Several handlers answered 404 where PHP raises
+  the policy exception (the project edit and dialog controllers, transactions, subscribers,
+  relationships, policy explanations, panels' render and edit forms): they raise it now. The
+  modern style shows Rust's 404 and a 403 "Access Denied" page instead of handing them to PHP;
+  the HTTP tests expect 403 there. `phabricator.serious-business` titles say "Access Denied".
+  Workspace tests with MySQL: 1951 passed.
+- **Survey row 11**: `/people/commits/<id>/` (`people_profile::commits()`: the profile's frame and
+  `DiffusionCommitGraphView` without a repository nor auditors,
+  `commit_list::UserCommitGraph`, its CSS after the page's packages), `/people/manage/<id>/`
+  (`people_profile::manage()`: `buildCurtain()` with the flag's action and "Referenced
+  Files", the custom fields' "Details", the empty timeline; users with transactions, a blurb,
+  files or the viewer's flag go to PHP), `/project/subprojects/<id>/`
+  (`project_manage_page::subprojects()`, projects without children).
+- **Survey row 16**: `/diffusion/identity/view/<id>/` (`diffusion/identity.rs`: the
+  assignments with their tag, the curtain, the empty timeline) and `/{repo}/refs/<ref>/`
+  (`diffusion/ref_table.rs`: the cached and the working copy's resolutions in a collapsed box).
+- Checked byte for byte (CSRF tokens and brand aside) on a copy of the development database
+  (its own MySQL, PHP from the `phabricator-phabricator` image on copies of the app and repo
+  volumes, nginx with `rust/nginx`, the Rust service of this branch as uid 10001), with the
+  dashboards seeded and indexed, as alice, emilio, valentin, bob and admin, a hidden repository
+  checked on the copy (R3's view policy set to alice). Full `page-compare.py --style phabricator`
+  runs (before the ref tables): without R2 imported, alice 700 same, 15 PHP's; emilio and
+  valentin 650/5; bob 538/7; admin 701/28; with `--imported` (R2 imported with `bin/repository
+  discover` and `refs` and the taskmaster, the queued publish tasks held), alice 715/17,
+  emilio and valentin 665/7, bob 553/9, admin 716/30. The only differences are the known D9115
+  emoji of the copy's data. What admin's run leaves to PHP are forms and dialogs without a
+  Phabricator style (Herald, Harbormaster and dashboard edit forms admin may use) and the
+  stacks of D1. The ref tables were checked on their pages as alice and bob.
+- `page-compare.py` lists `NOT_FOUND_PAGES`, `POLICY_EXCEPTION_PAGES` (with the edit and
+  application capabilities and the 403s) and `PROFILE_PAGES` (users' commits and "Manage"
+  pages, subprojects, refs, identities, the row 21 404s and 403s) for every viewer.

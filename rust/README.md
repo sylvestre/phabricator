@@ -120,6 +120,25 @@ of the applications, and one module per page):
 | `/diffusion/lint/` | The viewer's lint codes, with the owner filter (`diffusion/global.rs`) |
 | `/source/<x>/manage/<panel>/` | A repository's management panels which are property lists: Policies, Storage, Limits, Branches, Staging Area and Symbols (`diffusion/manage.rs`) |
 | `/typeahead/help/<class>/` | A typeahead's function help, the `PHUIRemarkupView` of PHP's markup cache in a `PHUIDocumentView` (`system/typeahead_help.rs`, `remarkup::render_phui_views()`) |
+| `/people/commits/<id>/`, `/people/manage/<id>/` | A user's recent commits (`DiffusionCommitGraphView`, `diffusion::commit_list::UserCommitGraph`) and "Manage" page (the curtain, "Details", the empty timeline), with the profile's header and menu (`people_profile.rs`) |
+| `/project/subprojects/<id>/` | A project's subprojects and milestones, while it has none (`project_manage_page.rs`) |
+| `/diffusion/identity/view/<id>/` | A Diffusion identity: its assignments, curtain and empty timeline (`diffusion/identity.rs`) |
+| `/source/<x>/refs/<ref>/` | How a ref resolves, from the caches and the working copy (`diffusion/ref_table.rs`) |
+
+Error pages: on the routes Rust serves, PHP's 404 page (`Aphront404Response`),
+the 403 of the pages for administrators (`Aphront403Response`) and the policy
+exceptions ("You Shall Not Pass", `PhabricatorPolicyRequestExceptionHandler`:
+the capability, the policy's explanation and the object's special rules, in
+the dialog of the controller's application) render in Rust
+(`error_pages.rs`). Handlers answer `PageError::NotFound`,
+`PageError::Forbidden` or `PageError::Rejected` (built by
+`error_pages::view_rejection()`, `edit_rejection()` and
+`application_rejection()`), and the `error_pages::render` middleware draws
+the page with the viewer's chrome, from the service state the server puts in
+the requests' extensions. Ajax, Quicksand and form requests, developer mode,
+Spaces, custom policies (whose rules PHP lists) and projects the viewer
+can't see named in a policy go to PHP. In the modern style the same errors
+show the Rust 404 and "Access Denied" (403) pages.
 
 One-off remarkup (`PHUIRemarkupView`: revisions' summaries and test plans,
 project descriptions, repository and build step descriptions, unit test
