@@ -671,7 +671,13 @@ pub(crate) async fn comment<S: WebState>(
             return Err(PageError::Fallback("actions the viewer may not take"));
         }
     }
-    let empty = form.comment.as_deref().unwrap_or_default().is_empty();
+    // Empty or blank (`isEmptyComment()`: PHP's trim()).
+    let empty = form
+        .comment
+        .as_deref()
+        .unwrap_or_default()
+        .trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B'])
+        .is_empty();
     let source = Source::Web {
         remarkup_control: form.metadata,
     };

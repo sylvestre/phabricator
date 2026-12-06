@@ -371,6 +371,10 @@ struct Wanted {
     /// The comment form's empty comment, which it only sends when nothing
     /// else is published.
     empty_comment: bool,
+    /// Whether that comment is blank rather than empty, which the form
+    /// sends whatever else it publishes: PHP's editor finds it without
+    /// effect all the same.
+    blank_comment: bool,
     /// The edit form's empty comment field (`update.comment`): a comment
     /// transaction without effect, which PHP drops, but only after it
     /// implied the actor's subscription (`applyImplicitCC()`).
@@ -430,8 +434,9 @@ fn wanted(
             (Some("comment"), Some(Value::String(text)))
                 if wanted.comment.is_none() && !wanted.empty_comment && !wanted.form_comment =>
             {
-                if drafts && text.is_empty() {
+                if drafts && is_empty_comment(text) {
                     wanted.empty_comment = true;
+                    wanted.blank_comment = !text.is_empty();
                     continue;
                 }
                 if *source == Source::EditForm && !is_new && text.is_empty() {
@@ -3536,6 +3541,12 @@ async fn plan_inlines(
     } else {
         inlines::plan(request, revision, &wanted.inlines, actor).await?
     };
+    // A blank comment with anything else is another dialog of PHP's.
+    if wanted.blank_comment && (!planned.planned.is_empty() || !wanted.order.is_empty()) {
+        return Err(MethodError::Unsupported(
+            "blank comments with other transactions",
+        ));
+    }
     if wanted.empty_comment && planned.planned.is_empty() {
         // PHP's editor finds the comment without effect: alone, the form
         // explains it in a dialog; with the inline states the edit
