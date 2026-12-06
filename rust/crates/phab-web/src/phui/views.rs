@@ -1283,13 +1283,26 @@ pub(crate) fn property_list_view(
     properties: &[(&str, String)],
     stacked: bool,
 ) -> String {
+    let properties: Vec<(String, String)> = properties
+        .iter()
+        .map(|(key, value)| (escape(key), value.clone()))
+        .collect();
+    property_list_view_html(resources, &properties, stacked)
+}
+
+/// [`property_list_view()`] whose labels are HTML too.
+pub(crate) fn property_list_view_html(
+    resources: &mut Resources,
+    properties: &[(String, String)],
+    stacked: bool,
+) -> String {
     resources.require("phui-property-list-view-css");
     let mut items = String::new();
     for (key, value) in properties {
         items.push_str(&phutil_tag(
             "dt",
             &Attrs::new().with("class", "phui-property-list-key"),
-            Some(&format!("{} ", escape(key))),
+            Some(&format!("{key} ")),
         ));
         items.push_str(&phutil_tag(
             "dd",

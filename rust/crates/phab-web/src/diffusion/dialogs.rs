@@ -1,11 +1,11 @@
 //! The dialogs of Diffusion's repository pages in the Phabricator style,
-//! as pages: "Clone Repository" (`DiffusionCloneController`) of
-//! repositories without URIs to show, and "Compare Against"
-//! (`DiffusionCompareController`) before a request names both refs.
+//! as pages: "Clone Repository" (`DiffusionCloneController`), with the
+//! URIs to show (`DiffusionCloneURIView`) or "Repository has no URIs
+//! set.", and "Compare Against" (`DiffusionCompareController`) before a
+//! request names both refs.
 //!
-//! Left to PHP (`421`): repositories with URIs to clone from (the
-//! property list of their URIs), ambiguous refs, query strings, and the
-//! comparisons themselves.
+//! Left to PHP (`421`): URIs `PhutilURI` may read differently, ambiguous
+//! refs, query strings, and the comparisons themselves.
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -72,8 +72,58 @@ fn check_query(query: Option<&str>) -> Result<(), PageError> {
     Ok(())
 }
 
-/// `GET <repository>/clone/` in the Phabricator style: "Repository has no
-/// URIs set.", with "Close" back to the branch's root.
+/// `DiffusionCloneURIView` of an external URI, as `display` shows it.
+fn clone_uri_view(resources: &mut crate::phui::Resources, display: &str) -> String {
+    use crate::phui::views::{Button, Icon};
+    use crate::phui::{Attrs, javelin_tag, phutil_tag};
+    resources.require("diffusion-icons-css");
+    resources.init_behavior("select-content");
+    let uri_id = resources.unique_id();
+    let input = javelin_tag(
+        resources,
+        "input",
+        Attrs::new()
+            .with("id", uri_id.as_str())
+            .with("type", "text")
+            .with("value", display)
+            .with("class", "diffusion-clone-uri")
+            .with("readonly", "true"),
+        None,
+    );
+    let mut io = Button {
+        color: Some("grey"),
+        icon: Some(Icon::new("fa-cloud")),
+        ..Button::link("#")
+    };
+    io.view
+        .sigils
+        .extend(["select-content".to_owned(), "has-tooltip".to_owned()]);
+    io.view.metadata = Some(serde_json::json!({ "tip": "External", "selectID": uri_id }));
+    let io = io.render(resources);
+    let credentials = Button {
+        color: Some("grey"),
+        icon: Some(Icon::new("fa-key")),
+        tooltip: Some("External".to_owned()),
+        disabled: true,
+        ..Button::link("#")
+    }
+    .render(resources);
+    let cells = format!(
+        "{}{}{}",
+        phutil_tag("td", &Attrs::new(), Some(&input)),
+        phutil_tag("th", &Attrs::new(), Some(&io)),
+        phutil_tag("th", &Attrs::new(), Some(&credentials)),
+    );
+    phutil_tag(
+        "table",
+        &Attrs::new().with("class", "diffusion-clone-uri-table"),
+        Some(&phutil_tag("tr", &Attrs::new(), Some(&cells))),
+    )
+}
+
+/// `GET <repository>/clone/` in the Phabricator style: the URIs to clone
+/// from, or "Repository has no URIs set.", with "Close" back to the
+/// branch's root.
 pub(crate) async fn clone<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -82,10 +132,7 @@ pub(crate) async fn clone<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     check_query(query)?;
-    let uris = crate::diffusion::uris::shown_uris(state, &context).await?;
-    if uris > 0 {
-        return Err(PageError::Fallback("repositories with URIs to clone from"));
-    }
+    let uris = crate::diffusion::uris::shown_display_uris(state, &context).await?;
     if !context.ref_alternatives().await?.is_empty() {
         return Err(PageError::Fallback("ambiguous refs"));
     }
@@ -100,13 +147,27 @@ pub(crate) async fn clone<S: WebState>(
         title: "Clone Repository".to_owned(),
         submit_uri: Some(context.uri("clone", Link::default())),
         width_form: true,
-        children: Some(LazyHtml(std::sync::Arc::new(|resources| {
-            crate::phui::layout::info_view_icon(
-                resources,
-                "notice",
-                None,
-                Some("Repository has no URIs set."),
-            )
+        children: Some(LazyHtml(std::sync::Arc::new(move |resources| {
+            if uris.is_empty() {
+                return crate::phui::layout::info_view_icon(
+                    resources,
+                    "notice",
+                    None,
+                    Some("Repository has no URIs set."),
+                );
+            }
+            // `PHUIPropertyListView` renders its values as it renders.
+            resources.require("phui-property-list-view-css");
+            let properties: Vec<(String, String)> = uris
+                .iter()
+                .map(|display| {
+                    (
+                        crate::phui::div("diffusion-clone-label", "Clone"),
+                        clone_uri_view(resources, display),
+                    )
+                })
+                .collect();
+            crate::phui::views::property_list_view_html(resources, &properties, false)
         }))),
         cancel_uri: close,
         cancel_text: "Close".to_owned(),

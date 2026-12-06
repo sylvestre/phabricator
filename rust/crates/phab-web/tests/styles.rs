@@ -2317,6 +2317,25 @@ async fn repository_dialogs_render_in_the_phabricator_style() {
     .await;
     let response = get(&test_db, "/diffusion/1/compare/?head=master", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a query string");
+
+    // An external URI which always displays.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_uri (id, phid, repositoryPHID, uri, \
+               ioType, displayType, isDisabled, dateCreated, dateModified) VALUES \
+             (101, 'PHID-RURI-mirror', 'PHID-REPO-parity', 'git@example.com:parity.git', \
+               'mirror', 'always', 0, 1, 1)",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/clone/",
+        &[
+            r##"<dt class="phui-property-list-key"><div class="diffusion-clone-label">Clone</div> </dt><dd class="phui-property-list-value"><table class="diffusion-clone-uri-table"><tr><td><input id="UQ0_0" type="text" value="git@example.com:parity.git" class="diffusion-clone-uri" readonly="true" /></td><th><a class="button button-grey has-icon phui-button-default " href="#" role="button" data-sigil="select-content has-tooltip" data-meta="0_1"><span class="visual-only phui-icon-view phui-font-fa fa-cloud" data-meta="0_2" aria-hidden="true"></span></a></th><th><a class="button button-grey has-icon disabled phui-button-default " href="#" role="button" data-sigil="has-tooltip" data-meta="0_3"><span class="visual-only phui-icon-view phui-font-fa fa-key" data-meta="0_4" aria-hidden="true"></span></a></th></tr></table> </dd>"##,
+            "&quot;select-content&quot;:[],&quot;phabricator-tooltips&quot;:[]",
+        ],
+    )
+    .await;
     test_db.drop_databases().await;
 }
 

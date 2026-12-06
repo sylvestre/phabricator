@@ -51,17 +51,21 @@ fn display_uri(uri: &AttachedUri) -> Result<&(String, String), PageError> {
         .ok_or(PageError::Fallback("URIs PhutilURI may read differently"))
 }
 
-/// How many URIs "Clone Repository" shows: the enabled ones which
-/// display.
-pub(crate) async fn shown_uris<S: WebState>(
+/// The URIs "Clone Repository" shows, in order, as `renderCloneURI()`
+/// displays them (`csprintf('%R', $uri->getDisplayURI())`).
+pub(crate) async fn shown_display_uris<S: WebState>(
     state: &S,
     context: &Context,
-) -> Result<usize, PageError> {
-    Ok(uris(state, context)
-        .await?
-        .iter()
-        .filter(|uri| !uri.disabled && uri.effective_display() != "never")
-        .count())
+) -> Result<Vec<String>, PageError> {
+    let mut shown = Vec::new();
+    for uri in uris(state, context).await? {
+        if uri.disabled || uri.effective_display() == "never" {
+            continue;
+        }
+        let (text, _) = display_uri(&uri)?;
+        shown.push(readable_argument(text));
+    }
+    Ok(shown)
 }
 
 /// `GET <repository>/clone/`: the URIs to clone the repository from.
