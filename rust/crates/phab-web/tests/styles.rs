@@ -5416,6 +5416,36 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
         )
         .await;
     }
+    // A query panel of the people: the engine's list.
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_dashboard`.dashboard_panel (id, phid, name, panelType, \
+               viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, \
+               authorPHID) VALUES \
+             (6, 'PHID-DSHP-people', 'People', 'query', 'users', 'users', 0, \
+               '{\"class\":\"PhabricatorPeopleSearchEngine\",\"key\":\"active\"}', 1, 1, \
+               'PHID-USER-alice')",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/W6",
+        &[
+            r#"<ul class="phui-oi-list-view "><li class="phui-oi phui-oi-with-attrs phui-oi-no-bar phui-oi-enabled phui-oi-with-image phui-oi-standard" data-sigil="">"#,
+            r#"title="bob (Bob Builder)">bob (Bob Builder)</a>"#,
+        ],
+    )
+    .await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_dashboard`.dashboard_panel SET properties = \
+               '{\"class\":\"PhabricatorPeopleSearchEngine\",\"key\":\"active\",\"limit\":\"2\"}' \
+             WHERE id = 6",
+        )
+        .await;
+    let response = get(&test_db, "/W6", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query panels with a limit");
     // A text panel's navigation sequences are the one-off's PHP cached
     // (`<digest>:oneoff@…`).
     let text = "See {nav name=Tags}.";

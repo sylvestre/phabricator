@@ -1,6 +1,7 @@
 <?php
 // Seeds dashboards, panels, portals and profile menu items to compare the
-// Rust dashboard pages with: a text panel, a query panel, a tab panel with
+// Rust dashboard pages with: a text panel, query panels (revisions, and
+// the people and repositories, created last), a tab panel with
 // both, a panel only alice sees, an archived panel, alice's dashboards
 // (one with these panels, one with the text panel, an archived one), a
 // portal showing the second, and items showing a dashboard in the home
@@ -296,7 +297,32 @@ seed_item(
   array('dashboardPHID' => $dashboard->getPHID(), 'name' => ''),
   $alice);
 
-foreach (array($text, $query, $tabs, $secret, $archived) as $panel) {
+// Query panels of other engines than revisions': the people and the
+// repositories (W6 and W7).
+$people = seed_panel(
+  'query',
+  'People',
+  array(
+    PhabricatorDashboardQueryPanelApplicationTransaction::TRANSACTIONTYPE =>
+      'PhabricatorPeopleSearchEngine',
+    PhabricatorDashboardQueryPanelQueryTransaction::TRANSACTIONTYPE =>
+      'active',
+  ),
+  $alice);
+$repositories = seed_panel(
+  'query',
+  'Repositories',
+  array(
+    PhabricatorDashboardQueryPanelApplicationTransaction::TRANSACTIONTYPE =>
+      'PhabricatorRepositorySearchEngine',
+    PhabricatorDashboardQueryPanelQueryTransaction::TRANSACTIONTYPE =>
+      'all',
+  ),
+  $alice);
+
+foreach (
+  array($text, $query, $tabs, $secret, $archived, $people, $repositories)
+  as $panel) {
   echo $panel->getMonogram().' '.$panel->getName()."\n";
 }
 foreach (array($dashboard, $text_only, $old) as $object) {

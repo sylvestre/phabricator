@@ -73,7 +73,7 @@ const ADMIN_ENGINE: Engine = Engine {
 };
 
 /// The engine as a viewer sees it.
-fn engine(is_admin: bool) -> &'static Engine<'static> {
+pub(crate) fn engine(is_admin: bool) -> &'static Engine<'static> {
     if is_admin { &ADMIN_ENGINE } else { &ENGINE }
 }
 
@@ -257,23 +257,19 @@ async fn enrolled_in_multi_factor<S: WebState>(
     Ok(enrolled)
 }
 
-/// `/people/` (`key` is `None`) or `/people/query/<key>/` in the
-/// Phabricator style.
+/// The users of the builtin query `key`, as `renderResultList()` lists
+/// them, for the page or a dashboard's query panel.
 #[expect(
     clippy::too_many_lines,
     reason = "the query, then `renderResultList()`, in PHP's order"
 )]
-pub(crate) async fn render<S: WebState>(
+pub(crate) async fn items<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &HeaderMap,
-    path: &str,
-    key: Option<&str>,
-    query: Option<&str>,
-) -> Result<Response, PageError> {
+    chrome: &crate::phui::page::Chrome,
+    key: &str,
+) -> Result<Vec<ObjectItem>, PageError> {
     let is_admin = viewer.user.is_admin;
-    let engine = engine(is_admin);
-    let (key, title) = engine.check(state, viewer, key, query).await?;
     let is_approval = key == "approval";
     let mut constraints = Map::new();
     if key == "active" || is_approval {
@@ -318,7 +314,6 @@ pub(crate) async fn render<S: WebState>(
     } else {
         HashSet::new()
     };
-    let frame = search_page::Frame::load(state, viewer, headers).await?;
 
     // `renderResultList()`.
     let mut items = Vec::new();
@@ -346,9 +341,8 @@ pub(crate) async fn render<S: WebState>(
             image_uri: Some(image),
             ..ObjectItem::default()
         };
-        item.attributes.push(Attribute::Html(escape(
-            &frame.chrome.datetime(*date_created),
-        )));
+        item.attributes
+            .push(Attribute::Html(escape(&chrome.datetime(*date_created))));
         item.attributes.push(Attribute::Html(email.to_owned()));
         if let Some((address, _)) = address.filter(|_| is_approval) {
             item.attributes.push(Attribute::Html(escape(address)));
@@ -391,6 +385,25 @@ pub(crate) async fn render<S: WebState>(
         }
         items.push(item);
     }
+
+    Ok(items)
+}
+
+/// `/people/` (`key` is `None`) or `/people/query/<key>/` in the
+/// Phabricator style.
+pub(crate) async fn render<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    key: Option<&str>,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let is_admin = viewer.user.is_admin;
+    let engine = engine(is_admin);
+    let (key, title) = engine.check(state, viewer, key, query).await?;
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let items = items(state, viewer, &frame.chrome, key).await?;
 
     let resources = Resources::new(0);
     let query = search_page::Query {

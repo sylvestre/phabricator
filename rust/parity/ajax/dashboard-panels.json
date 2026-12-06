@@ -8,5 +8,7 @@
   {"name": "W3 inside itself (PHP's rendering cycle exception, left to PHP)", "path": "/dashboard/panel/render/3/", "fields": {"__ajax__": "true", "__metablock__": "1", "__wflow__": "true", "parentPanelPHIDs": "{W3}", "headerMode": "none"}},
   {"name": "W4, a panel only alice sees", "path": "/dashboard/panel/render/4/", "fields": {"__ajax__": "true", "__metablock__": "1", "__wflow__": "true", "parentPanelPHIDs": "", "headerMode": "normal", "contextPHID": "{dashboard:1}"}},
   {"name": "W5, an archived panel", "path": "/dashboard/panel/render/5/", "fields": {"__ajax__": "true", "__metablock__": "1", "__wflow__": "true", "parentPanelPHIDs": "", "headerMode": "edit", "contextPHID": "{dashboard:3}", "movable": "true", "panelKey": "parity05"}},
-  {"name": "W2, a query panel's results (the active revisions)", "path": "/dashboard/panel/render/2/", "fields": {"__ajax__": "true", "__metablock__": "3", "__wflow__": "true", "parentPanelPHIDs": "{W3}", "headerMode": "none", "contextPHID": "{dashboard:1}"}}
+  {"name": "W2, a query panel's results (the active revisions)", "path": "/dashboard/panel/render/2/", "fields": {"__ajax__": "true", "__metablock__": "3", "__wflow__": "true", "parentPanelPHIDs": "{W3}", "headerMode": "none", "contextPHID": "{dashboard:1}"}},
+  {"name": "W6, a query panel of the people (the active users)", "path": "/dashboard/panel/render/6/", "fields": {"__ajax__": "true", "__metablock__": "1", "__wflow__": "true", "parentPanelPHIDs": "", "headerMode": "normal"}},
+  {"name": "W7, a query panel of the repositories (all)", "path": "/dashboard/panel/render/7/", "fields": {"__ajax__": "true", "__metablock__": "1", "__wflow__": "true", "parentPanelPHIDs": "", "headerMode": "edit", "movable": "true", "panelKey": "parity07"}}
 ]
