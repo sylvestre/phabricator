@@ -45,12 +45,17 @@ fn open_state(info: Option<&Value>) -> String {
     }
 }
 
-/// `GET <repository>/refs/<blob>`.
+/// `GET <repository>/refs/<blob>`, in the Phabricator style when
+/// `phabricator` holds the request's headers.
 pub(crate) async fn page<S: WebState>(
     state: &S,
     viewer: &WebUser,
     context: Context,
+    (phabricator, query): (Option<&axum::http::HeaderMap>, Option<&str>),
 ) -> Result<Response, PageError> {
+    if phabricator.is_some() {
+        super::phabricator::check(&context, query)?;
+    }
     let reference = context.branch.clone();
     let names = std::slice::from_ref(&reference);
     let cached = refs::resolve_cached(state.database(), &context.drequest.repository, names, None)
@@ -117,6 +122,9 @@ pub(crate) async fn page<S: WebState>(
             ]);
         }
     }
+    if let Some(headers) = phabricator {
+        return phabricator_page(state, viewer, headers, &context, table).await;
+    }
     let repository = &context.repository;
     let page = PageBuilder::new(format!("Ref \"{reference}\""))
         .title(format!("{reference} · Ref · {}", repository.display_name()))
@@ -142,4 +150,74 @@ pub(crate) async fn page<S: WebState>(
         ));
     let current = context.current.parse().unwrap_or_default();
     Ok(page.build(state, viewer, &current).into_response())
+}
+
+/// The page in the Phabricator style: the table in a collapsed box under
+/// `buildCrumbs()` (the repository and its branch, unlinked) and "Refs".
+async fn phabricator_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &axum::http::HeaderMap,
+    context: &Context,
+    rows: Vec<Vec<String>>,
+) -> Result<Response, PageError> {
+    use crate::phui::Resources;
+    use crate::phui::layout::Table as PhuiTable;
+    use crate::phui::views::{Crumb, ObjectBox};
+
+    let chrome = super::phabricator::chrome(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    // `loadDiffusionContext()`.
+    resources.require("diffusion-repository-css");
+    let reference = context.branch.clone();
+    let table = PhuiTable {
+        headers: [
+            "Ref",
+            "Type",
+            "Hash",
+            "Cached Hash",
+            "State",
+            "Cached State",
+            "Alternate",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        rows: rows
+            .into_iter()
+            .map(|row| row.into_iter().map(Some).collect())
+            .collect(),
+        ..PhuiTable::default()
+    };
+    let mut table_box = ObjectBox::new();
+    table_box.header_text = Some(format!("Ref \"{reference}\""));
+    table_box.collapsed = true;
+    table_box.children = Box::new(move |resources: &mut Resources| table.render(resources));
+    let body = table_box.render(&mut resources);
+    let mut crumbs = super::phabricator::crumbs(context, &super::phabricator::Last::Home);
+    crumbs.push(Crumb {
+        name: "Refs".to_owned(),
+        href: None,
+        icon: None,
+    });
+    let page = crate::phui::page::Page {
+        title: format!(
+            "{reference} \u{b7} Ref \u{b7} {}",
+            context.repository.display_name()
+        ),
+        application: &super::search::DIFFUSION,
+        crumb_actions: Vec::new(),
+        crumbs,
+        crumbs_border: false,
+        nav: None,
+        application_menu: Vec::new(),
+        classes: Vec::new(),
+    };
+    let config = state.config();
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(crate::phui::page::html_response(
+        config,
+        headers,
+        state.now(),
+        html,
+    ))
 }

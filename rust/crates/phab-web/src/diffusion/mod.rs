@@ -936,7 +936,10 @@ async fn dispatch<S: WebState>(
             dialogs::clone(&*state, &viewer, &request.headers, context, query).await
         }
         "clone" => uris::clone(&*state, &viewer, context).await,
-        "refs" => ref_table::page(&*state, &viewer, context).await,
+        "refs" => {
+            let phabricator = (request.style == Style::Phabricator).then_some(&request.headers);
+            ref_table::page(&*state, &viewer, context, (phabricator, query)).await
+        }
         "history" if request.style == Style::Phabricator => {
             history_page::render(&*state, &viewer, &request.headers, context, query).await
         }

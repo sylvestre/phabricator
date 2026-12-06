@@ -528,7 +528,8 @@ POLICY_EXCEPTION_PAGES = [
 PROFILE_PAGES = [f"/people/{page}/{id}/" for page in ("commits", "manage")
                  for id in (1, 2, 4, 5, 6, 7, 77, 83, 999)] + [
     f"/project/subprojects/{id}/" for id in (1, 2, 3, 6, 7, 20, 38, 999)] + [
-    # Survey row 16: Diffusion's identities.
+    # Survey row 16: R2's refs and Diffusion's identities.
+    f"/diffusion/2/refs/{ref}/" for ref in ("feature", "v1", "nope")] + [
     f"/diffusion/identity/view/{id}/" for id in (1, 2, 3, 4, 5)] + [
     # Survey row 21: 404s, and the 403 of the pages for administrators.
     "/herald/webhook/view/1/", "/S1", "/mail/detail/1/", "/daemon/", "/config/",
