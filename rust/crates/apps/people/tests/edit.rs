@@ -239,19 +239,47 @@ async fn edits_users_like_php() {
     .await;
     // Nor edit someone else without transactions (CAN_EDIT).
     fallback(&context, BOB, "user.edit", edit(json!(3), json!([]))).await;
-    // Left to PHP: custom fields, usernames, creating users, odd values.
+    // Left to PHP: custom fields, usernames, creating users, repeated types.
     for params in [
         edit(json!(1), json!([{"type": "title", "value": "Boss"}])),
         edit(json!("@alice"), disable(true)),
         json!({"transactions": disable(true)}),
-        edit(json!(1), json!([{"type": "disabled", "value": "true"}])),
         edit(
             json!(1),
             json!([{"type": "disabled", "value": true}, {"type": "disabled", "value": false}]),
         ),
-        edit(json!("PHID-USER-nobody"), disable(true)),
     ] {
         fallback(&context, ADMIN, "user.edit", params).await;
+    }
+    // Unknown users, then values the parameter type refuses (strictly
+    // typed: the parameters are JSON), as `buildConduitResponse()` finds
+    // them.
+    let core = |info: &str| ("ERR-CONDUIT-CORE".to_owned(), info.to_owned());
+    for (params, expected) in [
+        (
+            edit(json!("PHID-USER-nobody"), disable(true)),
+            core("No object exists with PHID \"PHID-USER-nobody\"."),
+        ),
+        (
+            edit(json!(99), json!([{"type": "disabled", "value": "true"}])),
+            core("No object exists with ID \"99\"."),
+        ),
+        (
+            edit(json!(1), json!([{"type": "disabled", "value": "true"}])),
+            core(
+                "Exception when processing transaction of type \"disabled\": Error while \
+                 reading \"value\": Expected boolean (true or false), got something else.",
+            ),
+        ),
+        (
+            edit(json!("1"), json!([{"type": "approved", "value": 1}])),
+            core(
+                "Exception when processing transaction of type \"approved\": Error while \
+                 reading \"value\": Expected boolean (true or false), got something else.",
+            ),
+        ),
+    ] {
+        assert_eq!(error(&context, ADMIN, "user.edit", params).await, expected);
     }
     // Approving sends mail, rejecting is left to PHP too.
     fallback(

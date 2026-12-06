@@ -5,13 +5,14 @@
 //! call `user.edit` once per user. All are applied by [`crate::editor`].
 //!
 //! Ported: `disabled` and `approved` with boolean values, once each, on
-//! users given by ID or PHID. Left to PHP: the custom field transactions
-//! (`realName`, `title`, `icon`, `blurb`), `mfa`, usernames and other
-//! monograms, values which are not booleans, creating users (which no one
-//! may do through Conduit), and `user.enable`/`user.disable` calls whose
-//! edits PHP would apply only in part before failing.
+//! users given by ID or PHID, and the exceptions of unknown users and of
+//! values their parameter type refuses. Left to PHP: the custom field
+//! transactions (`realName`, `title`, `icon`, `blurb`), `mfa`, usernames
+//! and other monograms, creating users (which no one may do through
+//! Conduit), and `user.enable`/`user.disable` calls whose edits PHP would
+//! apply only in part before failing.
 
-use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture};
+use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture, edit};
 use phab_core::php;
 use serde_json::{Value, json};
 
@@ -22,27 +23,38 @@ fn unsupported(what: &'static str) -> MethodError {
     MethodError::Unsupported(what)
 }
 
-/// The transactions of the request, as the edit types build them.
-fn changes(request: &ApiRequest<'_>) -> Result<Vec<Change>, MethodError> {
+/// The ported transactions of the request: their types and raw values.
+fn transactions<'a>(request: &'a ApiRequest<'_>) -> Result<Vec<(&'a str, &'a Value)>, MethodError> {
     let Some(Value::Array(transactions)) = request.value("transactions") else {
         return Err(unsupported("unusual transaction lists"));
     };
     transactions
         .iter()
-        .map(|transaction| {
-            let (Some(Value::String(kind)), Some(value)) =
-                (transaction.get("type"), transaction.get("value"))
-            else {
-                return Err(unsupported("unusual transactions"));
-            };
-            let Value::Bool(value) = *value else {
-                return Err(unsupported("values which are not booleans"));
-            };
-            match kind.as_str() {
-                "disabled" => Ok(Change::Disabled(value)),
-                "approved" => Ok(Change::Approved(value)),
-                _ => Err(unsupported("transactions not ported")),
-            }
+        .map(
+            |transaction| match (transaction.get("type"), transaction.get("value")) {
+                (Some(Value::String(kind)), Some(value))
+                    if matches!(kind.as_str(), "disabled" | "approved") =>
+                {
+                    Ok((kind.as_str(), value))
+                }
+                (Some(Value::String(_)), Some(_)) => Err(unsupported("transactions not ported")),
+                _ => Err(unsupported("unusual transactions")),
+            },
+        )
+        .collect()
+}
+
+/// The transactions, as the edit types build them once their parameter
+/// type (`ConduitBoolParameterType`) reads the values, after the user is
+/// loaded (`getConduitTransactions()`).
+fn changes(request: &ApiRequest<'_>, raw: &[(&str, &Value)]) -> Result<Vec<Change>, MethodError> {
+    raw.iter()
+        .map(|(kind, value)| {
+            let value = edit::boolean(kind, value, request.strictly_typed)?;
+            Ok(match *kind {
+                "disabled" => Change::Disabled(value),
+                _ => Change::Approved(value),
+            })
         })
         .collect()
 }
@@ -53,24 +65,31 @@ async fn load_user(
     identifier: &Value,
 ) -> Result<editor::EditedUser, MethodError> {
     let database = &request.context.database;
-    let found = match identifier {
+    let (found, missing) = match identifier {
         Value::Number(number) => match number.as_i64() {
-            Some(id) => editor::load_user(database, Identifier::Id(id)).await?,
+            Some(id) => (
+                editor::load_user(database, Identifier::Id(id)).await?,
+                edit::Identifier::Id(id),
+            ),
             None => return Err(unsupported("identifiers other than IDs and PHIDs")),
         },
         Value::String(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => {
             match text.parse() {
-                Ok(id) => editor::load_user(database, Identifier::Id(id)).await?,
-                Err(_) => None,
+                Ok(id) => (
+                    editor::load_user(database, Identifier::Id(id)).await?,
+                    edit::Identifier::Id(id),
+                ),
+                Err(_) => return Err(unsupported("IDs beyond integers")),
             }
         }
-        Value::String(text) if text.starts_with("PHID-USER-") => {
-            editor::load_user(database, Identifier::Phid(text)).await?
-        }
+        Value::String(text) if text.starts_with("PHID-USER-") => (
+            editor::load_user(database, Identifier::Phid(text)).await?,
+            edit::Identifier::Phid(text.clone()),
+        ),
         _ => return Err(unsupported("identifiers other than IDs and PHIDs")),
     };
-    // PHP raises an exception for unknown users.
-    found.ok_or_else(|| unsupported("unknown users"))
+    // `newObjectFromIdentifier()`'s exception.
+    found.ok_or_else(|| edit::missing_object(request, &missing))
 }
 
 /// `user.edit`.
@@ -79,7 +98,7 @@ pub struct UserEdit;
 impl UserEdit {
     async fn run(request: &ApiRequest<'_>) -> Result<Value, MethodError> {
         editor::check_environment(request).await?;
-        let changes = changes(request)?;
+        let raw = transactions(request)?;
         let Some(identifier) = request
             .value("objectIdentifier")
             .filter(|value| php::is_truthy(value))
@@ -88,6 +107,7 @@ impl UserEdit {
             return Err(unsupported("creating users"));
         };
         let user = load_user(request, identifier).await?;
+        let changes = changes(request, &raw)?;
         let plan = editor::plan(request, user, &changes).await?;
         editor::write(request, &plan).await?;
         let transactions: Vec<Value> = plan
