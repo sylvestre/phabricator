@@ -76,7 +76,10 @@ so the corpora keep testing Rust as the development data changes; the
 seeds `scripts/seed-dev-update.sql`, `seed-dev-mozphab.sql`,
 `seed-dev-bmo.sql` and `seed-dev-ai-change.sql` add the rest. A scenario
 Rust leaves to PHP is reported with the reason of its `421`: check that it
-is the one the scenario's name expects.
+is the one the scenario's name expects. Refusals are compared too: the
+error's text of a Conduit call (`error_info`, PHP's validation and policy
+exceptions), and the page of a form's answer which isn't a redirect (PHP's
+dialogs), CSRF tokens and the brand aside.
 
 ### 9. Web flows
 
