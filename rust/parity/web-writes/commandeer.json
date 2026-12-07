@@ -1,0 +1,7 @@
+[
+  {"name": "web: commandeer D2 (accepted by admin, who stops reviewing)", "path": "/differential/revision/edit/2/comment/", "fields": {"editengine.actions": [{"type": "commandeer", "value": true, "initialValue": null}], "comment": "", "comment_metadata": "{}"}},
+  {"name": "web: commandeer D9111 with a comment", "path": "/differential/revision/edit/9111/comment/", "fields": {"editengine.actions": [{"type": "commandeer", "value": true, "initialValue": null}], "comment": "Taking this over.", "comment_metadata": "{}"}},
+  {"name": "web: commandeer D6 (abandoned)", "path": "/differential/revision/edit/6/comment/", "fields": {"editengine.actions": [{"type": "commandeer", "value": true, "initialValue": null}], "comment": "", "comment_metadata": "{}"}},
+  {"name": "web: commandeer D9139 (closed: the comment alone)", "path": "/differential/revision/edit/9139/comment/", "fields": {"editengine.actions": [{"type": "commandeer", "value": true, "initialValue": null}], "comment": "Backed out.", "comment_metadata": "{}"}},
+  {"name": "web: reopen D9139 (the comment alone, unless differential.allow-reopen)", "path": "/differential/revision/edit/9139/comment/", "fields": {"editengine.actions": [{"type": "reopen", "value": true, "initialValue": null}], "comment": "Backed out.", "comment_metadata": "{}"}}
+]

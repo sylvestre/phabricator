@@ -346,17 +346,9 @@ async fn actions_the_viewer_cant_take_are_dropped() {
             r#"core:comment {WEB_SOURCE} {{"remarkup.control":[],"core.groupID":"G"}}"#
         )]
     );
-    // He may commandeer it, which isn't ported; he can't reopen it (it
-    // isn't closed), and without a comment the empty comment alone is
-    // PHP's dialog, which the modern style leaves to PHP.
-    let response = comment(
-        &test_db,
-        r#"[{"type":"commandeer","value":true,"initialValue":null},
-            {"type":"reopen","value":true,"initialValue":null}]"#,
-        &[("comment", "")],
-    )
-    .await;
-    assert_eq!(fallback_reason(&response), "comment actions not ported");
+    // He can't reopen it (it isn't closed), and without a comment the
+    // empty comment alone is PHP's dialog, which the modern style leaves
+    // to PHP.
     let response = comment(
         &test_db,
         r#"[{"type":"reopen","value":true,"initialValue":null}]"#,
@@ -365,6 +357,22 @@ async fn actions_the_viewer_cant_take_are_dropped() {
     .await;
     assert_eq!(fallback_reason(&response), "dialogs in the modern style");
     assert_eq!(transactions(&test_db).await.len(), 1);
+    // He may commandeer it: he becomes its author, Alice a reviewer.
+    let response = comment(
+        &test_db,
+        r#"[{"type":"commandeer","value":true,"initialValue":null},
+            {"type":"reopen","value":true,"initialValue":null}]"#,
+        &[("comment", "")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        transactions(&test_db).await[1..],
+        [
+            format!(r#"differential.revision.commandeer {WEB_SOURCE} {{"core.groupID":"G"}}"#),
+            format!(r#"differential.revision.reviewers {WEB_SOURCE} {{"core.groupID":"G"}}"#),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -416,9 +424,6 @@ async fn what_rust_does_not_write_goes_to_php() {
         let response = comment(&test_db, accept, &extra).await;
         assert_eq!(fallback_reason(&response), reason, "{extra:?}");
     }
-    let commandeer = r#"[{"type":"commandeer","value":true,"initialValue":null}]"#;
-    let response = comment(&test_db, commandeer, &[]).await;
-    assert_eq!(fallback_reason(&response), "comment actions not ported");
     // Bob may not accept for a project.
     let accept_for = r#"[{"type":"accept","value":["PHID-PROJ-1"],"initialValue":null}]"#;
     let response = comment(&test_db, accept_for, &[]).await;

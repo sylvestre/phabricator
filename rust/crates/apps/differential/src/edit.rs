@@ -24,7 +24,11 @@
 //! with any of these, and the "Done" states marked in a draft which the
 //! first comment, inline comment or update publishes ([`inline_state`]),
 //! merged with Mozilla's `inline.done` states of published inline comments.
-//! "Close Revision" (`close`, which `differential.close` applies too). The
+//! "Close Revision" (`close`, which `differential.close` applies too).
+//! "Commandeer Revision", which swaps the old author in as a reviewer and
+//! the actor out (`newSwapReviewersTransaction()`), alone or with a new
+//! title or texts, and "Reopen Revision" where `differential.allow-reopen`
+//! allows it. The
 //! stored custom fields ([`custom_fields`]): Mozilla's Bugzilla bug ID and
 //! uplift request, and the auditors. Mozilla's AI change request and
 //! approval (`ai-change.request`, `ai-change.approve`, [`ai_change`]),
@@ -241,14 +245,16 @@ impl Review {
     }
 }
 
-/// An action of the revision's author which sets its status: "Plan
-/// Changes", "Abandon", "Request Review" and "Reclaim".
+/// An action of the revision group which sets the revision's status:
+/// the author's "Plan Changes", "Abandon", "Request Review" and
+/// "Reclaim", and "Reopen".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AuthorAction {
     PlanChanges,
     Abandon,
     RequestReview,
     Reclaim,
+    Reopen,
 }
 
 impl AuthorAction {
@@ -258,7 +264,7 @@ impl AuthorAction {
         match self {
             Self::PlanChanges => "changes-planned",
             Self::Abandon => "abandoned",
-            Self::RequestReview | Self::Reclaim => "needs-review",
+            Self::RequestReview | Self::Reclaim | Self::Reopen => "needs-review",
         }
     }
 
@@ -269,6 +275,7 @@ impl AuthorAction {
             Self::Abandon => "differential.revision.abandon",
             Self::RequestReview => "differential.revision.request",
             Self::Reclaim => "differential.revision.reclaim",
+            Self::Reopen => "differential.revision.reopen",
         }
     }
 }
@@ -328,6 +335,8 @@ enum Action {
     Mute,
     /// A new view or edit policy.
     Policy(policies::Kind),
+    /// "Commandeer Revision".
+    Commandeer,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -343,6 +352,8 @@ struct Wanted {
     author_action: Option<AuthorAction>,
     /// "Close Revision".
     close: bool,
+    /// "Commandeer Revision".
+    commandeer: bool,
     /// The buildable whose status Harbormaster publishes, and the status.
     buildable: Option<(String, Option<String>)>,
     /// The stored custom fields set.
@@ -448,33 +459,7 @@ fn wanted(
             (Some(kind @ ("inline" | "inline.done")), Some(value)) if !drafts => {
                 wanted_inline(&mut wanted, kind, value)?;
             }
-            // Reviewing as the defaults; a list of reviewers is left to PHP.
-            (Some(kind @ ("accept" | "reject" | "resign")), Some(Value::Bool(true)))
-                if wanted.review.is_none() =>
-            {
-                wanted.review = Some(match kind {
-                    "accept" => Review::Accept,
-                    "reject" => Review::Reject,
-                    _ => Review::Resign,
-                });
-                wanted.order.push(Action::Review);
-            }
-            (
-                Some(kind @ ("plan-changes" | "abandon" | "request-review" | "reclaim")),
-                Some(Value::Bool(true)),
-            ) if wanted.author_action.is_none() => {
-                wanted.author_action = Some(match kind {
-                    "plan-changes" => AuthorAction::PlanChanges,
-                    "abandon" => AuthorAction::Abandon,
-                    "request-review" => AuthorAction::RequestReview,
-                    _ => AuthorAction::Reclaim,
-                });
-                wanted.order.push(Action::Author);
-            }
-            (Some("close"), Some(Value::Bool(true))) if !wanted.close => {
-                wanted.close = true;
-                wanted.order.push(Action::Close);
-            }
+            (Some(kind), Some(Value::Bool(true))) if wanted_action(&mut wanted, kind) => {}
             (Some("title"), Some(Value::String(title))) if wanted.title.is_none() => {
                 wanted.title = Some(title.clone());
                 wanted.order.push(Action::Title);
@@ -514,6 +499,45 @@ fn wanted(
     }
     check_combination(&wanted, is_new)?;
     Ok(wanted)
+}
+
+/// A review, an author action, "Close" or "Commandeer" as the defaults
+/// (`true`), once each: whether `kind` is one. Reviewing as a list of
+/// reviewers is left to PHP.
+fn wanted_action(wanted: &mut Wanted, kind: &str) -> bool {
+    let action = match kind {
+        "accept" | "reject" | "resign" if wanted.review.is_none() => {
+            wanted.review = Some(match kind {
+                "accept" => Review::Accept,
+                "reject" => Review::Reject,
+                _ => Review::Resign,
+            });
+            Action::Review
+        }
+        "plan-changes" | "abandon" | "request-review" | "reclaim" | "reopen"
+            if wanted.author_action.is_none() =>
+        {
+            wanted.author_action = Some(match kind {
+                "plan-changes" => AuthorAction::PlanChanges,
+                "abandon" => AuthorAction::Abandon,
+                "request-review" => AuthorAction::RequestReview,
+                "reopen" => AuthorAction::Reopen,
+                _ => AuthorAction::Reclaim,
+            });
+            Action::Author
+        }
+        "close" if !wanted.close => {
+            wanted.close = true;
+            Action::Close
+        }
+        "commandeer" if !wanted.commandeer => {
+            wanted.commandeer = true;
+            Action::Commandeer
+        }
+        _ => return false,
+    };
+    wanted.order.push(action);
+    true
 }
 
 /// An `inline` or an `inline.done` transaction, either of which may
@@ -599,6 +623,13 @@ fn check_combination(wanted: &Wanted, is_new: bool) -> Result<(), MethodError> {
         )
     };
     if requests_review && !wanted.order.iter().all(with_request) {
+        return Err(MethodError::Unsupported("several actions"));
+    }
+    // Commandeering swaps the author and the actor among the reviewers,
+    // with a new title or new texts.
+    let with_commandeer =
+        |action: &Action| matches!(action, Action::Commandeer | Action::Title | Action::Text(_));
+    if has(Action::Commandeer) && !wanted.order.iter().all(with_commandeer) {
         return Err(MethodError::Unsupported("several actions"));
     }
     // `DifferentialAIChangeEditorExtension` refuses a request with a diff
@@ -1508,6 +1539,19 @@ struct Actions {
     mute: Option<Link>,
     /// The `core:view-policy` and `core:edit-policy` transactions.
     policies: Vec<policies::Planned>,
+    /// "Commandeer Revision" and the reviewers it swaps.
+    commandeer: Option<Commandeer>,
+}
+
+/// "Commandeer Revision" (`DifferentialRevisionCommandeerTransaction`):
+/// its transaction, the author before, and the transaction
+/// `expandTransaction()` adds after it (`newSwapReviewersTransaction()`:
+/// the old author becomes a reviewer, the actor stops being one), when it
+/// has an effect.
+struct Commandeer {
+    phid: String,
+    old_author: String,
+    swap: Option<reviewers::Planned>,
 }
 
 /// The `harbormaster:buildable` transaction
@@ -1572,6 +1616,12 @@ impl Actions {
                         .filter(|edit| edit.kind == *kind)
                         .map(|edit| &edit.phid),
                 ),
+                Action::Commandeer => {
+                    if let Some(commandeer) = &self.commandeer {
+                        phids.push(&commandeer.phid);
+                        phids.extend(commandeer.swap.iter().map(|swap| &swap.phid));
+                    }
+                }
                 Action::Stack => {}
             }
         }
@@ -2307,6 +2357,11 @@ fn plan_author_action(
                 && status != "needs-review"
         }
         AuthorAction::Reclaim => is_author && facts.should_broadcast && status == "abandoned",
+        // Reopening a revision a commit closed, where configuration allows
+        // it.
+        AuthorAction::Reopen => {
+            status == "published" && request.context.config.truthy("differential.allow-reopen")
+        }
     };
     if !ported {
         return Err(MethodError::Unsupported("author actions not ported"));
@@ -2767,6 +2822,11 @@ async fn plan_author(
 ) -> Result<(Option<PlannedAuthor>, Option<PlannedVoid>), MethodError> {
     let old_status = revision.status.clone();
     plan_author_action(request, action, (revision, facts), (actor, from_web))?;
+    // Actions of the revision group need CAN_EDIT, which the author always
+    // has.
+    if action == AuthorAction::Reopen && !can_edit(request, revision).await? {
+        return Err(MethodError::Unsupported("edits the actor may not make"));
+    }
     facts.status_before_author = Some(old_status.clone());
     if action == AuthorAction::RequestReview {
         // setShouldBroadcast(true): a draft's first broadcast
@@ -3028,8 +3088,10 @@ async fn plan_merge_checks(
         return Ok(checks);
     }
     // Whether the revision lands at all changed.
-    let abandons = matches!(actions.author_action, Some((AuthorAction::Abandon, ..)))
-        || actions.close.is_some();
+    let abandons = matches!(
+        actions.author_action,
+        Some((AuthorAction::Abandon | AuthorAction::Reopen, ..))
+    ) || actions.close.is_some();
     if (abandons || rewiring.count() > 0) && merge_checks::enabled(request, revision).await? {
         checks.push(MergeCheck::Stack(phid));
     }
@@ -3138,11 +3200,45 @@ fn new_comment(text: String) -> (String, String, String) {
     (text, transaction_phid(), comment_phid)
 }
 
-/// The planned review and author action.
+/// The planned review, author action and commandeering.
 type ReviewActions = (
     Option<(Review, String, Vec<ReviewerUpdate>)>,
     (Option<PlannedAuthor>, Option<PlannedVoid>),
+    Option<Commandeer>,
 );
+
+/// "Commandeer Revision", once PHP's validation passes (refusals are left
+/// to PHP, which explains them): the actor becomes the author, and the
+/// old author a reviewer in their place. Updates the author and the
+/// reviewers of `revision` and `facts`.
+async fn plan_commandeer(
+    request: &ApiRequest<'_>,
+    (revision, facts): (&mut Revision, &mut Facts),
+    actor: &str,
+) -> Result<Commandeer, MethodError> {
+    let old_author = revision
+        .author_phid
+        .as_ref()
+        .map(|author| author.as_str().to_owned())
+        .ok_or(MethodError::Unsupported("revisions without an author"))?;
+    // Abandoned revisions may be commandeered (PHI985).
+    let closed = revision.is_closed() && revision.status != "abandoned";
+    if closed || old_author == actor {
+        return Err(MethodError::Unsupported("commandeering PHP refuses"));
+    }
+    if !can_edit(request, revision).await? {
+        return Err(MethodError::Unsupported("edits the actor may not make"));
+    }
+    let old = reviewers::current(&facts.reviewers);
+    let swap = reviewers::swapped(&old, actor, &old_author)
+        .map(|new| reviewers::apply(revision, &mut facts.reviewers, old, new));
+    revision.author_phid = Some(Phid::new(actor));
+    Ok(Commandeer {
+        phid: transaction_phid(),
+        old_author,
+        swap,
+    })
+}
 
 /// The review and the author's action, with their transactions.
 async fn plan_review_actions(
@@ -3165,7 +3261,12 @@ async fn plan_review_actions(
         }
         None => (None, None),
     };
-    Ok((review, author))
+    let commandeer = if wanted.commandeer {
+        Some(plan_commandeer(request, (revision, facts), actor).await?)
+    } else {
+        None
+    };
+    Ok((review, author, commandeer))
 }
 
 /// The inline state, closing, buildable status and AI change
@@ -3350,7 +3451,7 @@ async fn plan_wanted(
         &actor,
     )
     .await?;
-    let (review, (author_action, void)) =
+    let (review, (author_action, void), commandeer) =
         plan_review_actions(request, &wanted, (&mut revision, &mut facts), &actor).await?;
     let (inline_state, close, buildable, ai_change, property_edits) = plan_states(
         request,
@@ -3389,7 +3490,6 @@ async fn plan_wanted(
     .await?;
     let early = close_by_commit::early_properties(&wanted);
     let properties = final_properties(&facts, update.as_ref(), (early, property_edits))?;
-    let comment = wanted.comment.map(new_comment);
     let status = plan_status(request, &mut revision);
     let actions = Actions {
         order: wanted.order,
@@ -3413,6 +3513,7 @@ async fn plan_wanted(
         commit_close: commit.as_ref().map(close_by_commit::Commit::close_metadata),
         mute,
         policies: policy_edits,
+        commandeer,
     };
     // Herald reads the new diff of a commit before it is saved.
     let diff = commit
@@ -3430,7 +3531,7 @@ async fn plan_wanted(
         links,
         commit_link,
         file_edit,
-        comment,
+        comment: wanted.comment.map(new_comment),
         inlines,
         status,
     };
@@ -3686,12 +3787,13 @@ async fn write(request: &ApiRequest<'_>, plan: &mut Plan) -> Result<(), MethodEr
         set_monogram(&mut plan.worker_data, id);
     } else {
         phab_db::sqlx::query(&format!(
-            "UPDATE {} SET status = ?, title = ?, viewPolicy = ?, editPolicy = ?, properties = \
-             COALESCE(?, properties), dateModified = ? WHERE id = ?",
+            "UPDATE {} SET status = ?, title = ?, authorPHID = ?, viewPolicy = ?, editPolicy = ?, \
+             properties = COALESCE(?, properties), dateModified = ? WHERE id = ?",
             database.table("differential", "differential_revision")
         ))
         .bind(&plan.revision.status)
         .bind(&plan.revision.title)
+        .bind(plan.revision.author_phid.as_ref().map(Phid::as_str))
         .bind(&plan.revision.view_policy)
         .bind(&plan.revision.edit_policy)
         .bind(&plan.properties)
@@ -3918,6 +4020,7 @@ async fn write_action(
             close_by_commit::write_action(request, plan, action, connection).await?;
         }
         Action::Mute => mute::write(request, plan, connection).await?,
+        Action::Commandeer => write_commandeer(request, plan, metadata, connection).await?,
         Action::Policy(kind) => policies::write(request, plan, kind, connection).await?,
         Action::Title => {
             if let Some((phid, old)) = &actions.title {
@@ -3978,6 +4081,45 @@ async fn write_action(
         }
         // Written with the links.
         Action::Stack => {}
+    }
+    Ok(())
+}
+
+/// The commandeering transaction, then the reviewers it swaps.
+async fn write_commandeer(
+    request: &ApiRequest<'_>,
+    plan: &Plan,
+    metadata: &str,
+    connection: &mut phab_db::sqlx::MySqlConnection,
+) -> Result<(), MethodError> {
+    let Some(commandeer) = &plan.actions.commandeer else {
+        return Ok(());
+    };
+    let (old, new) = (
+        php::json_encode(&json!(commandeer.old_author)),
+        php::json_encode(&json!(plan.actor)),
+    );
+    let row = (
+        commandeer.phid.as_str(),
+        "differential.revision.commandeer",
+        &*old,
+        &*new,
+        metadata,
+    );
+    insert_transaction(request, plan, connection, row).await?;
+    if let Some(swap) = &commandeer.swap {
+        let (old, new) = (reviewers::encode(&swap.old), reviewers::encode(&swap.new));
+        let row = (
+            swap.phid.as_str(),
+            "differential.revision.reviewers",
+            &*old,
+            &*new,
+            metadata,
+        );
+        insert_transaction(request, plan, connection, row).await?;
+        let database = &request.context.database;
+        let revision = plan.revision.phid.as_str();
+        reviewers::write(connection, database, revision, swap, request.now).await?;
     }
     Ok(())
 }

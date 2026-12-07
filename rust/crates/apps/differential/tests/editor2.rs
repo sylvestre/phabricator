@@ -786,3 +786,128 @@ async fn publishes_buildable_statuses() {
     assert!(publish(Some("failed")).await.is_err());
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn commandeers_like_php() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let params =
+        json!({"objectIdentifier": "D1", "transactions": [{"type": "commandeer", "value": true}]});
+    let result = answered(edit(&context, BOB, params).await);
+    assert_eq!(result["transactions"].as_array().map(Vec::len), Some(3));
+    // Bob becomes the author and stops reviewing; Alice reviews in his
+    // place, and without his accept, the revision needs review.
+    let found = transactions(&test_db, "PHID-DREV-1").await;
+    let values: Vec<_> = found.iter().map(|row| row[..4].to_vec()).collect();
+    assert_eq!(
+        values,
+        [
+            vec![
+                text("differential.revision.commandeer"),
+                text(r#""PHID-USER-alice""#),
+                text(r#""PHID-USER-bob""#),
+                text("{}"),
+            ],
+            vec![
+                text("differential.revision.reviewers"),
+                text(r#"{"PHID-USER-bob":"accepted"}"#),
+                text(r#"{"PHID-USER-alice":"added"}"#),
+                text("{}"),
+            ],
+            vec![
+                text("differential.revision.status"),
+                text(r#""accepted""#),
+                text(r#""needs-review""#),
+                text("[]"),
+            ],
+        ]
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT authorPHID, status FROM `{ns}_differential`.differential_revision \
+             WHERE id = 1"
+        )
+        .await,
+        [vec![text("PHID-USER-bob"), text("needs-review")]]
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT reviewerPHID, reviewerStatus FROM `{ns}_differential`.differential_reviewer \
+             WHERE revisionPHID = 'PHID-DREV-1'"
+        )
+        .await,
+        [vec![text("PHID-USER-alice"), text("added")]]
+    );
+    // He can't commandeer it again: he is the author now.
+    let params =
+        json!({"objectIdentifier": "D1", "transactions": [{"type": "commandeer", "value": true}]});
+    assert_eq!(
+        edit(&context, BOB, params).await,
+        Response::Envelope(phab_conduit::Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "Validation errors:\n  - You can not commandeer this revision because you are \
+             already the author."
+                .to_owned()
+        ))
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn reopens_where_configuration_allows_it() {
+    let Some((test_db, mut context)) = setup().await else {
+        return;
+    };
+    let close =
+        json!({"objectIdentifier": "D1", "transactions": [{"type": "close", "value": true}]});
+    answered(edit(&context, ALICE, close).await);
+    let reopen =
+        json!({"objectIdentifier": "D1", "transactions": [{"type": "reopen", "value": true}]});
+    let prevented = "You can not reopen this revision because configuration prevents any \
+                     revision from being reopened. You can change this behavior by adjusting \
+                     the \"differential.allow-reopen\" setting in Config.";
+    assert_eq!(
+        edit(&context, BOB, reopen.clone()).await,
+        Response::Envelope(phab_conduit::Envelope::error(
+            "ERR-CONDUIT-CORE",
+            format!("Validation errors:\n  - {prevented}")
+        ))
+    );
+    if let Value::Object(map) = json!({"differential.allow-reopen": true}) {
+        context.config.push_layer("reopen", map);
+    }
+    // Anyone who can edit it may reopen it; Bob's accept still counts, so
+    // it is accepted again.
+    answered(edit(&context, BOB, reopen).await);
+    let found = transactions(&test_db, "PHID-DREV-1").await;
+    let values: Vec<_> = found[1..].iter().map(|row| row[..4].to_vec()).collect();
+    assert_eq!(
+        values,
+        [
+            vec![
+                text("differential.revision.reopen"),
+                text("false"),
+                text("true"),
+                text("{}"),
+            ],
+            vec![
+                text("differential.revision.status"),
+                text(r#""needs-review""#),
+                text(r#""accepted""#),
+                text("[]"),
+            ],
+        ]
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT status FROM `{ns}_differential`.differential_revision WHERE id = 1"
+        )
+        .await,
+        [vec![text("accepted")]]
+    );
+    test_db.drop_databases().await;
+}

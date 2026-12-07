@@ -202,6 +202,28 @@ pub(super) fn herald_value(old: &Map, tokens: Vec<(String, String)>) -> Option<M
     has_effect(old, &new).then_some(new)
 }
 
+/// The new value of the reviewers transaction commandeering adds
+/// (`newSwapReviewersTransaction()`: `-` of the new author, then `+` of
+/// the old one), if it has an effect.
+pub(super) fn swapped(old: &Map, new_author: &str, old_author: &str) -> Option<Map> {
+    let token = |phid: &str| vec![(phid.to_owned(), "added".to_owned())];
+    let removed = new_value(
+        old,
+        &Wanted {
+            operation: Operation::Remove,
+            tokens: token(new_author),
+        },
+    );
+    let new = new_value(
+        &removed,
+        &Wanted {
+            operation: Operation::Add,
+            tokens: token(old_author),
+        },
+    );
+    has_effect(old, &new).then_some(new)
+}
+
 /// `$map[$phid] = $status` for the reviewers `new` changes from `old`:
 /// what applying a transaction does to the reviewers it finds.
 pub(super) fn apply_changes(state: &mut Map, old: &Map, new: &Map) {

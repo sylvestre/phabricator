@@ -27,9 +27,8 @@
 //! forms, inline comments marked "done" in a draft (PHP publishes the
 //! states with the comment), drafts the editor leaves to PHP (being
 //! edited, replying to unpublished comments), comment actions other
-//! than the review and author actions, "Close" and the reviewer,
-//! subscriber and tag changes ("Commandeer", and "Reopen" where
-//! configuration allows it), reviewer or tag changes which both add and
+//! than the revision actions and the reviewer, subscriber and tag
+//! changes, reviewer or tag changes which both add and
 //! remove, files attached by drag and drop, and every edit the editor
 //! leaves to PHP (which includes the other edits PHP refuses or finds
 //! without effect, which it explains in a dialog).
@@ -75,6 +74,8 @@ const ACTIONS: &[(&str, bool)] = &[
     ("abandon", false),
     ("reclaim", false),
     ("close", false),
+    ("commandeer", false),
+    ("reopen", false),
 ];
 
 /// The `ACTIONKEY`s of every revision action
@@ -1039,7 +1040,12 @@ mod tests {
             Ok((vec![json!({"type": "comment", "value": ""})], false))
         );
         let commandeer = action("commandeer", json!(true), Value::Null);
-        assert!(transactions(&form(vec![commandeer], "")).is_err());
+        assert_eq!(
+            transactions(&form(vec![commandeer], "")),
+            Ok((vec![json!({"type": "commandeer", "value": true})], true))
+        );
+        let options = action("commandeer", json!(false), Value::Null);
+        assert!(transactions(&form(vec![options], "")).is_err());
         let accept_for = action("accept", json!(["PHID-PROJ-a"]), Value::Null);
         assert!(transactions(&form(vec![accept_for], "")).is_err());
     }
