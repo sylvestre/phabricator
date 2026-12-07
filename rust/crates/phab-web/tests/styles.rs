@@ -1830,6 +1830,18 @@ async fn the_revision_page_renders_custom_policies_and_repositories() {
         ],
     )
     .await;
+    // Her policy exception on the edit form lists the custom policy's
+    // rules, as `rejectObject()` does for viewers who see the object.
+    assert_page_contains(
+        &test_db,
+        "/differential/revision/edit/2/",
+        &[
+            r#"<div class="aphront-policy-rejection">You do not have permission to edit this object.</div>"#,
+            r#"<li class="remarkup-list-item">This object has a custom policy controlling who can take this action.</li><li class="remarkup-list-item"><div class="phui-policy-section-view-rules"><p class="policy-transaction-detail-intro">These rules are processed in order:</p>"#,
+            "If no rules match, <b>deny</b> all other users.</p></div></li>",
+        ],
+    )
+    .await;
     // In a repository, an external editor setting gives the changesets
     // editor links.
     test_db

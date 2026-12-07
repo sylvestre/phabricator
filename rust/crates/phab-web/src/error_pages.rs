@@ -57,6 +57,10 @@ pub struct Rejection {
     /// `getMoreInfo()`: the policy's explanation, a custom policy's rules
     /// and the special rules, as HTML.
     pub(crate) details: [String; 3],
+    /// The rules of a custom policy the viewer may see explained, which
+    /// render with the dialog (`PhabricatorPolicyRulesView`), in place of
+    /// the second detail.
+    pub(crate) rules: Option<Arc<crate::system::policy::RulesView>>,
     /// The controller's application, as the chrome of its dialogs (no
     /// name in the title), and `buildApplicationCrumbs()`.
     pub(crate) application: &'static Application,
@@ -227,6 +231,7 @@ async fn view_rejection_of<S: WebState>(
             String::new(),
             special_rules.iter().map(|rule| escape(rule)).collect(),
         ],
+        rules: None,
         application: controller.application,
         crumbs: controller.crumbs,
         required: controller.required,
@@ -237,9 +242,8 @@ async fn view_rejection_of<S: WebState>(
 /// (`rejectObject()` for `CAN_EDIT`): titled after its handle's object
 /// name, with the explanation of its edit policy, which names its
 /// project or user (`getPolicyExplanation()`), and its special rules
-/// (`describeAutomaticCapability()`, as text, one list item). Custom
-/// policies (whose rules PHP lists) and projects the viewer can't see go
-/// to PHP, as installs with Spaces.
+/// (`describeAutomaticCapability()`, as text, one list item), with a
+/// custom policy's rules. Installs with Spaces go to PHP.
 pub(crate) async fn edit_rejection<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -256,7 +260,7 @@ pub(crate) async fn edit_rejection<S: WebState>(
         } else {
             edit_policy.to_owned()
         };
-        let explanation = explanation(state, viewer, &policy).await?;
+        let (explanation, rules) = explanation(state, viewer, &policy).await?;
         Ok(Rejection {
             title: format!("{}: {object_name}", access_denied(state)),
             reason: "You do not have permission to edit this object.".to_owned(),
@@ -266,6 +270,7 @@ pub(crate) async fn edit_rejection<S: WebState>(
                 String::new(),
                 special_rules.iter().map(|rule| escape(rule)).collect(),
             ],
+            rules,
             application: controller.application,
             crumbs: controller.crumbs,
             required: controller.required,
@@ -283,8 +288,8 @@ pub(crate) async fn edit_rejection<S: WebState>(
 /// policy's project or user (`getPolicyExplanation()`); applications have
 /// no special rules. `capability` is the capability's key and default
 /// policy, `texts` its `getCapabilityName()` and
-/// `describeCapabilityRejection()`. Custom policies (whose rules PHP
-/// lists) and projects the viewer can't see go to PHP.
+/// `describeCapabilityRejection()`. A custom policy's rules follow its
+/// explanation.
 pub(crate) async fn application_rejection<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -301,12 +306,13 @@ pub(crate) async fn application_rejection<S: WebState>(
         let policy = applications
             .custom_policy(class, phab_policy::Capability(capability.0), capability.1)
             .to_owned();
-        let explanation = explanation(state, viewer, &policy).await?;
+        let (explanation, rules) = explanation(state, viewer, &policy).await?;
         Ok(Rejection {
             title: format!("{}: {name}", access_denied(state)),
             reason: rejection.to_owned(),
             capability_name: capability_name.to_owned(),
             details: [escape(&explanation), String::new(), String::new()],
+            rules,
             application: controller.application,
             crumbs: controller.crumbs,
             required: controller.required,
@@ -319,35 +325,46 @@ pub(crate) async fn application_rejection<S: WebState>(
 }
 
 /// `PhabricatorPolicy::getPolicyExplanation()` of a policy the viewer may
-/// see explained: its project's or user's full name. Custom policies
-/// (whose rules PHP lists after it) and projects the viewer can't see go
-/// to PHP.
+/// see explained: its project's handle (`Restricted Project` when the
+/// viewer can't see it) or user's full name; and the rules of a custom
+/// policy, which `rejectObject()` lists after it
+/// (`PhabricatorPolicyRulesView`).
 async fn explanation<S: WebState>(
     state: &S,
     viewer: &WebUser,
     policy: &str,
-) -> Result<String, PageError> {
+) -> Result<(String, Option<Arc<crate::system::policy::RulesView>>), PageError> {
     if policy.starts_with("PHID-USER-") {
         let full_name = user_full_name(state, policy).await?;
-        return opaque_explanation(policy, |_| full_name)
-            .ok_or(PageError::Fallback("policy exceptions of unusual policies"));
+        let explanation = opaque_explanation(policy, |_| full_name)
+            .ok_or(PageError::Fallback("policy exceptions of unusual policies"))?;
+        return Ok((explanation, None));
     }
-    let policy = policy.to_owned();
-    let described =
-        crate::system::policy::describe(state, viewer, std::slice::from_ref(&policy)).await?;
-    let described = described
-        .get(&policy)
+    if policy.starts_with("PHID-PROJ-") {
+        let phid = phab_core::Phid::new(policy);
+        let scope = crate::harbormaster::Scope::new(state, viewer);
+        let handles =
+            crate::harbormaster::load_handles(state, &scope, std::slice::from_ref(&phid)).await?;
+        let handle = crate::harbormaster::handle(&handles, &phid);
+        let explanation = format!(
+            "Members of the project \"{}\" can take this action.",
+            handle.full_name
+        );
+        return Ok((explanation, None));
+    }
+    if policy.starts_with("PHID-PLCY-") {
+        let (rules, default_action) = crate::system::policy::load_custom(state, policy)
+            .await?
+            .ok_or(PageError::Fallback("custom policies which don't exist"))?;
+        let view =
+            crate::system::policy::RulesView::load(state, viewer, &rules, &default_action).await?;
+        let explanation =
+            "This object has a custom policy controlling who can take this action.".to_owned();
+        return Ok((explanation, Some(Arc::new(view))));
+    }
+    let explanation = opaque_explanation(policy, |_| None)
         .ok_or(PageError::Fallback("policy exceptions of unusual policies"))?;
-    let restricted_project = policy.starts_with("PHID-PROJ-")
-        && described
-            .explanation
-            .starts_with("Members of a particular project");
-    if described.is_custom || restricted_project {
-        return Err(PageError::Fallback(
-            "policy exceptions explaining custom policies or restricted projects",
-        ));
-    }
-    Ok(described.explanation.clone())
+    Ok((explanation, None))
 }
 
 /// "You Shall Not Pass", or "Access Denied" with
@@ -508,14 +525,23 @@ async fn rejected<S: WebState>(
             "policy exceptions in developer mode (their stack trace)",
         ));
     }
+    let mut resources = Resources::new(0);
+    for name in rejection.required {
+        resources.require(name);
+    }
+    // `rejectObject()` renders a custom policy's rules as it raises the
+    // exception, before the dialog.
+    let mut details = rejection.details.clone();
+    if let Some(view) = &rejection.rules {
+        resources.require("phui-policy-section-view-css");
+        let rules = view.render(&mut resources)?;
+        details[1] = format!("<div class=\"phui-policy-section-view-rules\">{rules}</div>");
+    }
     // `appendList()`: an item per entry of `getMoreInfo()`.
-    let items = rejection
-        .details
-        .iter()
-        .fold(String::new(), |mut items, item| {
-            let _ = write!(items, "<li class=\"remarkup-list-item\">{item}</li>");
-            items
-        });
+    let items = details.iter().fold(String::new(), |mut items, item| {
+        let _ = write!(items, "<li class=\"remarkup-list-item\">{item}</li>");
+        items
+    });
     let content = format!(
         "<div class=\"aphront-policy-rejection\">{}</div>\
          <div class=\"aphront-capability-details\">Users with the &quot;{}&quot; capability:</div>\
@@ -531,10 +557,6 @@ async fn rejected<S: WebState>(
         cancel_text: "OK".to_owned(),
         ..Dialog::default()
     };
-    let mut resources = Resources::new(0);
-    for name in rejection.required {
-        resources.require(name);
-    }
     crate::revision_edit_page::application_dialog_page_in(
         state,
         &viewer,

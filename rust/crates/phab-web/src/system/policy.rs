@@ -667,6 +667,15 @@ pub(crate) struct RulesView {
     handles: crate::revision_view::Handles,
 }
 
+impl std::fmt::Debug for RulesView {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RulesView")
+            .field("default_action", &self.default_action)
+            .finish_non_exhaustive()
+    }
+}
+
 impl RulesView {
     /// Loads the handles of the rules.
     pub(crate) async fn load<S: WebState>(
