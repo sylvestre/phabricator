@@ -531,12 +531,10 @@ async fn skips_inline_comments_already_in_their_state() {
     add_published_inlines(&test_db).await;
     let edit_of = |items: Vec<Value>| json!({"objectIdentifier": "D2", "transactions": items});
     // A comment never marked is already "Not Done": nothing has an effect,
-    // which is left to PHP.
+    // and the revision is saved all the same, with no transaction.
     let unchanged = edit_of(vec![inline_done("PHID-XCMT-r1", &json!(false))]);
-    assert!(matches!(
-        edit(&context, ALICE, unchanged).await,
-        Response::Fallback(_)
-    ));
+    let result = answered(edit(&context, ALICE, unchanged).await);
+    assert_eq!(result["transactions"], json!([]));
     assert_eq!(inline_states(&test_db, "PHID-DREV-2").await.len(), 0);
     let both = edit_of(vec![
         inline_done("PHID-XCMT-r1", &json!(true)),
@@ -548,10 +546,8 @@ async fn skips_inline_comments_already_in_their_state() {
         inline_done("PHID-XCMT-r2", &json!(true)),
         inline_done("PHID-XCMT-r1", &json!(true)),
     ]);
-    assert!(matches!(
-        edit(&context, ALICE, again).await,
-        Response::Fallback(_)
-    ));
+    let result = answered(edit(&context, ALICE, again).await);
+    assert_eq!(result["transactions"], json!([]));
     // Only the comments which change are recorded.
     let some = edit_of(vec![
         inline_done("PHID-XCMT-r1", &json!(true)),
@@ -635,11 +631,9 @@ async fn sets_custom_fields_like_php() {
         .await,
         [vec![text("PHID-DREV-2"), text("1002")]]
     );
-    // The same bug again has no effect: PHP saves the revision anyway.
-    assert!(matches!(
-        edit(&context, BOB, params).await,
-        Response::Fallback(_)
-    ));
+    // The same bug again has no effect: the revision is saved anyway.
+    let result = answered(edit(&context, BOB, params).await);
+    assert_eq!(result["transactions"], json!([]));
     // Alice isn't an administrator: PHP asks BMO.
     let params = json!({"objectIdentifier": "D2", "transactions": [
         {"type": "bugzilla.bug-id", "value": "1003"},

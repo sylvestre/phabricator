@@ -12,10 +12,13 @@
 //! sends (to the actor and a personal rule's author, cc'ing subscribers),
 //! without a feed story.
 //!
+//! An edit without effect is saved and published all the same, with no
+//! transaction, as the controllers' editor continues on no effect
+//! (`setContinueOnNoEffect(true)`).
+//!
 //! Left to PHP ([`MethodError::Unsupported`], before anything is written):
-//! object rules, rules written by a newer Herald, edits without effect
-//! (which PHP still saves and publishes), and any enabled rule about Herald
-//! rules, which the Rust engine doesn't evaluate.
+//! object rules, rules written by a newer Herald, and any enabled rule about
+//! Herald rules, which the Rust engine doesn't evaluate.
 
 use phab_conduit::edit::{self, Planned, Publication};
 use phab_conduit::{ApiRequest, MethodError};
@@ -38,9 +41,6 @@ const NAME_LENGTH: usize = 255;
 
 /// `PhabricatorObjectHasSubscriberEdgeType`.
 const OBJECT_HAS_SUBSCRIBER: i64 = 21;
-
-/// What an edit without effect is.
-const NO_EFFECT: &str = "edits without effect";
 
 fn unsupported(what: &'static str) -> MethodError {
     MethodError::Unsupported(what)
@@ -336,8 +336,9 @@ fn identical(old: &Value, new: &Value) -> bool {
 }
 
 /// The transactions of `change` with an effect, applied to `state`
-/// (`applyInternalEffects()`); `true` when the conditions and actions
-/// change (`herald:edit`'s external effects).
+/// (`applyInternalEffects()`), none for an edit without effect; `true`
+/// when the conditions and actions change (`herald:edit`'s external
+/// effects).
 fn plan(state: &mut State, change: Change) -> Result<(Vec<Planned>, bool), MethodError> {
     let rule = PhidType::HERALD_RULE;
     let is_new = state.id.is_none();
@@ -386,10 +387,6 @@ fn plan(state: &mut State, change: Change) -> Result<(Vec<Planned>, bool), Metho
             // reloads an existing rule before it applies the transactions
             // (`applyTransactions()`): only new rules get the version.
         }
-    }
-    let effective = planned.iter().any(|xaction| xaction.kind != "core:create") || is_new;
-    if !effective {
-        return Err(unsupported(NO_EFFECT));
     }
     if is_new {
         for xaction in &mut planned {
@@ -758,9 +755,10 @@ mod tests {
     #[test]
     fn plans_like_the_editor() {
         let mut state = rule();
+        // Enabling an enabled rule has no effect, and no transaction.
         assert_eq!(
             plan(&mut state, Change::Disable(false)),
-            Err(MethodError::Unsupported(NO_EFFECT))
+            Ok((Vec::new(), false))
         );
         let (planned, children) = plan(&mut state, Change::Disable(true)).unwrap();
         assert_eq!(planned.len(), 1);

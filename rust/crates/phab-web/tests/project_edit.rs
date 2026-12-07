@@ -348,9 +348,9 @@ async fn joining_and_leaving_are_written_from_the_web() {
     );
     assert_eq!(via_stamp(&test_db).await, json!("web"));
 
-    // Joining again has no effect, which PHP decides about.
+    // Joining again has no effect: the project is saved all the same.
     let response = post(&test_db, "/project/update/1/join/", &[]).await;
-    assert_eq!(fallback_reason(&response), "edits without effect");
+    assert!(response.status().is_redirection(), "{}", response.status());
     // Leaving a locked project needs CAN_EDIT.
     let response = post(&test_db, "/project/update/2/leave/", &[]).await;
     assert_eq!(fallback_reason(&response), "edits the actor may not make");
@@ -449,7 +449,7 @@ async fn watching_is_written_from_the_web() {
         ["PHID-PROJ-locked PHID-USER-bob"]
     );
     let response = post(&test_db, "/project/unwatch/1/", &[("__dialog__", "1")]).await;
-    assert_eq!(fallback_reason(&response), "edits without effect");
+    assert!(response.status().is_redirection(), "{}", response.status());
     let response = post(&test_db, "/project/watch/3/", &[("__dialog__", "1")]).await;
     assert_eq!(
         fallback_reason(&response),
@@ -483,7 +483,6 @@ async fn the_edit_form_writes_what_changed() {
         ),
         (vec![("policy.edit", "admin")], "policy changes"),
         (vec![("icon", "nope")], "icons the form doesn't offer"),
-        (vec![], "edits without effect"),
         (vec![("name", "Locked Team")], "edits PHP refuses"),
     ] {
         let response = post(&test_db, "/project/edit/1/", &edit_form(&changes)).await;
@@ -668,14 +667,14 @@ async fn members_are_added_and_removed_from_the_web() {
             r#"core:edge [] ["PHID-USER-alice"] {{"edge:type":13,"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#
         )]
     );
-    // Adding her again has no effect.
+    // Adding her again has no effect: the project is saved all the same.
     let response = post(
         &test_db,
         "/project/members/1/add/",
         &[("memberPHIDs[]", "PHID-USER-alice")],
     )
     .await;
-    assert_eq!(fallback_reason(&response), "edits without effect");
+    assert!(response.status().is_redirection(), "{}", response.status());
     let response = post(
         &test_db,
         "/project/members/1/add/",

@@ -1,0 +1,9 @@
+[
+  {"name": "retitle D9103 to its title (no effect, saved anyway)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D9103", "transactions": [{"type": "title", "value": "Bug 1002 - Mozphab review"}]}},
+  {"name": "add bob again as reviewer of D9103 (no effect)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D9103", "transactions": [{"type": "reviewers.add", "value": ["PHID-USER-gjsswwcaxvzc2p3qhkkk"]}]}},
+  {"name": "subscribe carol again to D1 and add its tag again (no effect)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "subscribers.add", "value": ["PHID-USER-qtho2qargwhzuh5wzjaj"]}, {"type": "projects.add", "value": ["PHID-PROJ-sv7lxylfx3dmjxbkjkt4"]}]}},
+  {"name": "remove dave, not a reviewer, from D50 (no effect)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D50", "transactions": [{"type": "reviewers.remove", "value": ["PHID-USER-5fhrwkaff4cbtd44svtw"]}]}},
+  {"name": "set D9103's bug to its bug (no effect)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D9103", "transactions": [{"type": "bugzilla.bug-id", "value": "1002"}]}},
+  {"name": "project.edit: project 6's color to blue (no effect)", "method": "project.edit", "params": {"objectIdentifier": 6, "transactions": [{"type": "color", "value": "blue"}]}},
+  {"name": "project.edit: project 6's name and icon unchanged (no effect)", "method": "project.edit", "params": {"objectIdentifier": 6, "transactions": [{"type": "name", "value": "Build Reviewers"}, {"type": "icon", "value": "project"}]}}
+]

@@ -620,11 +620,7 @@ async fn leaves_the_rest_to_php() {
             "project.edit",
             edit(json!(99), json!([{"type": "color", "value": "red"}])),
         ),
-        // Edits without effect, empty names on edits.
-        (
-            "project.edit",
-            edit(json!(1), json!([{"type": "color", "value": "blue"}])),
-        ),
+        // Empty names on edits.
         (
             "project.edit",
             edit(json!(1), json!([{"type": "name", "value": ""}])),

@@ -18,7 +18,7 @@
 //! archived projects, projects the viewer can't edit, installs with custom
 //! fields, subtypes, spaces or configured project forms, and every edit
 //! the editor leaves to PHP, which includes the validation errors PHP shows
-//! on the form and edits without effect.
+//! on the form.
 
 use std::sync::Arc;
 
@@ -798,10 +798,8 @@ pub(crate) async fn edit<S: WebState>(
     }
     web_edit::check_form_post(state, &viewer, &request)?;
     let submitted = Submitted::from_request(&request).map_err(PageError::Fallback)?;
+    // A post without a change saves the project all the same.
     let changes = changes(state, &project, submitted).await?;
-    if changes.is_empty() {
-        return Err(PageError::Fallback("edits without effect"));
-    }
     apply(state, &viewer, project, changes).await?;
     // `newEditResponse()`.
     let mut request = request;

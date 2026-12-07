@@ -24,7 +24,7 @@ use crate::web_edit;
 /// `GET|POST /herald/disable/{id}/{action}/`: "Really disable this
 /// rule?", or enable it for any other action; the post disables or enables
 /// it and goes back to the rule (`setContinueOnNoEffect(true)`: a post
-/// without effect is left to PHP).
+/// without effect saves the rule all the same).
 pub(crate) async fn disable<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,

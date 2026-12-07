@@ -362,9 +362,9 @@ async fn rules_are_disabled_and_enabled_from_the_web() {
     );
     assert_eq!(state["mailStamps"][10]["value"], json!(["H3"]));
 
-    // Disabled already: PHP saves and publishes it anyway.
+    // Disabled already: saved and published anyway, as PHP does.
     let response = post(&test_db, "root", "/herald/disable/1/disable/", &[]).await;
-    assert_eq!(fallback_reason(&response), "edits without effect");
+    assert!(response.status().is_redirection(), "{}", response.status());
 
     // Alice enables her personal rule; she gets the mail twice over.
     let response = post(&test_db, "alice", "/herald/disable/2/enable/", &[]).await;
@@ -667,7 +667,7 @@ async fn rules_are_created_and_edited_from_the_web() {
         ],
     )
     .await;
-    assert_eq!(fallback_reason(&response), "edits without effect");
+    assert!(response.status().is_redirection(), "{}", response.status());
     assert_eq!(
         post(&test_db, "alice", "/herald/edit/1/", &[])
             .await

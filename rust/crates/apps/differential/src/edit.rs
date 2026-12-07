@@ -152,6 +152,14 @@ impl Source {
         }
     }
 
+    /// Whether an edit of nothing with an effect is still saved, Herald
+    /// run and published, as PHP's editor does when it continues on no
+    /// effect (`setContinueOnNoEffect(true)`): Conduit's and the edit
+    /// form's. The daemons' edits without effect are left to PHP.
+    fn saves_without_effect(&self) -> bool {
+        matches!(self, Self::Conduit | Self::EditForm)
+    }
+
     /// The metadata the comment transaction starts with.
     fn comment_metadata(&self) -> Value {
         match self {
@@ -176,6 +184,35 @@ const NO_EFFECT: &str = "edits without effect";
 /// refuses as without effect (`PhabricatorApplicationTransactionNoEffectException`):
 /// the form explains it in its "Empty Comment" dialog.
 pub const EMPTY_COMMENT: &str = "empty comments";
+
+/// The comment form's edit of an empty comment alone which subscribes its
+/// author (`applyImplicitCC()`, as for any comment): the comment has no
+/// effect, the subscription has, and the form asks whether to apply it.
+pub const EMPTY_COMMENT_SUBSCRIBES: &str = "empty comments which subscribe their author";
+
+/// `getNoEffectDescription()` of the transactions the comment form may
+/// find without effect.
+const NO_EFFECT_REVIEWERS: &str =
+    "Transaction (of type \"differential.revision.reviewers\") has no effect.";
+const NO_EFFECT_SUBSCRIBERS: &str =
+    "All users are already subscribed to this Differential Revision.";
+const NO_EFFECT_EDGES: &str = "Edges already exist; transaction has no effect.";
+/// `getNoEffectDescription()` of an empty comment.
+pub const NO_EFFECT_COMMENT: &str = "You can not post an empty comment.";
+
+/// What `PhabricatorApplicationTransactionNoEffectException` says of an
+/// edit of the comment form, which explains it in a dialog
+/// (`PhabricatorApplicationTransactionNoEffectResponse`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoEffect {
+    /// `getNoEffectDescription()` of the transactions without effect, in
+    /// the editor's order.
+    pub descriptions: Vec<&'static str>,
+    /// Whether another transaction than the comment has an effect.
+    pub any_effect: bool,
+    /// Whether the edit has a comment with text.
+    pub has_comment: bool,
+}
 
 /// `DifferentialHeraldStateReasons::REASON_DRAFT`.
 const DRAFT_REASON: &str = "differential.draft";
@@ -400,6 +437,8 @@ struct Wanted {
     /// Whether transactions without effect are dropped
     /// (`setContinueOnNoEffect()`), once planned.
     continues: bool,
+    /// The list edits dropped as without effect, with their description.
+    dropped: Vec<(Action, &'static str)>,
     /// Whether the edit comes from a web form, where drafts can't plan
     /// changes.
     from_web: bool,
@@ -1756,6 +1795,8 @@ struct Plan {
     /// The publish task's data, whose monogram stamp a new revision gets
     /// once saved.
     worker_data: Value,
+    /// The list edits dropped as without effect, with their description.
+    dropped: Vec<(Action, &'static str)>,
 }
 
 /// `HeraldEngine::loadAndApplyRules()` and the effects, without writing.
@@ -3046,7 +3087,7 @@ type ListEdits = (
 /// The reviewers, the subscribers and the tags added, removed or set.
 async fn plan_lists(
     request: &ApiRequest<'_>,
-    wanted: &Wanted,
+    wanted: &mut Wanted,
     subscription: &mut Option<Subscription>,
     (revision, facts): (&mut Revision, &mut Facts),
     actor: &str,
@@ -3055,6 +3096,11 @@ async fn plan_lists(
     let reviewer_edit = drop_no_effect((request, wanted.continues), revision, planned)
         .await?
         .flatten();
+    if wanted.reviewers.is_some() && reviewer_edit.is_none() {
+        wanted
+            .dropped
+            .push((Action::Reviewers, NO_EFFECT_REVIEWERS));
+    }
     let mut subscriber_edit = match &wanted.subscribers {
         Some(edit) => {
             let had_implied = subscription.is_some();
@@ -3063,7 +3109,13 @@ async fn plan_lists(
             if had_implied && matches!(planned, Err(MethodError::Unsupported(NO_EFFECT))) {
                 return Err(MethodError::Unsupported("several actions"));
             }
-            drop_no_effect((request, wanted.continues), revision, planned).await?
+            let planned = drop_no_effect((request, wanted.continues), revision, planned).await?;
+            if planned.is_none() {
+                wanted
+                    .dropped
+                    .push((Action::Subscribers, NO_EFFECT_SUBSCRIBERS));
+            }
+            planned
         }
         None => None,
     };
@@ -3078,6 +3130,9 @@ async fn plan_lists(
         }
         None => None,
     };
+    if wanted.projects.is_some() && tag_edit.is_none() {
+        wanted.dropped.push((Action::Projects, NO_EFFECT_EDGES));
+    }
     Ok((reviewer_edit, subscriber_edit, tag_edit))
 }
 
@@ -3146,12 +3201,12 @@ async fn plan_merge_checks(
 /// links and files (`expandSupportTransactions()`), the comment then the
 /// inline comments (`sortTransactions()`), then the status
 /// (`applyFinalEffects()`). A subscription of mentions alone comes after
-/// the actions instead. An edit of nothing with an effect is left to PHP.
+/// the actions instead.
 fn applied_order(
     (create, subscription, actions): (Option<&String>, Option<&Subscription>, &Actions),
     (links, file_edit): (&[Link], Option<&files::Planned>),
     (comment, inlines, status): (Option<&String>, Vec<String>, Option<&String>),
-) -> Result<Vec<String>, MethodError> {
+) -> Vec<String> {
     let (first, late) = match subscription {
         Some(subscription) if subscription.first => (Some(subscription.phid.clone()), None),
         Some(subscription) => (None, Some(subscription.phid.clone())),
@@ -3172,10 +3227,7 @@ fn applied_order(
         .chain(inlines)
         .chain(status.cloned())
         .collect();
-    if applied.is_empty() {
-        return Err(MethodError::Unsupported(NO_EFFECT));
-    }
-    Ok(applied)
+    applied
 }
 
 /// The revisions and files the edit's remarkup links to.
@@ -3455,6 +3507,10 @@ struct Editor {
     acting_as: Option<String>,
     /// The commit closing the revision (`setIsCloseByCommit()`).
     commit: Option<close_by_commit::Commit>,
+    /// Whether a web edit drops what has no effect, to say what PHP's
+    /// no-effect dialog lists, without writing; the web forms' editor
+    /// otherwise raises an error for what has no effect.
+    reports_no_effect: bool,
 }
 
 impl Editor {
@@ -3465,6 +3521,7 @@ impl Editor {
             drafts,
             acting_as: None,
             commit: None,
+            reports_no_effect: false,
         }
     }
 }
@@ -3502,8 +3559,7 @@ async fn plan_wanted(
 ) -> Result<Plan, MethodError> {
     let (source, drafts, commit) = (editor.source, editor.drafts, editor.commit);
     let (actor, edit_policy) = actor_phid(request, editor.acting_as)?;
-    // The web forms' editor raises an error for what has no effect.
-    wanted.continues = !matches!(source, Source::Web { .. });
+    wanted.continues = !matches!(source, Source::Web { .. }) || editor.reports_no_effect;
     let (mut revision, mut facts, old_texts) =
         load_target(request, &mut wanted, is_new, &actor).await?;
     ai_change::check_readable(wanted.ai_change.as_ref(), is_new)?;
@@ -3529,15 +3585,14 @@ async fn plan_wanted(
     let (title, texts) = plan_fields(request, &wanted, &mut revision, &old_texts).await?;
     let (reviewer_edit, subscriber_edit, tag_edit) = plan_lists(
         request,
-        &wanted,
+        &mut wanted,
         &mut subscription,
         (&mut revision, &mut facts),
         &actor,
     )
     .await?;
-    let reviewed = reviewer_edit.is_some();
-    let custom =
-        plan_custom_fields(request, &wanted, &revision, (&actor, reviewed, is_new)).await?;
+    let by = (actor.as_str(), reviewer_edit.is_some(), is_new);
+    let custom = plan_custom_fields(request, &wanted, &revision, by).await?;
     let (links, file_edit) =
         plan_remarkup(request, finder, (&wanted, &revision), &old_texts).await?;
     let commit_link = close_by_commit::plan_link(request, &revision, commit.as_ref()).await?;
@@ -3586,6 +3641,7 @@ async fn plan_wanted(
         .filter(|_| actions.update.is_some())
         .and_then(close_by_commit::Commit::changesets);
     let parts = Parts {
+        dropped: std::mem::take(&mut wanted.dropped),
         source,
         actor,
         edit_policy,
@@ -3605,6 +3661,7 @@ async fn plan_wanted(
 
 /// The planned edit, before its order, Herald and the publish tasks.
 struct Parts {
+    dropped: Vec<(Action, &'static str)>,
     source: Source,
     actor: String,
     edit_policy: String,
@@ -3641,7 +3698,12 @@ async fn finish_plan(
             parts.inlines.phids(),
             parts.status.as_ref().map(|(phid, _)| phid),
         ),
-    )?;
+    );
+    // An edit of nothing with an effect, which the editor saves and
+    // publishes all the same when it continues on no effect.
+    if applied_phids.is_empty() && !source.saves_without_effect() {
+        return Err(MethodError::Unsupported(NO_EFFECT));
+    }
     let merge_checks = plan_merge_checks(request, &revision, &actions, &links).await?;
     let mut input = herald_input(
         (&actor, is_new, &source),
@@ -3681,6 +3743,7 @@ async fn finish_plan(
         herald: published.herald,
         herald_remembered: published.herald_remembered,
         revision,
+        dropped: parts.dropped,
     })
 }
 
@@ -3716,9 +3779,7 @@ async fn plan_inlines(
         // Even an empty comment subscribes its author (`isCommentTransaction()`):
         // PHP then asks whether to apply that alone.
         if implies_subscription(&request.context.database, revision, facts, actor).await? {
-            return Err(MethodError::Unsupported(
-                "empty comments which subscribe their author",
-            ));
+            return Err(MethodError::Unsupported(EMPTY_COMMENT_SUBSCRIBES));
         }
         return Err(MethodError::Unsupported(EMPTY_COMMENT));
     }
@@ -4826,6 +4887,7 @@ async fn daemon_edit(
         drafts: false,
         acting_as: Some(acting_as.to_owned()),
         commit: None,
+        reports_no_effect: false,
     };
     let mut plan = plan_wanted(&request, None, editor, (wanted, false)).await?;
     if write_it {
@@ -4896,6 +4958,52 @@ pub async fn apply_with_drafts(
     let mut plan = plan(request, files, Editor::of_request(source, true)).await?;
     write(request, &mut plan).await?;
     Ok(result(&plan))
+}
+
+/// What PHP's comment form finds without effect in the edit
+/// [`apply_with_drafts()`] leaves to PHP as such ([`EMPTY_COMMENT`] aside):
+/// the list edits without effect, in the form's order, whether another
+/// transaction has an effect, and whether the comment has text. Nothing is
+/// written. `None` when nothing is without effect; edits with other
+/// transactions than the review and revision actions, the lists and the
+/// comment are left to PHP.
+pub async fn comment_no_effect(
+    request: &ApiRequest<'_>,
+    files: Option<FileFinder>,
+    source: Source,
+) -> Result<Option<NoEffect>, MethodError> {
+    let mut editor = Editor::of_request(source, true);
+    editor.reports_no_effect = true;
+    let plan = plan(request, files, editor).await?;
+    let explained = |action: &Action| {
+        matches!(
+            action,
+            Action::Review(_)
+                | Action::Author(_)
+                | Action::Close
+                | Action::Commandeer
+                | Action::Reviewers
+                | Action::Subscribers
+                | Action::Projects
+        )
+    };
+    if plan.dropped.is_empty() || !plan.actions.order.iter().all(explained) {
+        return Ok(None);
+    }
+    let mut dropped = plan.dropped.clone();
+    let position = |action: &Action| plan.actions.order.iter().position(|known| known == action);
+    dropped.sort_by_key(|(action, _)| position(action));
+    let comment = plan.comment.as_ref().map(|(_, phid, _)| phid);
+    let status = plan.status.as_ref().map(|(phid, _)| phid);
+    let any_effect = plan
+        .applied_phids
+        .iter()
+        .any(|phid| Some(phid) != comment && Some(phid) != status);
+    Ok(Some(NoEffect {
+        descriptions: dropped.into_iter().map(|(_, text)| text).collect(),
+        any_effect,
+        has_comment: comment.is_some(),
+    }))
 }
 
 /// The method's result: the revision and every transaction.

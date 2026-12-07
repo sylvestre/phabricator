@@ -886,11 +886,11 @@ pub(crate) async fn subscription<S: WebState>(
         "subscribers.remove"
     };
     let transactions = vec![json!({"type": kind, "value": [actor]})];
-    let source = Source::Web {
-        remarkup_control: Value::Null,
-    };
+    // The controller's editor continues on no effect, as the edit form's
+    // does: subscribing again saves and publishes the revision all the
+    // same.
     let edit = (revision.id, transactions);
-    apply(state.as_ref(), &viewer, edit, source, false).await?;
+    apply(state.as_ref(), &viewer, edit, Source::EditForm, false).await?;
     // AphrontReloadResponse, to the handle's URI.
     Ok(back(state.as_ref(), request, revision.id))
 }

@@ -16,9 +16,11 @@
 //! archived projects take too) and the membership lock (`project:locked`)
 //! the web actions set. Edits come from Conduit or from the web
 //! forms and actions ([`Source`]), which only differ by their content
-//! source. Left to PHP: everything else, with custom fields (the
-//! description), spaces, Herald rules about projects, transactions
-//! without effect on an existing project when none has one, names and
+//! source. An edit of an existing project without effect is saved and
+//! published all the same, with no transaction, as every editor of
+//! projects continues on no effect (`setContinueOnNoEffect(true)`). Left
+//! to PHP: everything else, with custom fields (the
+//! description), spaces, Herald rules about projects, names and
 //! hashtags which are not printable ASCII (PHP lowercases them with
 //! `mbstring`), and validation errors whose message depends on the
 //! translation (hashtags) or which PHP drops (empty names on edits).
@@ -933,9 +935,6 @@ async fn plan(
     }
     if let Some(project) = &target.project {
         check_capabilities(request, project, &capabilities).await?;
-        if transactions.is_empty() {
-            return Err(unsupported("edits without effect"));
-        }
     }
 
     // applyInternalEffects().

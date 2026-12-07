@@ -1086,8 +1086,8 @@ async fn edits_reviewers() {
             .expect("stamps")
             .contains(&json!({"type": "phid", "key": "removed", "value": ["PHID-USER-erin"]}))
     );
-    // The author and unknown users are refused; edits without effect and
-    // names are PHP's.
+    // The author and unknown users are refused; names are PHP's, and an
+    // edit without effect is saved all the same, with no transaction.
     for (value, error) in [
         (
             "PHID-USER-alice",
@@ -1106,15 +1106,19 @@ async fn edits_reviewers() {
             "{value}"
         );
     }
-    for value in [json!(["PHID-USER-bob"]), json!(["erin"])] {
-        assert!(
-            matches!(
-                edit(&context, reviewers("reviewers.add", value.clone())).await,
-                Response::Fallback(_)
-            ),
-            "{value}"
-        );
-    }
+    assert!(matches!(
+        edit(&context, reviewers("reviewers.add", json!(["erin"]))).await,
+        Response::Fallback(_)
+    ));
+    let again = edit(
+        &context,
+        reviewers("reviewers.add", json!(["PHID-USER-bob"])),
+    )
+    .await;
+    let Response::Envelope(envelope) = again else {
+        panic!("{again:?}");
+    };
+    assert_eq!(envelope.result["transactions"], json!([]));
 
     test_db.drop_databases().await;
 }
@@ -1205,10 +1209,9 @@ async fn edits_subscribers_and_tags() {
     .await;
     let data: Value = serde_json::from_str(data.as_str().expect("data")).expect("JSON");
     assert_eq!(data["state"]["mustEncrypt"], json!([]));
-    // Unknown subscribers and edits without effect are PHP's.
+    // Unknown subscribers and tags are PHP's.
     for params in [
         params("subscribers.add", json!(["PHID-USER-nobody"])),
-        params("subscribers.add", json!(["PHID-USER-erin"])),
         params("projects.add", json!(["PHID-PROJ-nothing"])),
     ] {
         assert!(

@@ -18,7 +18,7 @@
 //! expressions Rust can't decide on, posts PHP answers with an exception
 //! (rule data which doesn't decode, without conditions or actions, unknown
 //! actions, targets which aren't lists), and what the editor leaves to PHP
-//! (saves without effect, rules about Herald rules).
+//! (rules about Herald rules). Saves without effect are saved all the same.
 
 use std::collections::HashMap;
 use std::sync::Arc;
