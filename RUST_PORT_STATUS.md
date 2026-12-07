@@ -3410,3 +3410,110 @@ Still left to PHP:
 - Every write corpus on the dev stack at 806261ed2a (alice's token and session for `-alice`
   files, admin's otherwise): Conduit 776 scenarios, 659 same, 0 different; web forms 633
   scenarios, 376 same, 0 different. The same totals as on the agent's copy.
+
+## 2026-12-13: what the revision editor still left to PHP
+
+The five gaps the 2026-12-12 (later) section listed, ported in that order, each step committed once
+its corpora showed no difference:
+
+- **"Commandeer" and "Reopen"** (`edit.rs`, `plan_commandeer()`; `edit/reviewers.rs`,
+  `swapped()`). Commandeering sets the author to the actor, then the reviewers transaction
+  `expandTransaction()` adds (`newSwapReviewersTransaction()`: `-` of the actor, `+` of the old
+  author, without the author check, as `setIsCommandeerSideEffect()` skips it), and the status
+  `updateReviewStatus()` derives from the new reviewers (an accept of the actor's goes with them).
+  It needs `CAN_EDIT`; abandoned revisions may be commandeered (PHI985), published ones and one's
+  own are PHP's refusals, which Rust already answered. With other actions than a title or texts
+  it stays with PHP. "Reopen" sets "needs-review" (then "accepted" if the accepts still count) and
+  queues the stack's merge checks as abandoning does; it needs `differential.allow-reopen`
+  (false on the dev stack, where every reopen is PHP's refusal, which Rust answers) and `CAN_EDIT`.
+  The comment form takes both (`web_edit.rs`'s `ACTIONS`).
+- **Several actions in one edit** (`plan_review_actions()`). PHP validates every action against
+  the revision as loaded, computes each review's reviewers then (`adjustTransactionValues()`,
+  `getActionOptions()`), and applies them in the request's order: each review writes its rows as
+  the previous one left them, the last status wins. Rust does the same for any reviews and
+  revision actions, once each, with reviewer, subscriber and tag edits; one refused action refuses
+  the edit (PHP's errors, as before). Still PHP's: several actions with a new diff, closing or a
+  stack edit, reviewers of a new revision with an author action, "Commandeer" with other actions.
+  `differential.allow-self-accept` now lets the author accept, as PHP does (it was left to PHP).
+  PHP's comment form only posts one revision action (the conflict key is the browser's); Rust
+  applies what is posted, as PHP's controller does.
+- **Edits without effect** which PHP's editors save and publish anyway (`continueOnNoEffect`):
+  Conduit and the edit form of revisions, the subscribe action (whose controller continues on no
+  effect: it now runs with the edit form's source, `Source::EditForm`, which only differs from
+  the web's by that), `project.edit` and every project form, and Herald's rule forms and
+  "Disable". The object is saved (its `dateModified`), Herald runs and its transcript is written,
+  and the publish task is queued with no transaction, as PHP does. The daemons' edits without
+  effect stay with PHP.
+- **The comment form's other no-effect dialogs** (`web_edit.rs`, `no_effect_dialog()`;
+  `edit::comment_no_effect()` plans the edit again, dropping what has no effect, without
+  writing): "Action With No Effect" / "Actions With No Effect" (something else takes effect,
+  the author's implicit subscription by an empty comment included), "Post as Comment" (a comment
+  with text), "Action Has No Effect" / "Actions Have No Effect", with
+  `getNoEffectDescription()`'s texts and, for the first two, the post's fields as hidden inputs
+  (`getPassthroughRequestParameters()`, sorted as `flattenData()` sorts them) and `__continue__`;
+  the continue post stays with PHP. A no-effect subscriber edit merged with the commenter's
+  implicit subscription has an effect, so PHP saves it (and so does Rust). Inline states
+  without effect with an empty comment stay with PHP.
+- **Policy exceptions of custom and project policies** (`error_pages.rs`, `explanation()`): for
+  an object or application the viewer sees, `getPolicyExplanation()` names a project by its
+  handle (`Members of the project "Restricted Project"` when the viewer can't see it, `Unknown
+  Object (Project)` when it doesn't exist), and a custom policy is followed by its rules
+  (`PhabricatorPolicyRulesView` in `phui-policy-section-view-rules`, rendered when the
+  exception is raised, so its CSS comes before the dialog's, as in PHP). Checked on a copy with
+  revisions whose edit policy was set to the dev stack's custom policy, a visible project, a
+  project alice can't see and one which doesn't exist (`/differential/revision/edit/<id>/` as
+  alice: same). No page of the development data shows one (alice can edit every revision she
+  sees), so no page was added to `page-compare.py`'s list; `tests/styles.rs` checks it.
+
+New scenarios: `parity/writes/commandeer.json` (admin; its reopen scenarios compare writes when
+`differential.allow-reopen` is set, refusals otherwise), `several-actions-alice.json` (alice;
+the self-accepts compare writes with `differential.allow-self-accept` set, refusals otherwise),
+`no-effect.json` (admin); `parity/web-writes/commandeer.json` (admin's session),
+`several-actions-alice.json` (alice's), `no-effect-dialogs.json` (admin's). Checked with the
+options set on the copy too: same. No `races` were added.
+
+Every `parity/writes/*.json` (admin's token, alice's for the `-alice` files) and
+`parity/web-writes/*.json` (admin's session, alice's for the `-alice` files) on a copy of the
+development database (its own MySQL, PHP from the `phabricator-phabricator` image on copies of
+the app and repo volumes, nginx with `rust/nginx`, the Rust service as uid 10001), before (this
+branch's base, 6814fea5ad) and after, same / left to PHP / different, for the corpora which
+changed:
+
+| corpus | before | after |
+|---|---|---|
+| `writes/commandeer` | (new) | 14 / 0 / 0 |
+| `writes/editor2-alice` | 23 / 4 / 0 | 26 / 1 / 0 |
+| `writes/fields` | 3 / 2 / 0 | 4 / 1 / 0 |
+| `writes/inline-done` | 8 / 5 / 0 | 9 / 4 / 0 |
+| `writes/no-effect` | (new) | 7 / 0 / 0 |
+| `writes/projects` | 29 / 18 / 0 | 31 / 16 / 0 |
+| `writes/reject-alice` | 3 / 1 / 0 | 4 / 0 / 0 |
+| `writes/reviewers` | 10 / 1 / 0 | 11 / 0 / 0 |
+| `writes/several-actions-alice` | (new) | 19 / 0 / 0 |
+| `writes/subscribers-projects` | 10 / 1 / 0 | 11 / 0 / 0 |
+| `web-writes/actions-alice` | 20 / 1 / 0 | 21 / 0 / 0 |
+| `web-writes/commandeer` | (new) | 5 / 0 / 0 |
+| `web-writes/fallbacks` | 2 / 12 / 0 | 3 / 11 / 0 |
+| `web-writes/herald-rules` | 9 / 5 / 0 | 11 / 3 / 0 |
+| `web-writes/herald-transactions` | 3 / 6 / 0 | 4 / 5 / 0 |
+| `web-writes/lists` | 16 / 3 / 0 | 18 / 1 / 0 |
+| `web-writes/no-effect-dialogs` | (new) | 7 / 0 / 0 |
+| `web-writes/project-members` | 8 / 3 / 0 | 10 / 1 / 0 |
+| `web-writes/projects-alice` | 9 / 10 / 0 | 12 / 7 / 0 |
+| `web-writes/several-actions-alice` | (new) | 4 / 0 / 0 |
+| `web-writes/subscriptions` | 5 / 3 / 0 | 7 / 1 / 0 |
+
+Totals: `parity/writes/` 659 / 117 / 0 (776 scenarios) before, 709 / 107 / 0 (816) after;
+`parity/web-writes/` 376 / 257 / 0 (633) before, 406 / 243 / 0 (649) after. Workspace tests
+with MySQL: 1962 passed.
+
+Still left to PHP:
+
+- Several actions with a new diff, closing or a stack edit; "Commandeer" with other actions;
+  reviewers of new revisions with an author action; the daemons' edits without effect.
+- The comment form's "continue" posts (`__continue__`), inline states without effect with an
+  empty comment.
+- Policy exceptions with Spaces, of applications the viewer can't see, and extended policies;
+  custom policies whose rules Rust can't render (unknown rule classes) go to PHP as before.
+- Refusals with transactions whose validation isn't ported, BMO's other answers, and the forms'
+  own errors (unchanged since 2026-12-12).

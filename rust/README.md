@@ -135,9 +135,10 @@ the dialog of the controller's application) render in Rust
 `error_pages::view_rejection()`, `edit_rejection()` and
 `application_rejection()`), and the `error_pages::render` middleware draws
 the page with the viewer's chrome, from the service state the server puts in
-the requests' extensions. Ajax, Quicksand and form requests, developer mode,
-Spaces, custom policies (whose rules PHP lists) and projects the viewer
-can't see named in a policy go to PHP. In the modern style the same errors
+the requests' extensions; custom policies come with their rules, as
+`rejectObject()` lists them for viewers who see the object. Ajax,
+Quicksand and form requests, developer mode and Spaces go to PHP. In the
+modern style the same errors
 show the Rust 404 and "Access Denied" (403) pages.
 
 One-off remarkup (`PHUIRemarkupView`: revisions' summaries and test plans,
