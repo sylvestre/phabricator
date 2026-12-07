@@ -536,7 +536,7 @@ pub(crate) async fn submit<S: WebState>(
         return match web_edit::comment(state.as_ref(), &viewer, id, comment.clone()).await {
             Ok(web_edit::Posted::Saved) => Ok(see_other(&format!("/D{id}"))),
             // PHP explains it.
-            Ok(web_edit::Posted::EmptyComment) => {
+            Ok(web_edit::Posted::EmptyComment | web_edit::Posted::NoEffect(_)) => {
                 post_to_php(state.as_ref(), &viewer, id, &comment).await
             }
             Err(PageError::Fallback(reason)) => {

@@ -401,6 +401,17 @@ async fn changing_subscribers_adds_them() {
         .await,
         vec!["PHID-USER-dave"]
     );
+    // Again, from the same stale form: nothing has an effect, which PHP's
+    // form explains in a dialog ("Action Has No Effect"), without writing;
+    // the modern style has no such page.
+    let response = comment(
+        &test_db,
+        r#"[{"type":"subscriberPHIDs","value":["PHID-USER-dave"],"initialValue":[]}]"#,
+        &[("comment", "")],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "dialogs in the modern style");
+    assert_eq!(transactions(&test_db).await.len(), 1);
 }
 
 #[tokio::test]

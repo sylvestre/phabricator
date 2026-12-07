@@ -582,7 +582,7 @@ async fn purge_drafts<S: WebState>(
 }
 
 /// What a post of the comment form did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Posted {
     /// The edit was saved.
     Saved,
@@ -590,6 +590,10 @@ pub(crate) enum Posted {
     /// PHP's editor finds without effect, and the form explains in its
     /// "Empty Comment" dialog.
     EmptyComment,
+    /// Nothing was: some of the post's transactions have no effect, which
+    /// the form explains in another of its dialogs ("Action With No
+    /// Effect", "Post as Comment", "Action Has No Effect").
+    NoEffect(edit::NoEffect),
 }
 
 /// Drops the revision actions of `form` the viewer can't take on revision
@@ -676,12 +680,149 @@ pub(crate) async fn comment<S: WebState>(
     let source = Source::Web {
         remarkup_control: form.metadata,
     };
-    match apply(state, viewer, (id, transactions), source, true).await {
+    let edit = (id, transactions);
+    match apply(state, viewer, edit.clone(), source.clone(), true).await {
         Err(PageError::Fallback(edit::EMPTY_COMMENT)) if empty => return Ok(Posted::EmptyComment),
+        // The comment has no effect, the author's subscription has.
+        Err(PageError::Fallback(edit::EMPTY_COMMENT_SUBSCRIBES)) if empty => {
+            return Ok(Posted::NoEffect(edit::NoEffect {
+                descriptions: vec![edit::NO_EFFECT_COMMENT],
+                any_effect: true,
+                has_comment: false,
+            }));
+        }
+        Err(PageError::Fallback(edit::NO_EFFECT)) => {
+            return no_effect(state, viewer, edit, source)
+                .await
+                .map(Posted::NoEffect);
+        }
         applied => applied?,
     }
     purge_drafts(state, &revision, actor).await?;
     Ok(Posted::Saved)
+}
+
+/// What PHP's editor finds without effect in a post the Rust editor left
+/// to PHP as such ([`edit::comment_no_effect()`]), when Rust knows all of
+/// it; [`PageError::Fallback`] otherwise.
+async fn no_effect<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (id, transactions): (i64, Vec<Value>),
+    source: Source,
+) -> Result<edit::NoEffect, PageError> {
+    let context = context(state);
+    let mut params = Map::new();
+    params.insert("objectIdentifier".to_owned(), json!(id));
+    params.insert(
+        "transactions".to_owned(),
+        Value::Array(transactions.clone()),
+    );
+    let request = request(state, &context, viewer, params);
+    let files: edit::FileFinder = phab_app_files::search::embedded_files;
+    match edit::comment_no_effect(&request, Some(files), source).await {
+        Ok(Some(found)) => Ok(found),
+        Ok(None) => Err(PageError::Fallback(edit::NO_EFFECT)),
+        // Nothing has an effect: every list edit of the post is listed.
+        Err(MethodError::Unsupported(edit::NO_EFFECT)) => {
+            let descriptions = transactions
+                .iter()
+                .map(|transaction| {
+                    let kind = transaction["type"].as_str().unwrap_or_default();
+                    edit::list_no_effect_description(kind)
+                })
+                .collect::<Option<Vec<_>>>()
+                .ok_or(PageError::Fallback(edit::NO_EFFECT))?;
+            Ok(edit::NoEffect {
+                descriptions,
+                any_effect: false,
+                has_comment: false,
+            })
+        }
+        Err(error) => Err(editor_error(error)),
+    }
+}
+
+/// `PhabricatorApplicationTransactionNoEffectResponse` of transactions
+/// without effect other than an empty comment alone, as a page in
+/// Differential's chrome: with other transactions taking effect ("Action
+/// With No Effect", which offers to apply them), with a comment ("Post as
+/// Comment"), or alone ("Action Has No Effect"). The dialog posts the
+/// request's fields again, with `__continue__`. The modern style has no
+/// such page.
+async fn no_effect_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (headers, request): (&HeaderMap, &LoginRequest),
+    (id, found): (i64, &edit::NoEffect),
+) -> Result<Response, PageError> {
+    if crate::style::Style::from_headers(headers) != crate::style::Style::Phabricator {
+        return Err(PageError::Fallback("dialogs in the modern style"));
+    }
+    // The translations of `phutil_count()`.
+    let one = found.descriptions.len() == 1;
+    let pick = |single: &str, many: &str| if one { single } else { many }.to_owned();
+    let taking = pick(
+        "The action you are taking has no effect:",
+        "The actions you are taking have no effect:",
+    );
+    let (title, head, tail, submit) = if found.any_effect {
+        (
+            pick("Action With No Effect", "Actions With No Effect"),
+            pick(
+                "One of your actions has no effect:",
+                "Some of your actions have no effect:",
+            ),
+            Some("Apply remaining actions?"),
+            Some("Apply Remaining Actions"),
+        )
+    } else if found.has_comment {
+        (
+            "Post as Comment".to_owned(),
+            taking,
+            Some("Do you want to post your comment anyway?"),
+            Some("Post Comment"),
+        )
+    } else {
+        (
+            pick("Action Has No Effect", "Actions Have No Effect"),
+            taking,
+            None,
+            None,
+        )
+    };
+    let mut items = String::new();
+    for text in &found.descriptions {
+        items.push_str("<li class=\"remarkup-list-item\">");
+        items.push_str(&crate::diff_html::escape(text));
+        items.push_str("</li>");
+    }
+    let body = format!(
+        "{}<ul class=\"remarkup-list\">{items}</ul>{}",
+        crate::diff_html::escape(&head),
+        tail.map(crate::diff_html::escape).unwrap_or_default()
+    );
+    let mut hidden = Vec::new();
+    if submit.is_some() {
+        // `flattenData()` sorts the request's fields by name.
+        let mut fields = request.passthrough_parameters();
+        fields.sort_by(|left, right| left.0.cmp(&right.0));
+        hidden = fields
+            .into_iter()
+            .map(|(name, value)| (name, Some(value)))
+            .collect();
+        hidden.push(("__continue__".to_owned(), Some("1".to_owned())));
+    }
+    let dialog = Dialog {
+        title,
+        hidden,
+        children: Some(LazyHtml(Arc::new(move |_| body.clone()))),
+        submit: submit.map(str::to_owned),
+        cancel_uri: format!("/D{id}"),
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
+    crate::revision_edit_page::dialog_page(state, viewer, headers, &dialog).await
 }
 
 /// `PhabricatorApplicationTransactionNoEffectResponse` of an empty comment
@@ -815,6 +956,10 @@ pub(crate) async fn comment_form<S: WebState>(
         Posted::Saved => Ok(back(state.as_ref(), request, id)),
         Posted::EmptyComment => {
             empty_comment_dialog(state.as_ref(), &viewer, &page_headers, id).await
+        }
+        Posted::NoEffect(found) => {
+            let page = (&page_headers, &request);
+            no_effect_dialog(state.as_ref(), &viewer, page, (id, &found)).await
         }
     }
 }

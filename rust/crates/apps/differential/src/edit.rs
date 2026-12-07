@@ -178,7 +178,7 @@ const PROJECT_HAS_OBJECT: i64 = 42;
 /// A transaction without effect, which the editor drops as it continues on
 /// no effect (`setContinueOnNoEffect()`); an edit of nothing else is left
 /// to PHP, which still saves and publishes the revision.
-const NO_EFFECT: &str = "edits without effect";
+pub const NO_EFFECT: &str = "edits without effect";
 
 /// The comment form's edit of an empty comment alone, which PHP's editor
 /// refuses as without effect (`PhabricatorApplicationTransactionNoEffectException`):
@@ -199,6 +199,17 @@ const NO_EFFECT_SUBSCRIBERS: &str =
 const NO_EFFECT_EDGES: &str = "Edges already exist; transaction has no effect.";
 /// `getNoEffectDescription()` of an empty comment.
 pub const NO_EFFECT_COMMENT: &str = "You can not post an empty comment.";
+
+/// `getNoEffectDescription()` of the transaction of a Conduit list edit
+/// (`reviewers.add`, ...) the comment form makes.
+pub fn list_no_effect_description(kind: &str) -> Option<&'static str> {
+    match kind.split_once('.')?.0 {
+        "reviewers" => Some(NO_EFFECT_REVIEWERS),
+        "subscribers" => Some(NO_EFFECT_SUBSCRIBERS),
+        "projects" => Some(NO_EFFECT_EDGES),
+        _ => None,
+    }
+}
 
 /// What `PhabricatorApplicationTransactionNoEffectException` says of an
 /// edit of the comment form, which explains it in a dialog
