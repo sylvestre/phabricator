@@ -3404,3 +3404,9 @@ Still left to PHP:
   revision or repository alone, policy exceptions of custom or project policies, BMO's other
   answers and failed requests (which PHP logs).
 - The forms' own errors (addresses, tokens, project names) and the web's policy exceptions.
+
+## 2026-12-12 (coordinator): the refusals verified on the dev stack
+
+- Every write corpus on the dev stack at 806261ed2a (alice's token and session for `-alice`
+  files, admin's otherwise): Conduit 776 scenarios, 659 same, 0 different; web forms 633
+  scenarios, 376 same, 0 different. The same totals as on the agent's copy.
