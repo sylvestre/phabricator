@@ -309,8 +309,8 @@ impl TextField {
 /// The actions of a request, whose order PHP keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
-    Review,
-    Author,
+    Review(Review),
+    Author(AuthorAction),
     Title,
     Text(TextField),
     Reviewers,
@@ -346,10 +346,11 @@ struct Wanted {
     order: Vec<Action>,
     /// A comment's text.
     comment: Option<String>,
-    /// A review, for the reviewers the actor has authority over.
-    review: Option<Review>,
-    /// An action of the author.
-    author_action: Option<AuthorAction>,
+    /// The reviews, for the reviewers the actor has authority over, once
+    /// each.
+    reviews: Vec<Review>,
+    /// The actions of the revision group setting its status, once each.
+    author_actions: Vec<AuthorAction>,
     /// "Close Revision".
     close: bool,
     /// "Commandeer Revision".
@@ -505,32 +506,34 @@ fn wanted(
 /// (`true`), once each: whether `kind` is one. Reviewing as a list of
 /// reviewers is left to PHP.
 fn wanted_action(wanted: &mut Wanted, kind: &str) -> bool {
-    let action = match kind {
-        "accept" | "reject" | "resign" if wanted.review.is_none() => {
-            wanted.review = Some(match kind {
-                "accept" => Review::Accept,
-                "reject" => Review::Reject,
-                _ => Review::Resign,
-            });
-            Action::Review
+    let review = match kind {
+        "accept" => Some(Review::Accept),
+        "reject" => Some(Review::Reject),
+        "resign" => Some(Review::Resign),
+        _ => None,
+    };
+    let author = match kind {
+        "plan-changes" => Some(AuthorAction::PlanChanges),
+        "abandon" => Some(AuthorAction::Abandon),
+        "request-review" => Some(AuthorAction::RequestReview),
+        "reclaim" => Some(AuthorAction::Reclaim),
+        "reopen" => Some(AuthorAction::Reopen),
+        _ => None,
+    };
+    let action = match (review, author, kind) {
+        (Some(review), ..) if !wanted.reviews.contains(&review) => {
+            wanted.reviews.push(review);
+            Action::Review(review)
         }
-        "plan-changes" | "abandon" | "request-review" | "reclaim" | "reopen"
-            if wanted.author_action.is_none() =>
-        {
-            wanted.author_action = Some(match kind {
-                "plan-changes" => AuthorAction::PlanChanges,
-                "abandon" => AuthorAction::Abandon,
-                "request-review" => AuthorAction::RequestReview,
-                "reopen" => AuthorAction::Reopen,
-                _ => AuthorAction::Reclaim,
-            });
-            Action::Author
+        (_, Some(author), _) if !wanted.author_actions.contains(&author) => {
+            wanted.author_actions.push(author);
+            Action::Author(author)
         }
-        "close" if !wanted.close => {
+        (.., "close") if !wanted.close => {
             wanted.close = true;
             Action::Close
         }
-        "commandeer" if !wanted.commandeer => {
+        (.., "commandeer") if !wanted.commandeer => {
             wanted.commandeer = true;
             Action::Commandeer
         }
@@ -581,11 +584,7 @@ fn check_creation(wanted: &Wanted) -> Result<(), MethodError> {
     };
     let parents = matches!(wanted.stack, Some((edges::REVISION_DEPENDS_ON_REVISION, _)));
     let order = match wanted.order.split_last() {
-        Some((Action::Author, before))
-            if wanted.author_action == Some(AuthorAction::PlanChanges) =>
-        {
-            before
-        }
+        Some((Action::Author(AuthorAction::PlanChanges), before)) => before,
         _ => &wanted.order[..],
     };
     let order = match order.split_last() {
@@ -606,20 +605,36 @@ fn check_creation(wanted: &Wanted) -> Result<(), MethodError> {
 
 /// Several actions, but those whose combination isn't ported: stack edits
 /// (written with the links) but the parents of a new revision, which
-/// [`check_creation()`] puts last, "Request Review" with more than texts,
-/// custom fields and a new diff (moz-phab's update of a revision which
-/// isn't under review), reviews or author actions with a reviewer edit
-/// (both change reviewers), and closing with another action on the review.
+/// [`check_creation()`] puts last, "Request Review" with more than other
+/// actions, texts, custom fields and a new diff (moz-phab's update of a
+/// revision which isn't under review), reviews with a reviewer edit (both
+/// change reviewers), a new revision's reviewers with an author action,
+/// and closing with another action on the review.
+/// Several reviews and actions of the revision group are validated
+/// against the revision before the edit and applied in order
+/// ([`plan_review_actions()`]), without a new diff, closing or a stack
+/// edit.
 fn check_combination(wanted: &Wanted, is_new: bool) -> Result<(), MethodError> {
     if wanted.order.len() < 2 {
         return Ok(());
     }
     let has = |action| wanted.order.contains(&action);
-    let requests_review = wanted.author_action == Some(AuthorAction::RequestReview);
+    let reviews = !wanted.reviews.is_empty();
+    let authors = &wanted.author_actions;
+    let requests_review = authors.contains(&AuthorAction::RequestReview);
+    let several = wanted.reviews.len() + authors.len() > 1;
+    if several && (has(Action::Update) || has(Action::Close) || has(Action::Stack)) {
+        return Err(MethodError::Unsupported("several actions"));
+    }
     let with_request = |action: &Action| {
         matches!(
             action,
-            Action::Author | Action::Title | Action::Text(_) | Action::Update | Action::Custom(_)
+            Action::Author(_)
+                | Action::Review(_)
+                | Action::Title
+                | Action::Text(_)
+                | Action::Update
+                | Action::Custom(_)
         )
     };
     if requests_review && !wanted.order.iter().all(with_request) {
@@ -640,8 +655,8 @@ fn check_combination(wanted: &Wanted, is_new: bool) -> Result<(), MethodError> {
     {
         return Err(MethodError::Unsupported("several actions"));
     }
-    let reviews = has(Action::Review) || has(Action::Author) || has(Action::Reviewers);
-    if has(Action::Close) && (reviews || has(Action::Update)) {
+    let acts = reviews || !authors.is_empty() || has(Action::Reviewers);
+    if has(Action::Close) && (acts || has(Action::Update)) {
         return Err(MethodError::Unsupported("several actions"));
     }
     // A new diff voids reviews, which actions on reviewers would see; a
@@ -650,11 +665,10 @@ fn check_combination(wanted: &Wanted, is_new: bool) -> Result<(), MethodError> {
     // A new diff and "Request Review" each void reviews, as the reviewers
     // were before the edit (`adjustTransactionValues()`); "Plan Changes"
     // doesn't look at them.
-    let plans_changes = wanted.author_action == Some(AuthorAction::PlanChanges);
-    let changes_reviewers =
-        has(Action::Review) || (has(Action::Author) && !requests_review && !plans_changes);
+    let plans_changes = authors == &[AuthorAction::PlanChanges];
+    let changes_reviewers = reviews || (!authors.is_empty() && !requests_review && !plans_changes);
     if (has(Action::Stack) && !is_new)
-        || (has(Action::Reviewers) && (has(Action::Review) || has(Action::Author)))
+        || (has(Action::Reviewers) && (reviews || (is_new && !authors.is_empty())))
         || (has(Action::Update) && changes_reviewers && !is_new)
     {
         return Err(MethodError::Unsupported("several actions"));
@@ -662,13 +676,13 @@ fn check_combination(wanted: &Wanted, is_new: bool) -> Result<(), MethodError> {
     Ok(())
 }
 
-/// Whether the request has both actions, `first` before `then`.
-fn follows(order: &[Action], first: Action, then: Action) -> bool {
-    let position = |wanted: Action| order.iter().position(|action| *action == wanted);
-    matches!(
-        (position(first), position(then)),
-        (Some(first), Some(then)) if first < then
-    )
+/// Whether the request has both actions, `first` before an author action.
+fn follows(order: &[Action], first: Action) -> bool {
+    let first = order.iter().position(|action| *action == first);
+    let then = order
+        .iter()
+        .position(|action| matches!(action, Action::Author(_)));
+    matches!((first, then), (Some(first), Some(then)) if first < then)
 }
 
 /// A custom field, once each, an AI change transaction, or a list
@@ -1476,6 +1490,9 @@ fn new_review_status(revision: &Revision, sticky_accept: bool) -> Option<String>
 /// (`promotion.source`).
 type PlannedAuthor = (AuthorAction, String, bool);
 
+/// A review, its transaction and the reviewer rows it writes.
+type PlannedReview = (Review, String, Vec<ReviewerUpdate>);
+
 /// The reviewers a void affects: their row IDs and PHIDs.
 type Voided = Vec<(i64, String)>;
 
@@ -1496,10 +1513,10 @@ struct ReviewerUpdate {
 struct Actions {
     /// Their order, the request's.
     order: Vec<Action>,
-    /// The review, its transaction and its reviewers.
-    review: Option<(Review, String, Vec<ReviewerUpdate>)>,
-    /// The author's action and its transaction.
-    author_action: Option<PlannedAuthor>,
+    /// The reviews, their transactions and their reviewers.
+    reviews: Vec<PlannedReview>,
+    /// The author's actions and their transactions.
+    authored: Vec<PlannedAuthor>,
     /// The `differential.revision.title` transaction, with the old title.
     title: Option<(String, String)>,
     /// The summary and test plan transactions: the field, its PHID, the
@@ -1574,9 +1591,14 @@ impl Actions {
                 phids.push(&state.phid);
             }
             match action {
-                Action::Review => phids.extend(self.review.iter().map(|(_, phid, _)| phid)),
-                Action::Author if self.late_author() => {}
-                Action::Author => phids.extend(self.author_phids()),
+                Action::Review(review) => phids.extend(
+                    self.reviews
+                        .iter()
+                        .filter(|(known, ..)| known == review)
+                        .map(|(_, phid, _)| phid),
+                ),
+                Action::Author(_) if self.late_author() => {}
+                Action::Author(action) => phids.extend(self.author_phids(*action)),
                 Action::Title => phids.extend(self.title.iter().map(|(phid, _)| phid)),
                 Action::Text(field) => phids.extend(
                     self.texts
@@ -1632,25 +1654,38 @@ impl Actions {
         phids.into_iter().cloned().collect()
     }
 
-    /// The author's action and its void.
-    fn author_phids(&self) -> impl Iterator<Item = &String> {
-        let action = self.author_action.iter().map(|(_, phid, _)| phid);
-        action.chain(self.void.iter().map(|(phid, _, _)| phid))
+    /// An author's action, and the void of "Request Review".
+    fn author_phids(&self, action: AuthorAction) -> impl Iterator<Item = &String> {
+        let planned = self
+            .authored
+            .iter()
+            .filter(move |(known, ..)| *known == action);
+        let void = self
+            .void
+            .iter()
+            .filter(move |_| action == AuthorAction::RequestReview);
+        planned
+            .map(|(_, phid, _)| phid)
+            .chain(void.map(|(phid, _, _)| phid))
     }
 
     /// Whether the author's action follows the stack's edge transaction,
     /// written with the links (a new revision's parents, then "Plan
     /// Changes"): it is applied and written after them.
     fn late_author(&self) -> bool {
-        follows(&self.order, Action::Stack, Action::Author)
+        follows(&self.order, Action::Stack)
     }
 
-    /// The author's action and its void when they follow the links.
+    /// The author's actions and their void when they follow the links.
     fn late_author_phids(&self) -> Vec<String> {
         if !self.late_author() {
             return Vec::new();
         }
-        self.author_phids().cloned().collect()
+        let actions = self.authored.iter();
+        actions
+            .flat_map(|(action, ..)| self.author_phids(*action))
+            .cloned()
+            .collect()
     }
 
     /// The stack's link, one of the actions, then those the remarkup
@@ -2172,17 +2207,18 @@ async fn reviewer_authority(
     Ok(authority)
 }
 
-/// `DifferentialRevisionAcceptTransaction` and
-/// `DifferentialRevisionRejectTransaction`: the reviewers a review acts as,
-/// once PHP's validation passes; refusals are left to PHP, which explains
-/// them. Updates the reviewers of `revision` and `facts`.
-async fn plan_review(
+/// `DifferentialRevisionAcceptTransaction`, `...RejectTransaction` and
+/// `...ResignTransaction`: the reviewers a review acts as, once PHP's
+/// validation passes, both on the revision before the edit
+/// (`adjustTransactionValues()` and `getActionOptions()` read the
+/// reviewers it was loaded with); refusals are left to PHP, which explains
+/// them.
+async fn review_authority(
     request: &ApiRequest<'_>,
     review: Review,
-    revision: &mut Revision,
-    facts: &mut Facts,
+    (revision, facts): (&Revision, &Facts),
     actor: &str,
-) -> Result<Vec<ReviewerUpdate>, MethodError> {
+) -> Result<Vec<String>, MethodError> {
     let database = &request.context.database;
     let is_author = revision
         .author_phid
@@ -2192,10 +2228,14 @@ async fn plan_review(
         .reviewers
         .iter()
         .any(|reviewer| reviewer.reviewer == actor && reviewer.status == "resigned");
+    let draft = revision.status == "draft" || !facts.should_broadcast;
+    let self_accept = request
+        .context
+        .config
+        .truthy("differential.allow-self-accept");
     let refused = match review {
-        Review::Accept | Review::Reject => {
-            revision.status == "draft" || !facts.should_broadcast || is_author
-        }
+        Review::Accept => draft || (is_author && !self_accept),
+        Review::Reject => draft || is_author,
         Review::Resign => resigned,
     };
     if revision.is_closed() || refused {
@@ -2251,7 +2291,7 @@ async fn plan_review(
                 })
         })
         .collect();
-    reviewer_updates(database, review, revision, facts, &authority).await
+    Ok(authority)
 }
 
 /// The rows `applyReviewerEffect()` writes for `authority`, and the
@@ -2313,18 +2353,19 @@ async fn reviewer_updates(
     Ok(updates)
 }
 
-/// The author's actions (`DifferentialRevisionPlanChangesTransaction`,
-/// `...AbandonTransaction`, `...RequestReviewTransaction`,
-/// `...ReclaimTransaction`): the new status, once PHP's validation passes.
+/// PHP's validation of the author's actions
+/// (`DifferentialRevisionPlanChangesTransaction`, `...AbandonTransaction`,
+/// `...RequestReviewTransaction`, `...ReclaimTransaction`) and "Reopen",
+/// on the revision before the edit, which broadcasts or not.
 /// The author plans changes to a draft, new or not, through the API
 /// (PHI346, moz-phab's `--wip`), not from the web; the author's "Request
 /// Review" publishes a draft, or a revision whose changes were planned
 /// before it ever broadcast. Harbormaster's promotions and demotions of
 /// drafts are left to PHP.
-fn plan_author_action(
+async fn check_author_action(
     request: &ApiRequest<'_>,
     action: AuthorAction,
-    (revision, facts): (&mut Revision, &Facts),
+    (revision, should_broadcast): (&Revision, bool),
     (actor, from_web): (&str, bool),
 ) -> Result<(), MethodError> {
     let is_author = revision
@@ -2352,11 +2393,11 @@ fn plan_author_action(
         // author's request publishes a draft, or changes planned on one.
         AuthorAction::RequestReview => {
             is_author
-                && (facts.should_broadcast || matches!(status, "draft" | "changes-planned"))
+                && (should_broadcast || matches!(status, "draft" | "changes-planned"))
                 && !revision.is_closed()
                 && status != "needs-review"
         }
-        AuthorAction::Reclaim => is_author && facts.should_broadcast && status == "abandoned",
+        AuthorAction::Reclaim => is_author && should_broadcast && status == "abandoned",
         // Reopening a revision a commit closed, where configuration allows
         // it.
         AuthorAction::Reopen => {
@@ -2366,7 +2407,11 @@ fn plan_author_action(
     if !ported {
         return Err(MethodError::Unsupported("author actions not ported"));
     }
-    action.status().clone_into(&mut revision.status);
+    // Actions of the revision group need CAN_EDIT, which the author always
+    // has.
+    if action == AuthorAction::Reopen && !can_edit(request, revision).await? {
+        return Err(MethodError::Unsupported("edits the actor may not make"));
+    }
     Ok(())
 }
 
@@ -2813,21 +2858,17 @@ async fn link_tasks(
     Ok(tasks)
 }
 
-/// An author action, with the void "Request Review" adds.
+/// The effects of an author action, once validated, with the void
+/// "Request Review" adds; `old_status` is the status before the edit,
+/// which its expansion and metadata read.
 async fn plan_author(
     request: &ApiRequest<'_>,
     action: AuthorAction,
     (revision, facts): (&mut Revision, &mut Facts),
-    (actor, from_web): (&str, bool),
-) -> Result<(Option<PlannedAuthor>, Option<PlannedVoid>), MethodError> {
-    let old_status = revision.status.clone();
-    plan_author_action(request, action, (revision, facts), (actor, from_web))?;
-    // Actions of the revision group need CAN_EDIT, which the author always
-    // has.
-    if action == AuthorAction::Reopen && !can_edit(request, revision).await? {
-        return Err(MethodError::Unsupported("edits the actor may not make"));
-    }
-    facts.status_before_author = Some(old_status.clone());
+    (actor, old_status): (&str, &str),
+) -> Result<(PlannedAuthor, Option<PlannedVoid>), MethodError> {
+    action.status().clone_into(&mut revision.status);
+    facts.status_before_author = Some(old_status.to_owned());
     if action == AuthorAction::RequestReview {
         // setShouldBroadcast(true): a draft's first broadcast
         // (`didApplyTransactions()`), which Herald sees too.
@@ -2849,7 +2890,7 @@ async fn plan_author(
     };
     // getRevisionActionMetadata().
     let promotes = action == AuthorAction::RequestReview && old_status == "draft";
-    Ok((Some((action, transaction_phid(), promotes)), void))
+    Ok(((action, transaction_phid(), promotes), void))
 }
 
 /// The planned title and text field edits.
@@ -2917,7 +2958,7 @@ async fn plan_update(
             .map(|(reviewers, force)| (transaction_phid(), reviewers, force))
     };
     let author_status = match &facts.status_before_author {
-        Some(before) if follows(&wanted.order, Action::Update, Action::Author) => {
+        Some(before) if follows(&wanted.order, Action::Update) => {
             Some(std::mem::replace(&mut revision.status, before.clone()))
         }
         _ => None,
@@ -3088,10 +3129,11 @@ async fn plan_merge_checks(
         return Ok(checks);
     }
     // Whether the revision lands at all changed.
-    let abandons = matches!(
-        actions.author_action,
-        Some((AuthorAction::Abandon | AuthorAction::Reopen, ..))
-    ) || actions.close.is_some();
+    let abandons = actions.close.is_some()
+        || actions
+            .authored
+            .iter()
+            .any(|(action, ..)| matches!(action, AuthorAction::Abandon | AuthorAction::Reopen));
     if (abandons || rewiring.count() > 0) && merge_checks::enabled(request, revision).await? {
         checks.push(MergeCheck::Stack(phid));
     }
@@ -3200,10 +3242,11 @@ fn new_comment(text: String) -> (String, String, String) {
     (text, transaction_phid(), comment_phid)
 }
 
-/// The planned review, author action and commandeering.
+/// The planned reviews, author actions with the void of "Request Review",
+/// and commandeering.
 type ReviewActions = (
-    Option<(Review, String, Vec<ReviewerUpdate>)>,
-    (Option<PlannedAuthor>, Option<PlannedVoid>),
+    Vec<PlannedReview>,
+    (Vec<PlannedAuthor>, Option<PlannedVoid>),
     Option<Commandeer>,
 );
 
@@ -3240,33 +3283,55 @@ async fn plan_commandeer(
     })
 }
 
-/// The review and the author's action, with their transactions.
+/// The reviews and the author's actions, with their transactions, and
+/// commandeering. PHP validates each against the revision before the
+/// edit, and computes the reviewers each review acts as then
+/// (`adjustTransactionValues()`), before it applies them in order: each
+/// review writes its reviewers' rows as the previous ones left them.
 async fn plan_review_actions(
     request: &ApiRequest<'_>,
     wanted: &Wanted,
     (revision, facts): (&mut Revision, &mut Facts),
     actor: &str,
 ) -> Result<ReviewActions, MethodError> {
-    let review = match wanted.review {
-        Some(review) => {
-            let updates = plan_review(request, review, revision, facts, actor).await?;
-            Some((review, transaction_phid(), updates))
+    let mut authorities = Vec::new();
+    for review in &wanted.reviews {
+        let authority = review_authority(request, *review, (revision, facts), actor).await?;
+        authorities.push((*review, authority));
+    }
+    for action in &wanted.author_actions {
+        let before = (&*revision, facts.should_broadcast);
+        check_author_action(request, *action, before, (actor, wanted.from_web)).await?;
+    }
+    let old_status = revision.status.clone();
+    let (mut reviews, mut authors, mut void) = (Vec::new(), Vec::new(), None);
+    for action in &wanted.order {
+        match action {
+            Action::Review(review) => {
+                let Some((_, authority)) = authorities.iter().find(|(known, _)| known == review)
+                else {
+                    continue;
+                };
+                let database = &request.context.database;
+                let updates =
+                    reviewer_updates(database, *review, revision, facts, authority).await?;
+                reviews.push((*review, transaction_phid(), updates));
+            }
+            Action::Author(action) => {
+                let by = (actor, old_status.as_str());
+                let (planned, voids) = plan_author(request, *action, (revision, facts), by).await?;
+                authors.push(planned);
+                void = void.or(voids);
+            }
+            _ => {}
         }
-        None => None,
-    };
-    let author = match wanted.author_action {
-        Some(action) => {
-            let by = (actor, wanted.from_web);
-            plan_author(request, action, (revision, facts), by).await?
-        }
-        None => (None, None),
-    };
+    }
     let commandeer = if wanted.commandeer {
         Some(plan_commandeer(request, (revision, facts), actor).await?)
     } else {
         None
     };
-    Ok((review, author, commandeer))
+    Ok((reviews, (authors, void), commandeer))
 }
 
 /// The inline state, closing, buildable status and AI change
@@ -3307,7 +3372,7 @@ async fn plan_states(
     let mut properties = Vec::new();
     // "Request Review" broadcasts the revision (`setShouldBroadcast()`),
     // which comes with no other action setting a property.
-    if wanted.author_action == Some(AuthorAction::RequestReview) {
+    if wanted.author_actions.contains(&AuthorAction::RequestReview) {
         properties.push(("draft.broadcast".to_owned(), json!(true)));
     }
     let close = match commit {
@@ -3451,7 +3516,7 @@ async fn plan_wanted(
         &actor,
     )
     .await?;
-    let (review, (author_action, void), commandeer) =
+    let (reviews, (author_actions, void), commandeer) =
         plan_review_actions(request, &wanted, (&mut revision, &mut facts), &actor).await?;
     let (inline_state, close, buildable, ai_change, property_edits) = plan_states(
         request,
@@ -3493,8 +3558,8 @@ async fn plan_wanted(
     let status = plan_status(request, &mut revision);
     let actions = Actions {
         order: wanted.order,
-        review,
-        author_action,
+        reviews,
+        authored: author_actions,
         void,
         title,
         texts,
@@ -3827,7 +3892,7 @@ async fn write(request: &ApiRequest<'_>, plan: &mut Plan) -> Result<(), MethodEr
         write_link_transaction(request, plan, link, connection).await?;
     }
     if plan.actions.late_author() {
-        write_author(request, plan, &metadata, connection).await?;
+        write_late_authors(request, plan, &metadata, connection).await?;
     }
     if let Some(subscription) = subscription.filter(|subscription| !subscription.first) {
         write_subscription(request, plan, subscription, &metadata, connection).await?;
@@ -3884,16 +3949,34 @@ async fn write(request: &ApiRequest<'_>, plan: &mut Plan) -> Result<(), MethodEr
     Ok(())
 }
 
-/// The author's action, followed by the void of "Request Review"
-/// (`expandTransaction()`).
-async fn write_author(
+/// The author's actions which follow the links.
+async fn write_late_authors(
     request: &ApiRequest<'_>,
     plan: &Plan,
     metadata: &str,
     connection: &mut phab_db::sqlx::MySqlConnection,
 ) -> Result<(), MethodError> {
-    write_action(request, plan, Action::Author, metadata, connection).await?;
-    if let Some((phid, reviewers, force)) = &plan.actions.void {
+    for (action, ..) in &plan.actions.authored {
+        write_author(request, plan, (*action, metadata), connection).await?;
+    }
+    Ok(())
+}
+
+/// An author's action, followed by the void of "Request Review"
+/// (`expandTransaction()`).
+async fn write_author(
+    request: &ApiRequest<'_>,
+    plan: &Plan,
+    (action, metadata): (AuthorAction, &str),
+    connection: &mut phab_db::sqlx::MySqlConnection,
+) -> Result<(), MethodError> {
+    let actions = plan.actions.authored.iter();
+    for author in actions.filter(|(known, ..)| *known == action) {
+        write_author_action(request, plan, author, metadata, connection).await?;
+    }
+    if let Some((phid, reviewers, force)) = &plan.actions.void
+        && action == AuthorAction::RequestReview
+    {
         write_void(request, plan, (phid, reviewers, force), connection).await?;
     }
     Ok(())
@@ -3911,9 +3994,9 @@ async fn write_actions(
         if let Some((_, state)) = state.filter(|(at, _)| *at == index) {
             inline_state::write(request, plan, state, connection).await?;
         }
-        if *action == Action::Author {
+        if let Action::Author(action) = action {
             if !plan.actions.late_author() {
-                write_author(request, plan, metadata, connection).await?;
+                write_author(request, plan, (*action, metadata), connection).await?;
             }
             continue;
         }
@@ -3995,8 +4078,10 @@ async fn write_action(
                 update::write_transaction(request, plan, update, &metadata, connection).await?;
             }
         }
-        Action::Review => {
-            if let Some((review, phid, updates)) = &actions.review {
+        Action::Review(kind) => {
+            for (review, phid, updates) in
+                actions.reviews.iter().filter(|(known, ..)| *known == kind)
+            {
                 let row = (
                     phid.as_str(),
                     review.transaction_type(),
@@ -4006,11 +4091,6 @@ async fn write_action(
                 );
                 insert_transaction(request, plan, connection, row).await?;
                 write_reviewers(request, plan, *review, updates, connection).await?;
-            }
-        }
-        Action::Author => {
-            if let Some(author) = &actions.author_action {
-                write_author_action(request, plan, author, metadata, connection).await?;
             }
         }
         Action::Custom(_) | Action::Buildable | Action::Close | Action::AiChange => {
@@ -4079,8 +4159,8 @@ async fn write_action(
                 tags::write(request, plan, edit, connection).await?;
             }
         }
-        // Written with the links.
-        Action::Stack => {}
+        // Written with their void, and with the links.
+        Action::Author(_) | Action::Stack => {}
     }
     Ok(())
 }

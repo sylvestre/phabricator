@@ -911,3 +911,78 @@ async fn reopens_where_configuration_allows_it() {
     );
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn applies_several_actions_in_order() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    // Both are valid on D2 as it was: Bob accepts, then requests changes.
+    let params = json!({"objectIdentifier": "D2", "transactions": [
+        {"type": "accept", "value": true},
+        {"type": "reject", "value": true},
+    ]});
+    answered(edit(&context, BOB, params).await);
+    let found = transactions(&test_db, "PHID-DREV-2").await;
+    let kinds: Vec<_> = found.iter().map(|row| row[..3].to_vec()).collect();
+    assert_eq!(
+        kinds,
+        [
+            vec![
+                text("differential.revision.accept"),
+                text("false"),
+                text("true")
+            ],
+            vec![
+                text("differential.revision.reject"),
+                text("false"),
+                text("true")
+            ],
+            vec![
+                text("differential.revision.status"),
+                text(r#""needs-review""#),
+                text(r#""needs-revision""#)
+            ],
+        ]
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT reviewerStatus, lastActorPHID FROM `{ns}_differential`.differential_reviewer \
+             WHERE revisionPHID = 'PHID-DREV-2'"
+        )
+        .await,
+        [vec![text("rejected"), text("PHID-USER-bob")]]
+    );
+    // Alice plans changes, then abandons: both are checked against the
+    // revision before the edit, then the last status wins.
+    let params = json!({"objectIdentifier": "D2", "transactions": [
+        {"type": "plan-changes", "value": true},
+        {"type": "abandon", "value": true},
+    ]});
+    answered(edit(&context, ALICE, params).await);
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT status FROM `{ns}_differential`.differential_revision WHERE id = 2"
+        )
+        .await,
+        [vec![text("abandoned")]]
+    );
+    // One refused action refuses the edit.
+    let params = json!({"objectIdentifier": "D1", "transactions": [
+        {"type": "plan-changes", "value": true},
+        {"type": "accept", "value": true},
+    ]});
+    assert_eq!(
+        edit(&context, ALICE, params).await,
+        Response::Envelope(phab_conduit::Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "Validation errors:\n  - You can not accept this revision because you are the \
+             revision author. You can only accept revisions you do not own. You can change this \
+             behavior by adjusting the \"differential.allow-self-accept\" setting in Config."
+                .to_owned()
+        ))
+    );
+    test_db.drop_databases().await;
+}
