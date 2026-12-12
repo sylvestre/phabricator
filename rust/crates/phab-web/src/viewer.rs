@@ -97,6 +97,24 @@ impl WebUser {
         Ok(())
     }
 
+    /// [`Self::require_application()`] of a controller whose policy
+    /// exception Rust draws: an application the viewer can't see is the
+    /// exception `willBeginExecution()` raises querying it, with the
+    /// crumbs of `controller` (`willSendResponse()`).
+    pub(crate) async fn require_application_or_reject<S: WebState>(
+        &self,
+        state: &S,
+        class: &'static str,
+        controller: impl FnOnce() -> crate::error_pages::Controller,
+    ) -> Result<(), PageError> {
+        match self.require_application(state, class).await {
+            Err(PageError::PolicyDenied) => {
+                Err(crate::error_pages::application_view_rejection(state, class, controller()).await)
+            }
+            other => other,
+        }
+    }
+
     /// `PhabricatorApplication::isClassInstalledForViewer()` of each of
     /// `classes`.
     pub async fn can_see_applications<S: WebState>(

@@ -52,8 +52,10 @@ pub struct Rejection {
     pub(crate) title: String,
     /// `getRejection()`: `describeCapabilityRejection()`, as text.
     pub(crate) reason: String,
-    /// `getCapabilityName()`, as text.
-    pub(crate) capability_name: String,
+    /// `getCapabilityName()`, as text; none for an object in a space the
+    /// viewer can't see (`rejectObjectFromSpace()`), whose dialog has no
+    /// list.
+    pub(crate) capability_name: Option<String>,
     /// `getMoreInfo()`: the policy's explanation, a custom policy's rules
     /// and the special rules, as HTML.
     pub(crate) details: [String; 3],
@@ -177,8 +179,8 @@ pub(crate) fn opaque_explanation(
 /// (`rejectObject()` for `CAN_VIEW`): titled after its restricted handle
 /// ("Restricted <type>"), with the opaque explanation of its view policy
 /// and its special rules (`describeAutomaticCapability()`, as HTML, one
-/// list item). Installs with Spaces go to PHP: their objects can be
-/// rejected for their space first.
+/// list item). For objects without a space (`PhabricatorSpacesInterface`):
+/// see [`view_rejection_in_space()`] for the others.
 pub(crate) async fn view_rejection<S: WebState>(
     state: &S,
     type_name: &str,
@@ -212,9 +214,6 @@ async fn view_rejection_of<S: WebState>(
     special_rules: &[&str],
     controller: Controller,
 ) -> Result<Rejection, PageError> {
-    if crate::hovercard::spaces_exist(state).await? {
-        return Err(PageError::Fallback("policy exceptions with Spaces"));
-    }
     let full_name = match view_policy.strip_prefix("PHID-USER-") {
         Some(_) => user_full_name(state, view_policy).await?,
         None => None,
@@ -225,7 +224,7 @@ async fn view_rejection_of<S: WebState>(
     Ok(Rejection {
         title,
         reason: "You do not have permission to view this object.".to_owned(),
-        capability_name: "Can View".to_owned(),
+        capability_name: Some("Can View".to_owned()),
         details: [
             escape(&explanation),
             String::new(),
@@ -238,12 +237,59 @@ async fn view_rejection_of<S: WebState>(
     })
 }
 
+/// [`view_rejection()`] of an object in `space` (a project or a
+/// repository, `PhabricatorSpacesInterface`), which the policy filter
+/// rejects for its space first when the viewer can't see it
+/// (`canViewerSeeObjectsInSpace()`, `rejectObjectFromSpace()`): a dialog
+/// with the rejection alone, titled with the object's handle, which the
+/// handle query (raising no exception) can't load from the space:
+/// "Unknown Object (<type>)" (`buildSpacesWhereClause()`).
+pub(crate) async fn view_rejection_in_space<S: WebState>(
+    state: &S,
+    viewer: &phab_policy::Viewer,
+    space: Option<&phab_core::Phid>,
+    (type_name, view_policy): (&str, &str),
+    special_rules: &[&str],
+    controller: Controller,
+) -> PageError {
+    let object_name = format!("Restricted {type_name}");
+    let facts = match phab_policy::loader::load_facts(
+        state.database(),
+        state.config(),
+        viewer,
+        &[],
+        &phab_policy::loader::NoExtendedObjects,
+        state.now(),
+    )
+    .await
+    {
+        Ok(facts) => facts,
+        Err(error) => return PageError::Internal(Box::new(error)),
+    };
+    match phab_policy::filter::can_see_space(viewer, space, &facts) {
+        Ok(true) => {
+            view_rejection_named(state, &object_name, view_policy, special_rules, controller).await
+        }
+        Ok(false) => PageError::Rejected(Box::new(Rejection {
+            title: format!("{}: Unknown Object ({type_name})", access_denied(state)),
+            reason: "This object is in a space you do not have permission to access.".to_owned(),
+            capability_name: None,
+            details: [String::new(), String::new(), String::new()],
+            rules: None,
+            application: controller.application,
+            crumbs: controller.crumbs,
+            required: controller.required,
+        })),
+        Err(error) => PageError::Internal(Box::new(error)),
+    }
+}
+
 /// The policy exception of an object the viewer sees but can't edit
 /// (`rejectObject()` for `CAN_EDIT`): titled after its handle's object
 /// name, with the explanation of its edit policy, which names its
 /// project or user (`getPolicyExplanation()`), and its special rules
 /// (`describeAutomaticCapability()`, as text, one list item), with a
-/// custom policy's rules. Installs with Spaces go to PHP.
+/// custom policy's rules. The objects it rejects have no space.
 pub(crate) async fn edit_rejection<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -252,9 +298,6 @@ pub(crate) async fn edit_rejection<S: WebState>(
     controller: Controller,
 ) -> PageError {
     let rejected = async {
-        if crate::hovercard::spaces_exist(state).await? {
-            return Err(PageError::Fallback("policy exceptions with Spaces"));
-        }
         let policy = if edit_policy.is_empty() {
             "users".to_owned()
         } else {
@@ -264,7 +307,7 @@ pub(crate) async fn edit_rejection<S: WebState>(
         Ok(Rejection {
             title: format!("{}: {object_name}", access_denied(state)),
             reason: "You do not have permission to edit this object.".to_owned(),
-            capability_name: "Can Edit".to_owned(),
+            capability_name: Some("Can Edit".to_owned()),
             details: [
                 escape(&explanation),
                 String::new(),
@@ -289,7 +332,7 @@ pub(crate) async fn edit_rejection<S: WebState>(
 /// no special rules. `capability` is the capability's key and default
 /// policy, `texts` its `getCapabilityName()` and
 /// `describeCapabilityRejection()`. A custom policy's rules follow its
-/// explanation.
+/// explanation. Applications have no space.
 pub(crate) async fn application_rejection<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -299,9 +342,6 @@ pub(crate) async fn application_rejection<S: WebState>(
     controller: Controller,
 ) -> PageError {
     let rejected = async {
-        if crate::hovercard::spaces_exist(state).await? {
-            return Err(PageError::Fallback("policy exceptions with Spaces"));
-        }
         let applications = phab_policy::ApplicationPolicies::from_config(state.config());
         let policy = applications
             .custom_policy(class, phab_policy::Capability(capability.0), capability.1)
@@ -310,7 +350,7 @@ pub(crate) async fn application_rejection<S: WebState>(
         Ok(Rejection {
             title: format!("{}: {name}", access_denied(state)),
             reason: rejection.to_owned(),
-            capability_name: capability_name.to_owned(),
+            capability_name: Some(capability_name.to_owned()),
             details: [escape(&explanation), String::new(), String::new()],
             rules,
             application: controller.application,
@@ -322,6 +362,24 @@ pub(crate) async fn application_rejection<S: WebState>(
         Ok(rejection) => PageError::Rejected(Box::new(rejection)),
         Err(error) => error,
     }
+}
+
+/// The policy exception of an application the viewer can't see
+/// (`PhabricatorApplicationQuery::executeOne()` in
+/// `willBeginExecution()`): the view capability of its restricted handle,
+/// with the opaque explanation of its view policy (`getPolicy()`), and no
+/// special rules.
+pub(crate) async fn application_view_rejection<S: WebState>(
+    state: &S,
+    class: &str,
+    controller: Controller,
+) -> PageError {
+    let config = state.config();
+    let applications = phab_policy::ApplicationPolicies::from_config(config);
+    let policy = applications
+        .policy(class, phab_policy::Capability::VIEW, config.allow_public())
+        .to_owned();
+    view_rejection_named(state, "Restricted Application", &policy, &[], controller).await
 }
 
 /// `PhabricatorPolicy::getPolicyExplanation()` of a policy the viewer may
@@ -537,18 +595,24 @@ async fn rejected<S: WebState>(
         let rules = view.render(&mut resources)?;
         details[1] = format!("<div class=\"phui-policy-section-view-rules\">{rules}</div>");
     }
-    // `appendList()`: an item per entry of `getMoreInfo()`.
-    let items = details.iter().fold(String::new(), |mut items, item| {
-        let _ = write!(items, "<li class=\"remarkup-list-item\">{item}</li>");
-        items
-    });
-    let content = format!(
-        "<div class=\"aphront-policy-rejection\">{}</div>\
-         <div class=\"aphront-capability-details\">Users with the &quot;{}&quot; capability:</div>\
-         <ul class=\"remarkup-list\">{items}</ul>",
-        escape(&rejection.reason),
-        escape(&rejection.capability_name),
+    let mut content = format!(
+        "<div class=\"aphront-policy-rejection\">{}</div>",
+        escape(&rejection.reason)
     );
+    // Without a capability, no list (`rejectObjectFromSpace()`).
+    if let Some(capability_name) = &rejection.capability_name {
+        // `appendList()`: an item per entry of `getMoreInfo()`.
+        let items = details.iter().fold(String::new(), |mut items, item| {
+            let _ = write!(items, "<li class=\"remarkup-list-item\">{item}</li>");
+            items
+        });
+        let _ = write!(
+            content,
+            "<div class=\"aphront-capability-details\">Users with the &quot;{}&quot; \
+             capability:</div><ul class=\"remarkup-list\">{items}</ul>",
+            escape(capability_name),
+        );
+    }
     let dialog = Dialog {
         title: rejection.title.clone(),
         children: Some(LazyHtml(Arc::new(move |_| content.clone()))),

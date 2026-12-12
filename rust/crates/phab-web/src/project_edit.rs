@@ -174,7 +174,7 @@ pub(crate) async fn load<S: WebState>(
     .pop();
     match visible {
         Some(project) => Ok(project),
-        None => Err(crate::projects::view_rejection(state, &project).await),
+        None => Err(crate::projects::view_rejection(state, &viewer.user.viewer(), &project).await),
     }
 }
 

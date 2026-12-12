@@ -133,42 +133,20 @@ pub(crate) async fn load_diff<S: WebState>(
     {
         DiffLookup::Visible(diff) => Ok(diff),
         DiffLookup::NotFound => Err(PageError::NotFound),
-        DiffLookup::Denied => Err(view_rejection(state, id).await),
+        DiffLookup::Denied { policy } => Err(crate::error_pages::view_rejection(
+            state,
+            "Differential Diff",
+            &policy,
+            &["The author of a diff can see it."],
+            dialog(),
+        )
+        .await),
     }
 }
 
-/// The policy exception of the diff `id`, which has no revision and which
-/// the viewer can't see (`executeOne()` of a Differential controller).
-async fn view_rejection<S: WebState>(state: &S, id: i64) -> PageError {
-    let database = state.database();
-    let sql = format!(
-        "SELECT viewPolicy FROM {} WHERE id = ?",
-        database.table("differential", "differential_diff")
-    );
-    let row = match phab_db::sqlx::query(&sql)
-        .bind(id)
-        .fetch_optional(database.pool())
-        .await
-    {
-        Ok(Some(row)) => row,
-        Ok(None) => return PageError::NotFound,
-        Err(error) => return harbormaster::internal(error),
-    };
-    let view_policy = match phab_db::rows::text(&row, "viewPolicy") {
-        Ok(policy) => policy,
-        Err(error) => return harbormaster::internal(error),
-    };
-    crate::error_pages::view_rejection(
-        state,
-        "Differential Diff",
-        &view_policy,
-        &["The author of a diff can see it."],
-        crate::error_pages::Controller::new(
-            &crate::phui::page::DIFFERENTIAL_DIALOG,
-            "/differential/",
-        ),
-    )
-    .await
+/// The controller of Differential's policy exceptions.
+fn dialog() -> crate::error_pages::Controller {
+    crate::error_pages::Controller::new(&crate::phui::page::DIFFERENTIAL_DIALOG, "/differential/")
 }
 
 fn current(uri: &Uri) -> &str {
@@ -277,7 +255,7 @@ pub(crate) async fn show<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     viewer
-        .require_application(state, application::DIFFERENTIAL)
+        .require_application_or_reject(state, application::DIFFERENTIAL, dialog)
         .await?;
     let id = parse_id(&id)?;
     let diff = load_diff(state, &viewer, id).await?;

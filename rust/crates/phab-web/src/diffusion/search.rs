@@ -147,6 +147,10 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    // With Spaces, the search form has a "Spaces" field.
+    if crate::hovercard::spaces_exist(state).await? {
+        return Err(PageError::Fallback("repository searches with Spaces"));
+    }
     if crate::favorites::has_configured_forms(state).await? {
         return Err(PageError::Fallback("configured repository forms"));
     }

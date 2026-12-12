@@ -215,6 +215,32 @@ async fn renders_git_patches() {
              author of a diff can see it."
         ))
     );
+    // A diff whose own policy the viewer passes, in a repository they
+    // can't see, is rejected with the repository's view policy
+    // (`applyExtendedPolicyChecks()`).
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy, localPath) VALUES \
+             (7, 'PHID-REPO-hidden', 'Hidden', NULL, NULL, 'git', '{}', 1, 1, 'admin', \
+               'admin', 'admin', '/nowhere/7/'); \
+             INSERT INTO `{ns}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, lintStatus, unitStatus, lineCount, dateCreated, dateModified, \
+               viewPolicy, branch, creationMethod, repositoryPHID) VALUES \
+             (6, 'PHID-DIFF-6', NULL, 'PHID-USER-alice', 0, 0, 1, 1, 1, 'users', NULL, 'arc', \
+               'PHID-REPO-hidden')",
+        )
+        .await;
+    assert_eq!(
+        call(&context, "differential.getrawdiff", json!({"diffID": 6})).await,
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "[You Shall Not Pass: Restricted Differential Diff] (Can View) You do not have \
+             permission to view this object. // Administrators can take this action. The \
+             author of a diff can see it."
+        ))
+    );
 
     test_db.drop_databases().await;
 }

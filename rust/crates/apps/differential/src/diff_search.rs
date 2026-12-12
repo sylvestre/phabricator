@@ -370,41 +370,19 @@ async fn load_row(
 }
 
 /// The policy exception `rejectObject()` raises for `CAN_VIEW` of a diff
-/// without a revision whose own view policy the viewer fails: the policy
-/// filter checks it before the repository's extended policy. It is titled
-/// after the restricted handle, explains the view policy opaquely and
-/// gives the diff's special rule. Diffs hidden by their repository alone
-/// and policies of other kinds are left to PHP.
+/// without a revision which the viewer can't see: its own view policy when
+/// the viewer fails it (the policy filter checks it before the
+/// repository's extended policy), its repository's otherwise. It is titled
+/// after the restricted handle, explains the policy opaquely and gives the
+/// diff's special rule. Policies of other kinds are left to PHP.
 pub(crate) async fn rejection(
     request: &ApiRequest<'_>,
     row: &DiffRow,
 ) -> Result<MethodError, MethodError> {
+    let policy = rejected_policy(request, row).await?;
     let hidden = || MethodError::Unsupported("a diff the viewer can't see");
-    let context = request.context;
-    let database = &context.database;
-    let viewer = &request.viewer;
-    if viewer.phid.is_none() {
-        return Err(hidden());
-    }
-    let mut subject = row.subject();
-    subject.extended.clear();
-    let refs = [&subject];
-    let facts = phab_policy::loader::load_facts(
-        database,
-        &context.config,
-        viewer,
-        &refs,
-        &Repositories { database },
-        request.now,
-    )
-    .await
-    .map_err(MethodError::internal)?;
-    let passed = phab_policy::filter(viewer, &refs, &[Capability::VIEW], &facts)
-        .map_err(MethodError::internal)?;
-    if passed.first().copied().unwrap_or(true) {
-        return Err(hidden());
-    }
-    let policy = row.view_policy.as_str();
+    let database = &request.context.database;
+    let policy = policy.as_str();
     let explanation = match edit::global_policy_explanation(policy) {
         Some(explanation) => explanation.to_owned(),
         None if policy.starts_with("PHID-USER-") => {
@@ -427,7 +405,7 @@ pub(crate) async fn rejection(
         None => return Err(hidden()),
     };
     Ok(edit::policy_exception(
-        &context.config,
+        &request.context.config,
         "Restricted Differential Diff",
         (
             "Can View",
@@ -435,6 +413,65 @@ pub(crate) async fn rejection(
         ),
         &[&explanation, "The author of a diff can see it."],
     ))
+}
+
+/// The view policy whose explanation the policy exception of a diff
+/// without a revision gives (see [`rejection()`]): its own when the viewer
+/// fails it, its repository's otherwise; the viewer is logged in.
+async fn rejected_policy(request: &ApiRequest<'_>, row: &DiffRow) -> Result<String, MethodError> {
+    let hidden = || MethodError::Unsupported("a diff the viewer can't see");
+    let context = request.context;
+    let database = &context.database;
+    let viewer = &request.viewer;
+    if viewer.phid.is_none() {
+        return Err(hidden());
+    }
+    let mut subject = row.subject();
+    subject.extended.clear();
+    let refs = [&subject];
+    let facts = phab_policy::loader::load_facts(
+        database,
+        &context.config,
+        viewer,
+        &refs,
+        &Repositories { database },
+        request.now,
+    )
+    .await
+    .map_err(MethodError::internal)?;
+    let passed = phab_policy::filter(viewer, &refs, &[Capability::VIEW], &facts)
+        .map_err(MethodError::internal)?;
+    // A diff whose own policy the viewer passes is hidden by its
+    // repository: `applyExtendedPolicyChecks()` rejects it with the
+    // repository's view policy, and a repository which doesn't load
+    // ("<bad-ref>") goes to PHP.
+    let repository_policy = if passed.first().copied().unwrap_or(true) {
+        let repository = row.repository_phid.as_deref().ok_or_else(hidden)?;
+        Some(repository_view_policy(database, repository).await?.ok_or_else(hidden)?)
+    } else {
+        None
+    };
+    Ok(repository_policy.unwrap_or_else(|| row.view_policy.clone()))
+}
+
+/// The view policy of the repository `phid`, whoever sees it.
+async fn repository_view_policy(
+    database: &Database,
+    phid: &str,
+) -> Result<Option<String>, MethodError> {
+    let sql = format!(
+        "SELECT viewPolicy FROM {} WHERE phid = ?",
+        database.table("repository", "repository")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    Ok(row
+        .as_ref()
+        .map(|row| rows::text(row, "viewPolicy"))
+        .transpose()?)
 }
 
 /// A diff the viewer may see, as the web pages show it.
@@ -477,18 +514,33 @@ pub enum DiffLookup {
     /// it): a 404.
     NotFound,
     /// A diff without a revision the viewer may not see: the query raises
-    /// a policy exception.
-    Denied,
+    /// a policy exception, which explains `policy` (the diff's view
+    /// policy, or its repository's when the viewer passes the diff's).
+    Denied {
+        /// The view policy the exception explains.
+        policy: String,
+    },
 }
 
 /// [`execute_one()`] for the web pages, which answer a hidden diff
 /// without a revision with PHP's policy exception page.
 pub async fn lookup(request: &ApiRequest<'_>, id: i64) -> Result<DiffLookup, MethodError> {
-    match execute_one(request, id).await {
-        Ok(Some(diff)) => Ok(DiffLookup::Visible(diff.into())),
-        Ok(None) => Ok(DiffLookup::NotFound),
-        Err(MethodError::Unsupported(_)) => Ok(DiffLookup::Denied),
-        Err(error) => Err(error),
+    let found = query_diffs(
+        request,
+        Some(vec![id]),
+        None,
+        IdOrder::Newest,
+        Direction::Forward,
+    )
+    .await?;
+    if let Some(diff) = found.into_iter().next() {
+        return Ok(DiffLookup::Visible(diff.into()));
+    }
+    match load_row(&request.context.database, ("id", json!(id))).await? {
+        Some(row) if row.revision_id.unwrap_or(0) == 0 => Ok(DiffLookup::Denied {
+            policy: rejected_policy(request, &row).await?,
+        }),
+        _ => Ok(DiffLookup::NotFound),
     }
 }
 

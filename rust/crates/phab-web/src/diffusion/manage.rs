@@ -1121,6 +1121,11 @@ pub(crate) async fn page<S: WebState>(
     context: Context,
     panel: Option<&str>,
 ) -> Result<Response, PageError> {
+    // With Spaces, the policies panel shows the repository's space and its
+    // icon compares it with the viewer's default space.
+    if crate::hovercard::spaces_exist(state).await? {
+        return Err(PageError::Fallback("repository management with Spaces"));
+    }
     let repository = &context.repository;
     let panels = panels(repository);
     let selected = panel.unwrap_or("basics");
@@ -1214,6 +1219,11 @@ pub(crate) async fn phabricator<S: WebState>(
     use crate::phui::page::{Chrome, Page as PhuiPage, SideNav};
     use crate::phui::views::{self, Button, Crumb, Header, Icon, ListItem, ObjectBox, Tag};
 
+    // With Spaces, the policies panel shows the repository's space and its
+    // icon compares it with the viewer's default space.
+    if crate::hovercard::spaces_exist(state).await? {
+        return Err(PageError::Fallback("repository management with Spaces"));
+    }
     let repository = &context.repository;
     let panels = panels(repository);
     let selected = panel.unwrap_or("basics");

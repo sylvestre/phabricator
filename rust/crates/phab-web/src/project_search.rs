@@ -201,6 +201,10 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    // With Spaces, the search form has a "Spaces" field.
+    if crate::hovercard::spaces_exist(state).await? {
+        return Err(PageError::Fallback("project searches with Spaces"));
+    }
     let config = state.config();
     if config
         .value("projects.subtypes")

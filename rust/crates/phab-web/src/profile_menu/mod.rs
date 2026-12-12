@@ -181,7 +181,7 @@ impl Engine {
                 .0
                 .pop();
                 let Some(project) = visible else {
-                    return Err(crate::projects::view_rejection(state, &project).await);
+                    return Err(crate::projects::view_rejection(state, &as_viewer, &project).await);
                 };
                 let can_edit = project_edit::has(state, viewer, &project, Capability::EDIT).await?;
                 let milestone = project.is_milestone();

@@ -539,7 +539,7 @@ pub(crate) async fn manage<S: WebState>(
     .map_err(internal)?;
     // The project exists: PHP's executeOne() raises a policy exception.
     let Some(project) = visible.pop() else {
-        return Err(crate::projects::view_rejection(state, &project).await);
+        return Err(crate::projects::view_rejection(state, &as_viewer, &project).await);
     };
     let can_edit = policy::has_capability(
         database,

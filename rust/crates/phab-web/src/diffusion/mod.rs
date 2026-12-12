@@ -170,7 +170,9 @@ impl Context {
         // exception, after `loadDiffusionContext()` required the styles.
         let Some(repository) = visible else {
             return Err(Box::new(
-                view_rejection(state, &found).await.into_response(),
+                view_rejection(state, &viewer.user.viewer(), &found)
+                    .await
+                    .into_response(),
             ));
         };
 
@@ -496,18 +498,25 @@ impl Context {
 
 /// The policy exception of a repository the viewer can't see, which
 /// `DiffusionRequest::newFromDictionary()` raises after
-/// `loadDiffusionContext()` required the repository's styles.
-async fn view_rejection<S: WebState>(state: &S, repository: &Repository) -> PageError {
-    let view_policy = repository
-        .subject()
+/// `loadDiffusionContext()` required the repository's styles, or for its
+/// space.
+async fn view_rejection<S: WebState>(
+    state: &S,
+    viewer: &phab_policy::Viewer,
+    repository: &Repository,
+) -> PageError {
+    let subject = repository.subject();
+    let view_policy = subject
         .policies
         .get(&phab_policy::Capability::VIEW)
         .filter(|policy| !policy.is_empty())
         .map_or("users", String::as_str);
-    crate::error_pages::view_rejection(
+    let space = subject.space.clone().flatten();
+    crate::error_pages::view_rejection_in_space(
         state,
-        "Repository",
-        view_policy,
+        viewer,
+        space.as_ref(),
+        ("Repository", view_policy),
         &[],
         crate::error_pages::Controller::new(&dialogs::DIFFUSION_DIALOG, "/diffusion/")
             .requiring(&["diffusion-repository-css"]),

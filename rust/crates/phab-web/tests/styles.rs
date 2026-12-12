@@ -383,6 +383,75 @@ async fn error_pages_render_in_both_styles() {
         fallback_reason(&response),
         "a page without its Phabricator style"
     );
+
+    // A revision whose policy alice passes, in a repository she can't
+    // see (an extended policy): rejected with its own view policy and
+    // special rules (`didRejectResult()`).
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy, localPath) VALUES \
+             (7, 'PHID-REPO-hidden', 'Hidden', NULL, NULL, 'git', '{{}}', 1, 1, 'admin', \
+               'admin', 'admin', '/nowhere/7/'); \
+             INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID, repositoryPHID) VALUES \
+             (8, 'Hidden', 'PHID-DREV-hidden', 'needs-review', '', '', '{BOB_PHID}', 1, 1, \
+               '{{}}', 'k', 'users', 'users', '{{}}', '', 'PHID-REPO-hidden')"
+        ))
+        .await;
+    let page = text(get(&test_db, "/D8", Some(ALICE)).await).await;
+    for expected in [
+        "<title>You Shall Not Pass: Restricted Differential Revision</title>",
+        concat!(
+            r#"<li class="remarkup-list-item">Logged in users can take this action.</li>"#,
+            r#"<li class="remarkup-list-item"></li>"#,
+            r#"<li class="remarkup-list-item">The owner of a revision can always view and edit "#,
+            r#"it.If a revision belongs to a repository, other users must be able to view the "#,
+            r#"repository in order to view the revision.</li></ul>"#,
+        ),
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+
+    // With Spaces, a project in a space alice can't see is rejected for
+    // its space first (`rejectObjectFromSpace()`): no capability, no list,
+    // and the handle the space hides.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_spaces`.spaces_namespace (id, phid, namespaceName, viewPolicy, \
+               editPolicy, isDefaultNamespace, dateCreated, dateModified, description, \
+               isArchived) VALUES \
+             (1, 'PHID-SPCE-default', 'Default', 'users', 'admin', 1, 1, 1, '', 0), \
+             (2, 'PHID-SPCE-secret', 'Secret', 'no-one', 'no-one', NULL, 1, 1, '', 0); \
+             UPDATE `{ns}_project`.project SET spacePHID = 'PHID-SPCE-secret' WHERE id = 3",
+        )
+        .await;
+    let response = get(&test_db, "/project/view/3/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains(concat!(
+            r#"<div class="aphront-dialog-body grouped">"#,
+            r#"<div class="aphront-policy-rejection">This object is in a space you do not have "#,
+            r#"permission to access.</div></div>"#,
+        )),
+        "{page}"
+    );
+    assert!(
+        page.contains("<title>You Shall Not Pass: Unknown Object (Project)</title>"),
+        "{page}"
+    );
+    // In the default space, which alice sees, the policy is explained.
+    test_db
+        .execute("UPDATE `{ns}_project`.project SET spacePHID = NULL WHERE id = 3")
+        .await;
+    let page = text(get(&test_db, "/project/view/3/", Some(ALICE)).await).await;
+    assert!(
+        page.contains("<li class=\"remarkup-list-item\">Members of a project can always view it.</li>"),
+        "{page}"
+    );
     test_db.drop_databases().await;
 }
 

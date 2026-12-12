@@ -74,6 +74,24 @@ pub fn can_see_application(
     Filter { viewer, facts }.can_see_application(class, 0)
 }
 
+/// `canViewerSeeObjectsInSpace()`: whether the viewer sees the objects of
+/// `space` (`None` for the default space, or the implicit one without
+/// spaces).
+///
+/// # Errors
+///
+/// As [`filter`].
+pub fn can_see_space(
+    viewer: &Viewer,
+    space: Option<&Phid>,
+    facts: &PolicyFacts,
+) -> Result<bool, PolicyError> {
+    if viewer.is_omnipotent {
+        return Ok(true);
+    }
+    Filter { viewer, facts }.can_see_space(space, 0)
+}
+
 struct Filter<'a> {
     viewer: &'a Viewer,
     facts: &'a PolicyFacts,

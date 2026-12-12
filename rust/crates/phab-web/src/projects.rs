@@ -88,21 +88,27 @@ async fn visible<S: WebState>(
     // The project exists: PHP's executeOne() raises a policy exception.
     match visible.pop() {
         Some(project) => Ok((project, graph)),
-        None => Err(view_rejection(state, &project).await),
+        None => Err(view_rejection(state, viewer, &project).await),
     }
 }
 
 /// The policy exception of a project the viewer can't see, as the
 /// project controllers raise it (`executeOne()`). Subprojects and
-/// milestones, which their parent's policies hide too, go to PHP.
-pub(crate) async fn view_rejection<S: WebState>(state: &S, project: &Project) -> PageError {
+/// milestones, which their parent's policies hide too, go to PHP. A
+/// project in a space the viewer can't see is rejected for its space.
+pub(crate) async fn view_rejection<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    project: &Project,
+) -> PageError {
     if project.parent_phid.is_some() {
         return PageError::Fallback("policy exceptions of subprojects");
     }
-    crate::error_pages::view_rejection(
+    crate::error_pages::view_rejection_in_space(
         state,
-        "Project",
-        &project.view_policy,
+        viewer,
+        project.space_phid.as_ref(),
+        ("Project", &project.view_policy),
         &["Members of a project can always view it."],
         crate::error_pages::Controller::new(
             &crate::project_edit_page::PROJECTS_DIALOG,

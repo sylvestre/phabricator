@@ -914,9 +914,10 @@ pub(crate) async fn edit_rejection<S: WebState>(
 }
 
 /// `revision` if the viewer sees it, or the policy exception
-/// `controller` raises (`executeOne()`). A revision whose own policy the
-/// viewer passes is hidden by its repository (an extended policy), whose
-/// exception goes to PHP.
+/// `controller` raises (`executeOne()`). A revision hidden by its
+/// repository (an extended policy) is rejected with its own view policy
+/// too: `DifferentialRevisionQuery` drops it before the policy filter
+/// (`didRejectResult()`).
 pub(crate) async fn visible_or_rejected<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -937,30 +938,6 @@ pub(crate) async fn visible_or_rejected<S: WebState>(
     .pop();
     if let Some(revision) = visible {
         return Ok(revision);
-    }
-    let mut subject = revision.subject();
-    subject.extended.clear();
-    let facts = phab_policy::loader::load_facts(
-        database,
-        state.config(),
-        &as_viewer,
-        &[&subject],
-        &phab_policy::loader::NoExtendedObjects,
-        state.now(),
-    )
-    .await
-    .map_err(|error| PageError::Internal(Box::new(error)))?;
-    let own = phab_policy::filter(
-        &as_viewer,
-        &[&subject],
-        &[phab_policy::Capability::VIEW],
-        &facts,
-    )
-    .map_err(|error| PageError::Internal(Box::new(error)))?;
-    if own.first().copied().unwrap_or(false) {
-        return Err(PageError::Fallback(
-            "policy exceptions of a revision's repository",
-        ));
     }
     Err(crate::error_pages::view_rejection(
         state,
@@ -989,8 +966,14 @@ pub(crate) async fn show<S: WebState>(
     headers: &HeaderMap,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    let controller = || {
+        crate::error_pages::Controller::new(
+            &crate::phui::page::DIFFERENTIAL_DIALOG,
+            "/differential/",
+        )
+    };
     viewer
-        .require_application(&*state, application::DIFFERENTIAL)
+        .require_application_or_reject(&*state, application::DIFFERENTIAL, controller)
         .await?;
     let id = parse_monogram(&monogram).ok_or(PageError::NotFound)?;
     let database = state.database();
@@ -998,13 +981,7 @@ pub(crate) async fn show<S: WebState>(
         .await?
         .pop()
         .ok_or(PageError::NotFound)?;
-    let revision = visible_or_rejected(state.as_ref(), &viewer, revision, || {
-        crate::error_pages::Controller::new(
-            &crate::phui::page::DIFFERENTIAL_DIALOG,
-            "/differential/",
-        )
-    })
-    .await?;
+    let revision = visible_or_rejected(state.as_ref(), &viewer, revision, controller).await?;
 
     let params = ViewParams::parse(query)?;
     let scope = crate::harbormaster::Scope::new(state.as_ref(), &viewer);
