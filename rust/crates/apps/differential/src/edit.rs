@@ -121,6 +121,10 @@ pub enum Source {
         /// comment (`buildCommentResponse()`): the decoded
         /// `comment_metadata`, `null` without one.
         remarkup_control: Value,
+        /// Whether the editor continues on no effect: the comment form's
+        /// "continue" posts (`isContinueRequest()`), which its no-effect
+        /// dialogs make.
+        continues: bool,
     },
     /// A task of the daemons (`PhabricatorDaemonContentSource`), whose
     /// omnipotent actor acts as an application or a user.
@@ -157,14 +161,35 @@ impl Source {
     /// effect (`setContinueOnNoEffect(true)`): Conduit's and the edit
     /// form's. The daemons' edits without effect are left to PHP.
     fn saves_without_effect(&self) -> bool {
-        matches!(self, Self::Conduit | Self::EditForm)
+        matches!(
+            self,
+            Self::Conduit | Self::EditForm | Self::Web {
+                continues: true,
+                ..
+            }
+        )
+    }
+
+    /// Whether the editor drops what has no effect
+    /// (`setContinueOnNoEffect(true)`) rather than raising an error: every
+    /// one but the comment form's, unless it continues.
+    fn continues_on_no_effect(&self) -> bool {
+        !matches!(
+            self,
+            Self::Web {
+                continues: false,
+                ..
+            }
+        )
     }
 
     /// The metadata the comment transaction starts with.
     fn comment_metadata(&self) -> Value {
         match self {
             Self::Conduit | Self::Daemon | Self::EditForm => json!({}),
-            Self::Web { remarkup_control } => json!({"remarkup.control": remarkup_control}),
+            Self::Web {
+                remarkup_control, ..
+            } => json!({"remarkup.control": remarkup_control}),
         }
     }
 }
@@ -3432,6 +3457,10 @@ async fn plan_states(
             .map(|state| (at, state)),
         _ => None,
     };
+    // So does the pending states' transaction.
+    if inline_state.is_some() && !can_edit(request, revision).await? {
+        return Err(MethodError::Unsupported("edits the actor may not make"));
+    }
     let mut properties = Vec::new();
     // "Request Review" broadcasts the revision (`setShouldBroadcast()`),
     // which comes with no other action setting a property.
@@ -3570,11 +3599,12 @@ async fn plan_wanted(
 ) -> Result<Plan, MethodError> {
     let (source, drafts, commit) = (editor.source, editor.drafts, editor.commit);
     let (actor, edit_policy) = actor_phid(request, editor.acting_as)?;
-    wanted.continues = !matches!(source, Source::Web { .. }) || editor.reports_no_effect;
+    wanted.continues = source.continues_on_no_effect() || editor.reports_no_effect;
     let (mut revision, mut facts, old_texts) =
         load_target(request, &mut wanted, is_new, &actor).await?;
     ai_change::check_readable(wanted.ai_change.as_ref(), is_new)?;
-    let inlines = plan_inlines(request, &mut wanted, (&revision, &facts), drafts, &actor).await?;
+    let by = (drafts, source.saves_without_effect());
+    let inlines = plan_inlines(request, &mut wanted, (&revision, &facts), by, &actor).await?;
     let mut subscription = plan_subscription(
         request,
         &revision,
@@ -3760,12 +3790,13 @@ async fn finish_plan(
 
 /// The inline comments the edit publishes, on the revision before the
 /// edit (an update doesn't move them): those of its `inline` transactions,
-/// or the actor's drafts. Their texts join the edit's.
+/// or the actor's drafts. Their texts join the edit's. `continues` when
+/// the comment form's editor continues on no effect.
 async fn plan_inlines(
     request: &ApiRequest<'_>,
     wanted: &mut Wanted,
     (revision, facts): (&Revision, &Facts),
-    drafts: bool,
+    (drafts, continues): (bool, bool),
     actor: &str,
 ) -> Result<inlines::Inlines, MethodError> {
     let planned = if drafts {
@@ -3777,22 +3808,28 @@ async fn plan_inlines(
         inlines::plan(request, revision, &wanted.inlines, actor).await?
     };
     if wanted.empty_comment && planned.planned.is_empty() {
-        // PHP's editor finds the comment without effect: alone, the form
-        // explains it in a dialog. Inline comments with pending states make
-        // an inline state transaction (`newInlineStateTransaction()`), even
-        // without effect, and the form posts no comment then: that is
-        // another of its dialogs, or an edit.
         if inline_state::has_pending(request, revision, actor).await? {
-            return Err(MethodError::Unsupported(
-                "empty comments with inline states",
-            ));
+            // Inline comments with pending states make an inline state
+            // transaction (`newInlineStateTransaction()`), and the form
+            // posts no comment then: the states are the edit, which
+            // subscribes no one. They always change (a pending state is
+            // never the new one).
+        } else if continues {
+            // PHP's editor drops the comment without effect, but only after
+            // it implied the actor's subscription (`applyImplicitCC()`), as
+            // for the edit form's empty comment; with nothing else, the
+            // revision is saved and published all the same.
+            wanted.form_comment = true;
+        } else {
+            // PHP's editor finds the comment without effect: alone, the form
+            // explains it in a dialog. Even an empty comment subscribes its
+            // author (`isCommentTransaction()`): PHP then asks whether to
+            // apply that alone.
+            if implies_subscription(&request.context.database, revision, facts, actor).await? {
+                return Err(MethodError::Unsupported(EMPTY_COMMENT_SUBSCRIBES));
+            }
+            return Err(MethodError::Unsupported(EMPTY_COMMENT));
         }
-        // Even an empty comment subscribes its author (`isCommentTransaction()`):
-        // PHP then asks whether to apply that alone.
-        if implies_subscription(&request.context.database, revision, facts, actor).await? {
-            return Err(MethodError::Unsupported(EMPTY_COMMENT_SUBSCRIBES));
-        }
-        return Err(MethodError::Unsupported(EMPTY_COMMENT));
     }
     // getLegacyRequiredCapabilities(): CAN_EDIT, or a policy exception.
     if !planned.planned.is_empty() && !can_edit(request, revision).await? {

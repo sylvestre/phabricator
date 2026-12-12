@@ -446,6 +446,7 @@ async fn comment_form<S: WebState>(
         comment: Some(comment),
         // The form's `{}`.
         metadata: json!([]),
+        continues: false,
     }))
 }
 

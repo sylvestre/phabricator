@@ -412,6 +412,7 @@ async fn publish_drafts(context: &Context, transactions: Value) -> Result<Value,
     };
     let source = Source::Web {
         remarkup_control: json!([]),
+        continues: false,
     };
     edit::apply_with_drafts(&request, None, source)
         .await

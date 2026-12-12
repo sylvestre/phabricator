@@ -37,6 +37,7 @@ pub async fn apply(request: &ApiRequest<'_>, mute: bool) -> Result<(), MethodErr
     let editor = Editor {
         source: Source::Web {
             remarkup_control: Value::Null,
+            continues: false,
         },
         drafts: false,
         acting_as: None,

@@ -415,6 +415,155 @@ async fn changing_subscribers_adds_them() {
 }
 
 #[tokio::test]
+async fn continue_posts_drop_what_has_no_effect() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let subscribe_dave = r#"[{"type":"subscriberPHIDs","value":["PHID-USER-dave"],"initialValue":[]}]"#;
+    let response = comment(&test_db, subscribe_dave, &[("comment", "")]).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    // The "Action Has No Effect" dialog has no button, but a continue post
+    // of the same stale form saves and publishes the revision with no
+    // transaction, as PHP's editor does when it continues on no effect.
+    let continued = [("comment", ""), ("__continue__", "1")];
+    let response = comment(&test_db, subscribe_dave, &continued).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(transactions(&test_db).await.len(), 1);
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CAST(dateModified AS CHAR) AS line \
+             FROM `{ns}_differential`.differential_revision WHERE id = 1"
+        )
+        .await,
+        vec![NOW.to_string()]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_worker`.worker_activetask"
+        )
+        .await,
+        vec!["2"]
+    );
+    // "Post as Comment": the subscription is dropped, the comment posted.
+    let continued = [("comment", "Ping."), ("__continue__", "1")];
+    let response = comment(&test_db, subscribe_dave, &continued).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        transactions(&test_db).await[1..],
+        [format!(
+            r#"core:comment {WEB_SOURCE} {{"remarkup.control":[],"core.groupID":"G"}}"#
+        )]
+    );
+    // `__continue__=0` is no continue post: the dialog again.
+    let response = comment(
+        &test_db,
+        subscribe_dave,
+        &[("comment", ""), ("__continue__", "0")],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "dialogs in the modern style");
+}
+
+#[tokio::test]
+async fn an_empty_comment_continued_subscribes_its_author_alone() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Dave isn't subscribed: his empty comment has no effect, his
+    // subscription has ("Action With No Effect"), which the continue post
+    // applies alone.
+    let token = csrf_token(&test_db, "PHID-USER-dave", "dave-token").await;
+    let pairs = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        ("editengine.actions", "[]"),
+        ("comment", ""),
+        ("comment_metadata", "{}"),
+        ("__continue__", "1"),
+    ];
+    let response = post(&test_db, "/differential/revision/edit/1/comment/", DAVE, &pairs).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        transactions(&test_db).await,
+        vec![format!(
+            r#"core:subscribers {WEB_SOURCE} {{"core.groupID":"G"}}"#
+        )]
+    );
+    // Again, nothing has an effect: the revision is saved all the same.
+    let response = post(&test_db, "/differential/revision/edit/1/comment/", DAVE, &pairs).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(transactions(&test_db).await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_empty_comment_publishes_pending_inline_states() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // A published inline comment of Bob's which he marked "Done" in a
+    // draft: the form posts no comment, the state is the edit.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_transaction_comment (phid, \
+               transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+               contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, \
+               isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, \
+               attributes) \
+             VALUES ('PHID-XCMT-1', 'PHID-XACT-DREV-1', 'PHID-USER-alice', 'public', \
+               'PHID-USER-alice', 1, 'Hm', '{}', 0, 1, 1, 'PHID-DREV-1', 1, 1, 1, 1, 'draft', 0, \
+               NULL, '[]')",
+        )
+        .await;
+    // Bob isn't its author: the pending state isn't his to publish, and
+    // his empty comment alone (he reviews it) is PHP's "Empty Comment" dialog.
+    let response = comment(&test_db, "[]", &[("comment", "")]).await;
+    assert_eq!(fallback_reason(&response), "dialogs in the modern style");
+    // Alice is.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.phabricator_session (userPHID, type, sessionKey, \
+               sessionStart, sessionExpires, phid, isPartial, highSecurityUntil) VALUES \
+             ('PHID-USER-alice', 'web', '{alice}', 1699000000, {expires}, 'PHID-SSSN-3', 0, \
+               NULL)",
+            alice = session_key("alice-token"),
+            expires = NOW + 29 * 86_400,
+        ))
+        .await;
+    let token = csrf_token(&test_db, "PHID-USER-alice", "alice-token").await;
+    let pairs = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        ("editengine.actions", "[]"),
+        ("comment", ""),
+        ("comment_metadata", "{}"),
+    ];
+    let response = post(
+        &test_db,
+        "/differential/revision/edit/1/comment/",
+        "phsid=alice-token; phab_ui=rust",
+        &pairs,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        transactions(&test_db).await,
+        vec![format!(
+            r#"core:inlinestate {WEB_SOURCE} {{"inline.details":{{"PHID-XCMT-1":{{"authorPHID":"PHID-USER-alice"}}}},"core.groupID":"G"}}"#
+        )]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT fixedState AS line FROM `{ns}_differential`.differential_transaction_comment"
+        )
+        .await,
+        vec!["done"]
+    );
+}
+
+#[tokio::test]
 async fn what_rust_does_not_write_goes_to_php() {
     let Some(test_db) = setup().await else {
         return;
@@ -422,7 +571,7 @@ async fn what_rust_does_not_write_goes_to_php() {
     let accept = r#"[{"type":"accept","value":true,"initialValue":null}]"#;
     for (extra, reason) in [
         (vec![("__ajax__", "true")], "a workflow request"),
-        (vec![("__preview__", "1")], "previews and confirmations"),
+        (vec![("__preview__", "1")], "previews"),
         (vec![("__csrf__", "B@nope")], "invalid CSRF tokens"),
         (
             vec![(

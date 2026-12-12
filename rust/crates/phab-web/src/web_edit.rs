@@ -21,8 +21,13 @@
 //! Comment" dialog, as a page, and so does a subscription of an author or
 //! reviewer ("Automatically Subscribed"), in the Phabricator style.
 //!
-//! Left to PHP (`421`, before writing): workflow (Ajax) requests, previews
-//! and "continue" requests, hisec posts, invalid CSRF tokens, drafts
+//! The dialogs post the form again with `__continue__`
+//! (`getPassthroughRequestParameters()`): the editor then drops what has no
+//! effect (`setContinueOnNoEffect()`), and saves and publishes the revision
+//! even when nothing is left.
+//!
+//! Left to PHP (`421`, before writing): workflow (Ajax) requests, previews,
+//! hisec posts, invalid CSRF tokens, drafts
 //! (whose subscribers raise warnings), revisions with configured edit
 //! forms, inline comments marked "done" in a draft (PHP publishes the
 //! states with the comment), drafts the editor leaves to PHP (being
@@ -123,6 +128,10 @@ pub(crate) struct CommentForm {
     pub(crate) comment: Option<String>,
     /// `comment_metadata`, decoded.
     pub(crate) metadata: Value,
+    /// Whether it is a "continue" post of a no-effect dialog
+    /// (`isContinueRequest()`: a truthy `__continue__`), whose editor
+    /// drops what has no effect.
+    pub(crate) continues: bool,
 }
 
 impl CommentForm {
@@ -142,6 +151,9 @@ impl CommentForm {
             actions,
             comment: request.str("comment").map(str::to_owned),
             metadata,
+            continues: request
+                .str("__continue__")
+                .is_some_and(|value| !value.is_empty() && value != "0"),
         })
     }
 
@@ -161,6 +173,9 @@ impl CommentForm {
         ];
         if let Some(comment) = &self.comment {
             fields.push(("comment", comment.clone()));
+        }
+        if self.continues {
+            fields.push(("__continue__", "1".to_owned()));
         }
         match &self.metadata {
             Value::Null => {}
@@ -679,6 +694,7 @@ pub(crate) async fn comment<S: WebState>(
     let empty = form.comment.as_deref().unwrap_or_default().is_empty();
     let source = Source::Web {
         remarkup_control: form.metadata,
+        continues: form.continues,
     };
     let edit = (id, transactions);
     match apply(state, viewer, edit.clone(), source.clone(), true).await {
@@ -946,10 +962,8 @@ pub(crate) async fn comment_form<S: WebState>(
     let page_headers = headers.clone();
     let request = LoginRequest::new(method, uri, headers, &body);
     check_form_post(state.as_ref(), &viewer, &request)?;
-    for name in ["__preview__", "__continue__"] {
-        if request.exists(name) {
-            return Err(PageError::Fallback("previews and confirmations"));
-        }
+    if request.exists("__preview__") {
+        return Err(PageError::Fallback("previews"));
     }
     let form = CommentForm::from_request(&request).map_err(PageError::Fallback)?;
     match comment(state.as_ref(), &viewer, id, form).await? {
@@ -1089,6 +1103,7 @@ mod tests {
             actions,
             comment: Some(comment.to_owned()),
             metadata: json!([]),
+            continues: false,
         }
     }
 
