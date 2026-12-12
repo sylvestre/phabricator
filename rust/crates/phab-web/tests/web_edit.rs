@@ -419,7 +419,8 @@ async fn continue_posts_drop_what_has_no_effect() {
     let Some(test_db) = setup().await else {
         return;
     };
-    let subscribe_dave = r#"[{"type":"subscriberPHIDs","value":["PHID-USER-dave"],"initialValue":[]}]"#;
+    let subscribe_dave =
+        r#"[{"type":"subscriberPHIDs","value":["PHID-USER-dave"],"initialValue":[]}]"#;
     let response = comment(&test_db, subscribe_dave, &[("comment", "")]).await;
     assert_eq!(response.status(), StatusCode::FOUND);
     // The "Action Has No Effect" dialog has no button, but a continue post
@@ -483,7 +484,13 @@ async fn an_empty_comment_continued_subscribes_its_author_alone() {
         ("comment_metadata", "{}"),
         ("__continue__", "1"),
     ];
-    let response = post(&test_db, "/differential/revision/edit/1/comment/", DAVE, &pairs).await;
+    let response = post(
+        &test_db,
+        "/differential/revision/edit/1/comment/",
+        DAVE,
+        &pairs,
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(
         transactions(&test_db).await,
@@ -492,7 +499,13 @@ async fn an_empty_comment_continued_subscribes_its_author_alone() {
         )]
     );
     // Again, nothing has an effect: the revision is saved all the same.
-    let response = post(&test_db, "/differential/revision/edit/1/comment/", DAVE, &pairs).await;
+    let response = post(
+        &test_db,
+        "/differential/revision/edit/1/comment/",
+        DAVE,
+        &pairs,
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(transactions(&test_db).await.len(), 1);
 }

@@ -97,6 +97,15 @@ impl Commit {
     }
 }
 
+/// The new diff of `commit` which Herald reads before it is saved, when
+/// the edit `updates` the revision to it.
+pub(super) fn herald_diff(
+    commit: Option<&Commit>,
+    updates: bool,
+) -> Option<&[(String, Changeset)]> {
+    commit.filter(|_| updates).and_then(Commit::changesets)
+}
+
 /// The planned close, which writes once the commit's diff is saved.
 pub struct PlannedClose {
     plan: Plan,

@@ -109,7 +109,10 @@ impl WebUser {
     ) -> Result<(), PageError> {
         match self.require_application(state, class).await {
             Err(PageError::PolicyDenied) => {
-                Err(crate::error_pages::application_view_rejection(state, class, controller()).await)
+                Err(
+                    crate::error_pages::application_view_rejection(state, class, controller())
+                        .await,
+                )
             }
             other => other,
         }

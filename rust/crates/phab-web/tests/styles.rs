@@ -286,12 +286,10 @@ async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
     test_db.drop_databases().await;
 }
 
-#[tokio::test]
-async fn error_pages_render_in_both_styles() {
-    let Some(test_db) = setup().await else {
-        return;
-    };
-    insert_people_and_projects(&test_db).await;
+/// The people and projects of [`insert_people_and_projects()`], and
+/// project 3, which no one sees.
+async fn insert_secret_project(test_db: &TestDatabase) {
+    insert_people_and_projects(test_db).await;
     test_db
         .execute(
             "INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
@@ -302,6 +300,14 @@ async fn error_pages_render_in_both_styles() {
                'project', 'blue', 'k', 0, 0, 0, 'c', 0, 'k003', '{}', 'default', 'secret')",
         )
         .await;
+}
+
+#[tokio::test]
+async fn error_pages_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_secret_project(&test_db).await;
 
     // `Aphront404Response`: its dialog in a page of no application.
     let response = get(&test_db, "/D99", Some(ALICE)).await;
@@ -384,6 +390,15 @@ async fn error_pages_render_in_both_styles() {
         "a page without its Phabricator style"
     );
 
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn extended_and_space_rejections_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_secret_project(&test_db).await;
     // A revision whose policy alice passes, in a repository she can't
     // see (an extended policy): rejected with its own view policy and
     // special rules (`didRejectResult()`).
@@ -449,7 +464,9 @@ async fn error_pages_render_in_both_styles() {
         .await;
     let page = text(get(&test_db, "/project/view/3/", Some(ALICE)).await).await;
     assert!(
-        page.contains("<li class=\"remarkup-list-item\">Members of a project can always view it.</li>"),
+        page.contains(
+            "<li class=\"remarkup-list-item\">Members of a project can always view it.</li>"
+        ),
         "{page}"
     );
     test_db.drop_databases().await;

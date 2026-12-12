@@ -447,7 +447,11 @@ async fn rejected_policy(request: &ApiRequest<'_>, row: &DiffRow) -> Result<Stri
     // ("<bad-ref>") goes to PHP.
     let repository_policy = if passed.first().copied().unwrap_or(true) {
         let repository = row.repository_phid.as_deref().ok_or_else(hidden)?;
-        Some(repository_view_policy(database, repository).await?.ok_or_else(hidden)?)
+        Some(
+            repository_view_policy(database, repository)
+                .await?
+                .ok_or_else(hidden)?,
+        )
     } else {
         None
     };

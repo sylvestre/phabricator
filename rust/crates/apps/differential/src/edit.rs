@@ -3664,8 +3664,8 @@ async fn plan_wanted(
     let (mut revision, mut facts, old_texts) =
         load_target(request, &mut wanted, is_new, &actor).await?;
     ai_change::check_readable(wanted.ai_change.as_ref(), is_new)?;
-    let by = (drafts, source.saves_without_effect());
-    let inlines = plan_inlines(request, &mut wanted, (&revision, &facts), by, &actor).await?;
+    let by = (drafts, source.saves_without_effect(), actor.as_str());
+    let inlines = plan_inlines(request, &mut wanted, (&revision, &facts), by).await?;
     let mut subscription = plan_subscription(
         request,
         &revision,
@@ -3700,7 +3700,6 @@ async fn plan_wanted(
     let (links, file_edit) =
         plan_remarkup(request, finder, (&wanted, &revision), &old_texts).await?;
     let commit_link = close_by_commit::plan_link(request, &revision, commit.as_ref()).await?;
-    let (wrong, wrong_builds) = close_by_commit::plan_warnings(&wanted);
     let mute = mute::plan(&wanted, &mut facts, &actor)?;
     let policy_edits = policies::plan(request, &wanted, (&mut revision, &facts)).await?;
     // The update's internal effects come after every check of the edit.
@@ -3713,6 +3712,7 @@ async fn plan_wanted(
     )
     .await?;
     let early = close_by_commit::early_properties(&wanted);
+    let wrong_builds = close_by_commit::plan_warnings(&wanted);
     let properties = final_properties(&facts, update.as_ref(), (early, property_edits))?;
     let status = plan_status(request, &mut revision);
     let actions = Actions {
@@ -3731,19 +3731,15 @@ async fn plan_wanted(
         inline_state,
         custom_fields: custom,
         ai_change,
-        wrong,
-        wrong_builds,
+        wrong: wrong_builds.0,
+        wrong_builds: wrong_builds.1,
         commit_edge: commit_link.as_ref().map(|link| link.phid.clone()),
         commit_close: commit.as_ref().map(close_by_commit::Commit::close_metadata),
         mute,
         policies: policy_edits,
         commandeer,
     };
-    // Herald reads the new diff of a commit before it is saved.
-    let diff = commit
-        .as_ref()
-        .filter(|_| actions.update.is_some())
-        .and_then(close_by_commit::Commit::changesets);
+    let diff = close_by_commit::herald_diff(commit.as_ref(), actions.update.is_some());
     let parts = Parts {
         dropped: std::mem::take(&mut wanted.dropped),
         source,
@@ -3859,8 +3855,7 @@ async fn plan_inlines(
     request: &ApiRequest<'_>,
     wanted: &mut Wanted,
     (revision, facts): (&Revision, &Facts),
-    (drafts, continues): (bool, bool),
-    actor: &str,
+    (drafts, continues, actor): (bool, bool, &str),
 ) -> Result<inlines::Inlines, MethodError> {
     let planned = if drafts {
         let planned = inlines::drafts(request, revision, actor).await?;
