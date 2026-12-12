@@ -768,7 +768,7 @@ async fn revision_state(test_db: &TestDatabase, id: i64) -> (String, Vec<String>
 }
 
 /// moz-phab's `--wip` creations: "Plan Changes" last, after the diff and
-/// the parents, without reviewers. The draft's changes are planned; it
+/// the parents, with or without reviewers. The draft's changes are planned; it
 /// still doesn't broadcast.
 #[tokio::test]
 async fn creates_wip_revisions_like_moz_phab() {
@@ -833,30 +833,39 @@ async fn creates_wip_revisions_like_moz_phab() {
         "{transactions:?}"
     );
 
-    // "Plan Changes" before the parents, or with reviewers, is left to PHP.
+    // "Plan Changes" before the parents is left to PHP.
     test_db
         .execute(
             "UPDATE `{ns}_differential`.differential_diff SET revisionID = NULL WHERE id = 101",
         )
         .await;
-    for params in [
-        creation(&[
-            plan.clone(),
-            json!({"type": "parents.add", "value": ["PHID-DREV-2"]}),
-        ]),
-        creation(&[
-            json!({"type": "reviewers.add", "value": ["PHID-USER-bob"]}),
-            plan.clone(),
-        ]),
-    ] {
-        assert!(
-            matches!(
-                edit(&context, ALICE, params.clone()).await,
-                Response::Fallback(_)
-            ),
-            "{params}"
-        );
-    }
+    let params = creation(&[
+        plan.clone(),
+        json!({"type": "parents.add", "value": ["PHID-DREV-2"]}),
+    ]);
+    assert!(
+        matches!(
+            edit(&context, ALICE, params.clone()).await,
+            Response::Fallback(_)
+        ),
+        "{params}"
+    );
+
+    // With reviewers: the new revision's changes are planned, its reviewers
+    // added.
+    let params = creation(&[
+        json!({"type": "reviewers.add", "value": ["PHID-USER-bob"]}),
+        plan.clone(),
+    ]);
+    answer(edit(&context, ALICE, params).await);
+    let (state, transactions, _) = revision_state(&test_db, 5).await;
+    assert!(state.starts_with("changes-planned "), "{state}");
+    assert!(
+        transactions
+            .iter()
+            .any(|row| row.starts_with("differential.revision.reviewers")),
+        "{transactions:?}"
+    );
 }
 
 /// moz-phab's `--wip` update of a revision whose changes aren't planned:

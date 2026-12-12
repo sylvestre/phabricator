@@ -683,8 +683,7 @@ fn check_creation(wanted: &Wanted) -> Result<(), MethodError> {
 /// [`check_creation()`] puts last, "Request Review" with more than other
 /// actions, texts, custom fields and a new diff (moz-phab's update of a
 /// revision which isn't under review), reviews with a reviewer edit (both
-/// change reviewers), a new revision's reviewers with an author action,
-/// and closing with another action on the review.
+/// change reviewers), and closing with a new diff.
 /// Several reviews and actions of the revision group are validated
 /// against the revision before the edit and applied in order
 /// ([`plan_review_actions()`]), without a new diff, closing or a stack
@@ -698,7 +697,7 @@ fn check_combination(wanted: &Wanted, is_new: bool) -> Result<(), MethodError> {
     let authors = &wanted.author_actions;
     let requests_review = authors.contains(&AuthorAction::RequestReview);
     let several = wanted.reviews.len() + authors.len() > 1;
-    if several && (has(Action::Update) || has(Action::Close) || has(Action::Stack)) {
+    if several && (has(Action::Update) || has(Action::Stack)) {
         return Err(MethodError::Unsupported("several actions"));
     }
     let with_request = |action: &Action| {
@@ -716,9 +715,23 @@ fn check_combination(wanted: &Wanted, is_new: bool) -> Result<(), MethodError> {
         return Err(MethodError::Unsupported("several actions"));
     }
     // Commandeering swaps the author and the actor among the reviewers,
-    // with a new title or new texts.
-    let with_commandeer =
-        |action: &Action| matches!(action, Action::Commandeer | Action::Title | Action::Text(_));
+    // with a new title or new texts, subscribers, tags, custom fields or
+    // muting, which neither the author nor the reviewers change. With
+    // reviews, other revision actions or reviewer edits, PHP writes two
+    // reviewer transactions whose old values it computed before either
+    // applies; with a new diff, the swap's reviewers lose their reviews.
+    let with_commandeer = |action: &Action| {
+        matches!(
+            action,
+            Action::Commandeer
+                | Action::Title
+                | Action::Text(_)
+                | Action::Subscribers
+                | Action::Projects
+                | Action::Custom(_)
+                | Action::Mute
+        )
+    };
     if has(Action::Commandeer) && !wanted.order.iter().all(with_commandeer) {
         return Err(MethodError::Unsupported("several actions"));
     }
@@ -730,8 +743,11 @@ fn check_combination(wanted: &Wanted, is_new: bool) -> Result<(), MethodError> {
     {
         return Err(MethodError::Unsupported("several actions"));
     }
-    let acts = reviews || !authors.is_empty() || has(Action::Reviewers);
-    if has(Action::Close) && (acts || has(Action::Update)) {
+    // Closing is validated against the revision before the edit with the
+    // other revision actions and sets the status in order
+    // ([`plan_review_actions()`]); with a new diff, PHP closes the revision
+    // with the diff's reviews voided.
+    if has(Action::Close) && has(Action::Update) {
         return Err(MethodError::Unsupported("several actions"));
     }
     // A new diff voids reviews, which actions on reviewers would see; a
@@ -743,7 +759,7 @@ fn check_combination(wanted: &Wanted, is_new: bool) -> Result<(), MethodError> {
     let plans_changes = authors == &[AuthorAction::PlanChanges];
     let changes_reviewers = reviews || (!authors.is_empty() && !requests_review && !plans_changes);
     if (has(Action::Stack) && !is_new)
-        || (has(Action::Reviewers) && (reviews || (is_new && !authors.is_empty())))
+        || (has(Action::Reviewers) && reviews)
         || (has(Action::Update) && changes_reviewers && !is_new)
     {
         return Err(MethodError::Unsupported("several actions"));
@@ -2492,17 +2508,15 @@ async fn check_author_action(
     Ok(())
 }
 
-/// `DifferentialRevisionCloseTransaction`, once PHP's validation passes
-/// (unless a commit closes the revision, whatever its state): it publishes
-/// the revision, records whether it was accepted, and makes it broadcast
-/// (T13300). Returns the properties it sets. Closing a draft broadcasts it
-/// for the first time, which is left to PHP.
-async fn plan_close(
+/// `validateAction()` of "Close", against the revision before the edit
+/// (PHP's refusals are left to PHP, which explains them), and its
+/// capability.
+async fn check_close(
     request: &ApiRequest<'_>,
-    revision: &mut Revision,
+    revision: &Revision,
     facts: &Facts,
-    (actor, by_commit): (&str, bool),
-) -> Result<Vec<(String, Value)>, MethodError> {
+    actor: &str,
+) -> Result<(), MethodError> {
     let is_author = revision
         .author_phid
         .as_ref()
@@ -2513,8 +2527,7 @@ async fn plan_close(
             .config
             .value("differential.always-allow-close")
             .is_some_and(php::is_truthy);
-    let was_accepted = revision.status == "accepted";
-    if !by_commit && (revision.is_closed() || !was_accepted || !allowed) {
+    if revision.is_closed() || revision.status != "accepted" || !allowed {
         return Err(MethodError::Unsupported("closes PHP refuses"));
     }
     if !facts.should_broadcast {
@@ -2523,6 +2536,23 @@ async fn plan_close(
     if !can_edit(request, revision).await? {
         return Err(MethodError::Unsupported("edits the actor may not make"));
     }
+    Ok(())
+}
+
+/// "Close" of a commit closing the revision, whatever its state
+/// (`getIsCloseByCommit()`): the properties it sets.
+async fn plan_close_by_commit(
+    request: &ApiRequest<'_>,
+    revision: &mut Revision,
+    facts: &Facts,
+) -> Result<Vec<(String, Value)>, MethodError> {
+    if !facts.should_broadcast {
+        return Err(MethodError::Unsupported("closes of drafts"));
+    }
+    if !can_edit(request, revision).await? {
+        return Err(MethodError::Unsupported("edits the actor may not make"));
+    }
+    let was_accepted = revision.status == "accepted";
     "published".clone_into(&mut revision.status);
     Ok(vec![
         ("wasAcceptedBeforeClose".to_owned(), json!(was_accepted)),
@@ -3336,7 +3366,12 @@ type ReviewActions = (
     Vec<PlannedReview>,
     (Vec<PlannedAuthor>, Option<PlannedVoid>),
     Option<Commandeer>,
+    Option<ActorClose>,
 );
+
+/// "Close Revision" of the actor: its transaction and the properties it
+/// sets.
+type ActorClose = (String, PropertyEdits);
 
 /// "Commandeer Revision", once PHP's validation passes (refusals are left
 /// to PHP, which explains them): the actor becomes the author, and the
@@ -3376,11 +3411,12 @@ async fn plan_commandeer(
 /// edit, and computes the reviewers each review acts as then
 /// (`adjustTransactionValues()`), before it applies them in order: each
 /// review writes its reviewers' rows as the previous ones left them.
+/// The actor's "Close" (not a commit's, `by_commit`) is one of them.
 async fn plan_review_actions(
     request: &ApiRequest<'_>,
     wanted: &Wanted,
     (revision, facts): (&mut Revision, &mut Facts),
-    actor: &str,
+    (actor, by_commit): (&str, bool),
 ) -> Result<ReviewActions, MethodError> {
     let mut authorities = Vec::new();
     for review in &wanted.reviews {
@@ -3391,6 +3427,11 @@ async fn plan_review_actions(
         let before = (&*revision, facts.should_broadcast);
         check_author_action(request, *action, before, (actor, wanted.from_web)).await?;
     }
+    let closes = wanted.close && !by_commit;
+    if closes {
+        check_close(request, revision, facts, actor).await?;
+    }
+    let mut close = None;
     let old_status = revision.status.clone();
     let (mut reviews, mut authors, mut void) = (Vec::new(), Vec::new(), None);
     for action in &wanted.order {
@@ -3411,6 +3452,17 @@ async fn plan_review_actions(
                 authors.push(planned);
                 void = void.or(voids);
             }
+            // applyInternalEffects(): whether the revision was accepted is
+            // read as the actions before left it.
+            Action::Close if closes => {
+                let was_accepted = revision.status == "accepted";
+                "published".clone_into(&mut revision.status);
+                let properties = vec![
+                    ("wasAcceptedBeforeClose".to_owned(), json!(was_accepted)),
+                    ("draft.broadcast".to_owned(), json!(true)),
+                ];
+                close = Some((transaction_phid(), properties));
+            }
             _ => {}
         }
     }
@@ -3419,7 +3471,7 @@ async fn plan_review_actions(
     } else {
         None
     };
-    Ok((reviews, (authors, void), commandeer))
+    Ok((reviews, (authors, void), commandeer, close))
 }
 
 /// The inline state, closing, buildable status and AI change
@@ -3441,6 +3493,7 @@ async fn plan_states(
     (revision, facts): (&mut Revision, &Facts),
     (actor, is_new): (&str, bool),
     (source, commit): (&Source, Option<&close_by_commit::Commit>),
+    close: Option<ActorClose>,
 ) -> Result<StateEdits, MethodError> {
     // An inline state requires CAN_EDIT (`getLegacyRequiredCapabilities()`),
     // even without effect.
@@ -3467,13 +3520,16 @@ async fn plan_states(
     if wanted.author_actions.contains(&AuthorAction::RequestReview) {
         properties.push(("draft.broadcast".to_owned(), json!(true)));
     }
-    let close = match commit {
+    let close = match (commit, close) {
         // Closing a closed revision has no effect.
-        Some(commit) if commit.was_closed => None,
-        _ if wanted.close => {
-            let by_commit = commit.is_some();
-            properties.extend(plan_close(request, revision, facts, (actor, by_commit)).await?);
+        (Some(commit), _) if commit.was_closed => None,
+        (Some(_), _) if wanted.close => {
+            properties.extend(plan_close_by_commit(request, revision, facts).await?);
             Some(transaction_phid())
+        }
+        (_, Some((phid, edits))) => {
+            properties.extend(edits);
+            Some(phid)
         }
         _ => None,
     };
@@ -3613,14 +3669,16 @@ async fn plan_wanted(
         &actor,
     )
     .await?;
-    let (reviews, (author_actions, void), commandeer) =
-        plan_review_actions(request, &wanted, (&mut revision, &mut facts), &actor).await?;
+    let by = (actor.as_str(), commit.is_some());
+    let (reviews, (author_actions, void), commandeer, close) =
+        plan_review_actions(request, &wanted, (&mut revision, &mut facts), by).await?;
     let (inline_state, close, buildable, ai_change, property_edits) = plan_states(
         request,
         &mut wanted,
         (&mut revision, &facts),
         (&actor, is_new),
         (&source, commit.as_ref()),
+        close,
     )
     .await?;
     let (title, texts) = plan_fields(request, &wanted, &mut revision, &old_texts).await?;

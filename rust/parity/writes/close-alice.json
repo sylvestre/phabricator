@@ -1,0 +1,14 @@
+[
+  {"name": "close D2 and plan changes", "method": "differential.revision.edit", "params": {"objectIdentifier": "D2", "transactions": [{"type": "close", "value": true}, {"type": "plan-changes", "value": true}]}},
+  {"name": "plan changes on D2 and close it (not accepted when it closes)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D2", "transactions": [{"type": "plan-changes", "value": true}, {"type": "close", "value": true}]}},
+  {"name": "close D2 and abandon it", "method": "differential.revision.edit", "params": {"objectIdentifier": "D2", "transactions": [{"type": "close", "value": true}, {"type": "abandon", "value": true}]}},
+  {"name": "abandon D2 and close it, with a comment", "method": "differential.revision.edit", "params": {"objectIdentifier": "D2", "transactions": [{"type": "abandon", "value": true}, {"type": "close", "value": true}, {"type": "comment", "value": "Landed after all."}]}},
+  {"name": "close D2 and add dave as reviewer", "method": "differential.revision.edit", "params": {"objectIdentifier": "D2", "transactions": [{"type": "close", "value": true}, {"type": "reviewers.add", "value": ["PHID-USER-5fhrwkaff4cbtd44svtw"]}]}},
+  {"name": "add dave as reviewer of D2 and close it", "method": "differential.revision.edit", "params": {"objectIdentifier": "D2", "transactions": [{"type": "reviewers.add", "value": ["PHID-USER-5fhrwkaff4cbtd44svtw"]}, {"type": "close", "value": true}]}},
+  {"name": "close D2 and remove admin as reviewer", "method": "differential.revision.edit", "params": {"objectIdentifier": "D2", "transactions": [{"type": "close", "value": true}, {"type": "reviewers.remove", "value": ["PHID-USER-p2ejxxxls4jnndhjs4qb"]}]}},
+  {"name": "close D2 with a comment and subscribe dave", "method": "differential.revision.edit", "params": {"objectIdentifier": "D2", "transactions": [{"type": "close", "value": true}, {"type": "subscribers.add", "value": ["PHID-USER-5fhrwkaff4cbtd44svtw"]}, {"type": "comment", "value": "Landed."}]}},
+  {"name": "close D2 and request review (left to PHP)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D2", "transactions": [{"type": "close", "value": true}, {"type": "request-review", "value": true}]}},
+  {"name": "close D1 (needs review) and plan changes", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "close", "value": true}, {"type": "plan-changes", "value": true}]}},
+  {"name": "close D2 and commandeer it (own revision)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D2", "transactions": [{"type": "close", "value": true}, {"type": "commandeer", "value": true}]}},
+  {"name": "close D3 (not alice's) and accept it", "method": "differential.revision.edit", "params": {"objectIdentifier": "D3", "transactions": [{"type": "close", "value": true}, {"type": "accept", "value": true}]}}
+]

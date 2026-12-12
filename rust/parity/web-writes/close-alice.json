@@ -1,0 +1,5 @@
+[
+  {"name": "web: close D2 and add dave as reviewer", "path": "/differential/revision/edit/2/comment/", "fields": {"editengine.actions": [{"type": "close", "value": true, "initialValue": null}, {"type": "reviewers", "value": ["PHID-USER-p2ejxxxls4jnndhjs4qb", "PHID-USER-5fhrwkaff4cbtd44svtw"], "initialValue": ["PHID-USER-p2ejxxxls4jnndhjs4qb"]}], "comment": "", "comment_metadata": "{}"}},
+  {"name": "web: close D2 and plan changes, with a comment", "path": "/differential/revision/edit/2/comment/", "fields": {"editengine.actions": [{"type": "close", "value": true, "initialValue": null}, {"type": "plan-changes", "value": true, "initialValue": null}], "comment": "Landed, more to come.", "comment_metadata": "{}"}},
+  {"name": "web: close D2 and subscribe dave", "path": "/differential/revision/edit/2/comment/", "fields": {"editengine.actions": [{"type": "close", "value": true, "initialValue": null}, {"type": "subscriberPHIDs", "value": ["PHID-USER-5fhrwkaff4cbtd44svtw"], "initialValue": []}], "comment": "", "comment_metadata": "{}"}}
+]
