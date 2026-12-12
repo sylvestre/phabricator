@@ -370,8 +370,19 @@ async fn closes_revisions_with_commits() {
     );
 
     // Again, now that the revision is published: the edge is there, the
-    // update and the close have no effect, so nothing is: left to PHP.
+    // update and the close have no effect. The editor continues on no
+    // effect: the revision is saved and published with no transaction.
+    let count = "SELECT COUNT(*) AS value FROM `{ns}_differential`.differential_transaction";
+    let before = values(&test_db, count).await;
     let id = schedule(&test_db, &close_task()).await;
-    assert!(run(&test_db, id).await.is_none());
+    assert!(run(&test_db, id).await.is_some());
+    assert_eq!(values(&test_db, count).await, before);
+    let publish = values(
+        &test_db,
+        "SELECT COUNT(*) AS value FROM `{ns}_worker`.worker_activetask WHERE objectPHID = \
+         'PHID-DREV-1' AND taskClass = 'PhabricatorApplicationTransactionPublishWorker'",
+    )
+    .await;
+    assert_eq!(publish, ["2"]);
     test_db.drop_databases().await;
 }

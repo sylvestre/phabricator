@@ -20,10 +20,14 @@
 //! ([`CommitUpdate::Unsaved`]), and the publish task carries
 //! `changedPriorToCommitURI`.
 //!
+//! A close of nothing with an effect (a closed revision which has the
+//! commit already) saves the revision, runs Herald and queues the publish
+//! task with no transaction, as the editor continues on no effect.
+//!
 //! Left to PHP, besides what the editor leaves to it: closing drafts
 //! (their first broadcast), `differential.close-on-accept` (accepted
-//! revisions are closed then), commits whose inverse edit isn't ported
-//! ([`super::commits`]), and closes of nothing with an effect.
+//! revisions are closed then), and commits whose inverse edit isn't ported
+//! ([`super::commits`]).
 
 use phab_conduit::{Context, MethodError};
 use phab_core::php;

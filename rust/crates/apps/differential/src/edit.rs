@@ -158,15 +158,20 @@ impl Source {
 
     /// Whether an edit of nothing with an effect is still saved, Herald
     /// run and published, as PHP's editor does when it continues on no
-    /// effect (`setContinueOnNoEffect(true)`): Conduit's and the edit
-    /// form's. The daemons' edits without effect are left to PHP.
+    /// effect (`setContinueOnNoEffect(true)`): Conduit's, the edit
+    /// form's, the comment form's continue posts, and the daemons' (a
+    /// commit closing a revision which has the commit already;
+    /// Harbormaster publishes no status the revision has).
     fn saves_without_effect(&self) -> bool {
         matches!(
             self,
-            Self::Conduit | Self::EditForm | Self::Web {
-                continues: true,
-                ..
-            }
+            Self::Conduit
+                | Self::EditForm
+                | Self::Daemon
+                | Self::Web {
+                    continues: true,
+                    ..
+                }
         )
     }
 
