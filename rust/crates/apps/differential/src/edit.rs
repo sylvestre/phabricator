@@ -1005,7 +1005,7 @@ impl Facts {
             old_recipients: (Vec::new(), Vec::new()),
             first_broadcast: false,
             properties,
-                inserted_reviewers: Vec::new(),
+            inserted_reviewers: Vec::new(),
         };
         facts.old_recipients = mail_recipients(revision, &facts);
         Ok(facts)
@@ -1816,6 +1816,9 @@ struct Plan {
     worker_data: Value,
     /// The list edits dropped as without effect, with their description.
     dropped: Vec<(Action, &'static str)>,
+    /// A preview's transactions: those the write would save on the
+    /// revision, kept instead of saved.
+    capture: Option<std::sync::Mutex<Vec<PreviewTransaction>>>,
 }
 
 /// `HeraldEngine::loadAndApplyRules()` and the effects, without writing.
@@ -3421,6 +3424,10 @@ enum ReviewerEdit {
 /// reviewers are those before the edit and which voids the rows which
 /// aren't voided at its place, a review before it included. Every review
 /// acts on the new diff, the active one once the internal effects apply.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the actions in PHP's order, each with its effect, in one loop"
+)]
 async fn plan_review_actions(
     request: &ApiRequest<'_>,
     wanted: &Wanted,
@@ -3921,6 +3928,7 @@ async fn finish_plan(
         herald_remembered: published.herald_remembered,
         revision,
         dropped: parts.dropped,
+        capture: None,
     })
 }
 
@@ -3993,6 +4001,22 @@ async fn insert_transaction_on(
     connection: &mut phab_db::sqlx::MySqlConnection,
     (phid, kind, old, new, metadata): (&str, &str, &str, &str, &str),
 ) -> Result<(), MethodError> {
+    if let Some(capture) = &plan.capture
+        && object == plan.revision.phid.as_str()
+    {
+        capture
+            .lock()
+            .map_err(MethodError::internal)?
+            .push(PreviewTransaction {
+                phid: phid.to_owned(),
+                kind: kind.to_owned(),
+                old: old.to_owned(),
+                new: new.to_owned(),
+                metadata: metadata.to_owned(),
+                comment: None,
+            });
+        return Ok(());
+    }
     let database = &request.context.database;
     let table = match Phid::new(object).phid_type() {
         PhidType::COMMIT => database.table("audit", "audit_transaction"),
@@ -4116,32 +4140,7 @@ async fn write(request: &ApiRequest<'_>, plan: &mut Plan) -> Result<(), MethodEr
     }
     let plan = &*plan;
     let revision = &plan.revision;
-    let metadata = group_metadata(plan, json!({}));
-    if let Some(phid) = &plan.create {
-        let row = (phid.as_str(), "core:create", "null", "null", &*metadata);
-        insert_transaction(request, plan, connection, row).await?;
-    }
-    // In the order PHP saves them (`applied_order()`): an implicit CC
-    // first, the actions with the stack's edge, then a subscription of
-    // mentions alone and the remarkup's edges. The edge transactions are
-    // saved with the others, before the comment; the edges and the inverse
-    // edits come with the external effects.
-    let subscription = plan.subscription.as_ref();
-    if let Some(subscription) = subscription.filter(|subscription| subscription.first) {
-        write_subscription(request, plan, subscription, &metadata, connection).await?;
-    }
-    write_actions(request, plan, &metadata, connection).await?;
-    let (_, remarkup) = plan.actions.split_links(&plan.links);
-    if let Some(subscription) = subscription.filter(|subscription| !subscription.first) {
-        write_subscription(request, plan, subscription, &metadata, connection).await?;
-    }
-    for (link, _) in remarkup {
-        write_link_transaction(request, plan, link, connection).await?;
-    }
-    if let Some(edit) = &plan.file_edit {
-        files::write(request, plan, edit, connection).await?;
-    }
-    write_comments(request, plan, &metadata, connection).await?;
+    write_transactions(request, plan, connection).await?;
     let mut links: Vec<&Link> = plan.links.iter().map(|(link, _)| link).collect();
     links.extend(plan.commit_link.iter().map(|(link, _)| link));
     links.extend(plan.actions.mute.iter());
@@ -4208,6 +4207,42 @@ async fn write(request: &ApiRequest<'_>, plan: &mut Plan) -> Result<(), MethodEr
     herald_actions::write(request, plan, transcript_id, connection).await?;
     queue_publishing(request, plan, connection).await?;
     transaction.commit().await?;
+    Ok(())
+}
+
+/// The transactions of the edit with their effects, up to the comments, in
+/// the order PHP saves them.
+async fn write_transactions(
+    request: &ApiRequest<'_>,
+    plan: &Plan,
+    connection: &mut phab_db::sqlx::MySqlConnection,
+) -> Result<(), MethodError> {
+    let metadata = group_metadata(plan, json!({}));
+    if let Some(phid) = &plan.create {
+        let row = (phid.as_str(), "core:create", "null", "null", &*metadata);
+        insert_transaction(request, plan, connection, row).await?;
+    }
+    // In the order PHP saves them (`applied_order()`): an implicit CC
+    // first, the actions with the stack's edge, then a subscription of
+    // mentions alone and the remarkup's edges. The edge transactions are
+    // saved with the others, before the comment; the edges and the inverse
+    // edits come with the external effects.
+    let subscription = plan.subscription.as_ref();
+    if let Some(subscription) = subscription.filter(|subscription| subscription.first) {
+        write_subscription(request, plan, subscription, &metadata, connection).await?;
+    }
+    write_actions(request, plan, &metadata, connection).await?;
+    let (_, remarkup) = plan.actions.split_links(&plan.links);
+    if let Some(subscription) = subscription.filter(|subscription| !subscription.first) {
+        write_subscription(request, plan, subscription, &metadata, connection).await?;
+    }
+    for (link, _) in remarkup {
+        write_link_transaction(request, plan, link, connection).await?;
+    }
+    if let Some(edit) = &plan.file_edit {
+        files::write(request, plan, edit, connection).await?;
+    }
+    write_comments(request, plan, &metadata, connection).await?;
     Ok(())
 }
 
@@ -4793,6 +4828,20 @@ async fn write_comment(
     metadata: &str,
     connection: &mut phab_db::sqlx::MySqlConnection,
 ) -> Result<(), MethodError> {
+    if let Some(capture) = &plan.capture {
+        capture
+            .lock()
+            .map_err(MethodError::internal)?
+            .push(PreviewTransaction {
+                phid: phid.to_owned(),
+                kind: "core:comment".to_owned(),
+                old: "null".to_owned(),
+                new: "null".to_owned(),
+                metadata: metadata.to_owned(),
+                comment: Some((comment_phid.to_owned(), text.to_owned())),
+            });
+        return Ok(());
+    }
     let database = &request.context.database;
     let now = request.now;
     let revision = &plan.revision;
@@ -5184,6 +5233,62 @@ pub async fn apply_with_drafts(
     let mut plan = plan(request, files, Editor::of_request(source, true)).await?;
     write(request, &mut plan).await?;
     Ok(result(&plan))
+}
+
+/// A transaction of a comment form's preview, as the edit would save it
+/// on the revision: its PHID, type, old and new values and metadata
+/// (encoded), and for the comment, its PHID and text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewTransaction {
+    /// The transaction's PHID, which PHP's preview doesn't have.
+    pub phid: String,
+    /// `transactionType`.
+    pub kind: String,
+    /// `oldValue`, encoded.
+    pub old: String,
+    /// `newValue`, encoded.
+    pub new: String,
+    /// `metadata`, encoded.
+    pub metadata: String,
+    /// The comment's PHID and text.
+    pub comment: Option<(String, String)>,
+}
+
+/// The transactions PHP's comment form previews
+/// (`applyTransactions()` with `setIsPreview()`): those
+/// [`apply_with_drafts()`] would save on the revision before the status
+/// one, in order, without the effects which come after (the status, the
+/// edges' inverse edits, Herald, publishing). The edit runs in a database
+/// transaction which is rolled back, its transactions and comment kept
+/// instead of saved: nothing is written. A preview continues on no effect
+/// (`filterTransactions()`) and an empty comment alone previews nothing.
+/// Previews of draft inline comments (PHP draws them apart, with
+/// `PHUIDiffInlineCommentPreviewListView`), of new diffs, new revisions
+/// and file references are left to PHP.
+pub async fn preview(
+    request: &ApiRequest<'_>,
+    files: Option<FileFinder>,
+    source: Source,
+) -> Result<Vec<PreviewTransaction>, MethodError> {
+    let mut plan = match plan(request, files, Editor::of_request(source, true)).await {
+        Ok(plan) => plan,
+        Err(MethodError::Unsupported(EMPTY_COMMENT)) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    if !plan.inlines.planned.is_empty() {
+        return Err(MethodError::Unsupported("previews of inline comments"));
+    }
+    if plan.create.is_some() || plan.actions.update.is_some() || plan.file_edit.is_some() {
+        return Err(MethodError::Unsupported(
+            "previews of new diffs, revisions and file references",
+        ));
+    }
+    plan.capture = Some(std::sync::Mutex::new(Vec::new()));
+    let mut transaction = request.context.database.pool().begin().await?;
+    write_transactions(request, &plan, &mut transaction).await?;
+    transaction.rollback().await?;
+    let captured = plan.capture.take().unwrap_or_default();
+    captured.into_inner().map_err(MethodError::internal)
 }
 
 /// What PHP's comment form finds without effect in the edit

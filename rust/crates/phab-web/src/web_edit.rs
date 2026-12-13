@@ -887,6 +887,27 @@ pub(crate) fn check_form_post<S: WebState>(
     Ok(())
 }
 
+/// [`check_form_post()`] of a comment form's preview, an Ajax form post;
+/// previews without Ajax (which PHP answers with a redirect) are left to
+/// PHP.
+fn check_preview_post<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<(), PageError> {
+    if !request.is_post() || !request.exists("__form__") || request.exists("__hisec__") {
+        return Err(PageError::Fallback("requests which aren't form posts"));
+    }
+    if !request.exists("__ajax__") || request.exists("__wflow__") {
+        return Err(PageError::Fallback("previews without Ajax"));
+    }
+    let token = request.str("__csrf__").unwrap_or_default();
+    if !viewer.is_valid_csrf_token(token, state.now())? {
+        return Err(PageError::Fallback("invalid CSRF tokens"));
+    }
+    Ok(())
+}
+
 /// The PHIDs a tokenizer field posts (`AphrontPHIDListHTTPParameterType`):
 /// `key[]` values, or a comma-separated `key`.
 fn posted_phids(request: &LoginRequest, key: &str) -> Vec<String> {
@@ -961,10 +982,24 @@ pub(crate) async fn comment_form<S: WebState>(
         .ok_or(PageError::Fallback("unusual revision IDs"))?;
     let page_headers = headers.clone();
     let request = LoginRequest::new(method, uri, headers, &body);
-    check_form_post(state.as_ref(), &viewer, &request)?;
-    if request.exists("__preview__") {
-        return Err(PageError::Fallback("previews"));
+    // `isPreviewRequest()`: a truthy `__preview__`, which the form posts
+    // with Ajax.
+    if request
+        .str("__preview__")
+        .is_some_and(|value| !value.is_empty() && value != "0")
+    {
+        check_preview_post(state.as_ref(), &viewer, &request)?;
+        let form = CommentForm::from_request(&request).map_err(PageError::Fallback)?;
+        return Box::pin(preview(
+            state.as_ref(),
+            &viewer,
+            (&page_headers, &request),
+            id,
+            form,
+        ))
+        .await;
     }
+    check_form_post(state.as_ref(), &viewer, &request)?;
     let form = CommentForm::from_request(&request).map_err(PageError::Fallback)?;
     match comment(state.as_ref(), &viewer, id, form).await? {
         Posted::Saved => Ok(back(state.as_ref(), request, id)),
@@ -976,6 +1011,270 @@ pub(crate) async fn comment_form<S: WebState>(
             no_effect_dialog(state.as_ref(), &viewer, page, (id, &found)).await
         }
     }
+}
+
+/// `buildCommentResponse()` of a preview, which the comment form posts
+/// with Ajax as the viewer types: the versioned draft of the comment and
+/// actions saved (when the post's `draft.version` is current) with the
+/// draft engine's edge, and the transactions the post would save drawn as
+/// timeline events (`PhabricatorApplicationTransactionResponse`). The
+/// transactions come from the editor run without writing
+/// ([`edit::preview()`]); what it or the timeline leaves to PHP is a
+/// fallback before anything is written. Previews without Ajax (a redirect)
+/// and in the modern style are left to PHP too.
+async fn preview<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (headers, request): (&HeaderMap, &LoginRequest),
+    id: i64,
+    mut form: CommentForm,
+) -> Result<Response, PageError> {
+    if crate::style::Style::from_headers(headers) != crate::style::Style::Phabricator {
+        return Err(PageError::Fallback("previews in the modern style"));
+    }
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let block =
+        crate::hovercard::metadata_block(request.str("__metablock__").map(str::to_owned).as_ref())?;
+    let found = storage::load_revisions_by_id(state.database(), &[id])
+        .await?
+        .pop();
+    let revision = load_revision(state, viewer, found).await?;
+    if revision.status == "draft" {
+        return Err(PageError::Fallback("comments on drafts"));
+    }
+    if has_configured_forms(state).await? {
+        return Err(PageError::Fallback("configured revision forms"));
+    }
+    check_view_data(state, &revision, request).await?;
+    let draft = DraftProperties::from_request(request)?;
+    drop_unavailable_actions(state, viewer, id, &mut form).await?;
+    let (transactions, needs_edit) = transactions(&form).map_err(PageError::Fallback)?;
+    if needs_edit {
+        let can_edit = storage::can_edit(
+            state.database(),
+            state.config(),
+            &viewer.user.viewer(),
+            &revision,
+            state.now(),
+        )
+        .await
+        .map_err(|error| PageError::Internal(Box::new(error)))?;
+        if !can_edit {
+            // PHP raises a policy exception.
+            return Err(PageError::Fallback("actions the viewer may not take"));
+        }
+    }
+    // The preview's editor continues on no effect.
+    let source = Source::Web {
+        remarkup_control: form.metadata,
+        continues: true,
+    };
+    let context = context(state);
+    let mut params = Map::new();
+    params.insert("objectIdentifier".to_owned(), json!(id));
+    params.insert("transactions".to_owned(), Value::Array(transactions));
+    let edit_request = self::request(state, &context, viewer, params);
+    let files: edit::FileFinder = phab_app_files::search::embedded_files;
+    let rows = edit::preview(&edit_request, Some(files), source)
+        .await
+        .map_err(|error| match error {
+            // PHP's preview validates nothing.
+            MethodError::Conduit { .. } => PageError::Fallback("previews Rust refuses"),
+            other => editor_error(other),
+        })?;
+    let preview = crate::revision_view::timeline::preview(state, viewer, &revision, &rows).await?;
+    let mut resources = crate::phui::Resources::new(block);
+    let events = preview.render(&mut resources)?;
+    let aural = crate::phui::phutil_tag(
+        "h3",
+        &crate::phui::Attrs::new().with("class", "aural-only"),
+        Some("Comment Preview"),
+    );
+    let payload = json!({
+        "header": aural,
+        "xactions": events,
+        "spacer": crate::phui::div("phui-timeline-event-view phui-timeline-spacer", ""),
+        "previewContent": "",
+    });
+    let map =
+        crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
+    let answer = resources
+        .ajax_answer(&map, state.config(), "default", payload)
+        .ok_or(PageError::Fallback("resources Rust can't find"))?;
+    save_draft(state, viewer, &revision, draft).await?;
+    let body = format!(
+        "for (;;);{}",
+        phab_conduit::json::encode(&Value::Object(answer))
+    );
+    let mut response = crate::datasource::ajax_response(state, headers, body);
+    // PHP's markup, which the parity scripts compare.
+    response.headers_mut().insert(
+        axum::http::HeaderName::from_static("x-phab-style"),
+        axum::http::HeaderValue::from_static("phabricator"),
+    );
+    Ok(response)
+}
+
+/// `DifferentialRevisionTimelineEngine`'s view data: the diffs of the left
+/// and right sides, which PHP loads (and fails without). Diffs of other
+/// revisions are left to PHP.
+async fn check_view_data<S: WebState>(
+    state: &S,
+    revision: &Revision,
+    request: &LoginRequest,
+) -> Result<(), PageError> {
+    let unusual = PageError::Fallback("previews with unusual view data");
+    let data: Value = request
+        .str("viewData")
+        .and_then(|text| serde_json::from_str(text).ok())
+        .ok_or(unusual)?;
+    let side = |key: &str| -> Option<i64> {
+        match data.get(key)? {
+            Value::String(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => {
+                text.parse().ok()
+            }
+            Value::Number(number) => number.as_i64(),
+            _ => None,
+        }
+    };
+    let (Some(left), Some(right)) = (side("left"), side("right")) else {
+        return Err(PageError::Fallback("previews with unusual view data"));
+    };
+    let database = state.database();
+    let sql = format!(
+        "SELECT COUNT(DISTINCT id) AS count FROM {} WHERE revisionID = ? AND id IN (?, ?)",
+        database.table("differential", "differential_diff")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(revision.id)
+        .bind(left)
+        .bind(right)
+        .fetch_one(database.pool())
+        .await
+        .map_err(crate::inline_edit::database_error)?;
+    let count = phab_db::rows::int(&row, "count")?;
+    if count != if left == right { 1 } else { 2 } {
+        return Err(PageError::Fallback("previews with unusual view data"));
+    }
+    Ok(())
+}
+
+/// The properties a preview saves in the versioned draft, as PHP reads
+/// them: `comment` as posted, `comment_metadata` and `editengine.actions`
+/// decoded when they aren't empty (`phutil_json_decode()`), as posted
+/// otherwise; and the post's `draft.version` (`getInt()`).
+struct DraftProperties {
+    comment: Value,
+    metadata: Value,
+    actions: Value,
+    version: Option<i64>,
+}
+
+impl DraftProperties {
+    fn from_request(request: &LoginRequest) -> Result<Self, PageError> {
+        let unusual = || PageError::Fallback("previews with unusual drafts");
+        let raw = |key: &str| request.str(key).map_or(Value::Null, |text| json!(text));
+        let decode = |text: &str| -> Result<Value, PageError> {
+            match serde_json::from_str::<Value>(text) {
+                Ok(value @ (Value::Array(_) | Value::Object(_))) => {
+                    Ok(phab_core::php::round_trip(&value))
+                }
+                _ => Err(unusual()),
+            }
+        };
+        let metadata = match request.str("comment_metadata") {
+            Some(text) if !text.is_empty() => decode(text)?,
+            _ => raw("comment_metadata"),
+        };
+        let actions = match request.str("editengine.actions") {
+            Some(text) if !text.is_empty() && text != "0" => decode(text)?,
+            _ => raw("editengine.actions"),
+        };
+        let version = match request.str("draft.version") {
+            None => None,
+            Some("") => Some(0),
+            Some(text) if text.len() < 10 && text.bytes().all(|byte| byte.is_ascii_digit()) => {
+                Some(text.parse().map_err(|_| unusual())?)
+            }
+            Some(_) => return Err(unusual()),
+        };
+        Ok(Self {
+            comment: raw("comment"),
+            metadata,
+            actions,
+            version,
+        })
+    }
+}
+
+/// `loadDraftVersion()`, then `loadOrCreateDraft()` and its save when the
+/// post's version is current (as PHP compares an integer and a null), and
+/// the draft engine's `synchronize()`.
+async fn save_draft<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Revision,
+    draft: DraftProperties,
+) -> Result<(), PageError> {
+    let database = state.database();
+    let actor = viewer.user.phid.as_str();
+    let sql = format!(
+        "SELECT id FROM {} WHERE objectPHID = ? AND authorPHID = ? ORDER BY id DESC LIMIT 1",
+        database.table("differential", "differential_transaction")
+    );
+    let current = phab_db::sqlx::query(&sql)
+        .bind(revision.phid.as_str())
+        .bind(actor)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(crate::inline_edit::database_error)?
+        .map(|row| phab_db::rows::int(&row, "id"))
+        .transpose()?;
+    let is_current = match (draft.version, current) {
+        (Some(posted), Some(current)) => posted >= current,
+        // `null >= $id` compares booleans: false is below any ID.
+        (None, Some(_)) => false,
+        (_, None) => true,
+    };
+    if !is_current {
+        return Ok(());
+    }
+    let table = database.table("draft", "draft_versioneddraft");
+    let existing = crate::inline_edit::newest_draft(state, revision.phid.as_str(), actor).await?;
+    let (id, mut properties) = if let Some(found) = existing {
+        found
+    } else {
+        let sql = format!(
+            "INSERT INTO {table} (objectPHID, authorPHID, version, properties, dateCreated, \
+             dateModified) VALUES (?, ?, ?, '[]', ?, ?)"
+        );
+        let inserted = phab_db::sqlx::query(&sql)
+            .bind(revision.phid.as_str())
+            .bind(actor)
+            .bind(current.unwrap_or_default())
+            .bind(state.now())
+            .bind(state.now())
+            .execute(database.pool())
+            .await
+            .map_err(crate::inline_edit::database_error)?;
+        let id = i64::try_from(inserted.last_insert_id())
+            .map_err(|error| PageError::Internal(Box::new(error)))?;
+        (id, Map::new())
+    };
+    properties.insert("comment".to_owned(), draft.comment);
+    properties.insert("metadata".to_owned(), draft.metadata);
+    properties.insert("actions".to_owned(), draft.actions);
+    let sql = format!("UPDATE {table} SET properties = ?, dateModified = ? WHERE id = ?");
+    phab_db::sqlx::query(&sql)
+        .bind(edit::encode_attributes(properties))
+        .bind(state.now())
+        .bind(id)
+        .execute(database.pool())
+        .await
+        .map_err(crate::inline_edit::database_error)?;
+    crate::inline_edit::synchronize(state, revision, &viewer.user.phid).await
 }
 
 /// `POST /subscriptions/{add|delete}/{phid}/`: the viewer subscribes to a

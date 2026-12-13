@@ -1364,6 +1364,10 @@ async fn links_several_revisions() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the edges, then their transactions in both orders"
+)]
 async fn edits_parents_and_children() {
     let Some((test_db, context)) = setup().await else {
         return;

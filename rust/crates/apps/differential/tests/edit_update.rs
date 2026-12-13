@@ -1155,13 +1155,13 @@ async fn voids_reviews_in_order_with_a_new_diff() {
         let params = json!({"objectIdentifier": "D1", "transactions": transactions});
         answer(edit(&context, BOB, params).await);
         let (revision, reviewers) = reviewed_state(&test_db).await;
-        assert!(revision[0].starts_with(&format!("{status} ")), "{revision:?}");
+        assert!(
+            revision[0].starts_with(&format!("{status} ")),
+            "{revision:?}"
+        );
         assert_eq!(
             reviewers,
-            [
-                bob,
-                "PHID-USER-carol accepted PHID-USER-bob PHID-DIFF-1"
-            ]
+            [bob, "PHID-USER-carol accepted PHID-USER-bob PHID-DIFF-1"]
         );
     }
 }

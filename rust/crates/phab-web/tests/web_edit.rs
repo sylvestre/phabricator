@@ -40,6 +40,8 @@ const DATABASES: &[&str] = &[
     "draft",
     "search",
     "file",
+    "cache",
+    "calendar",
 ];
 
 struct State {
@@ -584,7 +586,7 @@ async fn what_rust_does_not_write_goes_to_php() {
     let accept = r#"[{"type":"accept","value":true,"initialValue":null}]"#;
     for (extra, reason) in [
         (vec![("__ajax__", "true")], "a workflow request"),
-        (vec![("__preview__", "1")], "previews"),
+        (vec![("__preview__", "1")], "previews without Ajax"),
         (vec![("__csrf__", "B@nope")], "invalid CSRF tokens"),
         (
             vec![(
@@ -607,6 +609,170 @@ async fn what_rust_does_not_write_goes_to_php() {
     let response = comment(&test_db, accept, &[]).await;
     assert_eq!(fallback_reason(&response), "inline comments being edited");
     assert_eq!(transactions(&test_db).await, Vec::<String>::new());
+}
+
+/// Posts a preview of the comment form of D1 as Bob, as the JavaScript
+/// does, in the Phabricator style.
+async fn preview(test_db: &TestDatabase, actions: &str, extra: &[(&str, &str)]) -> Response {
+    let token = csrf_token(test_db, "PHID-USER-bob", "bob-token").await;
+    let mut pairs = vec![
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        ("__ajax__", "true"),
+        ("__metablock__", "3"),
+        ("__preview__", "1"),
+        ("__draft__", ""),
+        ("draft.version", "1"),
+        ("editengine.actions", actions),
+        ("comment", "Looks **good**."),
+        ("comment_metadata", "{}"),
+        ("viewData", r#"{"left":"1","right":"1","old":"","new":""}"#),
+    ];
+    pairs.extend_from_slice(extra);
+    let config = config();
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(&pairs)
+        .finish();
+    phab_web::router::<State>()
+        .with_state(state)
+        .oneshot(
+            Request::post("/differential/revision/edit/1/comment/")
+                .header(header::COOKIE, BOB)
+                .header(header::HOST, "phabricator.test")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "a preview, an empty one, then those left to PHP, on one database"
+)]
+async fn previews_save_the_draft_and_draw_the_transactions() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Bob's profile image, as PHP caches it.
+    let version = hash::digest_for_index(&phab_db::phpser::serialize(
+        &phab_db::phpser::Value::list([
+            phab_db::phpser::Value::str("http://phabricator.test/"),
+            phab_db::phpser::Value::from(None::<&str>),
+            phab_db::phpser::Value::from(None::<&str>),
+        ]),
+    ));
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, repositoryPHID, sourceControlBaseRevision, lintStatus, unitStatus, \
+               lineCount, dateCreated, dateModified, viewPolicy) VALUES \
+             (1, 'PHID-DIFF-1', 1, 'PHID-USER-alice', NULL, 'abc', 0, 0, 3, 1, 1, 'users'); \
+             INSERT INTO `{{ns}}_user`.user_cache (userPHID, cacheIndex, cacheKey, cacheData, \
+               cacheType) VALUES ('PHID-USER-bob', 'y_FPXujT93U3', 'user.profile.image.uri.v1', \
+               '{version},http://phabricator.test/file/data/b/PHID-FILE-1/B.png', \
+               'user.profile')",
+        ))
+        .await;
+    let accept = r#"[{"type":"accept","value":true,"initialValue":null}]"#;
+    let response = preview(&test_db, accept, &[]).await;
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let answer: serde_json::Value =
+        serde_json::from_str(body.strip_prefix("for (;;);").unwrap()).unwrap();
+    let events = answer["payload"]["xactions"].as_array().unwrap();
+    assert_eq!(events.len(), 1, "{body}");
+    let event = events[0].as_str().unwrap();
+    assert!(
+        event.starts_with(
+            r#"<div class="phui-timeline-shell phui-timeline-green" data-sigil="anchor-container">"#
+        ),
+        "{event}"
+    );
+    assert!(event.contains("accepted this revision."), "{event}");
+    assert!(
+        event.contains(r#"<span class="phui-timeline-extra">PREVIEW</span>"#),
+        "{event}"
+    );
+    assert!(event.contains("Looks <strong>good</strong>."), "{event}");
+    // The comment's transaction has no PHID yet.
+    assert!(
+        answer["javelin_metadata"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"phid": null})),
+        "{body}"
+    );
+    assert_eq!(answer["payload"]["previewContent"], json!(""));
+    // Nothing was written but the draft, whose edge stays.
+    assert_eq!(transactions(&test_db).await, Vec::<String>::new());
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', authorPHID, version, properties) AS line \
+             FROM `{ns}_draft`.draft_versioneddraft ORDER BY id"
+        )
+        .await,
+        vec![
+            r#"PHID-USER-bob 1 {"comment":"Looks **good**.","metadata":[],"actions":[{"type":"accept","value":true,"initialValue":null}]}"#,
+            r#"PHID-USER-alice 1 {"comment":"Hm"}"#,
+        ]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT dst AS line FROM `{ns}_differential`.edge WHERE type = 64 ORDER BY dst"
+        )
+        .await,
+        vec!["PHID-USER-alice", "PHID-USER-bob"]
+    );
+
+    // An empty comment alone previews nothing, and empties the draft,
+    // whose edge goes.
+    let response = preview(&test_db, "[]", &[("comment", "")]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_str(
+        String::from_utf8(body.to_vec())
+            .unwrap()
+            .strip_prefix("for (;;);")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(answer["payload"]["xactions"], json!([]));
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT dst AS line FROM `{ns}_differential`.edge WHERE type = 64 ORDER BY dst"
+        )
+        .await,
+        vec!["PHID-USER-alice"]
+    );
+
+    // Previews Rust doesn't draw go to PHP, before anything is written.
+    for (extra, reason) in [
+        (vec![("viewData", "")], "previews with unusual view data"),
+        (
+            vec![("viewData", r#"{"left":"7","right":"7"}"#)],
+            "previews with unusual view data",
+        ),
+    ] {
+        let response = preview(&test_db, accept, &extra).await;
+        assert_eq!(fallback_reason(&response), reason, "{extra:?}");
+    }
 }
 
 /// An unpublished inline comment of Bob's on D1, with `attributes`.

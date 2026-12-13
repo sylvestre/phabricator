@@ -933,6 +933,9 @@ pub(super) struct Timeline {
     /// The versions of a comment (`...CommentHistoryController`): without
     /// edit actions (`setShowEditActions(false)`) or pager.
     comment_history: bool,
+    /// A comment form's preview (`setIsPreview()`): transactions without
+    /// IDs, PHIDs or dates.
+    preview: bool,
 }
 
 /// An inline comment of a summary: its ID, line and length, rendered
@@ -955,6 +958,101 @@ type BuiltEvent<'a> = (
     Option<String>,
     (Option<String>, Vec<InlineGroup>),
 );
+
+/// `buildEvents()`: the transactions shown (`filterHiddenTransactions()`),
+/// grouped (`groupRelatedTransactions()`, `groupDisplayTransactions()`)
+/// and titled; with hiding for a viewer, the first group shown.
+fn build_groups(
+    loaded: &[Transaction],
+    hiding: Option<&Phid>,
+) -> Result<(Vec<Vec<Event>>, Option<usize>), PageError> {
+    // `filterHiddenTransactions()`, `groupRelatedTransactions()`.
+    let visible: Vec<usize> = (0..loaded.len())
+        .filter(|index| !should_hide(&loaded[*index]))
+        .collect();
+    let mut related: Vec<(usize, Vec<usize>)> = Vec::new();
+    for index in visible {
+        let transaction = &loaded[index];
+        if let Some((last, group)) = related.last_mut() {
+            let last_transaction = &loaded[*last];
+            if last_transaction.author == transaction.author
+                && transaction.date - last_transaction.date <= 60
+                && matches!(
+                    last_transaction.kind.as_str(),
+                    "core:comment" | "differential:inline"
+                )
+                && transaction.kind == "differential:inline"
+            {
+                group.push(index);
+                continue;
+            }
+        }
+        related.push((index, Vec::new()));
+    }
+    // `groupDisplayTransactions()`.
+    let mut display: Vec<Vec<(usize, Vec<usize>)>> = Vec::new();
+    for entry in related {
+        let transaction = &loaded[entry.0];
+        let joins = display.last().is_some_and(|group| {
+            transaction.kind != "differential.revision.status"
+                && group.iter().all(|(other, _)| {
+                    let other = &loaded[*other];
+                    other.kind != "differential.revision.status"
+                        && other.author == transaction.author
+                        && !other.is_comment()
+                        && other.source == transaction.source
+                        && (other.date - transaction.date).abs() <= 120
+                })
+        });
+        if joins {
+            if let Some(group) = display.last_mut() {
+                group.push(entry);
+            }
+        } else {
+            display.push(vec![entry]);
+        }
+    }
+    // `buildEvents()` with hiding: the groups before the viewer's latest
+    // comment are hidden, unless that would hide only a few (the two
+    // groups at each end are never examined).
+    let count = display.len();
+    let shown_from = hiding.and_then(|viewer| {
+        (2..count.saturating_sub(2)).rev().find(|index| {
+            display[*index].iter().any(|(transaction, _)| {
+                let transaction = &loaded[*transaction];
+                transaction.author == *viewer && transaction.kind == "core:comment"
+            })
+        })
+    });
+    let mut groups = Vec::new();
+    for mut group in display {
+        group.sort_by_key(|(index, _)| {
+            let transaction = &loaded[*index];
+            (std::cmp::Reverse(transaction.strength()), transaction.id)
+        });
+        let size = group.len();
+        let mut events = Vec::new();
+        for (index, inlines) in group {
+            let transaction = &loaded[index];
+            // `shouldSuppressTitle()`.
+            let title = if size > 1 && transaction.kind == "core:comment" {
+                None
+            } else {
+                Some(title(transaction)?)
+            };
+            let (icon, color) = transaction.icon()?;
+            events.push(Event {
+                transaction: index,
+                title,
+                icon,
+                color,
+                inlines,
+            });
+        }
+        groups.push(events);
+    }
+    Ok((groups, shown_from))
+}
 
 /// Loads the transactions, their comments and inline comments.
 #[expect(
@@ -1234,89 +1332,7 @@ pub(super) async fn load<S: WebState>(
         }
     }
 
-    // `filterHiddenTransactions()`, `groupRelatedTransactions()`.
-    let visible: Vec<usize> = (0..loaded.len())
-        .filter(|index| !should_hide(&loaded[*index]))
-        .collect();
-    let mut related: Vec<(usize, Vec<usize>)> = Vec::new();
-    for index in visible {
-        let transaction = &loaded[index];
-        if let Some((last, group)) = related.last_mut() {
-            let last_transaction = &loaded[*last];
-            if last_transaction.author == transaction.author
-                && transaction.date - last_transaction.date <= 60
-                && matches!(
-                    last_transaction.kind.as_str(),
-                    "core:comment" | "differential:inline"
-                )
-                && transaction.kind == "differential:inline"
-            {
-                group.push(index);
-                continue;
-            }
-        }
-        related.push((index, Vec::new()));
-    }
-    // `groupDisplayTransactions()`.
-    let mut display: Vec<Vec<(usize, Vec<usize>)>> = Vec::new();
-    for entry in related {
-        let transaction = &loaded[entry.0];
-        let joins = display.last().is_some_and(|group| {
-            transaction.kind != "differential.revision.status"
-                && group.iter().all(|(other, _)| {
-                    let other = &loaded[*other];
-                    other.kind != "differential.revision.status"
-                        && other.author == transaction.author
-                        && !other.is_comment()
-                        && other.source == transaction.source
-                        && (other.date - transaction.date).abs() <= 120
-                })
-        });
-        if joins {
-            if let Some(group) = display.last_mut() {
-                group.push(entry);
-            }
-        } else {
-            display.push(vec![entry]);
-        }
-    }
-    // `buildEvents()` with hiding: the groups before the viewer's latest
-    // comment are hidden, unless that would hide only a few (the two
-    // groups at each end are never examined).
-    let count = display.len();
-    let shown_from = (2..count.saturating_sub(2)).rev().find(|index| {
-        display[*index].iter().any(|(transaction, _)| {
-            let transaction = &loaded[*transaction];
-            transaction.author == viewer.user.phid && transaction.kind == "core:comment"
-        })
-    });
-    let mut groups = Vec::new();
-    for mut group in display {
-        group.sort_by_key(|(index, _)| {
-            let transaction = &loaded[*index];
-            (std::cmp::Reverse(transaction.strength()), transaction.id)
-        });
-        let size = group.len();
-        let mut events = Vec::new();
-        for (index, inlines) in group {
-            let transaction = &loaded[index];
-            // `shouldSuppressTitle()`.
-            let title = if size > 1 && transaction.kind == "core:comment" {
-                None
-            } else {
-                Some(title(transaction)?)
-            };
-            let (icon, color) = transaction.icon()?;
-            events.push(Event {
-                transaction: index,
-                title,
-                icon,
-                color,
-                inlines,
-            });
-        }
-        groups.push(events);
-    }
+    let (groups, shown_from) = build_groups(&loaded, Some(&viewer.user.phid))?;
     // The pager's next page starts at the first transaction shown.
     let hidden = shown_from.map(|index| {
         let first: &Event = &groups[index][0];
@@ -1333,6 +1349,7 @@ pub(super) async fn load<S: WebState>(
         left_id: left.id,
         right_id: right.id,
         comment_history: false,
+        preview: false,
     })
 }
 
@@ -1364,19 +1381,21 @@ impl Timeline {
     fn comment_span(
         resources: &mut Resources,
         markup: &[String],
-        transaction: &Transaction,
+        (transaction, preview): (&Transaction, bool),
     ) -> Option<String> {
         let comment = transaction.comment.as_ref()?;
         if !transaction.has_comment() {
             return None;
         }
+        // A preview's transaction has no PHID.
+        let phid = (!preview).then(|| transaction.phid.as_str());
         Some(javelin_tag(
             resources,
             "span",
             Attrs::new()
                 .with("class", "transaction-comment")
                 .with("sigil", "transaction-comment")
-                .with("meta", json!({ "phid": transaction.phid.as_str() })),
+                .with("meta", json!({ "phid": phid })),
             Some(&markup[comment.markup]),
         ))
     }
@@ -1396,7 +1415,7 @@ impl Timeline {
             inlines.push(event.transaction);
             None
         } else {
-            Self::comment_span(resources, markup, transaction)
+            Self::comment_span(resources, markup, (transaction, self.preview))
         };
         inlines.extend(event.inlines.iter().copied());
         // `sortAndGroupInlines()`: by changeset, in the order of their file
@@ -1442,7 +1461,8 @@ impl Timeline {
                 let Some(comment) = inline.comment.as_ref() else {
                     continue;
                 };
-                let content = Self::comment_span(resources, markup, inline).unwrap_or_default();
+                let content = Self::comment_span(resources, markup, (inline, self.preview))
+                    .unwrap_or_default();
                 // An inline comment on a diff its side doesn't show links
                 // there.
                 let visible = if comment.is_new_file {
@@ -1477,22 +1497,13 @@ impl Timeline {
         Ok((comment, rendered))
     }
 
-    /// `PhabricatorApplicationTransactionView::render()`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the events are built, then rendered, in one method as PHP does"
-    )]
-    pub(super) fn render(
+    /// `buildEvents()`: titles, then content, event by event; the
+    /// comments render with the first content.
+    fn build_events(
         &self,
         resources: &mut Resources,
         handles: &Handles,
-        chrome: &Chrome,
-        quote_target: &str,
-        quote_ref: &str,
-        view_data: &Value,
-    ) -> Result<String, PageError> {
-        // `buildEvents()`: titles, then content, event by event; the
-        // comments render with the first content.
+    ) -> Result<Vec<Vec<BuiltEvent<'_>>>, PageError> {
         let mut built = Vec::new();
         let mut engine_ready = false;
         let mut markup = self.markup.clone();
@@ -1510,12 +1521,56 @@ impl Timeline {
                     let context = (!self.comment_history)
                         .then(|| &self.transactions[event.transaction].object);
                     crate::remarkup::number_all_marks(resources, &mut markup, context);
+                    // `didMarkupText()` of each comment requires the
+                    // remarkup's style as the engine is built, which an
+                    // Ajax answer lists in that order (a page has it
+                    // already).
+                    if self.preview && self.transactions.iter().any(Transaction::has_comment) {
+                        resources.require("phabricator-remarkup-css");
+                    }
                 }
                 let content = self.content(resources, &markup, event)?;
                 events.push((event, title, content));
             }
             built.push(events);
         }
+        Ok(built)
+    }
+
+    /// `PhabricatorApplicationTransactionResponse::reduceProxyResponse()`
+    /// of a preview: each event rendered, without the timeline around them.
+    pub(crate) fn render_preview(
+        &self,
+        resources: &mut Resources,
+        handles: &Handles,
+    ) -> Result<Vec<String>, PageError> {
+        // The editor marks the comment up three times as it expands the
+        // transactions (`extractPHIDsFromMentions()` and
+        // `expandRemarkupBlockTransactions()`'s engines, without a context
+        // object): their views take metadata, which the answer keeps,
+        // before the timeline renders.
+        for _ in 0..3 {
+            let mut discarded = self.markup.clone();
+            crate::remarkup::number_all_marks(resources, &mut discarded, None);
+        }
+        let built = self.build_events(resources, handles)?;
+        Ok(built
+            .iter()
+            .map(|events| self.render_event(resources, handles, None, "", "", events))
+            .collect())
+    }
+
+    /// `PhabricatorApplicationTransactionView::render()`.
+    pub(super) fn render(
+        &self,
+        resources: &mut Resources,
+        handles: &Handles,
+        chrome: &Chrome,
+        quote_target: &str,
+        quote_ref: &str,
+        view_data: &Value,
+    ) -> Result<String, PageError> {
+        let built = self.build_events(resources, handles)?;
 
         // `PHUITimelineView::render()`: the pager's behavior, for the
         // revision's timeline.
@@ -1538,7 +1593,7 @@ impl Timeline {
             rendered.push(self.render_event(
                 resources,
                 handles,
-                chrome,
+                Some(chrome),
                 quote_target,
                 quote_ref,
                 &events,
@@ -1610,7 +1665,7 @@ impl Timeline {
         &self,
         resources: &mut Resources,
         handles: &Handles,
-        chrome: &Chrome,
+        chrome: Option<&Chrome>,
         quote_target: &str,
         quote_ref: &str,
         events: &[BuiltEvent<'_>],
@@ -1622,14 +1677,16 @@ impl Timeline {
         let mut edited = false;
         for (event, _, _) in events {
             let transaction = &self.transactions[event.transaction];
-            if transaction.kind != "core:comment" || self.comment_history {
+            // A preview has no edit actions.
+            if transaction.kind != "core:comment" || self.comment_history || self.preview {
                 continue;
             }
             // The author's comments are editable and removable (the
             // revision lets everyone who sees it interact), and
             // administrators may remove any.
             let is_own = transaction.author == self.viewer && transaction.has_comment();
-            let is_removable = is_own || (chrome.is_admin() && transaction.has_comment());
+            let is_removable =
+                is_own || (chrome.is_some_and(Chrome::is_admin) && transaction.has_comment());
             let is_edited = transaction.comment_version > 1;
             edited |= is_edited;
             let phid = transaction.phid.as_str();
@@ -1718,18 +1775,24 @@ impl Timeline {
         if edited {
             extra.push("Edited".to_owned());
         }
-        let dual = chrome.dual_datetime(resources, date);
-        resources.init_behavior("phabricator-watch-anchor");
-        resources.init_behavior("phabricator-tooltips");
-        extra.push(javelin_tag(
-            resources,
-            "a",
-            Attrs::new()
-                .with("href", format!("#{anchor}"))
-                .with("sigil", "has-tooltip")
-                .with("meta", json!({ "tip": format!("Via {}", first.source) })),
-            Some(&dual),
-        ));
+        match chrome.filter(|_| !self.preview) {
+            Some(chrome) => {
+                let dual = chrome.dual_datetime(resources, date);
+                resources.init_behavior("phabricator-watch-anchor");
+                resources.init_behavior("phabricator-tooltips");
+                extra.push(javelin_tag(
+                    resources,
+                    "a",
+                    Attrs::new()
+                        .with("href", format!("#{anchor}"))
+                        .with("sigil", "has-tooltip")
+                        .with("meta", json!({ "tip": format!("Via {}", first.source) })),
+                    Some(&dual),
+                ));
+            }
+            // A preview says so, without date or anchor.
+            None => extra.push("PREVIEW".to_owned()),
+        }
         let delimiter = javelin_tag(
             resources,
             "span",
@@ -1749,7 +1812,7 @@ impl Timeline {
         let mut children_views = Vec::new();
         for (event, title, (comment, inlines)) in events {
             if let Some(title) = title {
-                if extra.is_some() {
+                if extra.is_some() && !self.preview {
                     titles.push_str(&crate::phui::layout::anchor(resources, &anchor, false));
                 }
                 let mut fill = vec!["phui-timeline-icon-fill".to_owned()];
@@ -1831,16 +1894,19 @@ impl Timeline {
         if let Some(color) = events.iter().find_map(|(event, _, _)| event.color) {
             outer.push(format!("phui-timeline-{color}"));
         }
+        let mut attrs = Attrs::new().with("class", outer.join(" "));
+        attrs = if self.preview {
+            attrs.with("sigil", "anchor-container")
+        } else {
+            attrs.with("sigil", "transaction anchor-container").with(
+                "meta",
+                json!({ "phid": first.phid.as_str(), "anchor": anchor }),
+            )
+        };
         javelin_tag(
             resources,
             "div",
-            Attrs::new()
-                .with("class", outer.join(" "))
-                .with("sigil", "transaction anchor-container")
-                .with(
-                    "meta",
-                    json!({ "phid": first.phid.as_str(), "anchor": anchor }),
-                ),
+            attrs,
             Some(&div(&format!("phui-timeline-event-view {class}"), &content)),
         )
     }
@@ -2003,9 +2069,101 @@ pub(crate) async fn comment_history<S: WebState>(
         left_id: 0,
         right_id: 0,
         comment_history: true,
+        preview: false,
     };
     let handles = super::load_handles(state, viewer, &timeline.handles()).await?;
     Ok(CommentHistory { timeline, handles })
+}
+
+/// A comment form's preview: the transactions the edit would save, as
+/// `PhabricatorApplicationTransactionResponse` draws them.
+pub(crate) struct Preview {
+    timeline: Timeline,
+    handles: Handles,
+}
+
+impl Preview {
+    /// The rendered events, in order (`buildEvents()` without hiding).
+    pub(crate) fn render(&self, resources: &mut Resources) -> Result<Vec<String>, PageError> {
+        self.timeline.render_preview(resources, &self.handles)
+    }
+}
+
+/// The timeline of the transactions a comment form's preview would save
+/// on `revision`, by the viewer from the web: without IDs, PHIDs or dates,
+/// in one group of display unless hidden. Transactions Rust can't draw are
+/// left to PHP.
+pub(crate) async fn preview<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Revision,
+    rows: &[phab_app_differential::edit::PreviewTransaction],
+) -> Result<Preview, PageError> {
+    let decode = |text: &str| -> Result<Value, PageError> {
+        serde_json::from_str(text).map_err(|_| PageError::Fallback("unusual transaction values"))
+    };
+    let mut transactions = Vec::new();
+    let mut texts = Vec::new();
+    let mut text_phids = Vec::new();
+    for row in rows {
+        let comment = match &row.comment {
+            Some((phid, content)) => {
+                if content.trim().is_empty() {
+                    return Err(PageError::Fallback("previews of empty comments"));
+                }
+                texts.push(content.clone());
+                // Never cached: the preview's comment isn't saved.
+                text_phids.push(phid.clone());
+                Some(Comment {
+                    id: 0,
+                    content: content.clone(),
+                    changeset: None,
+                    is_new_file: false,
+                    line: 0,
+                    length: 0,
+                    markup: texts.len() - 1,
+                })
+            }
+            None => None,
+        };
+        transactions.push(Transaction {
+            id: 0,
+            phid: Phid::new(row.phid.as_str()),
+            author: viewer.user.phid.clone(),
+            object: revision.phid.clone(),
+            kind: row.kind.clone(),
+            old: decode(&row.old)?,
+            new: decode(&row.new)?,
+            metadata: decode(&row.metadata)?,
+            source: "Web".to_owned(),
+            date: 0,
+            comment_version: i64::from(comment.is_some()),
+            comment,
+        });
+    }
+    if transactions
+        .iter()
+        .any(|transaction| transaction.kind == "differential:inline")
+    {
+        return Err(PageError::Fallback("previews of inline comments"));
+    }
+    let markup = render_comments(state, viewer, &texts, &text_phids).await?;
+    let (groups, _) = build_groups(&transactions, None)?;
+    let timeline = Timeline {
+        transactions,
+        groups,
+        hidden: None,
+        markup,
+        paths: HashMap::new(),
+        viewer: viewer.user.phid.clone(),
+        revision_id: revision.id,
+        left_id: 0,
+        right_id: 0,
+        comment_history: false,
+        preview: true,
+    };
+    let handles = super::load_handles(state, viewer, &timeline.handles()).await?;
+    Ok(Preview { timeline, handles })
 }
 
 /// Renders a title's pieces: links render (and discarded ones number

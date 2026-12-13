@@ -52,7 +52,7 @@ const OBJECT_HAS_DRAFT: i64 = 64;
 /// `PhabricatorDiffInlineCommentQuery::INLINE_CONTEXT_CACHE_VERSION`.
 const CONTEXT_CACHE_VERSION: i64 = 1;
 
-fn database_error(error: phab_db::sqlx::Error) -> PageError {
+pub(crate) fn database_error(error: phab_db::sqlx::Error) -> PageError {
     PageError::from(phab_db::DbError::from(error))
 }
 
@@ -316,7 +316,7 @@ fn draft_properties(text: &str) -> Result<Map<String, Value>, PageError> {
 
 /// The properties of the newest versioned draft of `object` by `author`
 /// (`PhabricatorVersionedDraft::loadDraft()`), with its ID.
-async fn newest_draft<S: WebState>(
+pub(crate) async fn newest_draft<S: WebState>(
     state: &S,
     object: &str,
     author: &str,
@@ -345,7 +345,7 @@ async fn newest_draft<S: WebState>(
 /// `PhabricatorDraftEngine::synchronize()` of the revision for the viewer:
 /// the "has draft" edge, when the viewer's versioned draft of the revision
 /// has a comment or actions, or one of their drafts on it isn't void.
-async fn synchronize<S: WebState>(
+pub(crate) async fn synchronize<S: WebState>(
     state: &S,
     revision: &Revision,
     viewer: &Phid,
