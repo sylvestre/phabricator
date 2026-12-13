@@ -24,10 +24,12 @@
 //! commit already) saves the revision, runs Herald and queues the publish
 //! task with no transaction, as the editor continues on no effect.
 //!
-//! Left to PHP, besides what the editor leaves to it: closing drafts
-//! (their first broadcast), `differential.close-on-accept` (accepted
-//! revisions are closed then), and commits whose inverse edit isn't ported
-//! ([`super::commits`]).
+//! Closing a draft broadcasts it (`setShouldBroadcast(true)`, T13300):
+//! its first broadcast, which the publish task and Herald see.
+//!
+//! Left to PHP, besides what the editor leaves to it:
+//! `differential.close-on-accept` (accepted revisions are closed then), and
+//! commits whose inverse edit isn't ported ([`super::commits`]).
 
 use phab_conduit::{Context, MethodError};
 use phab_core::php;

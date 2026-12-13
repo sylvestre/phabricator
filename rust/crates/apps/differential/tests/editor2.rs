@@ -264,6 +264,79 @@ async fn closes_like_php() {
 }
 
 #[tokio::test]
+async fn closes_with_request_review_and_closes_drafts_like_php() {
+    // D1 is accepted, without a "draft.broadcast" property; the actions
+    // apply in order, so "Request Review" after closing opens it again.
+    for (order, draft, status, properties) in [
+        (
+            ["close", "request-review"],
+            false,
+            "needs-review",
+            r#"{"lines.added":3,"lines.removed":1,"wasAcceptedBeforeClose":true,"draft.broadcast":true}"#,
+        ),
+        (
+            ["request-review", "close"],
+            false,
+            "published",
+            r#"{"lines.added":3,"lines.removed":1,"draft.broadcast":true,"wasAcceptedBeforeClose":false}"#,
+        ),
+        (
+            ["close", "close"],
+            true,
+            "published",
+            r#"{"lines.added":3,"lines.removed":1,"draft.broadcast":true,"wasAcceptedBeforeClose":true}"#,
+        ),
+    ] {
+        let Some((test_db, context)) = setup().await else {
+            return;
+        };
+        if draft {
+            test_db
+                .execute(
+                    "UPDATE `{ns}_differential`.differential_revision SET properties = \
+                     '{\"lines.added\":3,\"lines.removed\":1,\"draft.broadcast\":false}' \
+                     WHERE id = 1",
+                )
+                .await;
+        }
+        let actions: Vec<_> = order
+            .iter()
+            .take(if draft { 1 } else { 2 })
+            .map(|kind| json!({"type": kind, "value": true}))
+            .collect();
+        let params = json!({"objectIdentifier": "D1", "transactions": actions});
+        answered(edit(&context, ALICE, params).await);
+        assert_eq!(
+            rows(
+                &test_db,
+                "SELECT status, properties FROM `{ns}_differential`.differential_revision \
+                 WHERE id = 1"
+            )
+            .await,
+            [vec![text(status), text(properties)]],
+            "{order:?}"
+        );
+        // Closing a draft is its first broadcast.
+        let task = rows(
+            &test_db,
+            "SELECT d.data FROM `{ns}_worker`.worker_activetask t \
+             JOIN `{ns}_worker`.worker_taskdata d ON d.id = t.dataID \
+             WHERE t.taskClass = 'PhabricatorApplicationTransactionPublishWorker'",
+        )
+        .await;
+        let first = format!(r#""firstBroadcast":{draft}"#);
+        assert!(
+            task.iter()
+                .flatten()
+                .flatten()
+                .any(|data| data.contains(&first)),
+            "{task:?}"
+        );
+        test_db.drop_databases().await;
+    }
+}
+
+#[tokio::test]
 async fn closes_with_differential_close() {
     let Some((test_db, context)) = setup().await else {
         return;

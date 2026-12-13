@@ -714,6 +714,7 @@ fn check_combination(wanted: &Wanted, is_new: bool) -> Result<(), MethodError> {
                 | Action::Text(_)
                 | Action::Update
                 | Action::Custom(_)
+                | Action::Close
         )
     };
     if requests_review && !wanted.order.iter().all(with_request) {
@@ -2547,7 +2548,6 @@ async fn check_author_action(
 async fn check_close(
     request: &ApiRequest<'_>,
     revision: &Revision,
-    facts: &Facts,
     actor: &str,
 ) -> Result<(), MethodError> {
     let is_author = revision
@@ -2563,9 +2563,6 @@ async fn check_close(
     if revision.is_closed() || revision.status != "accepted" || !allowed {
         return Err(MethodError::Unsupported("closes PHP refuses"));
     }
-    if !facts.should_broadcast {
-        return Err(MethodError::Unsupported("closes of drafts"));
-    }
     if !can_edit(request, revision).await? {
         return Err(MethodError::Unsupported("edits the actor may not make"));
     }
@@ -2577,14 +2574,12 @@ async fn check_close(
 async fn plan_close_by_commit(
     request: &ApiRequest<'_>,
     revision: &mut Revision,
-    facts: &Facts,
+    facts: &mut Facts,
 ) -> Result<Vec<(String, Value)>, MethodError> {
-    if !facts.should_broadcast {
-        return Err(MethodError::Unsupported("closes of drafts"));
-    }
     if !can_edit(request, revision).await? {
         return Err(MethodError::Unsupported("edits the actor may not make"));
     }
+    broadcast(facts);
     let was_accepted = revision.status == "accepted";
     "published".clone_into(&mut revision.status);
     Ok(vec![
@@ -2998,6 +2993,14 @@ async fn link_tasks(
     Ok(tasks)
 }
 
+/// `setShouldBroadcast(true)` of "Request Review" and "Close": a draft's
+/// first broadcast (`didApplyTransactions()` compares with the revision
+/// before the edit), which Herald sees too.
+fn broadcast(facts: &mut Facts) {
+    facts.first_broadcast |= !facts.should_broadcast;
+    facts.should_broadcast = true;
+}
+
 /// The effects of an author action, once validated, with the void
 /// "Request Review" adds; `old_status` is the status before the edit,
 /// which its expansion and metadata read.
@@ -3010,10 +3013,7 @@ async fn plan_author(
     action.status().clone_into(&mut revision.status);
     facts.status_before_author = Some(old_status.to_owned());
     if action == AuthorAction::RequestReview {
-        // setShouldBroadcast(true): a draft's first broadcast
-        // (`didApplyTransactions()`), which Herald sees too.
-        facts.first_broadcast = !facts.should_broadcast;
-        facts.should_broadcast = true;
+        broadcast(facts);
     }
     let void = if action == AuthorAction::RequestReview {
         // "Changes Planned" then "Request Review" keeps sticky accepts.
@@ -3499,7 +3499,7 @@ async fn plan_review_actions(
     }
     let closes = wanted.close && !by_commit;
     if closes {
-        check_close(request, revision, facts, actor).await?;
+        check_close(request, revision, actor).await?;
     }
     let mut old_author = if wanted.commandeer {
         Some(check_commandeer(request, revision, actor).await?)
@@ -3544,6 +3544,7 @@ async fn plan_review_actions(
             Action::Close if closes => {
                 let was_accepted = revision.status == "accepted";
                 "published".clone_into(&mut revision.status);
+                broadcast(facts);
                 let properties = vec![
                     ("wasAcceptedBeforeClose".to_owned(), json!(was_accepted)),
                     ("draft.broadcast".to_owned(), json!(true)),
@@ -3592,7 +3593,7 @@ type StateEdits = (
 async fn plan_states(
     request: &ApiRequest<'_>,
     wanted: &mut Wanted,
-    (revision, facts): (&mut Revision, &Facts),
+    (revision, facts): (&mut Revision, &mut Facts),
     (actor, is_new): (&str, bool),
     (source, commit): (&Source, Option<&close_by_commit::Commit>),
     close: Option<ActorClose>,
@@ -3618,8 +3619,15 @@ async fn plan_states(
     }
     let mut properties = Vec::new();
     // "Request Review" broadcasts the revision (`setShouldBroadcast()`),
-    // which comes with no other action setting a property.
-    if wanted.author_actions.contains(&AuthorAction::RequestReview) {
+    // before or after closing (`applyInternalEffects()` in order), which
+    // sets properties too; no other action with it sets one.
+    let position = |action| wanted.order.iter().position(|known| *known == action);
+    let request_review = position(Action::Author(AuthorAction::RequestReview));
+    let requests_first = match (request_review, position(Action::Close)) {
+        (Some(request), Some(close)) => request < close,
+        _ => true,
+    };
+    if request_review.is_some() && requests_first {
         properties.push(("draft.broadcast".to_owned(), json!(true)));
     }
     let close = match (commit, close) {
@@ -3635,6 +3643,9 @@ async fn plan_states(
         }
         _ => None,
     };
+    if request_review.is_some() && !requests_first {
+        properties.push(("draft.broadcast".to_owned(), json!(true)));
+    }
     let buildable = match wanted.buildable.take() {
         Some((buildable_phid, new)) => {
             let (old, edit) = plan_buildable(facts, &buildable_phid, new.as_deref())?;
@@ -3777,7 +3788,7 @@ async fn plan_wanted(
     let (inline_state, close, buildable, ai_change, property_edits) = plan_states(
         request,
         &mut wanted,
-        (&mut revision, &facts),
+        (&mut revision, &mut facts),
         (&actor, is_new),
         (&source, commit.as_ref()),
         close,
