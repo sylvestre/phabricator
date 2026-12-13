@@ -8,15 +8,22 @@ differences the service logged during the run.
 
 Unlike phab-replay, this needs no access to the Rust service from the host:
 the service compares its answers with PHP's itself.
+
+Another stack (a copy of the development database, as for
+`write-parity.py`) is named by `PHAB_COMPARE_PROXY`, `PHAB_COMPARE_NGINX`
+and `PHAB_COMPARE_RUST` (the Rust service's container).
 """
 
 import json
+import os
 import subprocess
 import sys
 import time
 
-PROXY = "http://localhost:1090"
+PROXY = os.environ.get("PHAB_COMPARE_PROXY", "http://localhost:1090")
 STACK = "http://phabricator.test"
+WEB = os.environ.get("PHAB_COMPARE_NGINX", "phabricator-phabricator.test-1")
+RUST = os.environ.get("PHAB_COMPARE_RUST", "phabricator-phab-rust-1")
 
 
 def main():
@@ -37,13 +44,13 @@ def main():
                      "-d", "output=json", "-d", "__conduit__=1"],
                     check=True)
     status = json.loads(subprocess.run(
-        ["docker", "exec", "phabricator-phabricator.test-1",
+        ["docker", "exec", WEB,
          "wget", "-qO-", "http://phab-rust:8080/status"],
         capture_output=True, text=True, check=True).stdout)
     for method in sorted(methods):
         print(method, status["shadow"].get(method, "not shadowed"))
     logs = subprocess.run(
-        ["docker", "logs", "--since", started, "phabricator-phab-rust-1"],
+        ["docker", "logs", "--since", started, RUST],
         capture_output=True, text=True)
     for line in (logs.stdout + logs.stderr).splitlines():
         if "answers differ" in line:

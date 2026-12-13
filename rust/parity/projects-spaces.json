@@ -1,0 +1,63 @@
+[
+  {
+    "name": "project.search with spaces: everything",
+    "method": "project.search",
+    "token": "$PHAB_REPLAY_TOKEN",
+    "params": {}
+  },
+  {
+    "name": "project.search with spaces: by ID order, ten at a time",
+    "method": "project.search",
+    "token": "$PHAB_REPLAY_TOKEN",
+    "params": {
+      "order": "oldest",
+      "limit": 10
+    }
+  },
+  {
+    "name": "project.search with spaces: the next page",
+    "method": "project.search",
+    "token": "$PHAB_REPLAY_TOKEN",
+    "params": {
+      "order": "oldest",
+      "limit": 10,
+      "after": "10"
+    }
+  },
+  {
+    "name": "project.search with spaces: by name",
+    "method": "project.search",
+    "token": "$PHAB_REPLAY_TOKEN",
+    "params": {
+      "constraints": {
+        "query": "Frontend"
+      }
+    }
+  },
+  {
+    "name": "project.search with spaces: by IDs",
+    "method": "project.search",
+    "token": "$PHAB_REPLAY_TOKEN",
+    "params": {
+      "constraints": {
+        "ids": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      }
+    }
+  },
+  {
+    "name": "project.search with spaces: members attached",
+    "method": "project.search",
+    "token": "$PHAB_REPLAY_TOKEN",
+    "params": {
+      "attachments": {
+        "members": true
+      }
+    }
+  }
+]

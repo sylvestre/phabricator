@@ -2469,12 +2469,11 @@ async fn check_author_action(
             allowed && !revision.is_closed()
         }
         // Members of #secure-revision may request review of drafts. The
-        // author's request publishes a draft, or changes planned on one.
+        // author's request broadcasts a revision which never did, whatever
+        // its status (a draft, changes planned on one, or an accepted one):
+        // its first broadcast.
         AuthorAction::RequestReview => {
-            is_author
-                && (should_broadcast || matches!(status, "draft" | "changes-planned"))
-                && !revision.is_closed()
-                && status != "needs-review"
+            is_author && !revision.is_closed() && status != "needs-review"
         }
         AuthorAction::Reclaim => is_author && should_broadcast && status == "abandoned",
         // Reopening a revision a commit closed, where configuration allows

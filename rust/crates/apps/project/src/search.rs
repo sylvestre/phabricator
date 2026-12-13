@@ -116,6 +116,10 @@ pub(crate) struct Filters {
     pub(crate) names: Option<Vec<String>>,
     /// `withStatus()`: the stored statuses (`project.query`).
     pub(crate) statuses: Option<Vec<String>>,
+    /// `withSpaceIsArchived(false)`: the search engine's default
+    /// (`project.search`), which leaves out the objects of archived
+    /// spaces.
+    pub(crate) active_spaces: bool,
 }
 
 /// A list constraint: an empty list is no constraint.
@@ -467,8 +471,50 @@ impl PolicyAwareQuery for Projects<'_> {
         )
         .await
         .map_err(MethodError::internal)?;
-        Ok(visible)
+        if !self.filters.active_spaces {
+            return Ok(visible);
+        }
+        drop_archived_spaces(&context.database, visible).await
     }
+}
+
+/// `withSpaceIsArchived(false)`, which `PhabricatorSpacesSearchEngineExtension`
+/// adds when the search names no space: once spaces exist, projects whose
+/// own `spacePHID` is an archived space, or which have none while the
+/// default space is archived, are left out (`buildSpacesWhereClause()`).
+/// The policy filter has dropped those of spaces the viewer can't see.
+async fn drop_archived_spaces(
+    database: &Database,
+    projects: Vec<Project>,
+) -> Result<Vec<Project>, MethodError> {
+    let sql = format!(
+        "SELECT phid, isDefaultNamespace, isArchived FROM {}",
+        database.table("spaces", "spaces_namespace")
+    );
+    let spaces = phab_db::sqlx::query(&sql)
+        .fetch_all(database.pool())
+        .await?
+        .iter()
+        .map(|row| {
+            Ok((
+                rows::text(row, "phid")?,
+                rows::flag(row, "isDefaultNamespace")?,
+                rows::flag(row, "isArchived")?,
+            ))
+        })
+        .collect::<Result<Vec<_>, MethodError>>()?;
+    if spaces.is_empty() {
+        return Ok(projects);
+    }
+    let active = |project: &Project| match &project.space_phid {
+        Some(space) => spaces
+            .iter()
+            .any(|(phid, _, archived)| phid == space.as_str() && !archived),
+        None => spaces
+            .iter()
+            .any(|(_, is_default, archived)| *is_default && !archived),
+    };
+    Ok(projects.into_iter().filter(active).collect())
 }
 
 /// `projects.icons` and `projects.colors`, or their defaults.
@@ -863,7 +909,8 @@ impl Method for ProjectSearch {
         Box::pin(async move {
             search::check_query_key(request)?;
             let constraints = Constraints::parse(request.value("constraints"), VALID_CONSTRAINTS)?;
-            let filters = Filters::parse(&constraints, request.strictly_typed)?;
+            let mut filters = Filters::parse(&constraints, request.strictly_typed)?;
+            filters.active_spaces = true;
             let requested =
                 search::requested_attachments(request.value("attachments"), ATTACHMENTS)?;
             let order = Order::parse(request.value("order"))?;

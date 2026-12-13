@@ -175,3 +175,72 @@ async fn filters_by_name_order() {
 
     test_db.drop_databases().await;
 }
+
+/// `project.search` leaves out the projects of archived spaces
+/// (`withSpaceIsArchived(false)`, the search engine's default), and those
+/// without a space when the default space is archived; `project.query`,
+/// without the search engine, keeps them.
+#[tokio::test]
+async fn searches_leave_out_archived_spaces() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_spaces`.spaces_namespace (phid, namespaceName, viewPolicy, \
+               editPolicy, isDefaultNamespace, description, isArchived, dateCreated, \
+               dateModified) VALUES \
+             ('PHID-SPCE-default', 'Default', 'users', 'admin', 1, '', 0, 1, 1), \
+             ('PHID-SPCE-old', 'Old', 'users', 'admin', NULL, '', 1, 1, 1); \
+             UPDATE `{ns}_project`.project SET spacePHID = 'PHID-SPCE-old' WHERE id = 1",
+        )
+        .await;
+    let mut registry = Registry::default();
+    phab_app_project::register(&mut registry);
+    let search = |params: Value| {
+        let registry = &registry;
+        let context = &context;
+        async move {
+            let mut params = params;
+            params["__conduit__"] = json!({"token": TOKEN});
+            let body: String = form_urlencoded::Serializer::new(String::new())
+                .append_pair("params", &params.to_string())
+                .finish();
+            let http = HttpRequest {
+                body,
+                ..HttpRequest::default()
+            };
+            let Response::Envelope(Envelope {
+                result,
+                error_code: None,
+                ..
+            }) = call::dispatch(
+                context,
+                registry,
+                "project.search",
+                &http,
+                Mode::Shadow,
+                1_700_000_000,
+            )
+            .await
+            .response
+            else {
+                panic!("expected an answer");
+            };
+            result["data"]
+                .as_array()
+                .expect("data")
+                .iter()
+                .map(|project| project["fields"]["name"].as_str().expect("name").to_owned())
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(search(json!({})).await, ["Alpha", "Mid"]);
+    assert_eq!(names(&context, json!({})).await.len(), 3);
+    test_db
+        .execute("UPDATE `{ns}_spaces`.spaces_namespace SET isArchived = 1")
+        .await;
+    assert_eq!(search(json!({})).await, Vec::<String>::new());
+
+    test_db.drop_databases().await;
+}

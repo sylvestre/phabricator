@@ -1,0 +1,75 @@
+[
+  {
+    "name": "request review of D2, accepted and never broadcast (its first broadcast)",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D2",
+      "transactions": [
+        {
+          "type": "request-review",
+          "value": true
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_revision SET properties = '{\"draft.broadcast\":false,\"lines.added\":1,\"lines.removed\":0}' WHERE id = 2"
+    ]
+  },
+  {
+    "name": "request review of D2, accepted and never broadcast, with a comment",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D2",
+      "transactions": [
+        {
+          "type": "comment",
+          "value": "Ready again."
+        },
+        {
+          "type": "request-review",
+          "value": true
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_revision SET properties = '{\"draft.broadcast\":false,\"lines.added\":1,\"lines.removed\":0}' WHERE id = 2"
+    ]
+  },
+  {
+    "name": "request review of D2, needs revision and never broadcast",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D2",
+      "transactions": [
+        {
+          "type": "request-review",
+          "value": true
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_revision SET properties = '{\"draft.broadcast\":false,\"lines.added\":1,\"lines.removed\":0}' WHERE id = 2",
+      "UPDATE phabricator_differential.differential_revision SET status = 'needs-revision' WHERE id = 2"
+    ]
+  },
+  {
+    "name": "request review of D2, accepted and never broadcast, and close it",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D2",
+      "transactions": [
+        {
+          "type": "request-review",
+          "value": true
+        },
+        {
+          "type": "close",
+          "value": true
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_revision SET properties = '{\"draft.broadcast\":false,\"lines.added\":1,\"lines.removed\":0}' WHERE id = 2"
+    ]
+  }
+]

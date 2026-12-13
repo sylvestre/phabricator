@@ -1,0 +1,38 @@
+[
+  {
+    "name": "web: request review of D2, accepted and never broadcast",
+    "path": "/differential/revision/edit/2/comment/",
+    "fields": {
+      "editengine.actions": [
+        {
+          "type": "request-review",
+          "value": true,
+          "initialValue": null
+        }
+      ],
+      "comment": "",
+      "comment_metadata": "{}"
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_revision SET properties = '{\"draft.broadcast\":false,\"lines.added\":1,\"lines.removed\":0}' WHERE id = 2"
+    ]
+  },
+  {
+    "name": "web: request review of D2, accepted and never broadcast, with a comment",
+    "path": "/differential/revision/edit/2/comment/",
+    "fields": {
+      "editengine.actions": [
+        {
+          "type": "request-review",
+          "value": true,
+          "initialValue": null
+        }
+      ],
+      "comment": "Please look again.",
+      "comment_metadata": "{}"
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_revision SET properties = '{\"draft.broadcast\":false,\"lines.added\":1,\"lines.removed\":0}' WHERE id = 2"
+    ]
+  }
+]
