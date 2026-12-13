@@ -1450,6 +1450,41 @@ async fn edits_parents_and_children() {
             "{object} {kind} {phid}"
         );
     }
+    // With other actions, the edge transaction is at its place, the
+    // inverse edits after the edit's own transactions.
+    for (transactions, order) in [
+        (
+            json!([{"type": "title", "value": "Retitled"},
+                {"type": "children.remove", "value": ["PHID-DREV-3"]}]),
+            "differential.revision.title / core:edge PHID-DREV-1 / core:edge PHID-DREV-3",
+        ),
+        (
+            json!([{"type": "children.add", "value": ["PHID-DREV-3"]},
+                {"type": "title", "value": "Retitled again"}]),
+            "core:edge PHID-DREV-1 / differential.revision.title / core:edge PHID-DREV-3",
+        ),
+    ] {
+        test_db
+            .execute("DELETE FROM `{ns}_differential`.differential_transaction")
+            .await;
+        let params = json!({"objectIdentifier": "D1", "transactions": transactions});
+        let Response::Envelope(Envelope {
+            error_code: None, ..
+        }) = edit(&context, params).await
+        else {
+            panic!("expected an answer");
+        };
+        assert_eq!(
+            one_value(
+                &test_db,
+                "SELECT GROUP_CONCAT(CONCAT_WS(' ', transactionType, IF(transactionType = \
+                 'core:edge', objectPHID, NULL)) ORDER BY id SEPARATOR ' / ') AS value FROM \
+                 `{ns}_differential`.differential_transaction",
+            )
+            .await,
+            order
+        );
+    }
 
     test_db.drop_databases().await;
 }

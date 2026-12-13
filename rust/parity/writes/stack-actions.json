@@ -1,0 +1,206 @@
+[
+  {
+    "name": "D7 gets the parent D2, then a new title",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D7",
+      "transactions": [
+        {
+          "type": "parents.add",
+          "value": [
+            "PHID-DREV-pw4eh5zhfr66pkgngvgf"
+          ]
+        },
+        {
+          "type": "title",
+          "value": "Use the tab padding variable, stacked"
+        }
+      ]
+    }
+  },
+  {
+    "name": "D7 gets a new summary and the child D3",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D7",
+      "transactions": [
+        {
+          "type": "summary",
+          "value": "Stacked under D2."
+        },
+        {
+          "type": "children.add",
+          "value": [
+            "PHID-DREV-2sj7m2nfbseplup7mu2m"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "accept D4 and give it the parent D2",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D4",
+      "transactions": [
+        {
+          "type": "accept",
+          "value": true
+        },
+        {
+          "type": "parents.add",
+          "value": [
+            "PHID-DREV-pw4eh5zhfr66pkgngvgf"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "D4 gets the child D7, then admin accepts it",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D4",
+      "transactions": [
+        {
+          "type": "children.add",
+          "value": [
+            "PHID-DREV-kfjm6nxt3s47z5w747zx"
+          ]
+        },
+        {
+          "type": "accept",
+          "value": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "resign from D3 and set its parents to D2",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "resign",
+          "value": true
+        },
+        {
+          "type": "parents.set",
+          "value": [
+            "PHID-DREV-pw4eh5zhfr66pkgngvgf"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "D7 gets the parent D2, subscribe dave and comment",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D7",
+      "transactions": [
+        {
+          "type": "parents.add",
+          "value": [
+            "PHID-DREV-pw4eh5zhfr66pkgngvgf"
+          ]
+        },
+        {
+          "type": "subscribers.add",
+          "value": [
+            "PHID-USER-5fhrwkaff4cbtd44svtw"
+          ]
+        },
+        {
+          "type": "comment",
+          "value": "Stacked it on D2."
+        }
+      ]
+    }
+  },
+  {
+    "name": "D7 gets the parent D2 and a tag-free comment mentioning D1",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D7",
+      "transactions": [
+        {
+          "type": "parents.add",
+          "value": [
+            "PHID-DREV-pw4eh5zhfr66pkgngvgf"
+          ]
+        },
+        {
+          "type": "comment",
+          "value": "See D1 too."
+        }
+      ]
+    }
+  },
+  {
+    "name": "commandeer D7 and give it the parent D2",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D7",
+      "transactions": [
+        {
+          "type": "commandeer",
+          "value": true
+        },
+        {
+          "type": "parents.add",
+          "value": [
+            "PHID-DREV-pw4eh5zhfr66pkgngvgf"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "update D7 and give it the parent D2",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D7",
+      "transactions": [
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        },
+        {
+          "type": "parents.add",
+          "value": [
+            "PHID-DREV-pw4eh5zhfr66pkgngvgf"
+          ]
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  },
+  {
+    "name": "D7 gets the parent D2, then accept and reject (two reviews, PHP refuses: not a reviewer of both)",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D7",
+      "transactions": [
+        {
+          "type": "parents.add",
+          "value": [
+            "PHID-DREV-pw4eh5zhfr66pkgngvgf"
+          ]
+        },
+        {
+          "type": "accept",
+          "value": true
+        },
+        {
+          "type": "reject",
+          "value": true
+        }
+      ]
+    }
+  }
+]

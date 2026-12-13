@@ -1102,3 +1102,122 @@ async fn leaves_the_rest_to_php() {
         ["0"]
     );
 }
+
+/// D1's status and properties, and its reviewers: status, void and the
+/// diff of their last action.
+async fn reviewed_state(test_db: &TestDatabase) -> (Vec<String>, Vec<String>) {
+    let revision = values(
+        test_db,
+        "SELECT CONCAT_WS(' ', status, authorPHID, properties) AS value FROM \
+         `{ns}_differential`.differential_revision WHERE id = 1",
+    )
+    .await;
+    let reviewers = values(
+        test_db,
+        "SELECT CONCAT_WS(' ', reviewerPHID, reviewerStatus, COALESCE(voidedPHID, '-'), \
+         COALESCE(lastActionDiffPHID, '-')) AS value FROM \
+         `{ns}_differential`.differential_reviewer WHERE revisionPHID = 'PHID-DREV-1' ORDER BY id",
+    )
+    .await;
+    (revision, reviewers)
+}
+
+/// A new diff's void applies at its place among the actions, with the
+/// reviewers before the edit: a review before it is voided, one after it
+/// stands, and both act on the new diff. Carol's accept isn't sticky.
+#[tokio::test]
+async fn voids_reviews_in_order_with_a_new_diff() {
+    let accept = json!({"type": "accept", "value": true});
+    let update = json!({"type": "update", "value": "PHID-DIFF-new"});
+    let cases = [
+        (
+            vec![accept.clone(), update.clone()],
+            "needs-review",
+            "PHID-USER-bob accepted PHID-USER-bob PHID-DIFF-new",
+        ),
+        (
+            vec![update, accept],
+            "accepted",
+            "PHID-USER-bob accepted - PHID-DIFF-new",
+        ),
+    ];
+    for (transactions, status, bob) in cases {
+        let Some((test_db, context)) = setup().await else {
+            return;
+        };
+        test_db
+            .execute(
+                "UPDATE `{ns}_differential`.differential_diff SET viewPolicy = 'users' WHERE id = \
+                 101; UPDATE `{ns}_differential`.differential_reviewer SET options = \
+                 '{\"sticky\":false}' WHERE id = 6",
+            )
+            .await;
+        let params = json!({"objectIdentifier": "D1", "transactions": transactions});
+        answer(edit(&context, BOB, params).await);
+        let (revision, reviewers) = reviewed_state(&test_db).await;
+        assert!(revision[0].starts_with(&format!("{status} ")), "{revision:?}");
+        assert_eq!(
+            reviewers,
+            [
+                bob,
+                "PHID-USER-carol accepted PHID-USER-bob PHID-DIFF-1"
+            ]
+        );
+    }
+}
+
+/// "Close" and "Commandeer" with a new diff, in order: the diff's status
+/// effect comes before or after closing, and the swap removes the
+/// commandeering reviewer whom the void would have voided.
+#[tokio::test]
+async fn closes_and_commandeers_with_a_new_diff() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET status = 'accepted' WHERE id = 1",
+        )
+        .await;
+    let params = json!({"objectIdentifier": "D1", "transactions": [
+        {"type": "update", "value": "PHID-DIFF-new"}, {"type": "close", "value": true}]});
+    answer(edit(&context, ALICE, params).await);
+    let (revision, reviewers) = reviewed_state(&test_db).await;
+    assert!(
+        revision[0].starts_with("published PHID-USER-alice ")
+            && revision[0].contains("\"wasAcceptedBeforeClose\":true"),
+        "{revision:?}"
+    );
+    assert_eq!(
+        reviewers,
+        [
+            "PHID-USER-bob rejected PHID-USER-alice PHID-DIFF-1",
+            "PHID-USER-carol accepted - PHID-DIFF-1"
+        ]
+    );
+
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET viewPolicy = 'users' WHERE id = 101",
+        )
+        .await;
+    let params = json!({"objectIdentifier": "D1", "transactions": [
+        {"type": "commandeer", "value": true}, {"type": "update", "value": "PHID-DIFF-new"}]});
+    answer(edit(&context, BOB, params).await);
+    let (revision, reviewers) = reviewed_state(&test_db).await;
+    // Back to review, then accepted by Carol's sticky accept.
+    assert!(
+        revision[0].starts_with("accepted PHID-USER-bob "),
+        "{revision:?}"
+    );
+    assert_eq!(
+        reviewers,
+        [
+            "PHID-USER-carol accepted - PHID-DIFF-1",
+            "PHID-USER-alice added - -"
+        ]
+    );
+}

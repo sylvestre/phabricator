@@ -1,0 +1,368 @@
+[
+  {
+    "name": "accept D3, then update it (the update's void voids the new accept)",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "accept",
+          "value": true
+        },
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  },
+  {
+    "name": "update D3, then accept it (the accept stands)",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        },
+        {
+          "type": "accept",
+          "value": true
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  },
+  {
+    "name": "resign from D3, then update it",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "resign",
+          "value": true
+        },
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  },
+  {
+    "name": "update D3, then resign from it",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        },
+        {
+          "type": "resign",
+          "value": true
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  },
+  {
+    "name": "reject D2, then update it (admin's sticky accept)",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D2",
+      "transactions": [
+        {
+          "type": "reject",
+          "value": true
+        },
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  },
+  {
+    "name": "accept D3 with a comment, then update it",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "comment",
+          "value": "Fine, but rebase."
+        },
+        {
+          "type": "accept",
+          "value": true
+        },
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  },
+  {
+    "name": "update D3, reject it and comment (PHP refuses: rejected already)",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        },
+        {
+          "type": "reject",
+          "value": true
+        },
+        {
+          "type": "comment",
+          "value": "Still broken."
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  },
+  {
+    "name": "update D2 (admin's accept not sticky), then reject it",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D2",
+      "transactions": [
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        },
+        {
+          "type": "reject",
+          "value": true
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+      "UPDATE phabricator_differential.differential_reviewer r JOIN phabricator_differential.differential_revision v ON v.phid = r.revisionPHID SET r.options = '{\"sticky\":false}' WHERE v.id = 2"
+    ]
+  },
+  {
+    "name": "reject D2 (admin's accept not sticky), then update it",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D2",
+      "transactions": [
+        {
+          "type": "reject",
+          "value": true
+        },
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+      "UPDATE phabricator_differential.differential_reviewer r JOIN phabricator_differential.differential_revision v ON v.phid = r.revisionPHID SET r.options = '{\"sticky\":false}' WHERE v.id = 2"
+    ]
+  },
+  {
+    "name": "accept D3, update it and add dave as reviewer",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "accept",
+          "value": true
+        },
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        },
+        {
+          "type": "reviewers.add",
+          "value": [
+            "PHID-USER-5fhrwkaff4cbtd44svtw"
+          ]
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  },
+  {
+    "name": "update D3 and remove alice as reviewer, then accept it",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        },
+        {
+          "type": "reviewers.remove",
+          "value": [
+            "PHID-USER-smtgbo5evsea6efnaz7m"
+          ]
+        },
+        {
+          "type": "accept",
+          "value": true
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  },
+  {
+    "name": "commandeer D3 and update it",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "commandeer",
+          "value": true
+        },
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  },
+  {
+    "name": "update D3 and commandeer it",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        },
+        {
+          "type": "commandeer",
+          "value": true
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  },
+  {
+    "name": "commandeer D4 (admin a reviewer), update it and accept it",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D4",
+      "transactions": [
+        {
+          "type": "commandeer",
+          "value": true
+        },
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        },
+        {
+          "type": "accept",
+          "value": true
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  },
+  {
+    "name": "commandeer D4 (admin a reviewer) and update it",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D4",
+      "transactions": [
+        {
+          "type": "commandeer",
+          "value": true
+        },
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  },
+  {
+    "name": "accept D3 and commandeer it with a new diff",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "accept",
+          "value": true
+        },
+        {
+          "type": "commandeer",
+          "value": true
+        },
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001"
+    ]
+  }
+]

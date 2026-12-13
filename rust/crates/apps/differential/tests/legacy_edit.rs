@@ -392,20 +392,17 @@ async fn refuses_updates_like_php() {
             )
         )
     );
-    // Reviewers with a new diff, left to PHP: nothing is written.
+    // Reviewers with a new diff: the reviewer edit and the diff's void
+    // apply in order.
     let params = json!({"id": 1, "diffid": 101, "fields": {"reviewerPHIDs": []},
         "message": message});
-    assert!(matches!(update(params).await, Response::Fallback(_)));
-    assert_eq!(
-        values(
-            &test_db,
-            "SELECT CONCAT('[', COALESCE(description, ''), ']') AS value FROM \
-             `{ns}_differential`.differential_diff WHERE id = 101"
-        )
-        .await,
-        ["[]"]
-    );
-    assert_eq!(transaction_types(&test_db).await, Vec::<String>::new());
+    assert!(matches!(
+        update(params).await,
+        Response::Envelope(Envelope {
+            error_code: None,
+            ..
+        })
+    ));
 }
 
 #[tokio::test]

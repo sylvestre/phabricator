@@ -1,0 +1,127 @@
+[
+  {
+    "name": "plan changes on D1 and give it the parent D7",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D1",
+      "transactions": [
+        {
+          "type": "plan-changes",
+          "value": true
+        },
+        {
+          "type": "parents.add",
+          "value": [
+            "PHID-DREV-kfjm6nxt3s47z5w747zx"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "D1 gets the parent D7, then alice abandons it",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D1",
+      "transactions": [
+        {
+          "type": "parents.add",
+          "value": [
+            "PHID-DREV-kfjm6nxt3s47z5w747zx"
+          ]
+        },
+        {
+          "type": "abandon",
+          "value": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "abandon D1 and remove its child D2",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D1",
+      "transactions": [
+        {
+          "type": "abandon",
+          "value": true
+        },
+        {
+          "type": "children.remove",
+          "value": [
+            "PHID-DREV-pw4eh5zhfr66pkgngvgf"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "close D2 and give it the parent D7",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D2",
+      "transactions": [
+        {
+          "type": "close",
+          "value": true
+        },
+        {
+          "type": "parents.add",
+          "value": [
+            "PHID-DREV-kfjm6nxt3s47z5w747zx"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "D2 gets the child D7, request review and plan changes",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D2",
+      "transactions": [
+        {
+          "type": "children.add",
+          "value": [
+            "PHID-DREV-kfjm6nxt3s47z5w747zx"
+          ]
+        },
+        {
+          "type": "request-review",
+          "value": true
+        },
+        {
+          "type": "plan-changes",
+          "value": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "update D1, give it the parent D7 and plan changes",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D1",
+      "transactions": [
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        },
+        {
+          "type": "parents.add",
+          "value": [
+            "PHID-DREV-kfjm6nxt3s47z5w747zx"
+          ]
+        },
+        {
+          "type": "plan-changes",
+          "value": true
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)"
+    ]
+  }
+]

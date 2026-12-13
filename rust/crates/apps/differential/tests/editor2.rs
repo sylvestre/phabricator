@@ -781,7 +781,8 @@ async fn updates_revisions_with_arc_fields() {
              (\"PHID-DIFF-new\") because the diff is already attached to another revision."
         ))
     );
-    // A reviewer edit with effect, with the new diff, is still PHP's.
+    // A reviewer edit with effect, with the new diff: the edit applies at
+    // its place, the diff's void at its own.
     test_db
         .execute(
             "UPDATE `{ns}_differential`.differential_diff SET revisionID = NULL WHERE id = 101",
@@ -792,8 +793,20 @@ async fn updates_revisions_with_arc_fields() {
     }, "message": "Update."});
     assert!(matches!(
         invoke(&context, "differential.updaterevision", ALICE, params).await,
-        Response::Fallback(_)
+        Response::Envelope(phab_conduit::Envelope {
+            error_code: None,
+            ..
+        })
     ));
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) FROM `{ns}_differential`.differential_reviewer \
+             WHERE revisionPHID = 'PHID-DREV-1'"
+        )
+        .await,
+        [[text("0")]]
+    );
     test_db.drop_databases().await;
 }
 
