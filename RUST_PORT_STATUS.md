@@ -3517,3 +3517,101 @@ Still left to PHP:
   custom policies whose rules Rust can't render (unknown rule classes) go to PHP as before.
 - Refusals with transactions whose validation isn't ported, BMO's other answers, and the forms'
   own errors (unchanged since 2026-12-12).
+
+## 2026-12-14: continue posts, more combined actions, the daemons' edits without effect and the remaining policy exceptions
+
+What the 2026-12-13 section left to PHP, ported in that order, each step committed once its
+tests and corpora showed no difference:
+
+- **The comment form's "continue" posts** (`web_edit.rs`, `__continue__`; `edit.rs`,
+  `Source::Web { continues }`, `continues_on_no_effect()`). After a no-effect dialog the form
+  posts the same fields again with `__continue__`; the editor then drops what has no effect
+  (`setContinueOnNoEffect(true)`) and saves and publishes the revision even when nothing is
+  left, as Conduit's and the edit form's edits do. An empty comment continued subscribes its
+  author alone (`applyImplicitCC()`, then the comment is dropped). An empty comment with pending
+  inline states makes the inline state transaction alone, no comment and no subscription (the
+  form's `newInlineStateTransaction()`); it needs `CAN_EDIT`. Previews (`__preview__`) stay
+  with PHP.
+- **More actions in one edit** (`check_combination()`, `plan_review_actions()`).
+  "Commandeer" goes with a title, texts, subscribers, tags, custom fields or muting; with
+  reviews, other revision actions, reviewer edits or a diff, PHP writes two reviewer
+  transactions whose old values it computed before either applies, which stays with PHP.
+  "Close" goes with other revision actions, reviews and reviewer edits: it is validated with
+  them against the revision before the edit (`check_close()`: accepted, `CAN_EDIT`, the author
+  or `differential.always-allow-close`; drafts stay with PHP) and sets the status, with
+  `wasAcceptedBeforeClose`, at its place in the order. With "Request Review" (its own rule) or
+  a diff it stays with PHP. New revisions with reviewers and an author action ("Plan Changes")
+  are Rust's. Several actions with a new diff or a stack edit stay with PHP: a new diff voids
+  the reviews the other actions would see, and PHP's reviewer transactions then hold old
+  values computed before the update, which the planner doesn't model.
+- **The daemons' edits without effect** (`Source::Daemon` in `saves_without_effect()`): a commit
+  closing a revision which is published and linked to it already
+  (`DiffusionUpdateObjectAfterCommitWorker`) saves the revision and queues its publish task with
+  no transaction, as PHP does.
+  Harbormaster's status updates never have this case (PHP returns early when the status is
+  unchanged).
+- **The remaining policy exceptions** (`error_pages.rs`), byte for byte with PHP in the
+  Phabricator style:
+  - with Spaces, a project or repository in a space the viewer can't see is rejected for its
+    space first (`rejectObjectFromSpace()`): the rejection alone, no capability or list, titled
+    with the handle the handle query can't load from the space ("Unknown Object (Project)",
+    `buildSpacesWhereClause()`); in a space the viewer sees, the policy is explained as before
+    (`view_rejection_in_space()`, `phab_policy::filter::can_see_space()`). The objects of the
+    other rejections have no space, so Spaces no longer send them to PHP;
+  - an application the viewer can't see ("Restricted Application", the application's view
+    policy explained; `application_view_rejection()`, `WebUser::require_application_or_reject()`)
+    on the revision and diff pages;
+  - extended policies: a revision hidden by its repository is rejected with its own view policy
+    (`DifferentialRevisionQuery` drops it before the policy filter, `didRejectResult()`); a diff
+    without a revision whose own policy the viewer passes, hidden by its repository, with the
+    repository's (`applyExtendedPolicyChecks()`), on its page and in Conduit's error
+    (`diff_search.rs`, `DiffLookup::Denied { policy }`; that page drew the diff's own policy
+    before, which no page of the development data showed).
+  Checked with `page-compare.py --style phabricator` as alice on the copy: a revision in a
+  repository she can't see, a diff in such a repository (the page, its changesets and the attach
+  route), the Differential application restricted to administrators (`/D1`, `/D3`, a diff), and
+  with Spaces (a default space, a secret one holding a project and a repository): the space
+  rejections and every page of the default list. With Spaces, the project and repository
+  searches (their "Spaces" field) and the repository management pages (the policies panel) were
+  Rust's and differed from PHP; they now go to PHP when spaces exist. The default list with
+  Spaces: 0 different besides the four pages with the badly imported emoji (as without them).
+
+New scenarios: `parity/writes/commandeer-with.json` (admin), `close-alice.json` (alice, D2),
+`create-actions.json` (admin); `parity/web-writes/continue.json` (admin's session),
+`continue-alice.json` (alice's; pending inline states set up on D1), `commandeer-with.json`
+(admin's), `close-alice.json` (alice's); `parity/workers/update-after-commit.json` gained "close
+D1 with C2 again, published and linked already". No `races` were added.
+
+Every `parity/writes/*.json` (admin's token, alice's for the `-alice` files) and
+`parity/web-writes/*.json` (admin's session, alice's for the `-alice` files) on a copy of the
+development database (its own MySQL, PHP from the `phabricator-phabricator` image on copies of
+the app and repo volumes, nginx with `rust/nginx`, the Rust service as uid 10001), before (this
+branch's base, c1c9e8dad2) and after, same / left to PHP / different, for the corpora which
+changed:
+
+| corpus | before | after |
+|---|---|---|
+| `writes/close-alice` | (new) | 11 / 1 / 0 |
+| `writes/commandeer-with` | (new) | 6 / 3 / 0 |
+| `writes/create-actions` | (new) | 3 / 0 / 0 |
+| `web-writes/close-alice` | (new) | 3 / 0 / 0 |
+| `web-writes/commandeer-with` | (new) | 2 / 1 / 0 |
+| `web-writes/continue` | (new) | 8 / 0 / 0 |
+| `web-writes/continue-alice` | (new) | 6 / 0 / 0 |
+| `web-writes/fallbacks` | 3 / 11 / 0 | 4 / 10 / 0 |
+| `workers/update-after-commit` | 16 / 3 / 0 | 17 / 3 / 0 |
+
+Totals: `parity/writes/` 709 / 107 / 0 (816 scenarios) before, 729 / 111 / 0 (840) after;
+`parity/web-writes/` 406 / 243 / 0 (649) before, 426 / 243 / 0 (669) after. Workspace tests
+with MySQL: 1966 passed.
+
+Still left to PHP:
+
+- Several actions with a new diff or a stack edit; "Commandeer" with reviews, revision actions,
+  reviewer edits or a diff; "Close" with "Request Review" or a diff, and closes of drafts.
+- The comment form's previews (`__preview__`) and drafts' workflows.
+- Project and repository searches and repository management pages when spaces exist;
+  custom policies whose rules Rust can't render, diffs whose repository doesn't load
+  ("<bad-ref>"), as before.
+- Refusals with transactions whose validation isn't ported, BMO's other answers, and the forms'
+  own errors (unchanged since 2026-12-12).

@@ -136,10 +136,15 @@ the dialog of the controller's application) render in Rust
 `application_rejection()`), and the `error_pages::render` middleware draws
 the page with the viewer's chrome, from the service state the server puts in
 the requests' extensions; custom policies come with their rules, as
-`rejectObject()` lists them for viewers who see the object. Ajax,
-Quicksand and form requests, developer mode and Spaces go to PHP. In the
-modern style the same errors
-show the Rust 404 and "Access Denied" (403) pages.
+`rejectObject()` lists them for viewers who see the object. With Spaces, a
+project or repository in a space the viewer can't see gets the rejection
+alone, titled with its unknown handle (`view_rejection_in_space()`); an
+application the viewer can't see gets "Restricted Application"
+(`application_view_rejection()`, `WebUser::require_application_or_reject()`);
+a revision hidden by its repository is rejected with its own policy, a diff
+with its repository's, as PHP's queries reject them. Ajax, Quicksand and
+form requests and developer mode go to PHP. In the modern style the same
+errors show the Rust 404 and "Access Denied" (403) pages.
 
 One-off remarkup (`PHUIRemarkupView`: revisions' summaries and test plans,
 project descriptions, repository and build step descriptions, unit test
