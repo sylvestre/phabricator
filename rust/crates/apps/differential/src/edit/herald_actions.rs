@@ -665,6 +665,7 @@ pub(super) fn edits(
                     phid: super::transaction_phid(),
                     old: before.clone(),
                     new,
+                    inserted: Vec::new(),
                 }));
             }
         }

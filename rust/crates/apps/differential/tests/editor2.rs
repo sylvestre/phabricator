@@ -850,6 +850,113 @@ async fn commandeers_like_php() {
     test_db.drop_databases().await;
 }
 
+/// Commandeering with a review: the swap's values are the reviewers the
+/// revision was loaded with, whatever the review wrote before it, and it
+/// changes the rows as they are when it applies; a review after it writes
+/// a new row for a reviewer the swap removed.
+#[tokio::test]
+async fn commandeers_with_reviews_like_php() {
+    for (order, expected_rows, status) in [
+        (
+            [
+                json!({"type": "commandeer", "value": true}),
+                json!({"type": "reject", "value": true}),
+            ],
+            vec![
+                vec![text("PHID-USER-alice"), text("added"), None, text("[]")],
+                vec![
+                    text("PHID-USER-bob"),
+                    text("rejected"),
+                    text("PHID-USER-bob"),
+                    text(r#"{"sticky":null}"#),
+                ],
+            ],
+            "needs-revision",
+        ),
+        (
+            [
+                json!({"type": "reject", "value": true}),
+                json!({"type": "commandeer", "value": true}),
+            ],
+            vec![vec![
+                text("PHID-USER-alice"),
+                text("added"),
+                None,
+                text("[]"),
+            ]],
+            "needs-review",
+        ),
+    ] {
+        let Some((test_db, context)) = setup().await else {
+            return;
+        };
+        let params = json!({"objectIdentifier": "D1", "transactions": order});
+        answered(edit(&context, BOB, params).await);
+        let found = transactions(&test_db, "PHID-DREV-1").await;
+        let values: Vec<_> = found.iter().map(|row| row[..3].to_vec()).collect();
+        let swap = vec![
+            text("differential.revision.reviewers"),
+            text(r#"{"PHID-USER-bob":"accepted"}"#),
+            text(r#"{"PHID-USER-alice":"added"}"#),
+        ];
+        let commandeer = vec![
+            text("differential.revision.commandeer"),
+            text(r#""PHID-USER-alice""#),
+            text(r#""PHID-USER-bob""#),
+        ];
+        let first_commandeer = order[0]["type"] == "commandeer";
+        assert_eq!(
+            values[usize::from(!first_commandeer)],
+            commandeer,
+            "{values:?}"
+        );
+        assert_eq!(
+            values[usize::from(!first_commandeer) + 1],
+            swap,
+            "{values:?}"
+        );
+        assert_eq!(
+            values[if first_commandeer { 2 } else { 0 }][0],
+            text("differential.revision.reject")
+        );
+        assert_eq!(
+            values.last().map(|row| row[2].clone()),
+            Some(text(&format!("\"{status}\"")))
+        );
+        let reviewers = rows(
+            &test_db,
+            "SELECT reviewerPHID, reviewerStatus, lastActorPHID, options FROM \
+             `{ns}_differential`.differential_reviewer WHERE revisionPHID = 'PHID-DREV-1' \
+             ORDER BY id",
+        )
+        .await;
+        assert_eq!(reviewers, expected_rows);
+        test_db.drop_databases().await;
+    }
+}
+
+#[tokio::test]
+async fn refuses_commandeering_with_the_author_before_as_reviewer() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    // PHP refuses the explicit edit: the author can not be a reviewer, as
+    // the revision is validated before the commandeering applies.
+    let params = json!({"objectIdentifier": "D1", "transactions": [
+        {"type": "commandeer", "value": true},
+        {"type": "reviewers.add", "value": ["PHID-USER-alice"]},
+    ]});
+    let Response::Envelope(envelope) = edit(&context, BOB, params).await else {
+        panic!("not answered");
+    };
+    assert_eq!(
+        envelope.error_info.as_deref(),
+        Some("Validation errors:\n  - The author of a revision can not be a reviewer.")
+    );
+    assert_eq!(transactions(&test_db, "PHID-DREV-1").await.len(), 0);
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn reopens_where_configuration_allows_it() {
     let Some((test_db, mut context)) = setup().await else {

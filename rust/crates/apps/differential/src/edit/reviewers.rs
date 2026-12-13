@@ -117,11 +117,14 @@ pub(super) fn encode(map: &Map) -> String {
     ))
 }
 
-/// The planned transaction: its PHID, and the reviewers before and after.
+/// The planned transaction: its PHID, the reviewers before and after, and
+/// the reviewers whose rows it inserts (the others it changes exist when
+/// it applies).
 pub(super) struct Planned {
     pub(super) phid: String,
     pub(super) old: Map,
     pub(super) new: Map,
+    pub(super) inserted: Vec<String>,
 }
 
 /// `validateTransactions()` of the reviewers the edit adds: users who
@@ -152,19 +155,18 @@ async fn check_added(
     Ok(())
 }
 
-/// Plans the transaction, which needs `CAN_EDIT`, and updates the
-/// reviewers of `revision` and `rows` as the edit leaves them. An edit
+/// The old and new values of the transaction, which needs `CAN_EDIT`:
+/// both from the reviewers the revision was loaded with (`before`), as
+/// `adjustTransactionValues()` computes them before any transaction
+/// applies, and validated against the revision before the edit. An edit
 /// without effect is left to PHP, which still saves and publishes.
-pub(super) async fn plan(
+pub(super) async fn values(
     request: &ApiRequest<'_>,
     wanted: &Wanted,
-    revision: &mut Revision,
-    rows: &mut Vec<ReviewerRow>,
-) -> Result<Planned, MethodError> {
-    let old: Map = rows
-        .iter()
-        .map(|row| (row.reviewer.clone(), row.status.clone()))
-        .collect();
+    revision: &Revision,
+    before: &Map,
+) -> Result<(Map, Map), MethodError> {
+    let old = before.clone();
     let new = new_value(&old, wanted);
     if !has_effect(&old, &new) {
         return Err(MethodError::Unsupported(super::NO_EFFECT));
@@ -181,7 +183,7 @@ pub(super) async fn plan(
     if !added.is_empty() {
         check_added(request, revision, &added).await?;
     }
-    Ok(apply(revision, rows, old, new))
+    Ok((old, new))
 }
 
 /// The reviewers of `rows`, as a map.
@@ -234,19 +236,27 @@ pub(super) fn apply_changes(state: &mut Map, old: &Map, new: &Map) {
     }
 }
 
-/// Updates the revision's reviewers and their rows to `new`, as reloaded:
-/// removed ones go, new ones come last.
+/// `applyExternalEffects()` on the reviewers of `revision` and their rows
+/// as the edit left them so far: the reviewers `old` has and `new` doesn't
+/// lose their rows, and those whose status `new` changes from `old` get it,
+/// in a new row (last, as reloaded) when theirs is gone. Rows the edit
+/// wrote which `old` doesn't know (a review's) are left alone.
 pub(super) fn apply(
     revision: &mut Revision,
     rows: &mut Vec<ReviewerRow>,
     old: Map,
     new: Map,
 ) -> Planned {
+    let removed = |phid: &str| status_of(&old, phid).is_some() && status_of(&new, phid).is_none();
     revision
         .reviewers
-        .retain(|reviewer| status_of(&new, reviewer.phid.as_str()).is_some());
-    rows.retain(|row| status_of(&new, &row.reviewer).is_some());
+        .retain(|reviewer| !removed(reviewer.phid.as_str()));
+    rows.retain(|row| !removed(&row.reviewer));
+    let mut inserted = Vec::new();
     for (phid, status) in &new {
+        if status_of(&old, phid) == Some(status.as_str()) {
+            continue;
+        }
         match revision
             .reviewers
             .iter_mut()
@@ -257,15 +267,18 @@ pub(super) fn apply(
                 .reviewers
                 .push(Reviewer::new(Phid::new(phid.clone()), status)),
         }
-        match rows.iter_mut().find(|row| row.reviewer == *phid) {
-            Some(row) => status.clone_into(&mut row.status),
-            None => rows.push(ReviewerRow::new(phid.clone(), status.clone())),
+        if let Some(row) = rows.iter_mut().find(|row| row.reviewer == *phid) {
+            status.clone_into(&mut row.status);
+        } else {
+            rows.push(ReviewerRow::new(phid.clone(), status.clone()));
+            inserted.push(phid.clone());
         }
     }
     Planned {
         phid: super::transaction_phid(),
         old,
         new,
+        inserted,
     }
 }
 
@@ -307,19 +320,22 @@ pub(super) async fn write(
          options) VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, '[]')"
     );
     for (phid, status) in &planned.new {
-        let query = match status_of(&planned.old, phid) {
-            Some(old) if old == status => continue,
-            Some(_) => phab_db::sqlx::query(&update)
-                .bind(status)
-                .bind(now)
-                .bind(revision)
-                .bind(phid),
-            None => phab_db::sqlx::query(&insert)
+        if status_of(&planned.old, phid) == Some(status.as_str()) {
+            continue;
+        }
+        let query = if planned.inserted.contains(phid) {
+            phab_db::sqlx::query(&insert)
                 .bind(revision)
                 .bind(phid)
                 .bind(status)
                 .bind(now)
-                .bind(now),
+                .bind(now)
+        } else {
+            phab_db::sqlx::query(&update)
+                .bind(status)
+                .bind(now)
+                .bind(revision)
+                .bind(phid)
         };
         query.execute(&mut *connection).await?;
     }

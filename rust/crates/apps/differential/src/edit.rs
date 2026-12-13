@@ -720,15 +720,19 @@ fn check_combination(wanted: &Wanted, is_new: bool) -> Result<(), MethodError> {
         return Err(MethodError::Unsupported("several actions"));
     }
     // Commandeering swaps the author and the actor among the reviewers,
-    // with a new title or new texts, subscribers, tags, custom fields or
-    // muting, which neither the author nor the reviewers change. With
-    // reviews, other revision actions or reviewer edits, PHP writes two
-    // reviewer transactions whose old values it computed before either
-    // applies; with a new diff, the swap's reviewers lose their reviews.
+    // with reviews, other revision actions, reviewer edits, a new title or
+    // new texts, subscribers, tags, custom fields or muting: the swap's
+    // values, like a reviewer edit's, are computed from the reviewers
+    // before any action applies ([`plan_review_actions()`]). With a new
+    // diff, the swap's reviewers lose their reviews.
     let with_commandeer = |action: &Action| {
         matches!(
             action,
             Action::Commandeer
+                | Action::Review(_)
+                | Action::Author(_)
+                | Action::Close
+                | Action::Reviewers
                 | Action::Title
                 | Action::Text(_)
                 | Action::Subscribers
@@ -757,16 +761,14 @@ fn check_combination(wanted: &Wanted, is_new: bool) -> Result<(), MethodError> {
     }
     // A new diff voids reviews, which actions on reviewers would see; a
     // reviewer edit without effect is dropped, which is checked once
-    // planned.
+    // planned. Reviews and reviewer edits apply in order, each from the
+    // reviewers before the edit.
     // A new diff and "Request Review" each void reviews, as the reviewers
     // were before the edit (`adjustTransactionValues()`); "Plan Changes"
     // doesn't look at them.
     let plans_changes = authors == &[AuthorAction::PlanChanges];
     let changes_reviewers = reviews || (!authors.is_empty() && !requests_review && !plans_changes);
-    if (has(Action::Stack) && !is_new)
-        || (has(Action::Reviewers) && reviews)
-        || (has(Action::Update) && changes_reviewers && !is_new)
-    {
+    if (has(Action::Stack) && !is_new) || (has(Action::Update) && changes_reviewers && !is_new) {
         return Err(MethodError::Unsupported("several actions"));
     }
     Ok(())
@@ -900,6 +902,7 @@ fn new_revision(request: &ApiRequest<'_>, actor: &str) -> (Revision, Facts) {
         first_broadcast: false,
         properties: Some(Map::new()),
         status_before_author: None,
+        inserted_reviewers: Vec::new(),
     };
     (revision, facts)
 }
@@ -975,6 +978,9 @@ struct Facts {
     properties: Option<Map<String, Value>>,
     /// The status before the author's action, once planned.
     status_before_author: Option<String>,
+    /// The reviewers whose rows the edit inserted, so far: a review then
+    /// finds their options empty.
+    inserted_reviewers: Vec<String>,
 }
 
 async fn destinations(
@@ -1028,6 +1034,7 @@ impl Facts {
             first_broadcast: false,
             properties,
             status_before_author: None,
+            inserted_reviewers: Vec::new(),
         };
         facts.old_recipients = mail_recipients(revision, &facts);
         Ok(facts)
@@ -1603,6 +1610,9 @@ struct ReviewerUpdate {
     status_changed: bool,
     /// The `options` with `sticky` unset.
     options: String,
+    /// Whether the reviewer has no row (the edit removed it before), which
+    /// the review inserts.
+    insert: bool,
 }
 
 /// The planned actions of the edit.
@@ -2415,12 +2425,29 @@ async fn reviewer_updates(
     .await?;
     let mut updates = Vec::new();
     for phid in authority {
-        let row = found
-            .iter()
-            .find(|row| rows::text(row, "reviewerPHID").is_ok_and(|text| text == *phid))
-            .ok_or_else(|| MethodError::internal("reviewer row vanished"))?;
+        // A reviewer the edit removed before the review gets a new row, and
+        // one whose row it inserted has no options yet.
+        let insert = !facts.reviewers.iter().any(|row| row.reviewer == *phid);
+        if insert {
+            revision
+                .reviewers
+                .push(crate::storage::Reviewer::new(Phid::new(phid.clone()), ""));
+            facts
+                .reviewers
+                .push(search::ReviewerRow::new(phid.clone(), String::new()));
+            facts.inserted_reviewers.push(phid.clone());
+        }
+        let stored = if facts.inserted_reviewers.contains(phid) {
+            json!([])
+        } else {
+            let row = found
+                .iter()
+                .find(|row| rows::text(row, "reviewerPHID").is_ok_and(|text| text == *phid))
+                .ok_or_else(|| MethodError::internal("reviewer row vanished"))?;
+            rows::json(row, "options")?
+        };
         // setOption('sticky', null) on the stored options.
-        let options = match rows::json(row, "options")? {
+        let options = match stored {
             Value::Object(mut options) => {
                 options.insert("sticky".to_owned(), Value::Null);
                 Value::Object(options)
@@ -2446,6 +2473,7 @@ async fn reviewer_updates(
             reviewer: phid.clone(),
             status_changed,
             options: php::json_encode(&options),
+            insert,
         });
     }
     Ok(updates)
@@ -3158,12 +3186,12 @@ type ListEdits = (
 /// The reviewers, the subscribers and the tags added, removed or set.
 async fn plan_lists(
     request: &ApiRequest<'_>,
-    wanted: &mut Wanted,
+    (wanted, reviewer_edit): (&mut Wanted, Option<Result<ReviewerEdit, MethodError>>),
     subscription: &mut Option<Subscription>,
     (revision, facts): (&mut Revision, &mut Facts),
     actor: &str,
 ) -> Result<ListEdits, MethodError> {
-    let planned = plan_reviewer_edit(request, wanted, revision, facts).await;
+    let planned = plan_reviewer_edit(reviewer_edit, revision, facts);
     let reviewer_edit = drop_no_effect((request, wanted.continues), revision, planned)
         .await?
         .flatten();
@@ -3207,21 +3235,26 @@ async fn plan_lists(
     Ok((reviewer_edit, subscriber_edit, tag_edit))
 }
 
-/// The reviewers added, removed or set, with their transaction.
-async fn plan_reviewer_edit(
-    request: &ApiRequest<'_>,
-    wanted: &Wanted,
+/// The reviewers added, removed or set, with their transaction, applied
+/// to the rows unless [`plan_review_actions()`] applied it in order.
+fn plan_reviewer_edit(
+    edit: Option<Result<ReviewerEdit, MethodError>>,
     revision: &mut Revision,
     facts: &mut Facts,
 ) -> Result<Option<reviewers::Planned>, MethodError> {
     // The subscription was planned with the reviewers before, as PHP's
     // isAutomaticallySubscribed() sees them.
-    let Some(edit) = &wanted.reviewers else {
-        return Ok(None);
-    };
-    Ok(Some(
-        reviewers::plan(request, edit, revision, &mut facts.reviewers).await?,
-    ))
+    match edit.transpose()? {
+        None => Ok(None),
+        Some(ReviewerEdit::Applied(planned)) => Ok(Some(planned)),
+        Some(ReviewerEdit::Values(old, new)) => {
+            let planned = reviewers::apply(revision, &mut facts.reviewers, old, new);
+            facts
+                .inserted_reviewers
+                .extend(planned.inserted.iter().cloned());
+            Ok(Some(planned))
+        }
+    }
 }
 
 /// `queueMergeConflictChecks()` of the editor and of the linked
@@ -3366,27 +3399,27 @@ fn new_comment(text: String) -> (String, String, String) {
 }
 
 /// The planned reviews, author actions with the void of "Request Review",
-/// and commandeering.
+/// commandeering, closing and the reviewer edit.
 type ReviewActions = (
     Vec<PlannedReview>,
     (Vec<PlannedAuthor>, Option<PlannedVoid>),
     Option<Commandeer>,
     Option<ActorClose>,
+    Option<Result<ReviewerEdit, MethodError>>,
 );
 
 /// "Close Revision" of the actor: its transaction and the properties it
 /// sets.
 type ActorClose = (String, PropertyEdits);
 
-/// "Commandeer Revision", once PHP's validation passes (refusals are left
-/// to PHP, which explains them): the actor becomes the author, and the
-/// old author a reviewer in their place. Updates the author and the
-/// reviewers of `revision` and `facts`.
-async fn plan_commandeer(
+/// PHP's validation of "Commandeer Revision", against the revision before
+/// the edit (refusals are left to PHP, which explains them): the author
+/// it takes the revision from.
+async fn check_commandeer(
     request: &ApiRequest<'_>,
-    (revision, facts): (&mut Revision, &mut Facts),
+    revision: &Revision,
     actor: &str,
-) -> Result<Commandeer, MethodError> {
+) -> Result<String, MethodError> {
     let old_author = revision
         .author_phid
         .as_ref()
@@ -3400,22 +3433,53 @@ async fn plan_commandeer(
     if !can_edit(request, revision).await? {
         return Err(MethodError::Unsupported("edits the actor may not make"));
     }
-    let old = reviewers::current(&facts.reviewers);
-    let swap = reviewers::swapped(&old, actor, &old_author)
-        .map(|new| reviewers::apply(revision, &mut facts.reviewers, old, new));
+    Ok(old_author)
+}
+
+/// "Commandeer Revision" at its place in the edit: the author becomes the
+/// actor, and the reviewers transaction `expandTransaction()` adds
+/// (`newSwapReviewersTransaction()`) has the old and new values computed
+/// from the reviewers the revision was loaded with (`before`), whatever
+/// the reviews before it wrote; it applies to the rows as they are then
+/// ([`reviewers::apply`]).
+fn plan_commandeer(
+    (revision, facts): (&mut Revision, &mut Facts),
+    before: &reviewers::Map,
+    (actor, old_author): (&str, String),
+) -> Commandeer {
+    let swap = reviewers::swapped(before, actor, &old_author).map(|new| {
+        let planned = reviewers::apply(revision, &mut facts.reviewers, before.clone(), new);
+        facts
+            .inserted_reviewers
+            .extend(planned.inserted.iter().cloned());
+        planned
+    });
     revision.author_phid = Some(Phid::new(actor));
-    Ok(Commandeer {
+    Commandeer {
         phid: transaction_phid(),
         old_author,
         swap,
-    })
+    }
 }
 
-/// The reviews and the author's actions, with their transactions, and
-/// commandeering. PHP validates each against the revision before the
-/// edit, and computes the reviewers each review acts as then
-/// (`adjustTransactionValues()`), before it applies them in order: each
-/// review writes its reviewers' rows as the previous ones left them.
+/// The reviewer edit of the request: its values, validated against the
+/// revision before the edit, then applied to the rows at its place among
+/// the reviews and commandeering, or once they are planned without them
+/// ([`plan_lists()`]).
+enum ReviewerEdit {
+    /// The edit applied at its place.
+    Applied(reviewers::Planned),
+    /// The values, to apply later.
+    Values(reviewers::Map, reviewers::Map),
+}
+
+/// The reviews and the author's actions, with their transactions,
+/// commandeering and the reviewer edit. PHP validates each against the
+/// revision before the edit, and computes the reviewers each review acts
+/// as then (`adjustTransactionValues()`), and the old and new values of
+/// the reviewer transactions, before it applies them in order: each review
+/// writes its reviewers' rows as the previous ones left them, and the
+/// reviewer transactions change the rows whose status their values change.
 /// The actor's "Close" (not a commit's, `by_commit`) is one of them.
 async fn plan_review_actions(
     request: &ApiRequest<'_>,
@@ -3423,6 +3487,7 @@ async fn plan_review_actions(
     (revision, facts): (&mut Revision, &mut Facts),
     (actor, by_commit): (&str, bool),
 ) -> Result<ReviewActions, MethodError> {
+    let before = reviewers::current(&facts.reviewers);
     let mut authorities = Vec::new();
     for review in &wanted.reviews {
         let authority = review_authority(request, *review, (revision, facts), actor).await?;
@@ -3436,7 +3501,24 @@ async fn plan_review_actions(
     if closes {
         check_close(request, revision, facts, actor).await?;
     }
+    let mut old_author = if wanted.commandeer {
+        Some(check_commandeer(request, revision, actor).await?)
+    } else {
+        None
+    };
+    let mut reviewer_edit = match &wanted.reviewers {
+        Some(edit) => Some(
+            reviewers::values(request, edit, revision, &before)
+                .await
+                .map(|(old, new)| ReviewerEdit::Values(old, new)),
+        ),
+        None => None,
+    };
+    // Without reviews or commandeering, the reviewer edit applies with the
+    // other lists.
+    let ordered = !wanted.reviews.is_empty() || wanted.commandeer;
     let mut close = None;
+    let mut commandeer = None;
     let old_status = revision.status.clone();
     let (mut reviews, mut authors, mut void) = (Vec::new(), Vec::new(), None);
     for action in &wanted.order {
@@ -3468,15 +3550,30 @@ async fn plan_review_actions(
                 ];
                 close = Some((transaction_phid(), properties));
             }
+            Action::Commandeer => {
+                if let Some(old_author) = old_author.take() {
+                    commandeer = Some(plan_commandeer(
+                        (revision, facts),
+                        &before,
+                        (actor, old_author),
+                    ));
+                }
+            }
+            Action::Reviewers if ordered => {
+                // A refused edit stays for plan_lists() to report.
+                if let Some(Ok(ReviewerEdit::Values(old, new))) = &reviewer_edit {
+                    let (old, new) = (old.clone(), new.clone());
+                    let planned = reviewers::apply(revision, &mut facts.reviewers, old, new);
+                    facts
+                        .inserted_reviewers
+                        .extend(planned.inserted.iter().cloned());
+                    reviewer_edit = Some(Ok(ReviewerEdit::Applied(planned)));
+                }
+            }
             _ => {}
         }
     }
-    let commandeer = if wanted.commandeer {
-        Some(plan_commandeer(request, (revision, facts), actor).await?)
-    } else {
-        None
-    };
-    Ok((reviews, (authors, void), commandeer, close))
+    Ok((reviews, (authors, void), commandeer, close, reviewer_edit))
 }
 
 /// The inline state, closing, buildable status and AI change
@@ -3675,7 +3772,7 @@ async fn plan_wanted(
     )
     .await?;
     let by = (actor.as_str(), commit.is_some());
-    let (reviews, (author_actions, void), commandeer, close) =
+    let (reviews, (author_actions, void), commandeer, close, reviewer_edit) =
         plan_review_actions(request, &wanted, (&mut revision, &mut facts), by).await?;
     let (inline_state, close, buildable, ai_change, property_edits) = plan_states(
         request,
@@ -3689,7 +3786,7 @@ async fn plan_wanted(
     let (title, texts) = plan_fields(request, &wanted, &mut revision, &old_texts).await?;
     let (reviewer_edit, subscriber_edit, tag_edit) = plan_lists(
         request,
-        &mut wanted,
+        (&mut wanted, reviewer_edit),
         &mut subscription,
         (&mut revision, &mut facts),
         &actor,
@@ -4767,6 +4864,25 @@ async fn write_reviewers(
     let database = &request.context.database;
     let revision = &plan.revision;
     for update in updates {
+        if update.insert {
+            phab_db::sqlx::query(&format!(
+                "INSERT INTO {} (revisionPHID, reviewerPHID, reviewerStatus, dateCreated, \
+                 dateModified, lastActionDiffPHID, lastCommentDiffPHID, lastActorPHID, \
+                 voidedPHID, options) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)",
+                database.table("differential", "differential_reviewer")
+            ))
+            .bind(revision.phid.as_str())
+            .bind(&update.reviewer)
+            .bind(review.status())
+            .bind(request.now)
+            .bind(request.now)
+            .bind(revision.active_diff_phid.as_ref().map(Phid::as_str))
+            .bind(&plan.actor)
+            .bind(&update.options)
+            .execute(&mut *connection)
+            .await?;
+            continue;
+        }
         phab_db::sqlx::query(&format!(
             "UPDATE {} SET reviewerStatus = ?, dateModified = ?, \
              lastActionDiffPHID = COALESCE(?, lastActionDiffPHID), \
