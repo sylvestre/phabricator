@@ -426,6 +426,7 @@ pub(crate) async fn render<S: WebState>(
     projects.truncate(PROJECT_LIMIT);
     let images = crate::datasource::project_images(state, viewer, &projects).await?;
     let icons = Icons::load(config);
+    let spaces = crate::system::spaces::ViewerSpaces::load(state, viewer).await?;
     let mut project_items = Vec::new();
     for project in &projects {
         let (Some(Value::String(icon)), Some(Value::String(icon_name))) =
@@ -437,6 +438,7 @@ pub(crate) async fn render<S: WebState>(
             .get(&project.phid)
             .ok_or(PageError::Fallback("a project image Rust can't find"))?;
         let mut item = ObjectItem {
+            space: spaces.context(project.space_phid.as_ref()),
             header: project.name.clone(),
             href: Some(format!("/project/view/{}/", project.id)),
             image_uri: Some(image.clone()),

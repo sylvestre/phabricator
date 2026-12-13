@@ -4,8 +4,9 @@
 //! their curtains, whose forms and actions are PHP's.
 //!
 //! Left to PHP: the URIs panel (the builtin URIs), History (the
-//! repository's transactions), repositories served by a cluster and
-//! installs with Spaces.
+//! repository's transactions) and repositories served by a cluster. With
+//! Spaces, "Visible To" names the repository's space first, and the
+//! Policies icon compares the space with the viewer's default one.
 //!
 //! In the Phabricator style ([`phabricator()`]), the panels whose content
 //! is a property list: Policies (global policies), Storage, Limits,
@@ -32,6 +33,7 @@ use crate::error::PageError;
 use crate::harbormaster::{self, internal};
 use crate::response::Page;
 use crate::state::WebState;
+use crate::system::spaces::ViewerSpaces;
 use crate::viewer::WebUser;
 use crate::{remarkup, time};
 
@@ -761,6 +763,27 @@ fn policy_link(
     Ok(html)
 }
 
+/// "Visible To" with Spaces: the handle of the repository's space
+/// (`getObjectSpacePHID()`, by its full name) and the view policy, when
+/// the viewer sees more than one space.
+fn space_and(
+    spaces: &ViewerSpaces,
+    repository: &Repository,
+    policy: String,
+) -> Result<String, PageError> {
+    if !spaces.viewer_spaces_exist() {
+        return Ok(policy);
+    }
+    let space = repository.subject().space.clone().flatten();
+    let handle = spaces
+        .object_space(space.as_ref())
+        .and_then(|space| spaces.handle(space, true))
+        .ok_or(PageError::Fallback(
+            "a repository in no space the viewer sees",
+        ))?;
+    Ok(format!("{handle} \u{b7} {policy}"))
+}
+
 /// The policies of the repository: view and edit.
 fn policies_of(repository: &Repository) -> [(&'static str, String); 2] {
     let subject = repository.subject();
@@ -772,20 +795,11 @@ fn policies_of(repository: &Repository) -> [(&'static str, String); 2] {
 }
 
 /// The Policies panel.
-async fn policies<S: WebState>(state: &S, context: &Context) -> Result<Vec<PanelBox>, PageError> {
-    let database = state.database();
-    let sql = format!(
-        "SELECT 1 FROM {} LIMIT 1",
-        database.table("spaces", "spaces_namespace")
-    );
-    if phab_db::sqlx::query(&sql)
-        .fetch_optional(database.pool())
-        .await
-        .map_err(phab_db::DbError::from)?
-        .is_some()
-    {
-        return Err(PageError::Fallback("an install with Spaces"));
-    }
+async fn policies<S: WebState>(
+    state: &S,
+    context: &Context,
+    spaces: &ViewerSpaces,
+) -> Result<Vec<PanelBox>, PageError> {
     let repository = &context.repository;
     let policies = policies_of(repository);
     let phids: Vec<Phid> = policies
@@ -800,7 +814,11 @@ async fn policies<S: WebState>(state: &S, context: &Context) -> Result<Vec<Panel
         properties: vec![
             (
                 "Visible To",
-                policy_link(repository, view.0, &view.1, &handles)?,
+                space_and(
+                    spaces,
+                    repository,
+                    policy_link(repository, view.0, &view.1, &handles)?,
+                )?,
             ),
             (
                 "Editable By",
@@ -815,6 +833,7 @@ async fn policies<S: WebState>(state: &S, context: &Context) -> Result<Vec<Panel
 /// group label (on the first of a group) and `getManagementPanelIcon()`.
 fn panels(
     repository: &Repository,
+    spaces: &ViewerSpaces,
 ) -> Vec<(&'static str, &'static str, Option<&'static str>, String)> {
     let detail = |key: &str| repository.detail(key);
     let grey = |icon: &str, any: bool| {
@@ -825,9 +844,11 @@ fn panels(
         }
     };
     let [view, edit] = policies_of(repository);
+    // The space compared is the repository's own column, and a new
+    // repository's is the viewer's default space.
     let default_policies = view.1 == "users"
         && edit.1 == "admin"
-        && repository.subject().space.clone().flatten().is_none();
+        && repository.subject().space.clone().flatten().as_ref() == spaces.viewer_default_space();
     let branches = detail("default-branch").is_some_and(is_truthy)
         || !strings(detail("fetch-rules")).is_empty()
         || !keys(detail("branch-filter")).is_empty()
@@ -982,6 +1003,7 @@ async fn content<S: WebState>(
     panel: &str,
     storage: &Storage,
     can_edit: bool,
+    spaces: &ViewerSpaces,
 ) -> Result<(Option<String>, Vec<PanelBox>), PageError> {
     let repository = &context.repository;
     let detail = |key: &str| repository.detail(key);
@@ -997,7 +1019,7 @@ async fn content<S: WebState>(
     };
     match panel {
         "basics" => basics(state, viewer, repository, storage, can_edit).await,
-        "policies" => Ok((None, policies(state, context).await?)),
+        "policies" => Ok((None, policies(state, context, spaces).await?)),
         "storage" => {
             // usesLocalWorkingCopy() is always true for Git.
             let path = escape(&storage.local_path);
@@ -1121,13 +1143,9 @@ pub(crate) async fn page<S: WebState>(
     context: Context,
     panel: Option<&str>,
 ) -> Result<Response, PageError> {
-    // With Spaces, the policies panel shows the repository's space and its
-    // icon compares it with the viewer's default space.
-    if crate::hovercard::spaces_exist(state).await? {
-        return Err(PageError::Fallback("repository management with Spaces"));
-    }
+    let spaces = ViewerSpaces::load(state, viewer).await?;
     let repository = &context.repository;
-    let panels = panels(repository);
+    let panels = panels(repository, &spaces);
     let selected = panel.unwrap_or("basics");
     let Some(current) = panels.iter().find(|(key, ..)| *key == selected) else {
         return Err(PageError::NotFound);
@@ -1145,8 +1163,10 @@ pub(crate) async fn page<S: WebState>(
     )
     .await
     .map_err(internal)?;
-    let (notice_html, boxes) =
-        content(state, viewer, &context, selected, &storage, can_edit).await?;
+    let (notice_html, boxes) = content(
+        state, viewer, &context, selected, &storage, can_edit, &spaces,
+    )
+    .await?;
     let base = format!("{}manage/", repository.uri());
     let nav = panels
         .iter()
@@ -1219,13 +1239,9 @@ pub(crate) async fn phabricator<S: WebState>(
     use crate::phui::page::{Chrome, Page as PhuiPage, SideNav};
     use crate::phui::views::{self, Button, Crumb, Header, Icon, ListItem, ObjectBox, Tag};
 
-    // With Spaces, the policies panel shows the repository's space and its
-    // icon compares it with the viewer's default space.
-    if crate::hovercard::spaces_exist(state).await? {
-        return Err(PageError::Fallback("repository management with Spaces"));
-    }
+    let spaces = ViewerSpaces::load(state, viewer).await?;
     let repository = &context.repository;
-    let panels = panels(repository);
+    let panels = panels(repository, &spaces);
     let selected = panel.unwrap_or("basics");
     let Some(current) = panels.iter().find(|(key, ..)| *key == selected) else {
         return Err(PageError::NotFound);
@@ -1235,9 +1251,6 @@ pub(crate) async fn phabricator<S: WebState>(
         "policies" | "storage" | "limits" | "branches" | "staging" | "symbols"
     ) {
         return Err(PageError::Fallback("a management panel not ported"));
-    }
-    if repository.subject().space.clone().flatten().is_some() {
-        return Err(PageError::Fallback("repositories in spaces"));
     }
     let storage = storage(state, repository).await?;
     if storage.service.is_some() {
@@ -1255,15 +1268,24 @@ pub(crate) async fn phabricator<S: WebState>(
     )
     .await
     .map_err(internal)?;
-    let (notice, mut boxes) =
-        content(state, viewer, &context, selected, &storage, can_edit).await?;
+    let (notice, mut boxes) = content(
+        state, viewer, &context, selected, &storage, can_edit, &spaces,
+    )
+    .await?;
     if notice.is_some() {
         return Err(PageError::Fallback("a management panel's notice"));
     }
     if selected == "policies" {
         let [view, edit] = policies_of(repository);
         boxes[0].properties = vec![
-            ("Visible To", phui_policy_link(repository, view.0, &view.1)?),
+            (
+                "Visible To",
+                space_and(
+                    &spaces,
+                    repository,
+                    phui_policy_link(repository, view.0, &view.1)?,
+                )?,
+            ),
             (
                 "Editable By",
                 phui_policy_link(repository, edit.0, &edit.1)?,

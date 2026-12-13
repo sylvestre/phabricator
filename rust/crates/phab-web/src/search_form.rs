@@ -30,6 +30,18 @@ use crate::viewer::WebUser;
 /// `PhabricatorApplicationSearchEngine`'s page size.
 pub(crate) const PAGE_SIZE: usize = 100;
 
+/// The "Spaces" field `PhabricatorSpacesSearchEngineExtension` adds to the
+/// forms of objects in spaces when spaces exist, empty.
+pub(crate) fn spaces_control() -> crate::phui::form::Control {
+    crate::phui::form::Control::Tokenizer {
+        label: "Spaces".to_owned(),
+        name: "spacePHIDs".to_owned(),
+        datasource: "PhabricatorSpacesNamespaceDatasource".to_owned(),
+        placeholder: "Type a space name...".to_owned(),
+        tokens: Vec::new(),
+    }
+}
+
 /// A `search_savedquery` row of an engine.
 pub(crate) struct SavedQuery {
     /// `queryKey`.

@@ -100,9 +100,15 @@ impl PageHandles {
             .cloned()
             .collect();
         if !missing.is_empty() {
-            let existing = phab_app_harbormaster::web::existing(state.database(), &missing)
+            let mut existing = phab_app_harbormaster::web::existing(state.database(), &missing)
                 .await?
                 .unwrap_or_default();
+            crate::system::spaces::drop_hidden_by_space(
+                state,
+                &viewer.user.viewer(),
+                &mut existing,
+            )
+            .await?;
             for phid in missing {
                 if !existing.contains(&phid) {
                     return Err(PageError::Fallback("handles of objects which don't exist"));

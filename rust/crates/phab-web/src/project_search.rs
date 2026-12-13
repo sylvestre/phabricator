@@ -3,10 +3,12 @@
 //! projects listed by `PhabricatorProjectListView`.
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it:
-//! lists with more than a page of projects, projects in spaces,
-//! configured subtypes or project forms, viewers who can't create
-//! projects (whose crumb action is disabled), and icon or color
-//! specifications Rust can't read.
+//! lists with more than a page of projects, viewers without an active
+//! space when spaces exist, configured subtypes or project forms, viewers
+//! who can't create projects (whose crumb action is disabled), and icon
+//! or color specifications Rust can't read. With Spaces, the form has
+//! their field and the list leaves out the projects of archived spaces
+//! (`PhabricatorSpacesSearchEngineExtension`).
 
 use std::collections::HashSet;
 
@@ -63,7 +65,12 @@ const MATERIALIZED_MEMBER: i64 = phab_db::edges::PROJECT_MATERIALIZED_MEMBER;
     clippy::too_many_lines,
     reason = "the fields of `buildSearchForm()`, in order"
 )]
-fn controls(viewer: &WebUser, key: &str, icons: &Icons) -> Result<Vec<Control>, PageError> {
+fn controls(
+    viewer: &WebUser,
+    key: &str,
+    icons: &Icons,
+    spaces: bool,
+) -> Result<Vec<Control>, PageError> {
     let user = &viewer.user;
     let viewer_token = || Token {
         key: user.phid.as_str().to_owned(),
@@ -112,7 +119,7 @@ fn controls(viewer: &WebUser, key: &str, icons: &Icons) -> Result<Vec<Control>, 
         .into_iter()
         .map(|(color, name)| (color.clone(), CheckboxLabel::Shade { color, name }, false))
         .collect();
-    Ok(vec![
+    let mut controls = vec![
         text("Query", "query"),
         text("Name", "name"),
         users(
@@ -169,6 +176,11 @@ fn controls(viewer: &WebUser, key: &str, icons: &Icons) -> Result<Vec<Control>, 
             name: "colors[]".to_owned(),
             boxes: color_boxes,
         },
+    ];
+    if spaces {
+        controls.push(crate::search_form::spaces_control());
+    }
+    controls.extend([
         Control::Select {
             label: "Order By".to_owned(),
             name: "order".to_owned(),
@@ -183,7 +195,8 @@ fn controls(viewer: &WebUser, key: &str, icons: &Icons) -> Result<Vec<Control>, 
         Control::Submit {
             value: "Search".to_owned(),
         },
-    ])
+    ]);
+    Ok(controls)
 }
 
 /// `/project/` (`key` is `None`) or `/project/query/<key>/` in the
@@ -201,9 +214,9 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     let (key, title) = ENGINE.check(state, viewer, key, query).await?;
-    // With Spaces, the search form has a "Spaces" field.
-    if crate::hovercard::spaces_exist(state).await? {
-        return Err(PageError::Fallback("project searches with Spaces"));
+    let spaces = crate::system::spaces::ViewerSpaces::load(state, viewer).await?;
+    if !spaces.any_active() {
+        return Err(PageError::Fallback("a viewer without an active space"));
     }
     let config = state.config();
     if config
@@ -244,9 +257,12 @@ pub(crate) async fn render<S: WebState>(
     if more {
         return Err(PageError::Fallback("more than a page of projects"));
     }
-    if projects.iter().any(|project| project.space_phid.is_some()) {
-        return Err(PageError::Fallback("projects in spaces"));
-    }
+    // `withSpaceIsArchived(false)`; the list has no milestones, whose
+    // space is their parent's.
+    let projects: Vec<_> = projects
+        .into_iter()
+        .filter(|project| spaces.in_active_space(project.space_phid.as_ref()))
+        .collect();
     let database = state.database();
     let phids: Vec<Phid> = projects
         .iter()
@@ -276,7 +292,7 @@ pub(crate) async fn render<S: WebState>(
     let icons = Icons::load(config);
     // The viewer's own token, which PHP renders from their handle.
     crate::hovercard::load_handles(state, viewer, std::slice::from_ref(&viewer.user.phid)).await?;
-    let controls = controls(viewer, key, &icons)?;
+    let controls = controls(viewer, key, &icons, spaces.exist())?;
     let frame = search_page::Frame::load(state, viewer, headers).await?;
 
     // `PhabricatorProjectListView::renderList()`.
@@ -291,6 +307,7 @@ pub(crate) async fn render<S: WebState>(
             .get(&project.phid)
             .ok_or(PageError::Fallback("a project image Rust can't find"))?;
         let mut item = ObjectItem {
+            space: spaces.context(project.space_phid.as_ref()),
             header: project.name.clone(),
             href: Some(format!("/project/view/{}/", project.id)),
             image_uri: Some(image.clone()),

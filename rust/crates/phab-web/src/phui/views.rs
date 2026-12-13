@@ -1366,6 +1366,9 @@ pub(crate) fn info_view(
 /// `PHUIObjectItemView`, for lists of revisions.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ObjectItem {
+    /// `PHUISpacesNamespaceContextView`: the object's space before its
+    /// name, as HTML ([`crate::system::spaces::ViewerSpaces::context`]).
+    pub(crate) space: Option<String>,
     pub(crate) object_name: Option<String>,
     pub(crate) header: String,
     /// `setHeader()` with HTML instead of text.
@@ -1480,19 +1483,17 @@ impl ObjectItem {
             .with("class", classes.join(" "))
             .with("sigil", sigil);
 
-        let mut header_name = String::new();
+        let mut header_name = self.space.clone().unwrap_or_default();
         if let Some(name) = &self.object_name {
-            header_name = format!(
-                "{} ",
-                javelin_tag(
-                    resources,
-                    "span",
-                    Attrs::new()
-                        .with("class", "phui-oi-objname")
-                        .with("sigil", "ungrabbable"),
-                    Some(&escape(name)),
-                )
-            );
+            header_name.push_str(&javelin_tag(
+                resources,
+                "span",
+                Attrs::new()
+                    .with("class", "phui-oi-objname")
+                    .with("sigil", "ungrabbable"),
+                Some(&escape(name)),
+            ));
+            header_name.push(' ');
         }
         let header_link = phutil_tag(
             if self.href.is_some() { "a" } else { "div" },

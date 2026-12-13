@@ -2684,6 +2684,111 @@ async fn repository_management_panels_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// With Spaces, the project and repository searches have a "Spaces" field
+/// and leave out the objects of archived spaces, list items name a space
+/// other than the default one, and the Policies panel of a repository
+/// names its space (`PhabricatorSpacesSearchEngineExtension`,
+/// `PHUISpacesNamespaceContextView`).
+#[tokio::test]
+async fn searches_and_repository_management_with_spaces_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    insert_repositories(&test_db).await;
+    let _directory = insert_working_copy(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_spaces`.spaces_namespace (id, phid, namespaceName, viewPolicy, \
+               editPolicy, isDefaultNamespace, dateCreated, dateModified, description, \
+               isArchived) VALUES \
+             (1, 'PHID-SPCE-default', 'Default', 'users', 'admin', 1, 1, 1, '', 0), \
+             (2, 'PHID-SPCE-secret', 'Secret', 'no-one', 'no-one', NULL, 1, 1, '', 0), \
+             (3, 'PHID-SPCE-old', 'Old', 'users', 'admin', NULL, 1, 1, '', 1), \
+             (4, 'PHID-SPCE-open', 'Open <b>', 'users', 'admin', NULL, 1, 1, '', 0); \
+             UPDATE `{ns}_project`.project SET spacePHID = 'PHID-SPCE-open' WHERE id = 1; \
+             UPDATE `{ns}_project`.project SET spacePHID = 'PHID-SPCE-old' WHERE id = 2; \
+             UPDATE `{ns}_repository`.repository SET spacePHID = 'PHID-SPCE-open' WHERE id = 1; \
+             UPDATE `{ns}_repository`.repository SET spacePHID = 'PHID-SPCE-old' WHERE id = 2",
+        )
+        .await;
+    let page = text(get(&test_db, "/project/query/all/", Some(ALICE)).await).await;
+    assert!(page.contains(r#"">Spaces</label>"#), "{page}");
+    assert!(
+        page.contains(r#"<input name="spacePHIDs" class="jx-tokenizer-input""#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#""src":"/typeahead/class/PhabricatorSpacesNamespaceDatasource/""#)
+            || page.contains(
+                "&quot;src&quot;:&quot;\\/typeahead\\/class\\/PhabricatorSpacesNamespaceDatasource\\/&quot;"
+            ),
+        "{page}"
+    );
+    assert!(
+        page.contains(concat!(
+            r#"<span class="spaces-name"><a href="/S4" class="phui-handle">Open &lt;b&gt;</a> | </span>"#,
+            r#"<a href="/project/view/1/" class="phui-oi-link" title="Alpha &lt;i&gt;">"#,
+        )),
+        "{page}"
+    );
+    assert!(!page.contains(r#"title="Beta""#), "{page}");
+    let page = text(get(&test_db, "/diffusion/query/all/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(r#"<input name="spacePHIDs" class="jx-tokenizer-input""#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"<span class="spaces-name"><a href="/S4" class="phui-handle">Open &lt;b&gt;</a> | </span>"#),
+        "{page}"
+    );
+    assert!(!page.contains(r#"title="Empty""#), "{page}");
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/manage/policies/",
+        &[concat!(
+            r#"<dd class="phui-property-list-value"><a href="/S4" class="phui-handle">S4 Open &lt;b&gt;</a> "#,
+            "\u{b7} ",
+            r#"<a href="/policy/explain/PHID-REPO-parity/view/" data-sigil="workflow">All Users</a> </dd>"#,
+        )],
+    )
+    .await;
+    // A viewer who sees one space only sees no space at all.
+    test_db
+        .execute(
+            "UPDATE `{ns}_spaces`.spaces_namespace SET viewPolicy = 'no-one' WHERE id IN (3, 4); \
+             UPDATE `{ns}_project`.project SET spacePHID = NULL; \
+             UPDATE `{ns}_repository`.repository SET spacePHID = 'PHID-SPCE-default' WHERE id = 1",
+        )
+        .await;
+    let page = text(get(&test_db, "/project/query/all/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(r#"<input name="spacePHIDs" class="jx-tokenizer-input""#),
+        "{page}"
+    );
+    assert!(!page.contains("spaces-name"), "{page}");
+    assert!(page.contains(r#"title="Beta""#), "{page}");
+    let page = text(get(&test_db, "/diffusion/1/manage/policies/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(r#"<dd class="phui-property-list-value"><a href="/policy/explain/PHID-REPO-parity/view/" data-sigil="workflow">All Users</a> </dd>"#),
+        "{page}"
+    );
+    // Without an active space, PHP's query raises its empty query
+    // exception.
+    test_db
+        .execute("UPDATE `{ns}_spaces`.spaces_namespace SET isArchived = 1 WHERE id = 1")
+        .await;
+    for path in ["/project/query/all/", "/diffusion/query/all/"] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "a viewer without an active space",
+            "{path}"
+        );
+    }
+    test_db.drop_databases().await;
+}
+
 /// The comparisons of two refs: the commits of one but not the other,
 /// "Up To Date", or the dialog when the refs are the same.
 #[tokio::test]

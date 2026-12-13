@@ -82,7 +82,16 @@ pub(super) async fn allowed<S: WebState>(
     spaces: &[Space],
     capability: Capability,
 ) -> Result<Vec<bool>, PageError> {
-    let as_viewer = viewer.user.viewer();
+    allowed_for(state, &viewer.user.viewer(), spaces, capability).await
+}
+
+async fn allowed_for<S: WebState>(
+    state: &S,
+    as_viewer: &phab_policy::Viewer,
+    spaces: &[Space],
+    capability: Capability,
+) -> Result<Vec<bool>, PageError> {
+    let as_viewer = as_viewer.clone();
     let subjects: Vec<PolicySubject> = spaces.iter().map(Space::subject).collect();
     let refs: Vec<&PolicySubject> = subjects.iter().collect();
     let facts = loader::load_facts(
@@ -97,6 +106,207 @@ pub(super) async fn allowed<S: WebState>(
     .map_err(|error| PageError::Internal(Box::new(error)))?;
     phab_policy::filter(&as_viewer, &refs, &[capability], &facts)
         .map_err(|error| PageError::Internal(Box::new(error)))
+}
+
+/// The spaces as a viewer's searches see them: every space, and those the
+/// viewer can see (`PhabricatorSpacesNamespaceQuery::getViewerSpaces()`).
+pub(crate) struct ViewerSpaces {
+    /// The spaces the viewer can see, archived ones included.
+    visible: Vec<Space>,
+    /// Whether any space exists (`getSpacesExist()`).
+    exist: bool,
+}
+
+impl ViewerSpaces {
+    /// Loads the spaces and which of them the viewer can see.
+    pub(crate) async fn load<S: WebState>(state: &S, viewer: &WebUser) -> Result<Self, PageError> {
+        Self::load_for(state, &viewer.user.viewer()).await
+    }
+
+    /// [`ViewerSpaces::load`] for a policy viewer.
+    pub(crate) async fn load_for<S: WebState>(
+        state: &S,
+        viewer: &phab_policy::Viewer,
+    ) -> Result<Self, PageError> {
+        let spaces = load(state.database(), "ORDER BY id").await?;
+        let exist = !spaces.is_empty();
+        let allowed = allowed_for(state, viewer, &spaces, Capability::VIEW).await?;
+        let visible = spaces
+            .into_iter()
+            .zip(allowed)
+            .filter_map(|(space, allowed)| allowed.then_some(space))
+            .collect();
+        Ok(Self { visible, exist })
+    }
+
+    /// Whether the viewer sees the space of an object whose `spacePHID` is
+    /// `space` (`None`: the default space), archived or not.
+    fn sees(&self, space: Option<&Phid>) -> bool {
+        if !self.exist {
+            return space.is_none();
+        }
+        self.visible.iter().any(|candidate| match space {
+            Some(phid) => &candidate.phid == phid,
+            None => candidate.is_default,
+        })
+    }
+
+    /// `getSpacesExist()`: the search engines then have a "Spaces" field.
+    pub(crate) fn exist(&self) -> bool {
+        self.exist
+    }
+
+    /// Whether the viewer has an active space to search
+    /// (`buildSpacesWhereClause()` with `withSpaceIsArchived(false)`
+    /// raises "You do not have access to any spaces." otherwise).
+    pub(crate) fn any_active(&self) -> bool {
+        !self.exist || self.visible.iter().any(|space| !space.is_archived)
+    }
+
+    /// Whether an object in `space` (`None`: no space, the default one)
+    /// is in a space the viewer sees and which is not archived, as
+    /// `PhabricatorSpacesSearchEngineExtension` constrains the searches
+    /// which name no space (`withSpaceIsArchived(false)`).
+    pub(crate) fn in_active_space(&self, space: Option<&Phid>) -> bool {
+        if !self.exist {
+            return space.is_none();
+        }
+        self.visible
+            .iter()
+            .find(|candidate| match space {
+                Some(phid) => &candidate.phid == phid,
+                None => candidate.is_default,
+            })
+            .is_some_and(|found| !found.is_archived)
+    }
+
+    /// `PHUISpacesNamespaceContextView`: the short handle of an object's
+    /// space and a bar, before the name of a list item, unless the object
+    /// is in no space or the default one, or the viewer sees no space.
+    pub(crate) fn context(&self, space: Option<&Phid>) -> Option<String> {
+        let space = space?;
+        if !self.viewer_spaces_exist() {
+            return None;
+        }
+        if self
+            .visible
+            .iter()
+            .any(|candidate| candidate.is_default && &candidate.phid == space)
+        {
+            return None;
+        }
+        // A space the viewer can't see would be an unknown handle; its
+        // objects are hidden from the lists anyway.
+        let link = self.handle(space, false)?;
+        Some(crate::phui::phutil_tag(
+            "span",
+            &crate::phui::Attrs::new().with("class", "spaces-name"),
+            Some(&format!("{link} | ")),
+        ))
+    }
+
+    /// `getViewerSpacesExist()`: the viewer sees more than one space (with
+    /// one, PHP pretends spaces don't exist).
+    pub(crate) fn viewer_spaces_exist(&self) -> bool {
+        self.visible.len() > 1
+    }
+
+    /// `getObjectSpacePHID()`: the object's space, or the default one for
+    /// an object in none.
+    pub(crate) fn object_space<'a>(&'a self, space: Option<&'a Phid>) -> Option<&'a Phid> {
+        space.or_else(|| self.default_space())
+    }
+
+    /// The default space, if the viewer sees it (`getDefaultSpace()`, as
+    /// the objects the viewer sees are only in spaces they see).
+    fn default_space(&self) -> Option<&Phid> {
+        self.visible
+            .iter()
+            .find(|space| space.is_default)
+            .map(|space| &space.phid)
+    }
+
+    /// `PhabricatorUser::getDefaultSpacePHID()`: the default space if the
+    /// viewer sees it and it is active, else the active space with the
+    /// lowest ID the viewer sees.
+    pub(crate) fn viewer_default_space(&self) -> Option<&Phid> {
+        let active = || self.visible.iter().filter(|space| !space.is_archived);
+        active()
+            .find(|space| space.is_default)
+            .or_else(|| active().min_by_key(|space| space.id))
+            .map(|space| &space.phid)
+    }
+
+    /// The handle of a space the viewer sees (`renderHandle()`), with its
+    /// short name (`setUseShortName(true)`) or its full name (`S1 Name`).
+    pub(crate) fn handle(&self, space: &Phid, full: bool) -> Option<String> {
+        let found = self
+            .visible
+            .iter()
+            .find(|candidate| &candidate.phid == space)?;
+        let mut class = "phui-handle".to_owned();
+        if found.is_archived {
+            class.push_str(" handle-status-closed");
+        }
+        let name = if full {
+            format!("S{} {}", found.id, found.name)
+        } else {
+            found.name.clone()
+        };
+        Some(crate::phui::phutil_tag(
+            "a",
+            &crate::phui::Attrs::new()
+                .with("href", format!("/S{}", found.id))
+                .with("class", class),
+            Some(&crate::diff_html::escape(&name)),
+        ))
+    }
+}
+
+/// Leaves out of `existing` the projects, repositories and revisions in a
+/// space the viewer can't see: PHP's object queries never load them
+/// (`buildSpacesWhereClause()` on the `spacePHID` column), so their handles
+/// are "Unknown Object", not "Restricted".
+pub(crate) async fn drop_hidden_by_space<S: WebState>(
+    state: &S,
+    viewer: &phab_policy::Viewer,
+    existing: &mut std::collections::HashSet<Phid>,
+) -> Result<(), PageError> {
+    if viewer.is_omnipotent || !crate::hovercard::spaces_exist(state).await? {
+        return Ok(());
+    }
+    let spaces = ViewerSpaces::load_for(state, viewer).await?;
+    let database = state.database();
+    for (prefix, application, table) in [
+        ("PHID-PROJ-", "project", "project"),
+        ("PHID-REPO-", "repository", "repository"),
+        ("PHID-DREV-", "differential", "differential_revision"),
+    ] {
+        let phids: Vec<&str> = existing
+            .iter()
+            .map(Phid::as_str)
+            .filter(|phid| phid.starts_with(prefix))
+            .collect();
+        if phids.is_empty() {
+            continue;
+        }
+        let sql = format!(
+            "SELECT phid, spacePHID FROM {} WHERE phid IN ({})",
+            database.table(application, table),
+            phab_db::placeholders(phids.len())
+        );
+        let found = phab_db::bind_all(phab_db::sqlx::query(&sql), &phids)
+            .fetch_all(database.pool())
+            .await
+            .map_err(DbError::from)?;
+        for row in found {
+            let space = rows::opt_text(&row, "spacePHID")?.map(Phid::new);
+            if !spaces.sees(space.as_ref()) {
+                existing.remove(&Phid::new(rows::text(&row, "phid")?));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `GET /spaces/`.

@@ -350,7 +350,7 @@ pub(crate) async fn load_handles<S: WebState>(
     harbormaster_handles(state, scope, &phids, &mut found).await?;
     application_handles(state, &viewer, &of_type(&phids, "APPS"), &mut found).await?;
 
-    missing_handles(database, &phids, &mut found).await?;
+    missing_handles(state, &viewer, &phids, &mut found).await?;
     Ok(found)
 }
 
@@ -420,8 +420,9 @@ async fn application_handles<S: WebState>(
 
 /// The handles of the objects the viewer can't see: "Restricted" when
 /// they exist, "Unknown Object" otherwise.
-async fn missing_handles(
-    database: &phab_db::Database,
+async fn missing_handles<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
     phids: &[Phid],
     found: &mut HashMap<Phid, Handle>,
 ) -> Result<(), PageError> {
@@ -430,9 +431,10 @@ async fn missing_handles(
         .filter(|phid| !found.contains_key(*phid))
         .cloned()
         .collect();
-    let existing = harbormaster::existing(database, &missing)
+    let mut existing = harbormaster::existing(state.database(), &missing)
         .await?
         .unwrap_or_default();
+    crate::system::spaces::drop_hidden_by_space(state, viewer, &mut existing).await?;
     for phid in missing {
         let type_name = type_name(&phid).unwrap_or("Object");
         let name = if existing.contains(&phid) {

@@ -477,9 +477,12 @@ async fn selector_handles<S: WebState>(
     let existing = if hidden_phids.is_empty() {
         std::collections::HashSet::new()
     } else {
-        phab_app_harbormaster::web::existing(state.database(), &hidden_phids)
+        let mut existing = phab_app_harbormaster::web::existing(state.database(), &hidden_phids)
             .await?
-            .unwrap_or_default()
+            .unwrap_or_default();
+        crate::system::spaces::drop_hidden_by_space(state, &viewer.user.viewer(), &mut existing)
+            .await?;
+        existing
     };
     let mut selected = serde_json::Map::new();
     for phid in current {

@@ -193,6 +193,10 @@ pub(crate) async fn panel_items<S: WebState>(
     use crate::phui::views::{Attribute, ObjectItem};
 
     let database = state.database();
+    let spaces = crate::system::spaces::ViewerSpaces::load(state, viewer).await?;
+    if !spaces.any_active() {
+        return Err(PageError::Fallback("a viewer without an active space"));
+    }
     let ordered = ordered(state).await?;
     let ids: Vec<i64> = ordered.iter().map(|(id, _)| *id).collect();
     let loaded = repository::load_by_ids(database, &ids).await?;
@@ -213,6 +217,10 @@ pub(crate) async fn panel_items<S: WebState>(
         .iter()
         .filter_map(|(id, summary)| Some((visible.remove(id)?, *summary)))
         .filter(|(repository, _)| include_inactive || repository.is_tracked())
+        // `withSpaceIsArchived(false)`.
+        .filter(|(repository, _)| {
+            spaces.in_active_space(repository.subject().space.clone().flatten().as_ref())
+        })
         .collect();
     let has_more = shown.len() > limit;
     shown.truncate(limit);
@@ -270,6 +278,7 @@ pub(crate) async fn panel_items<S: WebState>(
     let mut items = Vec::new();
     for (repository, summary) in &shown {
         let mut item = ObjectItem {
+            space: spaces.context(repository.subject().space.clone().flatten().as_ref()),
             header: repository.name.clone(),
             object_name: Some(repository.monogram()),
             href: Some(repository.uri()),

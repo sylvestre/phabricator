@@ -5,7 +5,9 @@
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] and the
 //! list's items leave it: any query string, more than a page of
-//! repositories and configured repository forms. Viewers who can create
+//! repositories and configured repository forms. With Spaces, the form
+//! has their field and the list leaves out the repositories of archived
+//! spaces. Viewers who can create
 //! repositories get the builtin form's crumb.
 
 use axum::http::HeaderMap;
@@ -64,8 +66,9 @@ const ENGINE: Engine = Engine {
 /// The page size of `PhabricatorApplicationSearchEngine`.
 const PAGE_SIZE: usize = 100;
 
-/// `buildSearchForm()` of a builtin query.
-fn controls(key: &str) -> Vec<Control> {
+/// `buildSearchForm()` of a builtin query, with the "Spaces" field when
+/// spaces exist.
+fn controls(key: &str, spaces: bool) -> Vec<Control> {
     let text = |label: &str, name: &str| Control::Text {
         label: label.to_owned(),
         name: name.to_owned(),
@@ -78,7 +81,7 @@ fn controls(key: &str) -> Vec<Control> {
             .map(|(key, name)| ((*key).to_owned(), (*name).to_owned()))
             .collect()
     };
-    vec![
+    let mut controls = vec![
         text("Query", "query"),
         text("Callsigns", "callsigns"),
         text("Short Names", "shortNames"),
@@ -116,6 +119,11 @@ fn controls(key: &str) -> Vec<Control> {
             placeholder: "Type a project name or function...".to_owned(),
             tokens: Vec::new(),
         },
+    ];
+    if spaces {
+        controls.push(crate::search_form::spaces_control());
+    }
+    controls.extend([
         Control::Select {
             label: "Order By".to_owned(),
             name: "order".to_owned(),
@@ -133,7 +141,8 @@ fn controls(key: &str) -> Vec<Control> {
         Control::Submit {
             value: "Search".to_owned(),
         },
-    ]
+    ]);
+    controls
 }
 
 /// `/diffusion/` (`key` is `None`) or `/diffusion/query/<key>/` in the
@@ -147,10 +156,6 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     let (key, title) = ENGINE.check(state, viewer, key, query).await?;
-    // With Spaces, the search form has a "Spaces" field.
-    if crate::hovercard::spaces_exist(state).await? {
-        return Err(PageError::Fallback("repository searches with Spaces"));
-    }
     if crate::favorites::has_configured_forms(state).await? {
         return Err(PageError::Fallback("configured repository forms"));
     }
@@ -181,7 +186,7 @@ pub(crate) async fn render<S: WebState>(
     let query = search_page::Query {
         key,
         title,
-        controls: controls(key),
+        controls: controls(key, crate::hovercard::spaces_exist(state).await?),
         crumb_actions: vec![create],
         result_actions: Vec::new(),
         table: false,
