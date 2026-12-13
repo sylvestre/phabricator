@@ -3615,3 +3615,114 @@ Still left to PHP:
   ("<bad-ref>"), as before.
 - Refusals with transactions whose validation isn't ported, BMO's other answers, and the forms'
   own errors (unchanged since 2026-12-12).
+
+## 2026-12-15: Spaces in the searches and repository management, "Commandeer" with reviews, "Close" with "Request Review" and closes of drafts
+
+What the 2026-12-14 section left to PHP, ported in that order, each step committed once its
+tests and corpora showed no difference:
+
+- **Project and repository searches and the repository management pages with Spaces**
+  (`system/spaces.rs`'s `ViewerSpaces`), byte for byte with PHP in the Phabricator style. The
+  searches get the "Spaces" field before "Order By" (`PhabricatorSpacesSearchEngineExtension`,
+  `search_form::spaces_control()`) when the viewer sees more than one space; objects of archived
+  spaces are left out (`withSpaceIsArchived(false)`); each item in a space other than the
+  default one is prefixed with its space (`PHUISpacesNamespaceContextView`, `ObjectItem.space`),
+  in the project and repository lists, the home page and dashboard panels and users' profile
+  projects. The repository management pages: "Visible To" names the repository's space before
+  its policy when the viewer sees several spaces, and the Policies icon is grey only when the
+  repository's space is the viewer's default one (`PhabricatorUser::getDefaultSpacePHID()`).
+  Handles of objects in a space the viewer can't see are unknown, not restricted
+  (`buildSpacesWhereClause()`; `drop_hidden_by_space()` in the page handles, relationships and
+  Harbormaster's handles): those pages go to PHP, which names them "Unknown Object". Checked
+  with `page-compare.py --style phabricator` on the copy with four spaces (a default one, a
+  secret one for admin, an archived one, a public one; projects and repositories in each), as
+  admin and alice, and with alice seeing one space, without a default space, and with a project
+  and a repository in an archived space: every page of the default list the same, besides the
+  pages with the badly imported emoji (as without Spaces). With the final binary and these
+  spaces, the default list as admin (650 same, 68 PHP's) and alice (651, 67) and the viewer
+  pages of emilio (619, 39), valentin (619, 39) and bob (496, 52): only the D9115 pages with
+  the badly imported emoji differ. Conduit's `project.search` (shadow
+  only) still ignores `withSpaceIsArchived()`.
+- **"Commandeer" with reviews, revision actions and reviewer edits** (`plan_review_actions()`,
+  `plan_commandeer()`, `reviewers::values()`, `reviewers::apply()`). PHP computes the old and
+  new values of both reviewer transactions (the swap `newSwapReviewersTransaction()` adds, and
+  an explicit reviewer edit) from the reviewers the revision was loaded with
+  (`adjustTransactionValues()`), before any transaction applies; each then applies at its place
+  in the order to the rows as the reviews before it left them
+  (`DifferentialRevisionReviewersTransaction::applyExternalEffects()`: rows of the old value
+  missing from the new one deleted, entries whose status differs from the old value updated,
+  or inserted when the row doesn't exist; a review's `applyReviewerEffect()` inserts the rows
+  it needs too). Both are validated against the revision before the edit: commandeering and
+  adding the author before as a reviewer is refused with PHP's error ("The author of a revision
+  can not be a reviewer."). Reviews and reviewer edits without commandeering apply in order
+  the same way.
+- **"Close" with "Request Review", and closes of drafts** (`check_combination()`,
+  `plan_states()`, `broadcast()`). The actions apply in order: "Request Review" after closing
+  opens the revision again (needs review, `wasAcceptedBeforeClose` kept), "Request Review"
+  before closing leaves it closed, not accepted when it closes; the `draft.broadcast` property
+  is set before or after the close's properties, which matters for revisions without it.
+  Closing a draft (by its author or a commit, T13300) broadcasts it (`setShouldBroadcast(true)`):
+  its first broadcast (`didApplyTransactions()` compares with the revision before the edit),
+  which the publish task's `firstBroadcast` and Herald (no "draft" forbidden actions) see.
+  "Request Review" of an accepted revision which never broadcast stays with PHP (an unusual
+  state, as before).
+- **Several actions with a new diff or a stack edit: still PHP's.** The new diff expands into a
+  void (`DifferentialRevisionVoidTransaction`) whose reviewer list is computed from the rows
+  before the edit (`generateNewValue()` in `adjustTransactionValues()`) and which applies at its
+  place in the order: after a review earlier in the order, it voids that review too (`accept`
+  then `update` leaves the accept voided, `update` then `accept` doesn't), and every review's
+  `lastActionDiffPHID` is the new diff whatever the order (the update's internal effect comes
+  before every external one). The Rust editor plans one void before every action
+  (`plan_void()` marks the rows voided at planning, `write_void()` writes it before the
+  actions' rows), and its update planning (status back to review, line counts, Herald with the
+  new diff, build plans) assumes no review in the same edit. Modelling it means planning the
+  void as an ordered step against the rows as they are at its place and writing it there, and
+  reviews against the new active diff; a stack edit of an existing revision adds the parent and
+  child edges' inverse edits on the linked revisions (sub-editors, merge-conflict rechecks)
+  with the other actions. Left for a later step.
+- **The comment form's previews (`__preview__`) and drafts' workflows: still PHP's.** A preview
+  saves the viewer's versioned draft (`PhabricatorVersionedDraft`, the draft engine's
+  "has draft" state), runs the editor in preview mode and answers the would-be transactions
+  rendered as a timeline (`PhabricatorApplicationTransactionResponse` with
+  `newCommentPreviewContent()`: the draft inline comments' previews), which Rust doesn't draw.
+
+New scenarios: `parity/writes/commandeer-reviews.json` (admin: commandeering D4, D3 and D2 with
+accepts, rejections, resignations and reviewer edits in both orders, PHP's refusals, a blocking
+reviewer, the author reviewing; reviews and reviewer edits in both orders without
+commandeering), `parity/web-writes/commandeer-reviews.json` (admin's session, the comment
+form); `parity/writes/close-alice.json` and `parity/web-writes/close-alice.json` gained "Close"
+with "Request Review" in both orders (with and without the `draft.broadcast` property) and
+closes of drafts; `parity/workers/update-after-commit.json` gained "close D1, a draft in review
+(changes planned, not broadcast), with C2". Scenario names which said "left to PHP" lost it.
+
+Every `parity/writes/*.json` (admin's token, alice's for the `-alice` files) and
+`parity/web-writes/*.json` (admin's session, alice's for the `-alice` files) on copies of the
+development database (their own MySQL, PHP from the `phabricator-phabricator` image on copies of
+the app and repo volumes, nginx with `rust/nginx`, the Rust service as uid 10001; three such
+copies ran a third of the corpora each), before (the 2026-12-14 section) and after, same / left
+to PHP / different, for the corpora which changed:
+
+| corpus | before | after |
+|---|---|---|
+| `writes/close-alice` | 11 / 1 / 0 | 21 / 2 / 0 |
+| `writes/commandeer-reviews` | (new) | 30 / 0 / 0 |
+| `writes/commandeer-with` | 6 / 3 / 0 | 8 / 1 / 0 |
+| `writes/several` | 11 / 2 / 0 | 12 / 1 / 0 |
+| `web-writes/close-alice` | 3 / 0 / 0 | 6 / 0 / 0 |
+| `web-writes/commandeer-reviews` | (new) | 6 / 0 / 0 |
+| `web-writes/commandeer-with` | 2 / 1 / 0 | 3 / 0 / 0 |
+| `workers/update-after-commit` | 17 / 3 / 0 | 19 / 2 / 0 |
+Totals: `parity/writes/` 729 / 111 / 0 (840 scenarios) before, 772 / 109 / 0 (881) after;
+`parity/web-writes/` 426 / 243 / 0 (669) before, W772 / 109 / 0 (881) after. Workspace tests with
+MySQL: 1970 passed.
+
+Still left to PHP:
+
+- Several actions with a new diff or a stack edit; "Commandeer" or "Close" with a diff (the
+  diff's void, ordered with the reviews, above).
+- "Request Review" of an accepted revision which never broadcast.
+- The comment form's previews (`__preview__`) and drafts' workflows.
+- Custom policies whose rules Rust can't render, diffs whose repository doesn't load
+  ("<bad-ref>"), as before; Conduit's `project.search` with archived spaces (shadow only).
+- Refusals with transactions whose validation isn't ported, BMO's other answers, and the forms'
+  own errors (unchanged since 2026-12-12).

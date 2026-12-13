@@ -55,7 +55,7 @@ of the applications, and one module per page):
 |---|---|
 | `/differential/`, `/differential/query/<key>/` | The revision list and its builtin queries (`active`, `action-with-needs-changes`, `action-not-accepted`, `authored`, `all`; `revision_list.rs`) |
 | `/people/`, `/people/query/<key>/` | The people list and its builtin queries (`active`, `all`, and administrators' `approval` with "Has MFA" and the approval actions; `people_search.rs`) |
-| `/project/`, `/project/query/<key>/`, `/project/filter/<filter>/` | The project list and its builtin queries (`joined`, `watching`, `active`, `all`; `project_search.rs`) |
+| `/project/`, `/project/query/<key>/`, `/project/filter/<filter>/` | The project list and its builtin queries (`joined`, `watching`, `active`, `all`; `project_search.rs`), with Spaces too: the "Spaces" field, and the space of each project in a space other than the default one |
 | `/project/profile/<id>/` | A project's profile, with its description, when its recent activity holds only stories Rust draws like PHP (`project_profile.rs`, `feed_builder.rs`) |
 | `/`, `/home/` | The home page: the home menu and the builtin home page's panels, the active revisions, repositories and recent activity (`home_page.rs`) |
 | `/p/<user>/` | A user's profile, with their recent activity and the header tags of administrators (`people_profile.rs`) |
@@ -72,7 +72,7 @@ of the applications, and one module per page):
 | `/flag/`, `/flag/query/all/`, `/flag/view/<view>/` | The viewer's flags, of revisions (`flag_search.rs`) |
 | `/file/`, `/file/query/<key>/` | The file list and its builtin queries (`authored`, `all`; `files/search.rs`) |
 | `/herald/`, `/herald/query/<key>/` | Herald's rule list and its builtin queries (`authored`, `active`, `all`; `herald/search.rs`) |
-| `/diffusion/`, `/diffusion/query/<key>/` | The repository list and its builtin queries (`active`, `all`), with the builtin form's crumb for viewers who can create repositories (`diffusion/search.rs`) |
+| `/diffusion/`, `/diffusion/query/<key>/` | The repository list and its builtin queries (`active`, `all`), with the builtin form's crumb for viewers who can create repositories (`diffusion/search.rs`), with Spaces too |
 | `/H<id>` | A Herald rule of revisions: its details, its conditions and actions with PHP's handle lists, its curtain and its timeline (`herald/rule_page.rs`, `page_handles.rs`, `object_curtain.rs`, `phui/timeline.rs`) |
 | `/source/<x>/`, `/diffusion/<x>/`, `/source/<x>/repository/<branch>/` | A Git repository's home: the listing of the branch's root, its README and the branch menu, or why there is nothing to browse ("No Default Branch", "No Such Branch", "Empty Repository"; `diffusion/home_page.rs`) |
 | `/source/<x>/history/<branch>/` | The history of a Git branch: the commit graph and the commits with their Fuel menus and authors (`diffusion/history_page.rs`, `phui/fuel.rs`) |
@@ -118,7 +118,7 @@ of the applications, and one module per page):
 | `/source/<x>/clone/`, `/source/<x>/compare/` | "Clone Repository" with the URIs to clone from, "Compare Against" as pages (`diffusion/dialogs.rs`), and the comparisons of two refs: the commit graph or "Up To Date" (`diffusion/history_page.rs`) |
 | `/applications/[query/<key>/]`, `/conduit/[query/<key>/]` | The lists of applications (the launcher by group) and of Conduit methods (`system/phabricator_lists.rs`) |
 | `/diffusion/lint/` | The viewer's lint codes, with the owner filter (`diffusion/global.rs`) |
-| `/source/<x>/manage/<panel>/` | A repository's management panels which are property lists: Policies, Storage, Limits, Branches, Staging Area and Symbols (`diffusion/manage.rs`) |
+| `/source/<x>/manage/<panel>/` | A repository's management panels which are property lists: Policies, Storage, Limits, Branches, Staging Area and Symbols (`diffusion/manage.rs`), with Spaces too ("Visible To" names the repository's space) |
 | `/typeahead/help/<class>/` | A typeahead's function help, the `PHUIRemarkupView` of PHP's markup cache in a `PHUIDocumentView` (`system/typeahead_help.rs`, `remarkup::render_phui_views()`) |
 | `/people/commits/<id>/`, `/people/manage/<id>/` | A user's recent commits (`DiffusionCommitGraphView`, `diffusion::commit_list::UserCommitGraph`) and "Manage" page (the curtain, "Details", the empty timeline), with the profile's header and menu (`people_profile.rs`) |
 | `/project/subprojects/<id>/` | A project's subprojects and milestones, while it has none (`project_manage_page.rs`) |
