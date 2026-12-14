@@ -81,6 +81,75 @@ error's text of a Conduit call (`error_info`, PHP's validation and policy
 exceptions), and the page of a form's answer which isn't a redirect (PHP's
 dialogs), CSRF tokens and the brand aside.
 
+#### Copies of the dev stack and full write runs
+
+Run the write corpora on a copy of the development stack, never on the
+shared one (`phabricator-*`): a copy has its own MySQL (its datadir on a
+tmpfs, nothing synced to disk), PHP from the `phabricator-phabricator` image
+on copies of the app and repository volumes, nginx with this worktree's
+`rust/nginx`, the Rust service built from this worktree (as uid 10001),
+fake-http and fake-bmo. Pick prefixes no one else uses (`docker ps`):
+
+```sh
+# One dump of the shared database for all the copies (waits until no
+# parity script runs on the shared stack).
+rust/scripts/parity-copy.sh dump /tmp/parity-dumps/dev.sql
+# A copy (about 20 s, plus the build); prints the variables it saves.
+rust/scripts/parity-copy.sh create fab30 --dump /tmp/parity-dumps/dev.sql
+eval "$(rust/scripts/parity-copy.sh env fab30)"
+# One corpus, as before:
+rust/scripts/write-parity.py "$PARITY_ADMIN_TOKEN" rust/parity/writes/fields.json
+rust/scripts/web-write-parity.py "$PARITY_ALICE_PHSID" rust/parity/web-writes/mute-alice.json
+# After a change of the Rust code: rebuild and restart the copy's service.
+rust/scripts/parity-copy.sh deploy fab30
+# Every corpus, sharded over the copies named:
+rust/scripts/parity-copy.sh create fab31 --dump /tmp/parity-dumps/dev.sql --no-build
+rust/scripts/parity-copy.sh create fab32 --dump /tmp/parity-dumps/dev.sql --no-build
+rust/scripts/parity-all.sh fab30 fab31 fab32
+# Remove everything a copy made.
+rust/scripts/parity-copy.sh destroy fab30
+```
+
+- `parity-copy.sh create` builds the Rust service through sccache
+  (`--no-build` takes the last build), puts the tinyproxy of copy `fabNN`
+  on `127.0.0.1:11NN` (`--port` otherwise), and writes
+  `/tmp/parity-<prefix>/env.sh`: `PHAB_COMPARE_PROXY`, `PHAB_COMPARE_DB`,
+  `PHAB_COMPARE_PHP`, `PHAB_COMPARE_NGINX` and `PHAB_COMPARE_RUST` (read by
+  `write-parity.py`, `web-write-parity.py`, `worker-parity.py`,
+  `shadow-replay.py`, `ajax-compare.py`), admin's and alice's API tokens
+  (`PARITY_ADMIN_TOKEN`, `PARITY_ALICE_TOKEN`) and web sessions minted on
+  the copy (`PARITY_ADMIN_PHSID`, `PARITY_ALICE_PHSID`). Each copy takes
+  about 2 GB of memory; two or three at once are enough.
+- A copy lives as long as its database container: if it stops (a reboot),
+  destroy the copy and create it again.
+- `parity-all.sh` runs every `parity/writes/*.json` and
+  `parity/web-writes/*.json` (admin's token or session, alice's for the
+  `-alice` files; `--only <regex>` for some), each copy taking the next
+  corpus left, and prints same / left to PHP / DIFFERENT for each corpus
+  and set, with a check that the verdicts are as many as the scenarios.
+  The outputs are in `/tmp/parity-run-<date>/` (`--out`), with
+  `verdicts.txt` (one line per scenario) to `diff` two runs, and
+  `timings`. `--summary <dir>` prints the totals of a run again.
+- Snapshots: by default (`--snapshots tables`) the scripts find the tables
+  a run changed (their `CHECKSUM TABLE` or AUTO_INCREMENT differ from the
+  first snapshot's, or their UPDATE_TIME moved during the run), dump only
+  those to compare rows, and restore only those: row by row for tables
+  whose primary key is an integer, from the first dump otherwise.
+  `--snapshots full` is the original method (a dump of every database
+  after each run, and a restore of each database changed); `--snapshots
+  verify` runs as `tables` and checks after every run that a full dump
+  finds the same changes and that the databases are back to the first
+  snapshot, stopping at the first difference. Both methods gave the same
+  verdict for every scenario of every corpus (2026-12-17), besides a race of
+  `writes/herald-actions` which shows with either (the order of a publish
+  task's `mailCCPHIDs`): rerun a corpus which differs once before looking
+  into it.
+- On 2026-12-17, the whole set (121 corpora, 1656 scenarios) took 47 min on
+  three copies with `tables` (143 min of corpus runs in all: about 2 h 25
+  on a single copy), against 119 min (356 min in all, about 6 h on one
+  copy) with `full` on the same copies; the shared stack, on disk, took 6
+  to 14 hours with `full`.
+
 ### 9. Web flows
 
 Pages in the Phabricator style ([`README.md`](README.md)) are PHP's HTML:

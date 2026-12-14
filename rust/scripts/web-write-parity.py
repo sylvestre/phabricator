@@ -3,7 +3,8 @@
 form, on the development stack.
 
     rust/scripts/web-write-parity.py [--sides php,rust] [--show]
-        [--csrf-page /D1] <phsid> <scenarios.json>...
+        [--csrf-page /D1] [--snapshots tables|full|verify]
+        <phsid> <scenarios.json>...
 
 `phsid` is the session cookie of the user who posts the forms (log in to
 the stack and copy it from the browser). A scenario posts one form:
@@ -24,10 +25,12 @@ form instead, as browsers post file inputs. The optional `sql`
 statements run on both sides before the post, and are undone with the
 rest.
 
-For each scenario, the script dumps every `phabricator_*` database, posts
-the form to the first side, records the rows added and removed and the
-answer (its status, `Location` and page), restores the databases it
-changed, then does the same on the second side, and compares, once the
+For each scenario, the script posts the form to the first side, records
+the rows added and removed and the answer (its status, `Location` and
+page), restores the databases as they were (`--snapshots`, as in
+`write-parity.py`: the tables the post changed by default, every database
+it changed with `full`), then does the same on the second side, and
+compares, once the
 values each run makes up are normalized, as `write-parity.py` does (it
 reuses its code). The pages of answers which aren't redirects (the
 dialogs of PHP's refusals, forms with errors) are compared too when Rust
@@ -357,23 +360,20 @@ def same_pages(answer_a, answer_b):
     return answer_a[2] == answer_b[2]
 
 
-def run_side(side, scenario, phsid, token, saved, before, known):
-    initial = WP.counters()
+def run_side(side, scenario, phsid, token, state):
+    state.begin()
     started = int(time.time())
     for statement in scenario.get("sql", []):
         WP.sh(["docker", "exec", "-i", WP.DB, "sh", "-c",
                f"{WP.MYSQL} 2>/dev/null"], stdin=expand(statement).encode())
     result = post(side, scenario, phsid, token)
     finished = int(time.time())
-    moved = {row[0] for row in WP.counters() ^ initial}
-    after = WP.rows(WP.dump())
-    changed = WP.changed_databases(before, after) | WP.TOUCHED | moved
+    found = state.finish(result is not None)
     if result is None:
-        WP.restore(saved, changed)
         return None
-    added = WP.normalize(after - before, known, started, finished)
-    removed = WP.normalize(before - after, known, started, finished)
-    WP.restore(saved, changed)
+    before, after = found
+    added = WP.normalize(after - before, state.known, started, finished)
+    removed = WP.normalize(before - after, state.known, started, finished)
     return result, added, removed
 
 
@@ -384,6 +384,9 @@ def main():
                         help="print every row change of the first side")
     parser.add_argument("--csrf-page", default="/D1",
                         help="the PHP page whose form gives the CSRF token")
+    parser.add_argument("--snapshots", choices=WP.Snapshots.METHODS,
+                        default="tables",
+                        help="how runs are undone (see write-parity.py)")
     parser.add_argument("phsid")
     parser.add_argument("files", nargs="+")
     args = parser.parse_args()
@@ -391,18 +394,15 @@ def main():
 
     token = csrf_token(args.phsid, args.csrf_page)
     WP.sh(["docker", "exec", WP.PHP, "/app/phabricator/bin/phd", "stop"])
-    saved = WP.snapshots()
-    snapshot = WP.dump()
-    before = WP.rows(snapshot)
-    known = set(WP.PHID.findall(snapshot.decode("utf-8", "replace")))
-    KNOWN_PHIDS.update(known)
+    state = WP.Snapshots(args.snapshots)
+    KNOWN_PHIDS.update(state.known)
     failures = 0
     try:
         for path in args.files:
             with open(path) as scenarios:
                 for scenario in json.load(scenarios):
                     results = [run_side(side, scenario, args.phsid, token,
-                                        saved, before, known)
+                                        state)
                                for side in sides]
                     if None in results:
                         print(f"left to PHP: {scenario['name']} "
