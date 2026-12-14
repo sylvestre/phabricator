@@ -716,14 +716,21 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             "/dashboard/panel/render/{id}/",
             routing::get(super::render_route::<S>).post(super::render_route::<S>),
         )
-        // Installing adds profile menu items, which PHP writes.
+        // Installing adds profile menu items; the dialogs are PHP's.
         .route(
             "/dashboard/install/{id}/",
-            routing::any(|| async { crate::fallback_response("installing dashboards") }),
+            routing::any(|| async {
+                crate::fallback_response("the workflow menu of installing dashboards")
+            }),
         )
         .route(
-            "/dashboard/install/{id}/{*workflow}",
-            routing::any(|| async { crate::fallback_response("installing dashboards") }),
+            "/dashboard/install/{id}/{workflow}/",
+            routing::get(super::install::workflow::<S>).post(super::install::workflow::<S>),
+        )
+        .route(
+            "/dashboard/install/{id}/{workflow}/{mode}/",
+            routing::get(super::install::workflow_mode::<S>)
+                .post(super::install::workflow_mode::<S>),
         )
         .merge(super::adjust::routes::<S>())
         .merge(super::tabs::routes::<S>())

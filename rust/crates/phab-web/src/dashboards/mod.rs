@@ -12,6 +12,7 @@
 mod adjust;
 mod dashboard;
 mod edit;
+mod install;
 mod lists;
 mod phabricator;
 mod phui_pages;
