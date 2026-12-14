@@ -8,9 +8,12 @@
 //!   the editor of `harbormaster.step.edit` with a web content source
 //!   (`edit_step_from_web()`).
 //!
-//! Left to PHP (`421`): creating steps (`/harbormaster/step/new/...`),
-//! steps of implementations Rust doesn't know, dependency changes,
-//! required settings left empty,
+//! - `/harbormaster/step/new/<plan>/<class>/` (the same controller): the
+//!   post creating a step, through `create_step_from_web()`.
+//!
+//! Left to PHP (`421`): the creation form itself, new steps with
+//! dependencies, steps of implementations Rust doesn't know, dependency
+//! changes, required settings left empty,
 //! edits without effect, workflow requests and invalid CSRF tokens. Plans
 //! and steps the viewer can't edit raise PHP's policy exception.
 
@@ -386,6 +389,47 @@ pub(crate) async fn edit<S: WebState>(
     phab_app_harbormaster::step_edit::edit_step_from_web(&request, id, step_form)
         .await
         .map_err(method_error)?;
+    Ok(form.redirect(state.config(), &format!("/harbormaster/step/view/{id}/")))
+}
+
+/// `GET|POST /harbormaster/step/new/<plan>/<class>/`: the creation form,
+/// left to PHP, and its post. Plans the viewer can't edit raise PHP's
+/// policy exception; implementations which don't exist or which only
+/// applications create are PHP's 404.
+pub(crate) async fn create<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path((plan, class)): Path<(String, String)>,
+    method: Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let plan = editable_plan(state, &viewer, digits(&plan)?).await?;
+    if !phab_app_harbormaster::step_edit::can_create_manually(&class) {
+        return Err(PageError::NotFound);
+    }
+    let form = LoginRequest::new(method, uri, headers, &body);
+    if form.exists("__ajax__") || form.exists("__wflow__") {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    if !form.is_post() {
+        return Err(PageError::Fallback("the creation form of a build step"));
+    }
+    web_edit::check_form_post(state, &viewer, &form)?;
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let step_form = posted_form(
+        &form,
+        class == "HarbormasterHTTPRequestBuildStepImplementation",
+    )?;
+    let context = web_edit::context(state);
+    let request = web_edit::request(state, &context, &viewer, Map::new());
+    let id =
+        phab_app_harbormaster::step_edit::create_step_from_web(&request, &plan, &class, step_form)
+            .await
+            .map_err(method_error)?;
     Ok(form.redirect(state.config(), &format!("/harbormaster/step/view/{id}/")))
 }
 

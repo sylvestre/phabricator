@@ -1,0 +1,200 @@
+[
+ {
+  "name": "web: admin saves a build query",
+  "path": "/search/edit/key/parity00bld1/",
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('HarbormasterBuildSearchEngine', '{}', 1, 1, 'parity00bld1')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'HarbormasterBuildSearchEngine' OR id BETWEEN 901 AND 909"
+  ],
+  "fields": {
+   "name": "Parity builds"
+  }
+ },
+ {
+  "name": "web: admin saves a build query as global",
+  "path": "/search/edit/key/parity00bld1/",
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('HarbormasterBuildSearchEngine', '{}', 1, 1, 'parity00bld1')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'HarbormasterBuildSearchEngine' OR id BETWEEN 901 AND 909"
+  ],
+  "fields": {
+   "name": "Everyone's builds",
+   "global": "1"
+  }
+ },
+ {
+  "name": "web: admin renames a saved build query",
+  "path": "/search/edit/id/901/",
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('HarbormasterBuildSearchEngine', '{}', 1, 1, 'parity00bld1')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'HarbormasterBuildSearchEngine' OR id BETWEEN 901 AND 909",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'HarbormasterBuildSearchEngine', 'Old name', 'parity00bld1', 1, 1, 0, 0, 0)"
+  ],
+  "fields": {
+   "name": "New name"
+  }
+ },
+ {
+  "name": "web: admin deletes a saved build query",
+  "path": "/search/delete/id/901/",
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('HarbormasterBuildSearchEngine', '{}', 1, 1, 'parity00bld1')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'HarbormasterBuildSearchEngine' OR id BETWEEN 901 AND 909",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'HarbormasterBuildSearchEngine', 'Old name', 'parity00bld1', 1, 1, 0, 0, 0)"
+  ],
+  "fields": {
+   "__dialog__": "1"
+  }
+ },
+ {
+  "name": "web: admin pins a saved build query",
+  "path": "/search/default/parity00bld1/HarbormasterBuildSearchEngine/",
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('HarbormasterBuildSearchEngine', '{}', 1, 1, 'parity00bld1')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'HarbormasterBuildSearchEngine' OR id BETWEEN 901 AND 909",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'HarbormasterBuildSearchEngine', 'Old name', 'parity00bld1', 1, 1, 0, 0, 0)",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'HarbormasterBuildSearchEngine'"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "web: admin pins a builtin build query without a row",
+  "path": "/search/default/completed/HarbormasterBuildSearchEngine/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'HarbormasterBuildSearchEngine' OR id BETWEEN 901 AND 909",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'HarbormasterBuildSearchEngine'"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "web: admin orders the build queries",
+  "path": "/search/order/HarbormasterBuildSearchEngine/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'HarbormasterBuildSearchEngine' OR id BETWEEN 901 AND 909"
+  ],
+  "fields": {
+   "order": "completed,initiated"
+  }
+ },
+ {
+  "name": "web: admin orders the build queries, with a saved one",
+  "path": "/search/order/HarbormasterBuildSearchEngine/",
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('HarbormasterBuildSearchEngine', '{}', 1, 1, 'parity00bld1')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'HarbormasterBuildSearchEngine' OR id BETWEEN 901 AND 909",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'HarbormasterBuildSearchEngine', 'Old name', 'parity00bld1', 1, 1, 0, 0, 0)"
+  ],
+  "fields": {
+   "order": "parity00bld1,initiated"
+  }
+ },
+ {
+  "name": "web: admin disables a builtin build query by key",
+  "path": "/search/delete/key/completed/HarbormasterBuildSearchEngine/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'HarbormasterBuildSearchEngine' OR id BETWEEN 901 AND 909"
+  ],
+  "fields": {
+   "__dialog__": "1"
+  }
+ },
+ {
+  "name": "web: admin saves a fulltext query",
+  "path": "/search/edit/key/parity00ftx1/",
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorSearchApplicationSearchEngine', '{}', 1, 1, 'parity00ftx1')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorSearchApplicationSearchEngine' OR id BETWEEN 901 AND 909"
+  ],
+  "fields": {
+   "name": "Parity fulltexts"
+  }
+ },
+ {
+  "name": "web: admin saves a fulltext query as global",
+  "path": "/search/edit/key/parity00ftx1/",
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorSearchApplicationSearchEngine', '{}', 1, 1, 'parity00ftx1')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorSearchApplicationSearchEngine' OR id BETWEEN 901 AND 909"
+  ],
+  "fields": {
+   "name": "Everyone's fulltexts",
+   "global": "1"
+  }
+ },
+ {
+  "name": "web: admin renames a saved fulltext query",
+  "path": "/search/edit/id/901/",
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorSearchApplicationSearchEngine', '{}', 1, 1, 'parity00ftx1')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorSearchApplicationSearchEngine' OR id BETWEEN 901 AND 909",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'PhabricatorSearchApplicationSearchEngine', 'Old name', 'parity00ftx1', 1, 1, 0, 0, 0)"
+  ],
+  "fields": {
+   "name": "New name"
+  }
+ },
+ {
+  "name": "web: admin deletes a saved fulltext query",
+  "path": "/search/delete/id/901/",
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorSearchApplicationSearchEngine', '{}', 1, 1, 'parity00ftx1')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorSearchApplicationSearchEngine' OR id BETWEEN 901 AND 909",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'PhabricatorSearchApplicationSearchEngine', 'Old name', 'parity00ftx1', 1, 1, 0, 0, 0)"
+  ],
+  "fields": {
+   "__dialog__": "1"
+  }
+ },
+ {
+  "name": "web: admin pins a saved fulltext query",
+  "path": "/search/default/parity00ftx1/PhabricatorSearchApplicationSearchEngine/",
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorSearchApplicationSearchEngine', '{}', 1, 1, 'parity00ftx1')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorSearchApplicationSearchEngine' OR id BETWEEN 901 AND 909",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'PhabricatorSearchApplicationSearchEngine', 'Old name', 'parity00ftx1', 1, 1, 0, 0, 0)",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorSearchApplicationSearchEngine'"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "web: admin pins a builtin fulltext query without a row",
+  "path": "/search/default/open/PhabricatorSearchApplicationSearchEngine/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorSearchApplicationSearchEngine' OR id BETWEEN 901 AND 909",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorSearchApplicationSearchEngine'"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "web: admin orders the fulltext queries",
+  "path": "/search/order/PhabricatorSearchApplicationSearchEngine/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorSearchApplicationSearchEngine' OR id BETWEEN 901 AND 909"
+  ],
+  "fields": {
+   "order": "open,all"
+  }
+ },
+ {
+  "name": "web: admin orders the fulltext queries, with a saved one",
+  "path": "/search/order/PhabricatorSearchApplicationSearchEngine/",
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorSearchApplicationSearchEngine', '{}', 1, 1, 'parity00ftx1')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorSearchApplicationSearchEngine' OR id BETWEEN 901 AND 909",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'PhabricatorSearchApplicationSearchEngine', 'Old name', 'parity00ftx1', 1, 1, 0, 0, 0)"
+  ],
+  "fields": {
+   "order": "parity00ftx1,all"
+  }
+ },
+ {
+  "name": "web: admin disables a builtin fulltext query by key",
+  "path": "/search/delete/key/open/PhabricatorSearchApplicationSearchEngine/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorSearchApplicationSearchEngine' OR id BETWEEN 901 AND 909"
+  ],
+  "fields": {
+   "__dialog__": "1"
+  }
+ }
+]

@@ -4,8 +4,13 @@
   {"name": "the hovercard of admin, keyed as PHP pages key it", "path": "/search/hovercard/", "fields": {"__ajax__": "true", "__metablock__": "2", "cards": {"{@admin}/": {"objectPHID": "{@admin}", "contextPHID": null}}}},
   {"name": "the hovercards of alice, carol, dave, D3, D7 and D52", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"a": {"objectPHID": "{@alice}"}, "b": {"objectPHID": "{@carol}"}, "c": {"objectPHID": "{@dave}"}, "d": {"objectPHID": "{D3}"}, "e": {"objectPHID": "{D7}"}, "f": {"objectPHID": "{D52}"}}}},
   {"name": "no hovercards", "path": "/search/hovercard/", "fields": {"__ajax__": "1"}},
-  {"name": "the hovercard of a project (left to PHP)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-PROJ-fw4ppopw3mj73juscyek"}}}},
+  {"name": "the hovercard of a project", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-PROJ-fw4ppopw3mj73juscyek"}}}},
   {"name": "the hovercard of D4, hidden from alice (left to PHP)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "{D4}"}}}},
   {"name": "a hovercard by object name (left to PHP)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "names": "D1"}},
-  {"name": "a hovercard with a context object (left to PHP)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "{@bob}", "contextPHID": "{D1}"}}}}
+  {"name": "a hovercard with a context object (left to PHP)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "{@bob}", "contextPHID": "{D1}"}}}},
+  {"name": "the hovercard of project secure-revision", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-PROJ-ny4vv46ou3q6czrebiig"}}}},
+  {"name": "the hovercards of two reviewer groups, in metadata block 7", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "__metablock__": "7", "cards": {"0": {"objectPHID": "PHID-PROJ-fw4ppopw3mj73juscyek"}, "1": {"objectPHID": "PHID-PROJ-xypkujtain6izjysyiha"}}}},
+  {"name": "the hovercards of bob, D1 and project bmo-core-security", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "{@bob}"}, "1": {"objectPHID": "{D1}"}, "2": {"objectPHID": "PHID-PROJ-cvurjiwfvh756mv2vhvi"}}}},
+  {"name": "the hovercard of a project only its members see (left to PHP: its view policy)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-PROJ-j3yuddryzkdl7b777uln"}}}},
+  {"name": "the hovercard of an unknown project (left to PHP)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-PROJ-doesnotexist00000000"}}}}
 ]

@@ -352,7 +352,10 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             "/help/keyboardshortcut/",
             read_only(help::keyboard_shortcuts::<S>),
         )
-        .route("/search/", read_only(search::search::<S>))
+        .route(
+            "/search/",
+            read_only(search::search::<S>).post(search::search_post::<S>),
+        )
         .route("/object/{name}/", read_only(object::redirect::<S>))
         .route("/readonly/{reason}/", read_only(readonly::show::<S>))
         .route("/services/encoding/", routing::any(services::encoding::<S>))

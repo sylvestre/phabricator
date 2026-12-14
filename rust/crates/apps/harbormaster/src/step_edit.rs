@@ -252,6 +252,119 @@ pub async fn edit_step_from_web(
     Ok(())
 }
 
+/// Whether the implementation `class` creates steps from the creation form:
+/// it is one of this install's, and doesn't require autotargeting
+/// (`shouldRequireAutotargeting()`, the Arcanist steps, which only
+/// applications create).
+pub fn can_create_manually(class: &str) -> bool {
+    fields(class).is_some()
+        && !matches!(
+            class,
+            "HarbormasterArcLintBuildStepImplementation"
+                | "HarbormasterArcUnitBuildStepImplementation"
+        )
+}
+
+/// The post of the creation form of a step of implementation `class` in
+/// `plan` (`/harbormaster/step/new/<plan>/<class>/`,
+/// `HarbormasterStepEditController` with `TYPE_CREATE`): the transactions
+/// of [`edit_step_from_web()`], every old value null, after a create
+/// transaction; the new row has PHP's defaults (sequence 0, no automatic
+/// key) and the details the transactions set. Returns the new step's ID.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`], before anything is written, for what is
+/// left to PHP: plans the viewer can't edit, implementations which
+/// aren't created by hand, dependencies (which PHP doesn't check), required
+/// fields left empty (PHP's error on the form), and posts without a name
+/// or a description.
+pub async fn create_step_from_web(
+    request: &ApiRequest<'_>,
+    plan: &crate::storage::Plan,
+    class: &str,
+    form: StepForm,
+) -> Result<i64, MethodError> {
+    edit::require_writes(request)?;
+    let can_edit = crate::web::can_edit_plans(request, std::slice::from_ref(plan)).await?;
+    if !can_edit.first().copied().unwrap_or(false) {
+        return Err(unsupported("plans the viewer can't edit"));
+    }
+    if !can_create_manually(class) {
+        return Err(unsupported("implementations which aren't created by hand"));
+    }
+    let fields = fields(class).ok_or_else(|| unsupported("unknown step implementations"))?;
+    let (Some(name), Some(description)) = (form.name, form.description) else {
+        return Err(unsupported("posts without a name or a description"));
+    };
+    if !form.depends_on.is_empty() {
+        return Err(unsupported("new steps with dependencies"));
+    }
+
+    let mut transactions = vec![
+        Planned::new(STEP, "harbormaster:step:create", (Value::Null, json!(true))),
+        Planned::new(
+            STEP,
+            "harbormaster:step:description",
+            (Value::Null, json!(description)),
+        ),
+        Planned::new(STEP, "harbormaster:step:depends", (Value::Null, json!([]))),
+        Planned::new(STEP, "harbormaster:step:name", (Value::Null, json!(name))),
+    ];
+    let mut details = Map::new();
+    details.insert("dependsOn".to_owned(), json!([]));
+    for key in fields {
+        let value = form.fields.get(*key).cloned().unwrap_or(Value::Null);
+        if value.is_null() {
+            if is_required(class, key) {
+                return Err(unsupported("required fields left empty"));
+            }
+            // Without effect: dropped.
+            continue;
+        }
+        let mut planned = Planned::new(STEP, CUSTOM_FIELD, (Value::Null, value.clone()));
+        planned.metadata.insert(
+            "customfield:key".to_owned(),
+            json!(format!("std:{NAMESPACE}:{key}")),
+        );
+        details.insert((*key).to_owned(), value);
+        transactions.push(planned);
+    }
+
+    let actor = crate::writes::actor(request)?;
+    let database = &request.context.database;
+    let phid = phab_core::Phid::generate(STEP, None).into_string();
+    let mut publication = Publication::new(database, actor, phid.clone(), transactions).await?;
+    publication.content_source = phab_db::editor::WEB_SOURCE;
+    publication.is_new_object = true;
+    let now = request.now;
+    let table = database.table("harbormaster", "harbormaster_buildstep");
+    let mut transaction = database.pool().begin().await?;
+    let inserted = phab_db::sqlx::query(&format!(
+        "INSERT INTO {table} (phid, buildPlanPHID, className, details, sequence, dateCreated, \
+         dateModified, name, description, stepAutoKey) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, NULL)"
+    ))
+    .bind(&phid)
+    .bind(plan.phid.as_str())
+    .bind(class)
+    .bind(php::json_encode(&Value::Object(details)))
+    .bind(now)
+    .bind(now)
+    .bind(&name)
+    .bind(&description)
+    .execute(&mut *transaction)
+    .await?;
+    let table = database.table("harbormaster", "harbormaster_buildsteptransaction");
+    publication
+        .write_transactions(&mut transaction, &table, now)
+        .await?;
+    publication
+        .schedule(&mut transaction, database, now)
+        .await?;
+    transaction.commit().await?;
+    i64::try_from(inserted.last_insert_id()).map_err(MethodError::internal)
+}
+
 /// `harbormaster.step.edit`.
 pub struct StepEdit;
 

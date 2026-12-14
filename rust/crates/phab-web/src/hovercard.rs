@@ -5,10 +5,13 @@
 //! and the URIs of the resources it requires ([`crate::celerity`]).
 //!
 //! Ported: the cards of users (`PeopleHovercardEngineExtension`, a
-//! `PhabricatorUserCardView`) and of revisions the viewer can see
+//! `PhabricatorUserCardView`), of revisions the viewer can see
 //! (`DifferentialHovercardEngineExtension`: author, reviewers and the
-//! summary), in English, for viewers whose settings PHP's default
-//! resources serve.
+//! summary) and of projects the viewer can see
+//! (`PhabricatorProjectHovercardEngineExtension`, a
+//! `PhabricatorProjectCardView`: the name, the icon's tag, the status, the
+//! view policy and the profile image), in English, for viewers whose
+//! settings PHP's default resources serve.
 //!
 //! Left to PHP (`421`): requests which aren't Ajax (PHP's page of cards),
 //! object names (`names`), cards with a context object (whose exiled
@@ -16,7 +19,9 @@
 //! are away or whose availability comes from calendar events, cached
 //! profile images PHP must rebuild, profile icons PHP doesn't know,
 //! reviewers and authors which aren't users and projects the viewer can
-//! see, or users who can't be reached (PHP marks their links), installs
+//! see, or users who can't be reached (PHP marks their links), projects
+//! whose view policy isn't "All Users" or whose icon PHP doesn't know,
+//! installs
 //! with Spaces, developer mode or translation overrides, viewers with
 //! another language, postprocessor or an unknown time zone, and a map of
 //! resources Rust can't read.
@@ -305,6 +310,121 @@ fn user_card(
         image = escape(&facts.image_uri),
         image_class = image_class,
     ))
+}
+
+/// What a project's card shows.
+struct ProjectFacts {
+    project: phab_app_project::Project,
+    /// `getDisplayName()`.
+    name: String,
+    /// The icon and its name (`getDisplayIconIcon()`, `getDisplayIconName()`).
+    icon: (String, String),
+    image_uri: String,
+}
+
+/// `PhabricatorProjectCardView` in its hovercard.
+fn project_card(resources: &mut Resources, facts: &ProjectFacts) -> Result<String, PageError> {
+    use crate::phui::TagView;
+    use crate::phui::views::{Header, Tag};
+
+    let project = &facts.project;
+    resources.require("phui-hovercard-view-css");
+    resources.require("project-card-view-css");
+    // `PHUIHeaderView::setPolicyObject()`: the view policy's icon and name.
+    let (policy_icon, policy_name) = match project.view_policy.as_str() {
+        "users" => ("fa-users", "All Users"),
+        _ => return Err(PageError::Fallback("view policies Rust can't describe")),
+    };
+    let (status_icon, status_color, status_name) = if project.is_archived() {
+        ("fa-ban", "red", "Archived")
+    } else {
+        ("fa-check", "bluegrey", "Active")
+    };
+    let header = Header {
+        text_tag: Some(Tag {
+            name: facts.icon.1.clone(),
+            icon: Some(facts.icon.0.clone()),
+            color: None,
+            view: TagView {
+                classes: vec!["project-view-header-tag".to_owned()],
+                ..TagView::default()
+            },
+            ..Tag::default()
+        }),
+        status: Some(Tag {
+            name: status_name.to_owned(),
+            icon: Some(status_icon.to_owned()),
+            color: Some(status_color.to_owned()),
+            view: TagView::default(),
+            ..Tag::default()
+        }),
+        policy: Some((
+            project.phid.as_str().to_owned(),
+            policy_icon.to_owned(),
+            policy_name.to_owned(),
+        )),
+        image: Some((facts.image_uri.clone(), None)),
+        ..Header::new(facts.name.clone())
+    }
+    .render(resources);
+    Ok(format!(
+        concat!(
+            r#"<div class="phui-hovercard-wrapper "><div class="project-card-view project-card-{color} ">"#,
+            r#"<div class="project-card-inner">{header}</div></div></div>"#,
+        ),
+        color = escape(&project.color),
+        header = header,
+    ))
+}
+
+/// The projects of `phids` the viewer sees, with what their cards show;
+/// PHP draws the others from their handles.
+async fn load_projects<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phids: &[Phid],
+) -> Result<HashMap<Phid, ProjectFacts>, PageError> {
+    if phids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    if spaces_exist(state).await? {
+        return Err(PageError::Fallback("project hovercards with Spaces"));
+    }
+    let database = state.database();
+    let projects = phab_app_project::storage::load_by_phid(database, phids).await?;
+    let (projects, graph) = phab_app_project::policy::visible_projects(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        projects,
+        state.now(),
+    )
+    .await
+    .map_err(internal)?;
+    let images = datasource::project_images(state, viewer, &projects).await?;
+    let icons = phab_app_project::typeahead::Icons::load(state.config());
+    let mut facts = HashMap::new();
+    for project in &projects {
+        let (Some(Value::String(icon)), Some(Value::String(icon_name))) =
+            (icons.display_icon(project), icons.display_name(project))
+        else {
+            return Err(PageError::Fallback("project icons PHP doesn't know"));
+        };
+        let image_uri = images
+            .get(&project.phid)
+            .cloned()
+            .ok_or(PageError::Fallback("a project image Rust can't find"))?;
+        facts.insert(
+            project.phid.clone(),
+            ProjectFacts {
+                name: project.display_name(graph.parent(project)),
+                icon: (icon, icon_name),
+                image_uri,
+                project: project.clone(),
+            },
+        );
+    }
+    Ok(facts)
 }
 
 /// A handle a revision card links to: a user or a project.
@@ -615,13 +735,16 @@ pub(crate) async fn hovercards<S: WebState>(
         phids.dedup();
         phids
     };
-    if cards
-        .iter()
-        .any(|card| !matches!(card.phid.phid_type(), PhidType::USER | PhidType::REVISION))
-    {
+    if cards.iter().any(|card| {
+        !matches!(
+            card.phid.phid_type(),
+            PhidType::USER | PhidType::REVISION | PhidType::PROJECT
+        )
+    }) {
         return Err(PageError::Fallback("hovercards of other objects"));
     }
     let users = load_users(state, &of_type(PhidType::USER)).await?;
+    let projects = load_projects(state, &viewer, &of_type(PhidType::PROJECT)).await?;
     let revisions = load_revisions(state, &viewer, &of_type(PhidType::REVISION)).await?;
     let mut linked: Vec<Phid> = Vec::new();
     for facts in revisions.values() {
@@ -639,6 +762,8 @@ pub(crate) async fn hovercards<S: WebState>(
             user_card(&mut resources, facts, (&zone, state.now(), has_calendar))?
         } else if let Some(facts) = revisions.get(&card.phid) {
             revision_card(&mut resources, facts, &handles)?
+        } else if let Some(facts) = projects.get(&card.phid) {
+            project_card(&mut resources, facts)?
         } else {
             // PHP's card of a handle it can't load.
             return Err(PageError::Fallback(

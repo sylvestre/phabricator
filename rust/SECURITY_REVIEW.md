@@ -203,6 +203,10 @@ Entre `d82c1667e8` et `806261ed2a` (171 commits), Rust sert beaucoup plus de pag
 
 **Non vérifié** : Lando et les bots de CI (`mozilla/code-review`) n'ont jamais été lancés contre Rust, alors que leurs méthodes d'écriture (`differential.revision.edit`, `harbormaster.*`, `differential.createinline`…) sont routées vers Rust. Seul moz-phab l'a été.
 
+**Ajouts du 19 décembre** (Harbormaster et recherche) :
+
+- **Recherche du bandeau** (`POST /search/`, `rust/crates/phab-web/src/system/search.rs`, `search_post()`, et `saved_query_store.rs`) : comme `PhabricatorSearchController`, Rust enregistre la requête de recherche plein texte (une ligne `search_savedquery`, politique publique comme toutes les requêtes enregistrées, clé = condensat de la classe du moteur et des paramètres) puis redirige vers ses résultats, que PHP affiche. PHP écrit cette ligne hors du garde d'écriture (« unguarded »), donc **sans vérifier le jeton CSRF**, et même sur un `GET` ; Rust n'écrit que sur un POST de formulaire avec un jeton CSRF valide, et laisse tout le reste à PHP (qui l'écrit). Une page tierce peut donc toujours faire enregistrer des requêtes à un utilisateur connecté, via PHP : sans effet visible (la ligne n'est liée à personne), mais elle remplit la table. Une requête enregistrée comme portée (`search:scope`) est lue quel que soit son auteur, comme PHP (politique publique) ; seules celles du moteur de recherche plein texte sont servies par Rust. Les sauts (`D123` vers la révision) passent par le chargement des descripteurs avec les politiques du lecteur : une révision qu'il ne voit pas n'est pas un saut, et Rust laisse alors la recherche à PHP.
+
 ## Comment tester
 
 Le stack de développement fait tourner PHP et Rust côte à côte ; `rust/README.md`, `rust/TESTING.md` et `rust/DEPLOY.md` décrivent l'installation.
@@ -244,4 +248,5 @@ La comparaison avec PHP montre que Rust fait la même chose que PHP, pas que ce 
 - [ ] `/conduit/token/` et `/conduit/login/` écrivent un jeton sur un simple `GET`, sans CSRF, comme PHP : garde-t-on ce comportement, ou demande-t-on une confirmation (dans PHP aussi) ?
 - [ ] `/auth/unlink/<id>/` délie un compte sur un simple `GET` (après le jeton de haute sécurité, sans CSRF), comme le contrôleur de Mozilla : garde-t-on ce comportement, ou exige-t-on un POST (dans PHP aussi) ?
 - [ ] Le lien de connexion à usage unique du mail de bienvenue (valable un jour, envoyé en clair par mail) est-il acceptable en production, ou faut-il réduire sa durée ?
+- [ ] `/search/` enregistre une requête sans CSRF, même sur un `GET` (PHP) : faut-il exiger un jeton dans PHP aussi, ou limiter le nombre de requêtes enregistrées ?
 - [ ] Les 76 méthodes Conduit de lecture, aujourd'hui en mode shadow (PHP répond, Rust compare sans différence), peuvent-elles être servies par Rust ?

@@ -4171,3 +4171,74 @@ cached `/conduit/login/`'s instructions, which a fresh copy hasn't (as documente
 2026-12-17). `parity/writes/` 827 / 106 / 0 (933) before and after (all 54 files). Workspace
 tests with MySQL: 1981 passed; `cargo +nightly fmt --check` and `cargo clippy --workspace
 --all-targets --all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok.
+
+## 2026-12-19 (Harbormaster and search)
+
+The routes of Harbormaster and Search which `PORT_INVENTORY.md` listed as partial, not routed or
+not ported, taken by how much Mozilla uses them, each step committed once its tests and
+comparisons showed no difference:
+
+- **The header's search** (`POST /search/` with `search:primary`, `system/search.rs`,
+  `saved_query_store.rs`): what every search typed in the main menu posts. Rust makes the jumps it
+  already made on `GET` (`f`, `d`, `r`, `a`, `D123` to a revision the viewer sees), or saves the
+  fulltext query as `PhabricatorSearchController` does: the template of the viewer's scope (all
+  documents, open documents, the current application's documents for Differential, Diffusion,
+  People and Projects, or a saved query of the fulltext engine, whose creation date the copy keeps
+  as Lisk does), plus the query; the key is `digestForIndex()` of the engine and the PHP
+  serialization of the parameters, the JSON `phutil_json_encode()`'s; a repeated search keeps the
+  row (PHP ignores the duplicate key; the failed insert moves the counter on both sides). Then the
+  redirect to `/search/query/<key>/#R`, whose results PHP shows. `D<n>` of a revision which doesn't
+  exist is a search, as in PHP. Left to PHP before anything is written: queries which might be
+  jumps Rust doesn't make (object names and monograms of other types, commit hashes, `@user`,
+  `#project`, PHIDs, `p`, `u`, and `p`, `r`, `s`, `u` followed by a space, URIs), revisions whose
+  handle has no URI, the search page's own posts (no `search:primary`), saved queries of other
+  engines as scope, posts without a scope, text which isn't UTF-8, and invalid CSRF tokens: PHP
+  saves the query without checking one (unguarded write), which is in `SECURITY_REVIEW.md`.
+- **Saved queries of builds and of the fulltext search**: `HarbormasterBuildSearchEngine` (its five
+  builtin queries) and `PhabricatorSearchApplicationSearchEngine` (whose saved queries are the
+  header's scopes) join the engines whose queries `/search/edit/`, `/search/delete/`,
+  `/search/default/` and `/search/order/` save, rename, delete, pin, order and disable in Rust.
+- **Creating a build step** (`/harbormaster/step/new/<plan>/<class>/`,
+  `create_step_from_web()`): the post of the creation form, through the step editor with a web
+  content source: the create, description, dependency (an empty list), name and setting
+  transactions, every old value null, settings left empty dropped as PHP drops transactions
+  without effect, the row with PHP's defaults (sequence 0, no automatic key, the details the
+  transactions set) and the publish task. Implementations which don't exist or which only
+  applications create (Arcanist lint and unit) are PHP's 404. Left to PHP: the creation form
+  itself, new steps with dependencies, required settings left empty (the form's error), plans the
+  viewer can't edit. `/harbormaster/step/new/` and `/harbormaster/step/add/` (the list of
+  implementations, a Rust page) are routed.
+- **Project hovercards** (`hovercard.rs`): the cards of projects the viewer sees,
+  `PhabricatorProjectCardView` byte for byte (the display name, the icon's tag, the status, the
+  "All Users" view policy's link, the profile image). Other view policies, Spaces, icons PHP
+  doesn't know and builtin images PHP hasn't created go to PHP.
+- `ajax-compare.py` read `PHAB_COMPARE_RUST`, which the copies of `parity-copy.sh` set to the
+  Rust container's name, as the URL of the service: on a copy every request failed and was reported
+  left to PHP. It now takes `http://phab-rust:8080` unless the variable is a URL.
+
+New and extended scenarios: `parity/web-writes/search-primary-alice.json` (30),
+`parity/web-writes/saved-queries-harbormaster.json` and `-alice` (18 each),
+`parity/web-writes/harbormaster-edit-forms.json` (11 new, the old "create a build step (left to
+PHP)" now written by Rust), `saved-query-order.json` and `-alice` (the fulltext engine's order, now
+Rust's), `parity/ajax/hovercards.json` (5 new: 3 same and 2 left to PHP as alice and as admin; the
+old project card, left to PHP before, now the same).
+
+Still left to PHP, by design or for later:
+
+- The results of fulltext searches (`/search/query/<key>/`, Ferret's query and ranking over every
+  document type) and the object selector's queries (`/search/source/` with a query), which need
+  the Ferret query compiler; the search page's form posts.
+- Creating build plans (the edit engine's create: policies, tags, subscribers, the create
+  transaction and the index task), running a plan on a buildable, and the creation form of steps.
+- Hovercards of commits, repositories and Harbormaster objects; project cards with other view
+  policies.
+
+Verified on the copies `fab80`, `fab81` and `fab82` (dump of the shared stack of 2026-12-14):
+
+- `parity-all.sh fab80 fab81 fab82` over every corpus (136): `parity/writes/` 838 / 107 / 0
+  (945 scenarios, verdicts == scenarios), `parity/web-writes/` 604 / 352 / 0 (956 scenarios,
+  verdicts == scenarios).
+- `ajax-compare.py` on `parity/ajax/hovercards.json`: alice 9 / 5 / 0, admin 10 / 4 / 0.
+- `cargo test -p phab-web -p phab-app-harbormaster` with MySQL, clippy `-D warnings` (the
+  workspace but `phab-auth`, whose test module before `index_user()` in `register.rs` clippy
+  rejects since the people step before this one), `fmt`, `test-nginx-routing.sh` (358 ok).
