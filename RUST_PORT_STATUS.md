@@ -3616,6 +3616,13 @@ Still left to PHP:
 - Refusals with transactions whose validation isn't ported, BMO's other answers, and the forms'
   own errors (unchanged since 2026-12-12).
 
+## 2026-12-14 (coordinator): verified on the dev stack
+
+- Every write corpus on the dev stack at 08f474731c (the Rust service rebuilt there; alice's token
+  and session for `-alice` files, admin's otherwise): Conduit 840 scenarios, 729 same, 111 left to
+  PHP, 0 different; web forms 669 scenarios, 426 same, 243 left to PHP, 0 different. The same
+  totals as on the agent's copy, a verdict for every scenario.
+
 ## 2026-12-15: Spaces in the searches and repository management, "Commandeer" with reviews, "Close" with "Request Review" and closes of drafts
 
 What the 2026-12-14 section left to PHP, ported in that order, each step committed once its
