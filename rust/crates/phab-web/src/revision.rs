@@ -737,16 +737,24 @@ pub(crate) async fn by_monogram<S: WebState>(
             .await?
             .into_response());
     }
-    if let Some(id) = crate::files::parse_monogram(&monogram) {
+    if let Some((id, lines)) = crate::files::parse_monogram_with_lines(&monogram) {
         if style == Style::Phabricator {
+            let selection = crate::files::Selection {
+                engine: None,
+                lines: lines.map(crate::files::parse_lines).transpose()?.flatten(),
+            };
             return crate::files::render_phabricator(
                 state.as_ref(),
                 &viewer,
                 &headers,
                 id,
                 query.0.as_deref(),
+                selection,
             )
             .await;
+        }
+        if lines.is_some() {
+            return Err(PageError::Fallback("lines in the modern style"));
         }
         return Ok(crate::files::show(state, viewer, id, uri)
             .await?

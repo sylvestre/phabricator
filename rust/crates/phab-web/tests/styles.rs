@@ -3400,6 +3400,39 @@ async fn file_pages_render_in_both_styles() {
         ),
         "{page}"
     );
+    // Lines highlighted, the first the line linker's anchor; a zero
+    // discards the range.
+    for path in ["/F8$1", "/file/view/8/$1-1", "/file/view/8/source/$1"] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = text(response).await;
+        assert!(
+            page.contains(
+                "<tr class=\"phabricator-source-highlight\" id=\"phabricator-line-linker-anchor\">\
+                 <th class=\"phabricator-source-line\"><a data-n=\"1\"></a></th>"
+            ),
+            "{path}: {page}"
+        );
+    }
+    let page = text(get(&test_db, "/F8$0-1", Some(ALICE)).await).await;
+    assert!(!page.contains("phabricator-source-highlight"), "{page}");
+    // Another engine selected; an unknown one shows the first.
+    let page = text(get(&test_db, "/file/view/8/hexdump/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(
+            "<div class=\"document-engine-hexdump PhabricatorMonospaced\">00000000  61 20 3c 62 3e 0a"
+        ),
+        "{page}"
+    );
+    assert!(page.contains("fa-microchip"), "{page}");
+    let page = text(get(&test_db, "/file/view/8/nope/", Some(ALICE)).await).await;
+    assert!(
+        page.contains("<div class=\"document-engine-text\">"),
+        "{page}"
+    );
+    // The modern style leaves them to PHP.
+    let response = get(&test_db, "/F8$1", Some(ALICE_MODERN)).await;
+    assert_eq!(fallback_reason(&response), "lines in the modern style");
     // The source engine's standalone page shows the same view.
     assert_page_contains(
         &test_db,

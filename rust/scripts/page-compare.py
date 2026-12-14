@@ -191,9 +191,13 @@ STORY_PAGES = ["/p/alice/", "/p/bob/", "/p/carol/", "/p/dave/"]
 # Files of the development stack: profile images (F1, F57), builtin images
 # (F44, F52, F54, F56), favicons (F46, F147) and the two Harbormaster logs
 # (text, which the source engine renders: PHP's), and F1 under its other
-# route.
+# route, then with another engine selected (an unknown one shows the
+# first) or lines highlighted.
 FILE_PAGES = ["/F1", "/F5", "/F42", "/F43", "/F44", "/F46", "/F52", "/F54", "/F56", "/F57",
-              "/F99", "/F147", "/file/view/1/"]
+              "/F99", "/F147", "/file/view/1/",
+              "/F42$3", "/F42$5-2", "/F42$0", "/file/view/42/hexdump/",
+              "/file/view/42/source/$4", "/file/view/42/$2-3", "/file/view/1/hexdump/",
+              "/file/view/1/image/$2", "/file/view/46/nope/", "/F1$7"]
 
 # The edit forms of revisions (D51's custom policy lets only alice see
 # it), the create form without a diff and the dialog of a diff already

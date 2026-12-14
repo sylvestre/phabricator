@@ -36,18 +36,42 @@ pub(crate) fn split_lines(text: &Markup) -> Vec<String> {
 /// `render()` of a view whose lines link to `uri` (`$` and the line
 /// number), or to nothing.
 pub(crate) fn render(resources: &mut Resources, lines: &[String], uri: Option<&str>) -> String {
+    render_highlighted(resources, lines, uri, None)
+}
+
+/// [`render()`] with the lines from the first to the last of
+/// `highlights` highlighted (`setHighlights()`), the first one the line
+/// linker's anchor.
+pub(crate) fn render_highlighted(
+    resources: &mut Resources,
+    lines: &[String],
+    uri: Option<&str>,
+    highlights: Option<(u64, u64)>,
+) -> String {
     resources.require("phabricator-source-code-view-css");
     resources.require("syntax-highlighting-css");
     resources.init_behavior("phabricator-line-linker");
     let mut rows = String::new();
+    let mut wrote_anchor = false;
     for (index, line) in lines.iter().enumerate() {
         let number = index + 1;
         let href = uri.map_or_else(String::new, |uri| {
             format!(" href=\"{}\"", escape(&format!("{uri}${number}")))
         });
+        let highlighted = highlights.is_some_and(|(first, last)| {
+            u64::try_from(number).is_ok_and(|number| (first..=last).contains(&number))
+        });
+        let row = if !highlighted {
+            "<tr>"
+        } else if wrote_anchor {
+            "<tr class=\"phabricator-source-highlight\">"
+        } else {
+            wrote_anchor = true;
+            "<tr class=\"phabricator-source-highlight\" id=\"phabricator-line-linker-anchor\">"
+        };
         let _ = write!(
             rows,
-            "<tr><th class=\"phabricator-source-line\"><a{href} data-n=\"{number}\"></a></th><td \
+            "{row}<th class=\"phabricator-source-line\"><a{href} data-n=\"{number}\"></a></th><td \
              class=\"phabricator-source-code\">{line}</td></tr>"
         );
     }
