@@ -6,13 +6,15 @@
 //! toggle a flag (`disable/`, `defaultcreate/`, `defaultedit/`), make the
 //! builtin form editable (`save/`) or save the order of the forms
 //! (`sort/{create|edit}/`), and the posts saving the order of the fields
-//! (`reorder/`) and their locks (`lock/`). The posts write as PHP's
+//! (`reorder/`) and their locks (`lock/`), and the subtype of project
+//! forms (`subtype/`, its dialog in the Phabricator style). The posts
+//! write as PHP's
 //! controllers make the editor write ([`editor`]), with a web content
 //! source.
 //!
 //! Left to PHP (`421`, before writing): the dialogs of `reorder/` and
 //! `lock/` and the whole of `defaults/`, which build every field of the
-//! engine, the subtypes of projects, engines not ported (and the edit
+//! engine, configured project subtypes, engines not ported (and the edit
 //! forms of engines whose create policy isn't the application's or the
 //! users'), workflow (Ajax) requests, invalid CSRF tokens, forms of the
 //! form engine configured in the database, view policy changes, preambles
@@ -33,10 +35,14 @@ use super::editor::{self, Change};
 use super::{APPLICATION, ENGINES, Engine, FORM_COLUMNS, Form, load_forms};
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::phui::Resources;
+use crate::phui::form::Control;
+use crate::phui::views::{self, Crumb, LazyHtml};
 use crate::project_edit::{self, PolicyField};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{harbormaster, system, web_edit};
 
@@ -568,20 +574,143 @@ pub(crate) async fn defaults<S: WebState>(
     Err(PageError::Fallback("the fields of the engine"))
 }
 
-/// `/transactions/editengine/{engineKey}/subtype/{key}/`: only projects
-/// have subtypes among the engines ported.
+/// `/transactions/editengine/{engineKey}/subtype/{key}/`
+/// (`PhabricatorEditEngineConfigurationSubtypeController`): only projects
+/// have subtypes among the engines ported, and without `projects.subtypes`
+/// their map is the builtin one, `default` ("Project"). The post saves
+/// the form with its `editengine.config.subtype` transaction, as PHP's
+/// editor does (`setContinueOnNoEffect()`: a form saved without
+/// transaction when the subtype doesn't change); the dialog renders in the
+/// Phabricator style as PHP's, as a page.
+///
+/// Left to PHP (`421`, before writing): configured subtypes, subtypes
+/// which aren't valid (PHP's validation exception, which the controller
+/// doesn't catch), workflow (Ajax) requests, invalid CSRF tokens and the
+/// dialog in the modern style.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn subtype<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path((engine_key, key)): Path<(String, String)>,
+    method: Method,
+    style: Style,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     let engine = engine(state, &viewer, &engine_key).await?;
-    load_form(state, &viewer, (engine, &key), true).await?;
-    if engine.key == "projects.project" {
-        return Err(PageError::Fallback("the subtypes of projects"));
+    let form = load_form(state, &viewer, (engine, &key), true).await?;
+    if engine.key != "projects.project" {
+        return Err(PageError::NotFound);
     }
-    Err(PageError::NotFound)
+    if state
+        .config()
+        .value("projects.subtypes")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(PageError::Fallback("project subtypes"));
+    }
+    // `$cancel_uri`: the key of the route, as it is.
+    let cancel = format!("/transactions/editengine/{engine_key}/view/{key}/");
+    let request = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
+    if !request.is_post() {
+        if style != Style::Phabricator {
+            return Err(PageError::Fallback(
+                "the subtype dialog in the modern style",
+            ));
+        }
+        return subtype_dialog(state, &viewer, &headers, (&uri, &form, cancel)).await;
+    }
+    check_post(state, &viewer, &request)?;
+    // `isValidSubtype()` of the builtin map.
+    let subtype = request.str("subtype");
+    if subtype != Some(DEFAULT_SUBTYPE.0) {
+        return Err(PageError::Fallback("subtypes which aren't valid"));
+    }
+    apply(
+        state,
+        &viewer,
+        &form,
+        (&[Change::Subtype(DEFAULT_SUBTYPE.0.to_owned())], false),
+    )
+    .await?;
+    Ok(request.redirect(state.config(), &cancel))
+}
+
+/// `PhabricatorProjectEditEngine::newSubtypeMap()` without
+/// `projects.subtypes`: its key and name.
+const DEFAULT_SUBTYPE: (&str, &str) = ("default", "Project");
+
+/// The dialog of the subtype route, as a page.
+async fn subtype_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (uri, form, cancel): (&Uri, &Form, String),
+) -> Result<Response, PageError> {
+    let mut resources = Resources::new(0);
+    let instructions = crate::remarkup::render_phui_instructions(
+        state,
+        &viewer.user.viewer(),
+        &mut resources,
+        "Choose the object **subtype** that this form should create and edit.",
+    )
+    .await?;
+    let controls = vec![
+        Control::Html(crate::phui::div("aphront-form-instructions", &instructions)),
+        Control::Select {
+            label: "Subtype".to_owned(),
+            name: "subtype".to_owned(),
+            value: Some(form.subtype.clone()),
+            options: vec![(DEFAULT_SUBTYPE.0.to_owned(), DEFAULT_SUBTYPE.1.to_owned())],
+        },
+    ];
+    let user_name = viewer.user.user_name.clone();
+    let dialog = views::Dialog {
+        title: "Change Form Subtype".to_owned(),
+        submit_uri: Some(uri.path().to_owned()),
+        width_form: true,
+        // `appendForm()`: the form's controls without the form.
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            crate::phui::form::layout_view(resources, &user_name, &controls)
+        }))),
+        submit: Some("Save Changes".to_owned()),
+        cancel_uri: cancel,
+        cancel_text: "Cancel".to_owned(),
+        ..views::Dialog::default()
+    };
+    // `PhabricatorEditEngineController::buildApplicationCrumbs()`, with
+    // the engine's.
+    let crumbs = vec![
+        Crumb {
+            name: "Transactions".to_owned(),
+            href: Some(String::new()),
+            icon: Some(crate::transactions::TRANSACTIONS_DIALOG.icon.to_owned()),
+        },
+        Crumb {
+            name: "Edit Engines".to_owned(),
+            href: Some("/transactions/editengine/".to_owned()),
+            icon: None,
+        },
+        Crumb {
+            name: "Projects".to_owned(),
+            href: Some("/transactions/editengine/projects.project/".to_owned()),
+            icon: None,
+        },
+    ];
+    crate::revision_edit_page::application_dialog_page_in(
+        state,
+        viewer,
+        headers,
+        (resources, &dialog),
+        (&crate::transactions::TRANSACTIONS_DIALOG, crumbs),
+        None,
+    )
+    .await
 }
 
 #[derive(Template)]

@@ -1567,6 +1567,101 @@ async fn edits(fixture: &Fixture) {
     check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
 }
 
+/// The Basics page of the repository edit form, as root.
+async fn repository_form(fixture: &Fixture) {
+    let (_, _, page) = answer(fixture, root_request("/diffusion/edit/1/", None, "")).await;
+    let marker = "name=\"__csrf__\" value=\"";
+    let start = page.find(marker).expect("a CSRF token") + marker.len();
+    let token = &page[start..start + page[start..].find('"').unwrap()];
+    check!(
+        page.contains("Edit Repository: Git") && page.contains("value=\"GIT\""),
+        page
+    );
+    let (status, reason, _) = answer(fixture, get_request("/diffusion/edit/1/")).await;
+    check_eq!(
+        (status, reason),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "repositories the viewer can't edit".to_owned()
+        )
+    );
+    let fields = [
+        ("editEngine", "true"),
+        ("name", "Git"),
+        ("callsign", "GIT"),
+        ("shortName", ""),
+        ("description", "The new **test** repository"),
+        ("description_metadata", "{}"),
+    ];
+    for (path, reason) in [
+        (
+            "/diffusion/edit/1/page/limits/",
+            "the pages of the repository form whose fields Rust doesn't write",
+        ),
+        ("/diffusion/edit/9/", "repositories which don't exist"),
+    ] {
+        let (status, why, _) = answer(fixture, root_request(path, Some(&fields), token)).await;
+        check_eq!(
+            (status, why),
+            (StatusCode::MISDIRECTED_REQUEST, reason.to_owned())
+        );
+    }
+    let tagged = [&fields[..], &[("projectPHIDs[]", "PHID-PROJ-x")]].concat();
+    let (status, why, _) = answer(
+        fixture,
+        root_request("/diffusion/edit/1/", Some(&tagged), token),
+    )
+    .await;
+    check_eq!(
+        (status, why),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "changes to a repository's tags".to_owned()
+        )
+    );
+    let response = send_with_base(
+        fixture,
+        root_request("/diffusion/edit/1/page/basics/", Some(&fields), token),
+    )
+    .await;
+    check_eq!(response.status(), StatusCode::FOUND);
+    check_eq!(
+        response
+            .headers()
+            .get(header::LOCATION)
+            .map(|value| value.to_str().unwrap().to_owned())
+            .unwrap_or_default(),
+        "http://phabricator.test/diffusion/GIT/manage/basics/"
+    );
+    check_eq!(
+        lines(
+            fixture,
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, \
+               JSON_EXTRACT(metadata, '$.\"remarkup.control\"'), contentSource) AS line \
+             FROM `{ns}_repository`.repository_transaction \
+             WHERE objectPHID = 'PHID-REPO-git' AND transactionType = 'repo:description'"
+        )
+        .await,
+        [
+            "repo:description \"The **test** repository\" \"The new **test** repository\" [] \
+             {\"source\":\"web\",\"params\":[]}"
+        ]
+    );
+    // Without effect, the post goes to PHP.
+    let (status, why, _) = answer(
+        fixture,
+        root_request("/diffusion/edit/1/", Some(&fields), token),
+    )
+    .await;
+    check_eq!(
+        (status, why),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "edits without effect".to_owned()
+        )
+    );
+}
+
 /// The commit edit form, as root.
 async fn commit_edits(fixture: &Fixture) {
     let (status, _, form) = answer(
@@ -1839,6 +1934,7 @@ async fn diffusion_pages() {
     ajax_endpoints(&fixture).await;
     logs(&fixture).await;
     edits(&fixture).await;
+    repository_form(&fixture).await;
     commit_edits(&fixture).await;
     identity_edits(&fixture).await;
     let Fixture {

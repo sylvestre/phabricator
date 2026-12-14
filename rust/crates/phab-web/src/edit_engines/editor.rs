@@ -42,6 +42,8 @@ pub(crate) enum Change {
     Preamble(String, Value),
     /// `core:view-policy`.
     ViewPolicy(String),
+    /// `editengine.config.subtype`.
+    Subtype(String),
     /// A change of the edit form whose posted value is the one the form
     /// started with: its transaction gets `core.default`
     /// (`setIsDefaultTransaction()`).
@@ -123,6 +125,11 @@ fn plan(form: &mut Form, change: &Change, is_new: bool) -> Option<Planned> {
             },
             json!(name),
         ),
+        Change::Subtype(subtype) => (
+            "editengine.config.subtype",
+            json!(form.subtype),
+            json!(subtype),
+        ),
         // Unwrapped at the top of the function.
         Change::FromDefault(_) => return None,
         Change::Preamble(text, _) => (
@@ -155,6 +162,7 @@ fn plan(form: &mut Form, change: &Change, is_new: bool) -> Option<Planned> {
         Change::Name(name) => form.name.clone_from(name),
         Change::Preamble(text, _) => set_property(form, "preamble", json!(text)),
         Change::ViewPolicy(policy) => form.view_policy.clone_from(policy),
+        Change::Subtype(subtype) => form.subtype.clone_from(subtype),
         Change::FromDefault(_) => {}
     }
     let mut planned = Planned::new(FORM, kind, (php::round_trip(&old), php::round_trip(&new)));

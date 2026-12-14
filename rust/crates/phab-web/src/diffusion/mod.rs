@@ -42,6 +42,7 @@ mod phabricator;
 mod ref_table;
 mod refs;
 mod refs_page;
+mod repository_form;
 mod search;
 mod services;
 pub(crate) mod uri;
@@ -1001,6 +1002,15 @@ pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
         .route(
             "/diffusion/identity/edit/",
             routing::any(|| async { crate::fallback_response("new identities") }),
+        )
+        .route(
+            "/diffusion/edit/{id}/",
+            routing::get(repository_form::edit_default::<S>)
+                .post(repository_form::edit_default::<S>),
+        )
+        .route(
+            "/diffusion/edit/{id}/page/{page}/",
+            routing::get(repository_form::edit_page::<S>).post(repository_form::edit_page::<S>),
         )
         .route(
             "/diffusion/inline/edit/{phid}/",
