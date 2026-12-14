@@ -3852,3 +3852,11 @@ Still left to PHP:
 Nothing needed a security decision: the preview applies PHP's checks (the interaction and edit
 capabilities, the actions the viewer can take) before the dry run, and writes only the viewer's
 own draft.
+
+## 2026-12-16 (coordinator): the 2026-12-15 and 2026-12-16 changes verified on the dev stack
+
+- Every write corpus on the dev stack at 99e403e46e (the code of both sections; the Rust service
+  rebuilt there; alice's token and session for `-alice` files, admin's otherwise): Conduit 933
+  scenarios, 827 same, 106 left to PHP, 0 different; web forms 711 scenarios, 460 same, 251 left
+  to PHP, 0 different. The same totals as on the agent's copies, a verdict for every scenario.
+
