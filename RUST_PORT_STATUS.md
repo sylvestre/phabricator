@@ -4104,3 +4104,54 @@ Still left to PHP:
   exceptions), workflow requests, and the dialogs in the Phabricator style.
 - Step 5 of the plan (posted comments in `/file/thread/`, `/transactions/showolder/` for other
   objects) wasn't started.
+
+## 2026-12-19 (profile menus)
+
+The writes of `PhabricatorProfileMenuEngine` on the home menu, the favorites and the project
+menus (`/home/menu/...`, `/favorites/menu/...`, `/project/<id>/item/...`) as Mozilla's users
+reach them: from PHP's "Configure Menu" page, whose actions are workflow links and whose
+drag-and-drop reordering is a `JX.Workflow` post.
+
+- **Workflow answers** (`crates/phab-web/src/workflow.rs`, new): PHP's
+  `PhabricatorController::willSendResponse()` for Ajax requests. A dialog becomes the
+  `AphrontAjaxResponse` of the standalone dialog (`{"dialog": ...}`, the
+  `aphront-dialog-view-standalone` class, metadata in the request's `__metablock__`), a redirect
+  `{"redirect": <absolute URI>, "close": null}`, both with the resources the controller required
+  (the project menus' navigation requires `people-picture-menu-item-css` before any action).
+  `validate_csrf()` reads `__csrf__`, or the `X-Phabricator-Csrf` header `JX.Request` sends when
+  it is empty, as `validateCSRF()` does.
+- **Hiding and pinning** (`profile_menu/writes.rs`): the dialogs of workflow requests as PHP's JSON
+  and the posts which submit them answered with the redirect's JSON; the dialogs of other requests
+  in the Phabricator style as PHP's page (the controller's crumbs: Home, Favorites, or Projects and
+  the project). A post without `__form__` shows the dialog, as `isFormPost()` does (it was a 421).
+- **Reordering**: PHP's drag-and-drop post (no form, the token in the header), answered with the
+  redirect's JSON.
+- **Item forms** (`profile_menu/forms.rs`): the posts of the form as PHP's dialog (workflow), with
+  the redirect's JSON and the submit cookie; the dialog itself stays PHP's.
+- **Motivators** (`profile_menu/motivator.rs`): the home menu's `PhabricatorMotivatorProfileMenuItem`
+  in every menu Rust draws (its name, "Cat Facts" with `selectFact()`'s fact of the day in PHP's
+  default time zone as its tooltip), and its form (`new/{global|custom}/motivator/`, `edit/<id>/`:
+  the source, whose default is always null as PHP's select field has no value). Menus with
+  motivators no longer go to PHP.
+- `web-write-parity.py`: scenarios may `omit` the default `__form__` and `__csrf__` fields and send
+  the token as `X-Phabricator-Csrf` (`csrf_header`), to post as `JX.Workflow` does; Rust's Ajax
+  answers carry `X-Phab-Style: phabricator`, so their JSON is compared with PHP's, CSRF tokens aside.
+
+Left to PHP: invalid CSRF tokens (PHP's exception), Quicksand requests, the dialog of an item form
+and its validation errors, workflow requests ending in a 404, portals' workflow requests and
+Phabricator-style dialogs (outside this step), menus with items not ported (user profile items,
+forms other than the default project and repository ones, configured forms). Not started:
+posted comments of `/file/thread/` (they need a `PhabricatorFileEditor` with mentions, subscribers,
+drafts and the publish task, and the file timeline's comment events) and `/transactions/showolder/`
+for objects other than revisions.
+
+New corpora: `parity/web-writes/menu-workflows.json` (45 scenarios, admin) and
+`menu-workflows-alice.json` (16, alice): 37 same and 8 left to PHP, and 13 same and 3 left to
+PHP (the 404s, invalid tokens, Quicksand, the item form's dialog). `menu-items.json`'s Ajax reorder,
+a 421 before, is now Rust's (same): 16/5, `menu-items-alice` 5/2, `menu-item-forms` 14/7,
+`menu-item-forms-alice` 4/2, none DIFFERENT.
+
+`parity-all.sh fab90 fab91 fab92` (135 corpora): `parity/writes/` 838 same, 107 left to PHP,
+0 DIFFERENT of 945 (`herald-actions`' known race, "Herald subscribes dave with a comment on D50",
+same on its rerun, 48/0/0); `parity/web-writes/` 594 same, 346 left to PHP, 0 DIFFERENT of 940;
+verdicts == scenarios. `test-nginx-routing.sh`: 355 ok (no route changed).
