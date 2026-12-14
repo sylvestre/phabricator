@@ -4305,3 +4305,11 @@ scenarios), `parity/web-writes/` 556 / 341 / 0 (897 scenarios), a verdict for ev
 MySQL: 563 passed; `cargo +nightly fmt --check` and `cargo clippy --workspace --all-targets
 --all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok. No route changed status, so
 the totals of `PORT_INVENTORY.md` are unchanged.
+
+## 2026-12-19 (coordinator): every Ajax corpus rerun on a copy
+
+- Every `parity/ajax/*.json` with `ajax-compare.py` (after 8a28856142), one file at a time, on a tmpfs copy of the dev database at f75a684543 with `scripts/seed-dev-dashboards.php` run first (the dashboard corpora need `{dashboard:1}` and `{portal:1}`):
+  - admin: 2176 same / 113 left to PHP / 2 DIFFERENT (2291 scenarios, verdicts == scenarios);
+  - alice: 2185 / 106 / 0 (2291).
+- The 2 DIFFERENT are `remarkup-previews.json`'s "remarkuppreview: a navigation sequence" and "navigation sequences and icons" as admin; rerun alone on the same copy both are the same (a first-request effect on a fresh copy).
+- Herald, settings, flags and spaces (2026-12-19) merged after this run, on its own copies 838 / 107 / 0 and 556 / 341 / 0.
