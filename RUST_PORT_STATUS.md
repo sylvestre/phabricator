@@ -3935,3 +3935,71 @@ Still left to PHP:
   outside high security; posts with tokens PHP accepts without checking.
 - `/status/`, by design, while PHP serves pages.
 - `reviewhelper.request` (step 5 of the plan) wasn't started.
+
+## 2026-12-18: `reviewhelper.request`, the administrators' user actions and their mail, revoking temporary tokens and unlinking external accounts
+
+Ported in the plan's order, each step committed once its tests and comparisons showed no
+difference:
+
+- **`reviewhelper.request`** (`review_helper.rs`, `ReviewHelperRequest`): Review Helper's request
+  as the request page sends it (eligibility, acting capacity, the payload, the service's answers
+  and errors as PHP's `ConduitException`s, the answer re-encoded as PHP's arrays). Calls without
+  an integer revision ID go to PHP before anything is sent, and nginx doesn't replay the method
+  after a timeout (502/504), so the service is never asked twice. Successful answers can't be
+  compared live (the copy's fake service is reached over TLS, which PHP's check refuses); a unit
+  test covers them.
+- **Approving and renaming users** (`people_admin.rs`, the user editor
+  `apps/people/src/editor.rs`): `user.approve` and `user.rename` (username, name tokens, the SSH
+  key cache dirtied) with their mail, written by `phab-auth/src/mail.rs`
+  (`PhabricatorMetaMTAMail::save()`: the row, its recipient edges and its task), shared with the
+  registration's approval mail. `user.edit`'s approvals by Conduit too.
+- **Welcome mail, profile, picture, deletion** (`people_admin.rs`): the welcome mail's one-time
+  login link (`auth_temporarytoken`, the HMAC of the key, the account secret and the primary
+  address's code) and its mail; the profile form's custom field transactions (real name, title,
+  icon, blurb) with the profile row; the default profile picture (the user saved as
+  `PhabricatorUser::save()` does: name tokens and the search task, no transaction); the deletion
+  dialog (nothing to write).
+- **Temporary tokens and external accounts** (`settings/auth_actions.rs`): revoking the viewer's
+  revocable tokens (one or `all`) on a dialog post; unlinking the viewer's own accounts (the
+  permanent-link and last-account refusals, the dialog post which deletes the account, other
+  requests, a `GET` included as Mozilla's controller does, which unlink it after the high
+  security token; both end the viewer's other sessions).
+- nginx routes for all of them (`rust-routes.conf`, `rust-web.conf`; `test-nginx-routing.sh`:
+  345 checks, all pass). `write-parity.py` normalizes one-time login keys and temporary token
+  codes. Listed in `rust/SECURITY_REVIEW.md` ("Ajouts du 18 décembre") with two open questions:
+  unlinking on a `GET` without CSRF, and the welcome link's lifetime.
+
+New scenarios: `parity/writes/review-helper-alice.json` (12), `parity/web-writes/people-admin.json`
+(19 → 41), `people-admin-alice.json` (7), `auth-actions.json` (5) and `auth-actions-alice.json`
+(16).
+
+On one copy of the development database (`parity-copy.sh`, prefix `fab40`; no `parity-all.sh`
+or `--snapshots tables` in this tree, so each script's defaults), same / left to PHP / different:
+
+| corpus | before | after |
+|---|---|---|
+| `writes/review-helper-alice` | (new) | 10 / 2 / 0 |
+| `web-writes/people-admin` | 14 / 5 / 0 (19) | 17 / 24 / 0 (41) |
+| `web-writes/people-admin-alice` | (new) | 2 / 5 / 0 |
+| `web-writes/auth-actions` | (new) | 2 / 3 / 0 |
+| `web-writes/auth-actions-alice` | (new) | 5 / 11 / 0 |
+
+Totals, every file of both corpora rerun at the end (125 files, verdicts equal to scenarios in
+each): `parity/web-writes/` 467 / 256 / 0 (723) before, 479 / 294 / 0 (773) after;
+`parity/writes/` 827 / 106 / 0 (933) before, 838 / 107 / 0 (945) after (the 12 new scenarios,
+and one scenario of another file now same instead of left to PHP; the 2026-12-17 flake in
+`herald-actions` didn't recur). Workspace tests with MySQL: 1983 passed; `cargo +nightly fmt
+--check` and `cargo clippy --workspace --all-targets --all-features -- -D warnings` clean.
+
+Still left to PHP:
+
+- Profile and project pictures other than the default, and `/file/compose/`: thumbnails and
+  composed icons are made by PHP's image library (GD), which Rust can't reproduce byte for byte;
+  the project's default picture is a `project:image` transaction the project editor doesn't
+  port yet.
+- Welcome mails with a custom or configured default message (remarkup rendered as text), blurbs
+  which may reference objects, non-ASCII names, posts without every profile field.
+- The high security and multi-factor prompts, other users' accounts and tokens (PHP's policy
+  exceptions), workflow requests, and the dialogs in the Phabricator style.
+- Step 5 of the plan (posted comments in `/file/thread/`, `/transactions/showolder/` for other
+  objects) wasn't started.

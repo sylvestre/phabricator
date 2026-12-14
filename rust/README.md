@@ -89,6 +89,8 @@ of the applications, and one module per page):
 | `/transactions/showolder/<revision PHID>/` (Ajax) | The older events of a revision's timeline, with the page's view data (`timeline_ajax.rs`, `revision_view/timeline.rs`) |
 | `/file/thread/<PHID>/` (Ajax) | The lightbox's comment panel of files without comments, with the viewer's draft (`files/lightbox.rs`) |
 | `/conduit/token/`, `/conduit/login/` | The pages of `arc install-certificate`: a new certificate token or `cli-` API token saved on every request, as PHP does, once high security lets the viewer through (`system/conduit_tokens.rs`) |
+| `/people/{approve,rename,welcome,delete,editprofile,picture}/<id>/` | The administrators' user actions and their mail (`people_admin.rs`, through the user editor and `phab-auth/src/mail.rs`): approving, renaming, a welcome mail with its one-time login link, the deletion dialog; the profile form's posts (real name, title, icon, blurb) and choosing the default profile picture |
+| `/auth/token/revoke/<id\|all>/`, `/auth/unlink/<id>/` | Revoking the viewer's temporary tokens and unlinking or deleting their external accounts, check for check with PHP (`settings/auth_actions.rs`) |
 | `/login/refresh/` (Ajax) | A fresh CSRF token for PHP's pages (`system/status.rs`; `/status/` is there too, not routed) |
 | `/herald/transcript/`, `/herald/transcript/query/all/` | Herald's transcripts, with the search form and the pager's next pages (`herald/search.rs`) |
 | `/herald/transcript/<id>/[fields/\|xactions/\|profile/]` | A transcript of a revision in every view: the rules with their conditions and the actions' effects, the field values, the transactions with their titles, and the profile; the transcripts whose details were garbage collected (`herald/transcript.rs`) |
