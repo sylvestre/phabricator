@@ -765,6 +765,18 @@ impl Chrome {
         zoned.strftime(&format!("{date}, {time}")).to_string()
     }
 
+    /// `phabricator_time()`: the time in the viewer's zone and format.
+    pub(crate) fn time(&self, epoch: i64) -> String {
+        let Ok(timestamp) = jiff::Timestamp::from_second(epoch) else {
+            return String::new();
+        };
+        let time = if self.time_24h { "%H:%M" } else { "%-I:%M %p" };
+        timestamp
+            .to_zoned(self.zone.clone())
+            .strftime(time)
+            .to_string()
+    }
+
     /// `phabricator_dual_datetime()`: the date for screens and for print.
     pub(crate) fn dual_datetime(&self, resources: &mut Resources, epoch: i64) -> String {
         let Ok(timestamp) = jiff::Timestamp::from_second(epoch) else {

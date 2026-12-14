@@ -79,6 +79,10 @@ enum Kind {
     ConduitTokens,
     /// `PhabricatorSessionsSettingsPanel`.
     Sessions,
+    /// `PhabricatorTokensSettingsPanel`, in the Phabricator style.
+    TemporaryTokens,
+    /// `PhabricatorActivitySettingsPanel`, in the Phabricator style.
+    Activity,
     /// A panel left to PHP.
     Php,
 }
@@ -158,7 +162,7 @@ fn panel_groups(facts: &PanelFacts) -> Vec<(&'static str, Vec<Panel>)> {
         (
             "Sessions and Logs",
             vec![
-                panel("activity", "Activity Logs", "fa-list", Kind::Php),
+                panel("activity", "Activity Logs", "fa-list", Kind::Activity),
                 panel(
                     "apitokens",
                     "Conduit API Tokens",
@@ -166,7 +170,12 @@ fn panel_groups(facts: &PanelFacts) -> Vec<(&'static str, Vec<Panel>)> {
                     Kind::ConduitTokens,
                 ),
                 panel("sessions", "Sessions", "fa-user", Kind::Sessions),
-                panel("tokens", "Temporary Tokens", "fa-ticket", Kind::Php),
+                panel(
+                    "tokens",
+                    "Temporary Tokens",
+                    "fa-ticket",
+                    Kind::TemporaryTokens,
+                ),
             ],
         ),
     ]
@@ -195,6 +204,8 @@ pub(crate) struct Content {
     factors: Option<lists::FactorsView>,
     tokens: Option<lists::TokensView>,
     sessions: Option<lists::SessionsView>,
+    temporary_tokens: Option<lists::TemporaryTokensView>,
+    activity: Option<crate::people_logs::RelatedLogs>,
 }
 
 #[derive(Template)]
@@ -533,6 +544,8 @@ async fn show<S: WebState>(
         Kind::Factors => lists::factors(panel_request).await,
         Kind::ConduitTokens => lists::conduit_tokens(panel_request).await,
         Kind::Sessions => lists::sessions(panel_request).await,
+        Kind::TemporaryTokens => lists::temporary_tokens(panel_request).await,
+        Kind::Activity => lists::activity(panel_request).await,
         Kind::Php => Err(PageError::Fallback("this settings panel")),
     }
 }

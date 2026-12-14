@@ -51,7 +51,7 @@ use crate::viewer::WebUser;
 /// The token types whose tokens may be revoked (`isTokenRevocable()`):
 /// `PhabricatorAuthOneTimeLoginTemporaryTokenType` and
 /// `PhabricatorAuthPasswordResetTemporaryTokenType`.
-const REVOCABLE_TYPES: [&str; 2] = ["login:onetime", "login:password"];
+pub(super) const REVOCABLE_TYPES: [&str; 2] = ["login:onetime", "login:password"];
 
 /// `PhabricatorAuthApplication`.
 const APPLICATION: &str = "PhabricatorAuthApplication";

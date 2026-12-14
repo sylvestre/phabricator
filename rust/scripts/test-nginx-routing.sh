@@ -258,6 +258,8 @@ check "settings saves PHP refuses are replayed with their body" "php /settings/u
 check "settings panels not ported go to PHP" "php /settings/user/alice/page/ssh/ " -b "$optin" "$site/settings/user/alice/page/ssh/"
 check "global settings go to PHP" "php /settings/builtin/global/ " -b "$optin" "$site/settings/builtin/global/"
 check "the external editor panel goes to Rust" "rust /settings/user/alice/page/editor/" -b "$optin" "$site/settings/user/alice/page/editor/"
+check "the temporary tokens panel goes to Rust" "rust /settings/user/alice/page/tokens/" -b "$optin" "$site/settings/user/alice/page/tokens/"
+check "the activity logs panel goes to Rust" "rust /settings/user/alice/page/activity/" -b "$optin" "$site/settings/user/alice/page/activity/"
 check "address actions go to Rust" "rust /settings/user/alice/page/email/?new=true" -b "$optin" "$site/settings/user/alice/page/email/?new=true"
 check "address actions Rust leaves are replayed with their body" "php /settings/user/alice/page/email/ email=fallback" -X POST -d 'email=fallback' -b "$optin" "$site/settings/user/alice/page/email/"
 check "token generation goes to Rust" "rust /conduit/token/edit/?objectPHID=PHID-USER-x" -b "$optin" "$site/conduit/token/edit/?objectPHID=PHID-USER-x"
