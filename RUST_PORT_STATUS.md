@@ -3989,3 +3989,50 @@ the `mailCCPHIDs` of the publish task in another order. With `--snapshots verify
 every `parity/web-writes/` corpus (60 min on the three copies) and `writes/herald-actions`
 found no change `tables` missed and every restore complete; the web verdicts were again the
 same as the `tables` run's.
+
+
+## 2026-12-18 (shadow differences): the three shadowed methods which differed on the read corpora
+
+A shadow replay of every read corpus (`rust/scripts/shadow-replay.py <token> parity/*.json`)
+showed 73 of the 76 shadowed methods without differences. The three others:
+
+- `differential.getdiff` and `differential.getrawdiff`, for a hidden diff without a revision
+  which has changesets. PHP's `DifferentialDiffQuery` loads the changesets in
+  `willFilterPage()` (`needChangesets(true)`), before the policy filter checks the diff, and
+  the changeset query inherits the parent's policy exceptions: it refuses the first changeset,
+  whose policy is its diff's own view policy and automatic capability (no extended policy, no
+  special rule), titled after the changeset's handle, which doesn't load since its diff is
+  hidden: `[You Shall Not Pass: Unknown Object (Differential Changeset)] (Can View) … // admin
+  (Administrator) can take this action.` Rust does the same; a diff without changesets (901),
+  or one whose own policy the viewer passes and its repository hides, is still refused as a
+  diff (`Restricted Differential Diff`, "The author of a diff can see it."). Other callers of
+  the diff query (setdiffproperty, createrevision, updaterevision, the `update` transaction)
+  don't load changesets and keep the diff's exception. `getdiff.json` and `rawdiffs.json`
+  have diffs 9101 and 9104 (admin's, seeded by `seed-dev-mozphab.sql`); with admin's token,
+  diffs 8 and 9 (alice's) were already the case.
+- `differential.query`: the order of `ccs` (`/result/2/ccs`, `/result/21/ccs`). Both sides sort
+  the subscriber edges by `dateCreated DESC, seq DESC`, but edges added in the same second get
+  the same `seq`, and their order is the plan's. `PhabricatorEdgeQuery` selects `edge.*`, so
+  MySQL scans the table and sorts; Rust selected `src, type, dst`, which the `src` key covers,
+  and got the ties in the key's order. `phab_db::edges::load_edges()` now sends PHP's query
+  (`SELECT edge.* FROM edge edge WHERE edge.src IN (…) AND edge.type IN ('21') ORDER BY
+  edge.dateCreated DESC, edge.seq DESC`), which every edge reader of the port goes through.
+  With the old query redeployed on the copy, the replay showed the difference again (alice 1,
+  admin 2); with the new one, none.
+
+`parity-copy.sh dump` waited for any process whose command line named a parity script, which
+includes the shell of an agent running `parity-copy.sh dump && … write-parity.py …`: two
+dumps waited on each other. It now counts only Python processes running the script.
+
+Verified on the copy `fab70` (dump of the shared stack of 2026-12-14):
+
+- Shadow replay of every `parity/*.json`, alice's token then admin's: 76 shadowed methods,
+  `differed: 0` for each (`conduit.ping` and `harbormaster.queryautotargets` aren't shadowed);
+  `differential.getdiff`, `differential.getrawdiff` and `differential.query` again with the
+  new scenarios, 0 differed with both tokens.
+- `parity-all.sh fab70 --only differential` (3 web corpora): 23 / 14 / 0, 37 scenarios.
+  Every `parity/writes/` corpus as well, since the edge query changed for every reader
+  (`--only '^writes/|differential'`, 107 min): `parity/writes/` 837 / 107 / 1 (945 scenarios,
+  verdicts == scenarios), the one DIFFERENT being the known race of `writes/herald-actions`
+  ("Personal rules fire with a comment on D50", the publish task's data); rerun, 48 / 0 / 0.
+- `cargo test -p phab-db -p phab-app-differential` with MySQL, clippy `-D warnings`, `fmt`.
