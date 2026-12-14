@@ -1,0 +1,344 @@
+[
+  {
+    "name": "web: admin renames R2 on the default page",
+    "path": "/diffusion/edit/2/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Parity Git Mirror",
+      "callsign": "",
+      "shortName": "",
+      "description": "A git mirror",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin gives R2 a callsign and a short name",
+    "path": "/diffusion/edit/2/page/basics/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Parity Git",
+      "callsign": "PARITY",
+      "shortName": "parity-git",
+      "description": "A git mirror",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin edits the description of R2",
+    "path": "/diffusion/edit/2/page/basics/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Parity Git",
+      "callsign": "",
+      "shortName": "",
+      "description": "A **git** mirror\n\n- of parity",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin clears the description of R2",
+    "path": "/diffusion/edit/2/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Parity Git",
+      "callsign": "",
+      "shortName": "",
+      "description": "",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin edits every field of R2",
+    "path": "/diffusion/edit/2/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Parity",
+      "callsign": "PAR",
+      "shortName": "par",
+      "description": "Mirror.",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin removes the callsign and short name of R1",
+    "path": "/diffusion/edit/1/page/basics/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Version Control Tools",
+      "callsign": "",
+      "shortName": "",
+      "description": "",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin describes R1",
+    "path": "/diffusion/edit/1/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Version Control Tools",
+      "callsign": "VCT",
+      "shortName": "vct",
+      "description": "Mercurial tools.",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin renames R1 without description metadata",
+    "path": "/diffusion/edit/1/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "VCT tools",
+      "callsign": "VCT",
+      "shortName": "vct",
+      "description": ""
+    }
+  },
+  {
+    "name": "web: admin saves R2 without a change",
+    "path": "/diffusion/edit/2/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Parity Git",
+      "callsign": "",
+      "shortName": "",
+      "description": "A git mirror",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin gives R2 an invalid callsign",
+    "path": "/diffusion/edit/2/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Parity Git",
+      "callsign": "bad",
+      "shortName": "",
+      "description": "A git mirror",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin gives R2 the callsign of R1",
+    "path": "/diffusion/edit/2/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Parity Git",
+      "callsign": "VCT",
+      "shortName": "",
+      "description": "A git mirror",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin gives R2 the short name of R1",
+    "path": "/diffusion/edit/2/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Parity Git",
+      "callsign": "",
+      "shortName": "vct",
+      "description": "A git mirror",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin gives R2 an invalid short name",
+    "path": "/diffusion/edit/2/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Parity Git",
+      "callsign": "",
+      "shortName": "-bad",
+      "description": "A git mirror",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin empties the name of R2",
+    "path": "/diffusion/edit/2/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "",
+      "callsign": "",
+      "shortName": "",
+      "description": "A git mirror",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin tags R2",
+    "path": "/diffusion/edit/2/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Parity Git",
+      "callsign": "",
+      "shortName": "",
+      "description": "A git mirror",
+      "description_metadata": "{}",
+      "projectPHIDs[]": "PHID-PROJ-cvurjiwfvh756mv2vhvi"
+    }
+  },
+  {
+    "name": "web: admin mentions alice in the description of R2",
+    "path": "/diffusion/edit/2/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Parity Git",
+      "callsign": "",
+      "shortName": "",
+      "description": "Ask @alice.",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin posts description metadata for R2",
+    "path": "/diffusion/edit/2/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Parity Git",
+      "callsign": "",
+      "shortName": "",
+      "description": "x",
+      "description_metadata": "{\"attachedFilePHIDs\":[\"PHID-FILE-x\"]}"
+    }
+  },
+  {
+    "name": "web: admin posts the form of R2 without editEngine",
+    "path": "/diffusion/edit/2/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "name": "Other",
+      "callsign": "",
+      "shortName": "",
+      "description": "A git mirror",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin posts the form of R2 without its callsign",
+    "path": "/diffusion/edit/2/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "Other",
+      "shortName": "",
+      "description": "A git mirror",
+      "description_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: admin posts the Limits page of R2",
+    "path": "/diffusion/edit/2/page/limits/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "copyTimeLimit": "60"
+    }
+  },
+  {
+    "name": "web: admin posts the Branches page of R2",
+    "path": "/diffusion/edit/2/page/branches/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "defaultBranch": "main"
+    }
+  },
+  {
+    "name": "web: admin posts the form of a repository which doesn't exist",
+    "path": "/diffusion/edit/99/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "X",
+      "callsign": "",
+      "shortName": "",
+      "description": "A git mirror",
+      "description_metadata": "{}"
+    }
+  }
+]

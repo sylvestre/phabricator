@@ -414,14 +414,33 @@ async fn plan(
 /// [`MethodError::Unsupported`], before anything is written, for what is
 /// left to PHP, and PHP's validation errors.
 pub async fn apply(request: &ApiRequest<'_>, source: &'static str) -> Result<Value, MethodError> {
-    RepositoryEdit::run(request, source).await
+    RepositoryEdit::run(request, source, false).await
+}
+
+/// [`apply`] for the edit form of `DiffusionRepositoryEditEngine`, whose
+/// remarkup control gives the description's transaction its empty
+/// `remarkup.control` metadata (`PhabricatorRemarkupEditField`: the form
+/// posts `{}`, which decodes to an empty list).
+///
+/// # Errors
+///
+/// As [`apply`].
+pub async fn apply_form(
+    request: &ApiRequest<'_>,
+    source: &'static str,
+) -> Result<Value, MethodError> {
+    RepositoryEdit::run(request, source, true).await
 }
 
 /// `diffusion.repository.edit`.
 pub struct RepositoryEdit;
 
 impl RepositoryEdit {
-    async fn run(request: &ApiRequest<'_>, source: &'static str) -> Result<Value, MethodError> {
+    async fn run(
+        request: &ApiRequest<'_>,
+        source: &'static str,
+        form: bool,
+    ) -> Result<Value, MethodError> {
         let raw = edit::raw_transactions(request)?;
         let Some(identifier) = edit::identifier(request)? else {
             return Err(unsupported("creating repositories"));
@@ -436,10 +455,19 @@ impl RepositoryEdit {
             [_] => return Err(edit::validation_error(&errors)),
             _ => return Err(unsupported("several validation errors")),
         }
-        let transactions: Vec<Planned> = transactions
+        let mut transactions: Vec<Planned> = transactions
             .into_iter()
             .filter(Planned::has_effect)
             .collect();
+        if form {
+            for planned in &mut transactions {
+                if planned.kind == "repo:description" {
+                    planned
+                        .metadata
+                        .insert("remarkup.control".to_owned(), json!([]));
+                }
+            }
+        }
         if transactions.is_empty() {
             return Err(unsupported("edits without effect"));
         }
@@ -501,7 +529,7 @@ impl Method for RepositoryEdit {
     }
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
-        Box::pin(Self::run(request, CONDUIT_SOURCE))
+        Box::pin(Self::run(request, CONDUIT_SOURCE, false))
     }
 }
 

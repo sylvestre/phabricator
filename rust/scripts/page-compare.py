@@ -546,7 +546,12 @@ LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAG
                       + NOT_FOUND_PAGES + POLICY_EXCEPTION_PAGES + PROFILE_PAGES)
 
 # Pages only administrators have: the people lists' approval queue.
-ADMIN_PAGES = ["/people/query/approval/"]
+ADMIN_PAGES = ["/people/query/approval/"] + [
+    # The repository edit form (only administrators edit the stack's
+    # repositories): its default page and Basics, a repository with a
+    # callsign and short name, and a page Rust leaves to PHP.
+    "/diffusion/edit/2/", "/diffusion/edit/2/page/basics/", "/diffusion/edit/1/",
+    "/diffusion/edit/1/page/basics/", "/diffusion/edit/2/page/limits/"]
 
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):
