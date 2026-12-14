@@ -750,6 +750,30 @@ pub(crate) async fn render_phui_view<S: WebState>(
     Ok(crate::phui::div("phabricator-remarkup", &output))
 }
 
+/// [`render_phui_view()`] of form instructions
+/// (`appendRemarkupInstructions()`): a `PHUIRemarkupView` with
+/// `OPTION_PRESERVE_LINEBREAKS` off, whose one-off PHP caches under the
+/// same key (the options' digest only holds the table of contents).
+pub(crate) async fn render_phui_instructions<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    resources: &mut crate::phui::Resources,
+    text: &str,
+) -> Result<String, PageError> {
+    let config = phab_remarkup::Config {
+        preserve_linebreaks: false,
+        ..phab_app_differential::markup::engine_config(state.config())
+    };
+    let fragments = [oneoff_cache_fragment(text, None)];
+    let mut output = render_phui_cached(state, viewer, &[text], &fragments, config)
+        .await?
+        .pop()
+        .unwrap_or_default();
+    number_marks(resources, &mut output);
+    resources.require("phabricator-remarkup-css");
+    Ok(crate::phui::div("phabricator-remarkup", &output))
+}
+
 /// A `PhabricatorMarkupOneOff` with the default engine (preserving line
 /// breaks) whose markup cache is disabled (`setDisableCache(true)`),
 /// rendered now: its code blocks highlighted and its block views

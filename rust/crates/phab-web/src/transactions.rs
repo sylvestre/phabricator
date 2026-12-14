@@ -272,6 +272,7 @@ async fn raw_phabricator<S: WebState>(
         value: comment.content,
         height: None,
         read_only: true,
+        sigil: None,
     }];
     let user_name = viewer.user.user_name.clone();
     let dialog = Dialog {

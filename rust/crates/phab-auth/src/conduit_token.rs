@@ -3,6 +3,8 @@
 //! `PhabricatorConduitTokenTerminateController` write them: a new
 //! `conduit_token` row (`initializeNewToken()` and `save()`), and tokens
 //! expired a minute ago. PHP writes no log or transaction for either.
+//! And the tokens of `arc install-certificate`: a command line token
+//! (`/conduit/login/`) and a certificate token (`/conduit/token/`).
 
 use std::fmt;
 
@@ -13,10 +15,16 @@ use crate::AuthError;
 
 /// `PhabricatorConduitToken::TYPE_STANDARD`.
 pub const TYPE_STANDARD: &str = "api";
+/// `PhabricatorConduitToken::TYPE_COMMANDLINE`.
+pub const TYPE_COMMANDLINE: &str = "cli";
 /// `PhabricatorConduitToken::TYPE_CLUSTER`.
 pub const TYPE_CLUSTER: &str = "clr";
 /// The length of the `token` column (`text32`).
 const TOKEN_LENGTH: usize = 32;
+/// How long command line tokens live (`1 hour in seconds`).
+const COMMANDLINE_LIFETIME: i64 = 3600;
+/// The length of certificate tokens.
+const CERTIFICATE_TOKEN_LENGTH: usize = 40;
 /// How far back terminated tokens expire (`PhabricatorTime::getNow() - 60`).
 const TERMINATED_AGO: i64 = 60;
 
@@ -107,24 +115,89 @@ pub async fn create_standard(
     object: &Phid,
     now: i64,
 ) -> Result<i64, AuthError> {
+    let (id, _) = create(database, object, (TYPE_STANDARD, None), now).await?;
+    Ok(id)
+}
+
+/// `initializeNewToken($object_phid, TYPE_COMMANDLINE)` and `save()`, as
+/// `/conduit/login/` (`PhabricatorConduitTokenHandshakeController`)
+/// writes it: a token which expires in an hour. Returns its secret.
+pub async fn create_commandline(
+    database: &Database,
+    object: &Phid,
+    now: i64,
+) -> Result<Secret, AuthError> {
+    let expires = now + COMMANDLINE_LIFETIME;
+    let (_, secret) = create(database, object, (TYPE_COMMANDLINE, Some(expires)), now).await?;
+    Ok(secret)
+}
+
+/// `initializeNewToken()` and `save()` of a token of a type, which
+/// expires then: its ID and secret.
+async fn create(
+    database: &Database,
+    object: &Phid,
+    (token_type, expires): (&str, Option<i64>),
+    now: i64,
+) -> Result<(i64, Secret), AuthError> {
     // `substr($token_type.'-'.Filesystem::readRandomCharacters(32), 0, 32)`.
-    let mut secret = format!("{TYPE_STANDARD}-{}", random::random_characters(32));
+    let mut secret = format!("{token_type}-{}", random::random_characters(32));
     secret.truncate(TOKEN_LENGTH);
     let sql = format!(
         "INSERT INTO {} (objectPHID, tokenType, token, expires, dateCreated, dateModified) \
-         VALUES (?, ?, ?, NULL, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?)",
         database.table("conduit", "conduit_token")
     );
     let id = phab_db::sqlx::query(&sql)
         .bind(object.as_str())
-        .bind(TYPE_STANDARD)
+        .bind(token_type)
         .bind(&secret)
+        .bind(expires)
         .bind(now)
         .bind(now)
         .execute(database.pool())
         .await?
         .last_insert_id();
-    Ok(i64::try_from(id).unwrap_or(i64::MAX))
+    Ok((i64::try_from(id).unwrap_or(i64::MAX), Secret(secret)))
+}
+
+/// What `/conduit/token/` (`PhabricatorConduitTokenController`) writes
+/// for `arc install-certificate`: the user's certificate token, if any, is
+/// deleted, and a new one saved, 40 random characters
+/// (`Filesystem::readRandomCharacters(40)`). Returns its secret.
+pub async fn replace_certificate_token(
+    database: &Database,
+    user: &Phid,
+    now: i64,
+) -> Result<Secret, AuthError> {
+    let table = database.table("conduit", "conduit_certificatetoken");
+    // `loadOneWhere('userPHID = %s')` and `delete()`: the key on
+    // `userPHID` is unique.
+    let sql = format!("SELECT id FROM {table} WHERE userPHID = ? LIMIT 1");
+    let old = phab_db::sqlx::query(&sql)
+        .bind(user.as_str())
+        .fetch_optional(database.pool())
+        .await?;
+    if let Some(old) = old {
+        let id = rows::int(&old, "id")?;
+        let sql = format!("DELETE FROM {table} WHERE id = ?");
+        phab_db::sqlx::query(&sql)
+            .bind(id)
+            .execute(database.pool())
+            .await?;
+    }
+    let secret = random::random_characters(CERTIFICATE_TOKEN_LENGTH);
+    let sql = format!(
+        "INSERT INTO {table} (userPHID, token, dateCreated, dateModified) VALUES (?, ?, ?, ?)"
+    );
+    phab_db::sqlx::query(&sql)
+        .bind(user.as_str())
+        .bind(&secret)
+        .bind(now)
+        .bind(now)
+        .execute(database.pool())
+        .await?;
+    Ok(Secret(secret))
 }
 
 /// `save()` of a loaded token, which changes nothing but `dateModified`.

@@ -1046,6 +1046,11 @@ pub const CONTRACT: &[TableContract] = &[
         ],
     },
     TableContract {
+        database: "conduit",
+        table: "conduit_certificatetoken",
+        columns: &["id", "userPHID", "token", "dateCreated", "dateModified"],
+    },
+    TableContract {
         database: "auth",
         table: "auth_factorconfig",
         columns: &[

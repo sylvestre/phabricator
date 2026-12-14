@@ -81,6 +81,8 @@ SESSION_EXPIRES = re.compile(
     r"^(\(\d+,(?:_binary )?'[^']*',(?:_binary )?'[^']*',(?:_binary )?'[^']*',\d+,)\d+")
 # A new token's secret (`api-` and 28 random characters).
 TOKEN_SECRET = re.compile(r"'(api|cli|clr)-[a-z2-7]{28}'")
+# A new certificate token (`Filesystem::readRandomCharacters(40)`).
+CERTIFICATE_TOKEN = re.compile(r"'[a-z2-7]{40}'")
 # A webhook's HMAC key, which "cycle" regenerates at random (32 characters).
 WEBHOOK_KEY = re.compile(r"'[a-z2-7]{32}'(?=,\d+,(?:<now>|\d+)\);?$)")
 # The random keys of a dashboard's panels (8 characters) and of a tab
@@ -104,6 +106,8 @@ def settings_values(table, values):
         return SESSION_EXPIRES.sub(r"\1<expires>", values)
     if table == "phabricator_conduit.conduit_token":
         return TOKEN_SECRET.sub(r"'\1-<secret>'", values)
+    if table == "phabricator_conduit.conduit_certificatetoken":
+        return CERTIFICATE_TOKEN.sub("'<certificate token>'", values)
     if table == "phabricator_herald.herald_webhook":
         return WEBHOOK_KEY.sub("'<hmac key>'", values)
     if table.startswith("phabricator_dashboard.dashboard"):
@@ -263,11 +267,20 @@ def answer(headers):
 # tokens, which `page-compare.py` replaces too.
 BRAND = re.compile(r'<a class="phabricator-main-menu-brand" href="/">.*?</a>')
 CSRF_TOKEN = re.compile(r"B@[a-z0-9]+")
+# The tokens the pages of `arc install-certificate` make and show: a
+# command line API token (`/conduit/login/`) and a certificate token in
+# its text area (`/conduit/token/`).
+SHOWN_TOKEN = re.compile(r'(value=")cli-[a-z2-7]{28}(")'
+                         r'|(data-sigil="select-on-click">\n)[a-z2-7]{40}(<)')
 
 
 def page(body):
-    """A page as the sides are compared: its CSRF tokens and brand
-    replaced."""
+    """A page as the sides are compared: its CSRF tokens, the tokens
+    it shows and its brand replaced."""
+    body = SHOWN_TOKEN.sub(
+        lambda found: "".join(part or "" for part in (
+            found.group(1), found.group(3), "TOKEN", found.group(2),
+            found.group(4))), body)
     return BRAND.sub("BRAND", CSRF_TOKEN.sub("CSRF", body), count=1)
 
 

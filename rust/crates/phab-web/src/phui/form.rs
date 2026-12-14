@@ -242,13 +242,15 @@ pub(crate) enum Control {
         buttons: Vec<(String, String, String)>,
     },
     /// `AphrontFormTextAreaControl`, with its name (none for a text only
-    /// shown), height (`very-short`...) and whether it is read only.
+    /// shown), height (`very-short`...), whether it is read only and its
+    /// sigil.
     TextArea {
         label: String,
         name: Option<String>,
         value: String,
         height: Option<&'static str>,
         read_only: bool,
+        sigil: Option<&'static str>,
     },
     /// `AphrontFormFileControl`: a file upload.
     File {
@@ -451,6 +453,7 @@ impl Control {
                 value,
                 height,
                 read_only,
+                sigil,
                 ..
             } => javelin_tag(
                 resources,
@@ -464,7 +467,8 @@ impl Control {
                             format!("aphront-textarea-{height}")
                         }),
                     )
-                    .with("id", id),
+                    .with("id", id)
+                    .with("sigil", *sigil),
                 Some(&format!("\n{}", escape(value))),
             ),
             Self::EditText { name, value, .. } => javelin_tag(
@@ -554,7 +558,8 @@ impl Control {
                 "input",
                 Attrs::new()
                     .with("type", "text")
-                    .with("name", name)
+                    // An empty name stands for no `setName()`.
+                    .with("name", (!name.is_empty()).then_some(name.as_str()))
                     .with("value", value.clone())
                     .with("disabled", A::Null)
                     .with("autocomplete", A::Null)

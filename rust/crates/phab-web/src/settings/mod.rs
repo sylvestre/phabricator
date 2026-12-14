@@ -18,7 +18,7 @@
 //! settings, the translations of developer mode, and saves PHP would
 //! refuse (it shows the errors on the form).
 
-mod dialog;
+pub(crate) mod dialog;
 mod emails;
 mod form;
 mod lists;

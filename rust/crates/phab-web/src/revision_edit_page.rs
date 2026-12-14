@@ -273,10 +273,36 @@ pub(crate) async fn application_dialog_page_in<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
+    (resources, dialog): (Resources, &Dialog),
+    (application, crumbs): (&'static page::Application, Vec<Crumb>),
+    title_html: Option<&str>,
+) -> Result<Response, PageError> {
+    let html = application_dialog_html(
+        state,
+        viewer,
+        headers,
+        (resources, dialog),
+        (application, crumbs),
+        title_html,
+    )
+    .await?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
+/// The page of [`application_dialog_page_in()`], before it is sent.
+pub(crate) async fn application_dialog_html<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
     (mut resources, dialog): (Resources, &Dialog),
     (application, mut crumbs): (&'static page::Application, Vec<Crumb>),
     title_html: Option<&str>,
-) -> Result<Response, PageError> {
+) -> Result<String, PageError> {
     let titled;
     let dialog = match title_html {
         Some(_) => {
@@ -317,12 +343,7 @@ pub(crate) async fn application_dialog_page_in<S: WebState>(
     if let Some(title_html) = title_html {
         html = html.replace(TITLE_HTML, title_html);
     }
-    Ok(page::html_response(
-        state.config(),
-        headers,
-        state.now(),
-        html,
-    ))
+    Ok(html)
 }
 
 /// `GET /differential/revision/edit/`: PHP's "Diff Required" dialog.

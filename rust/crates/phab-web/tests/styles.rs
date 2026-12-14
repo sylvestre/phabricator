@@ -113,6 +113,7 @@ async fn setup() -> Option<TestDatabase> {
         "audit",
         "worker",
         "config",
+        "system",
     ])
     .await?;
     let favicons = FAVICONS
@@ -6701,3 +6702,102 @@ async fn unwritten_dialogs_of_posts_go_to_php_by_default() {
     );
     test_db.drop_databases().await;
 }
+
+/// The tokens of `table`, as `<userPHID or objectPHID> <token>` lines.
+async fn arc_tokens(test_db: &TestDatabase, table: &str, owner: &str) -> Vec<String> {
+    let database = test_db.database();
+    phab_db::sqlx::query_scalar(&format!(
+        "SELECT CAST(CONCAT_WS(' ', {owner}, token, dateCreated) AS CHAR) FROM {}",
+        database.table("conduit", table)
+    ))
+    .fetch_all(database.pool())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_arc_certificate_pages_save_tokens_only_when_they_render() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let certificates = |test_db| arc_tokens(test_db, "conduit_certificatetoken", "userPHID");
+    let response = get(&test_db, "/conduit/token/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-phab-style"], "phabricator");
+    let page = text(response).await;
+    let saved = certificates(&test_db).await;
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    let token = saved[0].split(' ').nth(1).unwrap().to_owned();
+    assert_eq!(token.len(), 40);
+    assert_eq!(saved[0], format!("{ALICE_PHID} {token} {NOW}"));
+    for expected in [
+        "<title>\u{21f5} Certificate Install Token</title>",
+        r#"<div class="phui-crumbs-view phui-crumbs-border">"#,
+        r#"<span class="phui-crumb-name"> Install Certificate</span>"#,
+        r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-box-blue-property ">"#,
+        r#"<span class="phui-header-header">Certificate Token</span>"#,
+        "<p>Copy and paste this token into the prompt given to you by <tt class=\"remarkup-monospaced\">arc install-certificate</tt></p>",
+        &format!(
+            "<textarea readonly=\"readonly\" class=\"aphront-textarea-very-short\" id=\"UQ0_0\" data-sigil=\"select-on-click\">\n{token}</textarea>"
+        ),
+        "behavior-select-on-click.js",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    // Every request replaces the token.
+    let page = text(get(&test_db, "/conduit/token/", Some(ALICE)).await).await;
+    let saved = certificates(&test_db).await;
+    assert_eq!(saved.len(), 1);
+    assert_ne!(saved[0].split(' ').nth(1).unwrap(), token);
+    assert!(page.contains(saved[0].split(' ').nth(1).unwrap()));
+
+    // What PHP answers otherwise goes to it before anything is written:
+    // the handshake's instructions PHP hasn't cached (its navigation
+    // sequence), the modern style, workflows, read-only installs and the
+    // high security prompt.
+    let commandline = |test_db| arc_tokens(test_db, "conduit_token", "objectPHID");
+    let response = get(&test_db, "/conduit/login/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "one-off markup PHP hasn't cached"
+    );
+    assert_eq!(commandline(&test_db).await, Vec::<String>::new());
+    let saved = certificates(&test_db).await;
+    for (path, cookie, reason) in [
+        ("/conduit/token/", ALICE_MODERN, "the modern style"),
+        (
+            "/conduit/token/?__wflow__=true",
+            ALICE,
+            "Ajax, workflow and high security requests",
+        ),
+        ("/conduit/login/", ALICE_MODERN, "the modern style"),
+    ] {
+        let response = get(&test_db, path, Some(cookie)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    let response = get_configured(
+        &test_db,
+        "/conduit/token/",
+        Some(ALICE),
+        &[("cluster.read-only", serde_json::json!(true))],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "writing on a read-only install");
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_auth`.auth_factorprovider (phid, providerFactorKey, status, \
+               properties, dateCreated, dateModified, name) VALUES \
+             ('PHID-FPRV-1', 'totp', 'active', '{{}}', 1, 1, ''); \
+             INSERT INTO `{{ns}}_auth`.auth_factorconfig (phid, userPHID, factorName, \
+               factorSecret, properties, dateCreated, dateModified, factorProviderPHID) VALUES \
+             ('PHID-AFTR-1', '{ALICE_PHID}', 'Phone', 'GEZDGNBVGY3TQOJQ', '{{}}', 1, 1, \
+               'PHID-FPRV-1')"
+        ))
+        .await;
+    let response = get(&test_db, "/conduit/token/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "the high security prompt");
+    assert_eq!(certificates(&test_db).await, saved);
+    assert_eq!(commandline(&test_db).await, Vec::<String>::new());
+    test_db.drop_databases().await;
+}
+

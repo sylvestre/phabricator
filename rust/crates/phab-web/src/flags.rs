@@ -415,6 +415,7 @@ async fn phabricator_dialog<S: WebState>(
         value: note,
         height: Some("very-short"),
         read_only: false,
+        sigil: None,
     });
     let user_name = viewer.user.user_name.clone();
     let dialog = Dialog {

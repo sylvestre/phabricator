@@ -223,6 +223,57 @@ pub(super) fn require_writable<S: WebState>(state: &S) -> Result<(), PageError> 
     Ok(())
 }
 
+/// What `requireHighSecuritySession()` would do, which writes nothing:
+/// let the request through ([`Planned::Token`]: the session is in high
+/// security, or the user has no factor), or challenge the user.
+async fn plan_high_security<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<Planned, PageError> {
+    let found = viewer.session_user();
+    let field = |name: &str| request.str(name).map(str::to_owned);
+    let hisec_request = HisecRequest {
+        is_post: request.is_post(),
+        is_hisec_form: request.exists("__hisec__"),
+        field: &field,
+    };
+    let mode = Mode {
+        upgrade_session: true,
+        jump_into_hisec: false,
+        workflow_key: mfa::LEGACY_WORKFLOW,
+    };
+    match mfa::plan(state.database(), &found, &hisec_request, mode, state.now()).await? {
+        Outcome::Done(planned) => Ok(planned),
+        Outcome::Unsupported(reason) => Err(PageError::Fallback(reason)),
+    }
+}
+
+/// `requireHighSecuritySession()` of the pages which only go on when it
+/// lets them through: the prompt, and what it writes, are left to PHP
+/// (`421`), before anything is written.
+pub(crate) async fn require_granted_high_security<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<(), PageError> {
+    match plan_high_security(state, viewer, request).await? {
+        Planned::Token => Ok(()),
+        Planned::Challenge(_) => Err(PageError::Fallback("the high security prompt")),
+    }
+}
+
+/// `validateCSRF()` of a post whose page writes without checking, as
+/// PHP does, whatever the token: Rust only answers those with a valid
+/// one, and leaves the others to PHP.
+pub(crate) fn require_valid_csrf<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<(), PageError> {
+    require_csrf(state, viewer, request)
+}
+
 /// What [`require_high_security()`] ends with.
 pub(super) enum Hisec {
     /// The session is in high security, or needs no factor: the action
@@ -247,24 +298,8 @@ pub(super) async fn require_high_security<S: WebState>(
     if request.is_post() {
         require_csrf(state, viewer, &request)?;
     }
-    let found = viewer.session_user();
     let now = state.now();
-    let field = |name: &str| request.str(name).map(str::to_owned);
-    let hisec_request = HisecRequest {
-        is_post: request.is_post(),
-        is_hisec_form: request.exists("__hisec__"),
-        field: &field,
-    };
-    let mode = Mode {
-        upgrade_session: true,
-        jump_into_hisec: false,
-        workflow_key: mfa::LEGACY_WORKFLOW,
-    };
-    let planned = match mfa::plan(state.database(), &found, &hisec_request, mode, now).await? {
-        Outcome::Done(planned) => planned,
-        Outcome::Unsupported(reason) => return Err(PageError::Fallback(reason)),
-    };
-    let plan = match planned {
+    let plan = match plan_high_security(state, viewer, &request).await? {
         Planned::Token => return Ok(Hisec::Granted(request)),
         Planned::Challenge(plan) => plan,
     };

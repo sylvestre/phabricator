@@ -1,0 +1,38 @@
+[
+ {
+  "name": "the certificate token page saves a new token",
+  "path": "/conduit/token/",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_conduit.conduit_certificatetoken WHERE userPHID = '{@admin}'"
+  ]
+ },
+ {
+  "name": "the certificate token page replaces the old token",
+  "path": "/conduit/token/",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_conduit.conduit_certificatetoken WHERE userPHID = '{@admin}'",
+   "INSERT INTO phabricator_conduit.conduit_certificatetoken (userPHID, token, dateCreated, dateModified) VALUES ('{@admin}', 'oldcertificatetokenoldcertificatetoken00', 1700000000, 1700000000)"
+  ]
+ },
+ {
+  "name": "the arc handshake saves a command line token",
+  "path": "/conduit/login/",
+  "fields": {}
+ },
+ {
+  "name": "the arc handshake with a bad CSRF token (left to PHP)",
+  "path": "/conduit/login/",
+  "fields": {
+   "__csrf__": "B@bad"
+  }
+ },
+ {
+  "name": "the certificate token page in a workflow (left to PHP)",
+  "path": "/conduit/token/",
+  "fields": {
+   "__wflow__": "true"
+  }
+ }
+]

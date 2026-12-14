@@ -246,9 +246,10 @@ def normalize(changes, known, started, finished):
         if started - 5 <= value <= finished + 5:
             return "<now>"
         # Offsets from now PHP uses: expired tokens (-60), high security
-        # (+900, or +600 in scenario setups), temporary files (1 or 2 days).
+        # (+900, or +600 in scenario setups), command line tokens (1 hour),
+        # temporary files (1 or 2 days).
         for offset, label in ((-60, "-60s"), (600, "+600s"), (900, "+900s"),
-                              (86400, "+1d"), (172800, "+2d")):
+                              (3600, "+1h"), (86400, "+1d"), (172800, "+2d")):
             if started - 5 <= value - offset <= finished + 5:
                 return f"<now{label}>"
         return match.group(0)

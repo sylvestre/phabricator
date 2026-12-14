@@ -369,6 +369,7 @@ async fn phabricator_page<S: WebState>(
             value: String::new(),
             height: Some("very-tall"),
             read_only: false,
+            sigil: None,
         },
         Control::File {
             label: "Raw Diff From File".to_owned(),

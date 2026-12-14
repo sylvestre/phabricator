@@ -228,7 +228,7 @@ pub(crate) async fn applications<S: WebState>(
 }
 
 /// `PhabricatorConduitApplication`.
-const CONDUIT: Application = Application {
+pub(super) const CONDUIT: Application = Application {
     class: super::conduit::APPLICATION,
     name: "Conduit",
     icon: "fa-tty",
@@ -242,7 +242,7 @@ const CONDUIT: Application = Application {
 
 /// `PhabricatorConduitSearchEngine`, with the call logs the controller
 /// adds to the navigation.
-const CONDUIT_ENGINE: Engine = Engine {
+pub(super) const CONDUIT_ENGINE: Engine = Engine {
     class: "PhabricatorConduitSearchEngine",
     base: "/conduit/",
     application_uri: "/conduit/",

@@ -10,6 +10,7 @@ pub(crate) mod applications;
 pub(crate) mod catalog;
 pub(crate) mod conduit;
 pub(crate) mod conduit_log;
+pub(crate) mod conduit_tokens;
 pub(crate) mod config;
 pub(crate) mod daemon_logs;
 pub(crate) mod daemons;
@@ -256,9 +257,23 @@ where
     routing::get(handler).fallback(|| async { crate::fallback_response("a form") })
 }
 
+/// The routes of the tokens' pages.
+fn token_routes<S: WebState>() -> Router<Arc<S>> {
+    Router::new()
+        .route(
+            "/conduit/token/",
+            routing::get(conduit_tokens::certificate::<S>).post(conduit_tokens::certificate::<S>),
+        )
+        .route(
+            "/conduit/login/",
+            routing::get(conduit_tokens::handshake::<S>).post(conduit_tokens::handshake::<S>),
+        )
+}
+
 /// The routes of these pages.
 pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
     Router::new()
+        .merge(token_routes())
         .route("/", read_only(home::show::<S>))
         .route("/home/", read_only(home::show::<S>))
         .route("/applications/", read_only(applications::list::<S>))
