@@ -63,6 +63,12 @@ check_prefix() {
 shared_runs() {
   local pid db
   for pid in $(pgrep -f 'python[0-9.]* .*(write-parity|worker-parity|shadow-replay)\.py' || true); do
+    # Only python itself: a shell whose command line names a parity
+    # script (like the one running this) is not a run.
+    case $(cat "/proc/$pid/comm" 2>/dev/null) in
+      python*) ;;
+      *) continue ;;
+    esac
     db=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null \
       | sed -n 's/^PHAB_COMPARE_DB=//p')
     if [ -z "$db" ] || [ "$db" = "$SHARED_DB" ]; then
