@@ -548,11 +548,19 @@ fn differential<S: WebState>() -> Router<Arc<S>> {
             "/differential/comment/inline/edit/{id}/",
             routing::any(inline_edit::edit::<S>),
         )
+        .route(
+            "/differential/preview/",
+            routing::get(preview::php::markup::<S>).post(preview::php::markup::<S>),
+        )
 }
 
 /// The pages of a transaction and its comment.
 fn transaction_routes<S: WebState>() -> Router<Arc<S>> {
     Router::new()
+        .route(
+            "/transactions/remarkuppreview/",
+            routing::get(preview::php::transaction::<S>).post(preview::php::transaction::<S>),
+        )
         .route(
             "/transactions/detail/{phid}/",
             routing::get(transactions::detail::<S>),

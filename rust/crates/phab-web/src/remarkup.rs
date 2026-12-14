@@ -750,6 +750,31 @@ pub(crate) async fn render_phui_view<S: WebState>(
     Ok(crate::phui::div("phabricator-remarkup", &output))
 }
 
+/// A `PhabricatorMarkupOneOff` with the default engine (preserving line
+/// breaks) whose markup cache is disabled (`setDisableCache(true)`),
+/// rendered now: its code blocks highlighted and its block views
+/// rendered as PHP renders them on every request, its marks numbered, in
+/// the `phabricator-remarkup` block `didMarkupText()` wraps it in.
+pub(crate) async fn render_phui_uncached<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    resources: &mut crate::phui::Resources,
+    text: &str,
+) -> Result<String, PageError> {
+    let mut code = CachedCode::default();
+    if let Ok(engine) = crate::syntax::engine(state.config()) {
+        code.highlight_missing(engine);
+    }
+    let config = phab_app_differential::markup::engine_config(state.config());
+    let mut output = render_phui_with(state, viewer, &[text], (true, Some(&code)), config)
+        .await?
+        .pop()
+        .unwrap_or_default();
+    number_marks(resources, &mut output);
+    resources.require("phabricator-remarkup-css");
+    Ok(crate::phui::div("phabricator-remarkup", &output))
+}
+
 /// The metadata IDs (`data-meta`) of a cached rendering, in order.
 fn data_meta_ids(output: &str) -> Vec<String> {
     let mut ids = Vec::new();

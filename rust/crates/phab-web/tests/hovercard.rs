@@ -1,4 +1,5 @@
-//! Hovercards (`/search/hovercard/`) against a test database holding the
+//! Hovercards (`/search/hovercard/`) and PHP's text previews
+//! (`/transactions/remarkuppreview/`, `/differential/preview/`) against a test database holding the
 //! development stack's users and revisions, compared byte for byte with
 //! PHP's answers on that stack (`tests/data/hovercard-*.txt`, fetched as
 //! alice with `__ajax__=1` and the `cards` of each check). They name
@@ -86,6 +87,7 @@ async fn setup() -> Option<TestDatabase> {
         "calendar",
         "differential",
         "repository",
+        "cache",
     ])
     .await?;
     let image = |file: &str| format!("WjGBis3NO3aU,{BASE}file/data/{file}");
@@ -163,13 +165,17 @@ async fn setup() -> Option<TestDatabase> {
 }
 
 async fn send(test_db: &TestDatabase, fields: &[(&str, &str)]) -> Response {
+    send_to(test_db, "/search/hovercard/", fields).await
+}
+
+async fn send_to(test_db: &TestDatabase, path: &str, fields: &[(&str, &str)]) -> Response {
     let config = config();
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
         config,
     });
-    let request = Request::post("/search/hovercard/")
+    let request = Request::post(path)
         .header(header::COOKIE, ALICE)
         .header(header::HOST, "phabricator.test")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
@@ -300,4 +306,81 @@ async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Req
         axum::http::HeaderValue::from_static("phab_style=modern"),
     );
     request
+}
+
+/// PHP's text previews, as alice: a `PHUIRemarkupView` PHP hadn't cached
+/// with a mention and a revision, and one-offs without the cache, with
+/// block views and empty.
+#[tokio::test]
+async fn previews_are_php_answers() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let text_of = |text: &'static str, block: &'static str| {
+        vec![
+            ("__ajax__", "true"),
+            ("__metablock__", block),
+            ("text", text),
+        ]
+    };
+    let answer = send_to(
+        &test_db,
+        "/transactions/remarkuppreview/",
+        &text_of("Thanks **@alice**, see D1.\n\n- one\n- two", "1"),
+    )
+    .await;
+    assert_eq!(text(answer).await, php("preview-remarkup.txt"));
+    let nav = "Open {nav icon=wrench, name=Settings > Tokens} {icon camera}.";
+    let answer = send_to(&test_db, "/differential/preview/", &text_of(nav, "2")).await;
+    assert_eq!(text(answer).await, php("preview-markup-nav.txt"));
+    let answer = send_to(&test_db, "/differential/preview/", &text_of("", "1")).await;
+    assert_eq!(text(answer).await, php("preview-markup-empty.txt"));
+
+    for (path, fields, reason) in [
+        (
+            "/transactions/remarkuppreview/",
+            vec![("__ajax__", "true")],
+            "previews without text",
+        ),
+        (
+            "/differential/preview/",
+            vec![("__ajax__", "true"), ("text", "See buildable B1.")],
+            "remarkup Rust can't render like PHP",
+        ),
+        (
+            "/transactions/remarkuppreview/",
+            vec![("text", "x"), ("__metablock__", "x")],
+            "unusual metadata blocks",
+        ),
+    ] {
+        let response = send_to(&test_db, path, &fields).await;
+        assert_eq!(fallback_reason(&response), reason, "{path} {fields:?}");
+    }
+}
+
+/// Logged out, the previews are PHP's.
+#[tokio::test]
+async fn previews_of_logged_out_viewers_are_php_answers() {
+    let config = config();
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    for path in ["/transactions/remarkuppreview/", "/differential/preview/"] {
+        let request = Request::post(path)
+            .header(header::HOST, "phabricator.test")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("text=x"))
+            .unwrap();
+        let response = phab_web::router::<State>()
+            .with_state(Arc::clone(&state))
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    }
 }

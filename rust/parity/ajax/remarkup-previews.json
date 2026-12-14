@@ -1,0 +1,436 @@
+[
+ {
+  "name": "remarkuppreview: plain text with bold, italics and a link",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Hello **world**, //this// is `code` and https://example.com/a?b=c."
+  }
+ },
+ {
+  "name": "remarkuppreview: an empty text",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": ""
+  }
+ },
+ {
+  "name": "remarkuppreview: a list, a quote and a header",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "= Title =\n\n- one\n- two\n  - three\n\n> quoted\n> text\n\n1. first\n2. second"
+  }
+ },
+ {
+  "name": "remarkuppreview: line breaks kept",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "first line\nsecond line\n\nnew paragraph"
+  }
+ },
+ {
+  "name": "remarkuppreview: a mention of alice",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Thanks @alice for the review."
+  }
+ },
+ {
+  "name": "remarkuppreview: mentions of alice and bob, and a revision",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "@alice and @bob, see D1 and {D2}."
+  }
+ },
+ {
+  "name": "remarkuppreview: a reference to D1",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Depends on D1."
+  }
+ },
+ {
+  "name": "remarkuppreview: a code block",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "```lang=rust\nfn main() {\n    println!(\"hi\");\n}\n```"
+  }
+ },
+ {
+  "name": "remarkuppreview: a code block without a language",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "  indented code\n  second line"
+  }
+ },
+ {
+  "name": "remarkuppreview: a table",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "| a | b |\n|---|---|\n| 1 | 2 |"
+  }
+ },
+ {
+  "name": "remarkuppreview: a navigation sequence",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Open {nav icon=wrench, name=Settings > Conduit API Tokens}."
+  }
+ },
+ {
+  "name": "remarkuppreview: an icon",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "An icon: {icon camera}."
+  }
+ },
+ {
+  "name": "remarkuppreview: a horizontal rule and a note",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "NOTE: careful\n\n---\n\nWARNING: very careful"
+  }
+ },
+ {
+  "name": "remarkuppreview: HTML special characters",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "<b>not bold</b> & \"quotes\" 'single'"
+  }
+ },
+ {
+  "name": "remarkuppreview: a hashtag no project has",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Tagged #moz"
+  }
+ },
+ {
+  "name": "remarkuppreview: a file (left to PHP)",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "See {F1}."
+  }
+ },
+ {
+  "name": "remarkuppreview: a project's hashtag (left to PHP)",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Tagged #android-reviewers"
+  }
+ },
+ {
+  "name": "remarkuppreview: navigation sequences and icons",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Go to {nav icon=home, name=Home > Projects} then {nav Settings > Panel}, {icon user} {icon bug color=red}."
+  }
+ },
+ {
+  "name": "remarkuppreview: a mention of a user who doesn't exist",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Hello @nobodyhere."
+  }
+ },
+ {
+  "name": "remarkuppreview: unicode text",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Café — 日本語 😀"
+  }
+ },
+ {
+  "name": "remarkuppreview: in metadata block 4",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "4",
+   "text": "@alice and {icon camera}"
+  }
+ },
+ {
+  "name": "remarkuppreview: without text (left to PHP)",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "differential preview: plain text with bold, italics and a link",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Hello **world**, //this// is `code` and https://example.com/a?b=c."
+  }
+ },
+ {
+  "name": "differential preview: an empty text",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": ""
+  }
+ },
+ {
+  "name": "differential preview: a list, a quote and a header",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "= Title =\n\n- one\n- two\n  - three\n\n> quoted\n> text\n\n1. first\n2. second"
+  }
+ },
+ {
+  "name": "differential preview: line breaks kept",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "first line\nsecond line\n\nnew paragraph"
+  }
+ },
+ {
+  "name": "differential preview: a mention of alice",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Thanks @alice for the review."
+  }
+ },
+ {
+  "name": "differential preview: mentions of alice and bob, and a revision",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "@alice and @bob, see D1 and {D2}."
+  }
+ },
+ {
+  "name": "differential preview: a reference to D1",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Depends on D1."
+  }
+ },
+ {
+  "name": "differential preview: a code block",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "```lang=rust\nfn main() {\n    println!(\"hi\");\n}\n```"
+  }
+ },
+ {
+  "name": "differential preview: a code block without a language",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "  indented code\n  second line"
+  }
+ },
+ {
+  "name": "differential preview: a table",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "| a | b |\n|---|---|\n| 1 | 2 |"
+  }
+ },
+ {
+  "name": "differential preview: a navigation sequence",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Open {nav icon=wrench, name=Settings > Conduit API Tokens}."
+  }
+ },
+ {
+  "name": "differential preview: an icon",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "An icon: {icon camera}."
+  }
+ },
+ {
+  "name": "differential preview: a horizontal rule and a note",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "NOTE: careful\n\n---\n\nWARNING: very careful"
+  }
+ },
+ {
+  "name": "differential preview: HTML special characters",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "<b>not bold</b> & \"quotes\" 'single'"
+  }
+ },
+ {
+  "name": "differential preview: a hashtag no project has",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Tagged #moz"
+  }
+ },
+ {
+  "name": "differential preview: a file (left to PHP)",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "See {F1}."
+  }
+ },
+ {
+  "name": "differential preview: a project's hashtag (left to PHP)",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Tagged #android-reviewers"
+  }
+ },
+ {
+  "name": "differential preview: navigation sequences and icons",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Go to {nav icon=home, name=Home > Projects} then {nav Settings > Panel}, {icon user} {icon bug color=red}."
+  }
+ },
+ {
+  "name": "differential preview: a mention of a user who doesn't exist",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Hello @nobodyhere."
+  }
+ },
+ {
+  "name": "differential preview: unicode text",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Café — 日本語 😀"
+  }
+ },
+ {
+  "name": "differential preview: in metadata block 4",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "4",
+   "text": "@alice and {icon camera}"
+  }
+ },
+ {
+  "name": "differential preview: without text (left to PHP)",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ }
+]
