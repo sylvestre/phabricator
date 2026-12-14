@@ -312,6 +312,25 @@ pub(crate) async fn execute_one(
     request: &ApiRequest<'_>,
     id: i64,
 ) -> Result<Option<DiffRow>, MethodError> {
+    execute_one_inner(request, id, false).await
+}
+
+/// [`execute_one()`] with `needChangesets(true)`, as `differential.getdiff`
+/// and `differential.getrawdiff` run it: a hidden diff without a revision
+/// may be refused on its first changeset
+/// ([`rejection_with_changesets()`]).
+pub(crate) async fn execute_one_with_changesets(
+    request: &ApiRequest<'_>,
+    id: i64,
+) -> Result<Option<DiffRow>, MethodError> {
+    execute_one_inner(request, id, true).await
+}
+
+async fn execute_one_inner(
+    request: &ApiRequest<'_>,
+    id: i64,
+    need_changesets: bool,
+) -> Result<Option<DiffRow>, MethodError> {
     let found = query_diffs(
         request,
         Some(vec![id]),
@@ -325,6 +344,9 @@ pub(crate) async fn execute_one(
     }
     let row = load_row(&request.context.database, ("id", json!(id))).await?;
     match row {
+        Some(row) if row.revision_id.unwrap_or(0) == 0 && need_changesets => {
+            Err(rejection_with_changesets(request, &row).await?)
+        }
         Some(row) if row.revision_id.unwrap_or(0) == 0 => Err(rejection(request, &row).await?),
         _ => Ok(None),
     }
@@ -379,11 +401,87 @@ pub(crate) async fn rejection(
     request: &ApiRequest<'_>,
     row: &DiffRow,
 ) -> Result<MethodError, MethodError> {
-    let policy = rejected_policy(request, row).await?;
+    let rejected = rejected_policy(request, row).await?;
+    diff_exception(request, &rejected.policy).await
+}
+
+/// [`rejection()`] for `needChangesets(true)`: `willFilterPage()` loads
+/// the changesets of the diff before the policy filter checks the diff,
+/// and the changeset query, which inherits the parent query's policy
+/// exceptions, checks each changeset against its diff's own view policy
+/// and automatic capability, but not the repository's extended policy.
+/// A viewer who fails the diff's own policy is refused on its first
+/// changeset: titled after the changeset's handle, which doesn't load
+/// (its diff is hidden), with no special rule. A diff without changesets,
+/// or hidden by its repository, raises the diff's exception.
+pub(crate) async fn rejection_with_changesets(
+    request: &ApiRequest<'_>,
+    row: &DiffRow,
+) -> Result<MethodError, MethodError> {
+    let rejected = rejected_policy(request, row).await?;
+    if rejected.by_repository {
+        return diff_exception(request, &rejected.policy).await;
+    }
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT phid FROM {} WHERE diffID = ?",
+        database.table("differential", "differential_changeset")
+    );
+    let phids = phab_db::sqlx::query(&sql)
+        .bind(row.id)
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .iter()
+        .map(|row| rows::opt_text(row, "phid"))
+        .collect::<Result<Vec<_>, _>>()?;
+    if phids.is_empty() {
+        return diff_exception(request, &rejected.policy).await;
+    }
+    // A changeset without a PHID gets the handle of `PHID-VOID`.
+    if phids
+        .iter()
+        .any(|phid| phid.as_deref().unwrap_or("").is_empty())
+    {
+        return Err(MethodError::Unsupported("a changeset without a PHID"));
+    }
+    let explanation = opaque_explanation(request, &rejected.policy).await?;
+    Ok(edit::policy_exception(
+        &request.context.config,
+        "Unknown Object (Differential Changeset)",
+        (
+            "Can View",
+            "You do not have permission to view this object.",
+        ),
+        &[&explanation],
+    ))
+}
+
+/// The policy exception of a hidden diff without a revision, explaining
+/// `policy`.
+async fn diff_exception(
+    request: &ApiRequest<'_>,
+    policy: &str,
+) -> Result<MethodError, MethodError> {
+    let explanation = opaque_explanation(request, policy).await?;
+    Ok(edit::policy_exception(
+        &request.context.config,
+        "Restricted Differential Diff",
+        (
+            "Can View",
+            "You do not have permission to view this object.",
+        ),
+        &[&explanation, "The author of a diff can see it."],
+    ))
+}
+
+/// `PhabricatorPolicy::getOpaquePolicyExplanation()` for the view policy
+/// of a diff the viewer can't see. Policies of other kinds are left to
+/// PHP.
+async fn opaque_explanation(request: &ApiRequest<'_>, policy: &str) -> Result<String, MethodError> {
     let hidden = || MethodError::Unsupported("a diff the viewer can't see");
     let database = &request.context.database;
-    let policy = policy.as_str();
-    let explanation = match edit::global_policy_explanation(policy) {
+    Ok(match edit::global_policy_explanation(policy) {
         Some(explanation) => explanation.to_owned(),
         None if policy.starts_with("PHID-USER-") => {
             let users = phab_auth::user::load_users_by_phid(database, &[Phid::new(policy)]).await?;
@@ -403,22 +501,25 @@ pub(crate) async fn rejection(
             "This object has a custom policy controlling who can take this action.".to_owned()
         }
         None => return Err(hidden()),
-    };
-    Ok(edit::policy_exception(
-        &request.context.config,
-        "Restricted Differential Diff",
-        (
-            "Can View",
-            "You do not have permission to view this object.",
-        ),
-        &[&explanation, "The author of a diff can see it."],
-    ))
+    })
+}
+
+/// The view policy a hidden diff without a revision is refused on.
+struct RejectedPolicy {
+    /// The diff's own view policy, or its repository's.
+    policy: String,
+    /// Whether the viewer passes the diff's own policy, and the
+    /// repository's extended policy hides it.
+    by_repository: bool,
 }
 
 /// The view policy whose explanation the policy exception of a diff
 /// without a revision gives (see [`rejection()`]): its own when the viewer
 /// fails it, its repository's otherwise; the viewer is logged in.
-async fn rejected_policy(request: &ApiRequest<'_>, row: &DiffRow) -> Result<String, MethodError> {
+async fn rejected_policy(
+    request: &ApiRequest<'_>,
+    row: &DiffRow,
+) -> Result<RejectedPolicy, MethodError> {
     let hidden = || MethodError::Unsupported("a diff the viewer can't see");
     let context = request.context;
     let database = &context.database;
@@ -455,7 +556,10 @@ async fn rejected_policy(request: &ApiRequest<'_>, row: &DiffRow) -> Result<Stri
     } else {
         None
     };
-    Ok(repository_policy.unwrap_or_else(|| row.view_policy.clone()))
+    Ok(RejectedPolicy {
+        by_repository: repository_policy.is_some(),
+        policy: repository_policy.unwrap_or_else(|| row.view_policy.clone()),
+    })
 }
 
 /// The view policy of the repository `phid`, whoever sees it.
@@ -542,7 +646,7 @@ pub async fn lookup(request: &ApiRequest<'_>, id: i64) -> Result<DiffLookup, Met
     }
     match load_row(&request.context.database, ("id", json!(id))).await? {
         Some(row) if row.revision_id.unwrap_or(0) == 0 => Ok(DiffLookup::Denied {
-            policy: rejected_policy(request, &row).await?,
+            policy: rejected_policy(request, &row).await?.policy,
         }),
         _ => Ok(DiffLookup::NotFound),
     }

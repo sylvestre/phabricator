@@ -10,5 +10,7 @@
   {"name": "differential.getrawdiff: diff 9", "method": "differential.getrawdiff", "token": "$PHAB_REPLAY_TOKEN", "params": {"diffID": 9}},
   {"name": "differential.getrawdiff: string ID", "method": "differential.getrawdiff", "token": "$PHAB_REPLAY_TOKEN", "params": {"diffID": "9"}},
   {"name": "differential.getrawdiff: unknown diff", "method": "differential.getrawdiff", "token": "$PHAB_REPLAY_TOKEN", "params": {"diffID": 999}},
-  {"name": "differential.getrawdiff: hidden diff without a revision", "method": "differential.getrawdiff", "token": "$PHAB_REPLAY_TOKEN", "params": {"diffID": 901}}
+  {"name": "differential.getrawdiff: hidden diff without a revision", "method": "differential.getrawdiff", "token": "$PHAB_REPLAY_TOKEN", "params": {"diffID": 901}},
+  {"name": "differential.getrawdiff: hidden diff without a revision, with changesets (refused on a changeset)", "method": "differential.getrawdiff", "token": "$PHAB_REPLAY_TOKEN", "params": {"diffID": 9101}},
+  {"name": "differential.getrawdiff: hidden diff without a revision, with changesets, in a repository", "method": "differential.getrawdiff", "token": "$PHAB_REPLAY_TOKEN", "params": {"diffID": 9104}}
 ]

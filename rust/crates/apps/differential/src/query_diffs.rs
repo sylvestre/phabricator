@@ -333,7 +333,7 @@ impl Method for GetDiff {
                 diff_id = Some(diffs.first().ok_or_else(bad_diff)?.id);
             }
             let diff_id = diff_id.ok_or_else(bad_diff)?;
-            let diff = diff_search::execute_one(request, diff_id)
+            let diff = diff_search::execute_one_with_changesets(request, diff_id)
                 .await?
                 .ok_or_else(bad_diff)?;
             diff_dict(&request.context.database, &diff).await
