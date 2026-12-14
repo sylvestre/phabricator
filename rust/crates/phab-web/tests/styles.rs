@@ -1702,6 +1702,10 @@ async fn the_revision_page_shows_the_authors_actions_and_drafts() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the page, then the older events it hides and their fallbacks"
+)]
 async fn the_revision_page_hides_what_came_before_the_viewers_comment() {
     let Some(test_db) = setup().await else {
         return;
@@ -1767,10 +1771,16 @@ async fn the_revision_page_hides_what_came_before_the_viewers_comment() {
         .await,
     )
     .await;
-    assert!(older.starts_with(r#"for (;;);{"error":null,"payload":{"timeline":"#), "{older}");
+    assert!(
+        older.starts_with(r#"for (;;);{"error":null,"payload":{"timeline":"#),
+        "{older}"
+    );
     assert!(older.contains("created this revision."), "{older}");
     assert!(!older.contains("Fifth."), "{older}");
-    assert!(!older.contains("phui-timeline-older-transactions-are-hidden"), "{older}");
+    assert!(
+        !older.contains("phui-timeline-older-transactions-are-hidden"),
+        "{older}"
+    );
     for (path, reason) in [
         (query("after=32&"), "timelines without quote targets"),
         (

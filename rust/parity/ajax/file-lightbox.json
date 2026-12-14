@@ -1,0 +1,84 @@
+[
+ {
+  "name": "the lightbox comments of admin's profile image",
+  "path": "/file/thread/PHID-FILE-fm5c34wxzbuct5hw454h/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the lightbox comments of alice's profile image",
+  "path": "/file/thread/PHID-FILE-jsi3frqefk6lf4a73g3e/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the lightbox comments of a builtin icon",
+  "path": "/file/thread/PHID-FILE-g4j2ztguglrguyioqzrg/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the lightbox comments of the newest builtin icon",
+  "path": "/file/thread/PHID-FILE-s6kh6tecfojog66lgqis/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the lightbox comments of a favicon",
+  "path": "/file/thread/PHID-FILE-uchtnruhq3csyxq54zhy/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the lightbox comments of admin's profile image, in metadata block 3",
+  "path": "/file/thread/PHID-FILE-fm5c34wxzbuct5hw454h/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "3"
+  }
+ },
+ {
+  "name": "the lightbox comments of a build log alice sees through its build",
+  "path": "/file/thread/PHID-FILE-fpussfnnrzknyahikh2r/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the lightbox comments of a file which doesn't exist (left to PHP)",
+  "path": "/file/thread/PHID-FILE-doesnotexist00000000/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "an empty comment shows the comments",
+  "path": "/file/thread/PHID-FILE-jsi3frqefk6lf4a73g3e/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "comment": ""
+  }
+ }
+]

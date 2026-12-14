@@ -1,0 +1,22 @@
+[
+ {
+  "name": "a comment from the lightbox (left to PHP)",
+  "path": "/file/thread/PHID-FILE-jsi3frqefk6lf4a73g3e/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "comment": "Nice picture, @bob."
+  }
+ },
+ {
+  "name": "an empty comment from the lightbox writes nothing",
+  "path": "/file/thread/PHID-FILE-jsi3frqefk6lf4a73g3e/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "comment": ""
+  }
+ }
+]

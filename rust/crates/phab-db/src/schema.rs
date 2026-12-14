@@ -812,6 +812,12 @@ pub const CONTRACT: &[TableContract] = &[
         table: "draft_versioneddraft",
         columns: &["objectPHID", "authorPHID"],
     },
+    // The lightbox's comment form (`PhabricatorDraft`).
+    TableContract {
+        database: "draft",
+        table: "draft",
+        columns: &["authorPHID", "draftKey", "draft"],
+    },
     // differential.creatediff, differential.createrawdiff and
     // differential.setdiffproperty; the description of
     // differential.updaterevision.

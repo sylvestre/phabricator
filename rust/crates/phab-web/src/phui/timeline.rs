@@ -59,6 +59,22 @@ pub(crate) fn render(
     view_data: &Value,
     terminate: bool,
 ) -> String {
+    render_lazy(resources, view_data, terminate, |resources| {
+        events
+            .iter()
+            .map(|event| render_event(resources, chrome, event))
+            .collect()
+    })
+}
+
+/// [`render()`] of the events `events` renders, once the timeline has
+/// set up its behaviors.
+pub(crate) fn render_lazy(
+    resources: &mut Resources,
+    view_data: &Value,
+    terminate: bool,
+    events: impl FnOnce(&mut Resources) -> Vec<String>,
+) -> String {
     resources.init_behavior("phabricator-transaction-list");
     let timeline_id = resources.unique_id();
     resources.init_behavior_with(
@@ -67,10 +83,7 @@ pub(crate) fn render(
     );
     resources.require("phui-timeline-view-css");
     let spacer = div("phui-timeline-event-view phui-timeline-spacer", "");
-    let rendered: Vec<String> = events
-        .iter()
-        .map(|event| render_event(resources, chrome, event))
-        .collect();
+    let rendered = events(resources);
     let mut body = phutil_tag(
         "h3",
         &Attrs::new().with("class", "aural-only"),

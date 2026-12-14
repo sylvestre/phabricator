@@ -80,6 +80,7 @@ async fn setup() -> Option<TestDatabase> {
         "search",
         "worker",
         "herald",
+        "draft",
     ])
     .await?;
     test_db
@@ -1345,6 +1346,68 @@ async fn form_uploads(test_db: &TestDatabase) {
     );
 }
 
+/// The comment panel of PHP's lightbox (`/file/thread/<phid>/`), after
+/// the edits above: the file's name, its empty timeline and the comment form with the viewer's
+/// draft; comments and files with comments go to PHP.
+async fn lightboxes(test_db: &TestDatabase) {
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_draft`.draft (authorPHID, draftKey, draft, metadata, dateCreated, \
+               dateModified) VALUES ('PHID-USER-alice', 'PHID-FILE-1', 'Half <written>', '[]', 1, \
+               1)",
+        )
+        .await;
+    let panel = payload(send(test_db, ajax("/file/thread/PHID-FILE-1/", ALICE)).await).await;
+    let panel = panel.as_str().unwrap();
+    assert!(
+        panel.starts_with(
+            "<div class=\"phui-comment-panel\"><div class=\"phui-comment-panel-header\">renamed.txt</div><div class=\"phui-timeline-view\""
+        ),
+        "{panel}"
+    );
+    assert!(
+        panel.contains(
+            "<form class=\"lightbox-comment-form\" action=\"/file/thread/PHID-FILE-1/\" \
+             method=\"POST\" data-sigil=\"lightbox-comment-form workflow\">"
+        ),
+        "{panel}"
+    );
+    assert!(panel.contains("Half &lt;written&gt;</textarea>"), "{panel}");
+    assert!(panel.contains(">Comment</button>"), "{panel}");
+
+    let post = |phid: &str, body: &'static str| {
+        Request::post(format!("/file/thread/{phid}/"))
+            .header("cookie", ALICE)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let response = send(test_db, post("PHID-FILE-1", "__ajax__=1&comment=Nice")).await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("lightbox comments")
+    );
+    let response = send(test_db, post("PHID-FILE-5", "__ajax__=1")).await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("files which don't load")
+    );
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file_transaction (phid, authorPHID, objectPHID, viewPolicy, \
+               editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, \
+               contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-1', \
+               'PHID-USER-alice', 'PHID-FILE-1', 'public', 'PHID-USER-alice', 'PHID-XCMT-1', 1, \
+               'core:comment', 'null', 'null', '{}', '{}', 1, 1)",
+        )
+        .await;
+    let response = send(test_db, post("PHID-FILE-1", "__ajax__=1")).await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("files with comments")
+    );
+}
+
 #[tokio::test]
 async fn files() {
     let Some(test_db) = setup().await else {
@@ -1360,6 +1423,7 @@ async fn files() {
     edits(&test_db).await;
     uploads(&test_db).await;
     form_uploads(&test_db).await;
+    lightboxes(&test_db).await;
     test_db.drop_databases().await;
 }
 

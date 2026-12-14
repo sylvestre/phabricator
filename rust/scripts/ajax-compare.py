@@ -20,7 +20,10 @@ PHP answers through nginx with `X-Phab-Skip-Rust`, before Rust unless
 `--rust-first` (to see how Rust renders what PHP hasn't cached yet);
 Rust is asked directly (`http://phab-rust:8080`, from the stack's nginx
 container). A `421` from Rust is reported `left to PHP`. These requests
-don't write.
+don't write. Their CSRF tokens (the forms of the lightbox's comment panel,
+`/conduit/login/`'s dialog, `/login/refresh/`'s token) are compared as
+`page-compare.py` compares them: as placeholders, since each answer salts
+its own.
 """
 
 import argparse
@@ -110,7 +113,8 @@ def main():
                     actual = rust(url, data, args.phsid)
                 if actual is None:
                     verdict = "left to PHP"
-                elif actual == expected:
+                elif WWP.CSRF_TOKEN.sub("CSRF", actual) == WWP.CSRF_TOKEN.sub(
+                        "CSRF", expected):
                     verdict = "same"
                 else:
                     verdict = "DIFFERENT"

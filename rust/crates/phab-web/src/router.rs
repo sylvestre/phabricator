@@ -484,6 +484,10 @@ fn file_routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route("/file/dropupload/", routing::any(files::drop_upload::<S>))
         .route(
+            "/file/thread/{phid}/",
+            routing::get(files::thread::<S>).post(files::thread::<S>),
+        )
+        .route(
             "/file/upload/",
             routing::get(files::upload::<S>).post(files::upload::<S>),
         )

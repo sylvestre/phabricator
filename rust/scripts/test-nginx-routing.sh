@@ -318,6 +318,8 @@ check "Differential previews go to PHP without the opt-in" "php /differential/pr
 check "older timeline events of revisions go to Rust with the opt-in" "rust" -X POST -d 'viewData=1' -b "$optin" "$site/transactions/showolder/PHID-DREV-abc/"
 check "older timeline events Rust leaves are replayed with their body" "php /transactions/showolder/PHID-DREV-abc/ viewData=fallback" -X POST -d 'viewData=fallback' -b "$optin" "$site/transactions/showolder/PHID-DREV-abc/"
 check "older timeline events of other objects go to PHP" "php /transactions/showolder/PHID-PROJ-abc/ viewData=1" -X POST -d 'viewData=1' -b "$optin" "$site/transactions/showolder/PHID-PROJ-abc/"
+check "lightbox comment panels go to Rust with the opt-in" "rust" -X POST -d '__ajax__=1' -b "$optin" "$site/file/thread/PHID-FILE-abc/"
+check "lightbox comments Rust leaves are replayed with their body" "php /file/thread/PHID-FILE-abc/ comment=fallback" -X POST -d 'comment=fallback' -b "$optin" "$site/file/thread/PHID-FILE-abc/"
 check "handles go to Rust" "rust /search/handle/PHID-DREV-abc/" -b "$optin" "$site/search/handle/PHID-DREV-abc/"
 check "handles of other objects go to PHP" "php /search/handle/PHID-TASK-abc/ " -b "$optin" "$site/search/handle/PHID-TASK-abc/"
 check "the diff form goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/differential/diff/create/"
