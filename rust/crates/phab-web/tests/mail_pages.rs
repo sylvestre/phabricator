@@ -590,6 +590,13 @@ async fn post(test_db: &TestDatabase, path: &str, pairs: &[(&str, &str)]) -> Res
         .unwrap()
 }
 
+async fn body_text(response: Response) -> String {
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
 async fn flags(test_db: &TestDatabase) -> Vec<(String, String, i64, String)> {
     let sql = format!(
         "SELECT CAST(ownerPHID AS CHAR), CAST(objectPHID AS CHAR), CAST(color AS SIGNED), \
@@ -698,13 +705,46 @@ async fn flags_are_edited_and_removed() {
     );
     let response = get(&test_db, "/flag/delete/99/", ALICE).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    let response = post(&test_db, "/flag/delete/1/", &[]).await;
+    // The curtain's workflows: the dialog, standalone, and the deletion
+    // its link posts, answered as Ajax.
+    let workflow = [("__ajax__", "true"), ("__wflow__", "true")];
+    let response = post(
+        &test_db,
+        "/flag/edit/PHID-USER-bob/",
+        &[workflow[0], workflow[1], ("__metablock__", "2")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = body_text(response).await;
+    assert!(answer.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":"));
+    assert!(
+        answer.contains("aphront-dialog-view-standalone"),
+        "{answer}"
+    );
+    assert!(answer.contains("data-meta=\\\"2_0\\\""), "{answer}");
+    let response = post(
+        &test_db,
+        "/flag/edit/PHID-USER-bob/",
+        &[("__quicksand__", "true"), workflow[0], workflow[1]],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    let response = post(&test_db, "/flag/delete/2/", &workflow).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    let response = post(&test_db, "/flag/delete/1/", &workflow).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_text(response).await,
+        "for (;;);{\"error\":null,\"payload\":{\"redirect\":null,\"close\":null}}"
+    );
+    assert_eq!(flags(&test_db).await.len(), 2);
+    let response = post(&test_db, "/flag/delete/3/", &[]).await;
     assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(
         response.headers()[header::LOCATION],
         "http://phab.test/flag/"
     );
-    assert_eq!(flags(&test_db).await.len(), 2);
+    assert_eq!(flags(&test_db).await.len(), 1);
     test_db.drop_databases().await;
 }
 

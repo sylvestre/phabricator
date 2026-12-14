@@ -948,6 +948,9 @@ pub(crate) struct Dialog {
     pub(crate) flush: bool,
     /// `setObjectList()`: the children hold an object list.
     pub(crate) object_list: bool,
+    /// `setIsStandalone()`, which `willSendResponse()` calls on the
+    /// dialogs it answers to workflow requests.
+    pub(crate) standalone: bool,
     /// `setClass()`.
     pub(crate) class: Option<&'static str>,
     pub(crate) cancel_uri: String,
@@ -955,6 +958,26 @@ pub(crate) struct Dialog {
 }
 
 impl Dialog {
+    /// The form's classes; the view's own class comes second.
+    fn classes(&self) -> String {
+        let mut classes = vec!["aphront-dialog-view", self.class.unwrap_or("")];
+        if self.flush {
+            classes.push("aphront-dialog-flush");
+        }
+        if self.width_form {
+            classes.push("aphront-dialog-view-width-form");
+        } else if self.width_full {
+            classes.push("aphront-dialog-view-width-full");
+        }
+        if self.standalone {
+            classes.push("aphront-dialog-view-standalone");
+        }
+        if self.object_list {
+            classes.push("aphront-dialog-object-list");
+        }
+        classes.join(" ")
+    }
+
     /// `render()`: the buttons, then the header and the body, in the
     /// form.
     pub(crate) fn render(&self, resources: &mut Resources, csrf_token: &str) -> String {
@@ -1038,22 +1061,7 @@ impl Dialog {
                 .with("action", self.submit_uri.clone())
                 .with("method", "POST")
                 .with("id", A::Null)
-                .with("class", {
-                    // The view's own class comes second.
-                    let mut classes = vec!["aphront-dialog-view", self.class.unwrap_or("")];
-                    if self.flush {
-                        classes.push("aphront-dialog-flush");
-                    }
-                    if self.width_form {
-                        classes.push("aphront-dialog-view-width-form");
-                    } else if self.width_full {
-                        classes.push("aphront-dialog-view-width-full");
-                    }
-                    if self.object_list {
-                        classes.push("aphront-dialog-object-list");
-                    }
-                    classes.join(" ")
-                })
+                .with("class", self.classes())
                 .with("sigil", "jx-dialog")
                 .with("role", "dialog"),
             &content,

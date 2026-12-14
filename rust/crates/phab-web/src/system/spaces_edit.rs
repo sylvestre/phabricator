@@ -13,7 +13,8 @@
 //! project policies, names PHP refuses (empty, too long), edits without
 //! effect (PHP saves the space anyway), spaces the viewer can't edit (PHP
 //! raises a policy exception), posts with invalid CSRF tokens, workflow
-//! requests and read-only installs.
+//! requests of the edit form and read-only installs. The archive and
+//! activate dialogs answer workflows too ([`crate::workflow`]).
 //!
 //! Creating a space (`/spaces/create/`, `/spaces/edit/`): the form, with
 //! the application's default policies, and its post, the space and its
@@ -297,10 +298,24 @@ pub(crate) async fn archive<S: WebState>(
     };
     let state = state.as_ref();
     let space = editable(state, &viewer, &id).await?;
-    let (_, is_form_post) = form_request(state, &viewer, (method, uri.clone(), headers, body))?;
     let cancel = format!("/S{}", space.id);
+    let request = LoginRequest::new(method.clone(), uri.clone(), headers.clone(), &body);
+    let workflow = crate::workflow::is_workflow(&request).then_some(request);
+    let is_form_post = match &workflow {
+        Some(request) => {
+            let is_form_post = request.is_post() && request.exists("__form__");
+            if is_form_post {
+                crate::workflow::check_post(state, &viewer, request, true).await?;
+            }
+            is_form_post
+        }
+        None => form_request(state, &viewer, (method, uri.clone(), headers, body))?.1,
+    };
     if is_form_post {
         apply(state, &viewer, &space, Change::Archive(is_archive)).await?;
+        if let Some(request) = &workflow {
+            return crate::workflow::redirect(state, &viewer, request, Some(&cancel)).await;
+        }
         return Ok(crate::diffusion::redirect(state.config(), &cancel));
     }
     let (title, paragraphs, button) = if is_archive {
@@ -324,6 +339,22 @@ pub(crate) async fn archive<S: WebState>(
             "Activate Space",
         )
     };
+    if let Some(request) = &workflow {
+        // `newDialog()`: the request's path as the submit URI.
+        let dialog = crate::phui::views::Dialog {
+            title,
+            submit_uri: Some(uri.path().to_owned()),
+            paragraphs: paragraphs
+                .into_iter()
+                .map(crate::diff_html::escape)
+                .collect(),
+            submit: Some(button.to_owned()),
+            cancel_uri: cancel,
+            cancel_text: "Cancel".to_owned(),
+            ..crate::phui::views::Dialog::default()
+        };
+        return crate::workflow::dialog(state, &viewer, request, &dialog).await;
+    }
     Ok(project_edit::dialog_page(
         state,
         &viewer,

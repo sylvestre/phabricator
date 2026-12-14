@@ -1,5 +1,6 @@
 //! `/herald/disable/<id>/<action>/` (`HeraldDisableController`), whose
-//! post runs the Rust rule editor ([`phab_app_herald::editor`]).
+//! post runs the Rust rule editor ([`phab_app_herald::editor`]); the
+//! curtain opens and posts it as a workflow ([`crate::workflow`]).
 
 use std::sync::Arc;
 
@@ -11,15 +12,17 @@ use phab_app_herald::editor::{Change, Target};
 
 use super::APPLICATION;
 use super::rule::{can_edit, visible_rules};
+use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::Scope;
 use crate::login::request::LoginRequest;
+use crate::phui::views::{Dialog, LazyHtml};
 use crate::project_edit::DialogPage;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::viewer::WebUser;
-use crate::web_edit;
+use crate::{web_edit, workflow};
 
 /// `GET|POST /herald/disable/{id}/{action}/`: "Really disable this
 /// rule?", or enable it for any other action; the post disables or enables
@@ -74,11 +77,18 @@ pub(crate) async fn disable<S: WebState>(
     }
     let is_disable = action == "disable";
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.is_post() {
+    let is_workflow = workflow::is_workflow(&request);
+    let next = format!("/{}", rule.monogram());
+    if is_workflow && request.is_post() && request.exists("__form__") {
+        workflow::check_post(state, &viewer, &request, true).await?;
+        let change = Change::Disable(is_disable);
+        super::edit::apply(state, &viewer, Target::Rule(rule.id), change).await?;
+        return workflow::redirect(state, &viewer, &request, Some(&next)).await;
+    }
+    if request.is_post() && !is_workflow {
         web_edit::check_form_post(state, &viewer, &request)?;
         let change = Change::Disable(is_disable);
         super::edit::apply(state, &viewer, Target::Rule(rule.id), change).await?;
-        let next = format!("/{}", rule.monogram());
         return Ok(request.redirect(state.config(), &next));
     }
     let (title, body, button) = if is_disable {
@@ -94,6 +104,17 @@ pub(crate) async fn disable<S: WebState>(
             "Enable Rule",
         )
     };
+    if is_workflow {
+        let dialog = Dialog {
+            title: title.to_owned(),
+            children: Some(LazyHtml(Arc::new(move |_| escape(body)))),
+            submit: Some(button.to_owned()),
+            cancel_uri: next,
+            cancel_text: "Cancel".to_owned(),
+            ..Dialog::default()
+        };
+        return workflow::dialog(state, &viewer, &request, &dialog).await;
+    }
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
     Ok(Page(DialogPage::new(
         Shell::for_user(state.config(), &viewer, title, current),
