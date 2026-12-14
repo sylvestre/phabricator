@@ -1790,6 +1790,7 @@ name = "phab-app-files"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "form_urlencoded",
  "hex",
  "phab-app-differential",

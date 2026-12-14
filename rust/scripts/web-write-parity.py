@@ -21,8 +21,11 @@ them. The token comes from the `__csrf__`
 input of `--csrf-page`, fetched from PHP before the first snapshot. `{D3}`
 in a path, a field or a field's name is the PHID of revision D3, `{@alice}`
 the PHID of user alice. A scenario with `files` (a field name mapped to
-the `filename` and the `data` of an upload) posts a `multipart/form-data`
-form instead, as browsers post file inputs. The optional `sql`
+the `filename` and the `data` of an upload, or its `data_base64`) posts a
+`multipart/form-data` form instead, as browsers post file inputs. A
+scenario with `raw` (`data_base64`, `type`) posts that data as the body,
+as Javelin sends dropped files, its `fields` in the query string and the
+CSRF token in the `X-Phabricator-Csrf` header. The optional `sql`
 statements run on both sides before the post, and are undone with the
 rest.
 
@@ -52,6 +55,7 @@ and are compared too; they are started again at the end.
 """
 
 import argparse
+import base64
 import importlib.util
 import json
 import os
@@ -159,8 +163,10 @@ $in = json_decode(stream_get_contents(STDIN), true);
 $context = stream_context_create(array('http' => array(
   'method' => 'POST',
   'header' => 'Content-Type: '.$in['type']."\r\n".
-    'Cookie: phsid='.$in['phsid']."\r\n",
-  'content' => $in['body'],
+    'Cookie: phsid='.$in['phsid']."\r\n".
+    implode('', array_map(function ($h) { return $h."\r\n"; },
+      $in['headers'])),
+  'content' => base64_decode($in['body']),
   'follow_location' => 0,
   'ignore_errors' => true,
   'timeout' => 60,
@@ -232,7 +238,17 @@ BOUNDARY = "----parity0boundary0e5f"
 
 
 def form_body(scenario, token):
-    """The content type and the body of the scenario's post."""
+    """The content type, the body (bytes), the query string and the extra
+    headers of the scenario's post."""
+    raw = scenario.get("raw")
+    if raw:
+        fields = {}
+        for key, value in scenario.get("fields", {}).items():
+            if value is not None:
+                fields[expand(key)] = expand(value)
+        return (raw["type"], base64.b64decode(raw["data_base64"]),
+                "?" + urllib.parse.urlencode(fields),
+                [f"X-Phabricator-Csrf: {token}"])
     fields = {"__form__": "1", "__csrf__": token}
     for key, value in scenario.get("fields", {}).items():
         if value is None:
@@ -246,18 +262,23 @@ def form_body(scenario, token):
     files = scenario.get("files")
     if not files:
         return ("application/x-www-form-urlencoded",
-                urllib.parse.urlencode(fields))
+                urllib.parse.urlencode(fields).encode(), "", [])
     parts = []
     for key, value in fields.items():
         parts.append(f'--{BOUNDARY}\r\nContent-Disposition: form-data; '
-                     f'name="{key}"\r\n\r\n{value}\r\n')
+                     f'name="{key}"\r\n\r\n{value}\r\n'.encode())
     for key, upload in files.items():
+        if "data_base64" in upload:
+            data = base64.b64decode(upload["data_base64"])
+        else:
+            data = upload["data"].encode()
         parts.append(f'--{BOUNDARY}\r\nContent-Disposition: form-data; '
                      f'name="{key}"; filename="{upload["filename"]}"\r\n'
                      'Content-Type: application/octet-stream\r\n\r\n'
-                     f'{upload["data"]}\r\n')
-    parts.append(f"--{BOUNDARY}--\r\n")
-    return (f"multipart/form-data; boundary={BOUNDARY}", "".join(parts))
+                     .encode() + data + b"\r\n")
+    parts.append(f"--{BOUNDARY}--\r\n".encode())
+    return (f"multipart/form-data; boundary={BOUNDARY}", b"".join(parts),
+            "", [])
 
 
 def answer(headers):
@@ -325,14 +346,17 @@ def phabricator_style(headers):
 def post(side, scenario, phsid, token):
     """The status, the Location and the page of the answer, and whether
     it is in the Phabricator style."""
-    path = expand(scenario["path"])
-    content_type, body = form_body(scenario, token)
+    content_type, body, query, extra = form_body(scenario, token)
+    path = expand(scenario["path"]) + query
     if side == "php":
-        out = WP.sh(["curl", "-s", "-D", "-",
-                     "-H", "X-Phab-Skip-Rust: 1", "-x", WP.PROXY,
-                     "-b", f"phsid={phsid}",
-                     "-H", f"Content-Type: {content_type}",
-                     "--data-binary", body, f"{WP.STACK}{path}"])
+        command = ["curl", "-s", "-D", "-",
+                   "-H", "X-Phab-Skip-Rust: 1", "-x", WP.PROXY,
+                   "-b", f"phsid={phsid}",
+                   "-H", f"Content-Type: {content_type}"]
+        for header in extra:
+            command += ["-H", header]
+        out = WP.sh(command + ["--data-binary", "@-", f"{WP.STACK}{path}"],
+                    stdin=body)
         head, _, page_body = out.partition(b"\r\n\r\n")
         while page_body.startswith(b"HTTP/"):
             head, _, page_body = page_body.partition(b"\r\n\r\n")
@@ -341,7 +365,8 @@ def post(side, scenario, phsid, token):
                 True)
     if side == "rust":
         request = json.dumps({"url": f"{RUST_URL}{path}", "phsid": phsid,
-                              "body": body, "type": content_type})
+                              "body": base64.b64encode(body).decode(),
+                              "type": content_type, "headers": extra})
         out = WP.sh(["docker", "exec", "-i", CLIENT, "php", "-r", POST],
                     stdin=request.encode())
         answered = json.loads(out)
