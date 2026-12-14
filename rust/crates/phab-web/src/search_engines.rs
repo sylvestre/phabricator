@@ -80,6 +80,19 @@ pub(crate) const COMMITS: &[Builtin] = &[
     ("all", "All Commits"),
 ];
 
+/// `HarbormasterBuildSearchEngine`.
+pub(crate) const BUILDS: &[Builtin] = &[
+    ("initiated", "My Builds"),
+    ("all", "All Builds"),
+    ("waiting", "Waiting"),
+    ("active", "Active"),
+    ("completed", "Completed"),
+];
+
+/// `PhabricatorSearchApplicationSearchEngine`, the fulltext search, whose
+/// results PHP shows: its queries are the scopes of the header's search.
+pub(crate) const FULLTEXT: &[Builtin] = &[("all", "All Documents"), ("open", "Open Documents")];
+
 /// A search engine.
 #[derive(Debug)]
 pub(crate) struct SearchEngine {
@@ -163,11 +176,21 @@ pub(crate) const ENGINES: &[SearchEngine] = &[
         &[("all", "All Buildables")],
     ),
     engine(
+        "HarbormasterBuildSearchEngine",
+        "/harbormaster/build/",
+        BUILDS,
+    ),
+    engine(
         "HarbormasterBuildPlanSearchEngine",
         "/harbormaster/plan/",
         &[("active", "Active Plans"), ("all", "All Plans")],
     ),
     engine("HeraldRuleSearchEngine", "/herald/", HERALD_RULES),
+    engine(
+        "PhabricatorSearchApplicationSearchEngine",
+        "/search/",
+        FULLTEXT,
+    ),
     engine(
         "HeraldTranscriptSearchEngine",
         "/herald/transcript/",
