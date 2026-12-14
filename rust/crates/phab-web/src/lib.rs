@@ -104,6 +104,7 @@ mod transactions;
 mod typeahead;
 mod viewer;
 mod web_edit;
+mod workflow;
 
 pub use error::{FALLBACK_HEADER, PageError, fallback_response};
 pub use error_pages::Rejection;

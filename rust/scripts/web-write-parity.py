@@ -16,7 +16,12 @@ the stack and copy it from the browser). A scenario posts one form:
 
 `fields` are the form's fields; a list or an object is sent JSON-encoded
 (as `editengine.actions` is). `__form__` and a `__csrf__` token are added
-unless the scenario gives its own. The token comes from the `__csrf__`
+unless the scenario gives its own or names them in `omit`. With
+`"csrf_header": true`, the token goes in the `X-Phabricator-Csrf` header
+too, as `JX.Request` sends it: a workflow request (`JX.Workflow`) is a
+scenario with `"__wflow__": "true", "__ajax__": "true",
+"__metablock__": "1"` in its fields, without `__form__` and `__csrf__`
+when it opens a dialog or reorders, with them when it submits one. The token comes from the `__csrf__`
 input of `--csrf-page`, fetched from PHP before the first snapshot. `{D3}`
 in a path, a field or a field's name is the PHID of revision D3, `{@alice}`
 the PHID of user alice. A scenario with `files` (a field name mapped to
@@ -158,7 +163,7 @@ $in = json_decode(stream_get_contents(STDIN), true);
 $context = stream_context_create(array('http' => array(
   'method' => 'POST',
   'header' => 'Content-Type: '.$in['type']."\r\n".
-    'Cookie: phsid='.$in['phsid']."\r\n",
+    'Cookie: phsid='.$in['phsid']."\r\n".$in['extra'],
   'content' => $in['body'],
   'follow_location' => 0,
   'ignore_errors' => true,
@@ -233,6 +238,8 @@ BOUNDARY = "----parity0boundary0e5f"
 def form_body(scenario, token):
     """The content type and the body of the scenario's post."""
     fields = {"__form__": "1", "__csrf__": token}
+    for key in scenario.get("omit", []):
+        fields.pop(key, None)
     for key, value in scenario.get("fields", {}).items():
         if not isinstance(value, str):
             value = json.dumps(value)
@@ -316,15 +323,24 @@ def phabricator_style(headers):
                for line in headers)
 
 
+def extra_headers(scenario, token):
+    """The headers the scenario adds: the CSRF header of Ajax requests."""
+    if scenario.get("csrf_header"):
+        return [f"X-Phabricator-Csrf: {token}"]
+    return []
+
+
 def post(side, scenario, phsid, token):
     """The status, the Location and the page of the answer, and whether
     it is in the Phabricator style."""
     path = expand(scenario["path"])
     content_type, body = form_body(scenario, token)
+    extra = extra_headers(scenario, token)
     if side == "php":
+        curl_extra = [arg for line in extra for arg in ("-H", line)]
         out = WP.sh(["curl", "-s", "-D", "-",
                      "-H", "X-Phab-Skip-Rust: 1", "-x", WP.PROXY,
-                     "-b", f"phsid={phsid}",
+                     "-b", f"phsid={phsid}", *curl_extra,
                      "-H", f"Content-Type: {content_type}",
                      "--data-binary", body, f"{WP.STACK}{path}"])
         head, _, page_body = out.partition(b"\r\n\r\n")
@@ -335,7 +351,9 @@ def post(side, scenario, phsid, token):
                 True)
     if side == "rust":
         request = json.dumps({"url": f"{RUST_URL}{path}", "phsid": phsid,
-                              "body": body, "type": content_type})
+                              "body": body, "type": content_type,
+                              "extra": "".join(f"{line}\r\n"
+                                               for line in extra)})
         out = WP.sh(["docker", "exec", "-i", CLIENT, "php", "-r", POST],
                     stdin=request.encode())
         answered = json.loads(out)

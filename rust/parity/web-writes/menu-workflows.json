@@ -1,0 +1,802 @@
+[
+ {
+  "name": "web: admin opens the dialog disabling the home menu's Code Review item (workflow)",
+  "path": "/home/menu/hide/5/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin disables the home menu's Code Review item (workflow)",
+  "path": "/home/menu/hide/5/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin opens the dialog enabling the home menu's Auth item (workflow)",
+  "path": "/home/menu/hide/1/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin enables the home menu's Auth item (workflow)",
+  "path": "/home/menu/hide/1/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin opens the dialog deleting the home menu's docs link (workflow)",
+  "path": "/home/menu/hide/16/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin deletes the home menu's docs link (workflow)",
+  "path": "/home/menu/hide/16/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin disables the home menu's builtin divider (workflow, a new row)",
+  "path": "/home/menu/hide/tail/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin hides \"More Applications\", which can't be (workflow dialog)",
+  "path": "/home/menu/hide/home.launcher/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin submits hiding \"More Applications\" (workflow, the dialog again)",
+  "path": "/home/menu/hide/home.launcher/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin pins a home menu item with a workflow (404)",
+  "path": "/home/menu/default/3/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin's dialog disabling the home menu's Code Review item (page)",
+  "path": "/home/menu/hide/5/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {},
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: admin's dialog hiding \"More Applications\" (page)",
+  "path": "/home/menu/hide/home.launcher/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {},
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: admin drags the global home menu's items (workflow)",
+  "path": "/home/menu/reorder/global/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "order": "16,5,3"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin drags the global favorites menu's items (workflow)",
+  "path": "/favorites/menu/reorder/global/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "order": "tail"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin opens the dialog disabling project 1's members item (workflow)",
+  "path": "/project/1/item/hide/project.members/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin disables project 1's members item (workflow)",
+  "path": "/project/1/item/hide/project.members/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin opens the dialog pinning project 1's manage item (workflow)",
+  "path": "/project/1/item/default/project.manage/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin pins project 1's manage item (workflow)",
+  "path": "/project/1/item/default/project.manage/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin pins project 1's members item, which can't be (workflow dialog)",
+  "path": "/project/1/item/default/project.members/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin hides project 1's details, which can't be (workflow dialog)",
+  "path": "/project/1/item/hide/project.profile/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin's dialog pinning project 1's manage item (page)",
+  "path": "/project/1/item/default/project.manage/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {},
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: admin's dialog disabling project 1's members item (page)",
+  "path": "/project/1/item/hide/project.members/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {},
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: admin drags project 1's menu items (workflow)",
+  "path": "/project/1/item/reorder/global/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "order": "project.subprojects,project.members"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin drags the home menu's items with a bad CSRF header (left to PHP)",
+  "path": "/home/menu/reorder/global/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "order": "16,5"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": false
+ },
+ {
+  "name": "web: admin disables a home menu item with a workflow and a bad token (left to PHP)",
+  "path": "/home/menu/hide/5/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "__csrf__": "nope"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin disables a home menu item with Quicksand (left to PHP)",
+  "path": "/home/menu/hide/5/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "__quicksand__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin opens the dialog adding a link to the global home menu (the form's dialog, left to PHP)",
+  "path": "/home/menu/new/global/link/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin adds a link to the global home menu (workflow)",
+  "path": "/home/menu/new/global/link/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "name": "Parity Docs",
+   "uri": "https://docs.example/parity/",
+   "tooltip": "Read me",
+   "icon": "phriction"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin adds a link without a name with a workflow, which PHP refuses (left to PHP)",
+  "path": "/home/menu/new/global/link/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "name": "",
+   "uri": "https://docs.example/",
+   "tooltip": "",
+   "icon": "link"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin renames the home menu docs link (workflow)",
+  "path": "/home/menu/edit/16/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "name": "Docs at Mozilla",
+   "uri": "http://moz-conduit.readthedocs.io/en/latest/phabricator-user.html",
+   "tooltip": "Phabricator at Mozilla",
+   "icon": "phriction"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin saves the builtin home divider for the first time (workflow)",
+  "path": "/home/menu/builtin/tail/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin renames project 1's members item (workflow, a builtin)",
+  "path": "/project/1/item/builtin/project.members/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "name": "People"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin adds a label to project 1's menu (workflow)",
+  "path": "/project/1/item/new/global/label/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "name": "Parity Label"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin adds a label to the global favorites menu (workflow)",
+  "path": "/favorites/menu/new/global/label/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "name": "Parity Global"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin adds a motivator to the global home menu (workflow)",
+  "path": "/home/menu/new/global/motivator/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "source": "catfacts"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin adds a motivator to the global home menu",
+  "path": "/home/menu/new/global/motivator/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "source": "catfacts"
+  },
+  "csrf_header": false
+ },
+ {
+  "name": "web: admin adds a motivator with an unknown source",
+  "path": "/home/menu/new/global/motivator/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "source": "dogfacts"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin adds a motivator without a source",
+  "path": "/home/menu/new/global/motivator/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin adds a motivator to project 1's menu, which can't have one (404)",
+  "path": "/project/1/item/new/global/motivator/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "source": "catfacts"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin adds a motivator to the favorites menu, which can't have one (404)",
+  "path": "/favorites/menu/new/global/motivator/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "source": "catfacts"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin edits the home menu's motivator without a source",
+  "path": "/home/menu/edit/905/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (905, 'PHID-PANL-parity000905', 'PHID-APPS-PhabricatorHomeApplication', 'motivator', NULL, 30, 'visible', '{\"source\":\"catfacts\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin edits the home menu's motivator, unchanged",
+  "path": "/home/menu/edit/905/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (905, 'PHID-PANL-parity000905', 'PHID-APPS-PhabricatorHomeApplication', 'motivator', NULL, 30, 'visible', '{\"source\":\"catfacts\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "source": "catfacts"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin opens the dialog deleting the home menu's motivator (workflow)",
+  "path": "/home/menu/hide/905/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (905, 'PHID-PANL-parity000905', 'PHID-APPS-PhabricatorHomeApplication', 'motivator', NULL, 30, 'visible', '{\"source\":\"catfacts\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin deletes the home menu's motivator (workflow)",
+  "path": "/home/menu/hide/905/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (905, 'PHID-PANL-parity000905', 'PHID-APPS-PhabricatorHomeApplication', 'motivator', NULL, 30, 'visible', '{\"source\":\"catfacts\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin drags the global home menu's items, with a motivator (workflow)",
+  "path": "/home/menu/reorder/global/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (905, 'PHID-PANL-parity000905', 'PHID-APPS-PhabricatorHomeApplication', 'motivator', NULL, 30, 'visible', '{\"source\":\"catfacts\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "order": "905,16,5"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ }
+]

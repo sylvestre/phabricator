@@ -1,0 +1,306 @@
+[
+ {
+  "name": "web: alice opens the dialog deleting her home menu link (workflow)",
+  "path": "/home/menu/hide/901/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) SELECT 901, 'PHID-PANL-parity000901', 'PHID-APPS-PhabricatorHomeApplication', 'link', NULL, 1, 'visible', '{\"name\":\"Mine\",\"uri\":\"\\\\/D1\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice deletes her home menu link (workflow)",
+  "path": "/home/menu/hide/901/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) SELECT 901, 'PHID-PANL-parity000901', 'PHID-APPS-PhabricatorHomeApplication', 'link', NULL, 1, 'visible', '{\"name\":\"Mine\",\"uri\":\"\\\\/D1\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice's dialog deleting her home menu link (page)",
+  "path": "/home/menu/hide/901/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) SELECT 901, 'PHID-PANL-parity000901', 'PHID-APPS-PhabricatorHomeApplication', 'link', NULL, 1, 'visible', '{\"name\":\"Mine\",\"uri\":\"\\\\/D1\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'"
+  ],
+  "fields": {},
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: alice drags her home menu items (workflow)",
+  "path": "/home/menu/reorder/custom/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) SELECT 901, 'PHID-PANL-parity000901', 'PHID-APPS-PhabricatorHomeApplication', 'link', NULL, 1, 'visible', '{\"name\":\"Mine\",\"uri\":\"\\\\/D1\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) SELECT 902, 'PHID-PANL-parity000902', 'PHID-APPS-PhabricatorHomeApplication', 'divider', NULL, 2, 'visible', '[]', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "order": "902,901"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice opens the dialog deleting her favorites label (workflow)",
+  "path": "/favorites/menu/hide/903/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) SELECT 903, 'PHID-PANL-parity000903', 'PHID-APPS-PhabricatorFavoritesApplication', 'label', NULL, 3, 'visible', '{\"name\":\"Later\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice deletes her favorites label (workflow)",
+  "path": "/favorites/menu/hide/903/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) SELECT 903, 'PHID-PANL-parity000903', 'PHID-APPS-PhabricatorFavoritesApplication', 'label', NULL, 3, 'visible', '{\"name\":\"Later\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice's dialog deleting her favorites label (page)",
+  "path": "/favorites/menu/hide/903/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) SELECT 903, 'PHID-PANL-parity000903', 'PHID-APPS-PhabricatorFavoritesApplication', 'label', NULL, 3, 'visible', '{\"name\":\"Later\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'"
+  ],
+  "fields": {},
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: alice drags her favorites (workflow)",
+  "path": "/favorites/menu/reorder/custom/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) SELECT 903, 'PHID-PANL-parity000903', 'PHID-APPS-PhabricatorFavoritesApplication', 'label', NULL, 3, 'visible', '{\"name\":\"Later\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) SELECT 904, 'PHID-PANL-parity000904', 'PHID-APPS-PhabricatorFavoritesApplication', 'divider', NULL, 4, 'visible', '[]', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "order": "904,903"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice opens the dialog disabling a global home menu item (workflow, 404)",
+  "path": "/home/menu/hide/5/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice drags the global home menu's items, which she can't edit (workflow, 404)",
+  "path": "/home/menu/reorder/global/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "order": "16,5"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice opens the dialog disabling project 1's members item (workflow)",
+  "path": "/project/1/item/hide/project.members/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice adds a link to her home menu (workflow)",
+  "path": "/home/menu/new/custom/link/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "name": "Parity Mine",
+   "uri": "/D1",
+   "tooltip": "",
+   "icon": "differential"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice adds a label to her favorites (workflow)",
+  "path": "/favorites/menu/new/custom/label/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "name": "Parity Favorites"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice edits her home menu link (workflow)",
+  "path": "/home/menu/edit/901/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) SELECT 901, 'PHID-PANL-parity000901', 'PHID-APPS-PhabricatorHomeApplication', 'link', NULL, 1, 'visible', '{\"name\":\"Mine\",\"uri\":\"\\\\/D1\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "name": "Mine!",
+   "uri": "/D2",
+   "tooltip": "",
+   "icon": "link"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice adds a motivator to her home menu (workflow)",
+  "path": "/home/menu/new/custom/motivator/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "source": "catfacts"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice adds a global home menu link with a workflow, which she can't (404)",
+  "path": "/home/menu/new/global/link/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "name": "Nope",
+   "uri": "/D1",
+   "tooltip": "",
+   "icon": "link"
+  },
+  "csrf_header": true
+ }
+]

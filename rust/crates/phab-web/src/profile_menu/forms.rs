@@ -8,10 +8,16 @@
 //! `profilepanel.property` transaction per field of the item type
 //! (`buildEditEngineFields()`), with a web content source.
 //!
-//! Ported item types: links, dividers, labels, dashboards, projects and
-//! applications, and the builtin items whose only field is their name.
-//! Left to PHP (`421`, before writing): other item types (forms,
-//! motivators, user profile items), workflow (Ajax) requests, posts
+//! Ported item types: links, dividers, labels, dashboards, projects,
+//! applications and motivators (home menus), and the builtin items whose
+//! only field is their name.
+//! Posts of the form as PHP's dialog (workflow requests, which the
+//! configure page's "Add New Menu Item..." actions make) are answered
+//! with PHP's JSON ([`workflow`]); the dialog itself is PHP's.
+//!
+//! Left to PHP (`421`, before writing): other item types (forms, user
+//! profile items), the form's dialog, Quicksand
+//! requests and workflow requests on portals, posts
 //! without a valid CSRF token or which aren't edit form posts, forms with
 //! parameters, read-only installs, installs with configured menu item
 //! forms, and the validation errors PHP shows on the form (a required
@@ -33,7 +39,7 @@ use phab_db::editor::WEB_SOURCE;
 use serde_json::Value;
 
 use super::configure::{custom_or_global, redirect};
-use super::writes::{require_writes, select};
+use super::writes::{navigation_resources, require_writes, select};
 use super::{Engine, MenuRef, Owner, resolve};
 use crate::error::PageError;
 use crate::login::request::{LoginRequest, is_valid_uri_for_link};
@@ -42,7 +48,7 @@ use crate::shell::Shell;
 use crate::state::WebState;
 use crate::system::catalog;
 use crate::viewer::WebUser;
-use crate::{harbormaster, project_edit, web_edit};
+use crate::{harbormaster, project_edit, workflow};
 
 /// `PhabricatorProfileMenuEditEngine::ENGINECONST`.
 const ENGINE_KEY: &str = "search.profilemenu";
@@ -75,6 +81,9 @@ enum Kind {
     Dashboard,
     Project,
     Application,
+    /// `PhabricatorSelectEditField` without a value (the motivator's
+    /// source): a string, whose default is null.
+    Select,
 }
 
 /// A field of an item type (`buildEditEngineFields()`).
@@ -117,6 +126,10 @@ const DIVIDER_INSTRUCTIONS: &str = "This is a visual divider which you can use t
                                     sections in the menu. It does not have any configurable \
                                     options.";
 
+/// The text of the motivator's instructions.
+const MOTIVATOR_INSTRUCTIONS: &str = "Motivate your team with inspirational quotes from great \
+                                      minds. This menu item shows a new quote every day.";
+
 /// The fields of an item type; `None` for types not ported. The
 /// divider's instructions field makes a transaction without key nor
 /// value, which never has an effect.
@@ -130,6 +143,7 @@ fn fields_of(menu_item_key: &str) -> Option<Vec<Field>> {
         ],
         menu::DIVIDER | "project.picture" => Vec::new(),
         menu::LABEL => vec![required("name", "Name", Kind::Text)],
+        "motivator" => vec![field("source", "Source", Kind::Select)],
         menu::DASHBOARD => vec![
             required("dashboardPHID", "Dashboard", Kind::Dashboard),
             field("name", "Name", Kind::Text),
@@ -167,8 +181,12 @@ fn shown_value(item: &MenuItem, field: &Field) -> String {
 }
 
 /// The value `getValueForTransaction()` gives before the form is read:
-/// the stored property, the icon's default (`getLinkIcon()`), or null.
+/// the stored property, the icon's default (`getLinkIcon()`), or null
+/// (always, for the select fields which take no value).
 fn initial_value(item: &MenuItem, field: &Field) -> Value {
+    if field.kind == Kind::Select {
+        return Value::Null;
+    }
     match item.properties.get(field.key) {
         Some(value) if !value.is_null() => value.clone(),
         _ if field.kind == Kind::Icon => Value::String("link".to_owned()),
@@ -213,7 +231,7 @@ enum Target {
 /// The value `readValueFromSubmit()` reads for a field.
 fn posted(request: &LoginRequest, field: &Field) -> Value {
     match field.kind {
-        Kind::Text | Kind::Icon => request
+        Kind::Text | Kind::Icon | Kind::Select => request
             .str(field.key)
             .map_or(Value::Null, |value| Value::String(value.to_owned())),
         Kind::Dashboard | Kind::Project | Kind::Application => {
@@ -286,7 +304,7 @@ async fn can_see<S: WebState>(
                 .copied()
                 .unwrap_or(false)
         }
-        Kind::Text | Kind::Icon => true,
+        Kind::Text | Kind::Icon | Kind::Select => true,
     })
 }
 
@@ -341,6 +359,26 @@ async fn has_configured_forms<S: WebState>(state: &S) -> Result<bool, PageError>
         .is_some())
 }
 
+/// The checks of a post of the form: a form post with a valid CSRF
+/// token. Workflow posts (the form as PHP's dialog) are answered with
+/// JSON, but on portals.
+fn check_post<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    engine: &Engine,
+    request: &LoginRequest,
+) -> Result<(), PageError> {
+    if !workflow::is_form_post(request) {
+        return Err(PageError::Fallback("requests which aren't form posts"));
+    }
+    if workflow::is_quicksand(request)
+        || (workflow::is_ajax(request) && matches!(engine.owner, Owner::Portal(_)))
+    {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    workflow::validate_csrf(state, viewer, request)
+}
+
 /// The form of `item` (`buildEditResponse()`): the page on GET, the
 /// edit on a post, which redirects to the configuration of `mode`.
 async fn respond<S: WebState>(
@@ -376,16 +414,16 @@ async fn respond<S: WebState>(
                 value: shown_value(item, field),
                 placeholder: field.placeholder,
                 required: field.required,
-                icons: if field.kind == Kind::Icon {
-                    ICONS.to_vec()
-                } else {
-                    Vec::new()
+                icons: match field.kind {
+                    Kind::Icon => ICONS.to_vec(),
+                    Kind::Select => super::motivator::SOURCES.to_vec(),
+                    _ => Vec::new(),
                 },
                 hint: match field.kind {
                     Kind::Dashboard => Some("The dashboard's PHID (PHID-DSHB-...)."),
                     Kind::Project => Some("The project's PHID (PHID-PROJ-...)."),
                     Kind::Application => Some("The application's PHID (PHID-APPS-...)."),
-                    Kind::Text | Kind::Icon => None,
+                    Kind::Text | Kind::Icon | Kind::Select => None,
                 },
             })
             .collect();
@@ -394,14 +432,18 @@ async fn respond<S: WebState>(
             shell: Shell::for_user(state.config(), viewer, &title, current),
             title,
             action: uri.path().to_owned(),
-            instructions: (item.menu_item_key == menu::DIVIDER).then_some(DIVIDER_INSTRUCTIONS),
+            instructions: match item.menu_item_key.as_str() {
+                menu::DIVIDER => Some(DIVIDER_INSTRUCTIONS),
+                "motivator" => Some(MOTIVATOR_INSTRUCTIONS),
+                _ => None,
+            },
             fields: shown,
             submit,
             cancel: done,
         })
         .into_response());
     }
-    web_edit::check_form_post(state, viewer, &request)?;
+    check_post(state, viewer, engine, &request)?;
     if !request.bool("editEngine") {
         // PHP shows the form again.
         return Err(PageError::Fallback("posts which aren't edit form posts"));
@@ -437,6 +479,13 @@ async fn respond<S: WebState>(
         &format!("edit-engine/{ENGINE_KEY}"),
         state.now(),
     );
+    if workflow::is_ajax(&request) {
+        let items = engine.load_items(state, Mode::Combined).await?;
+        let resources = navigation_resources(workflow::resources(&request), engine, &items);
+        let headers = request.headers().clone();
+        let response = workflow::redirect(state, &headers, &resources, &done)?;
+        return Ok(request.finish(response));
+    }
     Ok(request.redirect(state.config(), &done))
 }
 
@@ -460,9 +509,7 @@ async fn new_item<S: WebState>(
     match menu_item_key {
         menu::LINK | menu::DIVIDER | menu::LABEL | menu::DASHBOARD | "project" | "application" => {}
         "editengine" => return Err(PageError::Fallback("menu item types not ported")),
-        "motivator" if matches!(engine.owner, Owner::Home) => {
-            return Err(PageError::Fallback("menu item types not ported"));
-        }
+        "motivator" if matches!(engine.owner, Owner::Home) => {}
         _ => return Err(PageError::NotFound),
     }
     // Without an edit mode, the item is global, and the viewer must edit
@@ -792,6 +839,6 @@ mod tests {
         assert_eq!(keys(menu::DASHBOARD), ["dashboardPHID", "name"]);
         assert_eq!(keys(menu::DIVIDER), [] as [&str; 0]);
         assert!(fields_of("editengine").is_none());
-        assert!(fields_of("motivator").is_none());
+        assert_eq!(keys("motivator"), ["source"]);
     }
 }
