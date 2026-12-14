@@ -59,10 +59,11 @@ check_prefix() {
 }
 
 # The parity scripts running on the shared stack: those without
-# PHAB_COMPARE_DB, or with the shared database.
+# PHAB_COMPARE_DB, or with the shared database. Only Python processes
+# running a script count, not a shell whose command line names one.
 shared_runs() {
   local pid db
-  for pid in $(pgrep -f 'python[0-9.]* .*(write-parity|worker-parity|shadow-replay)\.py' || true); do
+  for pid in $(pgrep -f '^(\S*/)?python[0-9.]* (-\S+ )*\S*(write-parity|worker-parity|shadow-replay)\.py' || true); do
     db=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null \
       | sed -n 's/^PHAB_COMPARE_DB=//p')
     if [ -z "$db" ] || [ "$db" = "$SHARED_DB" ]; then
