@@ -64,7 +64,7 @@ pub(crate) use results::{
 };
 pub(crate) use revision::{DiffChecks, diff_checks};
 pub(crate) use step::show as step;
-pub(crate) use step_forms::{add as step_add, edit as step_edit};
+pub(crate) use step_forms::{add as step_add, create as step_create, edit as step_edit};
 
 use crate::error::PageError;
 use crate::state::WebState;

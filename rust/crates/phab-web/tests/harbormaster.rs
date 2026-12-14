@@ -946,7 +946,18 @@ async fn results(test_db: &TestDatabase) {
 /// A form posted as Root, with `__form__` and the CSRF token of the
 /// dialog's form.
 async fn post_as_root(test_db: &TestDatabase, path: &str, pairs: &[(&str, &str)]) -> Response {
-    let dialog = page_as(test_db, path, ROOT).await;
+    post_as_root_from(test_db, path, path, pairs).await
+}
+
+/// [`post_as_root()`] of a form whose page is PHP's, with the CSRF token
+/// of `page`.
+async fn post_as_root_from(
+    test_db: &TestDatabase,
+    page: &str,
+    path: &str,
+    pairs: &[(&str, &str)],
+) -> Response {
+    let dialog = page_as(test_db, page, ROOT).await;
     let token = dialog
         .split("name=\"__csrf__\" value=\"")
         .nth(1)
@@ -1416,8 +1427,117 @@ async fn forms(test_db: &TestDatabase) {
             Some(ROOT)
         )
         .await,
-        "creating a build step"
+        "the creation form of a build step"
     );
+    // Creating a step: PHP's 404 for implementations only applications
+    // create, then a step without settings and an HTTP step.
+    let response = post_as_root_from(
+        test_db,
+        "/harbormaster/step/edit/1/",
+        "/harbormaster/step/new/1/HarbormasterArcLintBuildStepImplementation/",
+        &[("name", "Lint"), ("description", "")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let new_step = "/harbormaster/step/new/1/HarbormasterHTTPRequestBuildStepImplementation/";
+    let response = post_as_root_from(
+        test_db,
+        "/harbormaster/step/edit/1/",
+        new_step,
+        &[
+            ("name", "Ping"),
+            ("description", ""),
+            ("std:harbormaster:core:uri", ""),
+            ("std:harbormaster:core:method", "POST"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        response.headers()[phab_web::FALLBACK_HEADER],
+        "required fields left empty"
+    );
+    let response = post_as_root_from(
+        test_db,
+        "/harbormaster/step/edit/1/",
+        new_step,
+        &[
+            ("name", "Ping"),
+            ("description", "Pings."),
+            ("dependsOn[]", "PHID-HMCS-1"),
+            ("std:harbormaster:core:uri", "https://ci.example/ping"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        response.headers()[phab_web::FALLBACK_HEADER],
+        "new steps with dependencies"
+    );
+    let response = post_as_root_from(
+        test_db,
+        "/harbormaster/step/edit/1/",
+        new_step,
+        &[
+            ("name", "Ping"),
+            ("description", "Pings."),
+            ("std:harbormaster:core:uri", "https://ci.example/ping"),
+            ("std:harbormaster:core:method", "POST"),
+            ("std:harbormaster:core:content_type", ""),
+            ("std:harbormaster:core:http_body", ""),
+            ("std:harbormaster:core:builtin.wait-for-message", "wait"),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND, "{response:?}");
+    let location = response.headers()[header::LOCATION].to_str().unwrap();
+    let id: i64 = location
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        lines(
+            test_db,
+            &format!(
+                "SELECT CONCAT_WS(' ', buildPlanPHID, className, sequence, name, description, \
+                   details, stepAutoKey IS NULL) AS line \
+                 FROM `{{ns}}_harbormaster`.harbormaster_buildstep WHERE id = {id}"
+            )
+        )
+        .await,
+        [
+            "PHID-HMCP-1 HarbormasterHTTPRequestBuildStepImplementation 0 Ping Pings. \
+             {\"dependsOn\":[],\"uri\":\"https:\\/\\/ci.example\\/ping\",\"method\":\"POST\",\
+             \"builtin.wait-for-message\":\"wait\"} 1"
+        ]
+    );
+    assert_eq!(
+        lines(
+            test_db,
+            &format!(
+                "SELECT CONCAT_WS(' ', t.transactionType, t.oldValue, t.newValue) AS line \
+                 FROM `{{ns}}_harbormaster`.harbormaster_buildsteptransaction t \
+                 JOIN `{{ns}}_harbormaster`.harbormaster_buildstep s ON s.phid = t.objectPHID \
+                 WHERE s.id = {id} ORDER BY t.id"
+            )
+        )
+        .await,
+        [
+            "harbormaster:step:create null true",
+            "harbormaster:step:description null \"Pings.\"",
+            "harbormaster:step:depends null []",
+            "harbormaster:step:name null \"Ping\"",
+            "core:customfield null \"https:\\/\\/ci.example\\/ping\"",
+            "core:customfield null \"POST\"",
+            "core:customfield null \"wait\"",
+        ]
+    );
+    test_db
+        .execute(&format!(
+            "DELETE FROM `{{ns}}_harbormaster`.harbormaster_buildstep WHERE id = {id}"
+        ))
+        .await;
 
     // The edit form of a step, whose details are stored as PHP encodes
     // them.
