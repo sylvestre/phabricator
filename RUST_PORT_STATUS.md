@@ -3726,3 +3726,122 @@ Still left to PHP:
   ("<bad-ref>"), as before; Conduit's `project.search` with archived spaces (shadow only).
 - Refusals with transactions whose validation isn't ported, BMO's other answers, and the forms'
   own errors (unchanged since 2026-12-12).
+
+## 2026-12-16: a new diff with other actions, stack edits of existing revisions, the comment form's previews, "Request Review" of revisions which never broadcast, archived spaces in `project.search`
+
+What the 2026-12-15 section left to PHP, ported in that order, each step committed once its
+tests and corpora showed no difference:
+
+- **The diff's void as an ordered step, and several actions with a new diff**
+  (`plan_review_actions()`, `plan_update()`, `write_actions()`). A new diff is now one of the
+  ordered actions: its internal effect on the status at its place (needs revision, changes
+  planned or abandoned back to needs review, or draft when the revision doesn't broadcast) and
+  its void (`DifferentialRevisionVoidTransaction`), whose reviewers come from the rows before the
+  edit (`generateNewValue()` in `adjustTransactionValues()`, sticky accepts kept unless forced)
+  and which applies at its place to the rows as the actions before it left them: `accept` then
+  `update` leaves the new accept voided, `update` then `accept` doesn't. Every review acts on the
+  new diff (`lastActionDiffPHID`), the active one once the internal effects apply. Author
+  actions are written at their place too (the late author actions of before are gone). This
+  covers reviews, revision actions and reviewer edits with a new diff, "Commandeer" with a diff
+  and "Close" with a diff.
+- **Stack edits of existing revisions, alone and with other actions** (`write_actions()`,
+  `write_edges()`, `write_inverse_edits()`). The edge transaction (parents or children) is
+  saved at its place in the order; the edges are written with the external effects and the
+  inverse edits on the linked revisions (`didCommitTransactions()`) after the status
+  transaction, before or after the new diff's view states as the stack comes before or after
+  the update in the order, then the remarkup's, a commit's and the mute's inverse edits.
+  "Commandeer" and "Request Review" combine with a stack edit.
+- **The comment form's previews (`__preview__`)** (`web_edit::preview()`,
+  `edit::preview()`, `timeline::preview()`), Ajax in the Phabricator style, byte for byte with
+  PHP. The versioned draft is saved first when the post's `draft.version` is current
+  (`loadDraftVersion()`: the viewer's last transaction on the revision, compared as PHP compares
+  an integer and a null; `loadOrCreateDraft()` keeps the newest draft's version and updates its
+  `comment`, `metadata` and `actions`, decoded as `phutil_json_decode()` decodes them) with the
+  draft engine's "has draft" edge (`synchronize()`). The would-be transactions come from the
+  editor itself: the edit is planned as a post would be (continuing on no effect, an empty
+  comment alone previewing nothing), then written in a database transaction which is rolled
+  back, its transactions and comment kept instead of saved and nothing written after the
+  comments (no status transaction, inverse edits, Herald or publishing, as PHP's preview returns
+  after `sortTransactions()`). They render as `PhabricatorApplicationTransactionResponse` draws
+  them: `buildEvents()` without hiding, each event without anchor, date or edit actions and with
+  "PREVIEW" (`renderExtra()`), the comment's span with a null PHID, the shell with the
+  `anchor-container` sigil alone; the editor's three markups of the comment (mentioned users and
+  objects, `extractPHIDsFromMentions()` and `expandRemarkupBlockTransactions()`) number their
+  views' metadata first, and the comment's `didMarkupText()` requires the remarkup style as the
+  engine is built, which orders the answer's resources. The metadata block is the post's
+  `__metablock__`. The rolled-back transaction leaves gaps in the `differential_reviewer`
+  counter when a preview adds reviewers (no ID shows); the transactions and comments take no ID.
+  Left to PHP (421, before anything is written): previews with draft inline comments (PHP draws
+  them apart, `newCommentPreviewContent()`'s `PHUIDiffInlineCommentPreviewListView`), with a new
+  diff or file references, reviewer changes without additions or removals (resigning,
+  commandeering: titles Rust doesn't draw), reviews by people who don't review (as for posts),
+  view data whose diffs aren't the revision's (`DifferentialRevisionTimelineEngine` loads them,
+  and fails without), without Ajax (a redirect) and in the modern style.
+- **"Request Review" of an accepted revision which never broadcast** (`check_author_action()`):
+  the author may request review of any open revision not in review, its first broadcast as for
+  drafts.
+- **Conduit's `project.search` with archived spaces** (shadow): once spaces exist, the projects
+  of archived spaces, and those without a space while the default one is archived, are left out
+  (`withSpaceIsArchived(false)`, which `PhabricatorSpacesSearchEngineExtension` adds);
+  `project.query` doesn't. Checked with `scripts/shadow-replay.py` (which now takes
+  `PHAB_COMPARE_PROXY`, `PHAB_COMPARE_NGINX` and `PHAB_COMPARE_RUST`) on the copy with a default
+  space, an archived one holding two projects and an open one holding a third, as admin and
+  alice: `parity/projects-spaces.json` and `parity/projects.json`, no difference.
+
+New scenarios: `parity/writes/update-actions.json` (admin) and `update-actions-alice.json`
+(alice): new diffs with accepts, rejections, resignations, reviewer edits and revision actions
+in both orders, accepts sticky or not, "Commandeer" and "Close" with a diff, PHP's refusals;
+`parity/writes/stack-actions.json` and `stack-actions-alice.json`: parents and children of
+existing revisions with titles, summaries, reviews, revision actions, subscribers, comments
+mentioning revisions, "Commandeer", "Request Review" and a new diff, in both orders; `parity/writes/request-review-alice.json` and
+`parity/web-writes/request-review-alice.json`: "Request Review" of accepted revisions which
+never broadcast; `parity/web-writes/previews.json` and `previews-alice.json`: previews of
+comments (remarkup, mentions of users, projects, other revisions and the revision itself,
+icons), of actions with and without comments, empty, stale and missing draft versions, a draft
+saved before, missing or foreign view data; `parity/projects-spaces.json` (shadow).
+
+Every `parity/writes/*.json` (admin's token, alice's for the `-alice` files) and
+`parity/web-writes/*.json` (admin's session, alice's for the `-alice` files) on copies of the
+development database (their own MySQL, PHP from the `phabricator-phabricator` image on copies of
+the app and repo volumes, nginx with `rust/nginx`, the Rust service as uid 10001; three such
+copies ran a third of the corpora each), and `parity/workers/update-after-commit.json`
+(`worker-parity.py` with the new `phab-worker`), before (the 2026-12-15 binary, rerun on the
+corpora which could change) and after, same / left to PHP / different, for the corpora which
+changed:
+
+| corpus | before | after |
+|---|---|---|
+| `writes/close-alice` | 21 / 2 / 0 | 23 / 0 / 0 |
+| `writes/editor2-alice` | 26 / 1 / 0 | 27 / 0 / 0 |
+| `writes/several` | 12 / 1 / 0 | 13 / 0 / 0 |
+| `writes/request-review-alice` | (new) | 4 / 0 / 0 |
+| `writes/stack-actions` | (new) | 9 / 1 / 0 |
+| `writes/stack-actions-alice` | (new) | 6 / 0 / 0 |
+| `writes/update-actions` | (new) | 16 / 0 / 0 |
+| `writes/update-actions-alice` | (new) | 16 / 0 / 0 |
+| `web-writes/previews` | (new) | 14 / 9 / 0 |
+| `web-writes/previews-alice` | (new) | 8 / 0 / 0 |
+| `web-writes/request-review-alice` | (new) | 2 / 0 / 0 |
+
+`workers/update-after-commit` is unchanged (19 / 2 / 0). Totals: `parity/writes/` 772 / 109 / 0
+(881 scenarios) before, 827 / 106 / 0 (933) after; `parity/web-writes/` 436 / 242 / 0 (678; the
+2026-12-15 section's line for it is garbled) before, 460 / 251 / 0 (711) after. Workspace tests
+with MySQL: 1974 passed; `cargo +nightly fmt --check` and `cargo clippy --workspace
+--all-targets --all-features -- -D warnings` clean.
+
+Still left to PHP:
+
+- Previews with draft inline comments (`PHUIDiffInlineCommentPreviewListView`, drawn apart from
+  the timeline), with a new diff or file references, with reviewer changes which neither add
+  nor remove anyone (resigning, commandeering: the timeline doesn't title those), with view data
+  of other revisions, without Ajax, and in the modern style.
+- Stack edits PHP refuses or finds without effect (cycles, a revision depending on itself, an
+  edge it has, monograms instead of PHIDs), and two reviews by someone reviewing only one, as
+  before.
+- Custom policies whose rules Rust can't render, diffs whose repository doesn't load
+  ("<bad-ref>"), refusals with transactions whose validation isn't ported, BMO's other answers,
+  the forms' own errors, and drafts' other workflows (unchanged since 2026-12-12).
+
+Nothing needed a security decision: the preview applies PHP's checks (the interaction and edit
+capabilities, the actions the viewer can take) before the dry run, and writes only the viewer's
+own draft.
