@@ -1,0 +1,14 @@
+[
+  {"name": "reviewhelper.request: alice asks for D1, private and not new (ineligible)", "method": "reviewhelper.request", "params": {"revisionID": 1}},
+  {"name": "reviewhelper.request: alice asks for D50, carol's, visible to users", "method": "reviewhelper.request", "params": {"revisionID": 50}},
+  {"name": "reviewhelper.request: alice asks for D50 by a string ID", "method": "reviewhelper.request", "params": {"revisionID": "50"}},
+  {"name": "reviewhelper.request: alice asks for D1, visible to users", "method": "reviewhelper.request", "params": {"revisionID": 1}, "sql": ["UPDATE phabricator_differential.differential_revision SET viewPolicy = 'users' WHERE id = 1"]},
+  {"name": "reviewhelper.request: alice asks for D3, bob's, visible to users", "method": "reviewhelper.request", "params": {"revisionID": 3}, "sql": ["UPDATE phabricator_differential.differential_revision SET viewPolicy = 'users' WHERE id = 3"]},
+  {"name": "reviewhelper.request: alice asks for D1, private and created now (pending visibility)", "method": "reviewhelper.request", "params": {"revisionID": 1}, "sql": ["UPDATE phabricator_differential.differential_revision SET dateCreated = UNIX_TIMESTAMP() WHERE id = 1"]},
+  {"name": "reviewhelper.request: alice asks for D3, bob's, private and created now (ineligible)", "method": "reviewhelper.request", "params": {"revisionID": 3}, "sql": ["UPDATE phabricator_differential.differential_revision SET dateCreated = UNIX_TIMESTAMP() WHERE id = 3"]},
+  {"name": "reviewhelper.request: alice asks for D52, two diffs, private and created now (ineligible)", "method": "reviewhelper.request", "params": {"revisionID": 52}, "sql": ["UPDATE phabricator_differential.differential_revision SET dateCreated = UNIX_TIMESTAMP() WHERE id = 52"]},
+  {"name": "reviewhelper.request: alice asks for an unknown revision", "method": "reviewhelper.request", "params": {"revisionID": 999999}},
+  {"name": "reviewhelper.request: alice asks for revision 0", "method": "reviewhelper.request", "params": {"revisionID": 0}},
+  {"name": "reviewhelper.request: without a revision ID (left to PHP)", "method": "reviewhelper.request", "params": {}},
+  {"name": "reviewhelper.request: with a revision ID which isn't a number (left to PHP)", "method": "reviewhelper.request", "params": {"revisionID": "D1"}}
+]

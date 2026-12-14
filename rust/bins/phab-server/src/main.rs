@@ -38,6 +38,7 @@ fn methods(login: bool) -> Registry {
     phab_app_remarkup::register(&mut registry);
     phab_app_harbormaster::register(&mut registry);
     phab_app_dashboard::register(&mut registry);
+    registry.register(phab_web::ReviewHelperRequest::new());
     registry
 }
 

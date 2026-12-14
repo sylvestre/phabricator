@@ -132,12 +132,18 @@ impl Dialog {
         self
     }
 
-    fn errors(mut self, errors: Vec<&'static str>) -> Self {
-        self.errors = errors.into_iter().map(str::to_owned).collect();
+    fn errors(mut self, errors: Vec<String>) -> Self {
+        self.errors = errors;
         self
     }
 
+    /// The dialog as a page; nothing was written before it, so a viewer in
+    /// the Phabricator style gets PHP's.
     fn render<S: WebState>(self, state: &S, viewer: &WebUser, uri: &Uri) -> Response {
+        crate::style::unwritten(self.render_modern(state, viewer, uri))
+    }
+
+    fn render_modern<S: WebState>(self, state: &S, viewer: &WebUser, uri: &Uri) -> Response {
         Page(DialogPage {
             shell: Shell::for_user(state.config(), viewer, self.title, current(uri)),
             title: self.title.to_owned(),
@@ -202,7 +208,7 @@ async fn plan<S: WebState>(
     viewer: &WebUser,
     user: User,
     edit: Edit,
-) -> Result<Result<people::Plan, Vec<&'static str>>, PageError> {
+) -> Result<Result<people::Plan, Vec<String>>, PageError> {
     let context = web_edit::context(state);
     let request = web_edit::request(state, &context, viewer, Map::new());
     people::plan(&request, user, edit)
@@ -390,7 +396,12 @@ async fn approve<S: WebState>(
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if request.is_post() {
         web_edit::check_form_post(state, viewer, &request)?;
-        return Err(PageError::Fallback("approvals, which send mail"));
+        // PHP doesn't catch the editor's validation exceptions here.
+        let Ok(plan) = plan(state, viewer, user, Edit::Approve).await? else {
+            return Err(PageError::Fallback("validation errors PHP raises"));
+        };
+        write(state, viewer, &plan).await?;
+        return Ok(request.redirect(state.config(), &done));
     }
     Ok(Dialog::new("Confirm Approval", done)
         .naming("Allow ", &user, " to access this server?")
@@ -492,28 +503,6 @@ pub(crate) async fn empower<S: WebState>(
     Ok(dialog.errors(errors).render(state, &viewer, &uri))
 }
 
-/// `PhabricatorUserUsernameTransaction::validateTransactions()` of a rename
-/// to `new` by an administrator.
-async fn rename_errors<S: WebState>(
-    state: &S,
-    user: &User,
-    new: Option<&str>,
-) -> Result<Vec<String>, PageError> {
-    let new = new.unwrap_or_default();
-    let mut errors = Vec::new();
-    if new.is_empty() {
-        errors.push("New username is required.".to_owned());
-    } else if !phab_auth::register::is_valid_username(new) {
-        errors.push(phab_auth::register::VALID_USERNAME.to_owned());
-    }
-    let found = phab_auth::user::load_users_by_username(state.database(), &[new]).await?;
-    // Changing the letter case of one's own username is fine.
-    if found.iter().any(|other| other.phid.as_str() != user.phid()) {
-        errors.push(format!("Another user already has the username \"{new}\"."));
-    }
-    Ok(errors)
-}
-
 /// `GET|POST /people/rename/{id}/`.
 pub(crate) async fn rename<S: WebState>(
     State(state): State<Arc<S>>,
@@ -556,16 +545,20 @@ pub(crate) async fn rename<S: WebState>(
     let mut errors = Vec::new();
     if request.is_post() {
         web_edit::check_form_post(state, &viewer, &request)?;
-        let new = request.str("username");
-        if new == Some(user.user_name()) {
+        let new = request.str("username").unwrap_or_default().to_owned();
+        if new == user.user_name() {
             // No effect: PHP explains it in its own dialog.
             return Err(PageError::Fallback("edits without effect"));
         }
-        errors = rename_errors(state, &user, new).await?;
-        if errors.is_empty() {
-            return Err(PageError::Fallback("renames, which send mail"));
+        match plan(state, &viewer, user.clone(), Edit::Rename(new.clone())).await? {
+            Ok(plan) => {
+                require_no_mfa(state, &viewer).await?;
+                write(state, &viewer, &plan).await?;
+                return Ok(request.redirect(state.config(), &done));
+            }
+            Err(validation) => errors = validation,
         }
-        username = new.unwrap_or_default().to_owned();
+        username = new;
     }
     let mut dialog = Dialog::new("Change Username", done)
         .text(

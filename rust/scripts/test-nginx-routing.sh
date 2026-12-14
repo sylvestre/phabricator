@@ -84,6 +84,8 @@ check "skip header goes to PHP" "php /api/conduit.ping x=1" -X POST -H 'X-Phab-S
 check "write methods go to Rust" "rust" -X POST -d 'x=1' "http://127.0.0.1:$port/api/differential.createinline"
 check "writes Rust leaves are replayed against PHP" "php /api/harbormaster.sendmessage x=fallback" -X POST -d 'x=fallback' "http://127.0.0.1:$port/api/harbormaster.sendmessage"
 check "differential.revision.edit goes to Rust" "rust" -X POST -d 'x=1' "http://127.0.0.1:$port/api/differential.revision.edit"
+check "reviewhelper.request goes to Rust" "rust" -X POST -d 'x=1' "http://127.0.0.1:$port/api/reviewhelper.request"
+check "reviewhelper.request Rust leaves is replayed against PHP" "php /api/reviewhelper.request x=fallback" -X POST -d 'x=fallback' "http://127.0.0.1:$port/api/reviewhelper.request"
 check "other methods go to PHP" "php /api/maniphest.search x=1" -X POST -d 'x=1' "http://127.0.0.1:$port/api/maniphest.search"
 
 site="http://127.0.0.1:$port"
@@ -372,6 +374,8 @@ check "attaching files goes to PHP" "php /file/ui/curtain/attach/PHID-DREV-abc/P
 check "the notification menu goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/notification/panel/"
 check "marking notifications read goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/notification/clear/"
 check "flagging goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/flag/edit/PHID-DREV-abc/"
+check "approvals go to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/people/approve/7/via/profile/"
+check "renames go to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/people/rename/7/"
 check "removing flags goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/flag/delete/1/"
 check "adjusting settings goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/settings/adjust/"
 check "the time zone goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/settings/timezone/-60/"

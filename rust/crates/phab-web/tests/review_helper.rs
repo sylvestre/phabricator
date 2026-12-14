@@ -132,6 +132,7 @@ async fn setup() -> Option<TestDatabase> {
         "policy",
         "spaces",
         "repository",
+        "conduit",
     ])
     .await?;
     test_db
@@ -146,6 +147,10 @@ async fn setup() -> Option<TestDatabase> {
                0, 0), \
              (13, 'PHID-USER-carol', 'carol', 'Carol', 1, 1, 'c', 0, 0, 0, 1, 1, \
                '{ACCOUNT_SECRET}', 0, 0); \
+             INSERT INTO `{{ns}}_conduit`.conduit_token \
+               (objectPHID, tokenType, token, expires, dateCreated, dateModified) VALUES \
+             ('PHID-USER-alice', 'api', 'api-alicealicealicealicealiceali', NULL, 1, 1), \
+             ('PHID-USER-bob', 'api', 'api-bobbobbobbobbobbobbobbobbobb', NULL, 1, 1); \
              INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, dateModified) \
              VALUES ('session.digest', '{DIGEST_KEY_HEX}', 1, 1), ('csrf', '6b3379', 1, 1); \
              INSERT INTO `{{ns}}_user`.phabricator_session \
@@ -467,4 +472,154 @@ async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Req
         axum::http::HeaderValue::from_static("phab_style=modern"),
     );
     request
+}
+
+/// Calls `reviewhelper.request` as `token`, with `url` as
+/// `reviewhelper.url` (`check:` as in [`send()`]).
+async fn conduit(
+    test_db: &TestDatabase,
+    url: &str,
+    token: &str,
+    params: Value,
+) -> phab_conduit::Response {
+    let (url, check_uris) = match url.strip_prefix("check:") {
+        Some(url) => (url, true),
+        None => (url, false),
+    };
+    let mut registry = phab_conduit::Registry::default();
+    registry.register(if check_uris {
+        phab_web::ReviewHelperRequest::new()
+    } else {
+        phab_web::ReviewHelperRequest::without_uri_checks()
+    });
+    let context = phab_conduit::Context {
+        database: test_db.database().clone(),
+        config: config(url),
+        hostname: "web1".to_owned(),
+    };
+    let mut params = params;
+    params["__conduit__"] = json!({"token": token});
+    let body = form_urlencoded::Serializer::new(String::new())
+        .append_pair("params", &params.to_string())
+        .finish();
+    let http = phab_conduit::HttpRequest {
+        body,
+        ..phab_conduit::HttpRequest::default()
+    };
+    phab_conduit::call::dispatch(
+        &context,
+        &registry,
+        "reviewhelper.request",
+        &http,
+        phab_conduit::Mode::Serve,
+        NOW,
+    )
+    .await
+    .response
+}
+
+/// The result of a call, or its error code and text.
+fn outcome(response: phab_conduit::Response) -> Result<Value, (String, String)> {
+    match response {
+        phab_conduit::Response::Envelope(phab_conduit::Envelope {
+            result,
+            error_code: None,
+            ..
+        }) => Ok(result),
+        phab_conduit::Response::Envelope(phab_conduit::Envelope {
+            error_code: Some(code),
+            error_info: Some(info),
+            ..
+        }) => Err((code, info)),
+        other => panic!("expected an envelope, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn conduit_requests_reviews_like_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let (base, recorded) = service().await;
+    let ok = format!("{base}/ok/");
+    let alice = "api-alicealicealicealicealiceali";
+    let bob = "api-bobbobbobbobbobbobbobbobbobb";
+
+    assert_eq!(
+        outcome(conduit(&test_db, &ok, alice, json!({"revisionID": 1})).await),
+        Ok(json!({"message": "Queued", "status": "queued", "extra": []}))
+    );
+    assert_eq!(
+        taken(&recorded)[0].2,
+        r#"{"revision_id":"1","diff_id":"3","user_id":"11","user_name":"alice","acting_capacity":"author","revision_created_at":"2020-09-13T12:26:40+00:00"}"#
+    );
+    // Form fields are strings; a closed revision isn't confirmed.
+    outcome(conduit(&test_db, &ok, bob, json!({"revisionID": "2"})).await).unwrap();
+    let body: Value = serde_json::from_str(&taken(&recorded)[0].2).unwrap();
+    assert_eq!(body["acting_capacity"], Value::Null);
+
+    assert_eq!(
+        outcome(conduit(&test_db, &ok, alice, json!({"revisionID": 9})).await),
+        Err((
+            "ERR-REVISION-NOT-FOUND".to_owned(),
+            "Revision D9 not found or not visible.".to_owned()
+        ))
+    );
+    let refused = format!("{base}/status/422/");
+    assert_eq!(
+        outcome(conduit(&test_db, &refused, alice, json!({"revisionID": 1})).await),
+        Err((
+            "ERR-SERVICE-ERROR".to_owned(),
+            "Rejected by the stand-in".to_owned()
+        ))
+    );
+    let list = format!("{base}/list/");
+    assert_eq!(
+        outcome(conduit(&test_db, &list, alice, json!({"revisionID": 1})).await),
+        Err((
+            "ERR-SERVICE-ERROR".to_owned(),
+            "The AI review service returned an unexpected or malformed response.".to_owned()
+        ))
+    );
+    // PHP resets the plain HTTP URL its validator refuses.
+    let checked = format!("check:{ok}");
+    assert_eq!(
+        outcome(conduit(&test_db, &checked, alice, json!({"revisionID": 1})).await),
+        Err((
+            "ERR-SERVICE-ERROR".to_owned(),
+            "Review Helper service is not configured.".to_owned()
+        ))
+    );
+    assert_eq!(taken(&recorded).len(), 2);
+
+    // A private revision is ineligible, but for its author's new ones.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'PHID-USER-alice' \
+             WHERE id = 1",
+        )
+        .await;
+    assert_eq!(
+        outcome(conduit(&test_db, &ok, alice, json!({"revisionID": 1})).await),
+        Err((
+            "ERR-INELIGIBLE-REVISION".to_owned(),
+            "This revision is not eligible for AI review.".to_owned()
+        ))
+    );
+    assert_eq!(taken(&recorded).len(), 0);
+
+    // What PHP answers itself, before anything is sent.
+    for params in [
+        json!({}),
+        json!({"revisionID": "1x"}),
+        json!({"revisionID": [1]}),
+    ] {
+        let response = conduit(&test_db, &ok, alice, params.clone()).await;
+        assert!(
+            matches!(response, phab_conduit::Response::Fallback(_)),
+            "{params}: {response:?}"
+        );
+    }
+    assert_eq!(taken(&recorded).len(), 0);
+    test_db.drop_databases().await;
 }

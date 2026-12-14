@@ -1,0 +1,4 @@
+[
+  {"name": "web: alice approves dave (PHP's 403)", "path": "/people/approve/7/", "sql": ["UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 0 WHERE userName = 'dave'"], "fields": {"__dialog__": "1"}},
+  {"name": "web: alice renames carol (a dialog, left to PHP)", "path": "/people/rename/6/", "fields": {"__dialog__": "1", "username": "caroline"}}
+]
