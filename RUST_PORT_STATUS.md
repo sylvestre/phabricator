@@ -4104,3 +4104,70 @@ Still left to PHP:
   exceptions), workflow requests, and the dialogs in the Phabricator style.
 - Step 5 of the plan (posted comments in `/file/thread/`, `/transactions/showolder/` for other
   objects) wasn't started.
+
+## 2026-12-18 (Diffusion and edit engines): commit inline comments, the repository form, form subtypes, installing dashboards
+
+PHP-only write routes, ported in that order, each step committed once its tests, page
+comparisons and write corpora showed no difference:
+
+- **Commit inline comments** (`diffusion/inline_edit.rs`): `/diffusion/inline/edit/<PHID>/`,
+  the Ajax editor of PHP's commit pages (`DiffusionInlineCommentController`), every operation
+  with PHP's `AphrontAjaxResponse` byte for byte: `new`, `edit`, `save`, `cancel`, `delete`,
+  `undelete`, `refdelete`, `draft`, `done`, and `hide`/`show` without IDs; the
+  `audit_transaction_comment` drafts, versioned drafts and the commit's "has draft" edge as PHP
+  writes them. Left to PHP: `hide`/`show` with IDs (PHP fails), replies, the `refdelete`
+  confirmation, comments whose context PHP's cache holds, comments the viewer may not edit,
+  invalid CSRF tokens.
+- **The repository edit form, Basics page** (`diffusion/repository_form.rs`):
+  `/diffusion/edit/<id>/` and `/diffusion/edit/<id>/page/basics/` (`DiffusionRepositoryEditEngine`):
+  name, callsign, short name, description and tags; the Phabricator style is PHP's page byte for
+  byte, the modern style a template; the post runs the Rust `diffusion.repository.edit` editor
+  (`apply_form()`, with the description's `remarkup.control` metadata). Left to PHP: creating
+  repositories, the other pages (Limits, Policies, Branches, Text Encoding, Extensions, Symbols,
+  Staging Area: the editor doesn't write their transactions; nginx sends them to PHP), changes
+  to tags, description metadata (uploads), edits without effect and PHP's validation errors.
+- **Form subtypes** (`edit_engines/forms.rs`): `/transactions/editengine/projects.project/subtype/<key>/`,
+  the dialog (Phabricator style, byte for byte) and its post, which saves the form with its
+  `editengine.config.subtype` transaction; other engines answer 404 as PHP. Left to PHP:
+  configured `projects.subtypes`, invalid subtypes (PHP's uncaught validation exception), the
+  dialog in the modern style.
+- **Installing dashboards** (`dashboards/install.rs`, `phab_app_dashboard::menu::install()`):
+  the posts of `/dashboard/install/<id>/<workflow>/[<mode>/]` (home and favorites, personal or
+  global; projects and portals, confirmed): a new `dashboard` menu item without transactions
+  and its publish task, as `installDashboard()`. Left to PHP: every dialog (they don't write).
+
+Not ported, with the reason in `PORT_INVENTORY.md`: the form preview
+(`/transactions/editengine/<engine>/view/<key>/`) and field defaults (`defaults/<key>/`), which
+build every field of an engine; `/dashboard/panel/install/`, which creates a query panel (the
+Rust dashboard editor doesn't create panels); the `/{repo}[/*]` catch-all redirects (not
+started).
+
+New scenarios: `parity/web-writes/diffusion-inlines.json` (39) and `-alice.json` (8),
+`diffusion-repository-form.json` (22) and `-alice.json` (2), `editengine-subtype.json` (8) and
+`-alice.json` (1), `dashboard-install.json` (18) and `-alice.json` (8); page comparison entries in
+`ADMIN_PAGES` (repository form pages, the subtype dialog). `web-write-parity.py` replaces PHIDs
+made up by an answer (not in the snapshot) with `PHID-NEW-n`. `SECURITY_REVIEW.md`: "Ajouts du
+18 décembre".
+
+On one copy of the development database (`parity-copy.sh`, prefix `fab50`; `parity-all.sh` and
+`--snapshots tables` aren't in this tree, so the scripts' defaults), same / left to PHP /
+different:
+
+| corpus | before | after |
+|---|---|---|
+| `web-writes/diffusion-inlines` | (new) | 27 / 12 / 0 |
+| `web-writes/diffusion-inlines-alice` | (new) | 8 / 0 / 0 |
+| `web-writes/diffusion-repository-form` | (new) | 8 / 14 / 0 |
+| `web-writes/diffusion-repository-form-alice` | (new) | 0 / 2 / 0 |
+| `web-writes/editengine-subtype` | (new) | 3 / 5 / 0 |
+| `web-writes/editengine-subtype-alice` | (new) | 0 / 1 / 0 |
+| `web-writes/dashboard-install` | (new) | 11 / 7 / 0 |
+| `web-writes/dashboard-install-alice` | (new) | 4 / 4 / 0 |
+
+Totals, every file rerun, a verdict for every scenario: `parity/web-writes/` 467 / 256 / 0
+(723) before, 526 / 303 / 0 (829) after; of the existing files, `conduit-tokens` and
+`conduit-tokens-alice` went from 3 / 2 to 2 / 3: the handshake falls back while PHP hasn't
+cached `/conduit/login/`'s instructions, which a fresh copy hasn't (as documented on
+2026-12-17). `parity/writes/` 827 / 106 / 0 (933) before and after (all 54 files). Workspace
+tests with MySQL: 1981 passed; `cargo +nightly fmt --check` and `cargo clippy --workspace
+--all-targets --all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok.
