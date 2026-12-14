@@ -117,6 +117,8 @@ pub struct ProviderConfig {
     allow_registration: bool,
     /// `shouldAllowLink`.
     pub allow_link: bool,
+    /// `shouldAllowUnlink`.
+    pub allow_unlink: bool,
     /// `shouldAutoLogin`.
     pub auto_login: bool,
     /// `shouldTrustEmails()`: addresses the provider gives are verified.
@@ -150,7 +152,7 @@ pub async fn load_providers(
 ) -> Result<Outcome<Vec<ProviderConfig>>, AuthError> {
     let sql = format!(
         "SELECT id, phid, providerClass, isEnabled, shouldAllowLogin, shouldAllowRegistration, \
-           shouldAllowLink, shouldAutoLogin, shouldTrustEmails, properties FROM {} ORDER BY id DESC",
+           shouldAllowLink, shouldAllowUnlink, shouldAutoLogin, shouldTrustEmails, properties FROM {} ORDER BY id DESC",
         database.table("auth", "auth_providerconfig")
     );
     let found = phab_db::sqlx::query(&sql)
@@ -176,6 +178,7 @@ pub async fn load_providers(
             allow_login: rows::flag(row, "shouldAllowLogin")?,
             allow_registration: rows::flag(row, "shouldAllowRegistration")?,
             allow_link: rows::flag(row, "shouldAllowLink")?,
+            allow_unlink: rows::flag(row, "shouldAllowUnlink")?,
             auto_login: rows::flag(row, "shouldAutoLogin")?,
             // Both installed providers let the configuration decide
             // (`shouldAllowEmailTrustConfiguration()`); passwords say no.

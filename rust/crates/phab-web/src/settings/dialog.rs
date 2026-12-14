@@ -263,6 +263,37 @@ pub(crate) async fn require_granted_high_security<S: WebState>(
     }
 }
 
+/// `requireHighSecurityToken()` with `setWorkflowKey(workflow_key)`, for
+/// the pages which only go on when it lets them through (the session is
+/// in high security, or the user has no factor): the prompt, and what it
+/// writes, are left to PHP (`421`), before anything is written.
+pub(crate) async fn require_granted_high_security_token<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    workflow_key: &str,
+) -> Result<(), PageError> {
+    let found = viewer.session_user();
+    let field = |name: &str| request.str(name).map(str::to_owned);
+    let hisec_request = HisecRequest {
+        is_post: request.is_post(),
+        is_hisec_form: request.exists("__hisec__"),
+        field: &field,
+    };
+    let mode = Mode {
+        upgrade_session: false,
+        jump_into_hisec: false,
+        workflow_key,
+    };
+    match mfa::plan(state.database(), &found, &hisec_request, mode, state.now()).await? {
+        Outcome::Done(Planned::Token) => Ok(()),
+        Outcome::Done(Planned::Challenge(_)) => {
+            Err(PageError::Fallback("the high security prompt"))
+        }
+        Outcome::Unsupported(reason) => Err(PageError::Fallback(reason)),
+    }
+}
+
 /// `validateCSRF()` of a post whose page writes without checking, as
 /// PHP does, whatever the token: Rust only answers those with a valid
 /// one, and leaves the others to PHP.
