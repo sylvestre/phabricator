@@ -223,6 +223,9 @@ compares these writes with PHP's on the dev stack, with the scenarios of
 rust/scripts/web-write-parity.py <phsid cookie of alice> rust/parity/web-writes/*.json
 ```
 
+Run them on a copy of the dev stack (`scripts/parity-copy.sh`), and every
+corpus with `scripts/parity-all.sh`: `TESTING.md` says how.
+
 One GET writes, as PHP's does: "Download Raw Diff" (`/DN?download=true`)
 stores the patch as a temporary file attached to the revision, then
 redirects to it (`crates/phab-web/src/raw_diff.rs`); nginx replaying it

@@ -2,11 +2,17 @@
 """Compares what two runs of the same Conduit write do to the database of
 the development stack.
 
-    rust/scripts/write-parity.py [--sides php,rust] [--show] <api token> <scenarios.json>...
+    rust/scripts/write-parity.py [--sides php,rust] [--show]
+        [--snapshots tables|full|verify] <api token> <scenarios.json>...
 
-For each scenario, the script dumps every `phabricator_*` database, runs the
-call on the first side, records the rows it added and removed, restores the
-databases it changed, then does the same on the second side. Then
+For each scenario, the script runs the call on the first side, records the
+rows it added and removed, restores the databases as they were, then does
+the same on the second side. With `--snapshots full` (the original method),
+it dumps every `phabricator_*` database after each run and restores every
+database the run changed; with `tables` (the default), it dumps and
+restores only the tables the run changed, found by their checksums,
+AUTO_INCREMENT and UPDATE_TIME; `verify` checks the second against the
+first after every run (see `Snapshots`). Then
 it compares the two sets of row changes, once the values each run makes up
 (new PHIDs, the current time, random keys) are normalized, and the errors
 of the answers: their code and their text (`error_info`), as PHP's
@@ -171,6 +177,252 @@ def counters():
     return {tuple(line.split("\t")) for line in out.splitlines()}
 
 
+def mysql(statements):
+    """The rows of these statements' results, as lists of columns."""
+    out = sh(["docker", "exec", "-i", DB, "sh", "-c",
+              f"{MYSQL} -N 2>/dev/null"], stdin=statements.encode())
+    return [line.split("\t") for line in out.decode().splitlines()]
+
+
+def table_state():
+    """The AUTO_INCREMENT and the time of the last write (UPDATE_TIME, a
+    second's resolution) of every table, by `(database, table)`."""
+    return {(schema, table): (counter, updated) for schema, table, counter,
+            updated in mysql(
+                "SELECT TABLE_SCHEMA, TABLE_NAME, AUTO_INCREMENT, "
+                "UNIX_TIMESTAMP(UPDATE_TIME) FROM information_schema.tables "
+                "WHERE TABLE_SCHEMA LIKE 'phabricator%'")}
+
+
+def checksums(tables):
+    """The checksum of each table's rows (`CHECKSUM TABLE`)."""
+    names = ", ".join(f"`{schema}`.`{table}`" for schema, table in sorted(tables))
+    return {tuple(name.split(".", 1)): value
+            for name, value in mysql(f"CHECKSUM TABLE {names}")}
+
+
+# The sections of an extended dump: its header, each database's and
+# table's statements, and its footer.
+DUMP_DATABASE = re.compile(rb"^--\n-- Current Database: `([^`]+)`\n", re.M)
+DUMP_TABLE = re.compile(rb"^--\n-- Table structure for table `([^`]+)`\n", re.M)
+DUMP_FOOTER = re.compile(rb"^/\*!40103 SET TIME_ZONE=@OLD_TIME_ZONE \*/;$", re.M)
+
+
+def split_dump(snapshot):
+    """The header, the statements of each table by `(database, table)`
+    (`DROP TABLE`, `CREATE TABLE` with its AUTO_INCREMENT, the rows), and
+    the footer of an extended dump."""
+    footer = DUMP_FOOTER.search(snapshot).start()
+    databases = list(DUMP_DATABASE.finditer(snapshot, 0, footer))
+    header = snapshot[:databases[0].start()]
+    tables = {}
+    for at, database in enumerate(databases):
+        end = databases[at + 1].start() if at + 1 < len(databases) else footer
+        found = list(DUMP_TABLE.finditer(snapshot, database.end(), end))
+        for index, table in enumerate(found):
+            stop = found[index + 1].start() if index + 1 < len(found) else end
+            tables[(database.group(1).decode(), table.group(1).decode())] = (
+                snapshot[table.start():stop])
+    return header, tables, snapshot[footer:]
+
+
+def dump_tables(tables):
+    """A dump of these tables' rows, one INSERT per row, as `dump()`."""
+    by_database = {}
+    for schema, table in sorted(tables):
+        by_database.setdefault(schema, []).append(table)
+    script = "; ".join(
+        f"echo 'USE `{schema}`;'; mysqldump -uroot -ppassword "
+        "--skip-extended-insert --skip-dump-date --order-by-primary "
+        f"{schema} {' '.join(names)} 2>/dev/null"
+        for schema, names in by_database.items())
+    return sh(["docker", "exec", DB, "sh", "-c", script]) if script else b""
+
+
+def raw_rows(snapshot):
+    """The rows of a dump as they are, by `(database, table)`: the values
+    of each INSERT, without the statement's `;`."""
+    found = {}
+    database = None
+    for line in snapshot.split(b"\n"):
+        if line.startswith(b"USE `"):
+            database = line[5:line.index(b"`", 5)].decode()
+        elif line.startswith(b"INSERT INTO `"):
+            end = line.index(b"`", 13)
+            table = (database, line[13:end].decode())
+            values = line[line.index(b" VALUES ", end) + 8:]
+            found.setdefault(table, set()).add(
+                values[:-1] if values.endswith(b";") else values)
+    return found
+
+
+def integer_keys():
+    """The tables whose primary key is their first column alone, an
+    integer, and its name."""
+    return {(schema, table): column for schema, table, column in mysql(
+        "SELECT k.TABLE_SCHEMA, k.TABLE_NAME, MIN(k.COLUMN_NAME) "
+        "FROM information_schema.KEY_COLUMN_USAGE k "
+        "JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA = k.TABLE_SCHEMA "
+        "AND c.TABLE_NAME = k.TABLE_NAME AND c.COLUMN_NAME = k.COLUMN_NAME "
+        "WHERE k.CONSTRAINT_NAME = 'PRIMARY' "
+        "AND k.TABLE_SCHEMA LIKE 'phabricator%' "
+        "GROUP BY k.TABLE_SCHEMA, k.TABLE_NAME "
+        "HAVING COUNT(*) = 1 AND MIN(c.ORDINAL_POSITION) = 1 "
+        "AND MIN(c.DATA_TYPE) IN "
+        "('tinyint', 'smallint', 'mediumint', 'int', 'bigint')")}
+
+
+# The key of a row whose first column is an integer.
+ROW_KEY = re.compile(rb"^\((-?\d+)[,)]")
+
+
+class Snapshots:
+    """The databases as the runs find them, and how a run is undone.
+
+    `full`, the original method, dumps every database after each run to
+    find the rows it changed, and restores the databases it changed from a
+    dump of each. `tables` finds the tables a run changed and dumps those
+    alone: a table changed when its checksum or its AUTO_INCREMENT isn't the
+    one of the first snapshot any more, or its UPDATE_TIME moved during the
+    run (rows changed and changed back). The first snapshot's rows of the
+    other tables are those of a full dump, as every table not restored is
+    back to its checksum. A changed table whose primary key is an integer
+    is restored row by row (the rows the run added or changed deleted by
+    key, the first snapshot's rows it removed or changed inserted again, its
+    AUTO_INCREMENT set back), the others from the first snapshot's dump of
+    the table. `verify` runs as `tables`, and checks after each run that a
+    full dump finds the same row changes, then that the restored tables
+    have their first checksum and AUTO_INCREMENT and a full dump the first
+    snapshot's rows; it stops at the first difference."""
+
+    METHODS = ("tables", "full", "verify")
+
+    def __init__(self, method):
+        if method not in self.METHODS:
+            raise ValueError(method)
+        self.method = method
+        snapshot = dump()
+        self.before = rows(snapshot)
+        self.known = set(PHID.findall(snapshot.decode("utf-8", "replace")))
+        if method == "full":
+            self.saved = snapshots()
+            return
+        self.header, self.tables, self.footer = split_dump(
+            dump(rows_only=False))
+        self.state = table_state()
+        if set(self.state) != set(self.tables):
+            raise SystemExit("the tables of the dump aren't the database's")
+        self.sums = checksums(self.state)
+        self.raw = raw_rows(snapshot)
+        self.keys = integer_keys()
+        self.by_table = {}
+        for row in self.before:
+            self.by_table.setdefault(row[0], set()).add(row)
+
+    def begin(self):
+        """Before a run (and its scenario's `sql`)."""
+        self.initial = (counters() if self.method == "full"
+                        else table_state())
+
+    def finish(self, answered, look=True):
+        """After a run: the rows before and after it of the tables it
+        changed, when it was answered, then the databases are restored.
+        `look=False` restores, with the full method, only the databases
+        whose counters moved, without a dump (a call left to PHP)."""
+        if self.method == "full":
+            moved = {row[0] for row in counters() ^ self.initial}
+            if not look:
+                restore(self.saved, moved)
+                return None
+            after = rows(dump())
+            restore(self.saved,
+                    changed_databases(self.before, after) | TOUCHED | moved)
+            return (self.before, after) if answered else None
+        changed, state = self.changed()
+        snapshot = dump_tables(changed)
+        after = rows(snapshot)
+        names = {f"{schema}.{table}" for schema, table in changed}
+        before = set().union(*(self.by_table.get(name, set())
+                               for name in names))
+        if self.method == "verify":
+            self.verify(changed, before, after)
+        self.restore(changed, state, raw_rows(snapshot))
+        if self.method == "verify":
+            restored = rows(dump())
+            if restored != self.before:
+                self.fail("the databases weren't restored",
+                          self.before - restored, restored - self.before)
+        return (before, after) if answered else None
+
+    def changed(self):
+        """The tables changed since the first snapshot, and the state of
+        every table."""
+        state = table_state()
+        if set(state) != set(self.state):
+            raise SystemExit(
+                "tables were created or dropped: "
+                f"{sorted(set(state) ^ set(self.state))}; use --snapshots full")
+        sums = checksums(state)
+        return {name for name, (counter, updated) in state.items()
+                if sums[name] != self.sums[name]
+                or counter != self.state[name][0]
+                or updated != self.initial[name][1]}, state
+
+    def restore(self, changed, state, found):
+        """Restores the changed tables, whose rows are `found`."""
+        if not changed:
+            return
+        script = [self.header]
+        for schema in sorted({schema for schema, _ in changed}):
+            script.append(f"USE `{schema}`;\n".encode())
+            for name in sorted(changed):
+                if name[0] != schema:
+                    continue
+                key = self.keys.get(name)
+                if key is None:
+                    script.append(self.tables[name])
+                    continue
+                first = self.raw.get(name, set())
+                now = found.get(name, set())
+                table = f"`{name[1]}`".encode()
+                gone = sorted(ROW_KEY.match(values).group(1)
+                              for values in now - first)
+                if gone:
+                    script.append(b"DELETE FROM " + table + b" WHERE `"
+                                  + key.encode() + b"` IN ("
+                                  + b",".join(gone) + b");\n")
+                for values in sorted(first - now):
+                    script.append(b"INSERT INTO " + table + b" VALUES "
+                                  + values + b";\n")
+                counter = self.state[name][0]
+                if counter != "NULL" and state[name][0] != counter:
+                    script.append(b"ALTER TABLE " + table + b" AUTO_INCREMENT = "
+                                  + counter.encode() + b";\n")
+        script.append(self.footer)
+        sh(["docker", "exec", "-i", DB, "sh", "-c", f"{MYSQL} 2>/dev/null"],
+           stdin=b"".join(script))
+        if self.method == "verify":
+            state = table_state()
+            moved = {name for name in changed
+                     if state[name][0] != self.state[name][0]}
+            if moved or checksums(changed) != {
+                    name: self.sums[name] for name in changed}:
+                raise SystemExit(f"tables not restored: {sorted(changed)}")
+
+    def verify(self, changed, before, after):
+        full = rows(dump())
+        if (after - before, before - after) != (full - self.before,
+                                                self.before - full):
+            self.fail(f"the tables found ({sorted(changed)}) miss changes",
+                      (full - self.before) - (after - before),
+                      (self.before - full) - (before - after))
+
+    def fail(self, why, added, removed):
+        show("added", added)
+        show("removed", removed)
+        raise SystemExit(f"--snapshots verify: {why}")
+
+
 def call(side, scenario, token):
     params = dict(scenario.get("params", {}))
     params["__conduit__"] = {"token": token}
@@ -288,24 +540,21 @@ def normalize(changes, known, started, finished):
     return normalized
 
 
-def run_side(side, scenario, token, saved, before, known):
-    initial = counters()
+def run_side(side, scenario, token, state):
+    state.begin()
     started = int(time.time())
     for statement in scenario.get("sql", []):
         sh(["docker", "exec", "-i", DB, "sh", "-c", f"{MYSQL} 2>/dev/null"],
            stdin=statement.encode())
     answer = call(side, scenario, token)
     finished = int(time.time())
-    moved = {row[0] for row in counters() ^ initial}
+    found = state.finish(answer is not None,
+                         look=answer is not None or "sql" in scenario)
     if answer is None:
-        if "sql" in scenario:
-            moved |= changed_databases(before, rows(dump())) | TOUCHED
-        restore(saved, moved)
         return None
-    after = rows(dump())
-    added = normalize(after - before, known, started, finished)
-    removed = normalize(before - after, known, started, finished)
-    restore(saved, changed_databases(before, after) | TOUCHED | moved)
+    before, after = found
+    added = normalize(after - before, state.known, started, finished)
+    removed = normalize(before - after, state.known, started, finished)
     return answer, added, removed
 
 
@@ -319,24 +568,24 @@ def main():
     parser.add_argument("--sides", default="php,rust")
     parser.add_argument("--show", action="store_true",
                         help="print every row change of the first side")
+    parser.add_argument("--snapshots", choices=Snapshots.METHODS,
+                        default="tables",
+                        help="how runs are undone (see Snapshots)")
     parser.add_argument("token")
     parser.add_argument("files", nargs="+")
     args = parser.parse_args()
     sides = args.sides.split(",")
 
     sh(["docker", "exec", PHP, "/app/phabricator/bin/phd", "stop"])
-    saved = snapshots()
-    snapshot = dump()
-    before = rows(snapshot)
-    known = set(PHID.findall(snapshot.decode("utf-8", "replace")))
+    state = Snapshots(args.snapshots)
     failures = 0
     try:
         for path in args.files:
             with open(path) as scenarios:
                 for scenario in json.load(scenarios):
                     for run in range(RACE_RUNS if "races" in scenario else 1):
-                        results = [run_side(side, scenario, args.token, saved,
-                                            before, known) for side in sides]
+                        results = [run_side(side, scenario, args.token, state)
+                                   for side in sides]
                         if None in results:
                             break
                         (answer_a, added_a, removed_a) = results[0]
