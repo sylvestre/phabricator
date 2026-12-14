@@ -199,6 +199,14 @@ FILE_PAGES = ["/F1", "/F5", "/F42", "/F43", "/F44", "/F46", "/F52", "/F54", "/F5
               "/file/view/42/source/$4", "/file/view/42/$2-3", "/file/view/1/hexdump/",
               "/file/view/1/image/$2", "/file/view/46/nope/", "/F1$7"]
 
+# Files with a timeline (renamed, alternate text set, changed and removed),
+# as `seed-dev-file-edits.py` makes them on a copy of the stack (F145 to
+# F147 on a fresh one): text files, which Mozilla's PDF engine shows by
+# default (left to PHP), so seen through the source and hexdump engines.
+# Check them with `<phsid> <urls.txt>`, a file of these pages.
+FILE_TIMELINE_PAGES = ["/file/view/145/source/", "/file/view/146/source/$1",
+                       "/file/view/147/hexdump/"]
+
 # The edit forms of revisions (D51's custom policy lets only alice see
 # it), the create form without a diff and the dialog of a diff already
 # attached.

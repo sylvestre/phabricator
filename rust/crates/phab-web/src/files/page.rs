@@ -35,14 +35,14 @@ use super::search::{ENGINE, FILES};
 use super::{APPLICATION, load_visible};
 use crate::diff_html::escape;
 use crate::error::PageError;
-use crate::harbormaster::{Scope, method_error};
+use crate::harbormaster::{PhuiTimeline, Scope, TimelineTitle, method_error};
 use crate::hovercard::Handle;
 use crate::object_curtain::{self, ObjectCurtain};
 use crate::phui::comment::{self, CommentActions, CommentForm, tokenizer_action};
 use crate::phui::layout::{self, Tab, Table};
 use crate::phui::page::{self, Chrome, Page};
 use crate::phui::views::{Action, Button, Crumb, Header, Icon, ObjectBox, property_list};
-use crate::phui::{Attrs, Resources, div, phutil_tag, timeline};
+use crate::phui::{Attrs, Resources, div, phutil_tag};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -628,6 +628,55 @@ fn view_options(viewport_id: &str, engine: Engine, views: &[Value]) -> Value {
     })
 }
 
+/// `getTitle()` of the file's transactions Rust renders: the name and the
+/// alternate text (`PhabricatorFileNameTransaction`,
+/// `PhabricatorFileAltTextTransaction`); the others, comments (refused by
+/// [`PhuiTimeline`]) and files made by the edit form go to PHP.
+fn title(
+    transaction: &phab_app_harbormaster::web::Transaction,
+) -> Result<Option<TimelineTitle>, PageError> {
+    if transaction.metadata_flag("core.create") {
+        return Err(PageError::Fallback("files created by their edit form"));
+    }
+    // `renderValue()`.
+    let value = |value: &Value| match value {
+        Value::Null => Ok("<span class=\"phui-timeline-value\"></span>".to_owned()),
+        Value::String(text) => Ok(format!(
+            "<span class=\"phui-timeline-value\">{}</span>",
+            escape(text)
+        )),
+        _ => Err(PageError::Fallback("an unusual file transaction")),
+    };
+    let nonempty = |value: &Value| value.as_str().is_some_and(|text| !text.is_empty());
+    let (old, new) = (&transaction.old_value, &transaction.new_value);
+    let text = match transaction.transaction_type.as_str() {
+        "file:name" => format!(
+            " updated the name for this file from \"{}\" to \"{}\".",
+            value(old)?,
+            value(new)?
+        ),
+        "file:alt" if !nonempty(old) => {
+            format!(" set the alternate text for this file to {}.", value(new)?)
+        }
+        "file:alt" if !nonempty(new) => format!(
+            " removed the alternate text for this file (was {}).",
+            value(old)?
+        ),
+        "file:alt" => format!(
+            " changed the alternate text for this file from {} to {}.",
+            value(old)?,
+            value(new)?
+        ),
+        _ => return Err(PageError::Fallback("a file transaction not ported")),
+    };
+    Ok(Some(TimelineTitle {
+        text,
+        icon: "fa-pencil",
+        color: None,
+        discard_object: false,
+    }))
+}
+
 /// `getPolicy(CAN_VIEW)` of a file, and the icon and short name of the
 /// global policies the header names.
 fn view_policy(file: &File, config: &Config) -> Result<(&'static str, &'static str), PageError> {
@@ -845,9 +894,14 @@ pub(crate) async fn render<S: WebState>(
     if details.ttl.is_some() || file.is_partial {
         return Err(PageError::Fallback("temporary and partial files"));
     }
-    if files::has_transactions(database, &phid).await? {
-        return Err(PageError::Fallback("a file with a timeline"));
-    }
+    let transactions = phab_app_harbormaster::web::transactions(
+        database,
+        phab_app_harbormaster::web::TransactionTable::File,
+        &phid,
+    )
+    .await?;
+    let scope = Scope::new(state, viewer);
+    let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, title).await?;
     let attachments = load_attachments(state, viewer, &file).await?;
     let storage = Storage::load(database, phid.as_str())
         .await
@@ -943,13 +997,7 @@ pub(crate) async fn render<S: WebState>(
         )
     });
     main.push_str(&metadata_box.render(&mut resources));
-    main.push_str(&timeline::render(
-        &mut resources,
-        &chrome,
-        &[],
-        &json!([]),
-        false,
-    ));
+    main.push_str(&timeline.render_terminated(&mut resources, &chrome, &phid, false)?);
     // `renderCommentPanel()`: the author changes the subscribers; the
     // actions render with the form.
     let comment_actions = can_edit.then(|| {

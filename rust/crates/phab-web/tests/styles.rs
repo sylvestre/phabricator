@@ -594,7 +594,7 @@ async fn project_profiles_render_in_both_styles() {
                viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
                newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
              ('PHID-XACT-PROJ-create1', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
-               '{BOB_PHID}', NULL, 0, 'core:create', 'null', 'true', '{{}}', '{{}}', 1, 1), \
+               '{BOB_PHID}', NULL, 0, 'core:create', 'null', 'true', '{{\"source\":\"web\"}}', '{{}}', 1, 1), \
              ('PHID-XACT-PROJ-name0001', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
                '{BOB_PHID}', NULL, 0, 'project:name', 'null', '\"Alpha <i>\"', '{{}}', '{{}}', \
                1, 1); \
@@ -3448,6 +3448,55 @@ async fn file_pages_render_in_both_styles() {
         ],
     )
     .await;
+    // A timeline of name and alternate text changes; other transactions
+    // and files made by the edit form go to PHP.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_file`.file_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-FILE-n', '{ALICE_PHID}', 'PHID-FILE-source', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'file:name', '\"notes.txt\"', '\"notes <b>.zzz\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 1, 1), \
+             ('PHID-XACT-FILE-a', '{ALICE_PHID}', 'PHID-FILE-source', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'file:alt', 'null', '\"a & b\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 2, 2), \
+             ('PHID-XACT-FILE-r', '{ALICE_PHID}', 'PHID-FILE-source', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'file:alt', '\"a & b\"', '\"\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 3, 3), \
+             ('PHID-XACT-FILE-c', '{ALICE_PHID}', 'PHID-FILE-blob', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'core:create', 'null', 'true', '{{\"source\":\"web\"}}', \
+               '{{\"core.create\":true}}', 1, 1), \
+             ('PHID-XACT-FILE-v', '{ALICE_PHID}', 'PHID-FILE-alice', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'core:view-policy', '\"users\"', '\"public\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 1, 1)"
+        ))
+        .await;
+    let response = get(&test_db, "/F8", Some(ALICE)).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{}",
+        fallback_reason(&response)
+    );
+    let page = text(response).await;
+    for title in [
+        " updated the name for this file from \"<span class=\"phui-timeline-value\">notes.txt\
+         </span>\" to \"<span class=\"phui-timeline-value\">notes &lt;b&gt;.zzz</span>\".",
+        " set the alternate text for this file to <span class=\"phui-timeline-value\">a &amp; \
+         b</span>.",
+        " removed the alternate text for this file (was <span class=\"phui-timeline-value\">a \
+         &amp; b</span>).",
+    ] {
+        assert!(page.contains(title), "{title}: {page}");
+    }
+    for (path, reason) in [
+        ("/F3", "files created by their edit form"),
+        ("/F6", "a file transaction not ported"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
     // A file archiving a build log the viewer can't see: the log isn't
     // listed.
     let response = get(&test_db, "/F7", Some(ALICE)).await;
@@ -3767,7 +3816,7 @@ async fn insert_commit_and_application_stories(test_db: &TestDatabase) {
                viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
                newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
              ('PHID-XACT-CMIT-merge', '{BOB_PHID}', 'PHID-CMIT-merge', 'public', \
-               '{BOB_PHID}', NULL, 0, 'audit:commit', 'null', '{merge}', '{{}}', '{{}}', 1, 1), \
+               '{BOB_PHID}', NULL, 0, 'audit:commit', 'null', '{merge}', '{{\"source\":\"web\"}}', '{{}}', 1, 1), \
              ('PHID-XACT-CMIT-readme', 'PHID-RIDT-alice', 'PHID-CMIT-readme', 'public', \
                'PHID-RIDT-alice', NULL, 0, 'audit:commit', 'null', '{readme}', '{{}}', '{{}}', \
                1, 1); \
@@ -3922,7 +3971,7 @@ async fn inline_comment_lists_render_in_the_phabricator_style() {
                oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
              (40, 'PHID-XACT-DREV-inline01', '{ALICE_PHID}', 'PHID-DREV-two', 'public', \
                '{ALICE_PHID}', 'PHID-XCMT-inline01', 1, 'differential:inline', 'null', 'null', \
-               '{{}}', '{{}}', 1, 1), \
+               '{{\"source\":\"web\"}}', '{{}}', 1, 1), \
              (41, 'PHID-XACT-DREV-inline02', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
                '{BOB_PHID}', 'PHID-XCMT-inline02', 1, 'differential:inline', 'null', 'null', \
                '{{}}', '{{}}', 1, 1); \
