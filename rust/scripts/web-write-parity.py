@@ -274,9 +274,30 @@ SHOWN_TOKEN = re.compile(r'(value=")cli-[a-z2-7]{28}(")'
                          r'|(data-sigil="select-on-click">\n)[a-z2-7]{40}(<)')
 
 
+# The PHIDs which were in the databases before the scenarios ran (set by
+# `main()`): the others are those each side makes up, which pages show
+# (the new inline comments of the inline editors) and are compared as
+# placeholders, as `write-parity.py` normalizes them in rows.
+KNOWN_PHIDS = set()
+
+
+def new_phids(body):
+    """The page with the PHIDs it made up replaced, in order."""
+    made = {}
+
+    def replace(found):
+        phid = found.group(0)
+        if phid in KNOWN_PHIDS:
+            return phid
+        return made.setdefault(phid, f"PHID-NEW-{len(made)}")
+
+    return WP.PHID.sub(replace, body)
+
+
 def page(body):
     """A page as the sides are compared: its CSRF tokens, the tokens
-    it shows and its brand replaced."""
+    it shows, the PHIDs it made up and its brand replaced."""
+    body = new_phids(body)
     body = SHOWN_TOKEN.sub(
         lambda found: "".join(part or "" for part in (
             found.group(1), found.group(3), "TOKEN", found.group(2),
@@ -374,6 +395,7 @@ def main():
     snapshot = WP.dump()
     before = WP.rows(snapshot)
     known = set(WP.PHID.findall(snapshot.decode("utf-8", "replace")))
+    KNOWN_PHIDS.update(known)
     failures = 0
     try:
         for path in args.files:

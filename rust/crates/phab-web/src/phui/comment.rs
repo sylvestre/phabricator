@@ -222,11 +222,18 @@ const ASSIST: [(&str, &str, &str); 14] = [
 /// storage engines' chunk threshold and whether the form can be pinned
 /// (`setCanPin()`, the comment form's).
 pub(crate) struct RemarkupInput<'a> {
-    pub(crate) name: &'a str,
+    /// `setName()`: none for the inline comment editor's.
+    pub(crate) name: Option<&'a str>,
     pub(crate) id: &'a str,
     pub(crate) value: &'a str,
     pub(crate) chunk_threshold: Option<i64>,
     pub(crate) can_pin: bool,
+    /// `setSigil()` of the text area.
+    pub(crate) sigil: Option<&'a str>,
+    /// `setDisableFullScreen()`: no "Fullscreen Mode" button.
+    pub(crate) disable_full_screen: bool,
+    /// The viewer's "Monospaced Textareas" setting is `enabled`.
+    pub(crate) monospaced: bool,
 }
 
 /// `PhabricatorRemarkupControl::renderInput()`.
@@ -241,7 +248,10 @@ pub(crate) fn remarkup_input(resources: &mut Resources, input: &RemarkupInput<'_
         &Attrs::new()
             .with("type", "hidden")
             .with("id", &metadata_id)
-            .with("name", format!("{}_metadata", input.name))
+            .with(
+                "name",
+                format!("{}_metadata", input.name.unwrap_or_default()),
+            )
             .with("value", "{}"),
         None,
     );
@@ -302,6 +312,9 @@ pub(crate) fn remarkup_input(resources: &mut Resources, input: &RemarkupInput<'_
     resources.init_behavior("phabricator-tooltips");
     let mut buttons = String::new();
     let mut assist: Vec<(&str, &str, &str)> = ASSIST.to_vec();
+    if input.disable_full_screen {
+        assist.retain(|(action, _, _)| *action != "fa-arrows-alt");
+    }
     if input.can_pin {
         assist.push(("fa-thumb-tack", "Pin Form On Screen", "right"));
     }
@@ -370,12 +383,21 @@ pub(crate) fn remarkup_input(resources: &mut Resources, input: &RemarkupInput<'_
         ));
     }
     let bar = div("remarkup-assist-bar", &buttons);
-    let textarea = phutil_tag(
+    let textarea = javelin_tag(
+        resources,
         "textarea",
-        &Attrs::new()
+        Attrs::new()
             .with("name", input.name)
-            .with("class", "remarkup-assist-textarea")
-            .with("id", input.id),
+            .with(
+                "class",
+                if input.monospaced {
+                    "remarkup-assist-textarea PhabricatorMonospaced"
+                } else {
+                    "remarkup-assist-textarea"
+                },
+            )
+            .with("id", input.id)
+            .with("sigil", input.sigil),
         // `AphrontFormTextAreaControl` starts the value with a newline,
         // which browsers drop.
         Some(&format!("\n{}", escape(input.value))),
@@ -615,11 +637,14 @@ pub(crate) fn render(resources: &mut Resources, form: &CommentForm<'_>) -> Strin
             &remarkup_input(
                 resources,
                 &RemarkupInput {
-                    name: "comment",
+                    name: Some("comment"),
                     id: form.comment_id,
                     value: &form.draft.comment,
                     chunk_threshold: form.chunk_threshold,
                     can_pin: true,
+                    sigil: None,
+                    disable_full_screen: false,
+                    monospaced: false,
                 },
             ),
         );

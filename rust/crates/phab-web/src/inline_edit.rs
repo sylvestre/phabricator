@@ -44,13 +44,13 @@ use crate::viewer::WebUser;
 
 /// `PhabricatorOldWorldContentSource`, which `getTransactionCommentForSave()`
 /// gives the comment.
-const LEGACY_SOURCE: &str = r#"{"source":"legacy","params":[]}"#;
+pub(crate) const LEGACY_SOURCE: &str = r#"{"source":"legacy","params":[]}"#;
 
 /// `PhabricatorObjectHasDraftEdgeType`.
-const OBJECT_HAS_DRAFT: i64 = 64;
+pub(crate) const OBJECT_HAS_DRAFT: i64 = 64;
 
 /// `PhabricatorDiffInlineCommentQuery::INLINE_CONTEXT_CACHE_VERSION`.
-const CONTEXT_CACHE_VERSION: i64 = 1;
+pub(crate) const CONTEXT_CACHE_VERSION: i64 = 1;
 
 pub(crate) fn database_error(error: phab_db::sqlx::Error) -> PageError {
     PageError::from(phab_db::DbError::from(error))
@@ -269,15 +269,15 @@ fn php_string(value: Option<&Value>) -> Result<String, PageError> {
 /// A content state (`PhabricatorDiffInlineCommentContentState`): the text,
 /// whether it suggests an edit, and the suggestion.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ContentState {
-    text: String,
-    has_suggestion: bool,
-    suggestion: String,
+pub(crate) struct ContentState {
+    pub(crate) text: String,
+    pub(crate) has_suggestion: bool,
+    pub(crate) suggestion: String,
 }
 
 impl ContentState {
     /// `readStorageMap()`.
-    fn read(map: &Map<String, Value>) -> Result<Self, PageError> {
+    pub(crate) fn read(map: &Map<String, Value>) -> Result<Self, PageError> {
         Ok(Self {
             text: php_string(map.get("text"))?,
             has_suggestion: map.get("hasSuggestion").is_some_and(php::is_truthy),
@@ -286,7 +286,7 @@ impl ContentState {
     }
 
     /// `newStorageMapFromRequest()`.
-    fn from_request(request: &LoginRequest) -> Self {
+    pub(crate) fn from_request(request: &LoginRequest) -> Self {
         Self {
             text: request.str("text").unwrap_or_default().to_owned(),
             has_suggestion: request.bool("hasSuggestion"),
@@ -295,7 +295,7 @@ impl ContentState {
     }
 
     /// `newStorageMap()`.
-    fn storage_map(&self) -> Value {
+    pub(crate) fn storage_map(&self) -> Value {
         json!({
             "text": self.text,
             "hasSuggestion": self.has_suggestion,
@@ -304,7 +304,7 @@ impl ContentState {
     }
 
     /// `isEmptyContentState()`.
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.text.is_empty() && (!self.has_suggestion || self.suggestion.is_empty())
     }
 }
@@ -483,7 +483,7 @@ async fn write_row<S: WebState>(state: &S, inline: &Inline) -> Result<(), PageEr
 
 /// The next state of "Done" and the answer's `isChecked` and
 /// `draftState`.
-fn next_done_state(state: Option<&str>) -> (&'static str, bool, bool) {
+pub(crate) fn next_done_state(state: Option<&str>) -> (&'static str, bool, bool) {
     match state {
         Some("draft") => ("undone", false, false),
         Some("undraft") => ("done", true, false),
@@ -494,7 +494,7 @@ fn next_done_state(state: Option<&str>) -> (&'static str, bool, bool) {
 
 /// `getInt()` of a parameter which must be an integer for Rust: absent
 /// is `None`, like PHP's `null`.
-fn int_param(request: &LoginRequest, name: &str) -> Result<Option<i64>, PageError> {
+pub(crate) fn int_param(request: &LoginRequest, name: &str) -> Result<Option<i64>, PageError> {
     match request.str(name) {
         None => Ok(None),
         Some(value) if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) => {
@@ -508,7 +508,7 @@ fn int_param(request: &LoginRequest, name: &str) -> Result<Option<i64>, PageErro
 }
 
 /// `buildEmptyResponse()`.
-fn empty_response() -> Response {
+pub(crate) fn empty_response() -> Response {
     crate::diffusion::ajax_response(&json!({"inline": [], "view": null}))
 }
 
