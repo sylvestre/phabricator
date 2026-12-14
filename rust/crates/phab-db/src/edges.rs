@@ -91,7 +91,8 @@ pub fn edge_database(phid_type: PhidType) -> Option<&'static str> {
 /// `PhabricatorEdgeQuery` queries the edge table of each source type's
 /// database with every source in its condition, whatever their types: the
 /// rows read are the same, but the plan, and so the order of edges created
-/// in the same second, follows the whole list.
+/// in the same second, follows the whole list. The query is PHP's, column
+/// for column, so MySQL picks PHP's plan.
 pub async fn load_edges(
     database: &Database,
     sources: &[Phid],
@@ -113,8 +114,14 @@ pub async fn load_edges(
 
     let mut edges = Vec::new();
     for name in by_database {
+        // PHP's query as `PhabricatorEdgeQuery` writes it: it selects every
+        // column, so MySQL can't read the edges from the `src` key alone and
+        // the order of edges created in the same second with the same `seq`
+        // is the order of PHP's plan (a scan and a filesort where the
+        // covering key would give them by `dst`), and the types are
+        // strings (`%Ls`).
         let mut sql = format!(
-            "SELECT src, type, dst FROM {} WHERE src IN ({}) AND type IN ({})",
+            "SELECT edge.* FROM {} edge WHERE edge.src IN ({}) AND edge.type IN ({})",
             database.table(name, "edge"),
             crate::placeholders(sources.len()),
             crate::placeholders(edge_types.len()),
@@ -122,14 +129,14 @@ pub async fn load_edges(
         if let Some(destinations) = destinations {
             let _ = write!(
                 sql,
-                " AND dst IN ({})",
+                " AND edge.dst IN ({})",
                 crate::placeholders(destinations.len())
             );
         }
-        sql.push_str(" ORDER BY dateCreated DESC, seq DESC");
+        sql.push_str(" ORDER BY edge.dateCreated DESC, edge.seq DESC");
 
         let mut query = crate::bind_all(sqlx::query(&sql), sources.iter().map(Phid::as_str));
-        query = crate::bind_all(query, edge_types.iter().copied());
+        query = crate::bind_all(query, edge_types.iter().map(i64::to_string));
         if let Some(destinations) = destinations {
             query = crate::bind_all(query, destinations.iter().map(Phid::as_str));
         }

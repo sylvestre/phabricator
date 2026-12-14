@@ -36,7 +36,10 @@ impl Method for GetRawDiff {
                 _ => None,
             }
             .ok_or(MethodError::Unsupported("an unusual diff ID"))?;
-            if diff_search::execute_one(request, id).await?.is_none() {
+            if diff_search::execute_one_with_changesets(request, id)
+                .await?
+                .is_none()
+            {
                 return Err(MethodError::Conduit {
                     code: "ERR_NOT_FOUND".to_owned(),
                     info: Some("Diff not found.".to_owned()),

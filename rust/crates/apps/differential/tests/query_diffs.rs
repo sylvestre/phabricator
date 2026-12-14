@@ -241,6 +241,45 @@ async fn renders_git_patches() {
              author of a diff can see it."
         ))
     );
+    // With changesets, `needChangesets(true)` loads them before the diff is
+    // filtered: the changeset query refuses the first one on the diff's own
+    // policy, without the diff's special rule. The repository's extended
+    // policy isn't the changesets', so diff 6 is still refused as a diff.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, lintStatus, unitStatus, lineCount, dateCreated, dateModified, \
+               viewPolicy, branch, creationMethod) VALUES \
+             (7, 'PHID-DIFF-7', NULL, 'PHID-USER-alice', 0, 0, 1, 1, 1, 'no-one', NULL, 'arc'); \
+             INSERT INTO `{ns}_differential`.differential_changeset (id, diffID, oldFile, \
+               filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, \
+               addLines, delLines, dateCreated, dateModified, phid) VALUES \
+             (70, 7, NULL, 'z.txt', '[]', 1, 1, '{}', '{}', '{}', 1, 0, 1, 1, 'PHID-DCNG-70'), \
+             (60, 6, NULL, 'z.txt', '[]', 1, 1, '{}', '{}', '{}', 1, 0, 1, 1, 'PHID-DCNG-60')",
+        )
+        .await;
+    let changeset_rejection = Response::Envelope(Envelope::error(
+        "ERR-CONDUIT-CORE",
+        "[You Shall Not Pass: Unknown Object (Differential Changeset)] (Can View) You do not \
+         have permission to view this object. // By default, no one can take this action.",
+    ));
+    assert_eq!(
+        call(&context, "differential.getrawdiff", json!({"diffID": 7})).await,
+        changeset_rejection
+    );
+    assert_eq!(
+        call(&context, "differential.getdiff", json!({"diff_id": 7})).await,
+        changeset_rejection
+    );
+    assert_eq!(
+        call(&context, "differential.getrawdiff", json!({"diffID": 6})).await,
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "[You Shall Not Pass: Restricted Differential Diff] (Can View) You do not have \
+             permission to view this object. // Administrators can take this action. The \
+             author of a diff can see it."
+        ))
+    );
 
     test_db.drop_databases().await;
 }
