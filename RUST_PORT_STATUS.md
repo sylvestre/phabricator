@@ -3935,3 +3935,11 @@ Still left to PHP:
   outside high security; posts with tokens PHP accepts without checking.
 - `/status/`, by design, while PHP serves pages.
 - `reviewhelper.request` (step 5 of the plan) wasn't started.
+
+## 2026-12-17 (coordinator): the Conduit corpora the 2026-12-17 run didn't reach
+
+- The 18 `parity/writes/` files the agent's run didn't reach (`references` to `users-alice`) and
+  `herald-actions`, on the dev stack with the 2026-12-17 code (alice's token for `-alice` files,
+  admin's otherwise): 262 scenarios, 248 same, 14 left to PHP, 0 different, a verdict for every
+  scenario; `herald-actions` 48 / 48 same, so its one difference on the copy was a race. Tagged
+  `fabrique-20261214.2`.
