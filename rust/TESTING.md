@@ -140,7 +140,10 @@ rust/scripts/parity-copy.sh destroy fab30
   verify` runs as `tables` and checks after every run that a full dump
   finds the same changes and that the databases are back to the first
   snapshot, stopping at the first difference. Both methods gave the same
-  verdict for every scenario of every corpus (2026-12-17).
+  verdict for every scenario of every corpus (2026-12-17), besides a race of
+  `writes/herald-actions` which shows with either (the order of a publish
+  task's `mailCCPHIDs`): rerun a corpus which differs once before looking
+  into it.
 - On 2026-12-17, the whole set (121 corpora, 1656 scenarios) took 47 min on
   three copies with `tables` (143 min of corpus runs in all: about 2 h 25
   on a single copy), against 119 min (356 min in all, about 6 h on one
