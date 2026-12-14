@@ -4242,3 +4242,12 @@ Verified on the copies `fab80`, `fab81` and `fab82` (dump of the shared stack of
 - `cargo test -p phab-web -p phab-app-harbormaster` with MySQL, clippy `-D warnings` (the
   workspace but `phab-auth`, whose test module before `index_user()` in `register.rs` clippy
   rejects since the people step before this one), `fmt`, `test-nginx-routing.sh` (358 ok).
+
+## 2026-12-19 (coordinator): the merged tree verified on copies
+
+- Every corpus over the merge of the 2026-12-17 tooling, the 2026-12-18 shadow differences, people and auth, and Diffusion and edit engines (4b1b38ce0f + the Diffusion status section), on three tmpfs copies with `parity-all.sh` and `--snapshots tables`:
+  - `parity/writes/`: 838 same / 107 left to PHP / 0 DIFFERENT (945 scenarios, verdicts == scenarios);
+  - `parity/web-writes/`: 540 / 339 / 0 (879 scenarios, verdicts == scenarios).
+- The Conduit shadow replay over every `parity/*.json` (2026-12-18, shadow differences) shows all 76 shadowed methods without a difference, with alice's and admin's tokens. No method moved out of shadow mode: that waits for the user's decision.
+- Harbormaster and search (2026-12-19) merged after this run, on its own copies 838 / 107 / 0 and 604 / 352 / 0; the next combined run covers it.
+- `ajax-compare.py` reached no Rust service on parity copies before 8a28856142 (`PHAB_COMPARE_RUST` holds a container name there), so the Ajax corpora run on copies before that commit counted their scenarios as left to PHP rather than comparing them.
