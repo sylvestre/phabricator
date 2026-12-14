@@ -1,5 +1,5 @@
 //! The list panels: email addresses, authentication factors, Conduit API
-//! tokens and sessions. The actions of the address list are
+//! tokens, sessions, temporary tokens and activity logs. The actions of the address list are
 //! [`super::emails`]; those of tokens and sessions have their own routes
 //! ([`super::tokens`], [`super::sessions`]). Factor actions and other
 //! posts are PHP's.
@@ -7,10 +7,12 @@
 use axum::response::Response;
 use phab_app_people::profile::relative_time;
 use phab_app_settings::account;
+use phab_db::{DbError, rows};
 
 use super::{Content, PanelRequest};
 use crate::error::PageError;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::time;
 
 /// `phabricator_date()`, in UTC like every date of the Rust pages.
@@ -247,6 +249,92 @@ pub(super) async fn sessions<S: WebState>(
     panel
         .render(Content {
             sessions: Some(view),
+            ..Content::default()
+        })
+        .await
+}
+
+/// A temporary token of the list.
+pub(crate) struct TemporaryTokenView {
+    pub(super) id: i64,
+    /// `getTokenReadableTypeName()`.
+    pub(super) type_name: String,
+    /// `tokenExpires`, when it hasn't passed (`>= time()`).
+    pub(super) expires: Option<i64>,
+    /// `isRevocable()`.
+    pub(super) is_revocable: bool,
+}
+
+/// `PhabricatorTokensSettingsPanel`.
+pub(crate) struct TemporaryTokensView {
+    pub(super) tokens: Vec<TemporaryTokenView>,
+}
+
+/// `getTokenReadableTypeName()` of the `PhabricatorAuthTemporaryTokenType`
+/// classes; the type itself for the others.
+fn temporary_token_type_name(kind: &str) -> String {
+    match kind {
+        "login:onetime" => "One-Time Login Token",
+        "login:password" => "Password Reset Token",
+        "mfa.sync" => "MFA Sync Token",
+        other => other,
+    }
+    .to_owned()
+}
+
+/// `PhabricatorTokensSettingsPanel`: the viewer's temporary tokens
+/// (`withTokenResources(viewer)`, newest first), in the Phabricator style
+/// only; the modern style has no page for them.
+pub(super) async fn temporary_tokens<S: WebState>(
+    panel: PanelRequest<'_, S>,
+) -> Result<Response, PageError> {
+    require_list(&panel, &[])?;
+    if panel.style != Style::Phabricator {
+        return Err(PageError::Fallback("the temporary tokens panel"));
+    }
+    let database = panel.state.database();
+    let sql = format!(
+        "SELECT id, tokenType, tokenExpires FROM {} WHERE tokenResource = ? ORDER BY id DESC",
+        database.table("auth", "auth_temporarytoken")
+    );
+    let now = panel.state.now();
+    let mut tokens = Vec::new();
+    for row in phab_db::sqlx::query(&sql)
+        .bind(panel.viewer.user.phid.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?
+    {
+        let kind = rows::text(&row, "tokenType")?;
+        let expires = rows::int(&row, "tokenExpires")?;
+        let is_live = expires >= now;
+        tokens.push(TemporaryTokenView {
+            id: rows::int(&row, "id")?,
+            type_name: temporary_token_type_name(&kind),
+            expires: is_live.then_some(expires),
+            is_revocable: is_live && super::auth_actions::REVOCABLE_TYPES.contains(&kind.as_str()),
+        });
+    }
+    panel
+        .render(Content {
+            temporary_tokens: Some(TemporaryTokensView { tokens }),
+            ..Content::default()
+        })
+        .await
+}
+
+/// `PhabricatorActivitySettingsPanel`, in the Phabricator style only.
+pub(super) async fn activity<S: WebState>(
+    panel: PanelRequest<'_, S>,
+) -> Result<Response, PageError> {
+    require_list(&panel, &[])?;
+    if panel.style != Style::Phabricator {
+        return Err(PageError::Fallback("the activity logs panel"));
+    }
+    let logs = crate::people_logs::RelatedLogs::load(panel.state, panel.viewer).await?;
+    panel
+        .render(Content {
+            activity: Some(logs),
             ..Content::default()
         })
         .await

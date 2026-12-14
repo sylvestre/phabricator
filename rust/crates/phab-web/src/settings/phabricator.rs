@@ -13,7 +13,7 @@
 use axum::response::Response;
 
 use super::form::{FieldView, FormView};
-use super::lists::{EmailsView, FactorsView, SessionsView, TokensView};
+use super::lists::{EmailsView, FactorsView, SessionsView, TemporaryTokensView, TokensView};
 use super::mail::MailView;
 use super::{APPLICATION, Content, NavGroup, PanelRequest};
 use crate::diff_html::escape;
@@ -553,6 +553,74 @@ fn sessions(resources: &mut Resources, chrome: &Chrome, sessions: &SessionsView)
     panel_box(resources, "Active Login Sessions", buttons, &table)
 }
 
+/// `PhabricatorTokensSettingsPanel`'s list.
+fn temporary_tokens(
+    resources: &mut Resources,
+    chrome: &Chrome,
+    tokens: &TemporaryTokensView,
+) -> String {
+    let mut rows = Vec::new();
+    for token in &tokens.tokens {
+        let button = if token.is_revocable {
+            workflow_link(
+                resources,
+                Attrs::new()
+                    .with("href", format!("/auth/token/revoke/{}/", token.id))
+                    .with("class", "small button button-grey"),
+                "Revoke",
+            )
+        } else {
+            phutil_tag(
+                "a",
+                &Attrs::new().with("class", "small button button-grey disabled"),
+                Some("Revoke"),
+            )
+        };
+        let expiry = token
+            .expires
+            .map_or_else(|| "Expired".to_owned(), |epoch| chrome.datetime(epoch));
+        rows.push(vec![
+            Some(escape(&token.type_name)),
+            Some(escape(&expiry)),
+            Some(button),
+        ]);
+    }
+    let table = Table {
+        headers: ["Type", "Expires", ""].map(str::to_owned).to_vec(),
+        column_classes: vec!["wide", "right", "action"],
+        rows,
+        zebra: true,
+        no_data: Some("You don't have any active tokens.".to_owned()),
+        ..Table::default()
+    };
+    let revoke = Button {
+        color: Some("red"),
+        ..workflow_button(
+            "Revoke All",
+            "fa-warning",
+            "/auth/token/revoke/all/".to_owned(),
+        )
+    };
+    let table = table.render(resources);
+    panel_box(resources, "Temporary Tokens", vec![revoke], &table)
+}
+
+/// `PhabricatorActivitySettingsPanel`: the logs' box, then the pager of a
+/// single page in its box.
+fn activity(
+    resources: &mut Resources,
+    chrome: &Chrome,
+    viewer: &WebUser,
+    logs: &crate::people_logs::RelatedLogs,
+) -> Result<String, PageError> {
+    let table = logs.table(resources, chrome, viewer)?;
+    let mut html = panel_box(resources, "Account Activity Logs", Vec::new(), &table);
+    resources.require("phui-box-css");
+    resources.require("phui-pager-css");
+    html.push_str(r#"<div class="phui-box ml "><div class="phui-pager-view"></div></div>"#);
+    Ok(html)
+}
+
 /// The edit engine's crumbs for a form of settings, or the controller's.
 fn crumbs(panel_name: &str, panel_uri: &str, is_form: bool) -> Vec<Crumb> {
     let settings = Crumb {
@@ -635,6 +703,10 @@ pub(super) async fn render<S: WebState>(
         conduit_tokens(&mut resources, &chrome, tokens)
     } else if let Some(list) = &content.sessions {
         sessions(&mut resources, &chrome, list)
+    } else if let Some(list) = &content.temporary_tokens {
+        temporary_tokens(&mut resources, &chrome, list)
+    } else if let Some(logs) = &content.activity {
+        activity(&mut resources, &chrome, viewer, logs)?
     } else {
         return Err(PageError::Fallback("this settings panel"));
     };

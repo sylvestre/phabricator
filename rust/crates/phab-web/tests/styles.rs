@@ -2321,6 +2321,58 @@ async fn settings_pages_php_draws_differently_go_to_php() {
     test_db.drop_databases().await;
 }
 
+#[tokio::test]
+async fn temporary_tokens_and_activity_logs_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_auth`.auth_temporarytoken (tokenResource, tokenType, \
+               tokenExpires, tokenCode, userPHID, properties) VALUES \
+             ('{ALICE_PHID}', 'login:onetime', 4000000000, 'a', '{ALICE_PHID}', '{{}}'), \
+             ('{ALICE_PHID}', 'login:password', 1, 'b', '{ALICE_PHID}', '{{}}'), \
+             ('{ALICE_PHID}', 'other<&>', 4000000000, 'c', '{ALICE_PHID}', '{{}}'); \
+             INSERT INTO `{{ns}}_user`.user_log (id, actorPHID, userPHID, action, oldValue, \
+               newValue, details, dateCreated, dateModified, remoteAddr, session) VALUES \
+             (7, '{ALICE_PHID}', '{ALICE_PHID}', 'login', 'null', 'null', '[]', {NOW}, {NOW}, \
+               '10.0.0.1', 'abcdefghij')"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/settings/user/alice/page/tokens/",
+        &[
+            r#"<td class="wide">other&lt;&amp;&gt;</td>"#,
+            r#"<td class="wide">Password Reset Token</td><td class="right">Expired</td><td class="action"><a class="small button button-grey disabled">Revoke</a></td>"#,
+            r#"<td class="wide">One-Time Login Token</td>"#,
+            r#"<a href="/auth/token/revoke/1/" class="small button button-grey" data-sigil="workflow">Revoke</a>"#,
+            r#"href="/auth/token/revoke/all/" role="button" data-sigil="workflow">"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/settings/user/alice/page/activity/",
+        &[
+            r#"<td>7</td><td class="wide"><a href="/people/logs/7/">Login</a></td>"#,
+            r#"<td>10.0.0.1</td><td class="n">abcdef</td>"#,
+            r#"<div class="phui-box ml "><div class="phui-pager-view"></div></div>"#,
+        ],
+    )
+    .await;
+    // The modern style has no page for them.
+    for path in [
+        "/settings/user/alice/page/tokens/",
+        "/settings/user/alice/page/activity/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE_MODERN)).await;
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
 /// A global rule naming a project alice can't see and a repository,
 /// which bob subscribed to and alice muted, edited by bob; alice's
 /// personal rule; a rule with a transaction not ported; an object

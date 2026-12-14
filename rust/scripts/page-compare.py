@@ -131,7 +131,7 @@ def settings_pages(name):
         f"/settings/user/{name}/page/{panel}/" for panel in (
             "datetime", "language", "diff", "display", "editor", "emaildelivery",
             "emailformat", "emailpreferences", "email", "multifactor", "apitokens",
-            "sessions")]
+            "sessions", "tokens", "activity")]
 
 
 # The viewer's notifications and flags, and the lists of files, Herald rules
