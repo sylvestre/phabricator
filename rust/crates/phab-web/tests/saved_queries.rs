@@ -493,3 +493,181 @@ async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Req
     );
     request
 }
+
+/// `/search/`'s key of a query of the fulltext engine.
+fn search_key(serialized: &str) -> String {
+    hash::digest_for_index(
+        format!("PhabricatorSearchApplicationSearchEngine{serialized}").as_bytes(),
+    )
+}
+
+async fn saved_queries(test_db: &TestDatabase) -> Vec<String> {
+    rows(
+        test_db,
+        "SELECT CONCAT_WS(' ', queryKey, engineClassName, parameters, dateCreated, dateModified) \
+         FROM `{ns}_search`.search_savedquery WHERE engineClassName LIKE 'PhabricatorSearch%' \
+         ORDER BY id",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn primary_searches_save_queries() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_savedquery (engineClassName, parameters, \
+               dateCreated, dateModified, queryKey) VALUES \
+             ('PhabricatorSearchApplicationSearchEngine', '{\"types\":[\"USER\"]}', 5, 5, \
+               'ssssssssssss')",
+        )
+        .await;
+    let search = |pairs: &'static [(&'static str, &'static str)]| {
+        let test_db = &test_db;
+        async move { post(test_db, "/search/", "alice", pairs).await }
+    };
+
+    let all = search_key("a:1:{s:5:\"query\";s:5:\"crash\";}");
+    let to_all = format!("http://phabricator.test/search/query/{all}/#R");
+    let pairs = &[
+        ("query", "crash"),
+        ("search:primary", "true"),
+        ("search:scope", "all"),
+        ("search:application", ""),
+    ];
+    redirected(&search(pairs).await, &to_all);
+    // A repeated search saves nothing.
+    redirected(&search(pairs).await, &to_all);
+    let open =
+        search_key("a:2:{s:8:\"statuses\";a:1:{i:0;s:4:\"open\";}s:5:\"query\";s:5:\"crash\";}");
+    redirected(
+        &search(&[
+            ("query", "crash"),
+            ("search:primary", "true"),
+            ("search:scope", "open"),
+        ])
+        .await,
+        &format!("http://phabricator.test/search/query/{open}/#R"),
+    );
+    let revisions = search_key(
+        "a:3:{s:5:\"types\";a:1:{i:0;s:4:\"DREV\";}s:8:\"statuses\";a:1:{i:0;s:4:\"open\";}\
+         s:5:\"query\";s:5:\"crash\";}",
+    );
+    redirected(
+        &search(&[
+            ("query", "crash"),
+            ("search:primary", "true"),
+            ("search:scope", "application"),
+            ("search:application", "PhabricatorDifferentialApplication"),
+        ])
+        .await,
+        &format!("http://phabricator.test/search/query/{revisions}/#R"),
+    );
+    // Applications without document types search everything.
+    redirected(
+        &search(&[
+            ("query", "crash"),
+            ("search:primary", "true"),
+            ("search:scope", "application"),
+            ("search:application", "PhabricatorHarbormasterApplication"),
+        ])
+        .await,
+        &to_all,
+    );
+    let users =
+        search_key("a:2:{s:5:\"types\";a:1:{i:0;s:4:\"USER\";}s:5:\"query\";s:5:\"crash\";}");
+    redirected(
+        &search(&[
+            ("query", "crash"),
+            ("search:primary", "true"),
+            ("search:scope", "ssssssssssss"),
+        ])
+        .await,
+        &format!("http://phabricator.test/search/query/{users}/#R"),
+    );
+    assert_eq!(
+        saved_queries(&test_db).await,
+        [
+            "ssssssssssss PhabricatorSearchApplicationSearchEngine {\"types\":[\"USER\"]} 5 5"
+                .to_owned(),
+            format!(
+                "{all} PhabricatorSearchApplicationSearchEngine {{\"query\":\"crash\"}} {NOW} {NOW}"
+            ),
+            format!(
+                "{open} PhabricatorSearchApplicationSearchEngine \
+                 {{\"statuses\":[\"open\"],\"query\":\"crash\"}} {NOW} {NOW}"
+            ),
+            format!(
+                "{revisions} PhabricatorSearchApplicationSearchEngine \
+                 {{\"types\":[\"DREV\"],\"statuses\":[\"open\"],\"query\":\"crash\"}} {NOW} {NOW}"
+            ),
+            // The copy keeps the creation date of the query it copies.
+            format!(
+                "{users} PhabricatorSearchApplicationSearchEngine \
+                 {{\"types\":[\"USER\"],\"query\":\"crash\"}} 5 {NOW}"
+            ),
+        ]
+    );
+
+    // Jumps, and what goes to PHP.
+    redirected(
+        &search(&[
+            ("query", "f"),
+            ("search:primary", "true"),
+            ("search:scope", "all"),
+        ])
+        .await,
+        "http://phabricator.test/feed/",
+    );
+    redirected(
+        &search(&[
+            ("query", ""),
+            ("search:primary", "true"),
+            ("search:scope", "all"),
+        ])
+        .await,
+        "http://phabricator.test/search/query/advanced/",
+    );
+    for (pairs, reason) in [
+        (
+            &[
+                ("query", "@alice"),
+                ("search:primary", "true"),
+                ("search:scope", "all"),
+            ][..],
+            "searches which might be jumps",
+        ),
+        (
+            &[("query", "crash"), ("search:scope", "all")][..],
+            "searches from the search page",
+        ),
+        (
+            &[
+                ("query", "crash"),
+                ("search:primary", "true"),
+                ("search:scope", "mmmmmmmmmmmm"),
+            ][..],
+            "saved queries of another search engine",
+        ),
+        (
+            &[("query", "crash"), ("search:primary", "true")][..],
+            "searches without a scope",
+        ),
+    ] {
+        let response = post(&test_db, "/search/", "alice", pairs).await;
+        assert_eq!(fallback(&response), Some(reason), "{pairs:?}");
+    }
+    // Without a CSRF token, PHP saves the query.
+    let request = Request::post("/search/")
+        .header(header::COOKIE, "phsid=alice-token; phab_ui=rust")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(
+            "__form__=1&query=crash&search%3Aprimary=true&search%3Ascope=all",
+        ))
+        .unwrap();
+    let response = send(&test_db, request).await;
+    assert_eq!(fallback(&response), Some("invalid CSRF tokens"));
+    assert_eq!(saved_queries(&test_db).await.len(), 5);
+}

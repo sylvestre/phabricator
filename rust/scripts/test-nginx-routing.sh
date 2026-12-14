@@ -315,6 +315,7 @@ check "other services go to PHP" "php /services/other/ " -b "$optin" "$site/serv
 check "help goes to Rust" "rust /help/documentation/PhabricatorDifferentialApplication/" -b "$optin" "$site/help/documentation/PhabricatorDifferentialApplication/"
 check "search jumps go to Rust" "rust /search/?query=D1" -b "$optin" "$site/search/?query=D1"
 check "saved searches go to PHP" "php /search/query/all/ " -b "$optin" "$site/search/query/all/"
+check "the header's search posts go to Rust" "rust" -X POST -d 'search:primary=true' -b "$optin" "$site/search/"
 check "hovercards go to Rust with the opt-in" "rust" -X POST -d '__ajax__=1' -b "$optin" "$site/search/hovercard/"
 check "hovercards Rust leaves are replayed with their body" "php /search/hovercard/ __ajax__=fallback" -X POST -d '__ajax__=fallback' -b "$optin" "$site/search/hovercard/"
 check "hovercards go to PHP without the opt-in" "php /search/hovercard/ __ajax__=1" -X POST -d '__ajax__=1' "$site/search/hovercard/"

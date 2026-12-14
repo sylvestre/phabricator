@@ -4,6 +4,16 @@
 //! revisions by monogram. A query which isn't a jump is a fulltext search,
 //! and goes to PHP.
 //!
+//! The header's form posts the query with `search:primary`: Rust jumps as
+//! above, or saves the query of the scope the viewer picked (a
+//! `search_savedquery` row of `PhabricatorSearchApplicationSearchEngine`)
+//! and redirects to its results, which PHP shows. Queries which might be
+//! jumps Rust doesn't make (other monograms, `p`, `r`, `s` and `u` with an
+//! argument, object names, URIs of the install) go to PHP before anything
+//! is written, as do posts which aren't the header's (without
+//! `search:primary`, with `jump=no`) and invalid CSRF tokens (PHP saves
+//! the query without checking one).
+//!
 //! `/search/handle/<phid>/` (`PhabricatorSearchHandleController`), the
 //! properties of an object's handle, for users, projects and revisions the
 //! viewer can see; PHP shows the other handles, and the dialog its pages
@@ -12,14 +22,18 @@
 
 use std::sync::Arc;
 
+use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use phab_core::{Phid, PhidType};
+use phab_db::{DbError, rows};
+use serde_json::{Map, Value, json};
 
 use super::{Body, Link, PageBuilder, Property, Section};
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
+use crate::login::request::LoginRequest;
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -47,6 +61,40 @@ fn revision_id(query: &str) -> Option<i64> {
     digits.parse().ok()
 }
 
+/// What a revision's monogram jumps to.
+enum RevisionJump {
+    /// The revision's page.
+    To(String),
+    /// No revision has this ID: the query is a fulltext search.
+    Missing,
+    /// A revision whose handle has no URI.
+    Unknown,
+}
+
+/// The jump of a revision's monogram, if the viewer sees it.
+async fn revision_jump<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+) -> Result<RevisionJump, PageError> {
+    let revisions =
+        phab_app_differential::storage::load_revisions_by_id(state.database(), &[id]).await?;
+    let Some(revision) = revisions.first() else {
+        return Ok(RevisionJump::Missing);
+    };
+    let phid: Phid = revision.phid.clone();
+    let handles = harbormaster::load_handles(
+        state,
+        &Scope::new(state, viewer),
+        std::slice::from_ref(&phid),
+    )
+    .await?;
+    Ok(match harbormaster::handle(&handles, &phid).uri.clone() {
+        Some(uri) => RevisionJump::To(uri),
+        None => RevisionJump::Unknown,
+    })
+}
+
 /// `GET /search/`.
 pub(crate) async fn search<S: WebState>(
     State(state): State<Arc<S>>,
@@ -67,24 +115,257 @@ pub(crate) async fn search<S: WebState>(
     if let Some(uri) = application_jump(&query) {
         return Ok(Redirect::to(uri));
     }
-    if let Some(id) = revision_id(&query) {
-        let state = state.as_ref();
-        let revisions =
-            phab_app_differential::storage::load_revisions_by_id(state.database(), &[id]).await?;
-        if let Some(revision) = revisions.first() {
-            let phid: Phid = revision.phid.clone();
-            let handles = harbormaster::load_handles(
-                state,
-                &Scope::new(state, &viewer),
-                std::slice::from_ref(&phid),
-            )
-            .await?;
-            if let Some(uri) = harbormaster::handle(&handles, &phid).uri.clone() {
-                return Ok(Redirect::to(&uri));
-            }
-        }
+    if let Some(id) = revision_id(&query)
+        && let RevisionJump::To(uri) = revision_jump(state.as_ref(), &viewer, id).await?
+    {
+        return Ok(Redirect::to(&uri));
     }
     Err(PageError::Fallback("a fulltext search"))
+}
+
+/// `PhabricatorSearchApplicationSearchEngine`.
+const SEARCH_ENGINE: &str = "PhabricatorSearchApplicationSearchEngine";
+
+/// `PhabricatorSearchController::SCOPE_CURRENT_APPLICATION`.
+const SCOPE_CURRENT_APPLICATION: &str = "application";
+
+/// Whether PCRE's `\s` matches `byte`.
+fn is_pcre_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
+/// Whether `newJumpURI()` might jump for `query` where Rust doesn't
+/// ([`application_jump()`] and [`revision_id()`] aside): the other
+/// extensions' rules (`p`, `u`, and `p`, `r`, `s`, `u` followed by a
+/// space), object names (`PhabricatorObjectQuery::withNames()`: the
+/// monograms of every PHID type, commits, `@user`, `#project`, PHIDs) and
+/// URIs of the install (`PhabricatorDatasourceURIEngineExtension`).
+fn might_jump(query: &str) -> bool {
+    let bytes = query.as_bytes();
+    let lower = query.to_ascii_lowercase();
+    // `$` matches before a final newline; control characters are odd.
+    if bytes.iter().any(|byte| *byte < 0x20 || *byte == 0x7f) {
+        return true;
+    }
+    if matches!(lower.as_str(), "p" | "u") {
+        return true;
+    }
+    if let [first, second, ..] = lower.as_bytes()
+        && matches!(first, b'p' | b'r' | b's' | b'u')
+        && is_pcre_space(*second)
+    {
+        return true;
+    }
+    if query.contains("://") || query.starts_with("//") {
+        return true;
+    }
+    if query.starts_with(['@', '#']) || query.starts_with("PHID-") {
+        return true;
+    }
+    // `S1`, `B12`, `H3`, `F4`, `W5`, `E6`, `R7`, `D0`...
+    if let [first, rest @ ..] = bytes
+        && first.is_ascii_alphabetic()
+        && !rest.is_empty()
+        && rest.iter().all(u8::is_ascii_digit)
+    {
+        return true;
+    }
+    // `rXYZ`, `rXYZ123`, `rXYZ:abcdef`, `R12:123`.
+    let hex_tail = |tail: &[u8]| {
+        let tail = tail.strip_prefix(b":").unwrap_or(tail);
+        tail.iter()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+    };
+    if let [b'r', rest @ ..] = bytes {
+        let letters = rest
+            .iter()
+            .take_while(|byte| byte.is_ascii_uppercase())
+            .count();
+        if letters > 0 && hex_tail(&rest[letters..]) {
+            return true;
+        }
+    }
+    if let [b'R', rest @ ..] = bytes {
+        let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+        if digits > 0 && hex_tail(&rest[digits..]) {
+            return true;
+        }
+    }
+    // An unqualified commit hash.
+    (7..=40).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+}
+
+/// `getApplicationSearchDocumentTypes()` of the applications which have
+/// some.
+fn application_document_types(class: &str) -> Option<&'static str> {
+    Some(match class {
+        "PhabricatorDifferentialApplication" => "DREV",
+        "PhabricatorDiffusionApplication" => "CMIT",
+        "PhabricatorPeopleApplication" => "USER",
+        "PhabricatorProjectApplication" => "PROJ",
+        _ => return None,
+    })
+}
+
+/// A `search_savedquery` row loaded by key: its engine, decoded
+/// parameters and creation date.
+async fn load_saved_query(
+    database: &phab_db::Database,
+    key: &str,
+) -> Result<Option<(String, Map<String, Value>, i64)>, PageError> {
+    let sql = format!(
+        "SELECT engineClassName, parameters, dateCreated FROM {} WHERE queryKey = ?",
+        database.table("search", "search_savedquery")
+    );
+    let Some(row) = phab_db::sqlx::query(&sql)
+        .bind(key)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+    else {
+        return Ok(None);
+    };
+    let parameters = match serde_json::from_str(&rows::text(&row, "parameters")?) {
+        Ok(Value::Object(map)) => map,
+        // PHP decodes an empty list as an empty array.
+        Ok(Value::Array(list)) if list.is_empty() => Map::new(),
+        _ => return Err(PageError::Fallback("unusual saved query parameters")),
+    };
+    Ok(Some((
+        rows::text(&row, "engineClassName")?,
+        parameters,
+        rows::int(&row, "dateCreated")?,
+    )))
+}
+
+/// The query a search from the header starts from (`search:scope`): the
+/// current application's documents, a saved query, or a builtin one; its
+/// engine, its parameters and the creation date of the row it copies.
+async fn search_template<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    form: &LoginRequest,
+    scope: &str,
+) -> Result<(String, Map<String, Value>, Option<i64>), PageError> {
+    // The template of the search: the current application's documents,
+    // a saved query, or a builtin one.
+    let mut saved: Option<(String, Map<String, Value>, Option<i64>)> = None;
+    if scope == SCOPE_CURRENT_APPLICATION
+        && let Some(class) = form.str("search:application")
+        && let Some(kind) = application_document_types(class)
+        && viewer
+            .can_see_applications(state, &[class])
+            .await?
+            .first()
+            .copied()
+            .unwrap_or(false)
+    {
+        let mut parameters = Map::new();
+        parameters.insert("types".to_owned(), json!([kind]));
+        parameters.insert("statuses".to_owned(), json!(["open"]));
+        saved = Some((SEARCH_ENGINE.to_owned(), parameters, None));
+    }
+    let is_builtin = matches!(scope, "all" | "open");
+    if saved.is_none()
+        && !is_builtin
+        && let Some((engine, parameters, created)) =
+            load_saved_query(state.database(), scope).await?
+    {
+        if engine != SEARCH_ENGINE {
+            return Err(PageError::Fallback(
+                "saved queries of another search engine",
+            ));
+        }
+        saved = Some((engine, parameters, Some(created)));
+    }
+    Ok(saved.unwrap_or_else(|| {
+        let mut parameters = Map::new();
+        if scope == "open" {
+            parameters.insert("statuses".to_owned(), json!(["open"]));
+        }
+        (SEARCH_ENGINE.to_owned(), parameters, None)
+    }))
+}
+
+/// `POST /search/`: the header's search form.
+pub(crate) async fn search_post<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    method: Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer.require_application(state, APPLICATION).await?;
+    let form = LoginRequest::new(method, uri.clone(), headers, &body);
+    crate::web_edit::check_form_post(state, &viewer, &form)?;
+    let names = [
+        "query",
+        "search:primary",
+        "search:scope",
+        "search:application",
+        "jump",
+    ];
+    for (key, value) in form_urlencoded::parse(&body).chain(form_urlencoded::parse(
+        uri.query().unwrap_or_default().as_bytes(),
+    )) {
+        // Arrays, and what PHP decodes differently.
+        if names
+            .iter()
+            .any(|name| key.starts_with(&format!("{name}[")))
+        {
+            return Err(PageError::Fallback("unusual search parameters"));
+        }
+        if value.contains('\u{fffd}') || key.contains('\u{fffd}') {
+            return Err(PageError::Fallback("parameters which aren't UTF-8"));
+        }
+    }
+    let query = form.str("query").unwrap_or_default().to_owned();
+    if form.str("jump") != Some("no") && !query.is_empty() {
+        if let Some(uri) = application_jump(&query) {
+            return Ok(form.redirect(state.config(), uri));
+        }
+        if let Some(id) = revision_id(&query) {
+            match revision_jump(state, &viewer, id).await? {
+                RevisionJump::To(uri) => return Ok(form.redirect(state.config(), &uri)),
+                RevisionJump::Missing => {}
+                RevisionJump::Unknown => {
+                    return Err(PageError::Fallback(
+                        "monograms of objects Rust doesn't jump to",
+                    ));
+                }
+            }
+        } else if might_jump(&query) {
+            return Err(PageError::Fallback("searches which might be jumps"));
+        }
+    }
+    if !form.bool("search:primary") {
+        return Err(PageError::Fallback("searches from the search page"));
+    }
+    if query.is_empty() {
+        return Ok(form.redirect(state.config(), "/search/query/advanced/"));
+    }
+    let Some(scope) = form.nonempty_str("search:scope") else {
+        return Err(PageError::Fallback("searches without a scope"));
+    };
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+
+    let (engine, mut parameters, created) = search_template(state, &viewer, &form, scope).await?;
+    parameters.insert("query".to_owned(), Value::String(query));
+    let key = crate::saved_query_store::save(
+        state.database(),
+        &engine,
+        &parameters,
+        created,
+        state.now(),
+    )
+    .await?;
+    Ok(form.redirect(state.config(), &format!("/search/query/{key}/#R")))
 }
 
 /// The names of a handle (`PhabricatorObjectHandle`).
@@ -406,6 +687,53 @@ mod tests {
         assert_eq!(revision_id("d3"), Some(3));
         assert_eq!(revision_id("D0"), None);
         assert_eq!(revision_id("D1a"), None);
+    }
+
+    #[test]
+    fn queries_which_might_jump() {
+        for query in [
+            "p",
+            "U",
+            "p foo",
+            "R\tx",
+            "s Foo::bar",
+            "u alice",
+            "@alice",
+            "#project",
+            "PHID-DREV-1",
+            "B12",
+            "H3",
+            "F0",
+            "W5",
+            "S1",
+            "R7",
+            "rMOZ",
+            "rMOZ123",
+            "rMOZ:abcdef",
+            "R12:123",
+            "deadbeef",
+            "1234567",
+            "https://x/D1",
+            "//x/",
+            "crash\n",
+        ] {
+            assert!(might_jump(query), "{query}");
+        }
+        for query in [
+            "crash",
+            "crash reporter",
+            "pine",
+            "r",
+            "abc",
+            "123456",
+            "rmoz",
+            "R12x",
+            "uxyz",
+            "D1 crash",
+            "Firefox 120",
+        ] {
+            assert!(!might_jump(query), "{query}");
+        }
     }
 
     #[test]

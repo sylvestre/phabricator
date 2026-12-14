@@ -3,7 +3,8 @@
 //! (`/<app>/query/<key>/`, a `search_savedquery` row) and the "Advanced
 //! Search" form (`/<app>/query/advanced/[?query=<key>]`).
 //!
-//! Rust never saves a query: the form posts PHP's fields to PHP's path,
+//! Rust never saves these engines' queries (only the header's fulltext
+//! searches, `system/search.rs`): the form posts PHP's fields to PHP's path,
 //! which Rust leaves to PHP (`421`), so PHP saves the query and redirects
 //! to its results page, which Rust shows. Search parameters in a list's
 //! URI save a query too, and stay with PHP.

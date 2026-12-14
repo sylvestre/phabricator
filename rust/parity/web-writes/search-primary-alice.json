@@ -1,0 +1,316 @@
+[
+ {
+  "name": "web: alice searches all documents",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "parity fulltext crash"
+  }
+ },
+ {
+  "name": "web: alice repeats a search (the query is saved already)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "parity repeated search"
+  },
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorSearchApplicationSearchEngine', '{\"query\":\"parity repeated search\"}', 1, 1, 'aB4faO4_bzqg')"
+  ]
+ },
+ {
+  "name": "web: alice searches open documents",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "open",
+   "search:application": "",
+   "query": "parity open"
+  }
+ },
+ {
+  "name": "web: alice searches the revisions from Differential",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "application",
+   "search:application": "PhabricatorDifferentialApplication",
+   "query": "parity revisions"
+  }
+ },
+ {
+  "name": "web: alice searches the commits from Diffusion",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "application",
+   "search:application": "PhabricatorDiffusionApplication",
+   "query": "parity commits"
+  }
+ },
+ {
+  "name": "web: alice searches the users from People",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "application",
+   "search:application": "PhabricatorPeopleApplication",
+   "query": "parity people"
+  }
+ },
+ {
+  "name": "web: alice searches from Harbormaster, which has no documents (all of them)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "application",
+   "search:application": "PhabricatorHarbormasterApplication",
+   "query": "parity builds"
+  }
+ },
+ {
+  "name": "web: alice searches from an unknown application (all documents)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "application",
+   "search:application": "NoSuchApplication",
+   "query": "parity unknown"
+  }
+ },
+ {
+  "name": "web: alice searches with a saved query of hers as scope",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "parity00srch",
+   "search:application": "",
+   "query": "parity saved scope"
+  },
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorSearchApplicationSearchEngine', '{\"statuses\":[\"closed\"],\"types\":[\"DREV\",\"USER\"],\"authorPHIDs\":[],\"query\":\"old\"}', 1234, 1234, 'parity00srch')"
+  ]
+ },
+ {
+  "name": "web: alice searches with an unknown scope (all documents)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "nosuchquery0",
+   "search:application": "",
+   "query": "parity unknown scope"
+  }
+ },
+ {
+  "name": "web: alice searches with a saved query of another engine as scope (left to PHP)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "parity00diff",
+   "search:application": "",
+   "query": "parity other engine"
+  },
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{}', 1, 1, 'parity00diff')"
+  ]
+ },
+ {
+  "name": "web: alice searches text beyond ASCII and slashes",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "café 😀 a/b \"quoted\" <tag>"
+  }
+ },
+ {
+  "name": "web: alice searches a single word",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "crashreporter"
+  }
+ },
+ {
+  "name": "web: alice searches nothing (the advanced search)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": ""
+  }
+ },
+ {
+  "name": "web: alice jumps to the feed",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "f"
+  }
+ },
+ {
+  "name": "web: alice jumps to Differential",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "D"
+  }
+ },
+ {
+  "name": "web: alice jumps to the repositories",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "r"
+  }
+ },
+ {
+  "name": "web: alice jumps to the commits",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "A"
+  }
+ },
+ {
+  "name": "web: alice jumps to D1",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "D1"
+  }
+ },
+ {
+  "name": "web: alice searches D99999, which doesn't exist (a fulltext search)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "D99999"
+  }
+ },
+ {
+  "name": "web: alice searches D9125, which she can't see (a fulltext search: left to PHP)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "D9125"
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET viewPolicy = 'no-one' WHERE id = 9125"
+  ]
+ },
+ {
+  "name": "web: alice jumps to d9125",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "d9125"
+  }
+ },
+ {
+  "name": "web: alice jumps to a user (left to PHP)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "@bob"
+  }
+ },
+ {
+  "name": "web: alice jumps to a profile (left to PHP)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "u bob"
+  }
+ },
+ {
+  "name": "web: alice searches projects (left to PHP)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "p parity"
+  }
+ },
+ {
+  "name": "web: alice searches a commit hash (left to PHP)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "deadbeef12"
+  }
+ },
+ {
+  "name": "web: alice searches with jump=no",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "f",
+   "jump": "no"
+  }
+ },
+ {
+  "name": "web: alice searches from the search page (left to PHP)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "false",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "parity page"
+  }
+ },
+ {
+  "name": "web: alice searches without a scope (left to PHP)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "",
+   "search:application": "",
+   "query": "parity no scope"
+  }
+ },
+ {
+  "name": "web: alice searches with an invalid CSRF token (left to PHP, which saves it anyway)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "parity csrf",
+   "__csrf__": "B@invalid"
+  }
+ }
+]
