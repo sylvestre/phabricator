@@ -204,11 +204,21 @@ user's session). So do the edit forms of build plans
 (`/harbormaster/step/edit/N/`: name, settings and description, through
 the editor of `harbormaster.step.edit`), with the page listing the step
 implementations (`/harbormaster/step/add/N/`,
-`crates/phab-web/src/harbormaster/step_forms.rs`); creating plans and
-steps, dependency, policy, tag and subscriber changes, and plan posts
-without their policies (PHP saves null policies and fails) go to PHP,
-and they aren't routed yet. Their scenarios are in
+`crates/phab-web/src/harbormaster/step_forms.rs`), and the post creating
+a step (`/harbormaster/step/new/N/<class>/`, `create_step_from_web()`:
+the step row and its create, description, dependency, name and setting
+transactions); creating plans, the creation form of steps, new steps
+with dependencies, dependency, policy, tag and subscriber changes, and
+plan posts without their policies (PHP saves null policies and fails) go
+to PHP. Their scenarios are in
 `parity/web-writes/harbormaster-edit-forms.json` (admin's session).
+So does the header's search form (`POST /search/` with `search:primary`,
+`crates/phab-web/src/system/search.rs`): Rust jumps to applications and
+revisions, or saves the fulltext query of the viewer's scope as PHP does
+(a `search_savedquery` row, `saved_query_store.rs`) and redirects to its
+results, which PHP shows; other jumps, the search page's own posts and
+invalid CSRF tokens go to PHP. Its scenarios are in
+`parity/web-writes/search-primary-alice.json` (alice's session).
 So do the posts editing and removing a revision comment
 (`/transactions/edit|remove/PHID-XACT-DREV-.../`, `comment_edit.rs`) and
 the inline comment editor's operations which don't render
