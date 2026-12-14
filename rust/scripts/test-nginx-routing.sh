@@ -374,6 +374,8 @@ check "attaching files goes to PHP" "php /file/ui/curtain/attach/PHID-DREV-abc/P
 check "the notification menu goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/notification/panel/"
 check "marking notifications read goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/notification/clear/"
 check "flagging goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/flag/edit/PHID-DREV-abc/"
+check "approvals go to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/people/approve/7/via/profile/"
+check "renames go to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/people/rename/7/"
 check "removing flags goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/flag/delete/1/"
 check "adjusting settings goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/settings/adjust/"
 check "the time zone goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/settings/timezone/-60/"

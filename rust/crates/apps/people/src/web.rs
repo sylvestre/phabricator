@@ -1,6 +1,7 @@
 //! The edits of the People administration dialogs
 //! (`PhabricatorPeopleDisableController`,
-//! `PhabricatorPeopleEmpowerController`), through [`crate::editor`] with a
+//! `PhabricatorPeopleEmpowerController`, `PhabricatorPeopleApproveController`,
+//! `PhabricatorPeopleRenameController`), through [`crate::editor`] with a
 //! web content source.
 //!
 //! An edit is planned first ([`plan()`]): the checks of the editor and its
@@ -57,7 +58,7 @@ pub async fn load(database: &Database, id: i64) -> Result<Option<User>, MethodEr
 }
 
 /// The edit of one dialog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Edit {
     /// "Disable User" / "Enable User": `user.disable` by the viewer.
     Disable(bool),
@@ -66,6 +67,10 @@ pub enum Edit {
     Disapprove,
     /// "Make Administrator" / "Remove Administrator": `user.admin`.
     Empower(bool),
+    /// "Approve Account": `user.approve`, which mails the user.
+    Approve,
+    /// "Rename User": `user.rename`, which mails the user.
+    Rename(String),
 }
 
 /// A planned edit, to [`write()`].
@@ -78,12 +83,14 @@ pub async fn plan(
     request: &ApiRequest<'_>,
     user: User,
     edit: Edit,
-) -> Result<Result<Plan, Vec<&'static str>>, MethodError> {
+) -> Result<Result<Plan, Vec<String>>, MethodError> {
     editor::check_environment(request).await?;
     let (change, source) = match edit {
         Edit::Disable(disabled) => (Change::Disabled(disabled), Source::Web),
         Edit::Disapprove => (Change::Disabled(true), Source::WebOmnipotent),
         Edit::Empower(admin) => (Change::Empower(admin), Source::Web),
+        Edit::Approve => (Change::Approved(true), Source::Web),
+        Edit::Rename(name) => (Change::Rename(name), Source::Web),
     };
     Ok(editor::plan_from(request, user.0, &[change], source)
         .await?

@@ -20,10 +20,11 @@
 //! those registrations to PHP before calling [`create()`].
 
 use phab_core::{Config, Phid, PhidType, php, random};
-use phab_db::{Database, editor as db_editor, worker};
-use serde_json::{Map, Value, json};
+use phab_db::{Database, worker};
+use serde_json::json;
 
 use crate::external_account::{self, ExternalAccount};
+use crate::mail::{SERVER_NAME, Setter};
 use crate::{AuthError, User, user};
 
 /// `PhabricatorUser::MAXIMUM_USERNAME_LENGTH`.
@@ -34,12 +35,6 @@ const MAX_ADDRESS_LENGTH: usize = 128;
 const EMAIL_PHID_TYPE: PhidType = PhidType::new(*b"EADR");
 /// `PhabricatorWorker::PRIORITY_INDEX`.
 const PRIORITY_INDEX: i64 = 3500;
-/// `PhabricatorMetaMTAMailHasRecipientEdgeType::EDGECONST`.
-const MAIL_HAS_RECIPIENT: i64 = 57;
-/// `PhabricatorMailOutboundStatus::STATUS_QUEUE`.
-const MAIL_STATUS_QUEUE: &str = "queued";
-/// `PlatformSymbols::getPlatformServerName()`.
-const SERVER_NAME: &str = "Phabricator";
 
 /// `PhabricatorUser::validateUsername()`.
 pub fn is_valid_username(username: &str) -> bool {
@@ -298,69 +293,16 @@ async fn write_approval_mail(
     mail: &ApprovalMail,
     now: i64,
 ) -> Result<(), AuthError> {
-    let mut admins: Vec<&str> = Vec::new();
-    for admin in &mail.admins {
-        if !admins.contains(&admin.as_str()) {
-            admins.push(admin.as_str());
-        }
-    }
     // The constructor's parameters, then `addTos()`, `setSubject()` and
     // `setBody()`.
-    let mut parameters = Map::new();
-    parameters.insert("sensitive".to_owned(), Value::Bool(true));
-    parameters.insert("mustEncrypt".to_owned(), Value::Bool(false));
-    parameters.insert("to".to_owned(), json!(admins));
-    parameters.insert(
-        "subject".to_owned(),
-        Value::String(format!(
+    let setters = [
+        Setter::To(mail.admins.clone()),
+        Setter::Subject(format!(
             "[{SERVER_NAME}] New User \"{username}\" Awaiting Approval"
         )),
-    );
-    parameters.insert(
-        "body".to_owned(),
-        Value::String(approval_body(username, mail)),
-    );
-    let phid = Phid::generate(PhidType::MAIL, None);
-    let sql = format!(
-        "INSERT INTO {} (phid, actorPHID, parameters, status, message, relatedPHID, \
-           dateCreated, dateModified) VALUES (?, NULL, ?, ?, NULL, NULL, ?, ?)",
-        database.table("metamta", "metamta_mail"),
-    );
-    let mail_id = phab_db::sqlx::query(&sql)
-        .bind(phid.as_str())
-        .bind(php::json_encode(&php::round_trip(&Value::Object(
-            parameters,
-        ))))
-        .bind(MAIL_STATUS_QUEUE)
-        .bind(now)
-        .bind(now)
-        .execute(&mut *connection)
-        .await?
-        .last_insert_id();
-    // Users expand to themselves.
-    for (seq, admin) in (0..).zip(&admins) {
-        db_editor::insert_edge(
-            connection,
-            database,
-            (phid.as_str(), MAIL_HAS_RECIPIENT, admin),
-            seq,
-            now,
-        )
-        .await?;
-    }
-    worker::schedule_task(
-        connection,
-        database,
-        worker::Task {
-            class: "PhabricatorMetaMTAWorker",
-            data: &mail_id.to_string(),
-            priority: worker::PRIORITY_ALERTS,
-            object_phid: None,
-        },
-        now,
-    )
-    .await?;
-    Ok(())
+        Setter::Body(approval_body(username, mail)),
+    ];
+    crate::mail::queue(connection, database, &setters, now).await
 }
 
 #[cfg(test)]

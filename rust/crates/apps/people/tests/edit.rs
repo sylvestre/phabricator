@@ -16,6 +16,7 @@ const NOW: i64 = 1_700_000_000;
 
 const DATABASES: &[&str] = &[
     "user", "policy", "spaces", "conduit", "auth", "herald", "worker", "search", "project",
+    "metamta",
 ];
 
 async fn call(context: &Context, token: &str, method: &str, params: Value) -> Response {
@@ -300,14 +301,6 @@ async fn edits_users_like_php() {
     ] {
         assert_eq!(error(&context, ADMIN, "user.edit", params).await, expected);
     }
-    // Approving sends mail, rejecting is left to PHP too.
-    fallback(
-        &context,
-        ADMIN,
-        "user.edit",
-        edit(json!(3), json!([{"type": "approved", "value": true}])),
-    )
-    .await;
     // Names PHP lowercases with mbstring.
     fallback(&context, ADMIN, "user.edit", edit(json!(5), disable(true))).await;
     assert_eq!(tasks(&test_db).await, Vec::new());
@@ -534,4 +527,49 @@ async fn enables_and_disables_users_like_php() {
     assert_eq!(users(&test_db).await[3], "PHID-USER-carol 0 1700000000");
     let xactions = transactions(&test_db).await;
     assert!(xactions[1].starts_with("PHID-USER-carol user.disable true false"));
+}
+
+/// Approving a user mails them, copied to the actor
+/// (`PhabricatorUserApproveTransaction::applyExternalEffects()`), after the
+/// transaction and before the publish task.
+#[tokio::test]
+async fn approvals_mail_the_user() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let result = answer(
+        &context,
+        ADMIN,
+        "user.edit",
+        json!({"objectIdentifier": 3, "transactions": [{"type": "approved", "value": true}]}),
+    )
+    .await;
+    assert_eq!(result["transactions"].as_array().map(Vec::len), Some(1));
+    let mail = lines(
+        &test_db,
+        "SELECT CONCAT_WS(' ', parameters, status) AS line FROM `{ns}_metamta`.metamta_mail",
+    )
+    .await;
+    assert_eq!(
+        mail,
+        [concat!(
+            r#"{"sensitive":true,"mustEncrypt":false,"to":["PHID-USER-alice"],"#,
+            r#""cc":["PHID-USER-admin"],"subject":"[Phabricator] Phabricator Account \"alice\" "#,
+            r#"Approved","force":true,"body":"Your Phabricator account (alice) has been approved "#,
+            r#"by admin. You can login here:\n\n  http:\/\/phabricator.test\/\n\n"} queued"#
+        )]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT taskClass AS line FROM `{ns}_worker`.worker_activetask ORDER BY id",
+        )
+        .await,
+        [
+            "PhabricatorSearchWorker",
+            "PhabricatorMetaMTAWorker",
+            "PhabricatorApplicationTransactionPublishWorker"
+        ]
+    );
+    test_db.drop_databases().await;
 }

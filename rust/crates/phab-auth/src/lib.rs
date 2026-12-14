@@ -18,6 +18,7 @@ pub mod csrf;
 pub mod email;
 mod error;
 pub mod external_account;
+pub mod mail;
 pub mod mfa;
 pub mod oauth;
 mod outcome;

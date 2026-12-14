@@ -29,6 +29,7 @@
 //! users whose names are not printable ASCII (PHP lowercases name tokens
 //! with `mbstring`).
 
+use phab_auth::mail::{self, SERVER_NAME, Setter};
 use phab_auth::user::{is_plain, name_tokens as tokenize};
 use phab_conduit::{ApiRequest, MethodError, edit};
 use phab_core::{Phid, PhidType, php, random};
@@ -48,7 +49,7 @@ const ENGINE_KEY: &str = "people.user";
 const PRIORITY_INDEX: i64 = 3500;
 
 /// One transaction of the request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Change {
     /// `disabled`: `user.disable`.
     Disabled(bool),
@@ -57,14 +58,18 @@ pub(crate) enum Change {
     /// `user.admin` (`PhabricatorUserEmpowerTransaction`), which only the
     /// web makes.
     Empower(bool),
+    /// `user.rename` (`PhabricatorUserUsernameTransaction`), which only the
+    /// web makes: the new username.
+    Rename(String),
 }
 
 impl Change {
-    fn kind(self) -> &'static str {
+    fn kind(&self) -> &'static str {
         match self {
             Self::Disabled(_) => "user.disable",
             Self::Approved(_) => "user.approve",
             Self::Empower(_) => "user.admin",
+            Self::Rename(_) => "user.rename",
         }
     }
 }
@@ -184,8 +189,8 @@ impl EditedUser {
 struct Planned {
     phid: String,
     kind: &'static str,
-    old: bool,
-    new: bool,
+    old: serde_json::Value,
+    new: serde_json::Value,
 }
 
 /// The planned edit of one user.
@@ -196,6 +201,14 @@ pub(crate) struct Plan {
     is_disabled: bool,
     /// The new value of `isAdmin`.
     is_admin: bool,
+    /// The new value of `isApproved`.
+    is_approved: bool,
+    /// The new value of `userName`.
+    user_name: String,
+    /// The actor's username and real name, which the rename mail names.
+    actor_names: (String, String),
+    /// `getProductionURI('/')`, which the approval mail links to.
+    production_uri: Option<String>,
     source: Source,
     tokens: Vec<String>,
     transactions: Vec<Planned>,
@@ -358,7 +371,7 @@ async fn validate(
     (actor, user): (&str, &EditedUser),
     changes: &[Change],
     source: Source,
-) -> Result<Vec<&'static str>, MethodError> {
+) -> Result<Vec<String>, MethodError> {
     let is_omnipotent = source == Source::WebOmnipotent;
     let mut errors = Vec::new();
     for change in changes {
@@ -367,7 +380,7 @@ async fn validate(
             && !request.viewer.is_admin
             && !is_omnipotent
         {
-            errors.push("You must be an administrator to approve users.");
+            errors.push("You must be an administrator to approve users.".to_owned());
         }
     }
     for change in changes {
@@ -383,7 +396,7 @@ async fn validate(
                 });
             }
             if actor == user.phid {
-                errors.push("You can not enable or disable your own account.");
+                errors.push("You can not enable or disable your own account.".to_owned());
             }
         }
     }
@@ -394,11 +407,32 @@ async fn validate(
             if actor == user.phid {
                 errors.push(
                     "After a time, your efforts fail. You can not adjust your own status as an \
-                     administrator.",
+                     administrator."
+                        .to_owned(),
                 );
             }
             if !request.viewer.is_admin && !is_omnipotent {
-                errors.push("You must be an administrator to create administrators.");
+                errors.push("You must be an administrator to create administrators.".to_owned());
+            }
+        }
+    }
+    for change in changes {
+        if let Change::Rename(new) = change
+            && *new != user.user_name
+        {
+            if !request.viewer.is_admin {
+                errors.push("You must be an administrator to rename users.".to_owned());
+            }
+            if new.is_empty() {
+                errors.push("New username is required.".to_owned());
+            } else if !phab_auth::register::is_valid_username(new) {
+                errors.push(phab_auth::register::VALID_USERNAME.to_owned());
+            }
+            // Changing the letter case of one's own username is fine.
+            let found =
+                phab_auth::user::load_users_by_username(&request.context.database, &[new]).await?;
+            if found.iter().any(|other| other.phid.as_str() != user.phid) {
+                errors.push(format!("Another user already has the username \"{new}\"."));
             }
         }
     }
@@ -414,10 +448,7 @@ pub(crate) async fn plan(
 ) -> Result<Plan, MethodError> {
     match plan_from(request, user, changes, Source::Conduit).await? {
         Ok(plan) => Ok(plan),
-        Err(errors) => {
-            let errors: Vec<String> = errors.iter().map(|error| (*error).to_owned()).collect();
-            Err(edit::validation_error(&errors))
-        }
+        Err(errors) => Err(edit::validation_error(&errors)),
     }
 }
 
@@ -428,7 +459,7 @@ pub(crate) async fn plan_from(
     user: EditedUser,
     changes: &[Change],
     source: Source,
-) -> Result<Result<Plan, Vec<&'static str>>, MethodError> {
+) -> Result<Result<Plan, Vec<String>>, MethodError> {
     let database = &request.context.database;
     let actor = request
         .viewer
@@ -464,19 +495,23 @@ pub(crate) async fn plan_from(
     let mut transactions = Vec::new();
     let mut is_disabled = user.is_disabled;
     let mut is_admin = user.is_admin;
+    let mut is_approved = user.is_approved;
+    let mut user_name = user.user_name.clone();
     for change in changes {
-        let (old, new) = match *change {
-            Change::Disabled(disabled) => (user.is_disabled, disabled),
-            Change::Approved(approved) => (user.is_approved, approved),
-            Change::Empower(admin) => (user.is_admin, admin),
+        let (old, new) = match change {
+            Change::Disabled(disabled) => (json!(user.is_disabled), json!(disabled)),
+            Change::Approved(approved) => (json!(user.is_approved), json!(approved)),
+            Change::Empower(admin) => (json!(user.is_admin), json!(admin)),
+            Change::Rename(name) => (json!(user.user_name), json!(name)),
         };
         if old == new {
             continue;
         }
         match change {
-            Change::Disabled(_) => is_disabled = new,
-            Change::Empower(_) => is_admin = new,
-            Change::Approved(_) => return Err(unsupported("approvals, which send mail")),
+            Change::Disabled(disabled) => is_disabled = *disabled,
+            Change::Empower(admin) => is_admin = *admin,
+            Change::Approved(approved) => is_approved = *approved,
+            Change::Rename(name) => user_name.clone_from(name),
         }
         transactions.push(Planned {
             phid: Phid::generate(PhidType::TRANSACTION, Some(PhidType::USER)).into_string(),
@@ -485,22 +520,38 @@ pub(crate) async fn plan_from(
             new,
         });
     }
+    let sends_mail = transactions
+        .iter()
+        .any(|planned| matches!(planned.kind, "user.approve" | "user.rename"));
+    let production_uri = phab_auth::register::production_uri(&request.context.config, "/");
+    if sends_mail && production_uri.is_none() {
+        return Err(unsupported("mail with a phabricator.production-uri"));
+    }
+    let actor_names = match &request.user {
+        Some(actor) => (actor.user_name.clone(), actor.real_name.clone()),
+        None if !sends_mail => (String::new(), String::new()),
+        None => return Err(unsupported("mail of edits without an acting user")),
+    };
 
     if !user.has_certificate || !user.has_secret {
         return Err(unsupported(
             "users without a conduit certificate or account secret",
         ));
     }
-    if !is_plain(&user.user_name) || !is_plain(&user.real_name) {
+    if !is_plain(&user_name) || !is_plain(&user.real_name) {
         return Err(unsupported("users whose names aren't printable ASCII"));
     }
-    let tokens = tokenize(&format!("{} {}", user.user_name, user.real_name));
+    let tokens = tokenize(&format!("{user_name} {}", user.real_name));
     let herald_header = saved_header(database, &user.phid).await?;
     Ok(Ok(Plan {
         actor,
         user,
         is_disabled,
         is_admin,
+        is_approved,
+        user_name,
+        actor_names,
+        production_uri,
         source,
         tokens,
         transactions,
@@ -554,11 +605,14 @@ pub(crate) async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), M
 
     // PhabricatorUser::save(): Lisk saves every column; only these change.
     phab_db::sqlx::query(&format!(
-        "UPDATE {} SET isDisabled = ?, isAdmin = ?, dateModified = ? WHERE id = ?",
+        "UPDATE {} SET userName = ?, isDisabled = ?, isAdmin = ?, isApproved = ?, \
+         dateModified = ? WHERE id = ?",
         database.table("user", "user")
     ))
+    .bind(&plan.user_name)
     .bind(plan.is_disabled)
     .bind(plan.is_admin)
+    .bind(plan.is_approved)
     .bind(now)
     .bind(user.id)
     .execute(&mut *connection)
@@ -596,8 +650,8 @@ pub(crate) async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), M
     let metadata = php::json_encode(&json!({"core.groupID": plan.group_id}));
     for planned in &plan.transactions {
         let (old, new) = (
-            json!(planned.old).to_string(),
-            json!(planned.new).to_string(),
+            php::json_encode(&planned.old),
+            php::json_encode(&planned.new),
         );
         let row = TransactionRow {
             phid: &planned.phid,
@@ -617,6 +671,15 @@ pub(crate) async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), M
         db_editor::insert_transaction_as(connection, &table, row, edit_policy, now).await?;
     }
 
+    // applyExternalEffects(), in the transactions' order.
+    for planned in &plan.transactions {
+        match planned.kind {
+            "user.approve" => approval_mail(connection, database, plan, now).await?,
+            "user.rename" => rename_effects(connection, request, plan, planned).await?,
+            _ => {}
+        }
+    }
+
     let data = worker_data(plan);
     let publish_task = worker::Task {
         class: "PhabricatorApplicationTransactionPublishWorker",
@@ -627,6 +690,78 @@ pub(crate) async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), M
     worker::schedule_task(connection, database, publish_task, now).await?;
     transaction.commit().await?;
     Ok(())
+}
+
+/// `PhabricatorUserApproveTransaction::applyExternalEffects()`: the mail
+/// to the user, copied to the actor, whatever the new value.
+async fn approval_mail(
+    connection: &mut phab_db::sqlx::MySqlConnection,
+    database: &Database,
+    plan: &Plan,
+    now: i64,
+) -> Result<(), MethodError> {
+    let username = &plan.user_name;
+    let actor_username = &plan.actor_names.0;
+    let title = format!("{SERVER_NAME} Account \"{username}\" Approved");
+    let body = format!(
+        "Your {SERVER_NAME} account ({username}) has been approved by {actor_username}. You \
+         can login here:\n\n  {}\n\n",
+        plan.production_uri.as_deref().unwrap_or_default()
+    );
+    let setters = [
+        Setter::To(vec![Phid::new(plan.user.phid.as_str())]),
+        Setter::Cc(vec![Phid::new(plan.actor.as_str())]),
+        Setter::Subject(format!("[{SERVER_NAME}] {title}")),
+        Setter::Force(true),
+        Setter::Body(body),
+    ];
+    mail::queue(connection, database, &setters, now)
+        .await
+        .map_err(MethodError::internal)
+}
+
+/// `PhabricatorAuthSSHKeyQuery::AUTHSTRUCT_CACHEKEY`.
+const SSH_AUTHSTRUCT_KEY: &str = "ssh.authstruct";
+
+/// `PhabricatorUserUsernameTransaction::applyExternalEffects()`: the SSH
+/// key cache dirtied (`deleteSSHKeyCache()`, the mutable cache's
+/// `cache_general` row), then the mail of `PhabricatorPeopleUsernameMailEngine`.
+async fn rename_effects(
+    connection: &mut phab_db::sqlx::MySqlConnection,
+    request: &ApiRequest<'_>,
+    plan: &Plan,
+    planned: &Planned,
+) -> Result<(), MethodError> {
+    let database = &request.context.database;
+    let namespace = match request.context.config.value("phabricator.cache-namespace") {
+        None => "phabricator".to_owned(),
+        Some(serde_json::Value::String(namespace)) if !namespace.is_empty() => namespace.clone(),
+        Some(_) => return Err(unsupported("an unusual cache namespace")),
+    };
+    let key = format!("{namespace}:{SSH_AUTHSTRUCT_KEY}");
+    phab_db::sqlx::query(&format!(
+        "DELETE FROM {} WHERE cacheKeyHash IN (?)",
+        database.table("cache", "cache_general")
+    ))
+    .bind(phab_core::hash::digest_for_index(key.as_bytes()))
+    .execute(&mut *connection)
+    .await?;
+    let (sender, sender_real_name) = &plan.actor_names;
+    let old = planned.old.as_str().unwrap_or_default();
+    let new = planned.new.as_str().unwrap_or_default();
+    let body = format!(
+        "{sender} ({sender_real_name}) has changed your {SERVER_NAME} username.\n\n  Old \
+         Username: {old}\n  New Username: {new}\n"
+    );
+    let setters = [
+        Setter::Subject(format!("[{SERVER_NAME}] Username Changed")),
+        Setter::Body(body),
+        Setter::To(vec![Phid::new(plan.user.phid.as_str())]),
+        Setter::Force(true),
+    ];
+    mail::queue(connection, database, &setters, request.now)
+        .await
+        .map_err(MethodError::internal)
 }
 
 #[cfg(test)]

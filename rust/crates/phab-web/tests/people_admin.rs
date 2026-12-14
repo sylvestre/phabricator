@@ -91,6 +91,8 @@ async fn setup() -> Option<TestDatabase> {
         "file",
         "project",
         "application",
+        "metamta",
+        "cache",
     ])
     .await?;
     test_db
@@ -339,7 +341,7 @@ async fn approvals(test_db: &TestDatabase) {
     assert!(page.contains("Disable <strong>dave</strong>?"), "{page}");
     assert!(page.contains("href=\"/people/query/approval/\""), "{page}");
 
-    // Approving: for administrators, and the post is PHP's (mail).
+    // Approving: for administrators; the post mails the user.
     let (status, _) = get(test_db, ALICE, "/people/approve/4/").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let page = dialog(test_db, ROOT, "/people/approve/4/via/profile/").await;
@@ -348,8 +350,6 @@ async fn approvals(test_db: &TestDatabase) {
     assert!(page.contains("href=\"/people/manage/4/\""), "{page}");
     let page = dialog(test_db, ROOT, "/people/approve/4/").await;
     assert!(page.contains("href=\"/people/query/approval/\""), "{page}");
-    let response = post(test_db, ROOT, "/people/approve/4/", &[]).await;
-    assert_eq!(fallback_reason(&response), "approvals, which send mail");
     let page = dialog(test_db, ROOT, "/people/approve/3/").await;
     assert!(page.contains("Already Approved"), "{page}");
 
@@ -365,6 +365,41 @@ async fn approvals(test_db: &TestDatabase) {
         vec![format!(
             r#"user.disable false true {{"core.groupID":"G"}} PHID-USER-root {WEB_SOURCE}"#
         )]
+    );
+}
+
+/// The mail rows: parameters and recipients.
+async fn mails(test_db: &TestDatabase) -> Vec<String> {
+    lines(
+        test_db,
+        "SELECT CONCAT_WS(' ', m.parameters, m.status, \
+           (SELECT GROUP_CONCAT(e.dst ORDER BY e.seq) FROM `{ns}_metamta`.edge e \
+            WHERE e.src = m.phid AND e.type = 57)) AS line \
+         FROM `{ns}_metamta`.metamta_mail m ORDER BY m.id",
+    )
+    .await
+}
+
+async fn approving(test_db: &TestDatabase) {
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isApproved = 0, isDisabled = 0 WHERE id = 4")
+        .await;
+    let response = post(test_db, ROOT, "/people/approve/4/via/profile/", &[]).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/people/manage/4/"
+    );
+    assert_eq!(flags(test_db, 4).await, "0 0 1");
+    assert_eq!(
+        transactions(test_db, "PHID-USER-dave")
+            .await
+            .last()
+            .unwrap(),
+        "user.approve false true {\"core.groupID\":\"G\"} PHID-USER-root {\"source\":\"web\",\"params\":[]}"
+    );
+    assert_eq!(
+        mails(test_db).await.last().unwrap(),
+        "{\"sensitive\":true,\"mustEncrypt\":false,\"to\":[\"PHID-USER-dave\"],\"cc\":[\"PHID-USER-root\"],\"subject\":\"[Phabricator] Phabricator Account \\\"dave\\\" Approved\",\"force\":true,\"body\":\"Your Phabricator account (dave) has been approved by root. You can login here:\\n\\n  http:\\/\\/phabricator.test\\/\\n\\n\"} queued PHID-USER-dave,PHID-USER-root"
     );
 }
 
@@ -452,6 +487,7 @@ async fn renaming(test_db: &TestDatabase) {
     assert!(text(response).await.contains("New username is required."));
     let response = post(test_db, ROOT, "/people/rename/3/", &[("username", "carol")]).await;
     assert_eq!(fallback_reason(&response), "edits without effect");
+    // Renames try MFA: Root's factor (from `empowering()`) is a prompt.
     let response = post(
         test_db,
         ROOT,
@@ -459,7 +495,39 @@ async fn renaming(test_db: &TestDatabase) {
         &[("username", "caroline")],
     )
     .await;
-    assert_eq!(fallback_reason(&response), "renames, which send mail");
+    assert_eq!(fallback_reason(&response), "a multi-factor prompt");
+    test_db
+        .execute("DELETE FROM `{ns}_auth`.auth_factorconfig")
+        .await;
+    let response = post(
+        test_db,
+        ROOT,
+        "/people/rename/3/",
+        &[("username", "caroline")],
+    )
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/people/manage/3/"
+    );
+    assert_eq!(
+        transactions(test_db, "PHID-USER-carol")
+            .await
+            .last()
+            .unwrap(),
+        "user.rename \"carol\" \"caroline\" {\"core.groupID\":\"G\"} PHID-USER-root {\"source\":\"web\",\"params\":[]}"
+    );
+    assert_eq!(
+        mails(test_db).await.last().unwrap(),
+        "{\"sensitive\":true,\"mustEncrypt\":false,\"subject\":\"[Phabricator] Username Changed\",\"body\":\"root (Root) has changed your Phabricator username.\\n\\n  Old Username: carol\\n  New Username: caroline\\n\",\"to\":[\"PHID-USER-carol\"],\"force\":true} queued PHID-USER-carol"
+    );
+    let tokens = lines(
+        test_db,
+        "SELECT GROUP_CONCAT(token ORDER BY token) AS line FROM `{ns}_user`.user_nametoken \
+         WHERE userID = 3",
+    )
+    .await;
+    assert_eq!(tokens, ["carol,caroline"]);
     let response = post(test_db, ALICE, "/people/rename/3/", &[("username", "x")]).await;
     assert_eq!(response.status(), StatusCode::OK);
 }
@@ -490,6 +558,7 @@ async fn people_admin_dialogs() {
     };
     disabling(&test_db).await;
     approvals(&test_db).await;
+    approving(&test_db).await;
     empowering(&test_db).await;
     renaming(&test_db).await;
     profiles(&test_db).await;
