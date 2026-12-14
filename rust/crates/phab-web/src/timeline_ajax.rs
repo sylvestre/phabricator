@@ -1,0 +1,123 @@
+//! `/transactions/showolder/<phid>/`
+//! (`PhabricatorApplicationTransactionShowOlderController`): the older
+//! events of a timeline, which PHP's pages load when the viewer clicks
+//! "Show Older Changes" (`phabricator-show-older-transactions`), as an
+//! Ajax answer (`AphrontAjaxResponse`) byte for byte with PHP's.
+//!
+//! Ported: revisions, with the revision page's timeline
+//! (`revision_view::timeline`). Left to PHP (`421`): other objects,
+//! objects which don't load or the viewer can't see (PHP's 404), pages
+//! before a cursor (`before`) or of more than a page of transactions,
+//! requests without the quote target the pages send, view data unlike the
+//! revision page's, what the timeline leaves to PHP, and viewers whose
+//! resources PHP serves otherwise.
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::HeaderMap;
+use axum::response::Response;
+use phab_app_differential::storage;
+use phab_core::Phid;
+use phab_policy::application;
+use serde_json::{Value, json};
+
+use crate::error::PageError;
+use crate::state::WebState;
+use crate::viewer::WebUser;
+
+/// `GET` or `POST /transactions/showolder/<phid>/`.
+pub(crate) async fn show_older<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(phid): Path<String>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let parameters = crate::datasource::parameters(query.as_deref(), &body);
+    if parameters.contains_key("__quicksand__") {
+        return Err(PageError::Fallback("Quicksand requests"));
+    }
+    if !phid.starts_with("PHID-DREV-") {
+        return Err(PageError::Fallback("timelines of objects not ported"));
+    }
+    viewer
+        .require_application(state, application::DIFFERENTIAL)
+        .await?;
+    // `AphrontCursorPagerView::readFromRequest()`.
+    if parameters
+        .get("before")
+        .is_some_and(|before| !before.is_empty())
+    {
+        return Err(PageError::Fallback("pages of newer transactions"));
+    }
+    let after = match parameters.get("after").map(String::as_str) {
+        None | Some("") => None,
+        Some(text) if text.len() < 10 && text.bytes().all(|byte| byte.is_ascii_digit()) => Some(
+            text.parse::<i64>()
+                .map_err(|_| PageError::Fallback("unusual cursors"))?,
+        ),
+        Some(_) => return Err(PageError::Fallback("unusual cursors")),
+    };
+    let (Some(quote_target), Some(quote_ref)) =
+        (parameters.get("quoteTargetID"), parameters.get("quoteRef"))
+    else {
+        return Err(PageError::Fallback("timelines without quote targets"));
+    };
+    // `phutil_json_decode()`; PHP fails on the empty view data it falls
+    // back to.
+    let view_data: Value = parameters
+        .get("viewData")
+        .and_then(|text| serde_json::from_str(text).ok())
+        .filter(Value::is_object)
+        .ok_or(PageError::Fallback("unusual view data"))?;
+    let block = crate::hovercard::metadata_block(parameters.get("__metablock__"))?;
+    // The language and the postprocessor of the answer's resources.
+    crate::hovercard::viewer_time_zone(state, &viewer).await?;
+
+    let database = state.database();
+    let found = storage::load_revisions(database, &[Phid::new(&phid)])
+        .await?
+        .pop()
+        .ok_or(PageError::Fallback("objects which don't load"))?;
+    let revision = storage::visible_revisions(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        vec![found],
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?
+    .pop()
+    .ok_or(PageError::Fallback("objects which don't load"))?;
+
+    let mut resources = crate::phui::Resources::new(block);
+    let timeline = crate::revision_view::older_events(
+        state,
+        &viewer,
+        &headers,
+        (&revision, &view_data),
+        (after, (quote_target.as_str(), quote_ref.as_str())),
+        &mut resources,
+    )
+    .await?;
+    let map =
+        crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
+    let answer = resources
+        .ajax_answer(
+            &map,
+            state.config(),
+            "default",
+            json!({ "timeline": timeline }),
+        )
+        .ok_or(PageError::Fallback("resources Rust can't find"))?;
+    let body = format!(
+        "for (;;);{}",
+        phab_conduit::json::encode(&Value::Object(answer))
+    );
+    Ok(crate::datasource::ajax_response(state, &headers, body))
+}

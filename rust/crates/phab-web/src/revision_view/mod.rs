@@ -476,6 +476,65 @@ impl Handles {
 }
 
 /// Loads the handles of `phids`: users (with their cached pictures),
+/// The events of `/transactions/showolder/` for a revision
+/// (`PhabricatorApplicationTransactionShowOlderController`): the
+/// transactions before `after`, drawn as the revision page's timeline
+/// draws them without hiding (`buildPHUITimelineView(false)`), for the
+/// sides the page's view data names (`DifferentialRevisionTimelineEngine`).
+/// View data unlike the revision page's for those diffs, and more than a
+/// page of older transactions, go to PHP.
+pub(crate) async fn older_events<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (revision, view_data): (&Revision, &Value),
+    (after, quote): (Option<i64>, (&str, &str)),
+    resources: &mut Resources,
+) -> Result<String, PageError> {
+    let unusual = || PageError::Fallback("unusual view data");
+    let side = |key: &str| -> Option<i64> {
+        match view_data.get(key)? {
+            Value::String(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => {
+                text.parse().ok()
+            }
+            Value::Number(number) => number.as_i64(),
+            _ => None,
+        }
+    };
+    let (Some(left_id), Some(right_id)) = (side("left"), side("right")) else {
+        return Err(unusual());
+    };
+    let diffs = load_diffs(state, revision.id).await?;
+    let find = |id: i64| diffs.iter().find(|diff| diff.id == id).ok_or_else(unusual);
+    let (left, right) = (find(left_id)?, find(right_id)?);
+    let comparison = if left.id == right.id {
+        versus::Comparison::alone(contents::load_changesets(state, right.id).await?)
+    } else {
+        versus::compare(
+            state,
+            viewer,
+            &revision.phid,
+            (right, contents::load_changesets(state, right.id).await?),
+            (left, contents::load_changesets(state, left.id).await?),
+        )
+        .await?
+    };
+    if comparison.view_data(left.id, right.id) != *view_data {
+        return Err(unusual());
+    }
+    let timeline = timeline::load_page(
+        state,
+        viewer,
+        revision,
+        ((left, right), &comparison),
+        timeline::Page::Older(after),
+    )
+    .await?;
+    let handles = load_handles(state, viewer, &timeline.handles()).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    timeline.render_older(resources, &handles, &chrome, quote)
+}
+
 /// projects, applications, diffs and revisions.
 #[expect(clippy::too_many_lines, reason = "one query per kind of handle")]
 pub(crate) async fn load_handles<S: WebState>(

@@ -11,7 +11,8 @@ use crate::{
     login, mute, notification_panel, notifications, opt_in, people, people_admin, people_lists,
     people_logs, policy_edit, preview, profile_menu, project_edit, project_manage, project_members,
     projects, queue, relationships, review_helper, revision, revision_edit, revision_pages,
-    saved_queries, settings, style, subscriptions, transactions, typeahead, web_edit,
+    saved_queries, settings, style, subscriptions, timeline_ajax, transactions, typeahead,
+    web_edit,
 };
 
 /// The login, registration and account linking pages (W7).
@@ -560,6 +561,10 @@ fn transaction_routes<S: WebState>() -> Router<Arc<S>> {
         .route(
             "/transactions/remarkuppreview/",
             routing::get(preview::php::transaction::<S>).post(preview::php::transaction::<S>),
+        )
+        .route(
+            "/transactions/showolder/{phid}/",
+            routing::get(timeline_ajax::show_older::<S>).post(timeline_ajax::show_older::<S>),
         )
         .route(
             "/transactions/detail/{phid}/",

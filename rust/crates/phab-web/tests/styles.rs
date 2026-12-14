@@ -1745,6 +1745,64 @@ async fn the_revision_page_hides_what_came_before_the_viewers_comment() {
     );
     assert!(!page.contains("created this revision."), "{page}");
     assert!(page.contains("<p>Fifth.</p>"), "{page}");
+
+    // "Show Older Changes" (`/transactions/showolder/`): the hidden events,
+    // with the page's view data, as an Ajax answer without spacers around.
+    let marker = "&quot;viewData&quot;:";
+    let start = page.find(marker).unwrap() + marker.len();
+    let end = start + page[start..].find('}').unwrap() + 1;
+    let view_data = page[start..end].replace("&quot;", "\"");
+    let query = |extra: &str| {
+        format!(
+            "/transactions/showolder/PHID-DREV-two/?{extra}viewData={}&__ajax__=1",
+            form_urlencoded::byte_serialize(view_data.as_bytes()).collect::<String>()
+        )
+    };
+    let older = text(
+        get(
+            &test_db,
+            &query("after=32&quoteTargetID=UQ0_2&quoteRef=D2&"),
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    assert!(older.starts_with(r#"for (;;);{"error":null,"payload":{"timeline":"#), "{older}");
+    assert!(older.contains("created this revision."), "{older}");
+    assert!(!older.contains("Fifth."), "{older}");
+    assert!(!older.contains("phui-timeline-older-transactions-are-hidden"), "{older}");
+    for (path, reason) in [
+        (query("after=32&"), "timelines without quote targets"),
+        (
+            query("before=32&quoteTargetID=UQ0_2&quoteRef=D2&"),
+            "pages of newer transactions",
+        ),
+        (
+            query("after=9999&quoteTargetID=UQ0_2&quoteRef=D2&"),
+            "cursors of other transactions",
+        ),
+        (
+            "/transactions/showolder/PHID-DREV-two/?quoteTargetID=UQ0_2&quoteRef=D2&viewData=x"
+                .to_owned(),
+            "unusual view data",
+        ),
+        (
+            "/transactions/showolder/PHID-DREV-two/?quoteTargetID=UQ0_2&quoteRef=D2&\
+             viewData=%7B%22left%22%3A%221%22%7D"
+                .to_owned(),
+            "unusual view data",
+        ),
+        (
+            "/transactions/showolder/PHID-PROJ-one/?quoteTargetID=&quoteRef=&viewData=%7B%7D"
+                .to_owned(),
+            "timelines of objects not ported",
+        ),
+    ] {
+        let response = get(&test_db, &path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    let response = get(&test_db, &query("quoteTargetID=UQ0_2&quoteRef=D2&"), None).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     test_db.drop_databases().await;
 }
 

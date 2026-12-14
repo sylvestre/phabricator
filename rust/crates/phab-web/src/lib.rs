@@ -98,6 +98,7 @@ mod syntax;
 mod system;
 mod time;
 mod timeline;
+mod timeline_ajax;
 mod transactions;
 mod typeahead;
 mod viewer;

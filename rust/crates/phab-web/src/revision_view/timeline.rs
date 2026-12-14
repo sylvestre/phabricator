@@ -1054,27 +1054,76 @@ fn build_groups(
     Ok((groups, shown_from))
 }
 
+/// The transactions a timeline shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Page {
+    /// The revision page's: every transaction, the groups before the
+    /// viewer's latest comment hidden.
+    Revision,
+    /// `/transactions/showolder/`'s (`AphrontCursorPagerView`): the
+    /// transactions before this ID (all of them without one), without
+    /// hiding.
+    Older(Option<i64>),
+}
+
 /// Loads the transactions, their comments and inline comments.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the query, the hiding and the grouping, in PHP's order"
-)]
 pub(super) async fn load<S: WebState>(
     state: &S,
     viewer: &WebUser,
     revision: &Revision,
-    (left, right): (&DiffRow, &DiffRow),
+    sides: (&DiffRow, &DiffRow),
     comparison: &super::versus::Comparison,
 ) -> Result<Timeline, PageError> {
+    load_page(state, viewer, revision, (sides, comparison), Page::Revision).await
+}
+
+/// [`load()`] of a page of the timeline.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the query, the hiding and the grouping, in PHP's order"
+)]
+pub(super) async fn load_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Revision,
+    ((left, right), comparison): ((&DiffRow, &DiffRow), &super::versus::Comparison),
+    page: Page,
+) -> Result<Timeline, PageError> {
     let database = state.database();
+    let before = match page {
+        Page::Older(Some(_)) => " AND id < ?",
+        Page::Older(None) | Page::Revision => "",
+    };
     let sql = format!(
         "SELECT id, phid, authorPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
            transactionType, oldValue, newValue, contentSource, metadata, dateCreated \
-         FROM {} WHERE objectPHID = ? ORDER BY id",
+         FROM {} WHERE objectPHID = ?{before} ORDER BY id",
         database.table("differential", "differential_transaction")
     );
-    let found = phab_db::sqlx::query(&sql)
-        .bind(revision.phid.as_str())
+    let mut query = phab_db::sqlx::query(&sql).bind(revision.phid.as_str());
+    if let Page::Older(Some(after)) = page {
+        // The pager loads the transaction of its cursor, as the viewer
+        // (`newInternalCursorFromExternalCursor()`): PHP fails or raises
+        // the policy exception of its object when it doesn't load; the
+        // pages' cursors are transactions of the revision.
+        let cursor = format!(
+            "SELECT viewPolicy FROM {} WHERE id = ? AND objectPHID = ?",
+            database.table("differential", "differential_transaction")
+        );
+        let found = phab_db::sqlx::query(&cursor)
+            .bind(after)
+            .bind(revision.phid.as_str())
+            .fetch_optional(database.pool())
+            .await
+            .map_err(DbError::from)?;
+        match found {
+            Some(row) if matches!(rows::text(&row, "viewPolicy")?.as_str(), "public" | "users") => {
+            }
+            _ => return Err(PageError::Fallback("cursors of other transactions")),
+        }
+        query = query.bind(after);
+    }
+    let found = query
         .fetch_all(database.pool())
         .await
         .map_err(DbError::from)?;
@@ -1332,7 +1381,8 @@ pub(super) async fn load<S: WebState>(
         }
     }
 
-    let (groups, shown_from) = build_groups(&loaded, Some(&viewer.user.phid))?;
+    let hiding = (page == Page::Revision).then_some(&viewer.user.phid);
+    let (groups, shown_from) = build_groups(&loaded, hiding)?;
     // The pager's next page starts at the first transaction shown.
     let hidden = shown_from.map(|index| {
         let first: &Event = &groups[index][0];
@@ -1558,6 +1608,38 @@ impl Timeline {
             .iter()
             .map(|events| self.render_event(resources, handles, None, "", "", events))
             .collect())
+    }
+
+    /// `PHUITimelineView::buildEvents()` of a page without hiding or
+    /// spacers around it (`/transactions/showolder/`): the events, with
+    /// spacers between them, or a spacer alone.
+    pub(super) fn render_older(
+        &self,
+        resources: &mut Resources,
+        handles: &Handles,
+        chrome: &Chrome,
+        (quote_target, quote_ref): (&str, &str),
+    ) -> Result<String, PageError> {
+        let built = self.build_events(resources, handles)?;
+        resources.require("phui-timeline-view-css");
+        let spacer = div("phui-timeline-event-view phui-timeline-spacer", "");
+        let rendered: Vec<String> = built
+            .iter()
+            .map(|events| {
+                self.render_event(
+                    resources,
+                    handles,
+                    Some(chrome),
+                    quote_target,
+                    quote_ref,
+                    events,
+                )
+            })
+            .collect();
+        if rendered.is_empty() {
+            return Ok(spacer);
+        }
+        Ok(rendered.join(&spacer))
     }
 
     /// `PhabricatorApplicationTransactionView::render()`.
