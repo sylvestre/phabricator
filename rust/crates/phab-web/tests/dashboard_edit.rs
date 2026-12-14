@@ -1269,3 +1269,84 @@ async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Req
     );
     request
 }
+
+#[tokio::test]
+async fn dashboards_are_installed_on_menus_from_the_web() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // The dialogs are PHP's.
+    for path in [
+        "/dashboard/install/1/",
+        "/dashboard/install/1/home/",
+        "/dashboard/install/1/home/personal/",
+    ] {
+        assert_eq!(
+            fallback_reason(&get(&test_db, path).await),
+            if path == "/dashboard/install/1/" {
+                "the workflow menu of installing dashboards"
+            } else {
+                "the dialogs of installing dashboards"
+            },
+            "{path}"
+        );
+    }
+    let response = post(&test_db, "/dashboard/install/1/home/personal/", &[]).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/home/menu/view/4/"
+    );
+    // Bob can't edit portal 2, nor the global home menu.
+    for (path, reason) in [
+        (
+            "/dashboard/install/1/portal/2/",
+            "objects the viewer can't edit",
+        ),
+        (
+            "/dashboard/install/1/home/global/",
+            "the dialog of viewers who can't install on global menus",
+        ),
+        (
+            "/dashboard/install/1/portal/1/",
+            "the confirmation of installing dashboards",
+        ),
+    ] {
+        assert_eq!(
+            fallback_reason(&post(&test_db, path, &[]).await),
+            reason,
+            "{path}"
+        );
+    }
+    let confirmed = [("confirm", "1"), ("target", "PHID-PRTL-1")];
+    let response = post(&test_db, "/dashboard/install/2/portal/", &confirmed).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/portal/view/1/view/5/"
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', id, profilePHID, menuItemKey, IFNULL(builtinKey, '-'), \
+               IFNULL(menuItemOrder, '-'), visibility, IFNULL(customPHID, '-'), \
+               menuItemProperties) AS line \
+             FROM `{ns}_search`.search_profilepanelconfiguration WHERE id > 3 ORDER BY id",
+        )
+        .await,
+        [
+            "4 PHID-APPS-PhabricatorHomeApplication dashboard - - visible PHID-USER-bob \
+             {\"dashboardPHID\":\"PHID-DSHB-1\"}",
+            "5 PHID-PRTL-1 dashboard - - visible - {\"dashboardPHID\":\"PHID-DSHB-2\"}",
+        ]
+    );
+    // No transaction, one publish task each.
+    assert_eq!(item_transactions(&test_db).await, Vec::<String>::new());
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_worker`.worker_activetask",
+        )
+        .await,
+        ["2"]
+    );
+    test_db.drop_databases().await;
+}

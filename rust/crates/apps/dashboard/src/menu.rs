@@ -765,6 +765,41 @@ pub async fn save_form(
     Ok(id)
 }
 
+/// `PhabricatorDashboardInstallWorkflow::installDashboard()`: a new
+/// `dashboard` item (`initializeNewItem()`, visible, without order) with
+/// the `dashboardPHID` property, saved by `PhabricatorProfileMenuEditor`
+/// without transactions (`setContinueOnNoEffect(true)`,
+/// `setContinueOnMissingFields(true)`), acting as `actor` from `source`;
+/// the publish task follows. `item` is the new item. Returns its ID.
+///
+/// # Errors
+///
+/// Database failures.
+pub async fn install(
+    database: &Database,
+    item: &MenuItem,
+    (actor, source): (&str, &'static str),
+    now: i64,
+) -> Result<i64, phab_conduit::MethodError> {
+    let mut transaction = database.pool().begin().await?;
+    let values = (item.order, item.visibility.as_str(), &item.properties);
+    let (id, phid) = insert_item(&mut transaction, database, item, values, now).await?;
+    let mut publication = phab_conduit::edit::Publication::new(
+        database,
+        actor.to_owned(),
+        phid.as_str().to_owned(),
+        Vec::new(),
+    )
+    .await?;
+    publication.content_source = source;
+    publication.is_new_object = true;
+    publication
+        .schedule(&mut transaction, database, now)
+        .await?;
+    transaction.commit().await?;
+    Ok(id)
+}
+
 /// `$configuration->delete()`: the row only, without transactions.
 ///
 /// # Errors
