@@ -43,6 +43,8 @@ use phab_app_people::web::{self as people, Edit, User};
 use phab_policy::application;
 use serde_json::Map;
 
+use phab_auth::mail::{SERVER_NAME, Setter};
+
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
@@ -578,6 +580,327 @@ pub(crate) async fn rename<S: WebState>(
     Ok(dialog.render(state, &viewer, &uri))
 }
 
+/// `GET|POST /people/delete/{id}/`: PHP's dialog, which only says how to
+/// destroy the user from the command line; nothing is written.
+pub(crate) async fn delete<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<i64>,
+    uri: Uri,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer
+        .require_application(state, application::PEOPLE)
+        .await?;
+    require_admin(&viewer)?;
+    let user = load_user(state, id).await?;
+    let command = format!(
+        "phabricator/ $ ./bin/remove destroy {}",
+        crate::diffusion::uris::readable_argument(&format!("@{}", user.user_name()))
+    );
+    let mut dialog = Dialog::new("Delete User", format!("/people/manage/{id}/"))
+        .text("To permanently destroy this user, run this command from the command line:")
+        .cancel_label("Close");
+    // `appendCommand()`.
+    dialog
+        .paragraphs_html
+        .push(format!("<tt>{}</tt>", escape(&command)));
+    let doc_uri = "https://secure.phabricator.com/diviner/find/?name=Permanently%20Destroying%20Data&type=article&jump=1";
+    dialog = dialog.text(
+        "Unless you have a very good reason to delete this user, consider disabling them \
+         instead.",
+    );
+    dialog.paragraphs_html.push(format!(
+        "Users can not be permanently destroyed from the web interface. See <a href=\"{}\" \
+         target=\"_blank\">Permanently Destroying Data</a> in the documentation for more \
+         information.",
+        escape(doc_uri)
+    ));
+    Ok(dialog.render(state, &viewer, &uri))
+}
+
+/// `PhabricatorAuthWelcomeMailMessageType::MESSAGEKEY`.
+const WELCOME_MAIL_MESSAGE: &str = "mail.welcome";
+
+/// The recipient of a welcome mail, as `PhabricatorPeopleWelcomeMailEngine`
+/// reads it.
+struct WelcomeRecipient {
+    phid: String,
+    user_name: String,
+    is_disabled: bool,
+    /// `canEstablishWebSessions()`: neither a bot nor a mailing list.
+    is_normal: bool,
+    account_secret: String,
+}
+
+async fn welcome_recipient<S: WebState>(
+    state: &S,
+    id: i64,
+) -> Result<Option<WelcomeRecipient>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT phid, userName, isDisabled, isSystemAgent, isMailingList, accountSecret \
+         FROM {} WHERE id = ?",
+        database.table("user", "user")
+    );
+    let Some(row) = phab_db::sqlx::query(&sql)
+        .bind(id)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(WelcomeRecipient {
+        phid: phab_db::rows::text(&row, "phid")?,
+        user_name: phab_db::rows::text(&row, "userName")?,
+        is_disabled: phab_db::rows::flag(&row, "isDisabled")?,
+        is_normal: !phab_db::rows::flag(&row, "isSystemAgent")?
+            && !phab_db::rows::flag(&row, "isMailingList")?,
+        account_secret: phab_db::rows::text(&row, "accountSecret")?,
+    }))
+}
+
+/// `loadPrimaryEmail()`: the ID and verification code of the user's
+/// primary address, if any.
+async fn primary_email<S: WebState>(
+    state: &S,
+    phid: &str,
+) -> Result<Option<(i64, String)>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT id, verificationCode FROM {} WHERE userPHID = ? AND isPrimary = 1",
+        database.table("user", "user_email")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    match found.as_slice() {
+        [] => Ok(None),
+        [row] => Ok(Some((
+            phab_db::rows::int(row, "id")?,
+            phab_db::rows::opt_text(row, "verificationCode")?.unwrap_or_default(),
+        ))),
+        _ => Err(PageError::Fallback("users with several primary addresses")),
+    }
+}
+
+/// `validateMail()`: the dialog which refuses the mail, if any.
+fn welcome_refusal(
+    viewer: &WebUser,
+    recipient: &WelcomeRecipient,
+) -> Option<(&'static str, &'static str)> {
+    if !viewer.user.is_admin {
+        Some((
+            "Not an Administrator",
+            "You can not send welcome mail because you are not an administrator. Only \
+         administrators may send welcome mail.",
+        ))
+    } else if recipient.is_disabled {
+        Some((
+            "User is Disabled",
+            "You can not send welcome mail to this user because their account is disabled.",
+        ))
+    } else if !recipient.is_normal {
+        Some((
+            "Not a Normal User",
+            "You can not send this user welcome mail because they are not a normal user and \
+         can not log in to the web interface. Special users (like bots and mailing lists) \
+         are unable to establish web sessions.",
+        ))
+    } else {
+        None
+    }
+}
+
+/// The welcome mail's body (`newMail()`, without a custom message).
+fn welcome_body(
+    viewer: &WebUser,
+    user_name: &str,
+    use_passwords: bool,
+    login_uri: &str,
+    base_uri: &str,
+    serious_business: bool,
+) -> String {
+    let mut message = vec![
+        format!("Welcome to {SERVER_NAME}!"),
+        format!(
+            "{} ({}) has created an account for you.",
+            viewer.user.user_name, viewer.user.real_name
+        ),
+        format!("    Username: {}", user_name),
+    ];
+    if use_passwords {
+        message.push("To log in, follow this link and set a password:".to_owned());
+        message.push(format!("  {login_uri}"));
+        message.push(
+            "After you have set a password, you can log in again in the future by going here:"
+                .to_owned(),
+        );
+    } else {
+        message.push("To log in to your account for the first time, follow this link:".to_owned());
+        message.push(format!("  {login_uri}"));
+        message.push(
+            "After you set up your account, you can log in again in the future by going here:"
+                .to_owned(),
+        );
+    }
+    message.push(format!("  {base_uri}"));
+    if !serious_business {
+        message.push(format!("Love,\n{SERVER_NAME}"));
+    }
+    message.join("\n\n")
+}
+
+/// `getOneTimeLoginURI()` for a welcome: a fresh key's hash, the token's
+/// code, and the login link.
+fn one_time_login(
+    config: &phab_core::Config,
+    id: i64,
+    account_secret: &str,
+    email: Option<&(i64, String)>,
+    hmac_key: &str,
+) -> Result<(String, String), PageError> {
+    let key = phab_core::random::random_characters(32);
+    let mut parts = vec![key.clone(), account_secret.to_owned()];
+    if let Some((_, code)) = email {
+        parts.push(code.clone());
+    }
+    let code = phab_core::hash::weak_digest(parts.join(":").as_bytes(), hmac_key.as_bytes())
+        .map_err(internal)?;
+    let mut path = format!("/login/once/welcome/{id}/{key}/");
+    if let Some((email_id, _)) = email {
+        path = format!("{path}{email_id}/");
+    }
+    let login_uri = phab_auth::register::production_uri(config, &path).unwrap_or(path);
+    Ok((code, login_uri))
+}
+
+/// `GET|POST /people/welcome/{id}/`: `PhabricatorPeopleWelcomeController`.
+/// The post saves a one-time login link
+/// (`PhabricatorAuthSessionEngine::getOneTimeLoginURI()`, type `welcome`)
+/// and mails it to the user (`PhabricatorPeopleWelcomeMailEngine`); custom
+/// messages and a configured default message (remarkup rendered as text)
+/// are left to PHP, before anything is written.
+pub(crate) async fn welcome<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<i64>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer
+        .require_application(state, application::PEOPLE)
+        .await?;
+    let Some(recipient) = welcome_recipient(state, id).await? else {
+        return Err(PageError::NotFound);
+    };
+    let profile_uri = format!("/people/manage/{id}/");
+    let refusal = welcome_refusal(&viewer, &recipient);
+    if let Some((title, text)) = refusal {
+        return Ok(Dialog::new(title, profile_uri)
+            .text(text)
+            .cancel_label("Done")
+            .render(state, &viewer, &uri));
+    }
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if !request.is_post() || !request.exists("__form__") {
+        // The form, with its remarkup instructions: PHP's.
+        return Err(PageError::Fallback("the welcome mail's form"));
+    }
+    web_edit::check_form_post(state, &viewer, &request)?;
+    if request
+        .str("message")
+        .is_some_and(|message| !message.is_empty())
+    {
+        return Err(PageError::Fallback("custom welcome messages"));
+    }
+    let database = state.database();
+    let default_message =
+        phab_auth::user::load_message_text(database, WELCOME_MAIL_MESSAGE).await?;
+    if default_message.is_some_and(|text| !text.is_empty()) {
+        return Err(PageError::Fallback("a default welcome message"));
+    }
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let config = state.config();
+    let base_uri = phab_auth::register::production_uri(config, "/").ok_or(PageError::Fallback(
+        "mail with a phabricator.production-uri",
+    ))?;
+    let use_passwords = match phab_auth::provider::load_providers(database).await? {
+        phab_auth::Outcome::Done(providers) => providers.iter().any(|provider| {
+            provider.is_enabled && provider.kind == phab_auth::provider::ProviderKind::Password
+        }),
+        phab_auth::Outcome::Unsupported(reason) => return Err(PageError::Fallback(reason)),
+    };
+    let email = primary_email(state, &recipient.phid).await?;
+    let hmac_key = config
+        .hmac_key()
+        .map_err(|_| PageError::Fallback("installs without security.hmac-key"))?
+        .to_owned();
+
+    let (code, login_uri) = one_time_login(
+        config,
+        id,
+        &recipient.account_secret,
+        email.as_ref(),
+        &hmac_key,
+    )?;
+
+    let body = welcome_body(
+        &viewer,
+        &recipient.user_name,
+        use_passwords,
+        &login_uri,
+        &base_uri,
+        config.truthy("phabricator.serious-business"),
+    );
+
+    let now = state.now();
+    let mut transaction = database
+        .pool()
+        .begin()
+        .await
+        .map_err(phab_db::DbError::from)?;
+    // The token, saved with unguarded writes.
+    let sql = format!(
+        "INSERT INTO {} (tokenResource, tokenType, tokenExpires, tokenCode, userPHID, \
+           properties) VALUES (?, ?, ?, ?, NULL, ?)",
+        database.table("auth", "auth_temporarytoken")
+    );
+    phab_db::sqlx::query(&sql)
+        .bind(&recipient.phid)
+        .bind("login:onetime")
+        .bind(now + 86_400)
+        .bind(&code)
+        .bind(r#"{"force-full-session":false}"#)
+        .execute(&mut *transaction)
+        .await
+        .map_err(phab_db::DbError::from)?;
+    // newMail(), then sendMail(): the recipient and forced delivery.
+    let setters = [
+        Setter::Subject(format!("[{SERVER_NAME}] Welcome to {SERVER_NAME}")),
+        Setter::Body(body),
+        Setter::To(vec![phab_core::Phid::new(recipient.phid.as_str())]),
+        Setter::Force(true),
+    ];
+    phab_auth::mail::queue(&mut transaction, database, &setters, now)
+        .await
+        .map_err(internal)?;
+    transaction.commit().await.map_err(phab_db::DbError::from)?;
+    Ok(request.redirect(config, &profile_uri))
+}
+
+fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError {
+    PageError::Internal(Box::new(error))
+}
+
 #[derive(Template)]
 #[template(path = "people_edit_profile.html")]
 pub(crate) struct EditProfilePage {
@@ -603,6 +926,8 @@ pub(crate) async fn edit_profile<S: WebState>(
     Path(id): Path<i64>,
     method: Method,
     uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     viewer
@@ -633,15 +958,45 @@ pub(crate) async fn edit_profile<S: WebState>(
         )
         .await);
     }
-    if method == Method::POST {
-        return Err(PageError::Fallback("profile edits"));
-    }
     if config.value("user.fields").is_some()
         || config
             .value("user.custom-field-definitions")
             .is_some_and(phab_core::php::is_truthy)
     {
         return Err(PageError::Fallback("configured user fields"));
+    }
+    let real_name_editable = config
+        .value("account.editable")
+        .is_none_or(phab_core::php::is_truthy);
+    if method == Method::POST {
+        let request = LoginRequest::new(method, uri.clone(), headers, &body);
+        // `isFormPost()`: PHP shows the form after other posts.
+        if !request.exists("__form__") {
+            return Err(PageError::Fallback("posts which aren't forms"));
+        }
+        {
+            web_edit::check_form_post(state, &viewer, &request)?;
+            // `buildFieldTransactionsFromRequest()`, in the fields' order.
+            let mut keys = vec!["user:title", "user:icon", "user:blurb"];
+            if real_name_editable {
+                keys.insert(0, "user:realname");
+            }
+            let mut fields = Vec::new();
+            for key in keys {
+                // A missing field is a null value, which PHP fails to save.
+                let value = request
+                    .str(key)
+                    .ok_or(PageError::Fallback("profile posts without every field"))?;
+                fields.push((key, value.to_owned()));
+            }
+            let edited = load_user(state, id).await?;
+            // The custom fields raise no validation error.
+            let Ok(plan) = plan(state, &viewer, edited, Edit::Profile(fields)).await? else {
+                return Err(PageError::Fallback("validation errors PHP raises"));
+            };
+            write(state, &viewer, &plan).await?;
+            return Ok(request.redirect(config, &format!("/people/manage/{id}/")));
+        }
     }
     let profile = phab_app_people::profile::load_profile(state.database(), &user.phid).await?;
     let full_name = if user.real_name.is_empty() {
@@ -656,15 +1011,112 @@ pub(crate) async fn edit_profile<S: WebState>(
         action: uri.path().to_owned(),
         cancel: format!("/people/manage/{id}/"),
         real_name: user.real_name,
-        real_name_editable: config
-            .value("account.editable")
-            .is_none_or(phab_core::php::is_truthy),
+        real_name_editable,
         title: profile.title,
         icon: profile.icon,
         icons: phab_app_people::profile::icons().collect(),
         blurb: profile.blurb,
     })
     .into_response())
+}
+
+/// `PhabricatorPHIDConstants::PHID_VOID`: the picture form's choice of
+/// the default picture.
+const PHID_VOID: &str = "PHID-VOID-00000000000000000000";
+
+/// `POST /people/picture/{id}/`: `PhabricatorPeopleProfilePictureController`.
+/// Only the choice of the default picture is Rust's: it saves the user
+/// without a picture (`PhabricatorUser::save()`, no transaction). Every
+/// other choice makes a thumbnail with PHP's image library
+/// (`PhabricatorFileThumbnailTransform`), and the form is PHP's page.
+pub(crate) async fn picture<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<i64>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let request = LoginRequest::new(method, uri, headers, &body);
+    // `isFormPost()`: PHP shows the form after other requests.
+    if !request.is_post() || !request.exists("__form__") {
+        return Err(PageError::Fallback("the profile picture form"));
+    }
+    viewer
+        .require_application(state, application::PEOPLE)
+        .await?;
+    let database = state.database();
+    let user = phab_auth::user::load_user_by_id(database, id)
+        .await?
+        .ok_or(PageError::NotFound)?;
+    // `requireCapabilities(CAN_EDIT)`: the user themself, or
+    // administrators for bots and mailing lists.
+    let can_edit = viewer.user.phid == user.phid
+        || (viewer.user.is_admin && (user.is_system_agent || user.is_mailing_list));
+    if !can_edit {
+        return Err(PageError::Fallback(
+            "pictures of users the viewer may not edit",
+        ));
+    }
+    web_edit::check_form_post(state, &viewer, &request)?;
+    if request.str("phid") != Some(PHID_VOID) {
+        return Err(PageError::Fallback("profile pictures (image transforms)"));
+    }
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    // `save()` fills a missing certificate or secret first.
+    let sql = format!(
+        "SELECT conduitCertificate, accountSecret FROM {} WHERE id = ?",
+        database.table("user", "user")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(id)
+        .fetch_one(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let has = |column: &str| -> Result<bool, PageError> {
+        Ok(phab_db::rows::opt_text(&row, column)?.is_some_and(|value| !value.is_empty()))
+    };
+    if !has("conduitCertificate")? || !has("accountSecret")? {
+        return Err(PageError::Fallback(
+            "users without a conduit certificate or account secret",
+        ));
+    }
+    if !phab_auth::user::is_plain(&user.user_name) || !phab_auth::user::is_plain(&user.real_name) {
+        return Err(PageError::Fallback(
+            "users whose names aren't printable ASCII",
+        ));
+    }
+    let now = state.now();
+    let mut transaction = database
+        .pool()
+        .begin()
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let sql = format!(
+        "UPDATE {} SET profileImagePHID = NULL, dateModified = ? WHERE id = ?",
+        database.table("user", "user")
+    );
+    phab_db::sqlx::query(&sql)
+        .bind(now)
+        .bind(id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let names = (user.user_name.as_str(), user.real_name.as_str());
+    phab_auth::register::index_user(
+        &mut transaction,
+        database,
+        (id, user.phid.as_str()),
+        names,
+        now,
+    )
+    .await?;
+    transaction.commit().await.map_err(phab_db::DbError::from)?;
+    Ok(request.redirect(state.config(), &format!("/p/{}/", user.user_name)))
 }
 
 /// PHP's routes of the dialogs.
@@ -691,8 +1143,20 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             routing::get(empower::<S>).post(empower::<S>),
         )
         .route(
+            "/people/welcome/{id}/",
+            routing::get(welcome::<S>).post(welcome::<S>),
+        )
+        .route(
+            "/people/delete/{id}/",
+            routing::get(delete::<S>).post(delete::<S>),
+        )
+        .route(
             "/people/rename/{id}/",
             routing::get(rename::<S>).post(rename::<S>),
+        )
+        .route(
+            "/people/picture/{id}/",
+            routing::get(picture::<S>).post(picture::<S>),
         )
         .route(
             "/people/editprofile/{id}/",

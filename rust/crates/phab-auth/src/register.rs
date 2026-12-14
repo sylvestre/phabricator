@@ -197,41 +197,9 @@ pub async fn create(
         .execute(&mut *connection)
         .await?
         .last_insert_id();
-    // `updateNameTokens()`.
-    let name_tokens = database.table("user", "user_nametoken");
-    phab_db::sqlx::query(&format!("DELETE FROM {name_tokens} WHERE userID = ?"))
-        .bind(user_id)
-        .execute(&mut *connection)
-        .await?;
-    let tokens = user::name_tokens(&format!("{} {}", new_user.username, new_user.real_name));
-    if !tokens.is_empty() {
-        let sql = format!(
-            "INSERT INTO {name_tokens} (userID, token) VALUES {}",
-            vec!["(?, ?)"; tokens.len()].join(", ")
-        );
-        let mut query = phab_db::sqlx::query(&sql);
-        for token in &tokens {
-            query = query.bind(user_id).bind(token.as_str());
-        }
-        query.execute(&mut *connection).await?;
-    }
-    let index_data = php::json_encode(&json!({
-        "documentPHID": user_phid.as_str(),
-        "parameters": [],
-        "strict": false,
-    }));
-    worker::schedule_task(
-        connection,
-        database,
-        worker::Task {
-            class: "PhabricatorSearchWorker",
-            data: &index_data,
-            priority: PRIORITY_INDEX,
-            object_phid: Some(user_phid.as_str()),
-        },
-        now,
-    )
-    .await?;
+    let names = (new_user.username.as_str(), new_user.real_name.as_str());
+    let id = i64::try_from(user_id).unwrap_or(i64::MAX);
+    index_user(connection, database, (id, user_phid.as_str()), names, now).await?;
 
     // `PhabricatorUserEmail::save()`: always primary.
     let sql = format!(
@@ -353,4 +321,51 @@ mod tests {
              DISABLE APPROVAL QUEUE\n  https://phab.example/config/edit/auth.require-approval/\n"
         );
     }
+}
+
+/// What `PhabricatorUser::save()` does after the row:
+/// `updateNameTokens()` for `names` (username, real name), then
+/// `queueDocumentForIndexing()`.
+pub async fn index_user(
+    connection: &mut phab_db::sqlx::MySqlConnection,
+    database: &Database,
+    (user_id, user_phid): (i64, &str),
+    (user_name, real_name): (&str, &str),
+    now: i64,
+) -> Result<(), phab_db::DbError> {
+    let name_tokens = database.table("user", "user_nametoken");
+    phab_db::sqlx::query(&format!("DELETE FROM {name_tokens} WHERE userID = ?"))
+        .bind(user_id)
+        .execute(&mut *connection)
+        .await?;
+    let tokens = user::name_tokens(&format!("{user_name} {real_name}"));
+    if !tokens.is_empty() {
+        let sql = format!(
+            "INSERT INTO {name_tokens} (userID, token) VALUES {}",
+            vec!["(?, ?)"; tokens.len()].join(", ")
+        );
+        let mut query = phab_db::sqlx::query(&sql);
+        for token in &tokens {
+            query = query.bind(user_id).bind(token.as_str());
+        }
+        query.execute(&mut *connection).await?;
+    }
+    let index_data = php::json_encode(&json!({
+        "documentPHID": user_phid,
+        "parameters": [],
+        "strict": false,
+    }));
+    worker::schedule_task(
+        connection,
+        database,
+        worker::Task {
+            class: "PhabricatorSearchWorker",
+            data: &index_data,
+            priority: PRIORITY_INDEX,
+            object_phid: Some(user_phid),
+        },
+        now,
+    )
+    .await?;
+    Ok(())
 }

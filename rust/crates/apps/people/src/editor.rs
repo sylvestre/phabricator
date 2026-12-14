@@ -30,6 +30,8 @@
 //! with `mbstring`).
 
 use phab_auth::mail::{self, SERVER_NAME, Setter};
+
+use crate::profile;
 use phab_auth::user::{is_plain, name_tokens as tokenize};
 use phab_conduit::{ApiRequest, MethodError, edit};
 use phab_core::{Phid, PhidType, php, random};
@@ -61,6 +63,10 @@ pub(crate) enum Change {
     /// `user.rename` (`PhabricatorUserUsernameTransaction`), which only the
     /// web makes: the new username.
     Rename(String),
+    /// `core:customfield` of a builtin field of the profile form
+    /// (`user:realname`, `user:title`, `user:icon`, `user:blurb`): its key
+    /// and new value.
+    Field(&'static str, String),
 }
 
 impl Change {
@@ -70,6 +76,16 @@ impl Change {
             Self::Approved(_) => "user.approve",
             Self::Empower(_) => "user.admin",
             Self::Rename(_) => "user.rename",
+            Self::Field(..) => "core:customfield",
+        }
+    }
+
+    /// What makes two transactions of one request the same: their type,
+    /// and a custom field's key.
+    fn identity(&self) -> (&'static str, Option<&'static str>) {
+        match self {
+            Self::Field(key, _) => (self.kind(), Some(key)),
+            _ => (self.kind(), None),
         }
     }
 }
@@ -189,6 +205,8 @@ impl EditedUser {
 struct Planned {
     phid: String,
     kind: &'static str,
+    /// The custom field's key (`customfield:key`).
+    field: Option<&'static str>,
     old: serde_json::Value,
     new: serde_json::Value,
 }
@@ -209,6 +227,11 @@ pub(crate) struct Plan {
     actor_names: (String, String),
     /// `getProductionURI('/')`, which the approval mail links to.
     production_uri: Option<String>,
+    /// The new value of `realName`.
+    real_name: String,
+    /// The profile, when the edit loaded it (`loadUserProfile()`), which
+    /// `save()` then saves: whether its row exists, and its new values.
+    profile: Option<(bool, profile::UserProfile)>,
     source: Source,
     tokens: Vec<String>,
     transactions: Vec<Planned>,
@@ -472,7 +495,7 @@ pub(crate) async fn plan_from(
     for (index, change) in changes.iter().enumerate() {
         if changes[..index]
             .iter()
-            .any(|other| other.kind() == change.kind())
+            .any(|other| other.identity() == change.identity())
         {
             return Err(unsupported("several transactions of one type"));
         }
@@ -485,41 +508,35 @@ pub(crate) async fn plan_from(
 
     // applyCapabilityChecks(): without transactions, the edit needs
     // CAN_EDIT; the user transactions need nothing.
-    if changes.is_empty() && !can_edit(&request.viewer, &user) {
+    // Custom field transactions need CAN_EDIT too.
+    let edits_fields = changes
+        .iter()
+        .any(|change| matches!(change, Change::Field(..)));
+    if (changes.is_empty() || edits_fields) && !can_edit(&request.viewer, &user) {
         return Err(match source {
             Source::Conduit => edit_rejection(request, &user),
             _ => unsupported("edits the actor may not make"),
         });
     }
 
-    let mut transactions = Vec::new();
-    let mut is_disabled = user.is_disabled;
-    let mut is_admin = user.is_admin;
-    let mut is_approved = user.is_approved;
-    let mut user_name = user.user_name.clone();
-    for change in changes {
-        let (old, new) = match change {
-            Change::Disabled(disabled) => (json!(user.is_disabled), json!(disabled)),
-            Change::Approved(approved) => (json!(user.is_approved), json!(approved)),
-            Change::Empower(admin) => (json!(user.is_admin), json!(admin)),
-            Change::Rename(name) => (json!(user.user_name), json!(name)),
-        };
-        if old == new {
-            continue;
-        }
-        match change {
-            Change::Disabled(disabled) => is_disabled = *disabled,
-            Change::Empower(admin) => is_admin = *admin,
-            Change::Approved(approved) => is_approved = *approved,
-            Change::Rename(name) => user_name.clone_from(name),
-        }
-        transactions.push(Planned {
-            phid: Phid::generate(PhidType::TRANSACTION, Some(PhidType::USER)).into_string(),
-            kind: change.kind(),
-            old,
-            new,
-        });
-    }
+    // The fields read the profile (`readFieldsFromStorage()`).
+    let profile = if edits_fields {
+        let phid = Phid::new(user.phid.as_str());
+        let exists = profile::profile_exists(database, &phid).await?;
+        let values = profile::load_profile(database, &phid).await?;
+        Some((exists, values))
+    } else {
+        None
+    };
+    let Applied {
+        transactions,
+        is_disabled,
+        is_admin,
+        is_approved,
+        user_name,
+        real_name,
+        profile,
+    } = apply_changes(&user, changes, profile)?;
     let sends_mail = transactions
         .iter()
         .any(|planned| matches!(planned.kind, "user.approve" | "user.rename"));
@@ -538,10 +555,10 @@ pub(crate) async fn plan_from(
             "users without a conduit certificate or account secret",
         ));
     }
-    if !is_plain(&user_name) || !is_plain(&user.real_name) {
+    if !is_plain(&user_name) || !is_plain(&real_name) {
         return Err(unsupported("users whose names aren't printable ASCII"));
     }
-    let tokens = tokenize(&format!("{user_name} {}", user.real_name));
+    let tokens = tokenize(&format!("{user_name} {real_name}"));
     let herald_header = saved_header(database, &user.phid).await?;
     Ok(Ok(Plan {
         actor,
@@ -552,12 +569,104 @@ pub(crate) async fn plan_from(
         user_name,
         actor_names,
         production_uri,
+        real_name,
+        profile,
         source,
         tokens,
         transactions,
         group_id: random::random_characters(32),
         herald_header,
     }))
+}
+
+/// The user, profile and transactions after `changes`.
+struct Applied {
+    transactions: Vec<Planned>,
+    is_disabled: bool,
+    is_admin: bool,
+    is_approved: bool,
+    user_name: String,
+    real_name: String,
+    profile: Option<(bool, profile::UserProfile)>,
+}
+
+/// Applies `changes` to `user` and its `profile` (loaded when a field
+/// changes), planning a transaction for each which has an effect.
+fn apply_changes(
+    user: &EditedUser,
+    changes: &[Change],
+    mut profile: Option<(bool, profile::UserProfile)>,
+) -> Result<Applied, MethodError> {
+    let mut transactions = Vec::new();
+    let mut is_disabled = user.is_disabled;
+    let mut is_admin = user.is_admin;
+    let mut is_approved = user.is_approved;
+    let mut user_name = user.user_name.clone();
+    let mut real_name = user.real_name.clone();
+    for change in changes {
+        if let Change::Field(key, new) = change {
+            let Some((_, values)) = profile.as_mut() else {
+                continue;
+            };
+            let slot = match *key {
+                "user:realname" => &mut real_name,
+                "user:title" => &mut values.title,
+                "user:icon" => &mut values.icon,
+                "user:blurb" => &mut values.blurb,
+                _ => return Err(unsupported("custom fields not ported")),
+            };
+            if *slot == *new {
+                continue;
+            }
+            // The blurb's remarkup may mention objects or attach files
+            // (`expandRemarkupBlockTransactions()`), which isn't ported.
+            if *key == "user:blurb" && !is_plain_blurb(new) {
+                return Err(unsupported("blurbs which may reference objects"));
+            }
+            transactions.push(Planned {
+                phid: Phid::generate(PhidType::TRANSACTION, Some(PhidType::USER)).into_string(),
+                kind: change.kind(),
+                field: Some(key),
+                old: json!(slot.clone()),
+                new: json!(new),
+            });
+            slot.clone_from(new);
+            continue;
+        }
+        let (old, new) = match change {
+            Change::Disabled(disabled) => (json!(user.is_disabled), json!(disabled)),
+            Change::Approved(approved) => (json!(user.is_approved), json!(approved)),
+            Change::Empower(admin) => (json!(user.is_admin), json!(admin)),
+            Change::Rename(name) => (json!(user.user_name), json!(name)),
+            Change::Field(..) => continue,
+        };
+        if old == new {
+            continue;
+        }
+        match change {
+            Change::Disabled(disabled) => is_disabled = *disabled,
+            Change::Empower(admin) => is_admin = *admin,
+            Change::Approved(approved) => is_approved = *approved,
+            Change::Rename(name) => user_name.clone_from(name),
+            Change::Field(..) => {}
+        }
+        transactions.push(Planned {
+            phid: Phid::generate(PhidType::TRANSACTION, Some(PhidType::USER)).into_string(),
+            kind: change.kind(),
+            field: None,
+            old,
+            new,
+        });
+    }
+    Ok(Applied {
+        transactions,
+        is_disabled,
+        is_admin,
+        is_approved,
+        user_name,
+        real_name,
+        profile,
+    })
 }
 
 /// The publish task's data (`getWorkerState()`): users publish feed
@@ -605,11 +714,12 @@ pub(crate) async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), M
 
     // PhabricatorUser::save(): Lisk saves every column; only these change.
     phab_db::sqlx::query(&format!(
-        "UPDATE {} SET userName = ?, isDisabled = ?, isAdmin = ?, isApproved = ?, \
-         dateModified = ? WHERE id = ?",
+        "UPDATE {} SET userName = ?, realName = ?, isDisabled = ?, isAdmin = ?, \
+         isApproved = ?, dateModified = ? WHERE id = ?",
         database.table("user", "user")
     ))
     .bind(&plan.user_name)
+    .bind(&plan.real_name)
     .bind(plan.is_disabled)
     .bind(plan.is_admin)
     .bind(plan.is_approved)
@@ -617,6 +727,7 @@ pub(crate) async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), M
     .bind(user.id)
     .execute(&mut *connection)
     .await?;
+    write_profile(connection, database, plan, now).await?;
     let name_tokens = database.table("user", "user_nametoken");
     phab_db::sqlx::query(&format!("DELETE FROM {name_tokens} WHERE userID = ?"))
         .bind(user.id)
@@ -646,9 +757,81 @@ pub(crate) async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), M
     };
     worker::schedule_task(connection, database, index_task, now).await?;
 
-    let table = database.table("user", "user_transaction");
-    let metadata = php::json_encode(&json!({"core.groupID": plan.group_id}));
+    write_transactions(connection, database, plan, now).await?;
+
+    // applyExternalEffects(), in the transactions' order.
     for planned in &plan.transactions {
+        match planned.kind {
+            "user.approve" => approval_mail(connection, database, plan, now).await?,
+            "user.rename" => rename_effects(connection, request, plan, planned).await?,
+            _ => {}
+        }
+    }
+
+    let data = worker_data(plan);
+    let publish_task = worker::Task {
+        class: "PhabricatorApplicationTransactionPublishWorker",
+        data: &data,
+        priority: worker::PRIORITY_ALERTS,
+        object_phid: Some(&user.phid),
+    };
+    worker::schedule_task(connection, database, publish_task, now).await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// Saves the profile, when the edit loaded it.
+async fn write_profile(
+    connection: &mut phab_db::sqlx::MySqlConnection,
+    database: &Database,
+    plan: &Plan,
+    now: i64,
+) -> Result<(), MethodError> {
+    let user = &plan.user;
+    let Some((exists, values)) = &plan.profile else {
+        return Ok(());
+    };
+    let profiles = database.table("user", "user_profile");
+    let query = if *exists {
+        format!(
+            "UPDATE {profiles} SET title = ?, blurb = ?, icon = ?, dateModified = ? \
+             WHERE userPHID = ?"
+        )
+    } else {
+        format!(
+            "INSERT INTO {profiles} (title, blurb, icon, dateModified, userPHID, \
+               profileImagePHID, dateCreated) VALUES (?, ?, ?, ?, ?, NULL, ?)"
+        )
+    };
+    let mut query = phab_db::sqlx::query(&query)
+        .bind(&values.title)
+        .bind(&values.blurb)
+        .bind(&values.icon)
+        .bind(now)
+        .bind(&user.phid);
+    if !*exists {
+        query = query.bind(now);
+    }
+    query.execute(&mut *connection).await?;
+    Ok(())
+}
+
+/// Inserts the planned transactions.
+async fn write_transactions(
+    connection: &mut phab_db::sqlx::MySqlConnection,
+    database: &Database,
+    plan: &Plan,
+    now: i64,
+) -> Result<(), MethodError> {
+    let user = &plan.user;
+    let table = database.table("user", "user_transaction");
+    for planned in &plan.transactions {
+        let mut metadata = serde_json::Map::new();
+        if let Some(key) = planned.field {
+            metadata.insert("customfield:key".to_owned(), json!(key));
+        }
+        metadata.insert("core.groupID".to_owned(), json!(plan.group_id));
+        let metadata = php::json_encode(&serde_json::Value::Object(metadata));
         let (old, new) = (
             php::json_encode(&planned.old),
             php::json_encode(&planned.new),
@@ -671,24 +854,6 @@ pub(crate) async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), M
         db_editor::insert_transaction_as(connection, &table, row, edit_policy, now).await?;
     }
 
-    // applyExternalEffects(), in the transactions' order.
-    for planned in &plan.transactions {
-        match planned.kind {
-            "user.approve" => approval_mail(connection, database, plan, now).await?,
-            "user.rename" => rename_effects(connection, request, plan, planned).await?,
-            _ => {}
-        }
-    }
-
-    let data = worker_data(plan);
-    let publish_task = worker::Task {
-        class: "PhabricatorApplicationTransactionPublishWorker",
-        data: &data,
-        priority: worker::PRIORITY_ALERTS,
-        object_phid: Some(&user.phid),
-    };
-    worker::schedule_task(connection, database, publish_task, now).await?;
-    transaction.commit().await?;
     Ok(())
 }
 
@@ -718,6 +883,14 @@ async fn approval_mail(
     mail::queue(connection, database, &setters, now)
         .await
         .map_err(MethodError::internal)
+}
+
+/// A blurb whose remarkup can't reference objects, files or people: no
+/// digits (monograms like `D1`, `F1`), no `@`, `#`, `{`, `[` or `<`.
+fn is_plain_blurb(blurb: &str) -> bool {
+    blurb
+        .chars()
+        .all(|c| c.is_ascii_alphabetic() || " \t\r\n.,;:!?'\"()*_-".contains(c))
 }
 
 /// `PhabricatorAuthSSHKeyQuery::AUTHSTRUCT_CACHEKEY`.

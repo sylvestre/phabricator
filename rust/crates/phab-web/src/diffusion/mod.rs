@@ -44,7 +44,7 @@ mod refs_page;
 mod search;
 mod services;
 pub(crate) mod uri;
-mod uris;
+pub(crate) mod uris;
 
 use std::fmt::Write as _;
 use std::sync::Arc;

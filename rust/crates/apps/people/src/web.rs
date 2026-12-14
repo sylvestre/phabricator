@@ -71,6 +71,9 @@ pub enum Edit {
     Approve,
     /// "Rename User": `user.rename`, which mails the user.
     Rename(String),
+    /// "Save Profile": the builtin fields' keys and new values, in the
+    /// form's order.
+    Profile(Vec<(&'static str, String)>),
 }
 
 /// A planned edit, to [`write()`].
@@ -85,14 +88,21 @@ pub async fn plan(
     edit: Edit,
 ) -> Result<Result<Plan, Vec<String>>, MethodError> {
     editor::check_environment(request).await?;
-    let (change, source) = match edit {
-        Edit::Disable(disabled) => (Change::Disabled(disabled), Source::Web),
-        Edit::Disapprove => (Change::Disabled(true), Source::WebOmnipotent),
-        Edit::Empower(admin) => (Change::Empower(admin), Source::Web),
-        Edit::Approve => (Change::Approved(true), Source::Web),
-        Edit::Rename(name) => (Change::Rename(name), Source::Web),
+    let (changes, source) = match edit {
+        Edit::Disable(disabled) => (vec![Change::Disabled(disabled)], Source::Web),
+        Edit::Disapprove => (vec![Change::Disabled(true)], Source::WebOmnipotent),
+        Edit::Empower(admin) => (vec![Change::Empower(admin)], Source::Web),
+        Edit::Approve => (vec![Change::Approved(true)], Source::Web),
+        Edit::Rename(name) => (vec![Change::Rename(name)], Source::Web),
+        Edit::Profile(fields) => (
+            fields
+                .into_iter()
+                .map(|(key, value)| Change::Field(key, value))
+                .collect(),
+            Source::Web,
+        ),
     };
-    Ok(editor::plan_from(request, user.0, &[change], source)
+    Ok(editor::plan_from(request, user.0, &changes, source)
         .await?
         .map(Plan))
 }

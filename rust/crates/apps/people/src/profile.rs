@@ -92,6 +92,19 @@ pub async fn load_profile(database: &Database, user_phid: &Phid) -> Result<UserP
     })
 }
 
+/// Whether the user has a `user_profile` row.
+pub async fn profile_exists(database: &Database, user_phid: &Phid) -> Result<bool, DbError> {
+    let sql = format!(
+        "SELECT id FROM {} WHERE userPHID = ?",
+        database.table("user", "user_profile")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(user_phid.as_str())
+        .fetch_optional(database.pool())
+        .await?
+        .is_some())
+}
+
 /// When the account was created (`getDateCreated()`).
 pub async fn date_created(database: &Database, user_phid: &Phid) -> Result<Option<i64>, DbError> {
     let sql = format!(
