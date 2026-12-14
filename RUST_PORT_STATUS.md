@@ -4171,3 +4171,57 @@ cached `/conduit/login/`'s instructions, which a fresh copy hasn't (as documente
 2026-12-17). `parity/writes/` 827 / 106 / 0 (933) before and after (all 54 files). Workspace
 tests with MySQL: 1981 passed; `cargo +nightly fmt --check` and `cargo clippy --workspace
 --all-targets --all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok.
+
+## 2026-12-19 (Herald, settings, flags, spaces)
+
+Routes of Herald, Settings, Flags and Spaces which were partial, picked by what Mozilla users
+reach first, each step committed once its tests, page comparisons and write corpora showed no
+difference:
+
+- **Workflow dialogs** (`workflow.rs`, new): the JX.Workflow answers PHP's `willSendResponse()`
+  makes, byte for byte: a dialog becomes `{"dialog": html}` (standalone, `Dialog.standalone`), a
+  redirect `{"redirect": uri|null, "close": null}`, in PHP's `for (;;);` envelope with the
+  metadata block of `__metablock__`. `check_post()` makes every check (POST, no `__hisec__`,
+  `__form__` when a form is expected, Ajax, the CSRF token of the body or of
+  `X-Phabricator-Csrf`, the Celerity map, the base URI) before anything is written. Used by the
+  curtain's actions: the flag dialog and its post (`/flag/edit/<PHID>/`), removing a flag
+  (`/flag/delete/<id>/`, a link which posts without a form), disabling and enabling a Herald
+  rule (`/herald/disable/<id>/<action>/`) and archiving and activating a space
+  (`/spaces/{archive,activate}/<id>/`). Left to PHP: Quicksand, hisec, other users' flags,
+  edits without effect.
+- **The Herald rule editor in the Phabricator style** (`herald/rule_form.rs`, new): PHP's page of
+  `/herald/edit/[<id>/]` for global and personal rules, byte for byte: the `herald-rule-editor`
+  configuration (conditions and actions with their values; tokenizer values as PHP's wire tokens;
+  the rules a rule may depend on), and the static field and action catalog of every adapter and
+  rule type, generated from PHP (`scripts/generate-catalogs.php herald` →
+  `catalog/herald.json`). Served for a GET, a post without `save` and the posts PHP answers with
+  its form errors (one error, or the list; the name's "Required"). Before, the Phabricator style
+  sent the editor to PHP. Left to PHP: unknown adapters, fields or actions, object rules,
+  Quicksand, Ajax and print requests, and the rule names the editor can't decide (as before).
+- **Two settings panels in the Phabricator style** (`settings/lists.rs`, `people_logs.rs`):
+  "Temporary Tokens" (`tokens`: readable types, expiries or "Expired", revoke buttons for the
+  revocable tokens, "Revoke All") and "Activity Logs" (`activity`: `PhabricatorUserLogView` of
+  the entries the viewer took or which affected them, `Chrome::time()` for
+  `phabricator_time()`, the single page's pager); more than a page of entries goes to PHP. The
+  modern style has no page for them (421). nginx routes both panels to Rust.
+
+Not ported: the SSH keys panel (whether PHP offers to generate a key depends on `ssh-keygen` in
+its container), the external accounts and password panels (left to PHP as before), Herald
+transcripts beyond what was already served.
+
+Scenarios: `parity/web-writes/flags-alice.json` 7 → 14 (the workflow dialog, its post, removing
+from the curtain, other users' flags and Quicksand left to PHP), `herald-rules.json` 14 → 21
+(workflow disable and enable, the editor's form errors, a post without `save`, a personal rule
+with a bad regexp), `spaces.json` 11 → 15 (workflow archive and activate); `web-write-parity.py`
+drops a field whose value is `null` (workflow links post no `__form__`). Page comparisons:
+`HERALD_EDIT_PAGES` (admin) and `HERALD_EDIT_ALICE_PAGES` (alice) in `page-compare.py`, the
+`tokens` and `activity` panels in `settings_pages()`; on a copy, every Herald editor page Rust
+serves and every settings panel (with live, expired, unknown-type and escaped tokens) is the same
+as PHP's. `SECURITY_REVIEW.md`: "Ajouts du 19 décembre".
+
+`parity-all.sh fab80 fab81 fab82` over every corpus: `parity/writes/` 838 / 107 / 0 (945
+scenarios), `parity/web-writes/` 556 / 341 / 0 (897 scenarios), a verdict for every scenario;
+`flags-alice` 10 / 4 / 0, `herald-rules` 18 / 3 / 0, `spaces` 7 / 8 / 0. `phab-web` tests with
+MySQL: 563 passed; `cargo +nightly fmt --check` and `cargo clippy --workspace --all-targets
+--all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok. No route changed status, so
+the totals of `PORT_INVENTORY.md` are unchanged.
