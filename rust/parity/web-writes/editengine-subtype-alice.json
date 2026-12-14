@@ -1,0 +1,12 @@
+[
+  {
+    "name": "web: alice saves the subtype of the builtin project form",
+    "path": "/transactions/editengine/projects.project/subtype/default/",
+    "sql": [
+      "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999 OR engineKey = 'projects.project'"
+    ],
+    "fields": {
+      "subtype": "default"
+    }
+  }
+]

@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 40 | 76 | – | 1 | 3 | 120 |
-| Web routes | 64 | – | 221 | 18 | 69 | 372 |
+| Web routes | 64 | – | 222 | 18 | 68 | 372 |
 
 All 3 methods not ported write.
 
@@ -766,7 +766,7 @@ Error pages (2026-12-11): on every route Rust serves, PHP's 404 page (`Aphront40
 | `/transactions/editengine/{engineKey}/reorder/{key}/` | `PhabricatorEditEngineConfigurationReorderController` | partial | write: the post saving the field order (`keyOrder`, `editengine.config.order`); scenarios in `parity/web-writes/editengine-forms.json` (admin). The dialog, which lists every field of the engine, workflow requests and invalid CSRF tokens 421 |
 | `/transactions/editengine/{engineKey}/defaults/{key}/` | `PhabricatorEditEngineConfigurationDefaultsController` | not ported | write: reads every defaultable field of the engine; the Rust route answers 404 for unknown forms and 421 otherwise |
 | `/transactions/editengine/{engineKey}/lock/{key}/` | `PhabricatorEditEngineConfigurationLockController` | partial | write: the post saving the field locks (`locks[<field>]`, `editengine.config.locks`); scenarios in `parity/web-writes/editengine-forms.json` (admin). The dialog, which lists every field of the engine, numeric or nested keys, workflow requests and invalid CSRF tokens 421 |
-| `/transactions/editengine/{engineKey}/subtype/{key}/` | `PhabricatorEditEngineConfigurationSubtypeController` | not ported | write: only projects have subtypes among the engines ported; the Rust route answers 404 for the others and 421 for projects |
+| `/transactions/editengine/{engineKey}/subtype/{key}/` | `PhabricatorEditEngineConfigurationSubtypeController` | partial | write (2026-12-18, `edit_engines/forms.rs`): only projects have subtypes among the engines ported (404 for the others, as PHP); without `projects.subtypes`, the dialog (Phabricator style, PHP's page byte for byte) and its post, which saves the form with its `editengine.config.subtype` transaction through the Rust editor (a builtin form is inserted; without effect, saved without transaction); scenarios in `parity/web-writes/editengine-subtype.json` and `-alice.json`. Configured subtypes, forms with another subtype, invalid subtypes (PHP's uncaught validation exception), the dialog in the modern style, invalid CSRF tokens and workflow requests 421 |
 | `/transactions/editengine/{engineKey}/defaultcreate/{key}/` | `PhabricatorEditEngineConfigurationDefaultCreateController` | partial | write: the dialog and its post (`editengine.config.default.create`), saving the builtin form; scenarios in `parity/web-writes/editengine-forms.json` (admin). Workflow requests and invalid CSRF tokens 421 |
 | `/transactions/editengine/{engineKey}/defaultedit/{key}/` | `PhabricatorEditEngineConfigurationIsEditController` | partial | write: the dialog and its post (`editengine.config.isedit`), saving the builtin form; scenarios in `parity/web-writes/editengine-forms.json` (admin). Workflow requests and invalid CSRF tokens 421 |
 | `/transactions/editengine/{engineKey}/disable/{key}/` | `PhabricatorEditEngineConfigurationDisableController` | partial | write: the dialog and its post (`editengine.config.disable`), saving the builtin form; scenarios in `parity/web-writes/editengine-forms.json` (admin). Workflow requests and invalid CSRF tokens 421 |

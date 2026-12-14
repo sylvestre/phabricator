@@ -551,7 +551,11 @@ ADMIN_PAGES = ["/people/query/approval/"] + [
     # repositories): its default page and Basics, a repository with a
     # callsign and short name, and a page Rust leaves to PHP.
     "/diffusion/edit/2/", "/diffusion/edit/2/page/basics/", "/diffusion/edit/1/",
-    "/diffusion/edit/1/page/basics/", "/diffusion/edit/2/page/limits/"]
+    "/diffusion/edit/1/page/basics/", "/diffusion/edit/2/page/limits/",
+    # The subtype dialog of the builtin project form, and the 404 of an
+    # engine without subtypes.
+    "/transactions/editengine/projects.project/subtype/default/",
+    "/transactions/editengine/differential.revision/subtype/default/"]
 
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):

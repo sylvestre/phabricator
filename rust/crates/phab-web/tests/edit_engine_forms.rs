@@ -426,13 +426,35 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
         StatusCode::FORBIDDEN
     );
 
+    // The subtype of the builtin project form: the only one there is.
+    let projects = "/transactions/editengine/projects.project/subtype/default/";
+    assert_eq!(
+        fallback_reason(&post(&test_db, BOB, projects, &[("subtype", "bug")]).await),
+        "subtypes which aren't valid"
+    );
+    assert_eq!(
+        location(&post(&test_db, BOB, projects, &[("subtype", "default")]).await),
+        "http://phabricator.test/transactions/editengine/projects.project/view/default/"
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', id, builtinKey, subtype) AS line \
+             FROM `{ns}_search`.search_editengineconfiguration \
+             WHERE engineKey = 'projects.project'"
+        )
+        .await,
+        ["4 default default"]
+    );
+    assert_eq!(transactions(&test_db, 4).await, Vec::<String>::new());
+
     // One publish task per edit.
     let tasks = lines(
         &test_db,
         "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_worker`.worker_activetask",
     )
     .await;
-    assert_eq!(tasks, ["7"]);
+    assert_eq!(tasks, ["8"]);
 
     test_db.drop_databases().await;
 }

@@ -418,6 +418,7 @@ check "editing portal items goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$
 check "builtin project items go to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/project/1/item/builtin/project.manage/"
 check "editing forms goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/transactions/editengine/differential.revision/edit/2/"
 check "disabling forms goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/transactions/editengine/differential.revision/disable/default/"
+check "form subtypes go to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/transactions/editengine/projects.project/subtype/default/"
 check "form field defaults go to PHP" "php /transactions/editengine/differential.revision/defaults/default/ x=1" -X POST -d 'x=1' -b "$optin" "$site/transactions/editengine/differential.revision/defaults/default/"
 check "the switch always goes to Rust" "rust /rust-ui/on?next=/D1" "$site/rust-ui/on?next=/D1"
 check "Rust static files go to Rust" "rust /rsrc-rust/abc/phab.css" "$site/rsrc-rust/abc/phab.css"

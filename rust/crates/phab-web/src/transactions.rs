@@ -130,14 +130,15 @@ pub(crate) async fn load_in<S: WebState>(
 
 /// `PhabricatorTransactionsApplication`, as the chrome of its dialogs'
 /// pages, whose titles name no application.
-const TRANSACTIONS_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
-    class: "PhabricatorTransactionsApplication",
-    name: "",
-    icon: "fa-puzzle-piece",
-    glyph: "",
-    searchable: false,
-    help: &[],
-};
+pub(crate) const TRANSACTIONS_DIALOG: crate::phui::page::Application =
+    crate::phui::page::Application {
+        class: "PhabricatorTransactionsApplication",
+        name: "",
+        icon: "fa-puzzle-piece",
+        glyph: "",
+        searchable: false,
+        help: &[],
+    };
 
 /// The crumbs of the comment dialogs' pages: the application's, a `span`
 /// (it has no URI).

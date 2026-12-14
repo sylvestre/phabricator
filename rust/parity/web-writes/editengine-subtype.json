@@ -1,0 +1,85 @@
+[
+  {
+    "name": "web: admin saves the subtype of the builtin project form",
+    "path": "/transactions/editengine/projects.project/subtype/default/",
+    "sql": [
+      "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999 OR engineKey = 'projects.project'"
+    ],
+    "fields": {
+      "subtype": "default"
+    }
+  },
+  {
+    "name": "web: admin saves the subtype of project form 901",
+    "path": "/transactions/editengine/projects.project/subtype/901/",
+    "sql": [
+      "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999 OR engineKey = 'projects.project'",
+      "INSERT INTO phabricator_search.search_editengineconfiguration (id, phid, engineKey, builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, dateModified, isEdit, createOrder, editOrder, subtype) VALUES (901, 'PHID-FORM-parity000901', 'projects.project', NULL, 'Parity project form', 'users', '{}', 0, 0, 1, 1, 0, 0, 0, 'default')"
+    ],
+    "fields": {
+      "subtype": "default"
+    }
+  },
+  {
+    "name": "web: admin repairs the subtype of project form 902",
+    "path": "/transactions/editengine/projects.project/subtype/902/",
+    "sql": [
+      "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999 OR engineKey = 'projects.project'",
+      "INSERT INTO phabricator_search.search_editengineconfiguration (id, phid, engineKey, builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, dateModified, isEdit, createOrder, editOrder, subtype) VALUES (902, 'PHID-FORM-parity000902', 'projects.project', NULL, 'Parity project form', 'users', '{}', 0, 0, 1, 1, 0, 0, 0, 'bug')"
+    ],
+    "fields": {
+      "subtype": "default"
+    }
+  },
+  {
+    "name": "web: admin saves the subtype of the stored builtin project form",
+    "path": "/transactions/editengine/projects.project/subtype/default/",
+    "sql": [
+      "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999 OR engineKey = 'projects.project'",
+      "INSERT INTO phabricator_search.search_editengineconfiguration (id, phid, engineKey, builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, dateModified, isEdit, createOrder, editOrder, subtype) VALUES (903, 'PHID-FORM-parity000903', 'projects.project', 'default', 'Parity project form', 'users', '{}', 0, 0, 1, 1, 0, 0, 0, 'default')"
+    ],
+    "fields": {
+      "subtype": "default"
+    }
+  },
+  {
+    "name": "web: admin gives project form 901 a subtype which doesn't exist",
+    "path": "/transactions/editengine/projects.project/subtype/901/",
+    "sql": [
+      "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999 OR engineKey = 'projects.project'",
+      "INSERT INTO phabricator_search.search_editengineconfiguration (id, phid, engineKey, builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, dateModified, isEdit, createOrder, editOrder, subtype) VALUES (901, 'PHID-FORM-parity000901', 'projects.project', NULL, 'Parity project form', 'users', '{}', 0, 0, 1, 1, 0, 0, 0, 'default')"
+    ],
+    "fields": {
+      "subtype": "bug"
+    }
+  },
+  {
+    "name": "web: admin posts the subtype dialog of project form 901 without a subtype",
+    "path": "/transactions/editengine/projects.project/subtype/901/",
+    "sql": [
+      "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999 OR engineKey = 'projects.project'",
+      "INSERT INTO phabricator_search.search_editengineconfiguration (id, phid, engineKey, builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, dateModified, isEdit, createOrder, editOrder, subtype) VALUES (901, 'PHID-FORM-parity000901', 'projects.project', NULL, 'Parity project form', 'users', '{}', 0, 0, 1, 1, 0, 0, 0, 'default')"
+    ],
+    "fields": {}
+  },
+  {
+    "name": "web: admin posts the subtype dialog of a revision form",
+    "path": "/transactions/editengine/differential.revision/subtype/default/",
+    "sql": [
+      "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999 OR engineKey = 'projects.project'"
+    ],
+    "fields": {
+      "subtype": "default"
+    }
+  },
+  {
+    "name": "web: admin posts the subtype dialog of a project form which doesn't exist",
+    "path": "/transactions/editengine/projects.project/subtype/999/",
+    "sql": [
+      "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999 OR engineKey = 'projects.project'"
+    ],
+    "fields": {
+      "subtype": "default"
+    }
+  }
+]
