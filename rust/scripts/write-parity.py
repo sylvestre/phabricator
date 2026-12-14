@@ -100,6 +100,11 @@ def digest_for_index(value):
     return "".join(INDEX_DIGEST[byte & 0x3F] for byte in digest[:12])
 
 
+# The key of a one-time login link (`getOneTimeLoginURI()`) in a mail, and
+# its hash, the temporary token's code.
+ONETIME_KEY = re.compile(r"(login\\*/once\\*/[a-z]+\\*/\d+\\*/)[a-z2-7]{32}")
+TOKEN_CODE = re.compile(r"'[0-9a-f]{40}'")
+
 # How long something took, like a Herald transcript's duration.
 DURATION = re.compile(r"(?<![\w.])\d+\.\d{5,}(?![\w.])")
 
@@ -276,6 +281,9 @@ def normalize(changes, known, started, finished):
             values = CHUNK_HASH.sub("_binary '<chunk hash>'", values)
         if table in ("phabricator_file.file", "phabricator_file.file_chunk"):
             values = CHUNK_HANDLE.sub("'<handle>'", values)
+        if table == "phabricator_auth.auth_temporarytoken":
+            values = TOKEN_CODE.sub("'<token code>'", values)
+        values = ONETIME_KEY.sub(r"\1<key>", values)
         values = PHID.sub(phid, values)
         values = INTEGER.sub(now, values)
         values = DURATION.sub("<duration>", values)

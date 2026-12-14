@@ -74,6 +74,7 @@ fn config() -> Config {
         "phabricator.base-uri".to_owned(),
         json!("http://phabricator.test/"),
     );
+    values.insert("security.hmac-key".to_owned(), json!("hmac"));
     config.push_layer("test", values);
     config
 }
@@ -532,6 +533,76 @@ async fn renaming(test_db: &TestDatabase) {
     assert_eq!(response.status(), StatusCode::OK);
 }
 
+async fn welcoming(test_db: &TestDatabase) {
+    let page = dialog(test_db, ALICE, "/people/welcome/3/").await;
+    assert!(page.contains("Not an Administrator"), "{page}");
+    let (status, _) = get(test_db, ROOT, "/people/welcome/99/").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let response = post(test_db, ROOT, "/people/welcome/3/", &[("message", "Hi")]).await;
+    assert_eq!(fallback_reason(&response), "custom welcome messages");
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_user`.user_email (userPHID, address, isVerified, isPrimary, \
+               verificationCode, dateCreated, dateModified, phid) VALUES \
+             ('PHID-USER-carol', 'carol@example.com', 1, 1, 'vcode', 1, 1, 'PHID-EADR-1')",
+        )
+        .await;
+    let response = post(test_db, ROOT, "/people/welcome/3/", &[("message", "")]).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/people/manage/3/"
+    );
+    let token = lines(
+        test_db,
+        "SELECT CONCAT_WS(' ', tokenResource, tokenType, tokenExpires, tokenCode, properties) \
+         AS line FROM `{ns}_auth`.auth_temporarytoken",
+    )
+    .await;
+    let mail = mails(test_db).await.pop().unwrap();
+    let key = mail
+        .split("login\\/once\\/welcome\\/3\\/")
+        .nth(1)
+        .unwrap()
+        .split("\\/")
+        .next()
+        .unwrap()
+        .to_owned();
+    assert_eq!(key.len(), 32, "{mail}");
+    let code =
+        hash::weak_digest(format!("{key}:{ACCOUNT_SECRET}:vcode").as_bytes(), b"hmac").unwrap();
+    assert_eq!(
+        token,
+        [format!(
+            "PHID-USER-carol login:onetime {} {code} {{\"force-full-session\":false}}",
+            NOW + 86_400
+        )]
+    );
+    let expected = format!(
+        "{{\"sensitive\":true,\"mustEncrypt\":false,\"subject\":\"[Phabricator] Welcome to \
+         Phabricator\",\"body\":\"Welcome to Phabricator!\\n\\nroot (Root) has created an account \
+         for you.\\n\\n    Username: caroline\\n\\nTo log in to your account for the first time, \
+         follow this link:\\n\\n  \
+         http:\\/\\/phabricator.test\\/login\\/once\\/welcome\\/3\\/{key}\\/1\\/\\n\\nAfter you \
+         set up your account, you can log in again in the future by going here:\\n\\n  \
+         http:\\/\\/phabricator.test\\/\\n\\nLove,\\nPhabricator\",\"to\":[\"PHID-USER-carol\"],\
+         \"force\":true}} queued PHID-USER-carol"
+    );
+    assert_eq!(mail, expected);
+}
+
+async fn deleting(test_db: &TestDatabase) {
+    let (status, _) = get(test_db, ALICE, "/people/delete/3/").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let page = dialog(test_db, ROOT, "/people/delete/3/").await;
+    assert!(
+        page.contains("<tt>phabricator/ $ ./bin/remove destroy @carol"),
+        "{page}"
+    );
+    assert!(page.contains(">Close</a>"), "{page}");
+    let (status, _) = get(test_db, ROOT, "/people/delete/99/").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
 async fn profiles(test_db: &TestDatabase) {
     let page = dialog(test_db, ALICE, "/people/editprofile/2/").await;
     assert!(page.contains("Edit Profile: alice (Alice)"), "{page}");
@@ -546,9 +617,146 @@ async fn profiles(test_db: &TestDatabase) {
     let (status, _) = get(test_db, ROOT, "/people/editprofile/2/").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let response = post(test_db, ALICE, "/people/editprofile/2/", &[]).await;
-    assert_eq!(fallback_reason(&response), "profile edits");
+    assert_eq!(
+        fallback_reason(&response),
+        "profile posts without every field"
+    );
+    let fields = |title: &'static str, blurb: &'static str| {
+        [
+            ("user:realname", "Alice Liddell"),
+            ("user:title", title),
+            ("user:icon", "person"),
+            ("user:blurb", blurb),
+        ]
+    };
+    let response = post(
+        test_db,
+        ALICE,
+        "/people/editprofile/2/",
+        &fields("", "See D1."),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "blurbs which may reference objects"
+    );
+    // Real name and title change; the icon and the blurb don't. The profile
+    // row is created, the name tokens follow the new name.
+    let response = post(
+        test_db,
+        ALICE,
+        "/people/editprofile/2/",
+        &fields("Tester", ""),
+    )
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/people/manage/2/"
+    );
+    let rows = transactions(test_db, "PHID-USER-alice").await;
+    assert_eq!(
+        rows[rows.len() - 2..],
+        [
+            format!(
+                "core:customfield \"Alice\" \"Alice Liddell\" \
+                 {{\"customfield:key\":\"user:realname\",\"core.groupID\":\"G\"}} \
+                 PHID-USER-alice {WEB_SOURCE}"
+            ),
+            format!(
+                "core:customfield \"\" \"Tester\" \
+                 {{\"customfield:key\":\"user:title\",\"core.groupID\":\"G\"}} \
+                 PHID-USER-alice {WEB_SOURCE}"
+            ),
+        ]
+    );
+    let profile = lines(
+        test_db,
+        "SELECT CONCAT_WS(' ', title, icon, dateCreated, dateModified) AS line \
+         FROM `{ns}_user`.user_profile WHERE userPHID = 'PHID-USER-alice'",
+    )
+    .await;
+    assert_eq!(profile, [format!("Tester person {NOW} {NOW}")]);
+    let tokens = lines(
+        test_db,
+        "SELECT GROUP_CONCAT(token ORDER BY token) AS line FROM `{ns}_user`.user_nametoken \
+         WHERE userID = 2",
+    )
+    .await;
+    assert_eq!(tokens, ["alice,liddell"]);
+    // Nothing changes: the profile is saved anyway, without transactions.
+    let count = rows.len();
+    let response = post(
+        test_db,
+        ALICE,
+        "/people/editprofile/2/",
+        &fields("Tester", ""),
+    )
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/people/manage/2/"
+    );
+    assert_eq!(transactions(test_db, "PHID-USER-alice").await.len(), count);
     let (status, _) = get(test_db, ALICE, "/people/editprofile/99/").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+async fn pictures(test_db: &TestDatabase) {
+    const VOID: &str = "PHID-VOID-00000000000000000000";
+    test_db
+        .execute(
+            "UPDATE `{ns}_user`.user SET profileImagePHID = 'PHID-FILE-old' WHERE id = 2; \
+             DELETE FROM `{ns}_worker`.worker_activetask",
+        )
+        .await;
+    let response = post(
+        test_db,
+        ALICE,
+        "/people/picture/2/",
+        &[("phid", "PHID-FILE-x")],
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "profile pictures (image transforms)"
+    );
+    let response = post(test_db, ROOT, "/people/picture/2/", &[("phid", VOID)]).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "pictures of users the viewer may not edit"
+    );
+    let response = post_raw(test_db, ALICE, "/people/picture/2/", &[("phid", VOID)]).await;
+    assert_eq!(fallback_reason(&response), "the profile picture form");
+    let response = post(test_db, ALICE, "/people/picture/2/", &[("phid", VOID)]).await;
+    assert_eq!(location(&response), "http://phabricator.test/p/alice/");
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT(IFNULL(profileImagePHID, 'NULL'), ' ', dateModified > 1) AS line \
+             FROM `{ns}_user`.user WHERE id = 2"
+        )
+        .await,
+        ["NULL 1"]
+    );
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT GROUP_CONCAT(token ORDER BY token) AS line FROM `{ns}_user`.user_nametoken \
+             WHERE userID = 2"
+        )
+        .await,
+        ["alice,liddell"]
+    );
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT taskClass AS line FROM `{ns}_worker`.worker_activetask"
+        )
+        .await,
+        ["PhabricatorSearchWorker"]
+    );
+    let response = post(test_db, ALICE, "/people/picture/99/", &[("phid", VOID)]).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -561,7 +769,10 @@ async fn people_admin_dialogs() {
     approving(&test_db).await;
     empowering(&test_db).await;
     renaming(&test_db).await;
+    deleting(&test_db).await;
+    welcoming(&test_db).await;
     profiles(&test_db).await;
+    pictures(&test_db).await;
     test_db.drop_databases().await;
 }
 

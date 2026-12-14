@@ -349,6 +349,7 @@ pub const CONTRACT: &[TableContract] = &[
             "shouldAllowLogin",
             "shouldAllowRegistration",
             "shouldAllowLink",
+            "shouldAllowUnlink",
             "shouldAutoLogin",
             "properties",
         ],
@@ -1942,7 +1943,14 @@ pub const CONTRACT: &[TableContract] = &[
     TableContract {
         database: "auth",
         table: "auth_temporarytoken",
-        columns: &["tokenExpires"],
+        columns: &[
+            "id",
+            "tokenResource",
+            "tokenType",
+            "tokenExpires",
+            "tokenCode",
+            "properties",
+        ],
     },
     TableContract {
         database: "auth",

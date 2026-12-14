@@ -1,4 +1,9 @@
 [
   {"name": "web: alice approves dave (PHP's 403)", "path": "/people/approve/7/", "sql": ["UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 0 WHERE userName = 'dave'"], "fields": {"__dialog__": "1"}},
-  {"name": "web: alice renames carol (a dialog, left to PHP)", "path": "/people/rename/6/", "fields": {"__dialog__": "1", "username": "caroline"}}
+  {"name": "web: alice renames carol (a dialog, left to PHP)", "path": "/people/rename/6/", "fields": {"__dialog__": "1", "username": "caroline"}},
+  {"name": "web: alice sends carol a welcome mail (a dialog, left to PHP)", "path": "/people/welcome/6/", "fields": {"message": ""}},
+  {"name": "web: alice opens carol's deletion dialog (PHP's 403)", "path": "/people/delete/6/", "fields": {}},
+  {"name": "web: alice edits her real name and icon", "path": "/people/editprofile/4/", "fields": {"user:realname": "Alice Liddell", "user:title": "", "user:icon": "animal", "user:blurb": ""}},
+  {"name": "web: alice edits admin's profile (left to PHP: policy)", "path": "/people/editprofile/1/", "fields": {"user:realname": "Admin", "user:title": "", "user:icon": "person", "user:blurb": ""}},
+  {"name": "web: alice resets her profile picture to the default", "path": "/people/picture/4/", "fields": {"phid": "PHID-VOID-00000000000000000000"}}
 ]

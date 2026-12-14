@@ -18,6 +18,7 @@
 //! settings, the translations of developer mode, and saves PHP would
 //! refuse (it shows the errors on the form).
 
+mod auth_actions;
 pub(crate) mod dialog;
 mod emails;
 mod form;
@@ -318,6 +319,14 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         .route(
             "/conduit/token/terminate/",
             routing::get(tokens::terminate_all::<S>).post(tokens::terminate_all::<S>),
+        )
+        .route(
+            "/auth/token/revoke/{id}/",
+            routing::get(auth_actions::revoke_token::<S>).post(auth_actions::revoke_token::<S>),
+        )
+        .route(
+            "/auth/unlink/{id}/",
+            routing::get(auth_actions::unlink::<S>).post(auth_actions::unlink::<S>),
         )
         .route(
             "/conduit/token/terminate/{id}/",
