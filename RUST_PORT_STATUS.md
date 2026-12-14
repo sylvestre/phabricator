@@ -3852,3 +3852,79 @@ Still left to PHP:
 Nothing needed a security decision: the preview applies PHP's checks (the interaction and edit
 capabilities, the actions the viewer can take) before the dry run, and writes only the viewer's
 own draft.
+
+## 2026-12-17: PHP's previews, older timeline events and lightbox panels, the pages of `arc install-certificate`, CSRF refreshes, the health check
+
+The Ajax endpoints PHP's own pages call, and the token pages `arc`/moz-phab users open, ported
+in that order, each step committed once its tests and comparisons showed no difference:
+
+- **Text previews** (`preview.rs`, `remarkup.rs`'s `render_phui_uncached()`):
+  `/transactions/remarkuppreview/` (the remarkup controls' `PHUIRemarkupView`, from PHP's markup
+  cache when it holds the text, rendered as PHP renders what it hasn't cached otherwise) and
+  `/differential/preview/` (a one-off without the cache), Ajax answers byte for byte with PHP's.
+  Left to PHP: files, projects and the remarkup Rust can't render, requests without `text`,
+  Quicksand.
+- **Older timeline events** (`timeline_ajax.rs`, `revision_view/timeline.rs`'s `Page::Older`):
+  `/transactions/showolder/<revision PHID>/`, the events before the cursor as
+  `buildPHUITimelineView(false)` draws them, with the page's view data (checked against the
+  revision's diffs). Left to PHP: other objects, newer pages (`before`), cursors which aren't the
+  revision's transactions (PHP's policy exception), timelines without quote targets, unusual
+  view data.
+- **The lightbox's comment panel** (`files/lightbox.rs`): `/file/thread/<PHID>/` for files
+  without comments (the name, the empty timeline, the form with the viewer's draft). Left to
+  PHP: posted comments (a write), files with comments, files which don't load.
+  `ajax-compare.py` now compares CSRF tokens as placeholders.
+- **The pages of `arc install-certificate`** (`system/conduit_tokens.rs`,
+  `phab-auth/src/conduit_token.rs`): `/conduit/token/` replaces the viewer's certificate token
+  with 40 random characters and shows it, `/conduit/login/` saves a `cli-` API token which
+  expires in an hour and shows it in the "Grant Account Access" dialog, on every request, `GET`
+  included, as PHP does. The page renders first, with a placeholder where the token goes, then
+  the token is saved and put in its place: nothing can fall back after the write. Left to PHP
+  before anything is written: the high security prompt (Rust answers only when
+  `requireHighSecuritySession()` lets the request through without writing), posts without a
+  valid CSRF token (PHP doesn't check it), Ajax and workflow requests, the modern style,
+  read-only installs, and `/conduit/login/` while PHP hasn't cached its instructions (the
+  navigation sequence's metadata). Listed in `rust/SECURITY_REVIEW.md` ("Ajouts du 17
+  décembre") for the review team, with an open question on writing tokens on a `GET` without
+  CSRF.
+- **CSRF refreshes and the health check** (`system/status.rs`): `/login/refresh/`, PHP's
+  `AphrontAjaxResponse` with a fresh token, routed; `/status/` (`ALIVE`) ported but not routed:
+  the health check stays with PHP while it serves pages (Rust doesn't set the anonymous `phsid`
+  cookie PHP gives visitors without one).
+
+New scenarios: `parity/ajax/remarkup-previews.json` (44, run with `--rust-first`: 38 / 6 / 0 as
+admin and alice), `parity/ajax/show-older.json` (168, alice: 152 / 16 / 0),
+`parity/ajax/file-lightbox.json` (9: 8 / 1 / 0 as admin and alice), `parity/ajax/csrf-refresh.json`
+(2: 2 / 0 / 0 as admin and alice), `parity/web-writes/file-lightbox.json`,
+`parity/web-writes/conduit-tokens.json` and `conduit-tokens-alice.json` (new tokens, a token
+replacing an old one, a handshake, a bad CSRF token and a workflow left to PHP).
+`web-write-parity.py` normalizes certificate tokens and the tokens the pages show;
+`write-parity.py` the expiry of command line tokens (`+1h`). The token pages' HTML was also
+compared by hand as admin and alice (cache miss and hit): same.
+
+On one copy of the development database (its own MySQL, PHP, nginx with `rust/nginx`, the Rust
+service as uid 10001), same / left to PHP / different:
+
+| corpus | before | after |
+|---|---|---|
+| `web-writes/conduit-tokens` | (new) | 3 / 2 / 0 |
+| `web-writes/conduit-tokens-alice` | (new) | 3 / 2 / 0 |
+| `web-writes/file-lightbox` | (new) | 1 / 1 / 0 |
+
+Totals: `parity/web-writes/` 460 / 251 / 0 (711) before, 467 / 256 / 0 (723) after (every file
+rerun). `parity/writes/`: 827 / 106 / 0 (933) before; after, the run was stopped by the
+session's memory guard after 36 of the 54 files (`accept-alice` to `projects`, 719 scenarios):
+626 / 92 / 1, the one difference (`herald-actions`, "Herald tags, subscribes and reviews D50",
+the publish task's data) the same on two reruns, so flaky; the 18 files from `references` to
+`users-alice` (214 scenarios) weren't rerun. Nothing in Conduit's write code changed (only the
+normalization above). Workspace tests with MySQL: 1978 passed; `cargo +nightly fmt --check`
+and `cargo clippy --workspace --all-targets --all-features -- -D warnings` clean.
+
+Still left to PHP:
+
+- The lightbox's comments (posting one writes a transaction and renders the timeline PHP
+  draws), files with comments, newer timeline pages and timelines of other objects.
+- The high security prompt of the token pages, and the pages themselves for users with factors
+  outside high security; posts with tokens PHP accepts without checking.
+- `/status/`, by design, while PHP serves pages.
+- `reviewhelper.request` (step 5 of the plan) wasn't started.
