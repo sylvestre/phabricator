@@ -3860,3 +3860,48 @@ own draft.
   scenarios, 827 same, 106 left to PHP, 0 different; web forms 711 scenarios, 460 same, 251 left
   to PHP, 0 different. The same totals as on the agent's copies, a verdict for every scenario.
 
+
+## 2026-12-17 (tooling): copies of the dev stack in one command, every corpus in one command, quicker snapshots
+
+No change to the port's code. `rust/TESTING.md` ("Copies of the dev stack and full write runs")
+says how to use these:
+
+- `rust/scripts/parity-copy.sh`: `dump` (the shared database, once no parity script runs on
+  the shared stack), `create <prefix>` (the copy the agents of 2026-12-13 to 2026-12-16 made by
+  hand: MySQL 5.7 with its datadir on a tmpfs and durability off, PHP from the
+  `phabricator-phabricator` image on copies of the app and repo volumes, nginx with
+  `rust/nginx`, the worktree's Rust service as uid 10001, fake-http, fake-bmo, a tinyproxy on
+  127.0.0.1:11NN; about 20 s from a dump), `deploy`, `env` and `destroy`. It writes
+  `/tmp/parity-<prefix>/env.sh` with the `PHAB_COMPARE_*` variables and admin's and alice's
+  tokens and fresh sessions.
+- `rust/scripts/parity-all.sh <copy>...`: every `parity/writes/*.json` and
+  `parity/web-writes/*.json` (admin's token or session, alice's for `-alice` files), sharded
+  over the copies, with the totals of each set, the check verdicts == scenarios, and a verdict
+  list per scenario (`verdicts.txt`) to diff two runs.
+- `write-parity.py` and `web-write-parity.py` take `--snapshots tables|full|verify`. `tables`,
+  the default, finds the tables a run changed (`CHECKSUM TABLE` or AUTO_INCREMENT different
+  from the first snapshot's, or UPDATE_TIME moved during the run), dumps only those to compare
+  rows, and restores only those (row by row when the primary key is an integer, from the first
+  dump otherwise); `full` is the old method; `verify` checks `tables` against a full dump after
+  every run and that the databases are back to the first snapshot.
+
+Every corpus (121, 1656 scenarios) at d307a5ce80, on three copies made from the same dump:
+
+| method | wall clock (3 copies) | corpus runs in all (≈ one copy) |
+|---|---|---|
+| `full` | 119 min | 356 min (writes 220, web-writes 136) |
+| `tables` | 47 min | 143 min (writes 101, web-writes 42) |
+
+The shared stack (on disk) took 6 to 14 hours for the same set with `full`. Totals with
+`tables`: `parity/writes/` 827 / 106 / 0 (933 scenarios), `parity/web-writes/` 465 / 258 / 0
+(723), verdicts == scenarios; the Conduit totals are the coordinator's of 2026-12-16 (the web
+forms have 12 new scenarios since, `conduit-tokens` and `file-lightbox`). The two verdict lists
+are the same scenario by scenario (rows added and removed, errors and fallback reasons
+included) except one: `writes/herald-actions` "Personal rules fire with a comment on D50" was
+DIFFERENT in the `full` run. It is a race of that corpus, not of the snapshots: rerun, it is
+the same with both methods, and two more runs of the corpus with each method showed it once
+with `full` and once with "Herald tags, subscribes and reviews D50" with `tables`, both times
+the `mailCCPHIDs` of the publish task in another order. With `--snapshots verify`,
+every `parity/web-writes/` corpus (60 min on the three copies) and `writes/herald-actions`
+found no change `tables` missed and every restore complete; the web verdicts were again the
+same as the `tables` run's.
