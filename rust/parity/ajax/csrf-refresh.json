@@ -1,0 +1,15 @@
+[
+ {
+  "name": "a fresh CSRF token",
+  "path": "/login/refresh/",
+  "fields": {}
+ },
+ {
+  "name": "a fresh CSRF token, as the refresh-csrf behavior asks for it",
+  "path": "/login/refresh/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3"
+  }
+ }
+]

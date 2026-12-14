@@ -6801,3 +6801,33 @@ async fn the_arc_certificate_pages_save_tokens_only_when_they_render() {
     test_db.drop_databases().await;
 }
 
+#[tokio::test]
+async fn csrf_refreshes_and_the_health_check_answer_like_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let response = get(&test_db, "/login/refresh/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "text/plain; charset=UTF-8"
+    );
+    let answer = text(response).await;
+    let token = answer
+        .strip_prefix("for (;;);{\"error\":null,\"payload\":{\"token\":\"")
+        .and_then(|rest| rest.strip_suffix("\"}}"))
+        .unwrap_or_else(|| panic!("{answer}"));
+    assert!(token.starts_with("B@") && token.len() == 26, "{token}");
+    // Logged-out viewers go to PHP's login page.
+    let response = get(&test_db, "/login/refresh/", None).await;
+    assert_eq!(fallback_reason(&response), "logged out");
+
+    let response = get(&test_db, "/status/", None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "text/html; charset=UTF-8"
+    );
+    assert_eq!(text(response).await, "ALIVE\n");
+    test_db.drop_databases().await;
+}

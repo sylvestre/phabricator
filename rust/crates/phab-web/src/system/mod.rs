@@ -27,6 +27,7 @@ pub(crate) mod services;
 pub(crate) mod site;
 pub(crate) mod spaces;
 pub(crate) mod spaces_edit;
+pub(crate) mod status;
 pub(crate) mod typeahead_help;
 
 use std::sync::Arc;
@@ -257,7 +258,7 @@ where
     routing::get(handler).fallback(|| async { crate::fallback_response("a form") })
 }
 
-/// The routes of the tokens' pages.
+/// The routes of the tokens' pages and of what clients poll.
 fn token_routes<S: WebState>() -> Router<Arc<S>> {
     Router::new()
         .route(
@@ -268,6 +269,12 @@ fn token_routes<S: WebState>() -> Router<Arc<S>> {
             "/conduit/login/",
             routing::get(conduit_tokens::handshake::<S>).post(conduit_tokens::handshake::<S>),
         )
+        .route(
+            "/login/refresh/",
+            routing::get(status::refresh_csrf::<S>).post(status::refresh_csrf::<S>),
+        )
+        // Not routed by nginx: PHP keeps the health check.
+        .route("/status/", routing::get(status::status::<S>))
 }
 
 /// The routes of these pages.

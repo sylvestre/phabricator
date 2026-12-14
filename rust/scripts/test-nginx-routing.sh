@@ -288,6 +288,8 @@ check "methods go to Rust" "rust /conduit/method/conduit.ping/" -b "$optin" "$si
 check "the Conduit token page goes to Rust" "rust /conduit/token/" -b "$optin" "$site/conduit/token/"
 check "the Conduit login page goes to Rust" "rust /conduit/login/" -b "$optin" "$site/conduit/login/"
 check "Conduit token pages Rust leaves are replayed with their body" "php /conduit/login/ x=fallback" -X POST -d 'x=fallback' -b "$optin" "$site/conduit/login/"
+check "CSRF refreshes go to Rust" "rust /login/refresh/" -b "$optin" "$site/login/refresh/"
+check "the health check stays with PHP" "php /status/ " -b "$optin" "$site/status/"
 check "application policies go to Rust" "rust /policy/explain/PHID-APPS-PhabricatorDifferentialApplication/view/" -b "$optin" "$site/policy/explain/PHID-APPS-PhabricatorDifferentialApplication/view/"
 check "revision policies go to Rust" "rust /policy/explain/PHID-DREV-abc/view/" -b "$optin" "$site/policy/explain/PHID-DREV-abc/view/"
 check "other policies go to PHP" "php /policy/explain/PHID-PROJ-abc/view/ " -b "$optin" "$site/policy/explain/PHID-PROJ-abc/view/"
