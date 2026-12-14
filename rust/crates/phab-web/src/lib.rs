@@ -76,6 +76,7 @@ mod relationships;
 pub mod remarkup;
 mod response;
 mod review_helper;
+pub use review_helper::ReviewHelperRequest;
 mod revision;
 mod revision_edit;
 mod revision_edit_page;

@@ -3,8 +3,10 @@
 //! `ReviewHelperRequestController`) and sending it a reader's feedback on
 //! one of its inline comments (`/reviewhelper/feedback/`,
 //! `ReviewHelperFeedbackController`), with the requests
-//! `ReviewHelperService::makeServiceRequest()` sends to `reviewhelper.url`.
-//! Neither writes a row.
+//! `ReviewHelperService::makeServiceRequest()` sends to `reviewhelper.url`;
+//! and Conduit's `reviewhelper.request`
+//! (`ReviewHelperRequestConduitAPIMethod`, [`ReviewHelperRequest`]), the
+//! same request without the dialog. None writes a row.
 //!
 //! The request's answer is a dialog, a Rust page here; PHP's pages open it
 //! as a workflow (Ajax), which stays with PHP. The feedback is an Ajax
@@ -27,8 +29,8 @@ use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Router, routing};
 use phab_app_differential::storage::{self, Revision};
-use phab_core::{Phid, php};
-use phab_db::{edges, rows};
+use phab_core::{Config, Phid, php};
+use phab_db::{Database, edges, rows};
 use serde_json::{Value, json};
 
 use crate::error::PageError;
@@ -51,6 +53,38 @@ const PENDING_VISIBILITY_WINDOW: i64 = 300;
 /// cURL's `CURLE_COULDNT_CONNECT`.
 const CURLE_COULDNT_CONNECT: u16 = 7;
 
+/// What asking Review Helper needs from the service: the pages'
+/// [`WebState`], or a Conduit call's context.
+pub(crate) trait ServiceEnv: Send + Sync {
+    fn database(&self) -> &Database;
+    fn config(&self) -> &Config;
+    fn now(&self) -> i64;
+    fn http_client(&self) -> &reqwest::Client;
+    fn check_service_uris(&self) -> bool;
+}
+
+impl<S: WebState> ServiceEnv for S {
+    fn database(&self) -> &Database {
+        WebState::database(self)
+    }
+
+    fn config(&self) -> &Config {
+        WebState::config(self)
+    }
+
+    fn now(&self) -> i64 {
+        WebState::now(self)
+    }
+
+    fn http_client(&self) -> &reqwest::Client {
+        WebState::http_client(self)
+    }
+
+    fn check_service_uris(&self) -> bool {
+        WebState::check_service_uris(self)
+    }
+}
+
 fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError {
     PageError::Internal(Box::new(error))
 }
@@ -66,7 +100,7 @@ struct Service {
 }
 
 impl Service {
-    async fn from_config<S: WebState>(state: &S) -> Result<Self, PageError> {
+    async fn from_config<S: ServiceEnv>(state: &S) -> Result<Self, PageError> {
         let config = state.config();
         let url = match config.value("reviewhelper.url") {
             Some(Value::String(url)) if php::is_truthy_str(url) => Some(url.clone()),
@@ -113,7 +147,7 @@ impl Service {
 
     /// `makeServiceRequest()`: the decoded answer, or the message of the
     /// exception PHP throws.
-    async fn send<S: WebState>(
+    async fn send<S: ServiceEnv>(
         &self,
         state: &S,
         endpoint: &str,
@@ -212,12 +246,11 @@ fn php_array(value: Value) -> Value {
 }
 
 /// `determineActingCapacity()`.
-async fn acting_capacity<S: WebState>(
+async fn acting_capacity<S: ServiceEnv>(
     state: &S,
-    viewer: &WebUser,
+    user: &Phid,
     revision: &Revision,
 ) -> Result<Value, PageError> {
-    let user = &viewer.user.phid;
     if revision.author_phid.as_ref() == Some(user) {
         return Ok(json!("author"));
     }
@@ -246,7 +279,7 @@ async fn acting_capacity<S: WebState>(
 
 /// `needDiffIDs(true)`: the IDs of the revision's diffs; and its
 /// `dateCreated`.
-async fn diff_ids<S: WebState>(
+async fn diff_ids<S: ServiceEnv>(
     state: &S,
     revision: &Revision,
 ) -> Result<(Vec<i64>, i64), PageError> {
@@ -276,7 +309,7 @@ async fn diff_ids<S: WebState>(
 }
 
 /// `isEligibleForReview()`.
-fn is_eligible<S: WebState>(
+fn is_eligible<S: ServiceEnv>(
     state: &S,
     revision: &Revision,
     (diff_count, date_created): (usize, i64),
@@ -312,7 +345,7 @@ fn is_eligible<S: WebState>(
 }
 
 /// `date('c', $epoch)`, in UTC: other zones are left to PHP.
-fn iso_date<S: WebState>(state: &S, epoch: i64) -> Result<String, PageError> {
+fn iso_date<S: ServiceEnv>(state: &S, epoch: i64) -> Result<String, PageError> {
     match state.config().value("phabricator.timezone") {
         None | Some(Value::Null) => {}
         Some(Value::String(zone)) if zone.is_empty() || zone == "UTC" => {}
@@ -323,6 +356,57 @@ fn iso_date<S: WebState>(state: &S, epoch: i64) -> Result<String, PageError> {
         .to_zoned(jiff::tz::TimeZone::UTC)
         .strftime("%Y-%m-%dT%H:%M:%S+00:00")
         .to_string())
+}
+
+/// Why `requestReview()` threw: `ReviewHelperIneligibleRevisionException`
+/// or another `ReviewHelperServiceException`, with its message.
+enum Refusal {
+    Ineligible(String),
+    Service(String),
+}
+
+impl Refusal {
+    fn into_message(self) -> String {
+        match self {
+            Self::Ineligible(message) | Self::Service(message) => message,
+        }
+    }
+}
+
+/// `ReviewHelperService::requestReview()`: the service's answer, an object
+/// with a `message`, or why PHP threw.
+async fn request_review<S: ServiceEnv>(
+    state: &S,
+    user: &phab_auth::User,
+    revision: &Revision,
+) -> Result<Result<Value, Refusal>, PageError> {
+    let (diffs, date_created) = diff_ids(state, revision).await?;
+    let is_author = revision.author_phid.as_ref() == Some(&user.phid);
+    if !is_eligible(state, revision, (diffs.len(), date_created), is_author)? {
+        return Ok(Err(Refusal::Ineligible(
+            "This revision is not eligible for AI review.".to_owned(),
+        )));
+    }
+    let diff_id = diffs
+        .iter()
+        .max()
+        .ok_or(PageError::Fallback("a revision without diffs"))?;
+    let payload = json!({
+        "revision_id": revision.id.to_string(),
+        "diff_id": diff_id.to_string(),
+        "user_id": user.id.to_string(),
+        "user_name": user.user_name,
+        "acting_capacity": acting_capacity(state, &user.phid, revision).await?,
+        "revision_created_at": iso_date(state, date_created)?,
+    });
+    let service = Service::from_config(state).await?;
+    Ok(match service.send(state, "/request", &payload).await? {
+        Ok(data) if data.is_object() && data.get("message").is_some() => Ok(data),
+        Ok(_) => Err(Refusal::Service(
+            "The AI review service returned an unexpected or malformed response.".to_owned(),
+        )),
+        Err(error) => Err(Refusal::Service(error)),
+    })
 }
 
 #[derive(Template)]
@@ -422,36 +506,13 @@ pub(crate) async fn request<S: WebState>(
         ));
     }
 
-    // requestReview().
-    let (diffs, date_created) = diff_ids(state, &revision).await?;
-    let is_author = revision.author_phid.as_ref() == Some(&viewer.user.phid);
-    let outcome = if is_eligible(state, &revision, (diffs.len(), date_created), is_author)? {
-        let diff_id = diffs
-            .iter()
-            .max()
-            .ok_or(PageError::Fallback("a revision without diffs"))?;
-        let payload = json!({
-            "revision_id": revision.id.to_string(),
-            "diff_id": diff_id.to_string(),
-            "user_id": viewer.user.id.to_string(),
-            "user_name": viewer.user.user_name,
-            "acting_capacity": acting_capacity(state, &viewer, &revision).await?,
-            "revision_created_at": iso_date(state, date_created)?,
-        });
-        let service = Service::from_config(state).await?;
-        match service.send(state, "/request", &payload).await? {
-            Ok(data) => match data.get("message").filter(|_| data.is_object()) {
-                Some(message) => Ok(php::string_cast(message).into_owned()),
-                None => Err(
-                    "The AI review service returned an unexpected or malformed response."
-                        .to_owned(),
-                ),
-            },
-            Err(error) => Err(error),
-        }
-    } else {
-        Err("This revision is not eligible for AI review.".to_owned())
-    };
+    let outcome = request_review(state, &viewer.user, &revision)
+        .await?
+        .map(|data| match data.get("message") {
+            Some(message) => php::string_cast(message).into_owned(),
+            None => String::new(),
+        })
+        .map_err(Refusal::into_message);
     Ok(match outcome {
         Ok(message) => dialog(None, Some(message), Vec::new(), None, "Okay"),
         Err(error) => {
@@ -566,7 +627,7 @@ pub(crate) async fn feedback<S: WebState>(
         "feedback_type": kind,
         "user_id": viewer.user.id.to_string(),
         "user_name": viewer.user.user_name,
-        "acting_capacity": acting_capacity(state, &viewer, &revision).await?,
+        "acting_capacity": acting_capacity(state, &viewer.user.phid, &revision).await?,
     });
     let service = Service::from_config(state).await?;
     let answer = service
@@ -577,6 +638,199 @@ pub(crate) async fn feedback<S: WebState>(
         tracing::warn!(comment_id, error, "Review Helper feedback failed");
     }
     Ok(ajax(state, &headers, answer))
+}
+
+/// What `reviewhelper.request` runs with.
+struct ConduitEnv<'a> {
+    context: &'a phab_conduit::Context,
+    now: i64,
+    client: &'a reqwest::Client,
+    check_uris: bool,
+}
+
+impl ServiceEnv for ConduitEnv<'_> {
+    fn database(&self) -> &Database {
+        &self.context.database
+    }
+
+    fn config(&self) -> &Config {
+        &self.context.config
+    }
+
+    fn now(&self) -> i64 {
+        self.now
+    }
+
+    fn http_client(&self) -> &reqwest::Client {
+        self.client
+    }
+
+    fn check_service_uris(&self) -> bool {
+        self.check_uris
+    }
+}
+
+/// `ReviewHelperRequestConduitAPIMethod::defineErrorTypes()`.
+const CONDUIT_ERRORS: &[(&str, &str)] = &[
+    (
+        "ERR-REVISION-NOT-FOUND",
+        "Revision not found or not visible.",
+    ),
+    (
+        "ERR-INELIGIBLE-REVISION",
+        "This revision is not eligible for AI review.",
+    ),
+    (
+        "ERR-SERVICE-ERROR",
+        "Review Helper service returned an error.",
+    ),
+];
+
+/// `reviewhelper.request`, `ReviewHelperRequestConduitAPIMethod`: asks
+/// Review Helper to review a revision as the request page does, and
+/// answers the service's decoded answer, or PHP's errors. Nothing is
+/// written; what Rust leaves to PHP is decided before the request goes
+/// out, so the service is never asked twice.
+pub struct ReviewHelperRequest {
+    client: reqwest::Client,
+    check_uris: bool,
+}
+
+impl ReviewHelperRequest {
+    /// The method, with a client which follows redirects as cURL does for
+    /// PHP's `HTTPSFuture`.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            client: reqwest::Client::new(),
+            check_uris: true,
+        }
+    }
+
+    /// The method for tests whose stand-in service listens on plain HTTP:
+    /// service URIs aren't checked as PHP's `PhabricatorInvalidConfigSetupCheck`
+    /// checks them.
+    #[must_use]
+    pub fn without_uri_checks() -> Self {
+        Self {
+            check_uris: false,
+            ..Self::new()
+        }
+    }
+}
+
+impl Default for ReviewHelperRequest {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn method_error(error: PageError) -> phab_conduit::MethodError {
+    match error {
+        PageError::Fallback(reason) => phab_conduit::MethodError::Unsupported(reason),
+        other => phab_conduit::MethodError::internal(format!("{other:?}")),
+    }
+}
+
+fn conduit_error(code: &str, info: String) -> phab_conduit::MethodError {
+    phab_conduit::MethodError::Conduit {
+        code: code.to_owned(),
+        info: Some(info),
+    }
+}
+
+impl phab_conduit::Method for ReviewHelperRequest {
+    fn name(&self) -> &'static str {
+        "reviewhelper.request"
+    }
+
+    fn params(&self) -> &'static [&'static str] {
+        &["revisionID"]
+    }
+
+    fn application(&self) -> Option<phab_conduit::Application> {
+        Some(phab_conduit::Application {
+            class: APPLICATION,
+            name: "Review Helper",
+        })
+    }
+
+    fn error_types(&self) -> &'static [(&'static str, &'static str)] {
+        CONDUIT_ERRORS
+    }
+
+    fn execute<'a>(
+        &'a self,
+        request: &'a phab_conduit::ApiRequest<'a>,
+    ) -> phab_conduit::MethodFuture<'a> {
+        Box::pin(async move {
+            let env = ConduitEnv {
+                context: request.context,
+                now: request.now,
+                client: &self.client,
+                check_uris: self.check_uris,
+            };
+            conduit_request(&env, request).await.map_err(method_error)?
+        })
+    }
+}
+
+/// The revision ID of a call: an integer, or the digits of a form field.
+fn revision_id(value: Option<&Value>) -> Result<i64, PageError> {
+    let unusual = PageError::Fallback("unusual revision IDs");
+    match value {
+        Some(Value::Number(number)) => number.as_i64().ok_or(unusual),
+        Some(Value::String(text))
+            if !text.is_empty() && text.len() < 18 && text.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            text.parse().map_err(|_| unusual)
+        }
+        _ => Err(unusual),
+    }
+}
+
+async fn conduit_request(
+    env: &ConduitEnv<'_>,
+    request: &phab_conduit::ApiRequest<'_>,
+) -> Result<Result<Value, phab_conduit::MethodError>, PageError> {
+    let user = request
+        .user
+        .as_ref()
+        .ok_or(PageError::Fallback("calls without a user"))?;
+    let id = revision_id(request.value("revisionID"))?;
+    if request.writes == phab_auth::Writes::Skipped {
+        return Err(PageError::Fallback(
+            "requests to Review Helper in shadow mode",
+        ));
+    }
+    let database = env.database();
+    let Some(revision) = storage::visible_revisions(
+        database,
+        env.config(),
+        &request.viewer,
+        storage::load_revisions_by_id(database, &[id]).await?,
+        env.now,
+    )
+    .await
+    .map_err(internal)?
+    .pop() else {
+        return Ok(Err(conduit_error(
+            "ERR-REVISION-NOT-FOUND",
+            format!("Revision D{id} not found or not visible."),
+        )));
+    };
+    Ok(match request_review(env, user, &revision).await? {
+        Ok(data) => Ok(php_array(data)),
+        Err(Refusal::Ineligible(message)) => Err(conduit_error("ERR-INELIGIBLE-REVISION", message)),
+        Err(Refusal::Service(message)) => {
+            tracing::warn!(
+                revision_id = id,
+                error = message,
+                "Review Helper Conduit request failed"
+            );
+            Err(conduit_error("ERR-SERVICE-ERROR", message))
+        }
+    })
 }
 
 /// The routes of Review Helper.

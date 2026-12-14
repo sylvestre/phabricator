@@ -84,6 +84,8 @@ check "skip header goes to PHP" "php /api/conduit.ping x=1" -X POST -H 'X-Phab-S
 check "write methods go to Rust" "rust" -X POST -d 'x=1' "http://127.0.0.1:$port/api/differential.createinline"
 check "writes Rust leaves are replayed against PHP" "php /api/harbormaster.sendmessage x=fallback" -X POST -d 'x=fallback' "http://127.0.0.1:$port/api/harbormaster.sendmessage"
 check "differential.revision.edit goes to Rust" "rust" -X POST -d 'x=1' "http://127.0.0.1:$port/api/differential.revision.edit"
+check "reviewhelper.request goes to Rust" "rust" -X POST -d 'x=1' "http://127.0.0.1:$port/api/reviewhelper.request"
+check "reviewhelper.request Rust leaves is replayed against PHP" "php /api/reviewhelper.request x=fallback" -X POST -d 'x=fallback' "http://127.0.0.1:$port/api/reviewhelper.request"
 check "other methods go to PHP" "php /api/maniphest.search x=1" -X POST -d 'x=1' "http://127.0.0.1:$port/api/maniphest.search"
 
 site="http://127.0.0.1:$port"
