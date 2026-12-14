@@ -14,6 +14,7 @@ mod forms;
 mod lists;
 mod rule;
 mod rule_edit;
+mod rule_form;
 mod rule_page;
 mod search;
 mod test_console;

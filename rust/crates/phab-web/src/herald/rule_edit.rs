@@ -36,13 +36,14 @@ use serde_json::{Map, Value, json};
 use super::create::{ADAPTERS, can_manage_global};
 use super::edit::{Refusal, apply_validated};
 use super::rule::{can_edit, visible_rules};
-use super::{APPLICATION, Kind, REVISIONS, field, load_handles, status_name};
+use super::{APPLICATION, Kind, REVISIONS, field, load_handles, rule_form, status_name};
 use crate::error::PageError;
 use crate::harbormaster::{self, Handle, Scope};
 use crate::login::request::LoginRequest;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{project_edit, web_edit};
 
@@ -155,6 +156,19 @@ struct Edited {
     match_all: bool,
     repetition_policy: String,
     rule_json: String,
+    /// The author: the viewer's for a new rule.
+    author: Phid,
+    conditions: Vec<ConditionValue>,
+    actions: Vec<ActionValue>,
+}
+
+/// Whether an action the Rust engine applies takes a PHID list
+/// (`STANDARD_PHID_LIST`), or `None` for an action not ported.
+pub(super) fn is_phid_list_action(key: &str) -> Option<bool> {
+    ACTIONS
+        .iter()
+        .find(|(known, _)| *known == key)
+        .map(|(_, list)| *list)
 }
 
 /// `getEditorValue()` of a stored value: tokenizers get a map of the
@@ -263,6 +277,9 @@ async fn existing<S: WebState>(state: &S, viewer: &WebUser, id: i64) -> Result<E
         match_all: rule.must_match_all,
         repetition_policy: rule.repetition_policy,
         rule_json: editor_json(&conditions, &actions, &handles),
+        author: rule.author_phid,
+        conditions,
+        actions,
     })
 }
 
@@ -489,18 +506,27 @@ fn posted_rule(json: Option<&str>) -> Result<PostedRule, PageError> {
 pub(crate) async fn create<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    handle(state.as_ref(), viewer, None, (method, uri, headers, body)).await
+    handle(
+        state.as_ref(),
+        viewer,
+        (None, style),
+        (method, uri, headers, body),
+    )
+    .await
 }
 
 /// `GET|POST /herald/edit/{id}/`.
+#[expect(clippy::too_many_arguments, reason = "the request's extractors")]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
@@ -518,7 +544,7 @@ pub(crate) async fn edit<S: WebState>(
     handle(
         state.as_ref(),
         viewer,
-        Some(id),
+        (Some(id), style),
         (method, uri, headers, body),
     )
     .await
@@ -592,17 +618,65 @@ fn new_rule<S: WebState>(
         match_all: true,
         repetition_policy: "every".to_owned(),
         rule_json: "{\"conditions\": [], \"actions\": []}".to_owned(),
+        author: viewer.user.phid.clone(),
+        conditions: Vec::new(),
+        actions: Vec::new(),
     }))
+}
+
+/// The rule as the Phabricator style's form shows it.
+fn shown<'a>(edited: &'a Edited, errors: &'a [String]) -> rule_form::Shown<'a> {
+    rule_form::Shown {
+        id: edited.id,
+        author: &edited.author,
+        name: (edited.id.is_some() || !edited.name.is_empty()).then_some(edited.name.as_str()),
+        content_type: &edited.content_type,
+        rule_type: &edited.rule_type,
+        match_all: edited.match_all,
+        // A new rule has no policy yet (`getRepetitionPolicyStringConstant()`
+        // of a null one): no option is selected.
+        repetition_policy: if edited.id.is_some() {
+            &edited.repetition_policy
+        } else {
+            ""
+        },
+        conditions: &edited.conditions,
+        actions: &edited.actions,
+        errors,
+        name_error: None,
+    }
+}
+
+/// The Phabricator style draws the editor as a plain page: Quicksand,
+/// Ajax, printable and aural requests go to PHP.
+fn require_plain_page(request: &LoginRequest) -> Result<(), PageError> {
+    let keys = [
+        "__quicksand__",
+        "__ajax__",
+        "__wflow__",
+        "__print__",
+        "__aural__",
+    ];
+    if keys.iter().any(|key| request.exists(key)) {
+        return Err(PageError::Fallback(
+            "Quicksand, Ajax, printable and aural pages",
+        ));
+    }
+    Ok(())
 }
 
 async fn handle<S: WebState>(
     state: &S,
     viewer: WebUser,
-    id: Option<i64>,
+    (id, style): (Option<i64>, Style),
     (method, uri, headers, body): (Method, Uri, HeaderMap, Bytes),
 ) -> Result<Response, PageError> {
     viewer.require_application(state, APPLICATION).await?;
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let phabricator = style == Style::Phabricator;
+    if phabricator {
+        require_plain_page(&request)?;
+    }
     let edited = if let Some(id) = id {
         existing(state, &viewer, id).await?
     } else {
@@ -615,14 +689,18 @@ async fn handle<S: WebState>(
         return Err(PageError::PolicyDenied);
     }
     let mut page = form_page(state, &viewer, &uri, &edited);
-    if !request.is_post() {
-        return Ok(Page(page).into_response());
+    if request.is_post() {
+        web_edit::check_form_post(state, &viewer, &request)?;
     }
-    web_edit::check_form_post(state, &viewer, &request)?;
-    if !request
-        .str("save")
-        .is_some_and(phab_core::php::is_truthy_str)
+    if !request.is_post()
+        || !request
+            .str("save")
+            .is_some_and(phab_core::php::is_truthy_str)
     {
+        if phabricator {
+            return rule_form::render(state, &viewer, request.headers(), &shown(&edited, &[]))
+                .await;
+        }
         return Ok(Page(page).into_response());
     }
 
@@ -643,6 +721,15 @@ async fn handle<S: WebState>(
     let rule_json = request.str("rule");
     let (conditions, actions, condition_errors) = posted_rule(rule_json)?;
     errors.extend(condition_errors);
+    // `saveRule()` mutates the rule shown again after errors.
+    let mut posted = Edited {
+        name: name.clone(),
+        match_all,
+        repetition_policy: repetition.clone(),
+        conditions: conditions.clone(),
+        actions: actions.clone(),
+        ..edited
+    };
     if errors.is_empty() {
         let change = Change::Save {
             name: name.clone(),
@@ -653,7 +740,7 @@ async fn handle<S: WebState>(
                 repetition_policy: repetition.clone(),
             },
         };
-        match apply_validated(state, &viewer, edited.target.clone(), change).await {
+        match apply_validated(state, &viewer, posted.target.clone(), change).await {
             Ok(outcome) => {
                 return Ok(request.redirect(state.config(), &format!("/H{}", outcome.id)));
             }
@@ -662,6 +749,14 @@ async fn handle<S: WebState>(
         }
     }
     // The form again, as posted.
+    if phabricator {
+        posted.rule_json = String::new();
+        let mut shown = shown(&posted, &errors);
+        shown.name = Some(&posted.name);
+        shown.repetition_policy = &posted.repetition_policy;
+        shown.name_error = name_error;
+        return rule_form::render(state, &viewer, request.headers(), &shown).await;
+    }
     page.errors = errors;
     page.name_error = name_error;
     page.name = name;
