@@ -88,9 +88,9 @@ pub(crate) struct Inline {
     pub(crate) author: Phid,
     pub(crate) content: String,
     pub(crate) transaction_phid: Option<String>,
-    fixed_state: Option<String>,
+    pub(crate) fixed_state: Option<String>,
     pub(crate) reply_to: Option<String>,
-    attributes: Map<String, Value>,
+    pub(crate) attributes: Map<String, Value>,
     pub(crate) is_hidden: bool,
     pub(crate) ghost: Option<Ghost>,
     /// The lines around the comment on its own changeset, for a comment
@@ -336,7 +336,7 @@ impl Inline {
     }
 
     /// `getContentStateMap()`.
-    fn content_state_map(&self) -> Value {
+    pub(crate) fn content_state_map(&self) -> Value {
         json!({
             "initial": self.named_state("inline.state.initial"),
             "committed": self.named_state("inline.state.committed"),
@@ -353,7 +353,7 @@ impl Inline {
     }
 
     /// `getInlineCommentMetadata()`.
-    fn metadata(&self, on_right: bool) -> Map<String, Value> {
+    pub(crate) fn metadata(&self, on_right: bool) -> Map<String, Value> {
         let state = self.fixed_state();
         let ghost = self.ghost.as_ref().map_or(Value::Null, |ghost| {
             json!({
@@ -1522,7 +1522,7 @@ fn render_detail(
 }
 
 /// `PHUIDiffRevealIconView`.
-fn reveal_icon(resources: &mut Resources) -> String {
+pub(crate) fn reveal_icon(resources: &mut Resources) -> String {
     let icon = Icon::new("fa-comment")
         .sigil("has-tooltip")
         .metadata(json!({"tip": "Expand", "align": "E", "size": 275}))

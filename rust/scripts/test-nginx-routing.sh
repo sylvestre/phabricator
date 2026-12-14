@@ -238,6 +238,8 @@ check "lastmodified posts Rust leaves are replayed with their body" "php /diffus
 check "management panels go to Rust with the opt-in" "rust /diffusion/GIT/manage/basics/" -b "$optin" "$site/diffusion/GIT/manage/basics/"
 check "repository URI edits go to PHP" "php /diffusion/GIT/uri/edit/ " -b "$optin" "$site/diffusion/GIT/uri/edit/"
 check "branches of a commit go to Rust with the opt-in" "rust /diffusion/GIT/commit/abc/branches/" -b "$optin" "$site/diffusion/GIT/commit/abc/branches/"
+check "the commit inline comment editor goes to Rust with the opt-in" "rust" -X POST -d 'op=done' -b "$optin" "$site/diffusion/inline/edit/PHID-CMIT-1/"
+check "commit inline editor requests Rust leaves are replayed with their body" "php /diffusion/inline/edit/PHID-CMIT-1/ op=fallback" -X POST -d 'op=fallback' -b "$optin" "$site/diffusion/inline/edit/PHID-CMIT-1/"
 check "inline diffs of commits go to Rust with the opt-in" "rust /diffusion/GIT/diff/" -b "$optin" "$site/diffusion/GIT/diff/"
 check "inline diff posts Rust leaves are replayed with their body" "php /diffusion/GIT/diff/ ref=fallback" -X POST -d 'ref=fallback' -b "$optin" "$site/diffusion/GIT/diff/"
 check "clone dialogs go to Rust with the opt-in" "rust /diffusion/GIT/clone/" -b "$optin" "$site/diffusion/GIT/clone/"

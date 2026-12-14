@@ -35,6 +35,7 @@ mod home_page;
 mod identity;
 mod identity_edit;
 mod identity_search;
+mod inline_edit;
 pub(crate) mod list;
 pub(crate) mod manage;
 mod phabricator;
@@ -1000,6 +1001,10 @@ pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
         .route(
             "/diffusion/identity/edit/",
             routing::any(|| async { crate::fallback_response("new identities") }),
+        )
+        .route(
+            "/diffusion/inline/edit/{phid}/",
+            routing::any(inline_edit::edit::<S>),
         )
 }
 

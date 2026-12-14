@@ -504,11 +504,14 @@ impl Control {
             } => super::comment::remarkup_input(
                 resources,
                 &super::comment::RemarkupInput {
-                    name,
+                    name: Some(name),
                     id,
                     value,
                     chunk_threshold: *chunk_threshold,
                     can_pin: false,
+                    sigil: None,
+                    disable_full_screen: false,
+                    monospaced: false,
                 },
             ),
             Self::Policy {

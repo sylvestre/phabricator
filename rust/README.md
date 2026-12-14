@@ -88,6 +88,7 @@ of the applications, and one module per page):
 | `/transactions/remarkuppreview/`, `/differential/preview/` (Ajax) | The remarkup controls' previews of PHP's pages, from PHP's markup cache or rendered as PHP renders what it hasn't cached (`preview.rs`) |
 | `/transactions/showolder/<revision PHID>/` (Ajax) | The older events of a revision's timeline, with the page's view data (`timeline_ajax.rs`, `revision_view/timeline.rs`) |
 | `/file/thread/<PHID>/` (Ajax) | The lightbox's comment panel of files without comments, with the viewer's draft (`files/lightbox.rs`) |
+| `/diffusion/inline/edit/<PHID>/` (Ajax) | The inline comment editor of PHP's commit pages: the editor of a new or edited draft, the saved comment, and the operations which answer nothing (`diffusion/inline_edit.rs`) |
 | `/conduit/token/`, `/conduit/login/` | The pages of `arc install-certificate`: a new certificate token or `cli-` API token saved on every request, as PHP does, once high security lets the viewer through (`system/conduit_tokens.rs`) |
 | `/login/refresh/` (Ajax) | A fresh CSRF token for PHP's pages (`system/status.rs`; `/status/` is there too, not routed) |
 | `/herald/transcript/`, `/herald/transcript/query/all/` | Herald's transcripts, with the search form and the pager's next pages (`herald/search.rs`) |
