@@ -388,8 +388,8 @@ pub(crate) fn table_of_contents(
 }
 
 /// `renderBaseRevision()`: the abbreviated base commit of a Git diff,
-/// which links to Diffusion when it knows the commit (see
-/// [`super::bases_diffusion_knows()`], which leaves those to PHP).
+/// which links to Diffusion when it knows the commit
+/// ([`DiffRow::base_uri`]).
 fn base_label(diff: &DiffRow) -> Result<Option<String>, PageError> {
     let base = diff.base_revision.as_deref().unwrap_or_default();
     Ok(match diff.source_control_system.as_deref() {
@@ -507,7 +507,10 @@ fn history(
         });
         let (lint, unit, base, description, age) = match diff {
             Some(diff) => {
-                let base = base_label(diff)?.map(|label| escape(&label));
+                let base = base_label(diff)?.map(|label| match &diff.base_uri {
+                    Some(uri) => format!("<a href=\"{}\">{}</a>", escape(uri), escape(&label)),
+                    None => escape(&label),
+                });
                 let (icon, color, name) = check_status(diff.lint_status, true)?;
                 resources.init_behavior("phabricator-tooltips");
                 let lint = Icon::new(format!("{icon} {color}"))

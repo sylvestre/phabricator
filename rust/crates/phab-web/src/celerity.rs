@@ -6,7 +6,10 @@
 //! The map is PHP's, read where PHP's tree is (`PHAB_CELERITY_MAP`, else
 //! `resources/celerity/map.php` next to `PHAB_CONFIG_DIR`'s `conf/local`),
 //! and read again when it changes. A map Rust can't read is `None`, which
-//! the pages using it leave to PHP.
+//! the pages using it leave to PHP. Mozilla's resources are a second
+//! source, `moz-extensions` (`CelerityMozExtensionsResources`), with its
+//! own map at the root of the library (`PHAB_MOZ_CELERITY_MAP`, else
+//! `moz-extensions/resources/celerity/map.php` next to PHP's tree).
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -17,13 +20,18 @@ use std::time::SystemTime;
 use phab_core::Config;
 use serde_json::{Map, Value};
 
-/// `CelerityPhabricatorResources::getName()`, the only source PHP's views
-/// use.
+/// `CelerityPhabricatorResources::getName()`, the source of PHP's own
+/// views.
 const SOURCE: &str = "phabricator";
+
+/// `CelerityMozExtensionsResources::getName()`.
+pub(crate) const MOZ_EXTENSIONS: &str = "moz-extensions";
 
 /// The parsed `map.php`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct ResourceMap {
+    /// The source's name (`getName()`), in the resources' URIs.
+    source: String,
     /// `names`: resource or package name to hash.
     names: HashMap<String, String>,
     /// `array_flip()` of `names`.
@@ -79,8 +87,17 @@ fn pair(line: &str) -> Option<(String, String)> {
 impl ResourceMap {
     /// Parses the map `bin/celerity map` generates; `None` for anything
     /// else.
+    #[cfg(test)]
     pub(crate) fn parse(text: &str) -> Option<Self> {
-        let mut map = Self::default();
+        Self::parse_source(text, SOURCE)
+    }
+
+    /// [`Self::parse()`], for the map of another source.
+    pub(crate) fn parse_source(text: &str, source: &str) -> Option<Self> {
+        let mut map = Self {
+            source: source.to_owned(),
+            ..Self::default()
+        };
         let mut section: Option<String> = None;
         // The list being read, in `requires` or `packages`.
         let mut list: Option<(String, Vec<String>)> = None;
@@ -119,6 +136,15 @@ impl ResourceMap {
             }
             if line == ")," {
                 section = None;
+                continue;
+            }
+            // An empty section (`'requires' => array(),`).
+            if section.is_none()
+                && line
+                    .strip_suffix(" => array(),")
+                    .and_then(array_key)
+                    .is_some()
+            {
                 continue;
             }
             if let Some(key) = line.strip_suffix(" => array(").and_then(array_key) {
@@ -206,7 +232,11 @@ impl ResourceMap {
     /// `getURIForName()`: `/res/phabricator/<hash>/<name>`.
     pub(crate) fn uri_for_name(&self, name: &str) -> Option<String> {
         let hash = self.names.get(name)?;
-        Some(format!("/res/{SOURCE}/{hash}/{}", self.hashes.get(hash)?))
+        Some(format!(
+            "/res/{}/{hash}/{}",
+            self.source,
+            self.hashes.get(hash)?
+        ))
     }
 
     /// Whether `symbol` is in the map.
@@ -244,22 +274,61 @@ fn map_path() -> PathBuf {
     ))
 }
 
-/// The map, read again when its file changes.
-pub(crate) fn load() -> Option<Arc<ResourceMap>> {
-    type Cached = Option<(PathBuf, SystemTime, Arc<ResourceMap>)>;
-    static CACHE: Mutex<Cached> = Mutex::new(None);
-    let path = map_path();
+/// Where the map of moz-extensions is: at the root of the library, which
+/// PHP's image installs next to PHP's tree (`/app/moz-extensions`).
+fn moz_map_path() -> PathBuf {
+    if let Some(path) = std::env::var_os("PHAB_MOZ_CELERITY_MAP") {
+        return PathBuf::from(path);
+    }
+    let config = std::env::var_os("PHAB_CONFIG_DIR").map_or_else(
+        || PathBuf::from("/app/phabricator/conf/local"),
+        PathBuf::from,
+    );
+    let installed = config.join("../../../moz-extensions/resources/celerity/map.php");
+    if installed.exists() {
+        return installed;
+    }
+    PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../moz-extensions/resources/celerity/map.php"
+    ))
+}
+
+type Cached = Option<(PathBuf, SystemTime, Arc<ResourceMap>)>;
+
+/// The map at `path` of `source`, read again when its file changes.
+fn load_cached(cache: &Mutex<Cached>, path: PathBuf, source: &str) -> Option<Arc<ResourceMap>> {
     let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
-    let mut cache = CACHE.lock().ok()?;
+    let mut cache = cache.lock().ok()?;
     if let Some((known, time, map)) = cache.as_ref()
         && *known == path
         && *time == modified
     {
         return Some(Arc::clone(map));
     }
-    let map = Arc::new(ResourceMap::parse(&std::fs::read_to_string(&path).ok()?)?);
+    let map = Arc::new(ResourceMap::parse_source(
+        &std::fs::read_to_string(&path).ok()?,
+        source,
+    )?);
     *cache = Some((path, modified, Arc::clone(&map)));
     Some(map)
+}
+
+/// The map, read again when its file changes.
+pub(crate) fn load() -> Option<Arc<ResourceMap>> {
+    static CACHE: Mutex<Cached> = Mutex::new(None);
+    load_cached(&CACHE, map_path(), SOURCE)
+}
+
+/// The map of another source (`CelerityResourceMap::getNamedInstance()`):
+/// moz-extensions'; `None` for the others or a map Rust can't read.
+pub(crate) fn load_source(source: &str) -> Option<Arc<ResourceMap>> {
+    static MOZ: Mutex<Cached> = Mutex::new(None);
+    match source {
+        SOURCE => load(),
+        MOZ_EXTENSIONS => load_cached(&MOZ, moz_map_path(), MOZ_EXTENSIONS),
+        _ => None,
+    }
 }
 
 /// The resources, metadata and behaviors of one answer
@@ -270,6 +339,9 @@ pub(crate) struct Resources {
     block: i64,
     /// The symbols required, in order.
     symbols: Vec<String>,
+    /// The symbols required of other sources, by source in the order they
+    /// were first required (`$this->symbols[$source_name]`).
+    other_symbols: Vec<(String, Vec<String>)>,
     metadata: Vec<Value>,
     /// The behaviors, in order, with their configurations.
     behaviors: Vec<(String, Vec<Value>)>,
@@ -284,6 +356,7 @@ impl Resources {
         Self {
             block,
             symbols: Vec::new(),
+            other_symbols: Vec::new(),
             metadata: Vec::new(),
             behaviors: Vec::new(),
             next_id: 0,
@@ -351,15 +424,22 @@ impl Resources {
         extension: &str,
     ) -> Option<String> {
         let mut html = String::new();
-        for name in map.packaged_names(&self.symbols)? {
-            if !name.ends_with(&format!(".{extension}")) || self.rendered.contains(&name) {
-                continue;
+        let mut sources = vec![(None, self.symbols.clone())];
+        for (source, symbols) in &self.other_symbols {
+            sources.push((Some(load_source(source)?), symbols.clone()));
+        }
+        for (other, symbols) in sources {
+            let map = other.as_deref().unwrap_or(map);
+            for name in map.packaged_names(&symbols)? {
+                if !name.ends_with(&format!(".{extension}")) || self.rendered.contains(&name) {
+                    continue;
+                }
+                html.push_str(&Self::resource_tag(
+                    &Self::uri(map, config, postprocessor, &name)?,
+                    &name,
+                ));
+                self.rendered.push(name);
             }
-            html.push_str(&Self::resource_tag(
-                &Self::uri(map, config, postprocessor, &name)?,
-                &name,
-            ));
-            self.rendered.push(name);
         }
         Some(html)
     }
@@ -439,6 +519,30 @@ impl Resources {
         }
     }
 
+    /// `require_celerity_resource()` of another source, like
+    /// moz-extensions'. The page's resources list each source's after
+    /// PHP's own, as PHP's pages always require PHP's first.
+    pub(crate) fn require_from(&mut self, source: &str, symbol: &str) {
+        if source == SOURCE {
+            self.require(symbol);
+            return;
+        }
+        match self
+            .other_symbols
+            .iter_mut()
+            .find(|(known, _)| known == source)
+        {
+            Some((_, symbols)) => {
+                if !symbols.iter().any(|known| known == symbol) {
+                    symbols.push(symbol.to_owned());
+                }
+            }
+            None => self
+                .other_symbols
+                .push((source.to_owned(), vec![symbol.to_owned()])),
+        }
+    }
+
     /// `addMetadata()`: the ID of the `data-meta` attribute.
     pub(crate) fn add_metadata(&mut self, metadata: Value) -> String {
         let id = self.metadata.len();
@@ -482,8 +586,16 @@ impl Resources {
             answer.insert("javelin_behaviors".to_owned(), Value::Object(behaviors));
         }
         let mut resources = Vec::new();
+        let mut sources = Vec::new();
         if !self.symbols.is_empty() {
-            for name in map.packaged_names(&self.symbols)? {
+            sources.push((None, &self.symbols));
+        }
+        for (source, symbols) in &self.other_symbols {
+            sources.push((Some(load_source(source)?), symbols));
+        }
+        for (other, symbols) in sources {
+            let map = other.as_deref().unwrap_or(map);
+            for name in map.packaged_names(symbols)? {
                 let uri = map.uri_for_name(&name)?;
                 let uri = match uri.strip_prefix("/res/") {
                     Some(rest) if !postprocessor.is_empty() => {
@@ -605,5 +717,40 @@ return array(
         }
         let map = load().expect("the map");
         assert!(map.has_symbol("phui-hovercard-view-css"));
+    }
+
+    /// moz-extensions' map, with its empty sections, and its resources
+    /// listed after PHP's under their own source.
+    #[test]
+    fn the_moz_extensions_map_is_read() {
+        if !moz_map_path().exists() {
+            return;
+        }
+        let map = load_source(MOZ_EXTENSIONS).expect("the map");
+        assert!(map.has_symbol("ai-change-css"));
+        let name = map.packaged_names(&symbols(&["ai-change-css"])).unwrap();
+        assert_eq!(name, ["rsrc/css/differential/ai-change.css"]);
+        assert!(
+            map.uri_for_name(&name[0])
+                .unwrap()
+                .starts_with("/res/moz-extensions/")
+        );
+        let php = ResourceMap::parse(MAP).unwrap();
+        let mut config = Config::default();
+        let mut values = Map::new();
+        values.insert(
+            "phabricator.base-uri".to_owned(),
+            json!("http://phabricator.test/"),
+        );
+        config.push_layer("test", values);
+        let mut resources = Resources::new(0);
+        resources.require_from(MOZ_EXTENSIONS, "ai-change-css");
+        resources.require("a-css");
+        let html = resources
+            .render_resources_of_type(&php, &config, Some("default"), "css")
+            .unwrap();
+        let moz = html.find("/res/defaultX/moz-extensions/").unwrap();
+        assert!(html.find("/res/defaultX/phabricator/a1/").unwrap() < moz);
+        assert!(load_source("elsewhere").is_none());
     }
 }

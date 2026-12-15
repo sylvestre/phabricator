@@ -50,6 +50,9 @@ pub(super) struct Facts<'a> {
     /// whose members may begin the review of others' drafts (Mozilla's
     /// `validateAction()` of "Request Review").
     pub(super) secure_member: bool,
+    /// The diff of the pending AI change, when the viewer may approve it
+    /// ("Approve AI Change").
+    pub(super) ai_change_diff: Option<i64>,
 }
 
 /// Loads the viewer's draft of a comment on the revision.
@@ -210,6 +213,11 @@ fn revision_actions(facts: &Facts<'_>) -> Vec<RevisionAction> {
             None,
         ));
     }
+    // Mozilla's "Approve AI Change" (order 400, before "Reopen" by class
+    // name), with its checkbox.
+    if facts.ai_change_diff.is_some() {
+        actions.push(("ai-change.approve", "Approve AI Change", "review", "", None));
+    }
     if status == "published" && settings.allow_reopen {
         actions.push((
             "reopen",
@@ -337,6 +345,26 @@ fn accept_checkboxes(
         "auralLabel": format!("Remove Action: {label}"),
         "buttonText": null,
     }))
+}
+
+/// "Approve AI Change" (`DifferentialAIChangeApproveEditField`): one
+/// checkbox for the pending diff, unticked.
+fn ai_change_checkbox(label: &str, group: &str, diff: i64) -> Value {
+    json!({
+        "key": "ai-change.approve",
+        "label": label,
+        "type": "checkboxes",
+        "spec": {
+            "value": [],
+            "keys": [diff],
+            "labels": { diff.to_string(): format!("I checked the AI change in Diff {diff}") },
+        },
+        "initialValue": null,
+        "groupKey": group,
+        "conflictKey": "ai-change.approve",
+        "auralLabel": format!("Remove Action: {label}"),
+        "buttonText": null,
+    })
 }
 
 /// `PhabricatorTypeaheadTokenView::getWireFormat()` of an object's token
@@ -478,6 +506,12 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
     }
     for (key, label, group, description, button_text) in revision_actions(facts) {
         if !can_edit && group != "review" {
+            continue;
+        }
+        if key == "ai-change.approve"
+            && let Some(diff) = facts.ai_change_diff
+        {
+            actions.push((key.to_owned(), ai_change_checkbox(label, group, diff)));
             continue;
         }
         if key == "accept"

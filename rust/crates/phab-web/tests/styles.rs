@@ -1854,6 +1854,129 @@ async fn the_revision_page_shows_the_builds_of_its_diff() {
 }
 
 #[tokio::test]
+async fn the_revision_page_shows_its_commits_and_how_it_landed() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // D2 landed as rVCT abcdef012345 (authored by bob, committed by an
+    // identity without an account) and was linked to a rewritten commit;
+    // the closing names its commit, the update and the edge follow.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository (id, phid, name, callsign, \
+               versionControlSystem, details, dateCreated, dateModified, viewPolicy, editPolicy, \
+               pushPolicy) VALUES \
+             (1, 'PHID-REPO-vct', 'Tools', 'VCT', 'git', '{{}}', 1, 1, 'users', 'users', \
+               'users'); \
+             INSERT INTO `{{ns}}_repository`.repository_identity (id, phid, identityNameHash, \
+               identityNameRaw, identityNameEncoding, currentEffectiveUserPHID, authorPHID, \
+               dateCreated, dateModified) VALUES \
+             (1, 'PHID-RIDT-bob', 'h1', 'Bob <bob@example.com>', 'utf8', '{BOB_PHID}', \
+               'PHID-APPS-PhabricatorDiffusionApplication', 1, 1), \
+             (2, 'PHID-RIDT-someone', 'h2', 'Someone <someone@example.com>', 'utf8', NULL, \
+               'PHID-APPS-PhabricatorDiffusionApplication', 1, 1); \
+             INSERT INTO `{{ns}}_repository`.repository_commit (repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, \
+               authorIdentityPHID, committerIdentityPHID) VALUES \
+             (1, 'PHID-CMIT-landed', 'abcdef0123456789abcdef0123456789abcdef01', 1, 'none', \
+               'Bug 123 - Two', 15, 'PHID-RIDT-bob', 'PHID-RIDT-someone'), \
+             (1, 'PHID-CMIT-gone', 'b50ab917138e4e2fb5bf04a99d8eacf540934cdb', 1, 'none', \
+               'Rewritten', 3083, NULL, NULL); \
+             INSERT INTO `{{ns}}_repository`.repository_commithint (repositoryPHID, \
+               oldCommitIdentifier, newCommitIdentifier, hintType) VALUES \
+             ('PHID-REPO-vct', 'b50ab917138e4e2fb5bf04a99d8eacf540934cdb', \
+               'cd825461a99bc447c59d79f92156325664434c44', 'rewritten'); \
+             INSERT INTO `{{ns}}_differential`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-DREV-two', 31, 'PHID-CMIT-gone', 1, 0), \
+             ('PHID-DREV-two', 31, 'PHID-CMIT-landed', 2, 0); \
+             UPDATE `{{ns}}_differential`.differential_revision SET status = 'published'; \
+             INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (40, 'PHID-XACT-DREV-wrong001', 'PHID-RIDT-someone', 'PHID-DREV-two', 'public', \
+               'PHID-RIDT-someone', NULL, 0, 'differential.builds.wrong', 'null', '[]', \
+               '{{\"source\":\"daemon\"}}', '{{}}', 5000, 5000), \
+             (41, 'PHID-XACT-DREV-update01', 'PHID-RIDT-someone', 'PHID-DREV-two', 'public', \
+               'PHID-RIDT-someone', NULL, 0, 'differential:update', '\"PHID-DIFF-twenty\"', \
+               '\"PHID-DIFF-twenty\"', '{{\"source\":\"daemon\"}}', \
+               '{{\"isCommitUpdate\":true}}', 5000, 5000), \
+             (42, 'PHID-XACT-DREV-edge0001', 'PHID-RIDT-someone', 'PHID-DREV-two', 'public', \
+               'PHID-RIDT-someone', NULL, 0, 'core:edge', '[]', '[\"PHID-CMIT-landed\"]', \
+               '{{\"source\":\"daemon\"}}', '{{\"edge:type\":31}}', 5000, 5000), \
+             (43, 'PHID-XACT-DREV-close001', 'PHID-RIDT-someone', 'PHID-DREV-two', 'public', \
+               'PHID-RIDT-someone', NULL, 0, 'differential.revision.close', 'false', 'true', \
+               '{{\"source\":\"daemon\"}}', '{{\"commitPHID\":\"PHID-CMIT-landed\", \
+               \"revisionMatchData\":{{\"usedURI\":true}}}}', 5000, 5000)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/D2",
+        &[
+            r#"<dt class="phui-property-list-key">Commits </dt><dd class="phui-property-list-value"><a href="/rVCTabcdef0123456789abcdef0123456789abcdef01" class="phui-handle" data-sigil="hovercard" data-meta="0_0">rVCTabcdef012345: Bug 123 - Two</a><br /><a href="/rVCTb50ab917138e4e2fb5bf04a99d8eacf540934cdb" class="phui-handle handle-status-closed" data-sigil="hovercard" data-meta="0_1">rVCTb50ab917138e ♻ rVCTcd825461a99b: Rewritten</a> </dd><dt class="phui-property-list-key">Bugzilla Bug ID </dt>"#,
+            r#"class="visual-only phui-timeline-image" href="/diffusion/identity/view/2/""#,
+            "This revision was landed with ongoing or failed builds.",
+            r#"Closed by commit <a href="/rVCTabcdef0123456789abcdef0123456789abcdef01" class="phui-handle">rVCTabcdef012345: Bug 123 - Two</a> (authored by <a href="/p/bob/" class="phui-handle phui-link-person">bob</a>, committed by <a href="/diffusion/identity/view/2/" class="phui-handle">Someone &lt;someone@example.com&gt;</a>). <span class="phui-timeline-extra-information"> · "#,
+            r#"<a href="/differential/revision/closedetails/PHID-XACT-DREV-close001/" data-sigil="workflow">Explain Why</a>"#,
+            "This revision was automatically updated to reflect the committed changes.",
+            r#"Someone &lt;someone@example.com&gt;</a> added a commit: <a href="/rVCTabcdef0123456789abcdef0123456789abcdef01" class="phui-handle" data-sigil="hovercard""#,
+        ],
+    )
+    .await;
+    // A commit the viewer can't see: the closing names no commit.
+    test_db
+        .execute("UPDATE `{ns}_repository`.repository SET viewPolicy = 'no-one'")
+        .await;
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "handles Rust can't render");
+
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn the_revision_page_shows_the_ai_change_box() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET status = 'needs-review', \
+               properties = '{\"mozilla.ai-change\":{\"kind\":\"merge-conflict\", \
+               \"summary\":\"Kept <it>.\",\"confidence\":\"low\",\"changeDiffID\":20, \
+               \"changeDiffPHID\":\"PHID-DIFF-twenty\"}}'",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/D2",
+        &[
+            "/res/defaultX/moz-extensions/3a3d5b5c/rsrc/css/differential/ai-change.css",
+            r#"<div class="phui-info-view phui-info-severity-warning grouped phui-info-has-icon ai-change"><div class="phui-info-view-icon"><span class="visual-only phui-icon-view phui-font-fa fa-exclamation-triangle phui-info-icon" data-meta="0_"#,
+            r#"<h1 class="phui-info-view-head">This revision has an AI merge conflict resolution to approve</h1><div class="phui-info-view-body"><p>Check the change, then use &quot;Approve AI Change&quot; in the actions below. Lando won&#039;t land this revision until someone approves it.</p><p class="ai-change-confidence-line"><span class="phui-tag-view phui-tag-type-shade phui-tag-red phui-tag-shade ai-change-confidence"><span class="phui-tag-core ">Confidence: low</span></span></p><details class="ai-change-more"><summary>Show details</summary><div class="ai-change-section"><div class="ai-change-section-title">AI summary</div><p class="ai-change-summary">Kept &lt;it&gt;.</p></div></details></div></div>"#,
+            r#"<option value="ai-change.approve">Approve AI Change</option>"#,
+            "I checked the AI change in Diff 20",
+        ],
+    )
+    .await;
+    // The comparison button is PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET properties = \
+               JSON_SET(properties, '$.\"mozilla.ai-change\".baseDiffID', 19)",
+        )
+        .await;
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "AI changes with a comparison button"
+    );
+
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn the_revision_page_shows_deleted_comments() {
     let Some(test_db) = setup().await else {
         return;
@@ -1886,9 +2009,37 @@ async fn the_revision_page_shows_deleted_comments() {
     .await;
     let page = text(get(&test_db, "/D2", Some(ALICE)).await).await;
     assert!(!page.contains("Quote Comment"), "{page}");
-    // Comments an administrator removed render otherwise.
+    // Bob removed it: its version is his, and so is the edit policy. A
+    // removed comment has no actions and isn't marked as edited.
     test_db
-        .execute("UPDATE `{ns}_differential`.differential_transaction_comment SET isDeleted = 2")
+        .execute(&format!(
+            "UPDATE `{{ns}}_differential`.differential_transaction SET editPolicy = \
+               '{BOB_PHID}', commentVersion = 3 WHERE id = 31; \
+             UPDATE `{{ns}}_differential`.differential_transaction_comment SET authorPHID = \
+               '{BOB_PHID}', isDeleted = 2"
+        ))
+        .await;
+    let page = text(get(&test_db, "/D2", Some(ALICE)).await).await;
+    assert!(
+        page.contains(
+            ">This comment was removed by <a href=\"/p/bob/\" class=\"phui-handle \
+             phui-link-person\">bob</a>.</span>"
+        ),
+        "{page}"
+    );
+    assert!(page.contains("fa-trash"), "{page}");
+    for absent in [
+        "View Raw Remarkup",
+        "Remove Comment",
+        "View Edit History",
+        "Edited",
+    ] {
+        assert!(!page.contains(absent), "{absent}: {page}");
+    }
+    // A removed inline comment, which only a hand-made request makes,
+    // renders otherwise.
+    test_db
+        .execute("UPDATE `{ns}_differential`.differential_transaction_comment SET changesetID = 1")
         .await;
     let response = get(&test_db, "/D2", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "removed comments");
