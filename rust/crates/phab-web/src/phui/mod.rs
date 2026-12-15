@@ -37,6 +37,8 @@ pub(crate) enum A {
     Meta(Value),
     /// `mustcapture`, `aural` and `print`.
     Flag(bool),
+    /// A `PhutilSafeHTML` value, which `phutil_tag()` doesn't escape.
+    Html(String),
 }
 
 impl From<&str> for A {
@@ -137,6 +139,7 @@ pub(crate) fn phutil_tag(tag: &str, attributes: &Attrs, content: Option<&str>) -
         let text = match value {
             A::Null => continue,
             A::Text(text) => escape(text),
+            A::Html(html) => html.clone(),
             A::Flag(flag) => if *flag { "1" } else { "" }.to_owned(),
             A::Meta(_) => "Array".to_owned(),
         };

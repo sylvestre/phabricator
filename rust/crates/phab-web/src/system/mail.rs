@@ -2,12 +2,13 @@
 //! for its sender and recipients, with its message, headers, delivery and
 //! metadata. Mail to projects or lists (whose members PHP expands to decide
 //! who may see it), encryption reasons and Herald's routing rules stay
-//! with PHP.
+//! with PHP. The Phabricator style's pages are `mail_page.rs`.
 
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_metamta::mail::{self, Mail};
 use phab_core::Phid;
 use serde_json::Value;
@@ -18,13 +19,14 @@ use crate::error::PageError;
 use crate::harbormaster::{self, Handle, Scope};
 use crate::response::Page;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::time;
 use crate::viewer::WebUser;
 
 /// `PhabricatorMetaMTAApplication`.
 pub(crate) const APPLICATION: &str = "PhabricatorMetaMTAApplication";
 
-fn unsupported(error: phab_app_metamta::Error) -> PageError {
+pub(super) fn unsupported(error: phab_app_metamta::Error) -> PageError {
     match error {
         phab_app_metamta::Error::Db(error) => PageError::Internal(Box::new(error)),
         phab_app_metamta::Error::Unsupported(_) => PageError::Fallback("a mail Rust doesn't read"),
@@ -32,7 +34,7 @@ fn unsupported(error: phab_app_metamta::Error) -> PageError {
 }
 
 /// A list parameter of PHIDs.
-fn phids(mail: &Mail, key: &str) -> Result<Vec<Phid>, PageError> {
+pub(super) fn phids(mail: &Mail, key: &str) -> Result<Vec<Phid>, PageError> {
     Ok(mail
         .strings_param(key)
         .map_err(unsupported)?
@@ -42,7 +44,7 @@ fn phids(mail: &Mail, key: &str) -> Result<Vec<Phid>, PageError> {
 }
 
 /// `PhabricatorMailOutboundStatus::getStatusName()`.
-fn status_name(status: &str) -> &'static str {
+pub(super) fn status_name(status: &str) -> &'static str {
     match status {
         "queued" => "Queued",
         "fail" => "Delivery Failed",
@@ -53,7 +55,7 @@ fn status_name(status: &str) -> &'static str {
 }
 
 /// `PhabricatorMetaMTAActor::getReasonName()` and `getReasonDescription()`.
-fn reason(code: &str) -> (String, String) {
+pub(super) fn reason(code: &str) -> (String, String) {
     let (name, description) = match code {
         "none" => ("None", "No special rules affected this mail."),
         "disabled" => (
@@ -140,7 +142,7 @@ fn reason(code: &str) -> (String, String) {
 }
 
 /// `isDeliveryReason()`.
-fn is_delivery_reason(code: &str) -> bool {
+pub(super) fn is_delivery_reason(code: &str) -> bool {
     matches!(code, "none" | "force" | "force-herald" | "route-as-mail")
 }
 
@@ -158,9 +160,16 @@ fn handle_list(handles: &std::collections::HashMap<Phid, Handle>, phids: &[Phid]
 pub(crate) async fn detail<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(id): Path<String>,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        let id = super::parse_id(&id)?;
+        return super::mail_page::render_detail(state.as_ref(), &viewer, &headers, id, uri.query())
+            .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     no_query(&uri)?;
     let state = state.as_ref();
@@ -431,7 +440,7 @@ pub(crate) async fn detail<S: WebState>(
             page = page.side(super::Link::new("View Object", uri.clone()).icon("fa-chevron-right"));
         }
     }
-    Ok(page.build(state, &viewer, &uri))
+    Ok(page.build(state, &viewer, &uri).into_response())
 }
 
 /// `dateCreated` of the mail.
@@ -453,12 +462,12 @@ async fn mail_date<S: WebState>(state: &S, mail: &Mail) -> Result<i64, PageError
 const ENGINE: &str = "PhabricatorMetaMTAMailSearchEngine";
 
 /// `PhabricatorMetaMTAMailHasRecipientEdgeType`.
-const MAIL_HAS_RECIPIENT: i64 = 57;
+pub(super) const MAIL_HAS_RECIPIENT: i64 = 57;
 
 /// Whether the viewer may see the mail (`hasAutomaticCapability()`: the
 /// expanded sender and recipients, `getExpandedRecipientPHIDs()`); `Err`
 /// when the answer needs the members of projects or lists.
-fn is_visible(mail: &Mail, viewer: &Phid) -> Result<bool, PageError> {
+pub(super) fn is_visible(mail: &Mail, viewer: &Phid) -> Result<bool, PageError> {
     let mut actors = vec![
         mail.string_param("from")
             .map_err(unsupported)?
@@ -485,31 +494,61 @@ fn is_visible(mail: &Mail, viewer: &Phid) -> Result<bool, PageError> {
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::mail_page::render_list(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            uri.query(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     if phab_app_harbormaster::web::has_named_queries(state.database(), &viewer.user.phid, ENGINE)
         .await?
     {
         return Err(PageError::Fallback("saved mail queries"));
     }
-    render_list(state.as_ref(), &viewer, "inbox", &uri).await
+    render_list(state.as_ref(), &viewer, "inbox", &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// `GET /mail/query/<key>/`.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::mail_page::render_list(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            uri.query(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     let key = match key.as_str() {
         "inbox" => "inbox",
         "outbox" => "outbox",
         _ => return Err(PageError::Fallback("a saved mail query")),
     };
-    render_list(state.as_ref(), &viewer, key, &uri).await
+    render_list(state.as_ref(), &viewer, key, &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// The icon of a status (`getStatusIcon()`, `getStatusColor()`).

@@ -21,6 +21,7 @@ pub(crate) mod fulltext;
 pub(crate) mod help;
 pub(crate) mod home;
 pub(crate) mod mail;
+mod mail_page;
 pub(crate) mod object;
 mod phabricator_lists;
 pub(crate) mod policy;

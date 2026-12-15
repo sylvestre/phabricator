@@ -135,27 +135,27 @@ impl Tag {
         if let Some(border) = self.border {
             classes.push(format!("phui-tag-{border}"));
         }
-        self.view.render_lazy(
+        // `getTagContent()` renders the icon before the tag's metadata.
+        let icon = self
+            .icon
+            .as_ref()
+            .map(|icon| Icon::new(icon.clone()).render(resources));
+        let content = phutil_tag(
+            "span",
+            &Attrs::new().with("class", "phui-tag-core "),
+            Some(&format!(
+                "{}{}",
+                icon.unwrap_or_default(),
+                self.name_html.clone().unwrap_or_else(|| escape(&self.name))
+            )),
+        );
+        self.view.render(
             resources,
             if self.href.is_some() { "a" } else { "span" },
             Attrs::new()
                 .with("href", self.href.clone())
                 .with("class", classes.join(" ")),
-            |resources| {
-                let icon = self
-                    .icon
-                    .as_ref()
-                    .map(|icon| Icon::new(icon.clone()).render(resources));
-                Some(phutil_tag(
-                    "span",
-                    &Attrs::new().with("class", "phui-tag-core "),
-                    Some(&format!(
-                        "{}{}",
-                        icon.unwrap_or_default(),
-                        self.name_html.clone().unwrap_or_else(|| escape(&self.name))
-                    )),
-                ))
-            },
+            Some(&content),
         )
     }
 }
@@ -1440,6 +1440,9 @@ pub(crate) struct ObjectItem {
     pub(crate) header: String,
     /// `setHeader()` with HTML instead of text.
     pub(crate) header_html: Option<String>,
+    /// Whether the link's title is `header_html` as it is, as PHP renders
+    /// a header of `PhutilSafeHTML` in the attribute.
+    pub(crate) title_html: bool,
     pub(crate) href: Option<String>,
     pub(crate) disabled: bool,
     /// Head icons, rendered by the caller.
@@ -1581,7 +1584,14 @@ impl ObjectItem {
             &Attrs::new()
                 .with("href", self.href.clone())
                 .with("class", "phui-oi-link")
-                .with("title", self.href.as_ref().map(|_| self.header.clone())),
+                .with(
+                    "title",
+                    match (&self.href, &self.header_html) {
+                        (None, _) => A::Null,
+                        (Some(_), Some(html)) if self.title_html => A::Html(html.clone()),
+                        (Some(_), _) => A::Text(self.header.clone()),
+                    },
+                ),
             Some(
                 &self
                     .header_html
