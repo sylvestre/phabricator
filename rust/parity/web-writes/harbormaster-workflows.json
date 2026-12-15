@@ -1,0 +1,310 @@
+[
+  {
+    "name": "web: admin opens the dialog disabling build plan 1 (workflow)",
+    "path": "/harbormaster/plan/disable/1/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin disables build plan 1 (workflow)",
+    "path": "/harbormaster/plan/disable/1/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin opens the dialog enabling build plan 1 (workflow)",
+    "path": "/harbormaster/plan/disable/1/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_harbormaster.harbormaster_buildplan SET planStatus = 'disabled' WHERE id = 1"
+    ]
+  },
+  {
+    "name": "web: admin enables build plan 1 (workflow)",
+    "path": "/harbormaster/plan/disable/1/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_harbormaster.harbormaster_buildplan SET planStatus = 'disabled' WHERE id = 1"
+    ]
+  },
+  {
+    "name": "web: admin opens the dialog of an unknown build plan (left to PHP: 404) (workflow)",
+    "path": "/harbormaster/plan/disable/99999/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin opens the dialog deleting build step 2 (workflow)",
+    "path": "/harbormaster/step/delete/2/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin deletes build step 2 (workflow)",
+    "path": "/harbormaster/step/delete/2/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin opens the dialog restarting build 1 (workflow)",
+    "path": "/harbormaster/build/restart/1/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin restarts build 1 (workflow)",
+    "path": "/harbormaster/build/restart/1/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin restarts build 1 from its buildable (workflow)",
+    "path": "/harbormaster/build/restart/1/buildable/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin opens the dialog aborting build 1, which is complete (workflow)",
+    "path": "/harbormaster/build/abort/1/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin opens the dialog pausing building build 1 (workflow)",
+    "path": "/harbormaster/build/pause/1/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'building' WHERE id = 1"
+    ]
+  },
+  {
+    "name": "web: admin pauses building build 1 (workflow)",
+    "path": "/harbormaster/build/pause/1/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'building' WHERE id = 1"
+    ]
+  },
+  {
+    "name": "web: admin opens the dialog restarting the builds of B1 (workflow)",
+    "path": "/harbormaster/buildable/1/restart/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin restarts the builds of B1 (workflow)",
+    "path": "/harbormaster/buildable/1/restart/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin opens the dialog aborting the builds of B1, which are complete (workflow)",
+    "path": "/harbormaster/buildable/1/abort/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin aborts the builds of B1, which are complete (the dialog again) (workflow)",
+    "path": "/harbormaster/buildable/1/abort/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin opens the dialog pausing the building builds of B1 (workflow)",
+    "path": "/harbormaster/buildable/1/pause/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'building' WHERE id = 1"
+    ]
+  },
+  {
+    "name": "web: admin opens the dialog restarting the builds of B2 (workflow)",
+    "path": "/harbormaster/buildable/2/restart/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin's dialog disabling build plan 1 (page)",
+    "path": "/harbormaster/plan/disable/1/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ]
+  },
+  {
+    "name": "web: admin's dialog deleting build step 2 (page)",
+    "path": "/harbormaster/step/delete/2/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ]
+  },
+  {
+    "name": "web: admin's dialog restarting build 1 (page)",
+    "path": "/harbormaster/build/restart/1/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ]
+  },
+  {
+    "name": "web: admin's dialog aborting build 1, which is complete (page)",
+    "path": "/harbormaster/build/abort/1/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ]
+  },
+  {
+    "name": "web: admin's dialog restarting the builds of B1 (page)",
+    "path": "/harbormaster/buildable/1/restart/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ]
+  },
+  {
+    "name": "web: admin's dialog pausing the building builds of B1 (page)",
+    "path": "/harbormaster/buildable/1/pause/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ],
+    "sql": [
+      "UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'building' WHERE id = 1"
+    ]
+  }
+]

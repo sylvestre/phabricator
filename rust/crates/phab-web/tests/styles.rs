@@ -1284,24 +1284,38 @@ async fn user_profiles_render_in_both_styles() {
              WHERE phid = '{BOB_PHID}'"
         ))
         .await;
-    let response = get(&test_db, "/p/bob/", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "the header tags of a profile");
+    assert_page_contains(
+        &test_db,
+        "/p/bob/",
+        &[
+            r#"<span class="phui-tag-view phui-tag-type-shade phui-tag-orange phui-tag-shade "><span class="phui-tag-core ">Bot</span></span>"#,
+        ],
+    )
+    .await;
     test_db
         .execute(&format!(
             "UPDATE `{{ns}}_user`.user SET isSystemAgent = 0 WHERE phid = '{BOB_PHID}'"
         ))
         .await;
 
-    // What the page can't draw like PHP goes to PHP.
+    // The blurb, after the properties.
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_user`.user_profile (userPHID, title, blurb, \
                profileImagePHID, dateCreated, dateModified, icon) VALUES \
-             ('{BOB_PHID}', '', 'About me', NULL, 1, 1, 'user')"
+             ('{BOB_PHID}', '', 'About me', NULL, 1, 1, 'person')"
         ))
         .await;
-    let response = get(&test_db, "/p/bob/", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "a blurb");
+    assert_page_contains(
+        &test_db,
+        "/p/bob/",
+        &[
+            r#"</dl></div></div><div class="phui-property-list-text-content"><div class="phabricator-remarkup"><p>About me</p></div></div></div>"#,
+        ],
+    )
+    .await;
+
+    // What the page can't draw like PHP goes to PHP.
     let response = get(&test_db, "/p/nobody/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a user who doesn't exist");
     let response = get(&test_db, "/p/alice/?x=1", Some(ALICE)).await;

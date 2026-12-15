@@ -35,23 +35,22 @@ use phab_core::Phid;
 
 use super::command::digits;
 use super::plan::{BEHAVIORS, plan_option};
-use super::{BuildState, Command, Scope, method_error};
+use super::{BuildState, Command, Scope, dialogs, method_error};
+use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::phui::layout::Table;
+use crate::phui::views::{Dialog, Icon, LazyHtml};
+use crate::phui::{Resources, div};
 use crate::project_edit::DialogPage;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::viewer::WebUser;
-use crate::web_edit;
+use crate::{web_edit, workflow};
 
 fn current(uri: &Uri) -> &str {
     uri.path_and_query().map_or("/", |path| path.as_str())
-}
-
-/// `isDialogFormPost()`, once the form post is checked.
-fn is_dialog_post(request: &LoginRequest) -> bool {
-    !matches!(request.str("__dialog__"), None | Some("" | "0"))
 }
 
 /// The editors' request, as the viewer, allowing writes.
@@ -182,13 +181,26 @@ pub(crate) async fn buildable_command<S: WebState>(
     (uri, headers): (Uri, HeaderMap),
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
-    let id = digits(&id)?;
-    let command = Command::from_key(&command).ok_or(PageError::NotFound)?;
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let is_workflow = workflow::is_workflow(&request);
+    dialogs::workflow_result(
+        is_workflow,
+        buildable_command_dialog(state.as_ref(), &viewer, (&id, &command), request).await,
+    )
+}
+
+async fn buildable_command_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (id, command): (&str, &str),
+    form: LoginRequest,
+) -> Result<Response, PageError> {
+    let id = digits(id)?;
+    let command = Command::from_key(command).ok_or(PageError::NotFound)?;
     viewer
         .require_application(state, super::APPLICATION)
         .await?;
-    let scope = Scope::new(state, &viewer);
+    let scope = Scope::new(state, viewer);
     let request = scope.request();
     let buildable = match harbormaster::buildable(&request, id)
         .await
@@ -231,42 +243,114 @@ pub(crate) async fn buildable_command<S: WebState>(
         });
     }
     let done = format!("/B{id}");
+    // The table of the builds renders before anything else, even before
+    // the redirect of a post.
+    let mut resources = dialogs::resources(state, viewer, &form).await?;
+    let table = (!rows.is_empty()).then(|| buildable_table(&mut resources, command, &rows));
 
-    let form = LoginRequest::new(method, uri.clone(), headers, &body);
-    if form.is_post() {
-        web_edit::check_form_post(state, &viewer, &form)?;
-        // Other posts, and posts when no build takes the command, show
-        // the dialog again.
-        if is_dialog_post(&form) && !sendable.is_empty() {
-            check_writes(state)?;
-            let context = web_edit::context(state);
-            let request = web_edit::request(state, &context, &viewer, serde_json::Map::new());
-            let builds: Vec<&harbormaster::Build> =
-                sendable.iter().map(|state| state.build).collect();
-            harbormaster::send_buildable_command(&request, &buildable, &builds, command.key())
-                .await
-                .map_err(method_error)?;
-            return Ok(form.redirect(state.config(), &done));
-        }
+    // Other posts, and posts when no build takes the command, show the
+    // dialog again.
+    if dialogs::is_dialog_form_post(state, viewer, &form).await? && !sendable.is_empty() {
+        check_writes(state)?;
+        let context = web_edit::context(state);
+        let request = web_edit::request(state, &context, viewer, serde_json::Map::new());
+        let builds: Vec<&harbormaster::Build> = sendable.iter().map(|state| state.build).collect();
+        harbormaster::send_buildable_command(&request, &buildable, &builds, command.key())
+            .await
+            .map_err(method_error)?;
+        return dialogs::redirect_in(state, form, &resources, &done);
     }
 
     let (title, body) = buildable_dialog_text(command, states.len(), sendable.len());
     let warnings = buildable_warnings(command, &sendable);
+    let submit = (!sendable.is_empty()).then_some(command.buildable_name());
+    let dialog = Dialog {
+        width_full: true,
+        children: Some(buildable_dialog_body(table, body, &warnings)),
+        submit: submit.map(str::to_owned),
+        ..dialogs::new_dialog(&form, &title, done.clone())
+    };
     // Nothing is written: viewers in the Phabricator style get PHP's.
-    Ok(crate::style::unwritten(
-        Page(BuildableCommandPage {
-            shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
-            title,
-            icon: command.icon(),
-            rows,
-            body,
-            warnings,
-            action: uri.path().to_owned(),
-            submit: (!sendable.is_empty()).then_some(command.buildable_name()),
-            cancel: done,
-        })
-        .into_response(),
-    ))
+    let uri = form.uri.clone();
+    dialogs::answer_in(
+        state,
+        viewer,
+        &form,
+        resources,
+        (dialogs::Controller::Harbormaster, &dialog),
+        || {
+            crate::style::unwritten(
+                Page(BuildableCommandPage {
+                    shell: Shell::for_user(state.config(), viewer, &title, current(&uri)),
+                    title: title.clone(),
+                    icon: command.icon(),
+                    rows,
+                    body,
+                    warnings,
+                    action: uri.path().to_owned(),
+                    submit,
+                    cancel: done,
+                })
+                .into_response(),
+            )
+        },
+    )
+    .await
+}
+
+/// The table of the builds (`AphrontTableView` in an `mlt mlb` div): each
+/// build's icon, link, action and details.
+fn buildable_table(resources: &mut Resources, command: Command, rows: &[BuildRow]) -> String {
+    let mut table = Table {
+        headers: vec![
+            String::new(),
+            "Build".to_owned(),
+            "Action".to_owned(),
+            "Details".to_owned(),
+        ],
+        column_classes: vec!["", "", "pri", "wide"],
+        ..Table::default()
+    };
+    for row in rows {
+        let icon = if row.can_send {
+            format!("{} green", command.icon())
+        } else {
+            "fa-times red".to_owned()
+        };
+        table.rows.push(vec![
+            Some(Icon::new(icon).render(resources)),
+            Some(format!(
+                "<a href=\"/harbormaster/build/{}/\" target=\"_blank\">{}</a>",
+                row.id,
+                escape(&format!("Build {} {}", row.id, row.name))
+            )),
+            Some(escape(row.title)),
+            Some(escape(row.body)),
+        ]);
+    }
+    div("mlt mlb", &table.render(resources))
+}
+
+/// The children of the buildable's dialog: without builds, the text;
+/// else "Builds for this buildable:", the table of the builds and the
+/// text; then the warnings (`PHUIInfoView`).
+fn buildable_dialog_body(table: Option<String>, body: &str, warnings: &[&str]) -> LazyHtml {
+    let mut html = String::new();
+    if let Some(table) = table {
+        html.push_str("Builds for this buildable:");
+        html.push_str(&table);
+    }
+    html.push_str(&escape(body));
+    let warnings: Vec<String> = warnings.iter().map(|&warning| warning.to_owned()).collect();
+    LazyHtml(Arc::new(move |resources: &mut Resources| {
+        let mut html = html.clone();
+        if !warnings.is_empty() {
+            html.push_str(&crate::phui::layout::info_list(
+                resources, "warning", &warnings,
+            ));
+        }
+        html
+    }))
 }
 
 /// The plan `id` the viewer may edit (`requireCapabilities()` with
@@ -322,17 +406,28 @@ pub(crate) async fn plan_disable<S: WebState>(
     (uri, headers): (Uri, HeaderMap),
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
-    let id = digits(&id)?;
-    let plan = editable_plan(state, &viewer, id).await?;
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let is_workflow = workflow::is_workflow(&request);
+    dialogs::workflow_result(
+        is_workflow,
+        plan_disable_dialog(state.as_ref(), &viewer, &id, request).await,
+    )
+}
+
+async fn plan_disable_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: &str,
+    form: LoginRequest,
+) -> Result<Response, PageError> {
+    let id = digits(id)?;
+    let plan = editable_plan(state, viewer, id).await?;
     let done = format!("/harbormaster/plan/{id}/");
     let is_disabled = plan.status == "disabled";
-    let form = LoginRequest::new(method, uri.clone(), headers, &body);
-    if form.is_post() {
-        web_edit::check_form_post(state, &viewer, &form)?;
+    if dialogs::is_form_post(state, viewer, &form).await? {
         let status = if is_disabled { "active" } else { "disabled" };
-        edit_plan(state, &viewer, id, PlanChange::Status(status)).await?;
-        return Ok(form.redirect(state.config(), &done));
+        edit_plan(state, viewer, id, PlanChange::Status(status)).await?;
+        return dialogs::redirect(state, viewer, form, &done).await;
     }
     let (title, body, button) = if is_disabled {
         (
@@ -347,15 +442,29 @@ pub(crate) async fn plan_disable<S: WebState>(
             "Disable Plan",
         )
     };
-    Ok(Page(DialogPage::new(
-        Shell::for_user(state.config(), &viewer, title, current(&uri)),
-        title,
-        vec![body],
-        uri.path().to_owned(),
-        Some(button),
-        done,
-    ))
-    .into_response())
+    let dialog = Dialog {
+        children: Some(dialogs::text_child(body)),
+        submit: Some(button.to_owned()),
+        ..dialogs::new_dialog(&form, title, done.clone())
+    };
+    dialogs::answer(
+        state,
+        viewer,
+        &form,
+        (dialogs::Controller::Plan, &dialog),
+        || {
+            Page(DialogPage::new(
+                Shell::for_user(state.config(), viewer, title, current(&form.uri)),
+                title,
+                vec![body],
+                form.uri.path().to_owned(),
+                Some(button),
+                done,
+            ))
+            .into_response()
+        },
+    )
+    .await
 }
 
 #[derive(Template)]
@@ -628,12 +737,25 @@ pub(crate) async fn step_delete<S: WebState>(
     (uri, headers): (Uri, HeaderMap),
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
-    let id = digits(&id)?;
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let is_workflow = workflow::is_workflow(&request);
+    dialogs::workflow_result(
+        is_workflow,
+        step_delete_dialog(state.as_ref(), &viewer, &id, request).await,
+    )
+}
+
+async fn step_delete_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: &str,
+    form: LoginRequest,
+) -> Result<Response, PageError> {
+    let id = digits(id)?;
     viewer
         .require_application(state, super::APPLICATION)
         .await?;
-    let scope = Scope::new(state, &viewer);
+    let scope = Scope::new(state, viewer);
     let request = scope.request();
     let step = match harbormaster::step(&request, id)
         .await
@@ -652,34 +774,44 @@ pub(crate) async fn step_delete<S: WebState>(
         .await
         .map_err(method_error)?;
     if !can_edit.first().copied().unwrap_or(false) {
-        return Err(super::plan::step_edit_rejection(state, &viewer, &step, &plan).await);
+        return Err(super::plan::step_edit_rejection(state, viewer, &step, &plan).await);
     }
     let done = format!("/harbormaster/plan/{}/", plan.id);
-    let form = LoginRequest::new(method, uri.clone(), headers, &body);
-    if form.is_post() {
-        web_edit::check_form_post(state, &viewer, &form)?;
-        if !is_dialog_post(&form) {
-            return Err(PageError::Fallback("posts which aren't dialog posts"));
-        }
+    if dialogs::is_dialog_form_post(state, viewer, &form).await? {
         check_writes(state)?;
         let context = web_edit::context(state);
-        let request = web_edit::request(state, &context, &viewer, serde_json::Map::new());
+        let request = web_edit::request(state, &context, viewer, serde_json::Map::new());
         harbormaster::delete_step(&request, &step)
             .await
             .map_err(method_error)?;
-        return Ok(form.redirect(state.config(), &done));
+        return dialogs::redirect(state, viewer, form, &done).await;
     }
     let title = "Really Delete Step?";
-    Ok(Page(
-        DialogPage::new(
-            Shell::for_user(state.config(), &viewer, title, current(&uri)),
-            title,
-            vec!["Are you sure you want to delete this step? This can't be undone!"],
-            uri.path().to_owned(),
-            Some("Delete Build Step"),
-            done,
-        )
-        .with_hidden(vec![("__dialog__", "1".to_owned())]),
+    let text = "Are you sure you want to delete this step? This can't be undone!";
+    let dialog = Dialog {
+        paragraphs: vec![escape(text)],
+        submit: Some("Delete Build Step".to_owned()),
+        ..dialogs::new_dialog(&form, title, done.clone())
+    };
+    dialogs::answer(
+        state,
+        viewer,
+        &form,
+        (dialogs::Controller::Plan, &dialog),
+        || {
+            Page(
+                DialogPage::new(
+                    Shell::for_user(state.config(), viewer, title, current(&form.uri)),
+                    title,
+                    vec![text],
+                    form.uri.path().to_owned(),
+                    Some("Delete Build Step"),
+                    done,
+                )
+                .with_hidden(vec![("__dialog__", "1".to_owned())]),
+            )
+            .into_response()
+        },
     )
-    .into_response())
+    .await
 }

@@ -22,7 +22,7 @@ use crate::people_search::PEOPLE;
 use crate::phui::page::{self, Chrome, Page, SideNav};
 use crate::phui::views::{
     Attribute, Button, Crumb, DeferredPiece, Header, Icon, ListItem, ObjectBox, ObjectItem,
-    ObjectList, Tag, info_view, property_list,
+    ObjectList, Tag, info_view, property_list, property_list_with_text,
 };
 use crate::phui::{Attrs, Resources, TagView, div, phutil_tag};
 use crate::state::WebState;
@@ -135,6 +135,16 @@ fn header_tags(user: &phab_auth::User) -> Vec<Tag> {
     if user.is_admin {
         tags.push(("Administrator", "blue"));
     }
+    // "Disabled" is the header's status.
+    if !user.is_approved {
+        tags.push(("Not Approved", "yellow"));
+    }
+    if user.is_system_agent {
+        tags.push(("Bot", "orange"));
+    }
+    if user.is_mailing_list {
+        tags.push(("Mailing List", "orange"));
+    }
     if !user.is_email_verified {
         tags.push(("Email Not Verified", "violet"));
     }
@@ -145,6 +155,52 @@ fn header_tags(user: &phab_auth::User) -> Vec<Tag> {
             ..Tag::default()
         })
         .collect()
+}
+
+/// `CAN_EDIT` of a user (`PhabricatorUser::getPolicy()` and
+/// `hasAutomaticCapability()`): the user themself, and administrators for
+/// bots and mailing lists.
+fn can_edit_user(viewer: &WebUser, user: &phab_auth::User) -> bool {
+    viewer.user.phid == user.phid
+        || (viewer.user.is_admin && (user.is_system_agent || user.is_mailing_list))
+}
+
+/// `PhabricatorUserBlurbField::renderPropertyViewValue()`: the blurb as a
+/// `PHUIRemarkupView`, if any.
+async fn blurb<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    frame: &ProfileFrame,
+) -> Result<Option<String>, PageError> {
+    if frame.user_profile.blurb.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(
+        crate::remarkup::render_phui_views(
+            state,
+            &viewer.user.viewer(),
+            &[frame.user_profile.blurb.as_str()],
+        )
+        .await?
+        .remove(0),
+    ))
+}
+
+/// The property list of the user's custom fields
+/// (`appendFieldsToPropertyList()`): the properties, then the blurb's
+/// block.
+fn details_list(
+    resources: &mut Resources,
+    properties: &[(&str, String)],
+    blurb: Option<String>,
+) -> String {
+    match blurb {
+        None => property_list(resources, properties),
+        Some(mut blurb) => property_list_with_text(resources, properties, |resources| {
+            crate::remarkup::number_marks(resources, &mut blurb);
+            div("phabricator-remarkup", &blurb)
+        }),
+    }
 }
 
 /// What `PhabricatorPeopleProfileController` draws around a user's
@@ -160,8 +216,7 @@ pub(crate) struct ProfileFrame {
 
 impl ProfileFrame {
     /// Loads the frame of `user`, or a fallback for what Rust can't draw
-    /// like PHP: unapproved accounts, bots and mailing lists (their header
-    /// tags), away statuses, menus with custom items and profile images
+    /// like PHP: away statuses, menus with custom items and profile images
     /// PHP hasn't cached.
     pub(crate) async fn load<S: WebState>(
         state: &S,
@@ -169,9 +224,6 @@ impl ProfileFrame {
         user: phab_auth::User,
     ) -> Result<Self, PageError> {
         let database = state.database();
-        if !user.is_approved || user.is_system_agent || user.is_mailing_list {
-            return Err(PageError::Fallback("the header tags of a profile"));
-        }
         let user_profile = profile::load_profile(database, &user.phid).await?;
         if phab_auth::user::any_away(database, std::slice::from_ref(&user.phid), state.now())
             .await?
@@ -230,7 +282,7 @@ impl ProfileFrame {
                 self.user_profile.display_title().to_owned(),
             )
         };
-        let can_edit = viewer.user.phid == user.phid;
+        let can_edit = can_edit_user(viewer, user);
         let full_name = if user.real_name.is_empty() {
             user.user_name.clone()
         } else {
@@ -367,9 +419,7 @@ pub(crate) async fn render<S: WebState>(
         .ok_or(PageError::Fallback("a user who doesn't exist"))?;
     let frame = ProfileFrame::load(state, viewer, user).await?;
     let user = &frame.user;
-    if !frame.user_profile.blurb.is_empty() {
-        return Err(PageError::Fallback("a blurb"));
-    }
+    let blurb = blurb(state, viewer, &frame).await?;
     // The availability needs Calendar installed, its box a viewer who can
     // use it.
     let (installed, usable) = match viewer
@@ -514,7 +564,7 @@ pub(crate) async fn render<S: WebState>(
     details.background = Some("phui-box-blue-property".to_owned());
     details.classes.push("project-view-properties".to_owned());
     details.children =
-        Box::new(move |resources: &mut Resources| property_list(resources, &properties));
+        Box::new(move |resources: &mut Resources| details_list(resources, &properties, blurb));
     let mut activity = ObjectBox::new();
     activity.header = Some(Header {
         action_links: vec![Button {
@@ -612,7 +662,7 @@ pub(crate) async fn manage<S: WebState>(
     id: i64,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    use crate::phui::views::{Action, ObjectBox, property_list};
+    use crate::phui::views::{Action, ObjectBox};
 
     if let Some(reason) = page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
@@ -628,9 +678,7 @@ pub(crate) async fn manage<S: WebState>(
         .ok_or(PageError::NotFound)?;
     let frame = ProfileFrame::load(state, viewer, user).await?;
     let user = &frame.user;
-    if !frame.user_profile.blurb.is_empty() {
-        return Err(PageError::Fallback("a blurb"));
-    }
+    let blurb = blurb(state, viewer, &frame).await?;
     if has_transactions(state, &user.phid).await? {
         return Err(PageError::Fallback("a user with transactions"));
     }
@@ -716,7 +764,7 @@ pub(crate) async fn manage<S: WebState>(
     details.header = Some(Header::new("Details"));
     details.background = Some("phui-box-blue-property".to_owned());
     details.children =
-        Box::new(move |resources: &mut Resources| property_list(resources, &properties));
+        Box::new(move |resources: &mut Resources| details_list(resources, &properties, blurb));
     let mut main = details.render(&mut resources);
     // `buildTransactionTimeline()` of no transactions, terminated.
     main.push_str(&crate::phui::timeline::render(
@@ -729,11 +777,13 @@ pub(crate) async fn manage<S: WebState>(
 
     // `buildCurtain()`, then the flags' listener.
     let is_self = user.phid == viewer.user.phid;
-    let can_edit = is_self;
     let is_admin = viewer.user.is_admin;
+    let can_edit = can_edit_user(viewer, user);
     let can_admin = is_admin && !is_self;
     let can_disable = has_disable && !is_self;
-    let can_welcome = is_admin && !user.is_disabled;
+    // `canSendMail()`: administrators, to enabled users who can log in.
+    let can_welcome =
+        is_admin && !user.is_disabled && !user.is_system_agent && !user.is_mailing_list;
     let edit_action = |name: &str, icon: &str, uri: String| Action {
         icon: Some(icon.to_owned()),
         disabled: !can_edit,
@@ -756,7 +806,7 @@ pub(crate) async fn manage<S: WebState>(
     } else {
         ("Disable User", "fa-ban")
     };
-    let actions = vec![
+    let mut actions = vec![
         edit_action(
             "Edit Profile",
             "fa-pencil",
@@ -791,6 +841,19 @@ pub(crate) async fn manage<S: WebState>(
             can_welcome,
         ),
         Action::divider(),
+    ];
+    if !user.is_approved {
+        actions.push(Action {
+            color: is_admin.then_some("action-item-green"),
+            ..workflow_action(
+                "Approve User",
+                "fa-thumbs-up",
+                format!("/people/approve/{id}/via/profile/"),
+                is_admin,
+            )
+        });
+    }
+    actions.extend([
         workflow_action(
             disable_name,
             disable_icon,
@@ -809,7 +872,7 @@ pub(crate) async fn manage<S: WebState>(
             workflow: true,
             ..Action::link("Flag For Later", format!("/flag/edit/{user_phid}/"))
         },
-    ];
+    ]);
     let files = crate::object_curtain::ref_list(&mut resources, "");
     let side = crate::phui::views::curtain(
         &mut resources,

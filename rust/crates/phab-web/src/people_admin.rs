@@ -48,12 +48,16 @@ use phab_auth::mail::{SERVER_NAME, Setter};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::phui::Resources;
+use crate::phui::form::{self, Control};
+use crate::phui::views::{Crumb, Dialog as PhuiDialog, LazyHtml};
 use crate::project_edit::method_error;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
-use crate::web_edit;
+use crate::{web_edit, workflow};
 
 /// `PhabricatorAuthChangeUsernameMessageType::MESSAGEKEY`.
 const CHANGE_USERNAME_MESSAGE: &str = "auth.change-username";
@@ -80,9 +84,12 @@ pub(crate) struct DialogPage {
     cancel_label: &'static str,
 }
 
-/// A dialog posting to the page itself, with a "Cancel" button.
+/// A dialog posting to the page itself, with a "Cancel" button: the
+/// modern page, or PHP's `AphrontDialogView` ([`Dialog::answer()`]).
 struct Dialog {
     title: &'static str,
+    /// `setShortTitle()`: the crumb of PHP's page.
+    short_title: Option<&'static str>,
     errors: Vec<String>,
     paragraphs_html: Vec<String>,
     remarkup_html: Option<String>,
@@ -90,12 +97,22 @@ struct Dialog {
     submit: Option<&'static str>,
     cancel: String,
     cancel_label: &'static str,
+    /// PHP's children, in order, as HTML (`appendParagraph()`,
+    /// `appendChild()`, `appendCommand()`); the rename form comes after
+    /// them.
+    php_children: Vec<String>,
+}
+
+/// `appendParagraph()` of HTML.
+fn paragraph_tag(html: &str) -> String {
+    format!("<p class=\"aphront-dialog-view-paragraph\">{html}</p>")
 }
 
 impl Dialog {
     fn new(title: &'static str, cancel: String) -> Self {
         Self {
             title,
+            short_title: None,
             errors: Vec::new(),
             paragraphs_html: Vec::new(),
             remarkup_html: None,
@@ -103,24 +120,65 @@ impl Dialog {
             submit: None,
             cancel,
             cancel_label: "Cancel",
+            php_children: Vec::new(),
         }
     }
 
     /// `appendParagraph()` of plain text.
-    fn text(mut self, text: &str) -> Self {
+    fn text(self, text: &str) -> Self {
+        self.paragraph_html(escape(text))
+    }
+
+    /// `appendParagraph()` of HTML.
+    fn paragraph_html(mut self, html: String) -> Self {
+        self.php_children.push(paragraph_tag(&html));
+        self.paragraphs_html.push(html);
+        self
+    }
+
+    /// `appendChild()` of plain text, without a paragraph in PHP.
+    fn child_text(mut self, text: &str) -> Self {
+        self.php_children.push(escape(text));
         self.paragraphs_html.push(escape(text));
         self
     }
 
-    /// `appendParagraph()` of text with the username in bold: `before`
-    /// `<strong>name</strong>` `after`.
-    fn naming(mut self, before: &str, user: &User, after: &str) -> Self {
-        self.paragraphs_html.push(format!(
+    /// `appendCommand()`.
+    fn command(mut self, command: &str) -> Self {
+        let html = format!("<tt>{}</tt>", escape(command));
+        self.php_children.push(format!(
+            "<p class=\"aphront-dialog-view-paragraph aphront-dialog-view-command\">{html}</p>"
+        ));
+        self.paragraphs_html.push(html);
+        self
+    }
+
+    /// Text with the username in bold: `before` `<strong>name</strong>`
+    /// `after`.
+    fn naming_html(before: &str, user: &User, after: &str) -> String {
+        format!(
             "{}<strong>{}</strong>{}",
             escape(before),
             escape(user.user_name()),
             escape(after)
-        ));
+        )
+    }
+
+    /// `appendParagraph()` of [`Dialog::naming_html()`].
+    fn naming(self, before: &str, user: &User, after: &str) -> Self {
+        self.paragraph_html(Self::naming_html(before, user, after))
+    }
+
+    /// `appendChild()` of [`Dialog::naming_html()`].
+    fn child_naming(mut self, before: &str, user: &User, after: &str) -> Self {
+        let html = Self::naming_html(before, user, after);
+        self.php_children.push(html.clone());
+        self.paragraphs_html.push(html);
+        self
+    }
+
+    fn short_title(mut self, short_title: &'static str) -> Self {
+        self.short_title = Some(short_title);
         self
     }
 
@@ -137,6 +195,69 @@ impl Dialog {
     fn errors(mut self, errors: Vec<String>) -> Self {
         self.errors = errors;
         self
+    }
+
+    /// The answer PHP's controller gives: the dialog to a workflow
+    /// request ([`crate::workflow`]), PHP's page of the dialog in the
+    /// Phabricator style (`willSendResponse()`, under the People crumb),
+    /// the Rust dialog in the modern style. Nothing was written before it.
+    async fn answer<S: WebState>(
+        self,
+        state: &S,
+        viewer: &WebUser,
+        request: &LoginRequest,
+    ) -> Result<Response, PageError> {
+        let is_workflow = workflow::is_workflow(request);
+        if !is_workflow && Style::from_headers(request.headers()) != Style::Phabricator {
+            return Ok(self.render(state, viewer, &request.uri));
+        }
+        if self.remarkup_html.is_some() {
+            return Err(PageError::Fallback("dialogs with remarkup in PHP's markup"));
+        }
+        let dialog = self.phui(request, viewer);
+        answer_php(state, viewer, request, &dialog).await
+    }
+
+    /// PHP's `AphrontDialogView` of the dialog (`newDialog()`: posted to
+    /// the request's path).
+    fn phui(self, request: &LoginRequest, viewer: &WebUser) -> PhuiDialog {
+        let html = self.php_children.concat();
+        let rename = self.rename;
+        let user_name = viewer.user.user_name.clone();
+        let children = LazyHtml(Arc::new(move |resources: &mut Resources| {
+            let mut html = html.clone();
+            if let Some((old, new)) = &rename {
+                // `appendForm()`: the form's layout view.
+                html.push_str(&form::layout_view(
+                    resources,
+                    &user_name,
+                    &[
+                        Control::Static {
+                            label: "Old Username".to_owned(),
+                            html: escape(old),
+                        },
+                        Control::Text {
+                            label: "New Username".to_owned(),
+                            name: "username".to_owned(),
+                            value: Some(new.clone()),
+                            placeholder: None,
+                        },
+                    ],
+                ));
+            }
+            html
+        }));
+        PhuiDialog {
+            title: self.title.to_owned(),
+            short_title: self.short_title.map(str::to_owned),
+            submit_uri: Some(request.uri.path().to_owned()),
+            children: Some(children),
+            submit: self.submit.map(str::to_owned),
+            cancel_uri: self.cancel,
+            cancel_text: self.cancel_label.to_owned(),
+            errors: self.errors,
+            ..PhuiDialog::default()
+        }
     }
 
     /// The dialog as a page; nothing was written before it, so a viewer in
@@ -160,6 +281,36 @@ impl Dialog {
         })
         .into_response()
     }
+}
+
+/// PHP's answer with `dialog`: the dialog to a workflow request
+/// ([`crate::workflow`]), else PHP's page of the dialog
+/// (`willSendResponse()`, under the People crumb).
+async fn answer_php<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    dialog: &PhuiDialog,
+) -> Result<Response, PageError> {
+    if workflow::is_workflow(request) {
+        return workflow::dialog(state, viewer, request, dialog).await;
+    }
+    crate::revision_edit_page::application_dialog_page_in(
+        state,
+        viewer,
+        request.headers(),
+        (Resources::new(0), dialog),
+        (
+            &crate::people_search::PEOPLE_DIALOG,
+            vec![Crumb {
+                name: crate::people_search::PEOPLE.name.to_owned(),
+                href: Some("/people/".to_owned()),
+                icon: Some(crate::people_search::PEOPLE.icon.to_owned()),
+            }],
+        ),
+        None,
+    )
+    .await
 }
 
 /// `PhabricatorPeopleQuery::withIDs(...)->executeOne()`: users are
@@ -261,32 +412,66 @@ async fn require_disable_capability<S: WebState>(
     }
 }
 
+/// `isFormPost()` (`isFormOrHisecPost()` for the edits which try MFA,
+/// whose high security posts go to PHP): whether the request writes. A
+/// workflow request writes when it submits the dialog's form, everything
+/// its answer needs checked before; other requests when they are form
+/// posts, which must have a valid CSRF token. Other posts show the dialog,
+/// as gets do.
+async fn is_form_post<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<bool, PageError> {
+    if request.is_post() && request.exists("__hisec__") {
+        return Err(PageError::Fallback("high security posts"));
+    }
+    if !workflow::is_workflow(request) && !workflow::is_form_post(request) {
+        return Ok(false);
+    }
+    crate::project_edit_page::is_form_post(state, viewer, request).await
+}
+
+/// The redirect after a write: PHP's JSON to a workflow request.
+async fn done<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: LoginRequest,
+    path: &str,
+) -> Result<Response, PageError> {
+    if workflow::is_workflow(&request) {
+        return workflow::redirect(state, viewer, &request, Some(path)).await;
+    }
+    Ok(request.redirect(state.config(), path))
+}
+
 /// `GET|POST /people/disable/{id}/` and `/people/disapprove/{id}/`.
 async fn disable<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (id, is_disapprove): (i64, bool),
-    method: Method,
-    (uri, headers, body): (Uri, HeaderMap, Bytes),
+    request: LoginRequest,
 ) -> Result<Response, PageError> {
     viewer
         .require_application(state, application::PEOPLE)
         .await?;
     let user = load_user(state, id).await?;
-    let (done, edit, should_disable) = if is_disapprove {
-        let done = "/people/query/approval/".to_owned();
+    let (done_uri, edit, should_disable) = if is_disapprove {
+        let done_uri = "/people/query/approval/".to_owned();
         if !viewer.user.is_admin {
-            return Ok(Dialog::new("No Permission", done)
+            return Dialog::new("No Permission", done_uri)
                 .text("Only administrators can disapprove users.")
-                .render(state, viewer, &uri));
+                .answer(state, viewer, &request)
+                .await;
         }
         if user.is_approved() {
-            return Ok(Dialog::new("Already Approved", done)
+            return Dialog::new("Already Approved", done_uri)
                 .text("This user has already been approved.")
-                .render(state, viewer, &uri));
+                .answer(state, viewer, &request)
+                .await;
         }
         // The omnipotent actor bypasses "Can Disable Users".
-        (done, Edit::Disapprove, true)
+        (done_uri, Edit::Disapprove, true)
     } else {
         require_disable_capability(state, viewer).await?;
         let should_disable = !user.is_disabled();
@@ -297,23 +482,23 @@ async fn disable<S: WebState>(
         )
     };
     if is_self(viewer, &user) {
-        return Ok(Dialog::new("Something Stays Your Hand", done)
+        return Dialog::new("Something Stays Your Hand", done_uri)
             .text("Try as you might, you find you can not disable your own account.")
             .cancel_label("Curses!")
-            .render(state, viewer, &uri));
+            .answer(state, viewer, &request)
+            .await;
     }
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.is_post() {
-        web_edit::check_form_post(state, viewer, &request)?;
+    if is_form_post(state, viewer, &request).await? {
         // PHP doesn't catch the editor's validation exceptions here.
         let Ok(plan) = plan(state, viewer, user, edit).await? else {
             return Err(PageError::Fallback("validation errors PHP raises"));
         };
         write(state, viewer, &plan).await?;
-        return Ok(request.redirect(state.config(), &done));
+        return done(state, viewer, request, &done_uri).await;
     }
     let dialog = if should_disable {
-        Dialog::new("Disable User?", done)
+        Dialog::new("Disable User?", done_uri)
+            .short_title("Disable User")
             .naming(
                 "Disable ",
                 &user,
@@ -321,7 +506,8 @@ async fn disable<S: WebState>(
             )
             .submit("Disable User")
     } else {
-        Dialog::new("Enable User?", done)
+        Dialog::new("Enable User?", done_uri)
+            .short_title("Enable User")
             .naming(
                 "Enable ",
                 &user,
@@ -329,7 +515,37 @@ async fn disable<S: WebState>(
             )
             .submit("Enable User")
     };
-    Ok(dialog.render(state, viewer, &uri))
+    dialog.answer(state, viewer, &request).await
+}
+
+/// [`disable()`], whose errors PHP answers to workflow requests.
+async fn disable_or_disapprove<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    target: (i64, bool),
+    (method, uri, headers, body): (Method, Uri, HeaderMap, Bytes),
+) -> Result<Response, PageError> {
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let is_workflow = workflow::is_workflow(&request);
+    workflow_result(is_workflow, disable(state, viewer, target, request).await)
+}
+
+/// [`crate::project_edit_page::workflow_result()`] once the request is
+/// consumed: PHP's error answers to workflow requests go to PHP.
+fn workflow_result(
+    is_workflow: bool,
+    result: Result<Response, PageError>,
+) -> Result<Response, PageError> {
+    match result {
+        Err(error)
+            if is_workflow && !matches!(error, PageError::Fallback(_) | PageError::Internal(_)) =>
+        {
+            Err(PageError::Fallback(
+                "workflow requests PHP answers with an error",
+            ))
+        }
+        other => other,
+    }
 }
 
 /// `/people/disable/{id}/`.
@@ -342,12 +558,11 @@ pub(crate) async fn disable_user<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    disable(
+    disable_or_disapprove(
         state.as_ref(),
         &viewer,
         (id, false),
-        method,
-        (uri, headers, body),
+        (method, uri, headers, body),
     )
     .await
 }
@@ -362,12 +577,11 @@ pub(crate) async fn disapprove_user<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    disable(
+    disable_or_disapprove(
         state.as_ref(),
         &viewer,
         (id, true),
-        method,
-        (uri, headers, body),
+        (method, uri, headers, body),
     )
     .await
 }
@@ -377,38 +591,49 @@ async fn approve<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (id, via): (i64, Option<&str>),
-    method: Method,
-    (uri, headers, body): (Uri, HeaderMap, Bytes),
+    request: LoginRequest,
 ) -> Result<Response, PageError> {
     viewer
         .require_application(state, application::PEOPLE)
         .await?;
     require_admin(viewer)?;
     let user = load_user(state, id).await?;
-    let done = if via == Some("profile") {
+    let done_uri = if via == Some("profile") {
         format!("/people/manage/{id}/")
     } else {
         "/people/query/approval/".to_owned()
     };
     if user.is_approved() {
-        return Ok(Dialog::new("Already Approved", done)
-            .text("This user has already been approved.")
-            .render(state, viewer, &uri));
+        return Dialog::new("Already Approved", done_uri)
+            .child_text("This user has already been approved.")
+            .answer(state, viewer, &request)
+            .await;
     }
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.is_post() {
-        web_edit::check_form_post(state, viewer, &request)?;
+    if is_form_post(state, viewer, &request).await? {
         // PHP doesn't catch the editor's validation exceptions here.
         let Ok(plan) = plan(state, viewer, user, Edit::Approve).await? else {
             return Err(PageError::Fallback("validation errors PHP raises"));
         };
         write(state, viewer, &plan).await?;
-        return Ok(request.redirect(state.config(), &done));
+        return done(state, viewer, request, &done_uri).await;
     }
-    Ok(Dialog::new("Confirm Approval", done)
-        .naming("Allow ", &user, " to access this server?")
+    Dialog::new("Confirm Approval", done_uri)
+        .child_naming("Allow ", &user, " to access this server?")
         .submit("Approve Account")
-        .render(state, viewer, &uri))
+        .answer(state, viewer, &request)
+        .await
+}
+
+/// [`approve()`], whose errors PHP answers to workflow requests.
+async fn approve_via<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    target: (i64, Option<&str>),
+    (method, uri, headers, body): (Method, Uri, HeaderMap, Bytes),
+) -> Result<Response, PageError> {
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let is_workflow = workflow::is_workflow(&request);
+    workflow_result(is_workflow, approve(state, viewer, target, request).await)
 }
 
 /// `/people/approve/{id}/`.
@@ -421,12 +646,11 @@ pub(crate) async fn approve_user<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    approve(
+    approve_via(
         state.as_ref(),
         &viewer,
         (id, None),
-        method,
-        (uri, headers, body),
+        (method, uri, headers, body),
     )
     .await
 }
@@ -441,12 +665,11 @@ pub(crate) async fn approve_user_via<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    approve(
+    approve_via(
         state.as_ref(),
         &viewer,
         (id, Some(&via)),
-        method,
-        (uri, headers, body),
+        (method, uri, headers, body),
     )
     .await
 }
@@ -461,29 +684,41 @@ pub(crate) async fn empower<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let is_workflow = workflow::is_workflow(&request);
+    workflow_result(
+        is_workflow,
+        empower_user(state.as_ref(), &viewer, id, request).await,
+    )
+}
+
+async fn empower_user<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    request: LoginRequest,
+) -> Result<Response, PageError> {
     viewer
         .require_application(state, application::PEOPLE)
         .await?;
-    require_admin(&viewer)?;
+    require_admin(viewer)?;
     let user = load_user(state, id).await?;
-    let done = format!("/people/manage/{id}/");
+    let done_uri = format!("/people/manage/{id}/");
     let is_admin = user.is_admin();
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let mut errors = Vec::new();
-    if request.is_post() {
-        web_edit::check_form_post(state, &viewer, &request)?;
-        match plan(state, &viewer, user.clone(), Edit::Empower(!is_admin)).await? {
+    if is_form_post(state, viewer, &request).await? {
+        match plan(state, viewer, user.clone(), Edit::Empower(!is_admin)).await? {
             Ok(plan) => {
-                require_no_mfa(state, &viewer).await?;
-                write(state, &viewer, &plan).await?;
-                return Ok(request.redirect(state.config(), &done));
+                require_no_mfa(state, viewer).await?;
+                write(state, viewer, &plan).await?;
+                return done(state, viewer, request, &done_uri).await;
             }
             Err(validation) => errors = validation,
         }
     }
     let dialog = if is_admin {
-        Dialog::new("Remove as Administrator?", done)
+        Dialog::new("Remove as Administrator?", done_uri)
+            .short_title("Remove Administrator")
             .naming(
                 "Remove ",
                 &user,
@@ -492,7 +727,8 @@ pub(crate) async fn empower<S: WebState>(
             )
             .submit("Remove Administrator")
     } else {
-        Dialog::new("Make Administrator?", done)
+        Dialog::new("Make Administrator?", done_uri)
+            .short_title("Make Administrator")
             .naming(
                 "Empower ",
                 &user,
@@ -502,7 +738,7 @@ pub(crate) async fn empower<S: WebState>(
             )
             .submit("Make Administrator")
     };
-    Ok(dialog.errors(errors).render(state, &viewer, &uri))
+    dialog.errors(errors).answer(state, viewer, &request).await
 }
 
 /// `GET|POST /people/rename/{id}/`.
@@ -515,14 +751,27 @@ pub(crate) async fn rename<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let is_workflow = workflow::is_workflow(&request);
+    workflow_result(
+        is_workflow,
+        rename_user(state.as_ref(), &viewer, id, request).await,
+    )
+}
+
+async fn rename_user<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    request: LoginRequest,
+) -> Result<Response, PageError> {
     viewer
         .require_application(state, application::PEOPLE)
         .await?;
     let user = load_user(state, id).await?;
-    let done = format!("/people/manage/{id}/");
+    let done_uri = format!("/people/manage/{id}/");
     if !viewer.user.is_admin {
-        let mut dialog = Dialog::new("Change Username", done)
+        let mut dialog = Dialog::new("Change Username", done_uri)
             .text(
                 "You can not change usernames because you are not an administrator. Only \
                  administrators can change usernames.",
@@ -540,29 +789,27 @@ pub(crate) async fn rename<S: WebState>(
             .await?;
             dialog.remarkup_html = Some(String::from_utf8_lossy(markup.as_bytes()).into_owned());
         }
-        return Ok(dialog.render(state, &viewer, &uri));
+        return dialog.answer(state, viewer, &request).await;
     }
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let mut username = user.user_name().to_owned();
     let mut errors = Vec::new();
-    if request.is_post() {
-        web_edit::check_form_post(state, &viewer, &request)?;
+    if is_form_post(state, viewer, &request).await? {
         let new = request.str("username").unwrap_or_default().to_owned();
         if new == user.user_name() {
             // No effect: PHP explains it in its own dialog.
             return Err(PageError::Fallback("edits without effect"));
         }
-        match plan(state, &viewer, user.clone(), Edit::Rename(new.clone())).await? {
+        match plan(state, viewer, user.clone(), Edit::Rename(new.clone())).await? {
             Ok(plan) => {
-                require_no_mfa(state, &viewer).await?;
-                write(state, &viewer, &plan).await?;
-                return Ok(request.redirect(state.config(), &done));
+                require_no_mfa(state, viewer).await?;
+                write(state, viewer, &plan).await?;
+                return done(state, viewer, request, &done_uri).await;
             }
             Err(validation) => errors = validation,
         }
         username = new;
     }
-    let mut dialog = Dialog::new("Change Username", done)
+    let mut dialog = Dialog::new("Change Username", done_uri)
         .text(
             "If you rename this user, the old username will no longer be tied to the user \
              account. Anything which uses the old username in raw text (like old commit \
@@ -575,9 +822,11 @@ pub(crate) async fn rename<S: WebState>(
         )
         .text("The user will receive an email notifying them that you changed their username.")
         .submit("Rename User");
+    // The `null` instruction: an empty paragraph.
+    dialog.php_children.push(paragraph_tag(""));
     dialog.errors = errors;
     dialog.rename = Some((user.user_name().to_owned(), username));
-    Ok(dialog.render(state, &viewer, &uri))
+    dialog.answer(state, viewer, &request).await
 }
 
 /// `GET|POST /people/delete/{id}/`: PHP's dialog, which only says how to
@@ -586,37 +835,51 @@ pub(crate) async fn delete<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<i64>,
+    method: Method,
     uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let is_workflow = workflow::is_workflow(&request);
+    workflow_result(
+        is_workflow,
+        delete_user(state.as_ref(), &viewer, id, request).await,
+    )
+}
+
+async fn delete_user<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    request: LoginRequest,
+) -> Result<Response, PageError> {
     viewer
         .require_application(state, application::PEOPLE)
         .await?;
-    require_admin(&viewer)?;
+    require_admin(viewer)?;
     let user = load_user(state, id).await?;
     let command = format!(
         "phabricator/ $ ./bin/remove destroy {}",
         crate::diffusion::uris::readable_argument(&format!("@{}", user.user_name()))
     );
-    let mut dialog = Dialog::new("Delete User", format!("/people/manage/{id}/"))
-        .text("To permanently destroy this user, run this command from the command line:")
-        .cancel_label("Close");
-    // `appendCommand()`.
-    dialog
-        .paragraphs_html
-        .push(format!("<tt>{}</tt>", escape(&command)));
     let doc_uri = "https://secure.phabricator.com/diviner/find/?name=Permanently%20Destroying%20Data&type=article&jump=1";
-    dialog = dialog.text(
-        "Unless you have a very good reason to delete this user, consider disabling them \
-         instead.",
-    );
-    dialog.paragraphs_html.push(format!(
-        "Users can not be permanently destroyed from the web interface. See <a href=\"{}\" \
-         target=\"_blank\">Permanently Destroying Data</a> in the documentation for more \
-         information.",
-        escape(doc_uri)
-    ));
-    Ok(dialog.render(state, &viewer, &uri))
+    Dialog::new("Delete User", format!("/people/manage/{id}/"))
+        .text("To permanently destroy this user, run this command from the command line:")
+        .command(&command)
+        .text(
+            "Unless you have a very good reason to delete this user, consider disabling them \
+             instead.",
+        )
+        .paragraph_html(format!(
+            "Users can not be permanently destroyed from the web interface. See <a href=\"{}\" \
+             target=\"_blank\">Permanently Destroying Data</a> in the documentation for more \
+             information.",
+            escape(doc_uri)
+        ))
+        .cancel_label("Close")
+        .answer(state, viewer, &request)
+        .await
 }
 
 /// `PhabricatorAuthWelcomeMailMessageType::MESSAGEKEY`.
@@ -778,6 +1041,75 @@ fn one_time_login(
     Ok((code, login_uri))
 }
 
+/// The welcome mail's form, in PHP's markup: the instructions, the
+/// custom message's remarkup control. The modern style and a configured
+/// default message (whose instructions link to it) go to PHP.
+async fn welcome_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    recipient: &WelcomeRecipient,
+    profile_uri: String,
+) -> Result<Response, PageError> {
+    if !workflow::is_workflow(request)
+        && Style::from_headers(request.headers()) != Style::Phabricator
+    {
+        return Err(PageError::Fallback("the welcome mail's form"));
+    }
+    let default_message =
+        phab_auth::user::load_message_text(state.database(), WELCOME_MAIL_MESSAGE).await?;
+    if default_message.is_some_and(|text| !text.is_empty()) {
+        return Err(PageError::Fallback("a default welcome message"));
+    }
+    let chunk_threshold = phab_app_files::storage::Engines::from_config(state.config())
+        .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
+        .chunk_threshold();
+    let instructions = crate::remarkup::render_instructions(
+        state,
+        &viewer.user.viewer(),
+        &[
+            &format!(
+                "This workflow will send this user (\"{}\") a copy of the \"Welcome to \
+                 {SERVER_NAME}\" email that users normally receive when their accounts are \
+                 created by an administrator.",
+                recipient.user_name
+            ),
+            "The email will contain a link that the user may use to log in to their account. \
+             This link bypasses authentication requirements and allows them to log in without \
+             credentials. Sending a copy of this email can be useful if the original was lost \
+             or never sent.",
+            "The email will identify you as the sender. You may optionally include additional \
+             text in the mail body by specifying it below.",
+        ],
+    )
+    .await?;
+    let mut controls: Vec<Control> = instructions
+        .iter()
+        .map(|html| Control::Instructions(String::from_utf8_lossy(html.as_bytes()).into_owned()))
+        .collect();
+    controls.push(Control::Remarkup {
+        label: "Custom Message".to_owned(),
+        name: "message".to_owned(),
+        value: request.str("message").unwrap_or_default().to_owned(),
+        required: false,
+        chunk_threshold,
+    });
+    let user_name = viewer.user.user_name.clone();
+    let dialog = PhuiDialog {
+        title: "Send Welcome Email".to_owned(),
+        submit_uri: Some(request.uri.path().to_owned()),
+        width_form: true,
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            form::layout_view(resources, &user_name, &controls)
+        }))),
+        submit: Some("Send Email".to_owned()),
+        cancel_uri: profile_uri,
+        cancel_text: "Cancel".to_owned(),
+        ..PhuiDialog::default()
+    };
+    answer_php(state, viewer, request, &dialog).await
+}
+
 /// `GET|POST /people/welcome/{id}/`: `PhabricatorPeopleWelcomeController`.
 /// The post saves a one-time login link
 /// (`PhabricatorAuthSessionEngine::getOneTimeLoginURI()`, type `welcome`)
@@ -793,7 +1125,20 @@ pub(crate) async fn welcome<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let is_workflow = workflow::is_workflow(&request);
+    workflow_result(
+        is_workflow,
+        welcome_user(state.as_ref(), &viewer, id, request).await,
+    )
+}
+
+async fn welcome_user<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    request: LoginRequest,
+) -> Result<Response, PageError> {
     viewer
         .require_application(state, application::PEOPLE)
         .await?;
@@ -801,19 +1146,17 @@ pub(crate) async fn welcome<S: WebState>(
         return Err(PageError::NotFound);
     };
     let profile_uri = format!("/people/manage/{id}/");
-    let refusal = welcome_refusal(&viewer, &recipient);
+    let refusal = welcome_refusal(viewer, &recipient);
     if let Some((title, text)) = refusal {
-        return Ok(Dialog::new(title, profile_uri)
+        return Dialog::new(title, profile_uri)
             .text(text)
             .cancel_label("Done")
-            .render(state, &viewer, &uri));
+            .answer(state, viewer, &request)
+            .await;
     }
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if !request.is_post() || !request.exists("__form__") {
-        // The form, with its remarkup instructions: PHP's.
-        return Err(PageError::Fallback("the welcome mail's form"));
+    if !is_form_post(state, viewer, &request).await? {
+        return welcome_form(state, viewer, &request, &recipient, profile_uri).await;
     }
-    web_edit::check_form_post(state, &viewer, &request)?;
     if request
         .str("message")
         .is_some_and(|message| !message.is_empty())
@@ -854,7 +1197,7 @@ pub(crate) async fn welcome<S: WebState>(
     )?;
 
     let body = welcome_body(
-        &viewer,
+        viewer,
         &recipient.user_name,
         use_passwords,
         &login_uri,
@@ -894,7 +1237,7 @@ pub(crate) async fn welcome<S: WebState>(
         .await
         .map_err(internal)?;
     transaction.commit().await.map_err(phab_db::DbError::from)?;
-    Ok(request.redirect(config, &profile_uri))
+    done(state, viewer, request, &profile_uri).await
 }
 
 fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError {

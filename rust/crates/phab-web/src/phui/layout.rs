@@ -101,6 +101,25 @@ pub(crate) fn info_view_icon_flush(
     )
 }
 
+/// `PHUIInfoView::setErrors()`: one error as it is, several in a list.
+pub(crate) fn info_errors(resources: &mut Resources, errors: &[String]) -> String {
+    info_list(resources, "error", errors)
+}
+
+/// [`info_errors()`] of a severity.
+pub(crate) fn info_list(resources: &mut Resources, severity: &str, errors: &[String]) -> String {
+    let body = if let [error] = errors {
+        escape(error)
+    } else {
+        let items: String = errors
+            .iter()
+            .map(|error| phutil_tag("li", &Attrs::new(), Some(&escape(error))))
+            .collect();
+        format!("<ul class=\"phui-info-view-list\">{items}</ul>")
+    };
+    info_view_icon(resources, severity, None, Some(&body))
+}
+
 /// A row of `PHUIStatusListView`: `PHUIStatusItemView`.
 pub(crate) struct StatusItem {
     /// The icon with its color, and its tooltip.

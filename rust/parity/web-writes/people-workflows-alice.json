@@ -1,0 +1,109 @@
+[
+  {
+    "name": "web: alice opens the rename dialog of carol (not an administrator) (workflow)",
+    "path": "/people/rename/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: alice opens the welcome dialog of carol (not an administrator) (workflow)",
+    "path": "/people/welcome/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: alice opens the dialog disapproving dave (no permission) (workflow)",
+    "path": "/people/disapprove/7/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 0 WHERE userName = 'dave'"
+    ]
+  },
+  {
+    "name": "web: alice opens the dialog disabling carol (left to PHP: Can Disable Users) (workflow)",
+    "path": "/people/disable/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: alice opens the dialog making carol an administrator (left to PHP: 403) (workflow)",
+    "path": "/people/empower/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: alice's rename dialog of carol (page)",
+    "path": "/people/rename/6/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ],
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: alice's welcome dialog of carol (page)",
+    "path": "/people/welcome/6/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ],
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  }
+]

@@ -963,6 +963,12 @@ pub(crate) struct Dialog {
     pub(crate) cancel_text: String,
     /// `addFooter()`: HTML, in the tail after the buttons.
     pub(crate) footers: Vec<String>,
+    /// `setErrors()` and the messages of `setValidationException()`:
+    /// text, in a `PHUIInfoView` before the children.
+    pub(crate) errors: Vec<String>,
+    /// `setShortTitle()`: the crumb of the dialog's page, instead of the
+    /// title.
+    pub(crate) short_title: Option<String>,
 }
 
 impl Dialog {
@@ -988,6 +994,10 @@ impl Dialog {
 
     /// `render()`: the buttons, then the header and the body, in the
     /// form.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PHP renders it in one method: the buttons, the inputs, then the body"
+    )]
     pub(crate) fn render(&self, resources: &mut Resources, csrf_token: &str) -> String {
         resources.require("aphront-dialog-view-css");
         let submit = self.submit.as_ref().map(|text| {
@@ -1049,6 +1059,11 @@ impl Dialog {
             })
             .collect();
         let header = Header::new(self.title.clone()).render(resources);
+        let errors = if self.errors.is_empty() {
+            String::new()
+        } else {
+            super::layout::info_errors(resources, &self.errors)
+        };
         let children = self
             .children
             .as_ref()
@@ -1059,7 +1074,7 @@ impl Dialog {
             div("aphront-dialog-head", &header),
             div(
                 "aphront-dialog-body grouped",
-                &format!("{paragraphs}{children}")
+                &format!("{errors}{paragraphs}{children}")
             ),
             {
                 let footer = if self.footers.is_empty() {
@@ -1319,8 +1334,34 @@ pub(crate) fn property_list_view(
     property_list_view_html(resources, &properties, stacked)
 }
 
+/// [`property_list()`] followed by a text part (`addTextContent()`, the
+/// blocks of custom fields), HTML rendered by `text` after the properties.
+pub(crate) fn property_list_with_text(
+    resources: &mut Resources,
+    properties: &[(&str, String)],
+    text: impl FnOnce(&mut Resources) -> String,
+) -> String {
+    let properties: Vec<(String, String)> = properties
+        .iter()
+        .map(|(key, value)| (escape(key), value.clone()))
+        .collect();
+    let container = property_container(resources, &properties, false);
+    let text = div("phui-property-list-text-content", &text(resources));
+    div("phui-property-list-section", &format!("{container}{text}"))
+}
+
 /// [`property_list_view()`] whose labels are HTML too.
 pub(crate) fn property_list_view_html(
+    resources: &mut Resources,
+    properties: &[(String, String)],
+    stacked: bool,
+) -> String {
+    let container = property_container(resources, properties, stacked);
+    div("phui-property-list-section", &container)
+}
+
+/// The property part of a `PHUIPropertyListView` (`renderPropertyPart()`).
+fn property_container(
     resources: &mut Resources,
     properties: &[(String, String)],
     stacked: bool,
@@ -1352,10 +1393,7 @@ pub(crate) fn property_list_view_html(
         },
         &list,
     );
-    div(
-        "phui-property-list-section",
-        &div("phui-property-list-container grouped", &wrap),
-    )
+    div("phui-property-list-container grouped", &wrap)
 }
 
 /// `PHUIInfoView` with one severity and children.

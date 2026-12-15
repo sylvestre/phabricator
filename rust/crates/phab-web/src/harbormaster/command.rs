@@ -19,9 +19,10 @@ use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web::{self as harbormaster, Lookup};
 
-use super::{Command, Scope, method_error};
+use super::{Command, Scope, dialogs, method_error};
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::phui::views::Dialog;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
@@ -70,9 +71,23 @@ fn prompt(command: Command) -> (&'static str, &'static str) {
 async fn handle<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    (command, id, via): (Command, i64, Option<&str>),
+    target: (Command, i64, Option<&str>),
     method: Method,
     (uri, headers, body): (Uri, HeaderMap, Bytes),
+) -> Result<Response, PageError> {
+    let form = LoginRequest::new(method, uri, headers, &body);
+    let is_workflow = crate::workflow::is_workflow(&form);
+    dialogs::workflow_result(
+        is_workflow,
+        command_dialog(state, viewer, target, form).await,
+    )
+}
+
+async fn command_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (command, id, via): (Command, i64, Option<&str>),
+    form: LoginRequest,
 ) -> Result<Response, PageError> {
     viewer
         .require_application(state, super::APPLICATION)
@@ -106,17 +121,28 @@ async fn handle<S: WebState>(
         .map_err(method_error)?;
     let builds = [build];
     let states = super::build_states(state, &scope, &builds, &plans).await?;
-    if !states[0].can_send(command)? {
-        return Err(PageError::Fallback("commands the build can't take"));
+    if let Some((title, body)) = states[0].refusal(command)? {
+        // PHP explains why in a dialog, which the modern style doesn't
+        // draw.
+        if !dialogs::is_php_markup(&form) {
+            return Err(PageError::Fallback("commands the build can't take"));
+        }
+        let dialog = Dialog {
+            children: Some(dialogs::text_child(body)),
+            ..dialogs::new_dialog(&form, title, done)
+        };
+        return dialogs::answer(
+            state,
+            viewer,
+            &form,
+            (dialogs::Controller::Harbormaster, &dialog),
+            unreachable_modern,
+        )
+        .await;
     }
 
-    let form = LoginRequest::new(method, uri.clone(), headers, &body);
-    if form.is_post() {
-        web_edit::check_form_post(state, viewer, &form)?;
-        // `isDialogFormPost()`: other posts show the dialog again.
-        if matches!(form.str("__dialog__"), None | Some("" | "0")) {
-            return Err(PageError::Fallback("posts which aren't dialog posts"));
-        }
+    // `isDialogFormPost()`: other posts show the dialog again.
+    if dialogs::is_dialog_form_post(state, viewer, &form).await? {
         if state.config().is_read_only() {
             return Err(PageError::Fallback("writes on a read-only install"));
         }
@@ -125,21 +151,41 @@ async fn handle<S: WebState>(
         harbormaster::send_build_command(&request, &builds[0], command.key())
             .await
             .map_err(method_error)?;
-        return Ok(form.redirect(state.config(), &done));
+        return dialogs::redirect(state, viewer, form, &done).await;
     }
     let (title, body) = prompt(command);
-    let current = uri.path_and_query().map_or("/", |path| path.as_str());
-    Ok(Page(DialogPage {
-        shell: Shell::for_user(state.config(), viewer, title, current),
-        title,
-        paragraphs: vec![body],
-        link: None,
-        action: uri.path().to_owned(),
-        hidden: vec![("__dialog__", "1".to_owned())],
-        submit: Some(command.build_name()),
-        cancel: done,
-    })
-    .into_response())
+    let dialog = Dialog {
+        children: Some(dialogs::text_child(body)),
+        submit: Some(command.build_name().to_owned()),
+        ..dialogs::new_dialog(&form, title, done.clone())
+    };
+    let uri = form.uri.clone();
+    dialogs::answer(
+        state,
+        viewer,
+        &form,
+        (dialogs::Controller::Harbormaster, &dialog),
+        || {
+            let current = uri.path_and_query().map_or("/", |path| path.as_str());
+            Page(DialogPage {
+                shell: Shell::for_user(state.config(), viewer, title, current),
+                title,
+                paragraphs: vec![body],
+                link: None,
+                action: uri.path().to_owned(),
+                hidden: vec![("__dialog__", "1".to_owned())],
+                submit: Some(command.build_name()),
+                cancel: done,
+            })
+            .into_response()
+        },
+    )
+    .await
+}
+
+/// The modern answer of a dialog only PHP's markup reaches.
+fn unreachable_modern() -> Response {
+    crate::error::fallback_response("a dialog without its modern page")
 }
 
 /// `/harbormaster/build/{first}/{second}/`: a build's run

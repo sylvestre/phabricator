@@ -317,7 +317,10 @@ pub(crate) async fn application_dialog_html<S: WebState>(
     let chrome = Chrome::load(state, viewer, headers).await?;
     let rendered = dialog.render(&mut resources, &viewer.csrf_token);
     crumbs.push(Crumb {
-        name: dialog.title.clone(),
+        name: dialog
+            .short_title
+            .clone()
+            .unwrap_or_else(|| dialog.title.clone()),
         href: None,
         icon: None,
     });

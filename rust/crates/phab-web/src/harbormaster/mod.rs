@@ -15,6 +15,7 @@
 mod build;
 mod buildable;
 mod command;
+mod dialogs;
 mod forms;
 mod list_pages;
 mod lists;
