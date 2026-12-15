@@ -581,13 +581,15 @@ LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAG
 
 # The small applications (2026-12-22): Conduit's method pages (without
 # documentation pages; a search method's goes to PHP), an unstable, a
-# deprecated and a frozen one, and the applications' pages (Files' storage
+# deprecated and a frozen one, the call logs, and the applications' pages (Files' storage
 # panel and Differential's policy edits go to PHP).
 SMALL_APP_PAGES = [
     "/conduit/method/conduit.ping/", "/conduit/method/flag.edit/",
     "/conduit/method/differential.query/", "/conduit/method/differential.getrawdiff/",
     "/conduit/method/user.disable/", "/conduit/method/conduit.connect/",
     "/conduit/method/differential.revision.search/",
+    "/conduit/log/query/viewer/", "/conduit/log/query/viewerdeprecated/",
+    "/conduit/log/view/all/",
     "/applications/view/PhabricatorHeraldApplication/",
     "/applications/view/PhabricatorDiffusionApplication/",
     "/applications/view/PhabricatorCalendarApplication/",

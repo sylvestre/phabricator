@@ -293,24 +293,29 @@ async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
     let Some(test_db) = setup().await else {
         return;
     };
+    // The configuration console (administrators only) has no Phabricator
+    // style: the configuration UI is to be replaced by `phab-cli`.
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
     for cookie in [ALICE, "phsid=alice-token; phab_style=phabricator"] {
-        let response = get(&test_db, "/conduit/log/", Some(cookie)).await;
+        let response = get(&test_db, "/config/", Some(cookie)).await;
         assert_eq!(
             fallback_reason(&response),
             "a page without its Phabricator style"
         );
     }
     // Other fallbacks keep their reason.
-    let response = get(&test_db, "/conduit/log/", None).await;
+    let response = get(&test_db, "/config/", None).await;
     assert_eq!(fallback_reason(&response), "logged out");
 
-    let response = get(&test_db, "/conduit/log/", Some(ALICE_MODERN)).await;
+    let response = get(&test_db, "/config/", Some(ALICE_MODERN)).await;
     let status = response.status();
     let page = text(response).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(
         page.contains(
-            r#"<a href="/rust-ui/style/phabricator?next=%2Fconduit%2Flog%2F">Switch to the Phabricator style</a>"#
+            r#"<a href="/rust-ui/style/phabricator?next=%2Fconfig%2F">Switch to the Phabricator style</a>"#
         ),
         "{page}"
     );
@@ -7086,6 +7091,35 @@ async fn method_and_application_pages_render_in_both_styles() {
     );
     let response = get(&test_db, "/conduit/method/flag.edit/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a query string");
+
+    // The call log: an empty one goes to PHP, then alice's calls of an
+    // unstable and a frozen method.
+    let response = get(&test_db, "/conduit/log/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "an empty call log");
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_conduit`.conduit_methodcalllog \
+               (callerPHID, method, error, duration, dateCreated, dateModified) VALUES \
+               ('{ALICE_PHID}', 'user.query', '', 1500, {NOW}, {NOW}), \
+               ('{ALICE_PHID}', 'differential.custom.revision.visibility', \
+                'ERR-INVALID-PARAMETER', 4029, {NOW}, {NOW})"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/conduit/log/",
+        &[
+            r#"<a class="jx-tokenizer-token blue "><span class="phui-icon-view phui-font-fa fa-user"></span>alice (Alice Liddell)<input type="hidden" name="callerPHIDs[]" value="PHID-USER-smtgbo5evsea6efnaz7m" />"#,
+            r#"<tr><th></th><th class="pri">Method</th><th>Caller</th><th class="wide right">Error</th><th>Duration</th><th>Date</th></tr><tr><td><span class="visual-only phui-icon-view phui-font-fa fa-exclamation-triangle yellow" data-sigil="has-tooltip" data-meta="0_"#,
+            r#"<td class="pri">differential.custom.revision.visibility</td><td><a href="/p/alice/" class="phui-handle phui-link-person">alice</a></td><td class="wide right">ERR-INVALID-PARAMETER</td><td>4,029 us</td>"#,
+            r#"<tr class="alt"><td><span class="visual-only phui-icon-view phui-font-fa fa-question-circle" data-sigil="has-tooltip""#,
+            r"&quot;tip&quot;:&quot;Unknown (\&quot;frozen\&quot;)&quot;",
+            r#"href="/conduit/query/advanced/?query=viewer""#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/conduit/log/?before=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a search query");
 
     assert_both_styles(
         &test_db,
