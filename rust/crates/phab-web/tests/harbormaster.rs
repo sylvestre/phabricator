@@ -1026,9 +1026,9 @@ async fn commands(test_db: &TestDatabase) {
     // The run pages still answer.
     page_as(test_db, "/harbormaster/build/1/2/", ALICE).await;
 
-    // A post which isn't the dialog's shows it again, in PHP.
+    // A post which isn't the dialog's shows it again.
     let response = post_as_root(test_db, "/harbormaster/build/restart/1/", &[]).await;
-    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(response.status(), StatusCode::OK);
     let response = post_as_root(
         test_db,
         "/harbormaster/build/restart/1/buildable/",
@@ -1285,8 +1285,9 @@ async fn forms(test_db: &TestDatabase) {
             .status(),
         StatusCode::MISDIRECTED_REQUEST
     );
+    // A post which isn't the dialog's shows it again.
     let response = post_as_root(test_db, "/harbormaster/step/delete/2/", &[]).await;
-    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(response.status(), StatusCode::OK);
     let response = post_as_root(
         test_db,
         "/harbormaster/step/delete/2/",
