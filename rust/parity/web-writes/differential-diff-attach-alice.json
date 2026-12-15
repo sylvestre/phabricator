@@ -1,0 +1,58 @@
+[
+ {
+  "name": "web: diff page: attach diff 8 to D1",
+  "path": "/differential/diff/8/",
+  "fields": {
+   "revisionID": "1"
+  }
+ },
+ {
+  "name": "web: diff page: attach diff 8 to a new revision",
+  "path": "/differential/diff/8/",
+  "fields": {
+   "revisionID": ""
+  }
+ },
+ {
+  "name": "web: diff page: attach diff 954 without picking a revision",
+  "path": "/differential/diff/954/",
+  "fields": {}
+ },
+ {
+  "name": "web: diff page: post the form of carol's diff, which alice can't see (left to PHP)",
+  "path": "/differential/diff/901/",
+  "fields": {}
+ },
+ {
+  "name": "web: diff page: post the form of a diff of a revision (it redirects to the revision)",
+  "path": "/differential/diff/1/",
+  "fields": {
+   "revisionID": "2"
+  }
+ },
+ {
+  "name": "web: diff page: post without __form__ (left to PHP)",
+  "path": "/differential/diff/8/",
+  "fields": {
+   "revisionID": "1"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: diff page: post with an invalid CSRF token (left to PHP)",
+  "path": "/differential/diff/8/",
+  "fields": {
+   "revisionID": "1",
+   "__csrf__": "nope"
+  }
+ },
+ {
+  "name": "web: diff page: post an unusual revision ID (left to PHP)",
+  "path": "/differential/diff/8/",
+  "fields": {
+   "revisionID": "1x"
+  }
+ }
+]

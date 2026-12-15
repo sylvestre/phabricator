@@ -5,9 +5,10 @@
 //! the builtin query of `DifferentialChangesetSearchEngine` listing a
 //! diff's files.
 //!
-//! The diff page's "Attach To" form posts to PHP (`421`): attaching runs
-//! the revision editor. Left to PHP too: saved and custom changeset
-//! queries.
+//! The diff page's "Attach To" form posts to the page, which redirects to
+//! the revision edit form with the diff (`/differential/revision/attach/`),
+//! as PHP's does; posts which aren't form posts and invalid CSRF tokens go
+//! to PHP. Left to PHP too: saved and custom changeset queries.
 //!
 //! In the Phabricator style, the diff page is PHP's: the properties box
 //! with the form, the table of contents and the changesets' placeholders
@@ -283,6 +284,58 @@ pub(crate) async fn show<S: WebState>(
         changesets: rendered,
     })
     .into_response())
+}
+
+/// `POST /differential/diff/{id}/`: the "Attach To" form, which PHP
+/// answers with a redirect to the revision edit form with the diff, for
+/// the revision picked (`getInt('revisionID')`) or a new one. Diffs of
+/// revisions redirect to the revision first, as for a `GET`.
+pub(crate) async fn attach<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer
+        .require_application_or_reject(state, application::DIFFERENTIAL, dialog)
+        .await?;
+    let request =
+        crate::login::request::LoginRequest::new(axum::http::Method::POST, uri, headers, &body);
+    let id = parse_id(&id)?;
+    let diff = load_diff(state, &viewer, id).await?;
+    if let Some(revision_id) = diff.revision_id.filter(|id| *id != 0) {
+        return Ok(redirect(state, &format!("/D{revision_id}?id={}", diff.id)));
+    }
+    if !crate::workflow::is_form_post(&request) {
+        return Err(PageError::Fallback("posts which aren't form posts"));
+    }
+    crate::workflow::validate_csrf(state, &viewer, &request)?;
+    if crate::workflow::is_ajax(&request) || crate::workflow::is_workflow(&request) {
+        return Err(PageError::Fallback("workflow requests"));
+    }
+    if !request.array("revisionID").is_empty() {
+        return Err(PageError::Fallback("unusual revision IDs"));
+    }
+    // `getInt()`: `(int)` of the select's value, which is empty or an ID.
+    let revision_id = match request.str("revisionID") {
+        None | Some("") => 0,
+        Some(value) if value.len() <= 18 && value.bytes().all(|byte| byte.is_ascii_digit()) => {
+            crate::search_form::int_cast(value)
+        }
+        Some(_) => return Err(PageError::Fallback("unusual revision IDs")),
+    };
+    let path = if revision_id == 0 {
+        format!("/differential/revision/attach/{}/to/", diff.id)
+    } else {
+        format!(
+            "/differential/revision/attach/{}/to/{revision_id}/",
+            diff.id
+        )
+    };
+    Ok(redirect(state, &path))
 }
 
 /// Whether the diff has a buildable, whose builds and coverage the page

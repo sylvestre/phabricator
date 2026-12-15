@@ -69,8 +69,9 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// A parameter PHP would read differently.
 struct Unusual;
 
-/// A quoted parameter of `Content-Disposition`, without escapes.
-fn quoted<'a>(disposition: &'a str, key: &str) -> Result<Option<&'a str>, Unusual> {
+/// A quoted parameter of `Content-Disposition`, without escapes; with
+/// `brackets`, the `[` and `]` of PHP's array names are kept.
+fn quoted<'a>(disposition: &'a str, key: &str, brackets: bool) -> Result<Option<&'a str>, Unusual> {
     for parameter in disposition.split(';').skip(1) {
         let (name, value) = parameter.trim().split_once('=').ok_or(Unusual)?;
         if name != key {
@@ -80,7 +81,7 @@ fn quoted<'a>(disposition: &'a str, key: &str) -> Result<Option<&'a str>, Unusua
             .strip_prefix('"')
             .and_then(|value| value.strip_suffix('"'))
             .ok_or(Unusual)?;
-        if value.contains(['"', '\\', '%', '[', ']']) {
+        if value.contains(['"', '\\', '%']) || (!brackets && value.contains(['[', ']'])) {
             return Err(Unusual);
         }
         return Ok(Some(value));
@@ -90,6 +91,17 @@ fn quoted<'a>(disposition: &'a str, key: &str) -> Result<Option<&'a str>, Unusua
 
 /// Parses `body`; `None` for what isn't plain.
 pub(crate) fn parse(body: &[u8], boundary: &str) -> Option<Form> {
+    parse_names(body, boundary, false)
+}
+
+/// [`parse()`], keeping the names of fields which are PHP arrays (like
+/// `key[0]`) as they are, for a caller which reads them as PHP's
+/// `$_POST` does (files with such names are still `None`).
+pub(crate) fn parse_with_array_names(body: &[u8], boundary: &str) -> Option<Form> {
+    parse_names(body, boundary, true)
+}
+
+fn parse_names(body: &[u8], boundary: &str, brackets: bool) -> Option<Form> {
     let delimiter = format!("--{boundary}");
     let start = find(body, delimiter.as_bytes())?;
     let mut rest = &body[start + delimiter.len()..];
@@ -123,13 +135,13 @@ pub(crate) fn parse(body: &[u8], boundary: &str) -> Option<Form> {
         {
             return None;
         }
-        let name = quoted(disposition, "name").ok()??;
+        let name = quoted(disposition, "name", brackets).ok()??;
         if name.is_empty() {
             return None;
         }
-        match quoted(disposition, "filename").ok()? {
+        match quoted(disposition, "filename", false).ok()? {
             Some(filename) => {
-                if filename.contains('/') {
+                if filename.contains('/') || name.contains(['[', ']']) {
                     return None;
                 }
                 form.files.push((
@@ -150,6 +162,22 @@ pub(crate) fn parse(body: &[u8], boundary: &str) -> Option<Form> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn array_names_are_kept_for_callers_which_read_them() {
+        let body =
+            b"--XyZ\r\nContent-Disposition: form-data; name=\"repo[0]\"\r\n\r\nPHID-REPO-a\r\n\
+            --XyZ\r\nContent-Disposition: form-data; name=\"diff\"\r\n\r\n--- a\r\n+++ b\r\n\
+            --XyZ--\r\n";
+        assert_eq!(parse(body, "XyZ"), None);
+        let form = parse_with_array_names(body, "XyZ").unwrap();
+        assert_eq!(form.str("repo[0]"), Some("PHID-REPO-a"));
+        assert_eq!(form.str("diff"), Some("--- a\r\n+++ b"));
+        let file =
+            b"--XyZ\r\nContent-Disposition: form-data; name=\"f[]\"; filename=\"a\"\r\n\r\nx\r\n\
+            --XyZ--\r\n";
+        assert_eq!(parse_with_array_names(file, "XyZ"), None);
+    }
 
     #[test]
     fn plain_forms_are_parsed() {

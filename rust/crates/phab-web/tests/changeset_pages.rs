@@ -10,7 +10,9 @@ use axum::body::{self, Body};
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
 use base64::Engine as _;
-use phab_core::{Config, hash};
+use phab_auth::Outcome;
+use phab_auth::csrf::{self, CsrfSecret};
+use phab_core::{Config, Phid, hash};
 use phab_db::Database;
 use phab_db::testing::TestDatabase;
 use phab_web::searchfox::Trees;
@@ -438,6 +440,74 @@ async fn diffs_show_their_changesets_or_go_to_their_revision() {
     assert_eq!(fallback_reason(&response), "saved changeset queries");
     let response = get(&test_db, "/differential/diff/7/changesets/?diffPHIDs=x").await;
     assert_eq!(fallback_reason(&response), "a search query");
+    test_db.drop_databases().await;
+}
+
+/// A CSRF token of Alice's session.
+async fn csrf_token(test_db: &TestDatabase) -> String {
+    let Outcome::Done(key) = csrf::load_key(test_db.database()).await.unwrap() else {
+        panic!("no CSRF key");
+    };
+    // `accountSecret` is a `binary(64)`: "s", padded.
+    let account_secret = format!("s{}", "\0".repeat(63));
+    let secret = CsrfSecret::for_session(
+        &Phid::new("PHID-USER-alice"),
+        &account_secret,
+        &session_key("alice-token"),
+    );
+    csrf::new_token(&secret, &key, NOW).unwrap()
+}
+
+#[tokio::test]
+async fn the_attach_form_redirects_to_the_revision_edit_form() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let token: String =
+        form_urlencoded::byte_serialize(csrf_token(&test_db).await.as_bytes()).collect();
+    let post = |path: &str, form: String| {
+        Request::post(path)
+            .header(header::COOKIE, "phsid=alice-token")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(form))
+            .unwrap()
+    };
+    for (form, expected) in [
+        ("revisionID=1", "/differential/revision/attach/8/to/1/"),
+        ("revisionID=", "/differential/revision/attach/8/to/"),
+        ("", "/differential/revision/attach/8/to/"),
+    ] {
+        let request = post(
+            "/differential/diff/8/",
+            format!("__form__=1&__csrf__={token}&{form}"),
+        );
+        let response = send(&test_db, request).await;
+        assert_eq!(response.status(), StatusCode::FOUND, "{form}");
+        assert_eq!(location(&response), format!("http://phab.test{expected}"));
+    }
+    // A diff of a revision redirects to the revision.
+    let request = post(
+        "/differential/diff/7/",
+        format!("__form__=1&__csrf__={token}&revisionID=1"),
+    );
+    assert_eq!(
+        location(&send(&test_db, request).await),
+        "http://phab.test/D1?id=7"
+    );
+    for (form, reason) in [
+        ("revisionID=1".to_owned(), "posts which aren't form posts"),
+        (
+            "__form__=1&__csrf__=nope&revisionID=1".to_owned(),
+            "invalid CSRF tokens",
+        ),
+        (
+            format!("__form__=1&__csrf__={token}&revisionID=1x"),
+            "unusual revision IDs",
+        ),
+    ] {
+        let response = send(&test_db, post("/differential/diff/8/", form)).await;
+        assert_eq!(fallback_reason(&response), reason);
+    }
     test_db.drop_databases().await;
 }
 

@@ -14,8 +14,14 @@
 //! shows the form again with it, without writing. An empty diff shows the
 //! form again with PHP's error.
 //!
-//! Left to PHP (`421`, before writing): uploaded files (`diff-file`, a
-//! `multipart/form-data` post, which Rust doesn't read), posts which aren't
+//! PHP's form posts `multipart/form-data`, which Rust reads as PHP fills
+//! `$_POST` and `$_FILES` (`files::multipart`): a file chosen for
+//! `diff-file` replaces the pasted diff (`readUploadedFileData()`, its
+//! bytes as they are), else the `diff` field is read as `getStr()` does.
+//!
+//! Left to PHP (`421`, before writing): multipart bodies Rust doesn't read
+//! like PHP, uploads PHP refuses (larger than `upload_max_filesize`, 2 MB
+//! in PHP's image) or which aren't UTF-8, posts which aren't
 //! form posts, workflow requests, invalid CSRF tokens, read-only installs,
 //! revisions the viewer can't see or edit, and what
 //! `differential.createrawdiff` leaves to PHP or refuses (PHP shows its
@@ -503,12 +509,71 @@ async fn create_diff<S: WebState>(
         .ok_or_else(|| internal(std::io::Error::other("a diff without an ID")))
 }
 
+/// PHP's `upload_max_filesize` in its image: larger uploads fail.
+const UPLOAD_MAX_FILESIZE: usize = 2 * 1024 * 1024;
+
+/// PHP's `post_max_size` in its image: PHP reads nothing of larger posts.
+const POST_MAX_SIZE: usize = 32 * 1024 * 1024;
+
+/// The request, with the fields of a `multipart/form-data` post as PHP
+/// reads them into `$_POST`, and the data of the file chosen for
+/// `diff-file` (`getFileExists()`: a part with a file name).
+fn read_request(
+    (method, uri): (Method, Uri),
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Result<(LoginRequest, Option<Vec<u8>>), PageError> {
+    let content_type = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let is_multipart = content_type
+        .split(';')
+        .next()
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("multipart/form-data"));
+    if method != Method::POST || !is_multipart {
+        return Ok((LoginRequest::new(method, uri, headers.clone(), body), None));
+    }
+    let unusual = || PageError::Fallback("posts which aren't plain multipart forms");
+    if body.len() > POST_MAX_SIZE {
+        return Err(unusual());
+    }
+    let form = crate::files::multipart::boundary(content_type)
+        .and_then(|boundary| crate::files::multipart::parse_with_array_names(body, boundary))
+        .ok_or_else(unusual)?;
+    let chosen: Vec<_> = form
+        .files
+        .iter()
+        .filter(|(name, _)| name == "diff-file")
+        .map(|(_, upload)| upload)
+        .collect();
+    let upload = match chosen.as_slice() {
+        [] => None,
+        [upload] if upload.filename.is_empty() => None,
+        [upload] if upload.data.len() > UPLOAD_MAX_FILESIZE => {
+            return Err(PageError::Fallback("uploads PHP refuses"));
+        }
+        [upload] => Some(upload.data.clone()),
+        _ => return Err(unusual()),
+    };
+    let encoded = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(&form.fields)
+        .finish();
+    let mut headers = headers.clone();
+    headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/x-www-form-urlencoded"),
+    );
+    let request = LoginRequest::new(method, uri, headers, &Bytes::from(encoded));
+    Ok((request, upload))
+}
+
 /// The form, or its post.
 async fn respond<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (revision, style): (Option<&Revision>, crate::style::Style),
-    (request, headers): (LoginRequest, &HeaderMap),
+    (request, headers, upload): (LoginRequest, &HeaderMap, Option<Vec<u8>>),
 ) -> Result<Response, PageError> {
     let uri = request.uri.clone();
     let phabricator = style == crate::style::Style::Phabricator;
@@ -542,7 +607,13 @@ async fn respond<S: WebState>(
     if let Some(phid) = first_token(&request, REPOSITORY_KEY)? {
         form.repository_phid = Some(phid);
     }
-    form.diff = text(&request, "diff");
+    form.diff = match upload {
+        Some(data) => Some(
+            String::from_utf8(data)
+                .map_err(|_| PageError::Fallback("uploaded diffs which aren't UTF-8"))?,
+        ),
+        None => text(&request, "diff"),
+    };
     form.view_policy = text(&request, "viewPolicy");
     let typed = request
         .str("rust.add.repository")
@@ -611,8 +682,8 @@ pub(crate) async fn create<S: WebState>(
     viewer
         .require_application(state, application::DIFFERENTIAL)
         .await?;
-    let request = LoginRequest::new(method, uri, headers.clone(), &body);
-    respond(state, &viewer, (None, style), (request, &headers)).await
+    let (request, upload) = read_request((method, uri), &headers, &body)?;
+    respond(state, &viewer, (None, style), (request, &headers, upload)).await
 }
 
 /// `GET|POST /differential/revision/update/{revisionID}/`.
@@ -632,12 +703,12 @@ pub(crate) async fn update<S: WebState>(
         .require_application(state, application::DIFFERENTIAL)
         .await?;
     let revision = editable_revision(state, &viewer, &id).await?;
-    let request = LoginRequest::new(method, uri, headers.clone(), &body);
+    let (request, upload) = read_request((method, uri), &headers, &body)?;
     respond(
         state,
         &viewer,
         (Some(&revision), style),
-        (request, &headers),
+        (request, &headers, upload),
     )
     .await
 }

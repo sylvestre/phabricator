@@ -535,7 +535,7 @@ fn differential<S: WebState>() -> Router<Arc<S>> {
         .route("/{monogram}/new/", routing::get(revision::show_new::<S>))
         .route(
             "/differential/diff/{id}/",
-            routing::get(diff_page::show::<S>),
+            routing::get(diff_page::show::<S>).post(diff_page::attach::<S>),
         )
         .route(
             "/differential/diff/{id}/changesets/",

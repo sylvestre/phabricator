@@ -2,6 +2,7 @@
 //! revisions, against a test database: the rows they write, and what they
 //! leave to PHP.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -216,6 +217,28 @@ async fn post(test_db: &TestDatabase, path: &str, fields: &[(&str, &str)]) -> Re
     send(test_db, request).await
 }
 
+/// A `multipart/form-data` post of `fields` then `rest` (the parts after
+/// them, with the closing boundary) to the create form, as Bob.
+fn multipart(fields: &[(&str, &str)], boundary: &str, rest: &str) -> Request<Body> {
+    let mut body = String::new();
+    for (name, value) in fields {
+        let _ = write!(
+            body,
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+        );
+    }
+    body.push_str(rest);
+    Request::post(CREATE)
+        .header(header::COOKIE, BOB)
+        .header(header::HOST, "phabricator.test")
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(body))
+        .unwrap()
+}
+
 /// A post which goes to PHP: its path, its fields and why.
 type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
 
@@ -401,6 +424,53 @@ async fn diffs_are_created_as_php_creates_them() {
 }
 
 #[tokio::test]
+async fn php_multipart_form_creates_diffs() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let token = csrf_token(&test_db).await;
+    // A pasted diff, no file chosen: `getStr('diff')`.
+    let request = multipart(
+        &[
+            ("__form__", "1"),
+            ("__csrf__", &token),
+            ("diff", &RAW_DIFF.replace('\n', "\r\n")),
+            ("differential:repository[0]", "PHID-REPO-git"),
+            ("viewPolicy", "users"),
+        ],
+        "B0und",
+        "--B0und\r\nContent-Disposition: form-data; name=\"diff-file\"; filename=\"\"\r\n\
+         Content-Type: application/octet-stream\r\n\r\n\r\n--B0und--\r\n",
+    );
+    assert_eq!(
+        location(&send(&test_db, request).await),
+        "http://phabricator.test/differential/diff/102/"
+    );
+    // A chosen file replaces the pasted text.
+    let request = multipart(
+        &[
+            ("__form__", "1"),
+            ("__csrf__", &token),
+            ("diff", "not a diff"),
+            ("viewPolicy", "users"),
+        ],
+        "B0und",
+        &format!(
+            "--B0und\r\nContent-Disposition: form-data; name=\"diff-file\"; \
+             filename=\"x.diff\"\r\nContent-Type: text/x-diff\r\n\r\n{RAW_DIFF}\r\n--B0und--\r\n"
+        ),
+    );
+    assert_eq!(
+        location(&send(&test_db, request).await),
+        "http://phabricator.test/differential/diff/103/"
+    );
+    assert_eq!(
+        new_diffs(&test_db).await,
+        vec!["102 PHID-REPO-git web users", "103 - web users"]
+    );
+}
+
+#[tokio::test]
 async fn what_the_diff_forms_do_not_write_goes_to_php() {
     let Some(test_db) = setup().await else {
         return;
@@ -463,16 +533,15 @@ async fn what_the_diff_forms_do_not_write_goes_to_php() {
             assert_eq!(actual, *reason, "{fields:?}");
         }
     }
-    // An uploaded file is a multipart post, which Rust doesn't read.
-    let request = Request::post(CREATE)
-        .header(header::COOKIE, BOB)
-        .header(header::HOST, "phabricator.test")
-        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=x")
-        .body(Body::from("--x--\r\n"))
-        .unwrap();
+    // Multipart posts Rust doesn't read as PHP does.
+    let request = multipart(
+        &[],
+        "x",
+        "--x\r\nContent-Transfer-Encoding: x\r\n\r\n\r\n--x--\r\n",
+    );
     assert_eq!(
         fallback_reason(&send(&test_db, request).await),
-        "requests which aren't form posts"
+        "posts which aren't plain multipart forms"
     );
     assert_eq!(
         get(&test_db, "/differential/revision/update/9/")

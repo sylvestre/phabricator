@@ -17,7 +17,7 @@ mod document;
 mod edit;
 mod iconset;
 mod lightbox;
-mod multipart;
+pub(crate) mod multipart;
 mod page;
 mod search;
 mod transforms;
