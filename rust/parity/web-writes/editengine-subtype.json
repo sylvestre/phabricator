@@ -81,5 +81,19 @@
     "fields": {
       "subtype": "default"
     }
+  },
+  {
+    "name": "web: admin saves the subtype of the builtin project form from its page (workflow)",
+    "path": "/transactions/editengine/projects.project/subtype/default/",
+    "sql": [
+      "DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999 OR engineKey = 'projects.project'"
+    ],
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "subtype": "default"
+    },
+    "csrf_header": true
   }
 ]

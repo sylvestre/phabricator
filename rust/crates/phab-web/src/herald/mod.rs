@@ -38,7 +38,10 @@ pub(crate) use lists::{
 };
 pub(crate) use rule::show as rule;
 pub(crate) use rule_edit::{create as rule_create, edit as rule_edit};
-pub(crate) use rule_page::render as rule_phabricator;
+pub(crate) use rule_page::{
+    edit_transaction as rule_edit_transaction, older_events as rule_older_events,
+    render as rule_phabricator,
+};
 pub(crate) use test_console::test_console;
 pub(crate) use transcript::{show as transcript, show_view as transcript_view};
 pub(crate) use webhook_edit::edit as webhook_edit;

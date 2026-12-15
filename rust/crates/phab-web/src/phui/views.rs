@@ -1415,6 +1415,12 @@ pub(crate) struct ObjectItem {
     /// `appendChild()`: views rendered in the content, after the map
     /// views.
     pub(crate) children: Vec<LazyHtml>,
+    /// `setGrippable()`: whether the item can be dragged, when it is set.
+    pub(crate) grippable: Option<bool>,
+    /// `addSigil()`.
+    pub(crate) sigils: Vec<String>,
+    /// `setMetadata()`.
+    pub(crate) metadata: Option<Value>,
 }
 
 /// A view appended to another, which renders when PHP renders it.
@@ -1475,6 +1481,14 @@ impl ObjectItem {
         } else {
             "phui-oi-enabled"
         });
+        if let Some(grippable) = self.grippable {
+            classes.push("phui-oi-has-grip");
+            classes.push(if grippable {
+                "phui-oi-grippable"
+            } else {
+                "phui-oi-ungrippable"
+            });
+        }
         if self.image_uri.is_some() {
             classes.push("phui-oi-with-image");
         }
@@ -1715,7 +1729,17 @@ impl ObjectItem {
             &format!(
                 "{actions}{}{}",
                 image.unwrap_or_default(),
-                div("phui-oi-content-box", &table)
+                div(
+                    "phui-oi-content-box",
+                    &format!(
+                        "{}{table}",
+                        if self.grippable.is_some() {
+                            div("phui-oi-grip", "")
+                        } else {
+                            String::new()
+                        }
+                    )
+                )
             ),
         );
         let frame_content = if self.menu.is_empty() {
@@ -1738,6 +1762,8 @@ impl ObjectItem {
         let frame = div("phui-oi-frame", &frame_content);
         let view = TagView {
             classes: vec![item_class.to_owned()],
+            sigils: self.sigils.clone(),
+            metadata: self.metadata.clone(),
             ..TagView::default()
         };
         view.render(resources, "li", tag_attributes, Some(&frame))

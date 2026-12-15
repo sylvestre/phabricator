@@ -2499,6 +2499,72 @@ async fn herald_rules_render_in_both_styles() {
     test_db.drop_databases().await;
 }
 
+#[tokio::test]
+async fn herald_rule_timelines_and_change_details() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    insert_herald_rules(&test_db).await;
+    // The older events of its timeline, as "Show Older Changes" loads
+    // them: the events alone.
+    let response = get(
+        &test_db,
+        "/transactions/showolder/PHID-HRUL-one/?__ajax__=1&__metablock__=1&viewData=%5B%5D",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    assert!(
+        body.starts_with("for (;;);{\"error\":null,\"payload\":{\"timeline\":"),
+        "{body}"
+    );
+    assert!(body.contains("renamed this rule from"), "{body}");
+    assert!(!body.contains("the-worlds-end"), "{body}");
+    for path in [
+        "/transactions/showolder/PHID-HRUL-one/?__ajax__=1&after=3",
+        "/transactions/showolder/PHID-HRUL-four/?__ajax__=1",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    }
+    // The change details of an edit of the rule: its JSON, old and new.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_herald`.herald_ruletransaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-HRUL-5', '{BOB_PHID}', 'PHID-HRUL-one', 'public', '{BOB_PHID}', NULL, \
+               0, 'herald:edit', '{{\"match_all\":true,\"conditions\":[]}}', \
+               '{{\"match_all\":false,\"conditions\":[]}}', \
+               '{{\"source\":\"web\",\"params\":[]}}', '{{}}', 2000, 2000)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/transactions/detail/PHID-XACT-HRUL-5/",
+        &[
+            "<title>Change Details</title>",
+            r#"<a href="/H1" class="phui-crumb-view"#,
+            "&quot;match_all&quot;: true,",
+            "&quot;match_all&quot;: false,",
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/transactions/detail/PHID-XACT-HRUL-4/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "change details not ported");
+    test_db.drop_databases().await;
+}
+
 /// Git repositories without branches: R1, with a commit and a description
 /// (no default branch), and `empty`, without commits; the builtin image of
 /// repositories.
@@ -5646,14 +5712,31 @@ async fn comment_dialogs_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    // Parameters, and the dialogs' Ajax requests, are PHP's.
+    // Parameters, and workflow requests without Ajax, are PHP's.
     for path in [
         "/transactions/raw/PHID-XACT-DREV-edited001/?anchor=42",
-        "/transactions/history/PHID-XACT-DREV-edited001/?__ajax__=1",
+        "/transactions/history/PHID-XACT-DREV-edited001/?__wflow__=1",
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
     }
+    // The dialogs' Ajax requests: the dialog alone.
+    let response = get(
+        &test_db,
+        "/transactions/history/PHID-XACT-DREV-edited001/?__ajax__=1&__metablock__=1",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    assert!(
+        body.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":"),
+        "{body}"
+    );
+    assert!(body.contains("Comment History"), "{body}");
     test_db.drop_databases().await;
 }
 
@@ -6899,12 +6982,12 @@ async fn refused_revision_forms_render_phps_dialogs() {
 }
 
 #[tokio::test]
-async fn unwritten_dialogs_of_posts_go_to_php_by_default() {
+async fn edit_engine_dialogs_of_posts_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
     };
-    // A dialog without its Phabricator-style rendering, drawn before any
-    // write, is PHP's even for a post.
+    // A post which draws a dialog without writing: the builtin form is
+    // already editable. PHP's dialog, as a page.
     test_db
         .execute(
             "INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
@@ -6920,9 +7003,16 @@ async fn unwritten_dialogs_of_posts_go_to_php_by_default() {
         &[],
     )
     .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "a page without its Phabricator style"
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-phab-style"], "phabricator");
+    let page = text(response).await;
+    assert!(
+        page.contains("This form configuration is already editable."),
+        "{page}"
+    );
+    assert!(
+        page.contains("href=\"/transactions/editengine/differential.revision/\""),
+        "{page}"
     );
     test_db.drop_databases().await;
 }

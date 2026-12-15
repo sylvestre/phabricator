@@ -1,0 +1,379 @@
+[
+ {
+  "name": "the change details of PHID-XACT-DREV-eyziyfo52uxfxjs",
+  "path": "/transactions/detail/PHID-XACT-DREV-eyziyfo52uxfxjs/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of PHID-XACT-DREV-ionyimbhda7hi6r",
+  "path": "/transactions/detail/PHID-XACT-DREV-ionyimbhda7hi6r/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of PHID-XACT-DREV-f4a5hcsbhemltgn",
+  "path": "/transactions/detail/PHID-XACT-DREV-f4a5hcsbhemltgn/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of PHID-XACT-DREV-j24h5th3xwvmck4",
+  "path": "/transactions/detail/PHID-XACT-DREV-j24h5th3xwvmck4/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of PHID-XACT-DREV-fyyazfbmteyaul2",
+  "path": "/transactions/detail/PHID-XACT-DREV-fyyazfbmteyaul2/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of PHID-XACT-DREV-7x3jqc3xgwnijda",
+  "path": "/transactions/detail/PHID-XACT-DREV-7x3jqc3xgwnijda/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the edit dialog of PHID-XACT-DREV-to3veya3jhdfy4p",
+  "path": "/transactions/edit/PHID-XACT-DREV-to3veya3jhdfy4p/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the remove dialog of PHID-XACT-DREV-to3veya3jhdfy4p",
+  "path": "/transactions/remove/PHID-XACT-DREV-to3veya3jhdfy4p/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the raw dialog of PHID-XACT-DREV-to3veya3jhdfy4p",
+  "path": "/transactions/raw/PHID-XACT-DREV-to3veya3jhdfy4p/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the history dialog of PHID-XACT-DREV-to3veya3jhdfy4p",
+  "path": "/transactions/history/PHID-XACT-DREV-to3veya3jhdfy4p/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the edit dialog of PHID-XACT-DREV-7gfzpgtdblw5oh6",
+  "path": "/transactions/edit/PHID-XACT-DREV-7gfzpgtdblw5oh6/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the remove dialog of PHID-XACT-DREV-7gfzpgtdblw5oh6",
+  "path": "/transactions/remove/PHID-XACT-DREV-7gfzpgtdblw5oh6/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the raw dialog of PHID-XACT-DREV-7gfzpgtdblw5oh6",
+  "path": "/transactions/raw/PHID-XACT-DREV-7gfzpgtdblw5oh6/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the history dialog of PHID-XACT-DREV-7gfzpgtdblw5oh6",
+  "path": "/transactions/history/PHID-XACT-DREV-7gfzpgtdblw5oh6/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the edit dialog of PHID-XACT-DREV-yljzuyezw75drxw",
+  "path": "/transactions/edit/PHID-XACT-DREV-yljzuyezw75drxw/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the remove dialog of PHID-XACT-DREV-yljzuyezw75drxw",
+  "path": "/transactions/remove/PHID-XACT-DREV-yljzuyezw75drxw/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the raw dialog of PHID-XACT-DREV-yljzuyezw75drxw",
+  "path": "/transactions/raw/PHID-XACT-DREV-yljzuyezw75drxw/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the history dialog of PHID-XACT-DREV-yljzuyezw75drxw",
+  "path": "/transactions/history/PHID-XACT-DREV-yljzuyezw75drxw/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the edit dialog of PHID-XACT-DREV-4copw5smfzegqf6",
+  "path": "/transactions/edit/PHID-XACT-DREV-4copw5smfzegqf6/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the remove dialog of PHID-XACT-DREV-4copw5smfzegqf6",
+  "path": "/transactions/remove/PHID-XACT-DREV-4copw5smfzegqf6/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the raw dialog of PHID-XACT-DREV-4copw5smfzegqf6",
+  "path": "/transactions/raw/PHID-XACT-DREV-4copw5smfzegqf6/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the history dialog of PHID-XACT-DREV-4copw5smfzegqf6",
+  "path": "/transactions/history/PHID-XACT-DREV-4copw5smfzegqf6/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the edit dialog of PHID-XACT-DREV-nw2d23ng6zbhzpc",
+  "path": "/transactions/edit/PHID-XACT-DREV-nw2d23ng6zbhzpc/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the remove dialog of PHID-XACT-DREV-nw2d23ng6zbhzpc",
+  "path": "/transactions/remove/PHID-XACT-DREV-nw2d23ng6zbhzpc/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the raw dialog of PHID-XACT-DREV-nw2d23ng6zbhzpc",
+  "path": "/transactions/raw/PHID-XACT-DREV-nw2d23ng6zbhzpc/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the history dialog of PHID-XACT-DREV-nw2d23ng6zbhzpc",
+  "path": "/transactions/history/PHID-XACT-DREV-nw2d23ng6zbhzpc/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the edit dialog of PHID-XACT-DREV-ismkfrgp5zg7lgc",
+  "path": "/transactions/edit/PHID-XACT-DREV-ismkfrgp5zg7lgc/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the remove dialog of PHID-XACT-DREV-ismkfrgp5zg7lgc",
+  "path": "/transactions/remove/PHID-XACT-DREV-ismkfrgp5zg7lgc/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the raw dialog of PHID-XACT-DREV-ismkfrgp5zg7lgc",
+  "path": "/transactions/raw/PHID-XACT-DREV-ismkfrgp5zg7lgc/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the history dialog of PHID-XACT-DREV-ismkfrgp5zg7lgc",
+  "path": "/transactions/history/PHID-XACT-DREV-ismkfrgp5zg7lgc/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the raw dialog with the timeline's anchor",
+  "path": "/transactions/raw/PHID-XACT-DREV-to3veya3jhdfy4p/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "anchor": "12"
+  }
+ },
+ {
+  "name": "the new custom policy of an application",
+  "path": "/transactions/new/PHID-XACT-APPS-cxtyouf3bdhuewp/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of Herald rule edit PHID-XACT-HRUL-lovjitxtnsjazhd",
+  "path": "/transactions/detail/PHID-XACT-HRUL-lovjitxtnsjazhd/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of Herald rule edit PHID-XACT-HRUL-u6emajp4l453lem",
+  "path": "/transactions/detail/PHID-XACT-HRUL-u6emajp4l453lem/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of Herald rule edit PHID-XACT-HRUL-7dttyztctc4zkve",
+  "path": "/transactions/detail/PHID-XACT-HRUL-7dttyztctc4zkve/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of a form's locks",
+  "path": "/transactions/detail/PHID-XACT-FORM-suvjuyptdbfbwao/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of a form's preamble",
+  "path": "/transactions/detail/PHID-XACT-FORM-7gov7fnhampltqf/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the old policy of an application, not a custom one (a 404, left to PHP)",
+  "path": "/transactions/old/PHID-XACT-APPS-cxtyouf3bdhuewp/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "a transaction which doesn't exist (left to PHP)",
+  "path": "/transactions/detail/PHID-XACT-DREV-nosuchxact00000/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of a comment (left to PHP)",
+  "path": "/transactions/detail/PHID-XACT-DREV-to3veya3jhdfy4p/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "a workflow request without Ajax (left to PHP)",
+  "path": "/transactions/raw/PHID-XACT-DREV-to3veya3jhdfy4p/",
+  "fields": {
+   "__wflow__": "true"
+  }
+ },
+ {
+  "name": "the change details of a form's name (left to PHP)",
+  "path": "/transactions/detail/PHID-XACT-FORM-hmydgf6qsv2a2fc/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ }
+]

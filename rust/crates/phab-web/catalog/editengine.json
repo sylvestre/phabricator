@@ -1,0 +1,557 @@
+{
+  "config": {
+    "differential.fields": {
+      "differential:summary": {
+        "disabled": false
+      },
+      "differential:test-plan": {
+        "disabled": false
+      },
+      "differential:reviewers": {
+        "disabled": false
+      },
+      "differential:project-reviewers": {
+        "disabled": false
+      },
+      "differential:repository": {
+        "disabled": false
+      },
+      "differential:commits": {
+        "disabled": false
+      },
+      "differential:changes-since-last-update": {
+        "disabled": false
+      },
+      "differential:branch": {
+        "disabled": false
+      },
+      "phabricator:blame-revision": {
+        "disabled": true
+      },
+      "differential:path": {
+        "disabled": true
+      },
+      "differential:host": {
+        "disabled": true
+      },
+      "differential:lint": {
+        "disabled": false
+      },
+      "differential:unit": {
+        "disabled": false
+      },
+      "phabricator:revert-plan": {
+        "disabled": true
+      }
+    },
+    "merge.conflict.enabled": true,
+    "projects.fields": {
+      "std:project:internal:description": {
+        "disabled": false
+      }
+    },
+    "projects.custom-field-definitions": [],
+    "projects.subtypes": [
+      {
+        "key": "default",
+        "name": "Project"
+      }
+    ]
+  },
+  "engines": {
+    "differential.revision": [
+      {
+        "key": "update",
+        "label": "Update Diff",
+        "form": false,
+        "reorderable": false,
+        "lockable": false,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "inline",
+        "label": "Inline Comment",
+        "form": false,
+        "reorderable": false,
+        "lockable": false,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "inline.done",
+        "label": "Inline Comment Done",
+        "form": false,
+        "reorderable": false,
+        "lockable": false,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "ai-change.request",
+        "label": "Request AI Change Approval",
+        "form": false,
+        "reorderable": false,
+        "lockable": false,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "title",
+        "label": "Title",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "author",
+        "label": "Author",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": true,
+        "locked": false
+      },
+      {
+        "key": "summary",
+        "label": "Summary",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "testPlan",
+        "label": "Test Plan",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "reviewers",
+        "label": "Reviewers",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "repositoryPHID",
+        "label": "Repository",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "parents",
+        "label": null,
+        "form": false,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "children",
+        "label": null,
+        "form": false,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "plan-changes",
+        "label": null,
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "request-review",
+        "label": null,
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "close",
+        "label": null,
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "reopen",
+        "label": null,
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "ai-change.approve",
+        "label": null,
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "abandon",
+        "label": null,
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "accept",
+        "label": null,
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "reclaim",
+        "label": null,
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "reject",
+        "label": null,
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "commandeer",
+        "label": null,
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "resign",
+        "label": null,
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "draft",
+        "label": "Hold as Draft",
+        "form": false,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "policy.view",
+        "label": "View Policy",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "policy.edit",
+        "label": "Edit Policy",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "projectPHIDs",
+        "label": "Tags",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "subscriberPHIDs",
+        "label": "Subscribers",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "phabricator:auditors",
+        "label": "Auditors",
+        "form": false,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "differential:bugzilla-bug-id",
+        "label": "Bugzilla Bug ID",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "differential:uplift-request",
+        "label": "Uplift Request form",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "comment",
+        "label": "Comments",
+        "form": false,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      }
+    ],
+    "transactions.editengine.config": [
+      {
+        "key": "name",
+        "label": "Name",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "preamble",
+        "label": "Preamble",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "policy.view",
+        "label": "View Policy",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      }
+    ],
+    "files.file": [
+      {
+        "key": "name",
+        "label": "Name",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "alt",
+        "label": "Alt Text",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "policy.view",
+        "label": "View Policy",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "subscriberPHIDs",
+        "label": "Subscribers",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "comment",
+        "label": "Comments",
+        "form": false,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      }
+    ],
+    "projects.project": [
+      {
+        "key": "parent",
+        "label": "Parent",
+        "form": true,
+        "reorderable": false,
+        "lockable": false,
+        "hidden": false,
+        "locked": true
+      },
+      {
+        "key": "milestone",
+        "label": "Milestone Of",
+        "form": true,
+        "reorderable": false,
+        "lockable": false,
+        "hidden": false,
+        "locked": true
+      },
+      {
+        "key": "milestone.previous",
+        "label": "Previous Milestone",
+        "form": true,
+        "reorderable": false,
+        "lockable": false,
+        "hidden": false,
+        "locked": true
+      },
+      {
+        "key": "spacePHID",
+        "label": "Space",
+        "form": true,
+        "reorderable": false,
+        "lockable": false,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "name",
+        "label": "Name",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "icon",
+        "label": "Icon",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "color",
+        "label": "Color",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "slugs",
+        "label": "Additional Hashtags",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "members",
+        "label": "Initial Members",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "policy.view",
+        "label": "View Policy",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "policy.edit",
+        "label": "Edit Policy",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "policy.join",
+        "label": "Join Policy",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "std:project:internal:description",
+        "label": "Description",
+        "form": true,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      },
+      {
+        "key": "subtype",
+        "label": "Subtype",
+        "form": false,
+        "reorderable": true,
+        "lockable": true,
+        "hidden": false,
+        "locked": false
+      }
+    ]
+  }
+}

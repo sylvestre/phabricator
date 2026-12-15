@@ -288,7 +288,11 @@ HARBORMASTER_PAGES = [
 # diff), of development and imported revisions.
 CHANGE_DETAIL_PAGES = [f"/transactions/detail/PHID-XACT-DREV-{phid}/" for phid in (
     "eyziyfo52uxfxjs", "ionyimbhda7hi6r", "f4a5hcsbhemltgn", "j24h5th3xwvmck4",
-    "fyyazfbmteyaul2", "7x3jqc3xgwnijda")]
+    "fyyazfbmteyaul2", "7x3jqc3xgwnijda")] + [
+    # Herald rule edits (their JSON), and the locks and preamble of forms.
+    f"/transactions/detail/PHID-XACT-{phid}/" for phid in (
+        "HRUL-lovjitxtnsjazhd", "HRUL-u6emajp4l453lem", "HRUL-7dttyztctc4zkve",
+        "FORM-suvjuyptdbfbwao", "FORM-7gov7fnhampltqf")]
 
 # The flag dialog of revisions and users, as a page.
 FLAG_EDIT_PAGES = ["/flag/edit/PHID-DREV-paritypublic00/", "/flag/edit/PHID-DREV-hscfqol4k5fdjgiy6sel/",
@@ -601,7 +605,21 @@ ADMIN_PAGES = HERALD_EDIT_PAGES + ["/people/query/approval/"] + [
     # The subtype dialog of the builtin project form, and the 404 of an
     # engine without subtypes.
     "/transactions/editengine/projects.project/subtype/default/",
-    "/transactions/editengine/differential.revision/subtype/default/"]
+    "/transactions/editengine/differential.revision/subtype/default/",
+    # The dialogs of the forms' pages, as pages: the toggles, the save
+    # dialog (already editable, or making the builtin form editable), the
+    # order of the forms and of the fields, and the locks.
+    "/transactions/editengine/differential.revision/disable/2/",
+    "/transactions/editengine/differential.revision/defaultcreate/default/",
+    "/transactions/editengine/files.file/defaultedit/default/",
+    "/transactions/editengine/differential.revision/save/default/",
+    "/transactions/editengine/files.file/save/default/",
+    "/transactions/editengine/differential.revision/sort/create/",
+    "/transactions/editengine/transactions.editengine.config/sort/edit/",
+    "/transactions/editengine/differential.revision/reorder/2/",
+    "/transactions/editengine/projects.project/reorder/default/",
+    "/transactions/editengine/differential.revision/lock/default/",
+    "/transactions/editengine/files.file/lock/default/"]
 
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):

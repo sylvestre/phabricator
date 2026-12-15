@@ -207,6 +207,18 @@ pub(crate) fn redirect_in<S: WebState>(
     )
 }
 
+/// An `AphrontAjaxResponse` of `payload` to a workflow request, without
+/// views (the comment editors' `array()` once they saved).
+pub(crate) async fn payload<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    payload: Value,
+) -> Result<Response, PageError> {
+    let resources = resources(state, viewer, request).await?;
+    answer(state, request, &resources, payload)
+}
+
 /// An `AphrontAjaxResponse` of `payload` with the resources the views
 /// required.
 fn answer<S: WebState>(

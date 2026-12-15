@@ -22,8 +22,9 @@
 use std::sync::Arc;
 
 use askama::Template;
+use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, Uri};
+use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_differential::storage::{self, Revision, Transaction};
 use phab_core::Phid;
@@ -31,6 +32,8 @@ use phab_remarkup::Mode;
 use serde_json::Value;
 
 use crate::error::PageError;
+use crate::login::request::LoginRequest;
+use crate::phui::views::{Crumb, Dialog};
 use crate::project_edit::DialogPage;
 use crate::response::Page;
 use crate::shell::Shell;
@@ -71,6 +74,42 @@ pub(crate) struct HistoryPage {
 pub(crate) fn is_ajax(query: Option<&str>) -> bool {
     form_urlencoded::parse(query.unwrap_or("").as_bytes())
         .any(|(key, _)| key == "__ajax__" || key == "__dialog__")
+}
+
+/// The request of a transaction dialog, when it is a workflow request:
+/// PHP's timelines open these dialogs with `JX.Workflow` (a post of
+/// `__wflow__`, `__ajax__` and `__metablock__`), and PHP answers them with
+/// the dialog alone ([`crate::workflow`]); mail links to the pages.
+pub(crate) fn workflow_request(
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: &Bytes,
+) -> Option<LoginRequest> {
+    let request = LoginRequest::new(method, uri, headers, body);
+    (crate::workflow::is_workflow(&request) || request.exists("__dialog__")).then_some(request)
+}
+
+/// A refusal answering a workflow request: PHP's error dialogs, which
+/// Rust doesn't draw, so PHP answers.
+fn in_workflow(error: PageError) -> PageError {
+    match error {
+        PageError::NotFound
+        | PageError::PolicyDenied
+        | PageError::Forbidden
+        | PageError::Rejected(_)
+        | PageError::BadRequest(_) => PageError::Fallback("the refusals of a transaction dialog"),
+        other => other,
+    }
+}
+
+/// Posts which aren't workflow requests: PHP renders them as the pages,
+/// which Rust only draws for `GET`.
+fn require_get(method: &Method) -> Result<(), PageError> {
+    if method == Method::POST {
+        return Err(PageError::Fallback("posts which aren't workflow requests"));
+    }
+    Ok(())
 }
 
 /// The revision transaction with this PHID and its revision, as the
@@ -162,20 +201,44 @@ fn plain_request(query: Option<&str>) -> Result<(), PageError> {
     Ok(())
 }
 
-/// A comment dialog as a page, in the chrome of the transactions'
-/// application.
+/// A dialog of the transactions' controllers: the workflow answer to
+/// `workflow`, else the dialog as a page under `crumbs`, in the chrome of
+/// the transactions' application.
+async fn answer_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (headers, workflow): (&HeaderMap, Option<&LoginRequest>),
+    dialog: &Dialog,
+    crumbs: Vec<Crumb>,
+) -> Result<Response, PageError> {
+    match workflow {
+        Some(request) => crate::workflow::dialog(state, viewer, request, dialog).await,
+        None => {
+            crate::revision_edit_page::application_dialog_page(
+                state,
+                viewer,
+                headers,
+                dialog,
+                (&TRANSACTIONS_DIALOG, crumbs),
+            )
+            .await
+        }
+    }
+}
+
+/// A comment dialog: [`answer_dialog()`] under the application's crumb.
 async fn comment_dialog_page<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &HeaderMap,
-    dialog: &crate::phui::views::Dialog,
+    (headers, workflow): (&HeaderMap, Option<&LoginRequest>),
+    dialog: &Dialog,
 ) -> Result<Response, PageError> {
-    crate::revision_edit_page::application_dialog_page(
+    answer_dialog(
         state,
         viewer,
-        headers,
+        (headers, workflow),
         dialog,
-        (&TRANSACTIONS_DIALOG, transactions_crumbs()),
+        transactions_crumbs(),
     )
     .await
 }
@@ -187,7 +250,7 @@ async fn comment_dialog_page<S: WebState>(
 async fn edit_phabricator<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &HeaderMap,
+    (headers, workflow): (&HeaderMap, Option<&LoginRequest>),
     (phid, path): (&str, &str),
 ) -> Result<Response, PageError> {
     use crate::phui::form::{self, Control};
@@ -222,7 +285,7 @@ async fn edit_phabricator<S: WebState>(
         cancel_text: "Cancel".to_owned(),
         ..Dialog::default()
     };
-    comment_dialog_page(state, viewer, headers, &dialog).await
+    comment_dialog_page(state, viewer, (headers, workflow), &dialog).await
 }
 
 /// `GET /transactions/remove/<phid>/` in the Phabricator style
@@ -230,7 +293,7 @@ async fn edit_phabricator<S: WebState>(
 async fn remove_phabricator<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &HeaderMap,
+    (headers, workflow): (&HeaderMap, Option<&LoginRequest>),
     (phid, path): (&str, &str),
 ) -> Result<Response, PageError> {
     use crate::phui::views::Dialog;
@@ -251,7 +314,7 @@ async fn remove_phabricator<S: WebState>(
         cancel_text: "Cancel".to_owned(),
         ..Dialog::default()
     };
-    comment_dialog_page(state, viewer, headers, &dialog).await
+    comment_dialog_page(state, viewer, (headers, workflow), &dialog).await
 }
 
 /// `GET /transactions/raw/<phid>/` in the Phabricator style
@@ -260,7 +323,7 @@ async fn remove_phabricator<S: WebState>(
 async fn raw_phabricator<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &HeaderMap,
+    (headers, workflow): (&HeaderMap, Option<&LoginRequest>),
     phid: &str,
 ) -> Result<Response, PageError> {
     use crate::phui::form::{self, Control};
@@ -278,8 +341,11 @@ async fn raw_phabricator<S: WebState>(
     let user_name = viewer.user.user_name.clone();
     let dialog = Dialog {
         title: "Raw Comment".to_owned(),
-        // `getStr('anchor')` of a request without one.
-        hidden: vec![("anchor".to_owned(), None)],
+        // `getStr('anchor')`: the pages' requests have none.
+        hidden: vec![(
+            "anchor".to_owned(),
+            workflow.and_then(|request| request.str("anchor").map(str::to_owned)),
+        )],
         children: Some(LazyHtml(Arc::new(move |resources| {
             form::full_width_layout_view(resources, &user_name, &controls)
         }))),
@@ -287,7 +353,7 @@ async fn raw_phabricator<S: WebState>(
         cancel_text: "Cancel".to_owned(),
         ..Dialog::default()
     };
-    comment_dialog_page(state, viewer, headers, &dialog).await
+    comment_dialog_page(state, viewer, (headers, workflow), &dialog).await
 }
 
 /// `GET /transactions/history/<phid>/` in the Phabricator style
@@ -297,7 +363,7 @@ async fn raw_phabricator<S: WebState>(
 async fn history_phabricator<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &HeaderMap,
+    (headers, workflow): (&HeaderMap, Option<&LoginRequest>),
     phid: &str,
 ) -> Result<Response, PageError> {
     use crate::phui::views::{Dialog, LazyHtml};
@@ -325,7 +391,84 @@ async fn history_phabricator<S: WebState>(
         cancel_text: "Cancel".to_owned(),
         ..Dialog::default()
     };
-    comment_dialog_page(state, viewer, headers, &dialog).await
+    comment_dialog_page(state, viewer, (headers, workflow), &dialog).await
+}
+
+/// What the "Change Details" dialog of a transaction shows: the old and
+/// new texts (`PhabricatorApplicationTransactionTextDiffDetailView`), and
+/// the object's handle, its URI and name.
+struct ChangeDetail {
+    old: String,
+    new: String,
+    object_uri: String,
+    object_name: String,
+}
+
+/// `PhutilJSON::encodeFormatted()` of a transaction value, as
+/// `PhabricatorApplicationTransactionJSONDiffDetailView` shows it: every
+/// array prints as an object at the top level, and what PHP's `empty()`
+/// takes for empty as `{}`.
+fn json_detail_text(value: &Value) -> Result<String, PageError> {
+    use serde_json::Map;
+    let map = match value {
+        Value::Object(map) => map.clone(),
+        Value::Array(list) => list
+            .iter()
+            .enumerate()
+            .map(|(index, value)| (index.to_string(), value.clone()))
+            .collect(),
+        Value::Null | Value::Bool(false) => Map::new(),
+        Value::String(text) if text.is_empty() || text == "0" => Map::new(),
+        Value::Number(number) if number.as_f64() == Some(0.0) => Map::new(),
+        _ => return Err(PageError::Fallback("change details of unusual values")),
+    };
+    Ok(phab_app_config::json::encode_formatted(&map))
+}
+
+/// The change details of the transaction `phid`: summary and test plan
+/// edits of revisions, edits of Herald rules (their JSON), and the
+/// preamble, field order and locks of saved forms.
+async fn load_change_detail<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+) -> Result<ChangeDetail, PageError> {
+    if phid.starts_with("PHID-XACT-HRUL-") {
+        let (transaction, id) = crate::herald::rule_edit_transaction(state, viewer, phid).await?;
+        return Ok(ChangeDetail {
+            old: json_detail_text(&transaction.old_value)?,
+            new: json_detail_text(&transaction.new_value)?,
+            object_uri: format!("/H{id}"),
+            object_name: format!("H{id}"),
+        });
+    }
+    if phid.starts_with("PHID-XACT-FORM-") {
+        let found = crate::edit_engines::form_transaction(state, viewer, phid).await?;
+        let text: fn(&Value) -> Result<String, PageError> = match found.transaction_type.as_str() {
+            "editengine.config.preamble" => detail_text,
+            "editengine.config.locks" | "editengine.config.order" => json_detail_text,
+            _ => return Err(PageError::Fallback("change details not ported")),
+        };
+        return Ok(ChangeDetail {
+            old: text(&found.old_value)?,
+            new: text(&found.new_value)?,
+            object_uri: found.form_uri,
+            object_name: found.form_name,
+        });
+    }
+    let (transaction, revision) = load(state, viewer, phid).await?;
+    if !matches!(
+        transaction.transaction_type.as_str(),
+        "differential.revision.summary" | "differential.revision.testplan"
+    ) {
+        return Err(PageError::Fallback("change details not ported"));
+    }
+    Ok(ChangeDetail {
+        old: detail_text(&transaction.old_value)?,
+        new: detail_text(&transaction.new_value)?,
+        object_uri: format!("/D{}", revision.id),
+        object_name: format!("D{}", revision.id),
+    })
 }
 
 /// The old or new text of a summary or test plan edit.
@@ -344,26 +487,16 @@ fn detail_text(value: &Value) -> Result<String, PageError> {
 async fn detail_phabricator<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &HeaderMap,
+    (headers, workflow): (&HeaderMap, Option<&LoginRequest>),
     (phid, path): (&str, &str),
-    query: Option<&str>,
 ) -> Result<Response, PageError> {
-    use crate::phui::views::{Crumb, Dialog, LazyHtml};
-    if let Some(reason) = crate::phui::page::unsupported_request(query) {
-        return Err(PageError::Fallback(reason));
-    }
-    if query.is_some_and(|query| !query.is_empty()) {
-        return Err(PageError::Fallback("query parameters"));
-    }
-    let (transaction, revision) = load(state, viewer, phid).await?;
-    if !matches!(
-        transaction.transaction_type.as_str(),
-        "differential.revision.summary" | "differential.revision.testplan"
-    ) {
-        return Err(PageError::Fallback("change details not ported"));
-    }
-    let old = detail_text(&transaction.old_value)?;
-    let new = detail_text(&transaction.new_value)?;
+    use crate::phui::views::LazyHtml;
+    let ChangeDetail {
+        old,
+        new,
+        object_uri,
+        object_name,
+    } = load_change_detail(state, viewer, phid).await?;
     let diff = {
         let (old, new) = (old.clone(), new.clone());
         tokio::task::spawn_blocking(move || {
@@ -406,60 +539,61 @@ async fn detail_phabricator<S: WebState>(
         .collect();
         crate::phui::layout::tab_group(resources, tabs, "diff", false)
     }));
-    let revision_uri = format!("/D{}", revision.id);
     let dialog = Dialog {
         title: "Change Details".to_owned(),
         submit_uri: Some(path.to_owned()),
         width_form: true,
         class: Some("aphront-dialog-tab-group"),
         children: Some(details),
-        cancel_uri: revision_uri.clone(),
-        cancel_text: "Continue".to_owned(),
+        cancel_uri: object_uri.clone(),
+        cancel_text: if workflow.is_some() {
+            "Done"
+        } else {
+            "Continue"
+        }
+        .to_owned(),
         ..Dialog::default()
     };
     // The application has no URI: its crumb is a `span`; the object's
     // follows.
-    let crumbs = vec![
-        Crumb {
-            name: "Transactions".to_owned(),
-            href: Some(String::new()),
-            icon: Some(TRANSACTIONS_DIALOG.icon.to_owned()),
-        },
-        Crumb {
-            name: format!("D{}", revision.id),
-            href: Some(revision_uri),
-            icon: None,
-        },
-    ];
-    crate::revision_edit_page::application_dialog_page(
-        state,
-        viewer,
-        headers,
-        &dialog,
-        (&TRANSACTIONS_DIALOG, crumbs),
-    )
-    .await
+    let mut crumbs = transactions_crumbs();
+    crumbs.push(Crumb {
+        name: object_name,
+        href: Some(object_uri),
+        icon: None,
+    });
+    answer_dialog(state, viewer, (headers, workflow), &dialog, crumbs).await
 }
 
-/// `GET /transactions/detail/<phid>/`.
+/// `GET /transactions/detail/<phid>/`, and the workflow requests of
+/// PHP's timelines.
 pub(crate) async fn detail<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     style: crate::style::Style,
     Path(phid): Path<String>,
-    (uri, headers): (Uri, HeaderMap),
-    RawQuery(query): RawQuery,
+    (method, uri, headers): (Method, Uri, HeaderMap),
+    body: Bytes,
 ) -> Result<Response, PageError> {
-    if is_ajax(query.as_deref()) {
-        return Err(PageError::Fallback("a transaction dialog"));
-    }
-    if style == crate::style::Style::Phabricator {
+    let query = uri.query().map(str::to_owned);
+    if let Some(request) = workflow_request(method.clone(), uri.clone(), headers.clone(), &body) {
         return detail_phabricator(
             state.as_ref(),
             &viewer,
-            &headers,
+            (&headers, Some(&request)),
             (&phid, uri.path()),
-            query.as_deref(),
+        )
+        .await
+        .map_err(in_workflow);
+    }
+    require_get(&method)?;
+    if style == crate::style::Style::Phabricator {
+        plain_request(query.as_deref())?;
+        return detail_phabricator(
+            state.as_ref(),
+            &viewer,
+            (&headers, None),
+            (&phid, uri.path()),
         )
         .await;
     }
@@ -482,21 +616,26 @@ pub(crate) async fn detail<S: WebState>(
     .into_response())
 }
 
-/// `GET /transactions/history/<phid>/`.
+/// `GET /transactions/history/<phid>/`, and the workflow requests of
+/// PHP's timelines.
 pub(crate) async fn history<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     style: crate::style::Style,
     Path(phid): Path<String>,
-    RawQuery(query): RawQuery,
-    (uri, headers): (Uri, HeaderMap),
+    (method, uri, headers): (Method, Uri, HeaderMap),
+    body: Bytes,
 ) -> Result<Response, PageError> {
-    if is_ajax(query.as_deref()) {
-        return Err(PageError::Fallback("a transaction dialog"));
+    let query = uri.query().map(str::to_owned);
+    if let Some(request) = workflow_request(method.clone(), uri.clone(), headers.clone(), &body) {
+        return history_phabricator(state.as_ref(), &viewer, (&headers, Some(&request)), &phid)
+            .await
+            .map_err(in_workflow);
     }
+    require_get(&method)?;
     if style == crate::style::Style::Phabricator {
         plain_request(query.as_deref())?;
-        return history_phabricator(state.as_ref(), &viewer, &headers, &phid).await;
+        return history_phabricator(state.as_ref(), &viewer, (&headers, None), &phid).await;
     }
     let (transaction, revision) = load(state.as_ref(), &viewer, &phid).await?;
     if transaction.comment_phid.is_none() {
@@ -604,15 +743,19 @@ pub(crate) async fn raw<S: WebState>(
     viewer: WebUser,
     style: crate::style::Style,
     Path(phid): Path<String>,
-    RawQuery(query): RawQuery,
-    (uri, headers): (Uri, HeaderMap),
+    (method, uri, headers): (Method, Uri, HeaderMap),
+    body: Bytes,
 ) -> Result<Response, PageError> {
-    if is_ajax(query.as_deref()) {
-        return Err(PageError::Fallback("a transaction dialog"));
+    let query = uri.query().map(str::to_owned);
+    if let Some(request) = workflow_request(method.clone(), uri.clone(), headers.clone(), &body) {
+        return raw_phabricator(state.as_ref(), &viewer, (&headers, Some(&request)), &phid)
+            .await
+            .map_err(in_workflow);
     }
+    require_get(&method)?;
     if style == crate::style::Style::Phabricator {
         plain_request(query.as_deref())?;
-        return raw_phabricator(state.as_ref(), &viewer, &headers, &phid).await;
+        return raw_phabricator(state.as_ref(), &viewer, (&headers, None), &phid).await;
     }
     let (transaction, revision) = load(state.as_ref(), &viewer, &phid).await?;
     let comment = current_comment(state.as_ref(), &viewer, &transaction).await?;
@@ -654,7 +797,13 @@ pub(crate) async fn edit<S: WebState>(
     }
     if style == crate::style::Style::Phabricator {
         plain_request(query.as_deref())?;
-        return edit_phabricator(state.as_ref(), &viewer, &headers, (&phid, uri.path())).await;
+        return edit_phabricator(
+            state.as_ref(),
+            &viewer,
+            (&headers, None),
+            (&phid, uri.path()),
+        )
+        .await;
     }
     let (transaction, revision) = load(state.as_ref(), &viewer, &phid).await?;
     let comment = current_comment(state.as_ref(), &viewer, &transaction).await?;
@@ -686,7 +835,13 @@ pub(crate) async fn remove<S: WebState>(
     }
     if style == crate::style::Style::Phabricator {
         plain_request(query.as_deref())?;
-        return remove_phabricator(state.as_ref(), &viewer, &headers, (&phid, uri.path())).await;
+        return remove_phabricator(
+            state.as_ref(),
+            &viewer,
+            (&headers, None),
+            (&phid, uri.path()),
+        )
+        .await;
     }
     let (transaction, revision) = load(state.as_ref(), &viewer, &phid).await?;
     current_comment(state.as_ref(), &viewer, &transaction).await?;
@@ -704,6 +859,24 @@ pub(crate) async fn remove<S: WebState>(
         format!("/D{}", revision.id),
     ))
     .into_response())
+}
+
+/// The dialog editing (or removing, `removal`) a comment, answering the
+/// workflow request PHP's timelines open it with.
+pub(crate) async fn comment_edit_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    (phid, path): (&str, &str),
+    removal: bool,
+) -> Result<Response, PageError> {
+    let how = (request.headers(), Some(request));
+    if removal {
+        remove_phabricator(state, viewer, how, (phid, path)).await
+    } else {
+        edit_phabricator(state, viewer, how, (phid, path)).await
+    }
+    .map_err(in_workflow)
 }
 
 /// The quoted text of a comment: each line behind `>`, under who wrote
@@ -773,6 +946,32 @@ struct PolicyEdit {
     object_uri: String,
 }
 
+/// Whether the viewer may see the transaction `phid` of view policy
+/// `view_policy` (the transaction's own policy check).
+pub(crate) async fn can_view_transaction<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+    view_policy: &str,
+) -> Result<bool, PageError> {
+    let subject =
+        phab_policy::PolicySubject::new(Some(Phid::new(phid)), phab_policy::ObjectKind::Other)
+            .with_policy(phab_policy::Capability::VIEW, view_policy.to_owned());
+    let as_viewer = viewer.user.viewer();
+    let facts = phab_policy::loader::load_facts(
+        state.database(),
+        state.config(),
+        &as_viewer,
+        &[&subject],
+        &phab_policy::loader::NoExtendedObjects,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    phab_policy::filter::has_capability(&as_viewer, &subject, phab_policy::Capability::VIEW, &facts)
+        .map_err(|error| PageError::Internal(Box::new(error)))
+}
+
 /// The application transaction with this PHID, if the viewer can see it
 /// and its application (`PhabricatorApplicationApplicationTransactionQuery`).
 async fn load_application_transaction<S: WebState>(
@@ -809,31 +1008,13 @@ async fn load_application_transaction<S: WebState>(
     if viewer.can_view_applications(state, &[class]).await?.first() != Some(&true) {
         return Err(PageError::NotFound);
     }
-    let subject =
-        phab_policy::PolicySubject::new(Some(Phid::new(phid)), phab_policy::ObjectKind::Other)
-            .with_policy(
-                phab_policy::Capability::VIEW,
-                phab_db::rows::text(&row, "viewPolicy")?,
-            );
-    let as_viewer = viewer.user.viewer();
-    let internal = |error: phab_policy::loader::LoaderError| PageError::Internal(Box::new(error));
-    let facts = phab_policy::loader::load_facts(
-        database,
-        state.config(),
-        &as_viewer,
-        &[&subject],
-        &phab_policy::loader::NoExtendedObjects,
-        state.now(),
+    if !can_view_transaction(
+        state,
+        viewer,
+        phid,
+        &phab_db::rows::text(&row, "viewPolicy")?,
     )
-    .await
-    .map_err(internal)?;
-    if !phab_policy::filter::has_capability(
-        &as_viewer,
-        &subject,
-        phab_policy::Capability::VIEW,
-        &facts,
-    )
-    .map_err(|error| PageError::Internal(Box::new(error)))?
+    .await?
     {
         return Err(PageError::NotFound);
     }
@@ -861,21 +1042,55 @@ pub(crate) async fn value<S: WebState>(
     viewer: WebUser,
     style: crate::style::Style,
     Path(phid): Path<String>,
-    RawQuery(query): RawQuery,
-    (uri, headers): (Uri, HeaderMap),
+    (method, uri, headers): (Method, Uri, HeaderMap),
+    body: Bytes,
 ) -> Result<Response, PageError> {
-    if is_ajax(query.as_deref()) {
-        return Err(PageError::Fallback("a transaction dialog"));
+    let query = uri.query().map(str::to_owned);
+    let workflow = workflow_request(method.clone(), uri.clone(), headers.clone(), &body);
+    if workflow.is_some() {
+        return value_answer(
+            state.as_ref(),
+            &viewer,
+            &phid,
+            (&uri, &headers),
+            workflow.as_ref(),
+        )
+        .await
+        .map_err(in_workflow);
     }
+    require_get(&method)?;
     let phabricator = style == crate::style::Style::Phabricator;
     if phabricator {
         plain_request(query.as_deref())?;
+        return value_answer(state.as_ref(), &viewer, &phid, (&uri, &headers), None).await;
     }
     let state = state.as_ref();
+    let ((rules, default_action), object_uri) =
+        load_custom_policy(state, &viewer, &phid, uri.path()).await?;
+    let html = crate::system::policy::rules_html(state, &viewer, &rules, &default_action).await?;
+    Ok(crate::system::PageBuilder::new("Custom Policy")
+        .icon("fa-certificate")
+        .section(crate::system::Section::untitled(crate::system::Body::Html(
+            html,
+        )))
+        .side(crate::system::Link::new("Close", object_uri).icon("fa-times"))
+        .build(state, &viewer, &uri)
+        .into_response())
+}
+
+/// The rules and default action of the custom policy the policy
+/// transaction `phid` changed from (`/transactions/old/`) or to, and the
+/// URI of its object.
+async fn load_custom_policy<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+    path: &str,
+) -> Result<((Value, String), String), PageError> {
     let edit = if phid.starts_with("PHID-XACT-APPS-") {
-        load_application_transaction(state, &viewer, &phid).await?
+        load_application_transaction(state, viewer, phid).await?
     } else {
-        let (transaction, revision) = load(state, &viewer, &phid).await?;
+        let (transaction, revision) = load(state, viewer, phid).await?;
         PolicyEdit {
             transaction_type: transaction.transaction_type,
             old_value: transaction.old_value,
@@ -889,7 +1104,7 @@ pub(crate) async fn value<S: WebState>(
     ) {
         return Err(PageError::NotFound);
     }
-    let value = if uri.path().starts_with("/transactions/old/") {
+    let value = if path.starts_with("/transactions/old/") {
         &edit.old_value
     } else {
         &edit.new_value
@@ -905,29 +1120,32 @@ pub(crate) async fn value<S: WebState>(
     if !policy.starts_with("PHID-PLCY-") {
         return Err(PageError::NotFound);
     }
-    let (rules, default_action) = crate::system::policy::load_custom(state, policy)
+    let policy = crate::system::policy::load_custom(state, policy)
         .await?
         .ok_or(PageError::NotFound)?;
-    if phabricator {
-        return value_phabricator(
-            state,
-            &viewer,
-            &headers,
-            uri.path(),
-            (&rules, &default_action),
-            edit.object_uri,
-        )
-        .await;
-    }
-    let html = crate::system::policy::rules_html(state, &viewer, &rules, &default_action).await?;
-    Ok(crate::system::PageBuilder::new("Custom Policy")
-        .icon("fa-certificate")
-        .section(crate::system::Section::untitled(crate::system::Body::Html(
-            html,
-        )))
-        .side(crate::system::Link::new("Close", edit.object_uri).icon("fa-times"))
-        .build(state, &viewer, &uri)
-        .into_response())
+    Ok((policy, edit.object_uri))
+}
+
+/// The custom policy's dialog in PHP's markup: a page, or the answer to
+/// `workflow`.
+async fn value_answer<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+    (uri, headers): (&Uri, &HeaderMap),
+    workflow: Option<&LoginRequest>,
+) -> Result<Response, PageError> {
+    let ((rules, default_action), object_uri) =
+        load_custom_policy(state, viewer, phid, uri.path()).await?;
+    value_phabricator(
+        state,
+        viewer,
+        (headers, workflow),
+        uri.path(),
+        (&rules, &default_action),
+        object_uri,
+    )
+    .await
 }
 
 /// `GET /transactions/{old|new}/<phid>/` in the Phabricator style: the
@@ -937,7 +1155,7 @@ pub(crate) async fn value<S: WebState>(
 async fn value_phabricator<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &HeaderMap,
+    (headers, workflow): (&HeaderMap, Option<&LoginRequest>),
     path: &str,
     (rules, default_action): (&Value, &str),
     cancel_uri: String,
@@ -957,12 +1175,38 @@ async fn value_phabricator<S: WebState>(
         cancel_text: "Close".to_owned(),
         ..Dialog::default()
     };
-    comment_dialog_page(state, viewer, headers, &dialog).await
+    comment_dialog_page(state, viewer, (headers, workflow), &dialog).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_details_format_like_phutil_json() {
+        use serde_json::json;
+        assert_eq!(
+            json_detail_text(&json!({"match_all": true, "conditions": [], "x": {"a": null}}))
+                .unwrap(),
+            "{\n  \"match_all\": true,\n  \"conditions\": [],\n  \"x\": {\n    \"a\": null\n  }\n}\n"
+        );
+        // A list prints as an object at the top level only.
+        assert_eq!(
+            json_detail_text(&json!(["title", ["a"]])).unwrap(),
+            "{\n  \"0\": \"title\",\n  \"1\": [\n    \"a\"\n  ]\n}\n"
+        );
+        for empty in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!(""),
+            json!("0"),
+            json!(0),
+        ] {
+            assert_eq!(json_detail_text(&empty).unwrap(), "{}\n", "{empty}");
+        }
+        assert!(json_detail_text(&json!("text")).is_err());
+    }
 
     #[test]
     fn quotes_like_php() {

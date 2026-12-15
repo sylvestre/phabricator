@@ -241,6 +241,31 @@ mod tests {
         assert_eq!(response.status(), status);
     }
 
+    #[tokio::test]
+    async fn unwritten_modern_dialogs_of_posts_go_to_php() {
+        use axum::body::Body;
+        use axum::response::IntoResponse;
+        use tower::ServiceExt;
+
+        let app = axum::Router::new()
+            .route(
+                "/",
+                axum::routing::any(|| async {
+                    let mut response = unwritten(StatusCode::OK.into_response());
+                    response.extensions_mut().insert(ModernPage);
+                    response
+                }),
+            )
+            .layer(axum::middleware::from_fn(resolve));
+        let request = axum::http::Request::builder()
+            .method(Method::POST)
+            .uri("/")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    }
+
     #[test]
     fn links_reopen_the_page() {
         assert_eq!(

@@ -584,15 +584,15 @@ fn transaction_routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/transactions/detail/{phid}/",
-            routing::get(transactions::detail::<S>),
+            routing::get(transactions::detail::<S>).post(transactions::detail::<S>),
         )
         .route(
             "/transactions/history/{phid}/",
-            routing::get(transactions::history::<S>),
+            routing::get(transactions::history::<S>).post(transactions::history::<S>),
         )
         .route(
             "/transactions/raw/{phid}/",
-            routing::get(transactions::raw::<S>),
+            routing::get(transactions::raw::<S>).post(transactions::raw::<S>),
         )
         .route(
             "/transactions/quote/{phid}/",
@@ -624,11 +624,11 @@ fn transaction_routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/transactions/old/{phid}/",
-            crate::system::read_only(transactions::value::<S>),
+            routing::get(transactions::value::<S>).post(transactions::value::<S>),
         )
         .route(
             "/transactions/new/{phid}/",
-            crate::system::read_only(transactions::value::<S>),
+            routing::get(transactions::value::<S>).post(transactions::value::<S>),
         )
         .merge(edit_engine_writes::<S>())
 }

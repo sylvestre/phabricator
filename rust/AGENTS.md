@@ -226,7 +226,8 @@ results, which PHP shows; other jumps, the search page's own posts and
 invalid CSRF tokens go to PHP. Its scenarios are in
 `parity/web-writes/search-primary-alice.json` (alice's session).
 So do the posts editing and removing a revision comment
-(`/transactions/edit|remove/PHID-XACT-DREV-.../`, `comment_edit.rs`) and
+(`/transactions/edit|remove/PHID-XACT-DREV-.../`, `comment_edit.rs`), from
+the pages or the dialogs of PHP's timelines (workflow requests), and
 the inline comment editor's operations which don't render
 (`/differential/comment/inline/edit/N/`: hiding, "Done", deleting,
 restoring, cancelling and versioned drafts, `inline_edit.rs`); the

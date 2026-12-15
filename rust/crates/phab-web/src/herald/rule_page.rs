@@ -14,7 +14,7 @@
 //! (subscribers, policies), silent, MFA or lock override transactions,
 //! comments, and more than a page of transactions.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -410,6 +410,170 @@ fn render_title(
     Ok(html)
 }
 
+/// The profile images of the authors of `groups`, by PHID.
+async fn author_images<S: WebState>(
+    state: &S,
+    authors: &[Phid],
+) -> Result<HashMap<Phid, (String, String)>, PageError> {
+    let database = state.database();
+    let mut images = HashMap::new();
+    for user in phab_auth::user::load_users_by_phid(database, authors).await? {
+        let image = phab_app_people::profile_image::cached_uri(database, state.config(), &user)
+            .await?
+            .ok_or(PageError::Fallback("profile images PHP must cache"))?;
+        images.insert(user.phid.clone(), (user.user_name.clone(), image));
+    }
+    Ok(images)
+}
+
+/// `buildEvents()`: the titles, group by group.
+fn build_events(
+    resources: &mut Resources,
+    handles: &PageHandles,
+    groups: &[Vec<Shown<'_>>],
+    author_images: &HashMap<Phid, (String, String)>,
+) -> Result<Vec<Event>, PageError> {
+    let mut events = Vec::new();
+    for group in groups {
+        let mut titles = Vec::new();
+        for item in group {
+            titles.push(Title {
+                html: render_title(resources, handles, &item.pieces)?,
+                icon: "fa-pencil",
+                color: None,
+            });
+        }
+        let first = group[0].transaction;
+        events.push(Event {
+            anchor: first.id,
+            phid: first.phid.as_str().to_owned(),
+            date: group
+                .iter()
+                .map(|item| item.transaction.date_created)
+                .min()
+                .unwrap_or_default(),
+            source: timeline::source_name(&first.content_source).unwrap_or_default(),
+            author: author_images.get(&first.author_phid).cloned(),
+            titles,
+        });
+    }
+    Ok(events)
+}
+
+/// The rule with this PHID, as the viewer sees it, if it is one the rule
+/// page draws: 404 for rules which don't exist, a fallback for the
+/// others (PHP's object query and its refusals).
+async fn visible_rule<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &Phid,
+) -> Result<(Scope, RuleRow), PageError> {
+    viewer.require_application(state, APPLICATION).await?;
+    let rule = herald::load_rules(
+        state.database(),
+        &RuleFilter {
+            phids: Some(std::slice::from_ref(phid)),
+            ..RuleFilter::default()
+        },
+    )
+    .await?
+    .pop()
+    .ok_or(PageError::NotFound)?;
+    if rule.is_object_rule() {
+        return Err(PageError::Fallback("an object Herald rule"));
+    }
+    let scope = Scope::new(state, viewer);
+    let rule = visible_rules(state, &scope, vec![rule])
+        .await?
+        .pop()
+        .ok_or(PageError::Fallback("Herald rules the viewer can't see"))?;
+    if rule.content_type != REVISIONS {
+        return Err(PageError::Fallback(
+            "a Herald rule of an adapter not ported",
+        ));
+    }
+    Ok((scope, rule))
+}
+
+/// The edit transaction `phid` of a Herald rule the viewer sees, with the
+/// rule's ID, for its change details (`HeraldRuleEditTransaction`).
+pub(crate) async fn edit_transaction<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+) -> Result<(Transaction, i64), PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT objectPHID FROM {} WHERE phid = ?",
+        database.table("herald", "herald_ruletransaction")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .ok_or(PageError::NotFound)?;
+    let object = phab_db::rows::text(&row, "objectPHID")?;
+    let (scope, rule) = visible_rule(state, viewer, &Phid::new(object)).await?;
+    let transaction = phab_app_harbormaster::web::transactions(
+        database,
+        TransactionTable::HeraldRule,
+        &rule.phid,
+    )
+    .await?
+    .into_iter()
+    .find(|transaction| transaction.phid.as_str() == phid)
+    .ok_or(PageError::NotFound)?;
+    let visible = phab_app_differential::storage::visible_subjects(
+        database,
+        state.config(),
+        &scope.viewer(),
+        &[transaction.subject()],
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    if visible.first() != Some(&true) {
+        return Err(PageError::Fallback("transactions the viewer can't see"));
+    }
+    if transaction.transaction_type != "herald:edit" {
+        return Err(PageError::Fallback("change details not ported"));
+    }
+    Ok((transaction, rule.id))
+}
+
+/// The events of a rule's timeline as `/transactions/showolder/` answers
+/// them (`buildEvents()` without spacers): the whole timeline, since more
+/// than a page goes to PHP.
+pub(crate) async fn older_events<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    phid: &Phid,
+    resources: &mut Resources,
+) -> Result<String, PageError> {
+    let (scope, rule) = visible_rule(state, viewer, phid).await?;
+    let transactions = phab_app_harbormaster::web::transactions(
+        state.database(),
+        TransactionTable::HeraldRule,
+        &rule.phid,
+    )
+    .await?;
+    let groups = load_timeline(state, &scope, &rule.phid, &transactions).await?;
+    let authors: Vec<Phid> = groups
+        .iter()
+        .flatten()
+        .map(|item| item.transaction.author_phid.clone())
+        .collect::<HashSet<Phid>>()
+        .into_iter()
+        .collect();
+    let handles = PageHandles::load(state, viewer, &authors).await?;
+    let author_images = author_images(state, &authors).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let events = build_events(resources, &handles, &groups, &author_images)?;
+    Ok(timeline::render_older(resources, &chrome, &events))
+}
+
 /// `GET /H<id>` in the Phabricator style.
 #[expect(
     clippy::too_many_lines,
@@ -493,45 +657,15 @@ pub(crate) async fn render<S: WebState>(
         };
         handles.insert(phid, link, "Restricted Herald Rule");
     }
-    let mut author_images = std::collections::HashMap::new();
     let author_list: Vec<Phid> = authors.into_iter().collect();
-    for user in phab_auth::user::load_users_by_phid(database, &author_list).await? {
-        let image = phab_app_people::profile_image::cached_uri(database, state.config(), &user)
-            .await?
-            .ok_or(PageError::Fallback("profile images PHP must cache"))?;
-        author_images.insert(user.phid.clone(), (user.user_name.clone(), image));
-    }
+    let author_images = author_images(state, &author_list).await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
 
     let mut resources = Resources::new(0);
     // `newCurtainView()` gives the action list its ID.
     let action_list_id = resources.unique_id();
     let description = description(&mut resources, &handles, &rule, &conditions, &actions)?;
-    // `buildEvents()`: the titles, group by group.
-    let mut events = Vec::new();
-    for group in &groups {
-        let mut titles = Vec::new();
-        for item in group {
-            titles.push(Title {
-                html: render_title(&mut resources, &handles, &item.pieces)?,
-                icon: "fa-pencil",
-                color: None,
-            });
-        }
-        let first = group[0].transaction;
-        events.push(Event {
-            anchor: first.id,
-            phid: first.phid.as_str().to_owned(),
-            date: group
-                .iter()
-                .map(|item| item.transaction.date_created)
-                .min()
-                .unwrap_or_default(),
-            source: timeline::source_name(&first.content_source).unwrap_or_default(),
-            author: author_images.get(&first.author_phid).cloned(),
-            titles,
-        });
-    }
+    let events = build_events(&mut resources, &handles, &groups, &author_images)?;
 
     // `PHUITwoColumnView`: the property sections and the timeline, the
     // curtain, then the header.

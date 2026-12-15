@@ -4,20 +4,22 @@
 //! preamble and an unchanged view policy, through
 //! `PhabricatorEditEngineConfigurationEditEngine`), the dialogs which
 //! toggle a flag (`disable/`, `defaultcreate/`, `defaultedit/`), make the
-//! builtin form editable (`save/`) or save the order of the forms
-//! (`sort/{create|edit}/`), and the posts saving the order of the fields
-//! (`reorder/`) and their locks (`lock/`), and the subtype of project
-//! forms (`subtype/`, its dialog in the Phabricator style). The posts
-//! write as PHP's
-//! controllers make the editor write ([`editor`]), with a web content
-//! source.
+//! builtin form editable (`save/`), order the forms (`sort/{create|edit}/`)
+//! or their fields (`reorder/`), lock or hide the fields (`lock/`) and
+//! change the subtype of project forms (`subtype/`), with their posts. The
+//! dialogs answer the workflow requests of PHP's pages (`JX.Workflow`,
+//! through [`crate::workflow`]) and render as pages in the Phabricator
+//! style; the fields of a form are [`fields::for_form()`]'s. The posts
+//! write as PHP's controllers make the editor write ([`editor`]), with a
+//! web content source.
 //!
-//! Left to PHP (`421`, before writing): the dialogs of `reorder/` and
-//! `lock/` and the whole of `defaults/`, which build every field of the
-//! engine, configured project subtypes, engines not ported (and the edit
-//! forms of engines whose create policy isn't the application's or the
-//! users'), workflow (Ajax) requests, invalid CSRF tokens, forms of the
-//! form engine configured in the database, view policy changes, preambles
+//! Left to PHP (`421`, before writing): the whole of `defaults/`, which
+//! reads every field of the engine, the field and subtype dialogs in the
+//! modern style, configured project subtypes, configuration the catalog
+//! of fields doesn't describe, engines not ported (and the edit forms of
+//! engines whose create policy isn't the application's or the users'), the
+//! refusals of workflow requests, invalid CSRF tokens, forms of the form
+//! engine configured in the database, view policy changes, preambles
 //! which may mention objects or embed files, PHP's validation errors and
 //! forms PHP would read otherwise.
 
@@ -29,22 +31,23 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_db::editor::WEB_SOURCE;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::editor::{self, Change};
-use super::{APPLICATION, ENGINES, Engine, FORM_COLUMNS, Form, load_forms};
+use super::{APPLICATION, ENGINES, Engine, FORM_COLUMNS, Form, fields, load_forms};
+use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
-use crate::phui::Resources;
 use crate::phui::form::Control;
 use crate::phui::views::{self, Crumb, LazyHtml};
+use crate::phui::{Attrs, Resources, TagView, phutil_tag};
 use crate::project_edit::{self, PolicyField};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
 use crate::viewer::WebUser;
-use crate::{harbormaster, system, web_edit};
+use crate::{harbormaster, system, web_edit, workflow};
 
 /// `PhabricatorEditEngineConfigurationEditEngine::ENGINECONST`.
 const CONFIG_ENGINE: &str = "transactions.editengine.config";
@@ -113,6 +116,79 @@ async fn load_form<S: WebState>(
     Ok(form)
 }
 
+/// A transaction of a saved form, for its change details.
+pub(crate) struct FormTransaction {
+    pub(crate) transaction_type: String,
+    pub(crate) old_value: Value,
+    pub(crate) new_value: Value,
+    /// The form's page and name (its handle's).
+    pub(crate) form_uri: String,
+    pub(crate) form_name: String,
+}
+
+/// The transaction `phid` of a form the viewer sees
+/// (`PhabricatorEditEngineConfigurationTransactionQuery`): 404 when there
+/// is none; forms or transactions the viewer can't see go to PHP.
+pub(crate) async fn form_transaction<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+) -> Result<FormTransaction, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT objectPHID, viewPolicy, transactionType, oldValue, newValue FROM {} \
+         WHERE phid = ?",
+        database.table("search", "search_editengineconfigurationtransaction")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .ok_or(PageError::NotFound)?;
+    let object = phab_db::rows::text(&row, "objectPHID")?;
+    let sql = format!(
+        "SELECT {FORM_COLUMNS} FROM {} WHERE phid = ?",
+        database.table("search", "search_editengineconfiguration")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(&object)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .ok_or(PageError::NotFound)?;
+    let found = Form::from_row(&found)?;
+    let refused = |error: PageError| match error {
+        PageError::NotFound | PageError::PolicyDenied => {
+            PageError::Fallback("forms the viewer can't see")
+        }
+        other => other,
+    };
+    let engine = engine(state, viewer, &found.engine_key)
+        .await
+        .map_err(refused)?;
+    let form = load_form(state, viewer, (engine, &found.identifier()), false)
+        .await
+        .map_err(refused)?;
+    if !crate::transactions::can_view_transaction(
+        state,
+        viewer,
+        phid,
+        &phab_db::rows::text(&row, "viewPolicy")?,
+    )
+    .await?
+    {
+        return Err(PageError::Fallback("transactions the viewer can't see"));
+    }
+    Ok(FormTransaction {
+        transaction_type: phab_db::rows::text(&row, "transactionType")?,
+        old_value: phab_db::rows::json(&row, "oldValue")?,
+        new_value: phab_db::rows::json(&row, "newValue")?,
+        form_uri: view_uri(engine, &form.identifier()),
+        form_name: form.name,
+    })
+}
+
 /// Writes are PHP's on read-only installs.
 fn require_writes<S: WebState>(state: &S) -> Result<(), PageError> {
     if state.config().is_read_only() {
@@ -140,14 +216,221 @@ async fn apply<S: WebState>(
     .map_err(project_edit::method_error)
 }
 
-/// `isFormPost()` with a valid CSRF token, which PHP's dialogs make;
-/// workflow requests are PHP's.
+/// `isFormPost()` with a valid CSRF token, which PHP's dialogs make,
+/// outside workflow requests.
 fn check_post<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: &LoginRequest,
 ) -> Result<(), PageError> {
     web_edit::check_form_post(state, viewer, request)
+}
+
+/// Whether the request posts the dialog's form (`isFormPost()`), checked
+/// before anything is written: a workflow request posts it with its
+/// `__form__` (opening the dialog posts without), a page with any post;
+/// invalid CSRF tokens are PHP's.
+async fn posts_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<bool, PageError> {
+    if workflow::is_workflow(request) {
+        if !workflow::is_form_post(request) {
+            return Ok(false);
+        }
+        workflow::check_post(state, viewer, request, true).await?;
+        return Ok(true);
+    }
+    if !request.is_post() {
+        return Ok(false);
+    }
+    check_post(state, viewer, request)?;
+    Ok(true)
+}
+
+/// `AphrontRedirectResponse` to `path` once the post saved: the workflow
+/// answer's, or the page's.
+async fn redirect<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: LoginRequest,
+    path: &str,
+) -> Result<Response, PageError> {
+    if workflow::is_workflow(&request) {
+        return workflow::redirect(state, viewer, &request, Some(path)).await;
+    }
+    Ok(request.redirect(state.config(), path))
+}
+
+/// The refusals of a workflow request (404, policy exceptions) are PHP's
+/// Ajax answers.
+fn in_workflow<T>(request: &LoginRequest, result: Result<T, PageError>) -> Result<T, PageError> {
+    match result {
+        Err(PageError::NotFound | PageError::PolicyDenied) if workflow::is_workflow(request) => {
+            Err(PageError::Fallback("the refusals of an edit engine dialog"))
+        }
+        result => result,
+    }
+}
+
+/// Where a dialog of these controllers renders: the resources of the
+/// answer to a workflow request, of a page in the Phabricator style, or
+/// none for the modern style's own pages.
+async fn dialog_resources<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (request, uri): (&LoginRequest, &Uri),
+    style: Style,
+) -> Result<Option<Resources>, PageError> {
+    if workflow::is_workflow(request) {
+        return workflow::resources(state, viewer, request).await.map(Some);
+    }
+    if style != Style::Phabricator {
+        return Ok(None);
+    }
+    if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
+        return Err(PageError::Fallback(reason));
+    }
+    Ok(Some(Resources::new(0)))
+}
+
+/// The dialog in the answer to a workflow request, or as a page under
+/// `PhabricatorEditEngineController::buildApplicationCrumbs()`, with the
+/// engine's.
+async fn send_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    (engine, resources): (&Engine, Resources),
+    dialog: &views::Dialog,
+) -> Result<Response, PageError> {
+    if workflow::is_workflow(request) {
+        return workflow::dialog_in(state, viewer, request, resources, dialog);
+    }
+    let crumbs = vec![
+        Crumb {
+            name: "Transactions".to_owned(),
+            href: Some(String::new()),
+            icon: Some(crate::transactions::TRANSACTIONS_DIALOG.icon.to_owned()),
+        },
+        Crumb {
+            name: "Edit Engines".to_owned(),
+            href: Some("/transactions/editengine/".to_owned()),
+            icon: None,
+        },
+        Crumb {
+            name: engine.name.to_owned(),
+            href: Some(format!("/transactions/editengine/{}/", engine.key)),
+            icon: None,
+        },
+    ];
+    crate::revision_edit_page::application_dialog_page_in(
+        state,
+        viewer,
+        request.headers(),
+        (resources, dialog),
+        (&crate::transactions::TRANSACTIONS_DIALOG, crumbs),
+        None,
+    )
+    .await
+}
+
+/// `newDialog()` with a title, paragraphs of text, a submit button and a
+/// cancel button, posting to the request's path.
+fn simple_dialog(
+    path: &str,
+    (title, paragraphs, submit): (&str, &[&str], Option<&str>),
+    cancel: String,
+) -> views::Dialog {
+    views::Dialog {
+        title: title.to_owned(),
+        submit_uri: Some(path.to_owned()),
+        paragraphs: paragraphs.iter().map(|text| escape(text)).collect(),
+        submit: submit.map(str::to_owned),
+        cancel_uri: cancel,
+        cancel_text: "Cancel".to_owned(),
+        ..views::Dialog::default()
+    }
+}
+
+/// A dialog of grippable items reordered by `behavior`
+/// (`PhabricatorEditEngineConfigurationReorderController` and
+/// `...SortController`): a notice, the flush list and the hidden input of
+/// the order, which the behavior updates.
+struct ReorderDialog<'a> {
+    title: &'a str,
+    note: &'a str,
+    behavior: &'static str,
+    reorder_uri: String,
+    sigil: &'static str,
+    metadata_key: &'static str,
+    input: &'static str,
+    /// Headers and keys.
+    items: Vec<(String, String)>,
+}
+
+impl ReorderDialog<'_> {
+    fn build(self, path: &str, resources: &mut Resources, cancel: String) -> views::Dialog {
+        let list_id = resources.unique_id();
+        let input_id = resources.unique_id();
+        resources.init_behavior_with(
+            self.behavior,
+            json!({
+                "listID": list_id,
+                "inputID": input_id,
+                "reorderURI": self.reorder_uri,
+            }),
+        );
+        let order: Vec<&str> = self.items.iter().map(|(_, key)| key.as_str()).collect();
+        let order = order.join(", ");
+        let items: Vec<views::ObjectItem> = self
+            .items
+            .iter()
+            .map(|(header, key)| views::ObjectItem {
+                header: header.clone(),
+                grippable: Some(true),
+                sigils: vec![self.sigil.to_owned()],
+                metadata: Some(json!({ self.metadata_key: key })),
+                ..views::ObjectItem::default()
+            })
+            .collect();
+        let list = views::ObjectList {
+            items,
+            flush: true,
+            view: TagView {
+                id: Some(list_id),
+                ..TagView::default()
+            },
+            ..views::ObjectList::default()
+        };
+        let note = escape(self.note);
+        let input = self.input;
+        views::Dialog {
+            title: self.title.to_owned(),
+            submit_uri: Some(path.to_owned()),
+            width_form: true,
+            children: Some(LazyHtml(Arc::new(move |resources| {
+                let note =
+                    crate::phui::layout::info_view_icon(resources, "notice", None, Some(&note));
+                let list = list.render(resources);
+                let input = phutil_tag(
+                    "input",
+                    &Attrs::new()
+                        .with("type", "hidden")
+                        .with("name", input)
+                        .with("value", order.clone())
+                        .with("id", input_id.clone()),
+                    None,
+                );
+                format!("{note}{list}{input}")
+            }))),
+            submit: Some("Save Changes".to_owned()),
+            cancel_uri: cancel,
+            cancel_text: "Cancel".to_owned(),
+            ..views::Dialog::default()
+        }
+    }
 }
 
 /// The page of a form (`getURI()`).
@@ -232,15 +515,22 @@ async fn toggle<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (engine_key, key, toggle): (&str, &str, Toggle),
-    (method, uri, headers, body): Parts,
+    ((method, uri, headers, body), style): (Parts, Style),
 ) -> Result<Response, PageError> {
-    let engine = engine(state, viewer, engine_key).await?;
-    let form = load_form(state, viewer, (engine, key), true).await?;
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let engine = in_workflow(&request, engine(state, viewer, engine_key).await)?;
+    let form = in_workflow(
+        &request,
+        load_form(state, viewer, (engine, key), true).await,
+    )?;
     let cancel = view_uri(engine, &form.identifier());
     let (set, when_set, when_unset) = toggle.flag(&form);
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if !request.is_post() {
-        let (title, paragraph, submit) = if set { when_set } else { when_unset };
+    if posts_form(state, viewer, &request).await? {
+        apply(state, viewer, &form, (&[toggle.change(!set)], false)).await?;
+        return redirect(state, viewer, request, &cancel).await;
+    }
+    let (title, paragraph, submit) = if set { when_set } else { when_unset };
+    let Some(resources) = dialog_resources(state, viewer, (&request, &uri), style).await? else {
         return Ok(project_edit::dialog(
             state,
             viewer,
@@ -249,23 +539,27 @@ async fn toggle<S: WebState>(
             Vec::new(),
             cancel,
         ));
-    }
-    check_post(state, viewer, &request)?;
-    apply(state, viewer, &form, (&[toggle.change(!set)], false)).await?;
-    Ok(request.redirect(state.config(), &cancel))
+    };
+    let dialog = simple_dialog(uri.path(), (title, &[paragraph], Some(submit)), cancel);
+    send_dialog(state, viewer, &request, (engine, resources), &dialog).await
 }
 
 /// `/transactions/editengine/{engineKey}/disable/{key}/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn disable<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path((engine, key)): Path<(String, String)>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let parts = (method, uri, headers, body);
+    let parts = ((method, uri, headers, body), style);
     toggle(
         state.as_ref(),
         &viewer,
@@ -276,16 +570,21 @@ pub(crate) async fn disable<S: WebState>(
 }
 
 /// `/transactions/editengine/{engineKey}/defaultcreate/{key}/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn default_create<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path((engine, key)): Path<(String, String)>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let parts = (method, uri, headers, body);
+    let parts = ((method, uri, headers, body), style);
     toggle(
         state.as_ref(),
         &viewer,
@@ -296,16 +595,21 @@ pub(crate) async fn default_create<S: WebState>(
 }
 
 /// `/transactions/editengine/{engineKey}/defaultedit/{key}/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn default_edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path((engine, key)): Path<(String, String)>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let parts = (method, uri, headers, body);
+    let parts = ((method, uri, headers, body), style);
     toggle(
         state.as_ref(),
         &viewer,
@@ -318,46 +622,63 @@ pub(crate) async fn default_edit<S: WebState>(
 /// `/transactions/editengine/{engineKey}/save/{key}/`: makes the builtin
 /// form editable, saving it without transactions. The query requires
 /// only `CAN_VIEW`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn save<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path((engine_key, key)): Path<(String, String)>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
-    let engine = engine(state, &viewer, &engine_key).await?;
-    let form = load_form(state, &viewer, (engine, &key), false).await?;
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let engine = in_workflow(&request, engine(state, &viewer, &engine_key).await)?;
+    let form = in_workflow(
+        &request,
+        load_form(state, &viewer, (engine, &key), false).await,
+    )?;
     let view = view_uri(engine, &form.identifier());
     if form.id.is_some() {
         let already = (
             "Already Editable",
-            vec!["This form configuration is already editable.".to_owned()],
-            None,
+            "This form configuration is already editable.",
         );
-        // Nothing is written: viewers in the Phabricator style get PHP's.
-        return Ok(crate::style::unwritten(
-            project_edit::dialog_page(state, &viewer, &uri, already, Vec::new(), view)
-                .into_response(),
-        ));
+        let Some(resources) = dialog_resources(state, &viewer, (&request, &uri), style).await?
+        else {
+            let content = (already.0, vec![already.1.to_owned()], None);
+            // Nothing is written: viewers in the Phabricator style get PHP's.
+            return Ok(crate::style::unwritten(
+                project_edit::dialog_page(state, &viewer, &uri, content, Vec::new(), view)
+                    .into_response(),
+            ));
+        };
+        let dialog = simple_dialog(uri.path(), (already.0, &[already.1], None), view);
+        return send_dialog(state, &viewer, &request, (engine, resources), &dialog).await;
     }
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if !request.is_post() {
-        let content = (
-            "Make Builtin Editable",
-            vec!["Make this builtin form editable?".to_owned()],
-            Some("Make Editable"),
-        );
+    if posts_form(state, &viewer, &request).await? {
+        let id = apply(state, &viewer, &form, (&[], false)).await?;
+        return redirect(state, &viewer, request, &view_uri(engine, &id.to_string())).await;
+    }
+    let content = (
+        "Make Builtin Editable",
+        "Make this builtin form editable?",
+        "Make Editable",
+    );
+    let Some(resources) = dialog_resources(state, &viewer, (&request, &uri), style).await? else {
+        let content = (content.0, vec![content.1.to_owned()], Some(content.2));
         return Ok(
             project_edit::dialog_page(state, &viewer, &uri, content, Vec::new(), view)
                 .into_response(),
         );
-    }
-    check_post(state, &viewer, &request)?;
-    let id = apply(state, &viewer, &form, (&[], false)).await?;
-    Ok(request.redirect(state.config(), &view_uri(engine, &id.to_string())))
+    };
+    let dialog = simple_dialog(uri.path(), (content.0, &[content.1], Some(content.2)), view);
+    send_dialog(state, &viewer, &request, (engine, resources), &dialog).await
 }
 
 /// `getCreateNewObjectPolicy()` of an engine, which `sort/` requires the
@@ -377,31 +698,18 @@ async fn can_edit_engine<S: WebState>(
     }
 }
 
-/// `/transactions/editengine/{engineKey}/sort/{edit|create}/`: the
-/// create or edit forms in their order; the post saves the posted order
-/// (`formOrder`) on every form, each with its own edit, which saves the
-/// builtin form too.
-pub(crate) async fn sort<S: WebState>(
-    State(state): State<Arc<S>>,
-    viewer: WebUser,
-    Path((engine_key, kind)): Path<(String, String)>,
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Result<Response, PageError> {
-    let state = state.as_ref();
-    let is_create = match kind.as_str() {
-        "create" => true,
-        "edit" => false,
-        _ => return Err(PageError::NotFound),
-    };
-    let engine = engine(state, &viewer, &engine_key).await?;
-    if !can_edit_engine(state, &viewer, engine).await? {
+/// The create or edit forms of `engine` in their order, for `sort/`.
+async fn sorted_forms<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    engine: &Engine,
+    is_create: bool,
+) -> Result<Vec<Form>, PageError> {
+    if !can_edit_engine(state, viewer, engine).await? {
         return Err(PageError::PolicyDenied);
     }
-    let can_edit = can_edit(state, &viewer, engine).await?;
-    let mut forms: Vec<Form> = load_forms(state, &viewer, engine, can_edit)
+    let can_edit = can_edit(state, viewer, engine).await?;
+    let mut forms: Vec<Form> = load_forms(state, viewer, engine, can_edit)
         .await?
         .into_iter()
         .filter(|form| {
@@ -423,23 +731,60 @@ pub(crate) async fn sort<S: WebState>(
             form.edit_order
         })
     });
-    let cancel = format!("/transactions/editengine/{}/", engine.key);
+    Ok(forms)
+}
+
+/// `/transactions/editengine/{engineKey}/sort/{edit|create}/`: the
+/// create or edit forms in their order; the post saves the posted order
+/// (`formOrder`) on every form, each with its own edit, which saves the
+/// builtin form too.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
+pub(crate) async fn sort<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path((engine_key, kind)): Path<(String, String)>,
+    method: Method,
+    style: Style,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if !request.is_post() {
-        let (title, note) = if is_create {
-            (
-                "Reorder Create Forms",
-                "Drag and drop fields to change the order in which they appear in the \
-                 application \"Create\" menu.",
-            )
-        } else {
-            (
-                "Reorder Edit Forms",
-                "Drag and drop fields to change their priority for edits. When a user edits an \
-                 object, they will be shown the first form in this list that they have \
-                 permission to see.",
-            )
-        };
+    let is_create = match kind.as_str() {
+        "create" => true,
+        "edit" => false,
+        _ => return in_workflow(&request, Err(PageError::NotFound)),
+    };
+    let engine = in_workflow(&request, engine(state, &viewer, &engine_key).await)?;
+    let forms = in_workflow(
+        &request,
+        sorted_forms(state, &viewer, engine, is_create).await,
+    )?;
+    let cancel = format!("/transactions/editengine/{}/", engine.key);
+    if posts_form(state, &viewer, &request).await? {
+        save_sort(state, &viewer, (&request, is_create), &forms).await?;
+        return redirect(state, &viewer, request, &cancel).await;
+    }
+    let (title, note) = if is_create {
+        (
+            "Reorder Create Forms",
+            "Drag and drop fields to change the order in which they appear in the application \
+             \"Create\" menu.",
+        )
+    } else {
+        (
+            "Reorder Edit Forms",
+            "Drag and drop fields to change their priority for edits. When a user edits an \
+             object, they will be shown the first form in this list that they have permission \
+             to see.",
+        )
+    };
+    let Some(mut resources) = dialog_resources(state, &viewer, (&request, &uri), style).await?
+    else {
         let mut paragraphs = vec![note.to_owned()];
         paragraphs.extend(forms.iter().map(|form| form.name.clone()));
         let order: Vec<String> = forms.iter().map(Form::identifier).collect();
@@ -452,8 +797,32 @@ pub(crate) async fn sort<S: WebState>(
             cancel,
         )
         .into_response());
+    };
+    let dialog = ReorderDialog {
+        title,
+        note,
+        behavior: "editengine-reorder-configs",
+        reorder_uri: format!("/transactions/editengine/{engine_key}/sort/{kind}/"),
+        sigil: "editengine-form-config",
+        metadata_key: "formIdentifier",
+        input: "formOrder",
+        items: forms
+            .iter()
+            .map(|form| (form.name.clone(), form.identifier()))
+            .collect(),
     }
-    check_post(state, &viewer, &request)?;
+    .build(uri.path(), &mut resources, cancel);
+    send_dialog(state, &viewer, &request, (engine, resources), &dialog).await
+}
+
+/// The post of `sort/`: the posted order (`formOrder`) saved on every
+/// form.
+async fn save_sort<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (request, is_create): (&LoginRequest, bool),
+    forms: &[Form],
+) -> Result<(), PageError> {
     require_writes(state)?;
     let posted = request
         .str("formOrder")
@@ -479,68 +848,195 @@ pub(crate) async fn sort<S: WebState>(
         } else {
             Change::EditOrder(order)
         };
-        apply(state, &viewer, &forms[index], (&[change], false)).await?;
+        apply(state, viewer, &forms[index], (&[change], false)).await?;
     }
-    Ok(request.redirect(state.config(), &cancel))
+    Ok(())
 }
 
-/// The post of a dialog listing the fields of the engine, whose GET PHP
-/// shows (the fields of every engine aren't ported).
-async fn field_post<S: WebState>(
+/// What `reorder/` and `lock/` load: the engine, the form (both
+/// capabilities), the request, the view URI of the route's key (not the
+/// form's) and whether the request posts the dialog.
+struct FieldRequest {
+    engine: &'static Engine,
+    form: Form,
+    request: LoginRequest,
+    cancel: String,
+    posts: bool,
+}
+
+async fn field_request<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (engine_key, key): (&str, &str),
     (method, uri, headers, body): Parts,
-) -> Result<(Form, String, LoginRequest), PageError> {
-    let engine = engine(state, viewer, engine_key).await?;
-    let form = load_form(state, viewer, (engine, key), true).await?;
+) -> Result<FieldRequest, PageError> {
     let request = LoginRequest::new(method, uri, headers, &body);
-    if !request.is_post() {
-        return Err(PageError::Fallback("the fields of the engine"));
-    }
-    check_post(state, viewer, &request)?;
-    // The route's key, not the form's.
-    Ok((form, view_uri(engine, key), request))
+    let engine = in_workflow(&request, engine(state, viewer, engine_key).await)?;
+    let form = in_workflow(
+        &request,
+        load_form(state, viewer, (engine, key), true).await,
+    )?;
+    let posts = posts_form(state, viewer, &request).await?;
+    Ok(FieldRequest {
+        engine,
+        form,
+        request,
+        cancel: view_uri(engine, key),
+        posts,
+    })
 }
 
-/// `/transactions/editengine/{engineKey}/reorder/{key}/`: the post saves
-/// the order of the fields (`keyOrder`).
+/// `/transactions/editengine/{engineKey}/reorder/{key}/`: the dialog
+/// lists the reorderable fields of the form ([`fields::for_form()`]); the
+/// post saves their order (`keyOrder`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn reorder<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path((engine_key, key)): Path<(String, String)>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
-    let parts = (method, uri, headers, body);
-    let (form, cancel, request) = field_post(state, &viewer, (&engine_key, &key), parts).await?;
-    let order = request
-        .str("keyOrder")
-        .map(project_edit::str_list)
-        .unwrap_or_default();
-    apply(state, &viewer, &form, (&[Change::FieldOrder(order)], false)).await?;
-    Ok(request.redirect(state.config(), &cancel))
+    let parts = (method, uri.clone(), headers, body);
+    let FieldRequest {
+        engine,
+        form,
+        request,
+        cancel,
+        posts,
+    } = field_request(state, &viewer, (&engine_key, &key), parts).await?;
+    if posts {
+        let order = request
+            .str("keyOrder")
+            .map(project_edit::str_list)
+            .unwrap_or_default();
+        apply(state, &viewer, &form, (&[Change::FieldOrder(order)], false)).await?;
+        return redirect(state, &viewer, request, &cancel).await;
+    }
+    let fields = fields::for_form(state.config(), &form)?;
+    let Some(mut resources) = dialog_resources(state, &viewer, (&request, &uri), style).await?
+    else {
+        return Err(PageError::Fallback("the field dialogs in the modern style"));
+    };
+    let dialog = ReorderDialog {
+        title: "Reorder Fields",
+        note: "Drag and drop fields to reorder them.",
+        behavior: "editengine-reorder-fields",
+        reorder_uri: format!("/transactions/editengine/{engine_key}/reorder/{key}/"),
+        sigil: "editengine-form-field",
+        metadata_key: "fieldKey",
+        input: "keyOrder",
+        items: fields
+            .iter()
+            .filter(|field| field.form && field.reorderable)
+            .map(|field| (field.reorder_header().to_owned(), field.key.clone()))
+            .collect(),
+    }
+    .build(uri.path(), &mut resources, cancel);
+    send_dialog(state, &viewer, &request, (engine, resources), &dialog).await
 }
 
-/// `/transactions/editengine/{engineKey}/lock/{key}/`: the post saves the
-/// locks of the fields (`locks[<field>]`).
+/// `PhabricatorEditEngineConfigurationLockController`'s instructions.
+const LOCK_HELP: &str = "**Locked** fields are visible in the form, but their values can not be \
+                         changed\nby the user.\n\n**Hidden** fields are not visible in the \
+                         form.\n\nAny assigned default values are still respected, even if the \
+                         field is locked\nor hidden.";
+
+/// `/transactions/editengine/{engineKey}/lock/{key}/`: the dialog has a
+/// select of the lock of each lockable field ([`fields::for_form()`]);
+/// the post saves the locks (`locks[<field>]`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn lock<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path((engine_key, key)): Path<(String, String)>,
     method: Method,
+    style: Style,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
-    let parts = (method, uri, headers, body);
-    let (form, cancel, request) = field_post(state, &viewer, (&engine_key, &key), parts).await?;
+    let parts = (method, uri.clone(), headers, body);
+    let FieldRequest {
+        engine,
+        form,
+        request,
+        cancel,
+        posts,
+    } = field_request(state, &viewer, (&engine_key, &key), parts).await?;
+    if posts {
+        let locks = posted_locks(&request)?;
+        apply(state, &viewer, &form, (&[Change::Locks(locks)], false)).await?;
+        return redirect(state, &viewer, request, &cancel).await;
+    }
+    let fields = fields::for_form(state.config(), &form)?;
+    let Some(mut resources) = dialog_resources(state, &viewer, (&request, &uri), style).await?
+    else {
+        return Err(PageError::Fallback("the field dialogs in the modern style"));
+    };
+    let instructions = crate::remarkup::render_phui_instructions(
+        state,
+        &viewer.user.viewer(),
+        &mut resources,
+        LOCK_HELP,
+    )
+    .await?;
+    let options: Vec<(String, String)> = [
+        ("visible", "Visible"),
+        ("locked", "\u{1f512} Locked"),
+        ("hidden", "\u{2718} Hidden"),
+    ]
+    .iter()
+    .map(|(value, text)| ((*value).to_owned(), (*text).to_owned()))
+    .collect();
+    let mut controls = vec![Control::Html(crate::phui::div(
+        "aphront-form-instructions",
+        &instructions,
+    ))];
+    controls.extend(
+        fields
+            .iter()
+            .filter(|field| field.form && field.lockable)
+            .map(|field| Control::Select {
+                label: field.lock_label().to_owned(),
+                name: format!("locks[{}]", field.key),
+                value: Some(field.lock().to_owned()),
+                options: options.clone(),
+            }),
+    );
+    let user_name = viewer.user.user_name.clone();
+    let dialog = views::Dialog {
+        title: "Lock / Hide Fields".to_owned(),
+        submit_uri: Some(uri.path().to_owned()),
+        width_form: true,
+        // `appendForm()`: the form's controls without the form.
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            crate::phui::form::layout_view(resources, &user_name, &controls)
+        }))),
+        submit: Some("Save Changes".to_owned()),
+        cancel_uri: cancel,
+        cancel_text: "Cancel".to_owned(),
+        ..views::Dialog::default()
+    };
+    send_dialog(state, &viewer, &request, (engine, resources), &dialog).await
+}
+
+/// `getArr('locks')`, when PHP would read the same: no numeric keys
+/// (PHP's arrays make integers of them), no nested brackets, no repeated
+/// key.
+fn posted_locks(request: &LoginRequest) -> Result<Vec<(String, String)>, PageError> {
     let locks = request.array("locks");
-    // PHP's arrays make integer keys of digits, and nest brackets.
     let nested = request
         .passthrough_parameters()
         .iter()
@@ -557,8 +1053,7 @@ pub(crate) async fn lock<S: WebState>(
     {
         return Err(PageError::Fallback("unusual field locks"));
     }
-    apply(state, &viewer, &form, (&[Change::Locks(locks)], false)).await?;
-    Ok(request.redirect(state.config(), &cancel))
+    Ok(locks)
 }
 
 /// `/transactions/editengine/{engineKey}/defaults/{key}/`: its form reads
@@ -581,12 +1076,11 @@ pub(crate) async fn defaults<S: WebState>(
 /// the form with its `editengine.config.subtype` transaction, as PHP's
 /// editor does (`setContinueOnNoEffect()`: a form saved without
 /// transaction when the subtype doesn't change); the dialog renders in the
-/// Phabricator style as PHP's, as a page.
+/// answer to workflow requests and in the Phabricator style, as a page.
 ///
 /// Left to PHP (`421`, before writing): configured subtypes, subtypes
 /// which aren't valid (PHP's validation exception, which the controller
-/// doesn't catch), workflow (Ajax) requests, invalid CSRF tokens and the
-/// dialog in the modern style.
+/// doesn't catch), invalid CSRF tokens and the dialog in the modern style.
 #[expect(
     clippy::too_many_arguments,
     reason = "the request's parts, as axum hands them"
@@ -602,10 +1096,14 @@ pub(crate) async fn subtype<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
-    let engine = engine(state, &viewer, &engine_key).await?;
-    let form = load_form(state, &viewer, (engine, &key), true).await?;
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let engine = in_workflow(&request, engine(state, &viewer, &engine_key).await)?;
+    let form = in_workflow(
+        &request,
+        load_form(state, &viewer, (engine, &key), true).await,
+    )?;
     if engine.key != "projects.project" {
-        return Err(PageError::NotFound);
+        return in_workflow(&request, Err(PageError::NotFound));
     }
     if state
         .config()
@@ -616,47 +1114,45 @@ pub(crate) async fn subtype<S: WebState>(
     }
     // `$cancel_uri`: the key of the route, as it is.
     let cancel = format!("/transactions/editengine/{engine_key}/view/{key}/");
-    let request = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
-    if !request.is_post() {
-        if style != Style::Phabricator {
-            return Err(PageError::Fallback(
-                "the subtype dialog in the modern style",
-            ));
+    if posts_form(state, &viewer, &request).await? {
+        // `isValidSubtype()` of the builtin map.
+        if request.str("subtype") != Some(DEFAULT_SUBTYPE.0) {
+            return Err(PageError::Fallback("subtypes which aren't valid"));
         }
-        return subtype_dialog(state, &viewer, &headers, (&uri, &form, cancel)).await;
+        apply(
+            state,
+            &viewer,
+            &form,
+            (&[Change::Subtype(DEFAULT_SUBTYPE.0.to_owned())], false),
+        )
+        .await?;
+        return redirect(state, &viewer, request, &cancel).await;
     }
-    check_post(state, &viewer, &request)?;
-    // `isValidSubtype()` of the builtin map.
-    let subtype = request.str("subtype");
-    if subtype != Some(DEFAULT_SUBTYPE.0) {
-        return Err(PageError::Fallback("subtypes which aren't valid"));
-    }
-    apply(
-        state,
-        &viewer,
-        &form,
-        (&[Change::Subtype(DEFAULT_SUBTYPE.0.to_owned())], false),
-    )
-    .await?;
-    Ok(request.redirect(state.config(), &cancel))
+    let Some(mut resources) = dialog_resources(state, &viewer, (&request, &uri), style).await?
+    else {
+        return Err(PageError::Fallback(
+            "the subtype dialog in the modern style",
+        ));
+    };
+    let dialog = subtype_dialog(state, &viewer, &mut resources, (&uri, &form, cancel)).await?;
+    send_dialog(state, &viewer, &request, (engine, resources), &dialog).await
 }
 
 /// `PhabricatorProjectEditEngine::newSubtypeMap()` without
 /// `projects.subtypes`: its key and name.
 const DEFAULT_SUBTYPE: (&str, &str) = ("default", "Project");
 
-/// The dialog of the subtype route, as a page.
+/// The dialog of the subtype route.
 async fn subtype_dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &HeaderMap,
+    resources: &mut Resources,
     (uri, form, cancel): (&Uri, &Form, String),
-) -> Result<Response, PageError> {
-    let mut resources = Resources::new(0);
+) -> Result<views::Dialog, PageError> {
     let instructions = crate::remarkup::render_phui_instructions(
         state,
         &viewer.user.viewer(),
-        &mut resources,
+        resources,
         "Choose the object **subtype** that this form should create and edit.",
     )
     .await?;
@@ -670,7 +1166,7 @@ async fn subtype_dialog<S: WebState>(
         },
     ];
     let user_name = viewer.user.user_name.clone();
-    let dialog = views::Dialog {
+    Ok(views::Dialog {
         title: "Change Form Subtype".to_owned(),
         submit_uri: Some(uri.path().to_owned()),
         width_form: true,
@@ -682,35 +1178,7 @@ async fn subtype_dialog<S: WebState>(
         cancel_uri: cancel,
         cancel_text: "Cancel".to_owned(),
         ..views::Dialog::default()
-    };
-    // `PhabricatorEditEngineController::buildApplicationCrumbs()`, with
-    // the engine's.
-    let crumbs = vec![
-        Crumb {
-            name: "Transactions".to_owned(),
-            href: Some(String::new()),
-            icon: Some(crate::transactions::TRANSACTIONS_DIALOG.icon.to_owned()),
-        },
-        Crumb {
-            name: "Edit Engines".to_owned(),
-            href: Some("/transactions/editengine/".to_owned()),
-            icon: None,
-        },
-        Crumb {
-            name: "Projects".to_owned(),
-            href: Some("/transactions/editengine/projects.project/".to_owned()),
-            icon: None,
-        },
-    ];
-    crate::revision_edit_page::application_dialog_page_in(
-        state,
-        viewer,
-        headers,
-        (resources, &dialog),
-        (&crate::transactions::TRANSACTIONS_DIALOG, crumbs),
-        None,
-    )
-    .await
+    })
 }
 
 #[derive(Template)]
