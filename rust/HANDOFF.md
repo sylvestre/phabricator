@@ -5,7 +5,7 @@ Written when the work moved to another machine. This page covers the state of th
 ## Branch and tags
 
 - `rust-port` on the `sylvestre` fork is the integration tip. Push only to `sylvestre`.
-- Every merged step has an annotated tag `fabrique-YYYYMMDD.N`. The last is `fabrique-20261215.21`: `wip/webhooks-daemons-spaces`, finished and merged on cebu. `.20` was the revision page (commits, landed transactions, Mozilla's AI box, removed comments) and the diff page's moves.
+- Every merged step has an annotated tag `fabrique-YYYYMMDD.N`. The last is `fabrique-20261215.23`. On cebu, `.21` merged `wip/webhooks-daemons-spaces`, `.22` merged `wip/mail-auth-admin` and `.23` merged `wip/conduit-write-fallbacks`. `.20` was the revision page (commits, landed transactions, Mozilla's AI box, removed comments) and the diff page's moves.
 - The commit after that tag makes the parity scripts dump with `--default-character-set=utf8mb4`. It has not been through a full parity run yet (see below).
 
 ## Verified state
@@ -37,13 +37,13 @@ Three agents were stopped mid-work. On cebu, all three branches have `rust-port`
 | Branch | Based on | State |
 |---|---|---|
 | `wip/webhooks-daemons-spaces` | `afb006777e` | **Merged** into `rust-port` on cebu (`46e0065845`, tag `fabrique-20261215.21`): tests with MySQL, clippy, fmt and nginx routing clean; parity-all writes 846 / 107 / 0 (953), web-writes 1142 / 443 / 0 (1585). |
-| `wip/mail-auth-admin` | `5d7913eced` | Only the WIP commit: mail pages (`system/mail_page.rs`), auth admin page tests, phui changes. Not built or tested. |
-| `wip/conduit-write-fallbacks` | `5153c06fc3` | Only the WIP commit: fewer 421s in Conduit writes (dashboard, Differential inlines, Diffusion repository/URI edits, Harbormaster plans, projects, Review Helper), corpora extended. Not verified. The goal is fewer than 107 writes "left to PHP" with 0 DIFFERENT. |
+| `wip/mail-auth-admin` | `5d7913eced` | **Merged** on cebu (tag `fabrique-20261215.22`). It holds only the mail pages in the Phabricator style; the auth admin pages stay in PHP. page-compare on mail pages: 0 DIFFERENT. parity-all: 0 DIFFERENT. |
+| `wip/conduit-write-fallbacks` | `5153c06fc3` | **Merged** on cebu (tag `fabrique-20261215.23`), after fixing two DIFFERENT scenarios (a build plan behavior set to its own value; Review Helper's string IDs). parity-all writes 908 / 86 / 0 (994): 86 left to PHP, down from 107. |
 
 ## Next steps
 
 1. ~~Full parity run of `rust-port`'s tip~~: done on cebu, 0 DIFFERENT (above).
-2. Finish and merge the three WIP branches. Merge `rust-port` into each first, because the docs conflict and the code may too.
+2. ~~Finish and merge the three WIP branches~~: done on cebu (tags .21–.23).
 3. Rebuild the dev stack at the new tip and run `phab-replay` as alice and admin.
 4. Remaining areas:
    - drafts with builds (`loadImpactfulBuilds()`);
