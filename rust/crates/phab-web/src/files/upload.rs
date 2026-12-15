@@ -22,6 +22,12 @@
 //! than PHP's `upload_max_filesize` (2 MB), or which aren't plain
 //! multipart forms; the upload dialog itself (its form, which a workflow shows), and files of
 //! the dialog the viewer can't see (PHP's policy exception).
+//!
+//! In the Phabricator style, the upload form is PHP's page byte for byte
+//! (the file control marked "Required", the name, the view policy of a
+//! new file, the hidden drag and drop instructions and the global upload
+//! target shown when drops are supported); query strings and what the
+//! policy control can't list go to PHP.
 
 use std::sync::Arc;
 
@@ -42,10 +48,16 @@ use super::{APPLICATION, multipart};
 use crate::error::PageError;
 use crate::harbormaster::{Scope, method_error};
 use crate::login::request::LoginRequest;
+use crate::phui::form::Control;
+use crate::phui::page::Chrome;
+use crate::phui::views::{Crumb, ObjectBox};
+use crate::phui::{Attrs, Resources, phutil_tag};
+use crate::policy_control::Policies;
 use crate::project_edit::{self, PolicyField};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{datasource, web_edit};
 
@@ -319,6 +331,148 @@ pub(crate) struct UploadPage {
     policies: Vec<PolicyField>,
 }
 
+/// `"Required"`, as `AphrontFormControl` shows an error of `true`.
+const REQUIRED: &str = "<span class=\"aphront-form-error aphront-form-required\">Required</span>";
+
+/// `GET /file/upload/` in the Phabricator style: PHP's form in a box,
+/// then the global upload target, under the Files and "Upload" crumbs.
+async fn upload_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+) -> Result<Response, PageError> {
+    let config = state.config();
+    let view_policy = storage::default_view_policy(config);
+    // A new file's object policies: the subscribers rule.
+    let policies = Policies::load(
+        state,
+        viewer,
+        &[view_policy.as_str()],
+        &[("subscriptions.subscribers", "Subscribers", "fa-cube")],
+    )
+    .await?;
+    let view_groups = policies.groups("view", &view_policy)?;
+    let engines = storage::Engines::from_config(config)
+        .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    // `celerity_generate_unique_node_id()` of the instructions, first.
+    let support_id = resources.unique_id();
+    let instructions = format!(
+        "<div class=\"aphront-form-control grouped aphront-form-control-markup \
+         aphront-form-control-nolabel\" id=\"{support_id}\" style=\"display: none\">\
+         <div class=\"aphront-form-input\"><br /><br /><strong>Drag and Drop:</strong> You \
+         can also upload files by dragging and dropping them from your desktop onto this page \
+         or the home page.<br /><br /></div></div>"
+    );
+    let user_name = viewer.user.user_name.clone();
+    let csrf = viewer.csrf_token.clone();
+    let mut form_box = ObjectBox::new();
+    form_box.header_text = Some("Upload File".to_owned());
+    form_box.background = Some("phui-box-white-config".to_owned());
+    form_box.children = Box::new(move |resources: &mut Resources| {
+        // `AphrontFormFileControl` with its error, which takes the first
+        // ID of the form.
+        let file_id = resources.unique_id();
+        let input = phutil_tag(
+            "input",
+            &Attrs::new().with("type", "file").with("name", "file"),
+            None,
+        );
+        let file = format!(
+            "<div class=\"aphront-form-control grouped aphront-form-file-text\">\
+             <label class=\"aphront-form-label\" for=\"{file_id}\">File{REQUIRED}</label>\
+             {REQUIRED}<div class=\"aphront-form-input\">{input}</div></div>"
+        );
+        let controls = [
+            Control::Html(file),
+            Control::EditText {
+                label: "Name".to_owned(),
+                name: "name".to_owned(),
+                value: None,
+                required: false,
+                caption: None,
+            },
+            Control::Policy {
+                label: "Visible To".to_owned(),
+                name: "viewPolicy".to_owned(),
+                value: view_policy.clone(),
+                capability: "view".to_owned(),
+                groups: view_groups.clone(),
+                edit_uri: "/policy/edit/type/FILE/".to_owned(),
+            },
+            Control::SubmitCancel {
+                value: "Upload".to_owned(),
+                cancel_uri: "/file/".to_owned(),
+            },
+            Control::Html(instructions.clone()),
+        ];
+        let form = crate::phui::form::form_view_encoded(
+            resources,
+            (&csrf, &user_name),
+            (None, Some("multipart/form-data")),
+            &[],
+            &controls,
+        );
+        // The markup control's own ID, which it doesn't render (its
+        // control ID is the instructions').
+        resources.unique_id();
+        form
+    });
+    let form_box = form_box.render(&mut resources);
+    let target = global_upload_target(&mut resources, config, &engines, &support_id);
+    let body = crate::phui::views::two_column_without_header(
+        &mut resources,
+        &format!("{form_box}{target}"),
+    );
+    super::phabricator_page(
+        state,
+        headers,
+        (chrome, resources),
+        "Upload File".to_owned(),
+        vec![Crumb {
+            name: "Upload".to_owned(),
+            href: Some("/file/upload/".to_owned()),
+            icon: None,
+        }],
+        &body,
+    )
+}
+
+/// `PhabricatorGlobalUploadTargetView` with `setShowIfSupportedID()`: the
+/// behavior which uploads the files dropped on the page and shows the
+/// element `if_supported` when the browser can, and the hidden
+/// instructions.
+fn global_upload_target(
+    resources: &mut Resources,
+    config: &phab_core::Config,
+    engines: &storage::Engines,
+    if_supported: &str,
+) -> String {
+    let instructions = "phabricator-global-drag-and-drop-upload-instructions";
+    resources.require("global-drag-and-drop-css");
+    resources.init_behavior_with(
+        "global-drag-and-drop",
+        json!({
+            "ifSupported": if_supported,
+            "instructions": instructions,
+            "uploadURI": "/file/dropupload/",
+            "submitURI": null,
+            "browseURI": "/file/query/authored/",
+            "viewPolicy": storage::default_view_policy(config),
+            "chunkThreshold": engines.chunk_threshold(),
+        }),
+    );
+    phutil_tag(
+        "div",
+        &Attrs::new()
+            .with("id", instructions)
+            .with("class", "phabricator-global-upload-instructions")
+            .with("style", "display: none;"),
+        Some("\u{21ea} Drop Files to Upload"),
+    )
+}
+
 /// `GET|POST /file/upload/` (`PhabricatorFileUploadController`): the form,
 /// and its multipart post, stored as `newFromPHPUpload()` stores the file
 /// before the redirect to its page.
@@ -332,6 +486,12 @@ pub(crate) async fn upload<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
+    if method != Method::POST && Style::from_headers(&headers) == Style::Phabricator {
+        if uri.query().is_some() {
+            return Err(PageError::Fallback("query parameters"));
+        }
+        return upload_phabricator(state, &viewer, &headers).await;
+    }
     if method != Method::POST {
         let values = vec![(
             "viewPolicy",

@@ -79,6 +79,44 @@ fn files_crumbs() -> Vec<crate::phui::views::Crumb> {
     }]
 }
 
+/// A page of the Files application in the Phabricator style
+/// (`newPage()`): `body` under the Files crumb and `crumbs`, with the
+/// search engine's menu.
+fn phabricator_page<S: WebState>(
+    state: &S,
+    headers: &axum::http::HeaderMap,
+    (chrome, mut resources): (crate::phui::page::Chrome, crate::phui::Resources),
+    title: String,
+    crumbs: Vec<crate::phui::views::Crumb>,
+    body: &str,
+) -> Result<Response, PageError> {
+    let config = state.config();
+    let files = &search::FILES;
+    let mut all = vec![crate::phui::views::Crumb {
+        name: files.name.to_owned(),
+        href: Some("/file/".to_owned()),
+        icon: Some(files.icon.to_owned()),
+    }];
+    all.extend(crumbs);
+    let page = crate::phui::page::Page {
+        title,
+        application: files,
+        crumb_actions: Vec::new(),
+        crumbs: all,
+        crumbs_border: true,
+        nav: None,
+        application_menu: search::ENGINE.navigation(None),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, config, &page, body, headers)?;
+    Ok(crate::phui::page::html_response(
+        config,
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
 /// `PhabricatorApplicationSearchEngine` shows this many results a page.
 const PAGE_SIZE: u32 = 100;
 

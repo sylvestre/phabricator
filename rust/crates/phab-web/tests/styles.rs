@@ -4252,6 +4252,53 @@ async fn file_dialogs_answer_workflow_requests() {
     test_db.drop_databases().await;
 }
 
+/// The edit form of a file and the upload form, as PHP's pages.
+#[tokio::test]
+async fn file_forms_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_files(&test_db).await;
+    // Alice's own file, which she edits.
+    assert_page_contains(
+        &test_db,
+        "/file/edit/6/",
+        &[
+            "<title>\u{21ea} Edit File: alice.bin</title>",
+            r#"<span class="phui-header-header">Edit File: alice.bin</span>"#,
+            r#"<div class="phui-button-text">Configure Form</div>"#,
+            r#"<form class="" action="/file/edit/6/" method="POST">"#,
+            r#"<input type="hidden" name="editEngine" value="true" />"#,
+            r#"<input type="text" name="name" value="alice.bin" id="UQ0_6" />"#,
+            r#"<input type="text" name="alt" id="UQ0_7" />"#,
+            r#"<input type="hidden" id="UQ0_10" name="policy.view" value="users" />"#,
+            r#"<input name="subscriberPHIDs" class="jx-tokenizer-input""#,
+            r#"<span class="phui-crumb-name"> Edit</span>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/file/edit/6/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "edit forms with parameters");
+    assert_page_contains(
+        &test_db,
+        "/file/upload/",
+        &[
+            "<title>\u{21ea} Upload File</title>",
+            r#"<form class="" method="POST" enctype="multipart/form-data">"#,
+            r#"<label class="aphront-form-label" for="UQ0_1">File<span class="aphront-form-error aphront-form-required">Required</span></label>"#,
+            r#"<input type="text" name="name" id="UQ0_2" />"#,
+            r#"name="viewPolicy" value="users" />"#,
+            r#"id="UQ0_0" style="display: none"><div class="aphront-form-input"><br /><br /><strong>Drag and Drop:</strong>"#,
+            r#"<div id="phabricator-global-drag-and-drop-upload-instructions" class="phabricator-global-upload-instructions" style="display: none;">"#,
+            r#"<a href="/file/upload/" class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Upload</span> </a>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/file/upload/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+    test_db.drop_databases().await;
+}
+
 /// Herald's test console: the form asking for an object.
 #[tokio::test]
 async fn the_herald_test_console_renders_in_the_phabricator_style() {
