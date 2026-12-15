@@ -5531,14 +5531,31 @@ async fn comment_dialogs_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    // Parameters, and the dialogs' Ajax requests, are PHP's.
+    // Parameters, and workflow requests without Ajax, are PHP's.
     for path in [
         "/transactions/raw/PHID-XACT-DREV-edited001/?anchor=42",
-        "/transactions/history/PHID-XACT-DREV-edited001/?__ajax__=1",
+        "/transactions/history/PHID-XACT-DREV-edited001/?__wflow__=1",
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
     }
+    // The dialogs' Ajax requests: the dialog alone.
+    let response = get(
+        &test_db,
+        "/transactions/history/PHID-XACT-DREV-edited001/?__ajax__=1&__metablock__=1",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    assert!(
+        body.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":"),
+        "{body}"
+    );
+    assert!(body.contains("Comment History"), "{body}");
     test_db.drop_databases().await;
 }
 

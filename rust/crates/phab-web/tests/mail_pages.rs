@@ -219,11 +219,11 @@ async fn pages_linked_from_mail() {
     assert_eq!(
         fallback(
             &test_db,
-            "/transactions/detail/PHID-XACT-DREV-sum/?__ajax__=1",
+            "/transactions/detail/PHID-XACT-DREV-sum/?__wflow__=1",
             BOB
         )
         .await,
-        "a transaction dialog"
+        "workflow requests without Ajax"
     );
     assert_eq!(
         fallback(&test_db, "/transactions/detail/PHID-XACT-DREV-com/", BOB).await,
@@ -309,11 +309,11 @@ async fn pages_linked_from_mail() {
     assert_eq!(
         fallback(
             &test_db,
-            "/transactions/raw/PHID-XACT-DREV-com/?__ajax__=1",
+            "/transactions/raw/PHID-XACT-DREV-hid/?__ajax__=1&__metablock__=1",
             BOB
         )
         .await,
-        "a transaction dialog"
+        "the refusals of a transaction dialog"
     );
     assert_eq!(
         fallback(&test_db, "/transactions/raw/PHID-XACT-TASK-1/", BOB).await,
@@ -369,15 +369,24 @@ async fn pages_linked_from_mail() {
         fallback(&test_db, "/transactions/new/PHID-XACT-DREV-odd/", BOB).await,
         "an unusual custom policy"
     );
-    assert_eq!(
-        fallback(
-            &test_db,
-            "/transactions/new/PHID-XACT-DREV-pol/?__ajax__=1",
-            BOB
-        )
-        .await,
-        "a transaction dialog"
+    // The dialog PHP's timelines open (a workflow request).
+    let response = get(
+        &test_db,
+        "/transactions/raw/PHID-XACT-DREV-com/?__ajax__=1&__metablock__=1",
+        BOB,
+    )
+    .await;
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":"),
+        "{body}"
     );
+    assert!(body.contains("aphront-dialog-view-standalone"), "{body}");
     assert_eq!(
         fallback(&test_db, "/transactions/new/PHID-XACT-PROJ-1/", BOB).await,
         "a transaction of an object not ported"

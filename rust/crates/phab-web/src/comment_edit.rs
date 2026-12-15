@@ -4,8 +4,12 @@
 //! comment, which the transaction then points to, then the redirect to the
 //! revision (`AphrontReloadResponse`).
 //!
+//! PHP's timelines open the forms as dialogs and post them as workflow
+//! requests, answered with the dialog and, once saved, an empty
+//! `AphrontAjaxResponse` ([`crate::workflow`]).
+//!
 //! Left to PHP, before anything is written (421, replayed with the body):
-//! dialogs (Ajax and workflow requests), multi-factor prompts (removals by
+//! multi-factor prompts (removals by
 //! users with a factor, edits of comments signed with MFA), comments of
 //! transactions other than `core:comment`, comments the viewer didn't write
 //! (administrators removing them), removed or emptied comments, texts with
@@ -176,10 +180,26 @@ async fn post_edit<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: LoginRequest,
-    phid: &str,
+    (phid, path): (&str, &str),
     removal: bool,
 ) -> Result<Response, PageError> {
-    web_edit::check_form_post(state, viewer, &request)?;
+    let workflow = crate::workflow::is_workflow(&request);
+    if workflow {
+        if !request.exists("__form__") {
+            // PHP's timelines open the dialog with a post.
+            return transactions::comment_edit_dialog(
+                state,
+                viewer,
+                &request,
+                (phid, path),
+                removal,
+            )
+            .await;
+        }
+        crate::workflow::check_post(state, viewer, &request, true).await?;
+    } else {
+        web_edit::check_form_post(state, viewer, &request)?;
+    }
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
@@ -196,6 +216,10 @@ async fn post_edit<S: WebState>(
     };
     check(state, viewer, &transaction, &revision, (&text, removal)).await?;
     apply(state, viewer, &transaction, (&text, is_deleted)).await?;
+    if workflow {
+        // `AphrontAjaxResponse` of `array()`: the timeline reloads.
+        return crate::workflow::payload(state, viewer, &request, serde_json::json!([])).await;
+    }
     Ok(request.redirect(state.config(), &format!("/D{}", revision.id)))
 }
 
@@ -209,8 +233,9 @@ pub(crate) async fn edit<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    let path = uri.path().to_owned();
     let request = LoginRequest::new(method, uri, headers, &body);
-    post_edit(state.as_ref(), &viewer, request, &phid, false).await
+    post_edit(state.as_ref(), &viewer, request, (&phid, &path), false).await
 }
 
 /// `POST /transactions/remove/<phid>/`.
@@ -223,6 +248,7 @@ pub(crate) async fn remove<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    let path = uri.path().to_owned();
     let request = LoginRequest::new(method, uri, headers, &body);
-    post_edit(state.as_ref(), &viewer, request, &phid, true).await
+    post_edit(state.as_ref(), &viewer, request, (&phid, &path), true).await
 }

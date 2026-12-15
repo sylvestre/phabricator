@@ -377,7 +377,14 @@ async fn comment_edits_and_removals() {
             "remove",
             "carol",
             vec![("__form__", "1"), ("__ajax__", "1")],
-            "a workflow request",
+            "comment edits subscribing the viewer",
+        ),
+        (
+            "carol",
+            "remove",
+            "carol",
+            vec![("__form__", "1"), ("__wflow__", "true")],
+            "workflow requests without Ajax",
         ),
     ] {
         assert_eq!(
@@ -432,6 +439,25 @@ async fn comment_edits_and_removals() {
         )
         .await,
     );
+    // The timeline's dialog removes it: an empty Ajax answer.
+    let response = post(
+        &test_db,
+        "carol",
+        "remove",
+        "carol",
+        &[
+            ("__form__", "1"),
+            ("__wflow__", "true"),
+            ("__ajax__", "true"),
+            ("__metablock__", "1"),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(&body[..], b"for (;;);{\"error\":null,\"payload\":[]}");
 }
 
 /// Asks for the modern style, which these tests check: the Phabricator

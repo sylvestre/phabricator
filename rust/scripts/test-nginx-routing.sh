@@ -204,6 +204,8 @@ check "change details go to Rust with the opt-in" "rust /transactions/detail/PHI
 check "raw comments go to Rust with the opt-in" "rust /transactions/raw/PHID-XACT-DREV-abc/" -b "$optin" "$site/transactions/raw/PHID-XACT-DREV-abc/"
 check "comment edits go to Rust with the opt-in" "rust /transactions/edit/PHID-XACT-DREV-abc/" -b "$optin" "$site/transactions/edit/PHID-XACT-DREV-abc/"
 check "comment edits Rust leaves are replayed with their body" "php /transactions/edit/PHID-XACT-DREV-abc/ text=fallback" -X POST -d 'text=fallback' -b "$optin" "$site/transactions/edit/PHID-XACT-DREV-abc/"
+check "transaction dialogs go to Rust with the opt-in" "rust" -X POST -d '__wflow__=true' -b "$optin" "$site/transactions/raw/PHID-XACT-DREV-abc/"
+check "transaction dialogs Rust leaves are replayed with their body" "php /transactions/detail/PHID-XACT-DREV-abc/ __wflow__=fallback" -X POST -d '__wflow__=fallback' -b "$optin" "$site/transactions/detail/PHID-XACT-DREV-abc/"
 check "comment quotes go to Rust with the opt-in" "rust /transactions/quote/PHID-XACT-DREV-abc/" -b "$optin" "$site/transactions/quote/PHID-XACT-DREV-abc/"
 check "custom policies of transactions go to Rust with the opt-in" "rust /transactions/new/PHID-XACT-APPS-abc/" -b "$optin" "$site/transactions/new/PHID-XACT-APPS-abc/"
 check "edit engines go to Rust with the opt-in" "rust /transactions/editengine/" -b "$optin" "$site/transactions/editengine/"
