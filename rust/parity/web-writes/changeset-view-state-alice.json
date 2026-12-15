@@ -1,0 +1,266 @@
+[
+ {
+  "name": "web: changeset view state: hide a changeset of D1 (no view state yet)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "hidden": "1",
+   "discard": "1"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset view state: show a changeset of D1 again",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "hidden": "0",
+   "discard": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D1}', '{\"changesets\":{\"QGKStjd4dOvU\":{\"hidden\":{\"1\":{\"value\":1,\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}},\"renderer\":{\"1\":{\"value\":\"1up\",\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}}},\"z2F_GCdhLc0I\":{\"hidden\":{\"2\":{\"value\":1,\"epoch\":1794600001,\"diffID\":1,\"changesetID\":2}}}}}', 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "web: changeset view state: hide a changeset already hidden (nothing saved)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "hidden": "1",
+   "discard": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D1}', '{\"changesets\":{\"QGKStjd4dOvU\":{\"hidden\":{\"1\":{\"value\":1,\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}},\"renderer\":{\"1\":{\"value\":\"1up\",\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}}},\"z2F_GCdhLc0I\":{\"hidden\":{\"2\":{\"value\":1,\"epoch\":1794600001,\"diffID\":1,\"changesetID\":2}}}}}', 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "web: changeset view state: pick the side by side renderer over a stored unified one",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "renderer": "2up"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D1}', '{\"changesets\":{\"QGKStjd4dOvU\":{\"hidden\":{\"1\":{\"value\":1,\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}},\"renderer\":{\"1\":{\"value\":\"1up\",\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}}},\"z2F_GCdhLc0I\":{\"hidden\":{\"2\":{\"value\":1,\"epoch\":1794600001,\"diffID\":1,\"changesetID\":2}}}}}', 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "web: changeset view state: render a changeset hidden in the stored view state with its renderer",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "renderer": "1up"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D1}', '{\"changesets\":{\"QGKStjd4dOvU\":{\"hidden\":{\"1\":{\"value\":1,\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}},\"renderer\":{\"1\":{\"value\":\"1up\",\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}}},\"z2F_GCdhLc0I\":{\"hidden\":{\"2\":{\"value\":1,\"epoch\":1794600001,\"diffID\":1,\"changesetID\":2}}}}}', 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "web: changeset view state: hide a changeset of D3 next to another view state",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "4",
+   "hidden": "1",
+   "discard": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D3}', '{\"engine\":\"default\"}', 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "web: changeset view state: hide the second changeset of D1",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "2",
+   "hidden": "1",
+   "discard": "1"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset view state: pick the unified renderer for a changeset of D1",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "renderer": "1up"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset view state: pick the unified renderer of a production changeset",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "91133",
+   "renderer": "1up"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset view state: pick the side by side renderer for a changeset of D2",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "1up",
+   "ref": "3",
+   "renderer": "2up"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset view state: pick the unified renderer of a diff without a revision",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "9",
+   "renderer": "1up"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset view state: hide and pick a renderer at once",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "renderer": "1up",
+   "hidden": "1",
+   "discard": "1"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset view state: hide a changeset of a diff without a revision",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "9",
+   "hidden": "1",
+   "discard": "1"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset view state: pick another highlighting (left to PHP)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "highlight": "python"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset view state: pick another encoding (left to PHP)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "encoding": "latin1"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset view state: hide a comparison (left to PHP)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1/-1",
+   "hidden": "1",
+   "discard": "1"
+  },
+  "omit": [
+   "__form__"
+  ]
+ }
+]

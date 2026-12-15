@@ -641,10 +641,6 @@ async fn ajax_requests_rust_cannot_answer_go_to_php() {
         .execute("DELETE FROM `{ns}_differential`.differential_viewstate")
         .await;
 
-    // Requests which change the view state.
-    let path = format!("{}&highlight=c", ajax_path("101", None));
-    assert_eq!(reason(path).await, "view state changes");
-
     // Inline comments with policies PHP's query filters, or deleted ones.
     test_db
         .execute(
@@ -697,6 +693,63 @@ async fn ajax_requests_rust_cannot_answer_go_to_php() {
         fallback_reason(&send(&test_db, request).await),
         "invalid CSRF tokens"
     );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn view_state_changes_are_saved_like_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let oracle: Vec<Value> = serde_json::from_str(include_str!("oracle/changeset.json")).unwrap();
+    let case = &oracle[0];
+    insert_oracle_case(&test_db, case).await;
+    let reason = |path: String| {
+        let test_db = &test_db;
+        async move { fallback_reason(&get(test_db, &path).await) }
+    };
+    // Requests which change the view state: the renderer and hiding are
+    // saved as PHP saves them, then rendered; highlighting isn't.
+    let path = format!("{}&highlight=c", ajax_path("101", None));
+    assert_eq!(reason(path).await, "view state changes Rust doesn't render");
+    let path = format!("{}&renderer=1up", ajax_path("101", None));
+    let (changeset, answer) = ajax_answer(&test_db, &path).await;
+    assert_eq!(answer["payload"]["rendererKey"], json!("1up"));
+    assert!(changeset.contains("diff-1up"), "{changeset}");
+    let stored = || async {
+        let database = test_db.database();
+        phab_db::sqlx::query_scalar::<_, String>(&format!(
+            "SELECT CAST(viewState AS CHAR) FROM {} WHERE viewerPHID = 'PHID-USER-alice' AND objectPHID = \
+             'PHID-DREV-one'",
+            database.table("differential", "differential_viewstate")
+        ))
+        .fetch_one(database.pool())
+        .await
+        .unwrap()
+    };
+    let hash = hash::digest_for_index(b"src/main.c");
+    assert_eq!(
+        stored().await,
+        format!(
+            "{{\"changesets\":{{\"{hash}\":{{\"renderer\":{{\"101\":{{\"value\":\"1up\",\
+             \"epoch\":{NOW},\"diffID\":7,\"changesetID\":101}}}}}}}}}}"
+        )
+    );
+    let path = format!("{}&hidden=1&discard=1", ajax_path("101", None));
+    let response = get(&test_db, &path).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        text(response).await,
+        "for (;;);{\"error\":null,\"payload\":null}"
+    );
+    assert!(stored().await.contains("\"hidden\":{\"101\":{\"value\":1,"));
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_viewstate")
+        .await;
+    // Not on the standalone page or comparisons.
+    let path = "/differential/changeset/?ref=101&renderer=1up".to_owned();
+    assert_eq!(reason(path).await, "view state changes");
+
     test_db.drop_databases().await;
 }
 

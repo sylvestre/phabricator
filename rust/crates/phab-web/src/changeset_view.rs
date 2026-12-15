@@ -15,11 +15,18 @@
 //! changesets PHP has no parse cache of. Both show the inline comments
 //! the viewer sees on their sides ([`crate::changeset_inlines`]), and so
 //! does the standalone page, in the renderer the viewer picked.
+//! The Ajax requests which change the viewer's view state of a changeset
+//! (`?renderer=`, `?hidden=`, with `?discard=` when the changeset is
+//! hidden or shown) save it as `PhabricatorChangesetViewStateEngine`
+//! does (the `differential_viewstate` row of the revision or the diff),
+//! once the answer is ready, then answer with the new state, or with
+//! nothing for `discard`.
 //! Left to PHP (`421`): the standalone page of a comparison, ranges of the
-//! standalone page (`?range=`), view state changes
-//! (`?highlight=`, `?encoding=`, `?engine=`, `?renderer=`, `?hidden=`),
-//! and the raw files (`?view=old|new`), which PHP stores as files the
-//! first time; a binary file's view goes to its file page, as PHP's does.
+//! standalone page (`?range=`), the view state changes of the standalone
+//! page and of comparisons, and the highlighting, encoding and document
+//! engine changes (`?highlight=`, `?encoding=`, `?engine=`), and the raw
+//! files (`?view=old|new`), which PHP stores as files the first time; a
+//! binary file's view goes to its file page, as PHP's does.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -34,7 +41,7 @@ use phab_app_differential::storage::{self, Revision};
 use phab_core::Phid;
 use phab_diff::{ChangeType, Changeset, FileType};
 use phab_policy::application;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::changeset_ajax::{self, ParseCache, Rendering};
 use crate::changeset_inlines;
@@ -45,16 +52,6 @@ use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::viewer::WebUser;
-
-/// The view state parameters, which PHP saves for the viewer.
-const VIEW_STATE_PARAMETERS: &[&str] = &[
-    "highlight",
-    "encoding",
-    "engine",
-    "renderer",
-    "hidden",
-    "discard",
-];
 
 #[derive(Template)]
 #[template(path = "changeset.html")]
@@ -179,11 +176,20 @@ pub(crate) async fn view<S: WebState>(
             None => Err(PageError::Fallback("raw files, which PHP may store")),
         };
     }
-    if VIEW_STATE_PARAMETERS
-        .iter()
-        .any(|name| request.str(name).is_some())
-    {
+    let changes = ViewStateChanges::from_request(&request)?;
+    if !changes.is_empty() && (!is_ajax || vs != 0) {
         return Err(PageError::Fallback("view state changes"));
+    }
+    if changes.discard {
+        return discard(
+            state,
+            &viewer,
+            (&request, &headers),
+            &changeset,
+            &diff,
+            &changes,
+        )
+        .await;
     }
     if vs != 0 && !is_ajax {
         return Err(PageError::Fallback("the standalone page of comparisons"));
@@ -206,7 +212,7 @@ pub(crate) async fn view<S: WebState>(
             &viewer,
             (&request, &headers),
             (changeset, diff),
-            reference,
+            (reference, &changes),
         )
         .await;
     }
@@ -511,9 +517,27 @@ async fn view_state<S: WebState>(
     container: &Phid,
     changeset: &Changeset,
 ) -> Result<ViewState, PageError> {
+    match load_view_state(state, viewer, container).await? {
+        Some(stored) => read_view_state(&stored.value, changeset),
+        None => Ok(ViewState::default()),
+    }
+}
+
+/// The viewer's `differential_viewstate` row of a revision or a diff.
+struct StoredViewState {
+    id: i64,
+    value: Value,
+    date_created: i64,
+}
+
+async fn load_view_state<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    container: &Phid,
+) -> Result<Option<StoredViewState>, PageError> {
     let database = state.database();
     let sql = format!(
-        "SELECT viewState FROM {} WHERE viewerPHID = ? AND objectPHID = ?",
+        "SELECT id, viewState, dateCreated FROM {} WHERE viewerPHID = ? AND objectPHID = ?",
         database.table("differential", "differential_viewstate")
     );
     let Some(row) = phab_db::sqlx::query(&sql)
@@ -523,21 +547,23 @@ async fn view_state<S: WebState>(
         .await
         .map_err(phab_db::DbError::from)?
     else {
-        return Ok(ViewState::default());
+        return Ok(None);
     };
-    let stored: Value = phab_db::rows::json(&row, "viewState")?;
+    Ok(Some(StoredViewState {
+        id: phab_db::rows::int(&row, "id")?,
+        value: phab_db::rows::json(&row, "viewState")?,
+        date_created: phab_db::rows::int(&row, "dateCreated")?,
+    }))
+}
+
+/// The view state of `changeset` in a stored `viewState`.
+fn read_view_state(stored: &Value, changeset: &Changeset) -> Result<ViewState, PageError> {
     let properties = stored
         .get("changesets")
         .and_then(|changesets| changesets.get(path_hash(changeset)))
         .cloned()
         .unwrap_or(Value::Null);
-    let value = |key: &str| {
-        property_entries(&properties, key)
-            .last()
-            .and_then(|entry| entry.get("value"))
-            .cloned()
-            .unwrap_or(Value::Null)
-    };
+    let value = |key: &str| property_value(&properties, key);
     for key in ["highlight", "encoding", "engine"] {
         if !value(key).is_null() {
             return Err(PageError::Fallback("stored view state Rust doesn't render"));
@@ -560,6 +586,249 @@ async fn view_state<S: WebState>(
         renderer,
         is_hidden,
     })
+}
+
+/// `getChangesetProperty()`: the value of the last entry by epoch, or
+/// null.
+fn property_value(properties: &Value, key: &str) -> Value {
+    property_entries(properties, key)
+        .last()
+        .filter(|entry| entry.is_object())
+        .and_then(|entry| entry.get("value"))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+/// The view state changes of a request (`newViewStateFromRequest()`):
+/// the renderer and whether the changeset is hidden, which PHP saves for
+/// the viewer before it renders, and `discard`, which answers nothing.
+/// The highlighting, encoding and document engine, which Rust doesn't
+/// render, go to PHP.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ViewStateChanges {
+    renderer: Option<String>,
+    /// `(int)$hidden`.
+    hidden: Option<i64>,
+    discard: bool,
+}
+
+impl ViewStateChanges {
+    fn from_request(request: &LoginRequest) -> Result<Self, PageError> {
+        if ["highlight", "encoding", "engine"]
+            .iter()
+            .any(|name| request.str(name).is_some())
+        {
+            return Err(PageError::Fallback(
+                "view state changes Rust doesn't render",
+            ));
+        }
+        Ok(Self {
+            renderer: request.str("renderer").map(str::to_owned),
+            hidden: request.str("hidden").map(crate::search_form::int_cast),
+            discard: request.str("discard").is_some(),
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Applies the changes to a stored `viewState` (`[]` without a row),
+    /// as `setChangesetProperty()` does: whether it changed.
+    fn apply(
+        &self,
+        stored: &mut Value,
+        changeset: &Changeset,
+        now: i64,
+    ) -> Result<bool, PageError> {
+        let mut modified = false;
+        if let Some(renderer) = &self.renderer {
+            modified |= set_property(
+                stored,
+                changeset,
+                "renderer",
+                Value::String(renderer.clone()),
+                now,
+            )?;
+        }
+        if let Some(hidden) = self.hidden {
+            modified |= set_property(stored, changeset, "hidden", Value::from(hidden), now)?;
+        }
+        Ok(modified)
+    }
+}
+
+/// A PHP array, which `json_decode()` gives as a list when it is empty
+/// or a map: the map, made one when empty.
+fn php_array(value: &mut Value) -> Result<&mut Map<String, Value>, PageError> {
+    match value {
+        Value::Array(list) if list.is_empty() => *value = Value::Object(Map::new()),
+        Value::Null => *value = Value::Object(Map::new()),
+        _ => {}
+    }
+    match value {
+        Value::Object(map) => Ok(map),
+        _ => Err(PageError::Fallback("unusual view states")),
+    }
+}
+
+/// `DifferentialViewState::setChangesetProperty()`: a new entry for the
+/// changeset unless the value is already `value` (`===`).
+fn set_property(
+    stored: &mut Value,
+    changeset: &Changeset,
+    key: &str,
+    value: Value,
+    now: i64,
+) -> Result<bool, PageError> {
+    let hash = path_hash(changeset);
+    let current = stored
+        .get("changesets")
+        .and_then(|changesets| changesets.get(&hash))
+        .map_or(Value::Null, |properties| property_value(properties, key));
+    if current == value {
+        return Ok(false);
+    }
+    let mut properties = Map::new();
+    properties.insert("value".to_owned(), value);
+    properties.insert("epoch".to_owned(), Value::from(now));
+    properties.insert("diffID".to_owned(), Value::from(changeset.diff_id));
+    properties.insert("changesetID".to_owned(), Value::from(changeset.id));
+    let root = php_array(stored)?;
+    let changesets = php_array(root.entry("changesets").or_insert(Value::Null))?;
+    let path = php_array(changesets.entry(hash).or_insert(Value::Null))?;
+    let entries = php_array(path.entry(key.to_owned()).or_insert(Value::Null))?;
+    entries.insert(changeset.id.to_string(), Value::Object(properties));
+    Ok(true)
+}
+
+/// `saveViewStateStorage()`: the row inserted, or updated, as Lisk saves
+/// it; a row another request inserted first is left as it is.
+async fn save_view_state<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    container: &Phid,
+    (stored, value): (Option<&StoredViewState>, &Value),
+) -> Result<(), PageError> {
+    let database = state.database();
+    let table = database.table("differential", "differential_viewstate");
+    let encoded = phab_core::php::json_encode(&phab_core::php::round_trip(value));
+    let now = state.now();
+    let result = if let Some(stored) = stored {
+        let sql = format!(
+            "UPDATE {table} SET viewerPHID = ?, objectPHID = ?, viewState = ?, dateCreated = ?, \
+             dateModified = ? WHERE id = ?"
+        );
+        phab_db::sqlx::query(&sql)
+            .bind(viewer.user.phid.as_str())
+            .bind(container.as_str())
+            .bind(&encoded)
+            .bind(stored.date_created)
+            .bind(now)
+            .bind(stored.id)
+            .execute(database.pool())
+            .await
+    } else {
+        let sql = format!(
+            "INSERT INTO {table} (viewerPHID, objectPHID, viewState, dateCreated, dateModified) \
+             VALUES (?, ?, ?, ?, ?)"
+        );
+        phab_db::sqlx::query(&sql)
+            .bind(viewer.user.phid.as_str())
+            .bind(container.as_str())
+            .bind(&encoded)
+            .bind(now)
+            .bind(now)
+            .execute(database.pool())
+            .await
+    };
+    match result {
+        Ok(_) => Ok(()),
+        // `AphrontDuplicateKeyQueryException`: another request saved first.
+        Err(phab_db::sqlx::Error::Database(error)) if error.is_unique_violation() => Ok(()),
+        Err(error) => Err(PageError::from(phab_db::DbError::from(error))),
+    }
+}
+
+/// The view state a request renders with: the stored one with the
+/// request's changes, and what to save once the answer is ready
+/// (`None` when nothing changed).
+async fn changed_view_state<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    container: &Phid,
+    (changeset, changes): (&Changeset, &ViewStateChanges),
+) -> Result<(ViewState, Option<PendingViewState>), PageError> {
+    let stored = load_view_state(state, viewer, container).await?;
+    if changes.is_empty() {
+        let view_state = match &stored {
+            Some(stored) => read_view_state(&stored.value, changeset)?,
+            None => ViewState::default(),
+        };
+        return Ok((view_state, None));
+    }
+    let mut value = stored
+        .as_ref()
+        .map_or_else(|| Value::Array(Vec::new()), |stored| stored.value.clone());
+    let modified = changes.apply(&mut value, changeset, state.now())?;
+    let view_state = read_view_state(&value, changeset)?;
+    if !modified {
+        return Ok((view_state, None));
+    }
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    Ok((
+        view_state,
+        Some(PendingViewState {
+            container: container.clone(),
+            stored,
+            value,
+        }),
+    ))
+}
+
+/// A view state to save.
+struct PendingViewState {
+    container: Phid,
+    stored: Option<StoredViewState>,
+    value: Value,
+}
+
+impl PendingViewState {
+    async fn save<S: WebState>(self, state: &S, viewer: &WebUser) -> Result<(), PageError> {
+        save_view_state(
+            state,
+            viewer,
+            &self.container,
+            (self.stored.as_ref(), &self.value),
+        )
+        .await
+    }
+}
+
+/// A request with `discard` (hiding or showing a changeset): the view
+/// state saved, and PHP's empty `AphrontAjaxResponse`.
+async fn discard<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (request, request_headers): (&LoginRequest, &HeaderMap),
+    changeset: &Changeset,
+    diff: &VisibleDiff,
+    changes: &ViewStateChanges,
+) -> Result<Response, PageError> {
+    let block = ajax_block(state, viewer, request)?;
+    let resources = crate::phui::Resources::new(block);
+    let revision = revision(state, viewer, diff).await?;
+    let container = revision
+        .as_ref()
+        .map_or_else(|| diff.phid.clone(), |revision| revision.phid.clone());
+    let (_, pending) = changed_view_state(state, viewer, &container, (changeset, changes)).await?;
+    let response = ajax_answer(state, request_headers, &resources, Value::Null)?;
+    if let Some(pending) = pending {
+        pending.save(state, viewer).await?;
+    }
+    Ok(response)
 }
 
 /// Whether the viewer picked unified diffs for every display
@@ -771,7 +1040,7 @@ async fn ajax<S: WebState>(
     viewer: &WebUser,
     (request, request_headers): (&LoginRequest, &HeaderMap),
     (changeset, diff): (Changeset, VisibleDiff),
-    reference: String,
+    (reference, changes): (String, &ViewStateChanges),
 ) -> Result<Response, PageError> {
     if changeset.file_type != FileType::Text
         || ["old:binary-phid", "new:binary-phid"].iter().any(|key| {
@@ -787,10 +1056,11 @@ async fn ajax<S: WebState>(
     let container = revision
         .as_ref()
         .map_or_else(|| diff.phid.clone(), |revision| revision.phid.clone());
-    let view_state = view_state(state, viewer, &container, &changeset).await?;
+    let block = ajax_block(state, viewer, request)?;
+    let (view_state, pending) =
+        changed_view_state(state, viewer, &container, (&changeset, changes)).await?;
     let one_up = is_one_up(state, viewer, &view_state, request.str("device")).await?;
     let results = build_results(state, &diff, &changeset).await?;
-    let block = ajax_block(state, viewer, request)?;
     let mut resources = crate::phui::Resources::new(block);
     let range = changeset_ajax::parse_range(request.str("range"));
     let is_top_level = range.0.is_none() && range.1.is_none();
@@ -834,7 +1104,13 @@ async fn ajax<S: WebState>(
         notebook: notebook.as_ref(),
     };
     let payload = changeset_ajax::response(&rendering, &mut resources)?;
-    ajax_answer(state, request_headers, &resources, payload)
+    // PHP saves the view state before it renders: the answer is made
+    // before writing, so that it can't fall back to PHP afterwards.
+    let response = ajax_answer(state, request_headers, &resources, payload)?;
+    if let Some(pending) = pending {
+        pending.save(state, viewer).await?;
+    }
+    Ok(response)
 }
 
 /// `process()` of a changeset PHP has no usable parse cache of: the
@@ -920,11 +1196,13 @@ fn ajax_answer<S: WebState>(
         "for (;;);{}",
         phab_conduit::json::encode(&Value::Object(answer))
     );
-    Ok(crate::datasource::ajax_response(
-        state,
-        request_headers,
-        body,
-    ))
+    let mut response = crate::datasource::ajax_response(state, request_headers, body);
+    // PHP's markup, which the parity scripts compare.
+    response.headers_mut().insert(
+        header::HeaderName::from_static("x-phab-style"),
+        HeaderValue::from_static("phabricator"),
+    );
+    Ok(response)
 }
 
 /// The inline comments the parser shows on a rendering of the changesets
@@ -1380,6 +1658,71 @@ mod tests {
         assert_eq!(parse_reference("12/-1").unwrap(), (12, -1));
         assert!(parse_reference("12/-2").is_err());
         assert!(parse_reference("x").is_err());
+    }
+
+    fn changeset(id: i64, diff_id: i64, filename: &str) -> Changeset {
+        Changeset {
+            id,
+            phid: None,
+            diff_id,
+            old_file: None,
+            filename: filename.to_owned(),
+            away_paths: Vec::new(),
+            change_type: ChangeType::Change,
+            file_type: FileType::Text,
+            metadata: Value::Null,
+            old_properties: Value::Null,
+            new_properties: Value::Null,
+            add_lines: 0,
+            del_lines: 0,
+            hunks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn view_state_changes_are_saved_as_php_saves_them() {
+        let first = changeset(1, 1, "dom/base/Element.cpp");
+        let changes = ViewStateChanges {
+            renderer: Some("1up".to_owned()),
+            hidden: Some(1),
+            discard: true,
+        };
+        let mut stored = json!([]);
+        assert!(changes.apply(&mut stored, &first, 100).unwrap());
+        // `PhabricatorHash::digestForIndex('dom/base/Element.cpp')`.
+        assert_eq!(
+            phab_core::php::json_encode(&stored),
+            "{\"changesets\":{\"QGKStjd4dOvU\":{\"renderer\":{\"1\":{\"value\":\"1up\",\
+             \"epoch\":100,\"diffID\":1,\"changesetID\":1}},\"hidden\":{\"1\":{\"value\":1,\
+             \"epoch\":100,\"diffID\":1,\"changesetID\":1}}}}}"
+        );
+        let state = read_view_state(&stored, &first).unwrap();
+        assert_eq!(state.renderer.as_deref(), Some("1up"));
+        assert!(state.is_hidden);
+        // The same values again change nothing.
+        assert!(!changes.apply(&mut stored, &first, 200).unwrap());
+        // A later diff's changeset of the same path adds its own entry,
+        // and the hidden state of the older diff no longer hides it.
+        let later = changeset(5, 3, "dom/base/Element.cpp");
+        assert!(!read_view_state(&stored, &later).unwrap().is_hidden);
+        let show = ViewStateChanges {
+            hidden: Some(0),
+            ..ViewStateChanges::default()
+        };
+        assert!(show.apply(&mut stored, &later, 300).unwrap());
+        assert_eq!(
+            stored["changesets"]["QGKStjd4dOvU"]["hidden"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            ["1", "5"]
+        );
+        // Stored states PHP keeps elsewhere stay as they are.
+        let mut other = json!({"engine": "default"});
+        assert!(show.apply(&mut other, &first, 300).unwrap());
+        assert_eq!(other["engine"], "default");
+        assert!(show.apply(&mut json!("text"), &first, 300).is_err());
     }
 
     #[test]
