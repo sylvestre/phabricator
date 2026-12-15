@@ -4549,3 +4549,10 @@ partial 233 → 234, ported, not routed 14 → 13.
   scenarios), `parity/web-writes/` 695 / 379 / 0 (1074), verdicts == scenarios;
   `writes/create-alice` 26 / 0 / 0. Tests of `phab-app-differential` with MySQL: 229 passed;
   `cargo +nightly fmt --check` and clippy `-D warnings` clean.
+
+## 2026-12-20 (coordinator): the merged tree verified on copies
+
+- Every corpus over fb5032a627 (Harbormaster and search, Herald/settings/flags/spaces, profile menus, Diffusion, Projects, Files and the create-alice `races` note merged), on three tmpfs copies with `parity-all.sh`:
+  - `parity/writes/`: 846 same / 107 left to PHP / 0 DIFFERENT (953 scenarios, verdicts == scenarios);
+  - `parity/web-writes/`: 758 / 388 / 0 (1146 scenarios, verdicts == scenarios).
+- Transactions and edit engines (2026-12-20) merged after this run, on its own copies 839 / 106 / 0 and 709 / 380 / 0.
