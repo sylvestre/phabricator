@@ -5273,7 +5273,7 @@ verified on cebu. Despite its name, it holds only the mail pages: the auth admin
 
 Verification on cebu (copy `fab30` from a dump of pulau's dev database, branch merged with
 `rust-port`): `page-compare.py --style phabricator` over `MAIL_PAGES` plus `/mail/` and
-`/mail/query/outbox/`: alice 10 same / 2 PHP's, admin 2 same / 10 PHP's, none different. Over
+`/mail/query/outbox/`: alice 10 same / 2 PHP's; admin, over `MAIL_PAGES`, 2 same / 8 PHP's; none different. Over
 alice's whole list (`--viewer-pages alice`): 781 same, 13 PHP's, 4 DIFFERENT, all D9115 (the
 comment row which lost its emoji, see "D9115" above). Workspace tests with MySQL pass; clippy
 clean.
