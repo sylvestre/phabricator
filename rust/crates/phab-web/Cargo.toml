@@ -14,6 +14,7 @@ base64.workspace = true
 flate2.workspace = true
 form_urlencoded.workspace = true
 hex.workspace = true
+indexmap.workspace = true
 md-5.workspace = true
 phab-app-config.workspace = true
 phab-app-differential.workspace = true

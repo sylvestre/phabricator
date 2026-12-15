@@ -169,7 +169,8 @@ pub(crate) struct Tab<'a> {
     pub(crate) key: String,
     pub(crate) name: String,
     pub(crate) content: super::views::Render<'a>,
-    /// `setColor()`: the status color of its menu item.
+    /// `setColor()`: the status color of its menu item, a class
+    /// (`PHUIListItemView::STATUS_FAIL`...).
     pub(crate) color: Option<&'static str>,
 }
 
@@ -212,11 +213,7 @@ pub(crate) fn tab_group(
             _ => json!(tab.key),
         };
         item.view.metadata = Some(json!({ "tabKey": key }));
-        if let Some(color) = tab.color {
-            item.view
-                .classes
-                .push(format!("phui-list-item-status-{color}"));
-        }
+        item.status_color = tab.color;
         let style = if tab.key == selected {
             item.selected = true;
             None

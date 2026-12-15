@@ -47,6 +47,9 @@ pub(crate) struct LocalCommit {
     /// (`AphrontMoreView::setMore()`).
     pub(crate) message: Option<String>,
     pub(crate) date: Option<String>,
+    /// The epoch of the date, which the Phabricator style formats with the
+    /// viewer's settings (`phabricator_datetime()`).
+    pub(crate) epoch: Option<i64>,
 }
 
 /// The table: its optional columns and its rows.
@@ -300,11 +303,12 @@ fn rows(local: &[&Value], commits: &HashMap<String, Commit>) -> Result<LocalComm
             None
         };
         let date = nonempty(idx(commit, "date")?, idx(commit, "time")?);
-        let date = if php::is_truthy(date) {
-            Some(time::format_utc(epoch(date)?))
+        let epoch = if php::is_truthy(date) {
+            Some(epoch(date)?)
         } else {
             None
         };
+        let date = epoch.map(time::format_utc);
         table.rows.push(LocalCommit {
             commit: commit_link,
             tree,
@@ -314,6 +318,7 @@ fn rows(local: &[&Value], commits: &HashMap<String, Commit>) -> Result<LocalComm
             summary,
             message: more,
             date,
+            epoch,
         });
     }
     Ok(table)

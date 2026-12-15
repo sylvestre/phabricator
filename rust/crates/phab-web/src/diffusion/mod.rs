@@ -28,7 +28,7 @@ mod dialogs;
 mod document;
 mod edit;
 mod global;
-mod graph;
+pub(crate) mod graph;
 mod history;
 mod history_page;
 mod home;

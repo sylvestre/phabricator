@@ -4653,3 +4653,59 @@ New corpora: `web-writes/dashboard-workflows.json` (40: 33 same, 7 left to PHP),
 PHP, 0 DIFFERENT. Tests of `phab-app-dashboard` and `phab-web` with MySQL pass; workspace clippy
 `-D warnings` and `cargo +nightly fmt --check` clean. PORT_INVENTORY: web routes 65 / 235 partial /
 14 / 58 not ported (panel install now partial).
+
+## 2026-12-21 (Differential)
+
+The revision page's fallbacks Mozilla's reviewers hit most, on the dev stack's revisions (a
+census of `X-Phab-Fallback` over every revision on a copy: stacks on D1, D2, D4 and D5,
+buildables on D52 and D53), now Rust's in the Phabricator style, byte for byte:
+
+- **The "Stack" tab** (`revision_view/stack.rs`, new): PHP's `DifferentialRevisionGraph`, a
+  breadth-first walk of the depends-on edges (types 5 and 6), `getNodesInTopologicalOrder()`
+  (the last end node popped first), the graph traces of `PHUIDiffGraphView` (through
+  Diffusion's `graph::render`) and the `diffusion-commit-graph` behavior, the table's
+  highlighted and closed rows, and "Stack (N Open)" in red. Mozilla's
+  `DifferentialRevisionWarning` builds the graph of a secure revision too (one more set of
+  metadata and behavior) and warns "A public revision is depending on this secure revision."
+  when an open child is not in the security project. Stacks with a cycle or with a revision the
+  viewer can't see go to PHP. `ListItem` gets PHP's `phui-list-item-<color>` class for colored
+  tabs.
+- **The "Commits" tab**: the diff's local commits as `DifferentialLocalCommitsView` shows them
+  (tree, local hash, parents, author, the summary in an `AphrontMoreView`, the date), with the
+  commits Diffusion knows linked; values PHP's view fails on still go to PHP. The tab panels are
+  now built lazily (`ExtraTab`), in PHP's order.
+- **Builds of the diff** (`harbormaster/revision.rs` `diff_builds()`): the "Build Status"
+  property, the "Unit Tests" box (`HarbormasterUnitSummaryView`, remarkup details in a
+  `phabricator-remarkup` div), the history's unit status of diffs whose builds failed
+  (`loadHistoryDiffStatus()`), buildable handles. Test coverage still goes to PHP.
+- **Timeline titles**: parent and child revisions added, removed or both (`core:edge` 5 and 6),
+  Mozilla's Bugzilla bug ID (`bugzilla.url`, PHP when unset), and "failed remote builds in" /
+  passed buildables (other build statuses go to PHP).
+- **Deleted comments** (D2): "This comment has been deleted." in a `comment-deleted` span,
+  with the menu PHP gives it (edit and remove for its author, remove for administrators, raw
+  remarkup and edit history, no quote). Comments an administrator removed and deleted inline
+  comments go to PHP; the edit history dialog is left as it was.
+- **Repository of the changesets**: as PHP's controller reassigns `$repository` to the
+  revision's, the Diffusion paths and "other open revisions" follow the revision's repository,
+  not the diff's.
+
+Left to PHP on the dev stack: Mozilla's AI change box (D3, D6),
+accepting for other reviewers (D7), drafts (D54, D9101), revisions not broadcasting (D9104).
+`/differential/diff/<id>/`, the revision edit form and the lists are as before.
+
+`page-compare.py --style phabricator` as alice and admin: D1, D50, D52, D53, `D52?vs=940`,
+`D52?id=940`, `D52/new/`, `/B1`, the 50 production revisions and their comparisons the same as
+PHP's (except the known D9115 emoji of the copy's data); seeded stacks (D50 above D1 and an
+abandoned D6, D1's secure warning) and local commits (Git trees, Jujutsu dates, long
+summaries), compared then removed. `the_revision_page_shows_its_stack`,
+`_the_local_commits`, `_the_builds_of_its_diff` (`tests/styles.rs`) and the topological order's
+unit tests. `SECURITY_REVIEW.md`: "Ajouts du 21 décembre".
+
+Commits: `31bb7bc387` (stacks, local commits, builds), `1e74383dbc` (deleted comments). No route
+changes its status, so the totals of `PORT_INVENTORY.md` are unchanged; nginx unchanged
+(`test-nginx-routing.sh` 385 ok). Tests of `phab-web` and `phab-server` with MySQL: 588
+passed; `cargo +nightly fmt --check` and workspace clippy `-D warnings` clean.
+
+`parity-all.sh fab70 fab71 fab72` (fresh copies, every corpus): `parity/writes/` 846 / 107 / 0
+(953 scenarios), `parity/web-writes/` 758 / 388 / 0 (1146), verdicts == scenarios, no rerun
+needed.

@@ -192,6 +192,8 @@ struct Comment {
     length: i64,
     /// The index of the rendered comment in [`Timeline::markup`].
     markup: usize,
+    /// Deleted by its author (`isDeleted` 1, `getIsDeleted()`).
+    deleted: bool,
 }
 
 impl Transaction {
@@ -208,6 +210,11 @@ impl Transaction {
         self.comment
             .as_ref()
             .is_some_and(|comment| !comment.content.trim().is_empty())
+    }
+
+    /// A comment its author deleted (`getIsDeleted()`).
+    fn has_deleted_comment(&self) -> bool {
+        self.comment.as_ref().is_some_and(|comment| comment.deleted)
     }
 
     /// `isCommentTransaction()`.
@@ -257,6 +264,11 @@ impl Transaction {
             "differential.revision.reject" => ("fa-times-circle-o", Some("red")),
             "differential.revision.plan" => ("fa-headphones", Some("red")),
             "differential.revision.abandon" => ("fa-plane", Some("indigo")),
+            "harbormaster:buildable" => match self.new.as_str() {
+                Some("passed") => ("fa-check-circle", Some("green")),
+                Some("failed") => ("fa-times-circle", Some("red")),
+                _ => return Err(PageError::Fallback("build statuses Rust can't show")),
+            },
             "differential.revision.status" => match self.new.as_str() {
                 Some("needs-review") => ("fa-undo", Some("orange")),
                 Some("needs-revision") => ("fa-times", Some("red")),
@@ -328,6 +340,8 @@ enum Piece {
     /// A modular type's `renderHandleList()`: a `PHUIHandleListView`
     /// (inline), which `pht()` renders at once.
     List(Vec<Phid>),
+    /// The Bugzilla field's `renderFieldLink()` of a value.
+    Bug(String),
 }
 
 /// `renderPolicyName()` of the global policies.
@@ -390,7 +404,7 @@ fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
         "differential:inline" => {
             return Ok(vec![Piece::Link(author), text(" added inline comments.")]);
         }
-        "differential:action" | "core:customfield" | "harbormaster:buildable" => {
+        "differential:action" => {
             return Err(unsupported());
         }
         _ => pieces.push(Piece::Discard(author.clone())),
@@ -462,11 +476,44 @@ fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
                 Some(Value::String(text)) => text.parse().ok(),
                 _ => None,
             };
-            if edge_type != Some(phab_db::edges::OBJECT_HAS_PROJECT) {
-                return Err(unsupported());
-            }
+            // The edge type's strings (`getTransactionAddString()`...), as
+            // the US English translation words them.
+            let (noun, nouns) = match edge_type {
+                Some(phab_db::edges::OBJECT_HAS_PROJECT) => ("a project", "projects"),
+                Some(phab_db::edges::REVISION_DEPENDS_ON_REVISION) => {
+                    ("a parent revision", "parent revisions")
+                }
+                Some(phab_db::edges::REVISION_DEPENDED_ON_BY_REVISION) => {
+                    ("a child revision", "child revisions")
+                }
+                _ => return Err(unsupported()),
+            };
             let (added, removed) = edge_changes(transaction)?;
             pieces.push(Piece::Link(author.clone()));
+            if edge_type != Some(phab_db::edges::OBJECT_HAS_PROJECT) {
+                match (added.is_empty(), removed.is_empty()) {
+                    (false, true) | (true, false) => {
+                        let (verb, list) = if removed.is_empty() {
+                            ("added", added)
+                        } else {
+                            ("removed", removed)
+                        };
+                        let what = if list.len() == 1 { noun } else { nouns };
+                        pieces.push(text(&format!(" {verb} {what}: ")));
+                        pieces.push(Piece::Links(list));
+                        pieces.push(text("."));
+                    }
+                    (false, false) => {
+                        pieces.push(text(&format!(" edited {nouns}, added: ")));
+                        pieces.push(Piece::Links(added));
+                        pieces.push(text("; removed: "));
+                        pieces.push(Piece::Links(removed));
+                        pieces.push(text("."));
+                    }
+                    (true, true) => return Err(unsupported()),
+                }
+                return Ok(pieces);
+            }
             match (added.is_empty(), removed.is_empty()) {
                 (false, true) => {
                     pieces.push(text(plural(
@@ -560,6 +607,63 @@ fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
             simple(&mut pieces, what);
         }
         "differential.revision.reviewers" => reviewers_title(transaction, &mut pieces)?,
+        "harbormaster:buildable" => {
+            // `DifferentialRevisionBuildableTransaction::getTitle()`.
+            let buildable = transaction
+                .metadata("harbormaster:buildablePHID")
+                .and_then(Value::as_str)
+                .filter(|phid| !phid.is_empty())
+                .ok_or_else(unsupported)?;
+            let (verb, end) = match transaction.new.as_str() {
+                Some("passed") => (" completed remote builds in ", "."),
+                Some("failed") => (" failed remote builds in ", "!"),
+                _ => return Err(unsupported()),
+            };
+            pieces.push(Piece::Link(author.clone()));
+            pieces.push(text(verb));
+            pieces.push(Piece::Plain(Phid::new(buildable)));
+            pieces.push(text(end));
+        }
+        "core:customfield" => {
+            // `DifferentialBugzillaBugIDField::getApplicationTransactionTitle()`,
+            // the only custom field Rust shows.
+            if transaction
+                .metadata("customfield:key")
+                .and_then(Value::as_str)
+                != Some("differential:bugzilla-bug-id")
+            {
+                return Err(unsupported());
+            }
+            let value = |value: &Value| match value {
+                Value::Null => Ok(None),
+                Value::String(text) => {
+                    Ok(phab_core::php::is_truthy_str(text).then(|| text.clone()))
+                }
+                _ => Err(unsupported()),
+            };
+            let (old, new) = (value(&transaction.old)?, value(&transaction.new)?);
+            pieces.push(Piece::Link(author.clone()));
+            match (old, new) {
+                (Some(old), None) => {
+                    pieces.push(text(" removed Bugzilla Bug ID "));
+                    pieces.push(Piece::Bug(old));
+                    pieces.push(text("."));
+                }
+                (None, Some(new)) => {
+                    pieces.push(text(" added Bugzilla Bug ID "));
+                    pieces.push(Piece::Bug(new));
+                    pieces.push(text("."));
+                }
+                (Some(old), Some(new)) => {
+                    pieces.push(text(" changed the Bugzilla Bug ID from "));
+                    pieces.push(Piece::Bug(old));
+                    pieces.push(text(" to "));
+                    pieces.push(Piece::Bug(new));
+                    pieces.push(text("."));
+                }
+                (None, None) => pieces.push(text(" updated the bug number.")),
+            }
+        }
         _ => return Err(unsupported()),
     }
     Ok(pieces)
@@ -639,7 +743,7 @@ pub(crate) async fn load_titles<S: WebState>(
                     handle_phids.push(phid.clone());
                 }
                 Piece::Links(list) | Piece::List(list) => handle_phids.extend(list.iter().cloned()),
-                Piece::Text(_) | Piece::Html(_) => {}
+                Piece::Text(_) | Piece::Html(_) | Piece::Bug(_) => {}
             }
         }
         titled.insert(
@@ -1193,9 +1297,14 @@ pub(super) async fn load_page<S: WebState>(
         .await
         .map_err(DbError::from)?;
         for row in &found {
-            if rows::int(row, "isDeleted")? != 0 {
-                return Err(PageError::Fallback("deleted comments"));
-            }
+            // Comments removed by an administrator (2) and deleted
+            // inline comments render otherwise.
+            let deleted = match rows::int(row, "isDeleted")? {
+                0 => false,
+                1 if rows::opt_int(row, "changesetID")?.is_none() => true,
+                1 => return Err(PageError::Fallback("deleted inline comments")),
+                _ => return Err(PageError::Fallback("removed comments")),
+            };
             let view_policy = rows::text(row, "viewPolicy")?;
             if !matches!(view_policy.as_str(), "public" | "users") {
                 return Err(PageError::Fallback("comments with custom policies"));
@@ -1210,6 +1319,7 @@ pub(super) async fn load_page<S: WebState>(
                     line: rows::int(row, "lineNumber")?,
                     length: rows::int(row, "lineLength")?,
                     markup: 0,
+                    deleted,
                 },
             );
         }
@@ -1236,7 +1346,10 @@ pub(super) async fn load_page<S: WebState>(
         {
             return Err(PageError::Fallback("silent, MFA and lock override edits"));
         }
-        if transaction.kind == "core:comment" && !transaction.has_comment() {
+        if transaction.kind == "core:comment"
+            && !transaction.has_comment()
+            && !transaction.has_deleted_comment()
+        {
             return Err(PageError::Fallback("removed comments"));
         }
         loaded.push(transaction);
@@ -1418,7 +1531,7 @@ impl Timeline {
                         Piece::Links(list) | Piece::List(list) => {
                             phids.extend(list.iter().cloned());
                         }
-                        Piece::Text(_) | Piece::Html(_) => {}
+                        Piece::Text(_) | Piece::Html(_) | Piece::Bug(_) => {}
                     }
                 }
             }
@@ -1434,11 +1547,22 @@ impl Timeline {
         (transaction, preview): (&Transaction, bool),
     ) -> Option<String> {
         let comment = transaction.comment.as_ref()?;
+        // A preview's transaction has no PHID.
+        let phid = (!preview).then(|| transaction.phid.as_str());
+        if comment.deleted {
+            return Some(javelin_tag(
+                resources,
+                "span",
+                Attrs::new()
+                    .with("class", "comment-deleted")
+                    .with("sigil", "transaction-comment")
+                    .with("meta", json!({ "phid": phid })),
+                Some("This comment has been deleted."),
+            ));
+        }
         if !transaction.has_comment() {
             return None;
         }
-        // A preview's transaction has no PHID.
-        let phid = (!preview).then(|| transaction.phid.as_str());
         Some(javelin_tag(
             resources,
             "span",
@@ -1765,10 +1889,10 @@ impl Timeline {
             }
             // The author's comments are editable and removable (the
             // revision lets everyone who sees it interact), and
-            // administrators may remove any.
-            let is_own = transaction.author == self.viewer && transaction.has_comment();
-            let is_removable =
-                is_own || (chrome.is_some_and(Chrome::is_admin) && transaction.has_comment());
+            // administrators may remove any, deleted ones too.
+            let has_comment = transaction.has_comment() || transaction.has_deleted_comment();
+            let is_own = transaction.author == self.viewer && has_comment;
+            let is_removable = is_own || (chrome.is_some_and(Chrome::is_admin) && has_comment);
             let is_edited = transaction.comment_version > 1;
             edited |= is_edited;
             let phid = transaction.phid.as_str();
@@ -2113,6 +2237,7 @@ pub(crate) async fn comment_history<S: WebState>(
             line: 0,
             length: 0,
             markup: 0,
+            deleted: false,
         };
         if !content.trim().is_empty() {
             comment.markup = texts.len();
@@ -2204,6 +2329,7 @@ pub(crate) async fn preview<S: WebState>(
                     line: 0,
                     length: 0,
                     markup: texts.len() - 1,
+                    deleted: false,
                 })
             }
             None => None,
@@ -2276,6 +2402,18 @@ fn render_title(
                     .map(|phid| handles.hovercard(resources, phid, None))
                     .collect::<Result<Vec<_>, _>>()?;
                 html.push_str(&links.join(", "));
+            }
+            Piece::Bug(value) => {
+                let bugzilla = handles
+                    .bugzilla
+                    .as_deref()
+                    .ok_or(PageError::Fallback("Bugzilla links without bugzilla.url"))?;
+                let bug = crate::search_form::int_cast(value);
+                html.push_str(&phutil_tag(
+                    "a",
+                    &Attrs::new().with("href", super::bugzilla_uri(bugzilla, &bug.to_string())),
+                    Some(&escape(value)),
+                ));
             }
             Piece::List(list) => {
                 let links = list

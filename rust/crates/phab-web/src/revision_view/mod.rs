@@ -5,7 +5,8 @@
 //! (actions, tags, referenced files, subscribers), the details (reviewers,
 //! the Bugzilla bug, summary and test plan), the diff detail box, the
 //! timeline ([`timeline`]), the revision contents (the table of contents,
-//! the update history and the local commits, [`contents`]), the changeset
+//! the update history, the local commits and the stack, [`contents`],
+//! [`stack`]), the changeset
 //! list, whose changesets PHP loads later through
 //! `/differential/changeset/` ([`crate::changeset_ajax`]), and the comment
 //! form ([`comment`]).
@@ -37,8 +38,9 @@
 //! repositories other than Git or
 //! with symbol languages or sources, diffs of another repository, other
 //! open revisions affecting the same files, base commits Diffusion knows,
-//! reviewers who can't see the revision, stacks, drafts and revisions not
-//! broadcasting, diffs with buildables or local commits, large diffs,
+//! reviewers who can't see the revision, stacks with revisions the viewer
+//! can't see or cycles ([`stack`]), drafts and revisions not
+//! broadcasting, diffs with buildables, large diffs,
 //! moved and copied files, generated files, Mozilla's AI change box and
 //! uplift requests, flags, referenced files, subscribers other than users,
 //! accepting for other reviewers (the accept action's checkboxes), drafts
@@ -49,6 +51,7 @@
 pub(crate) mod adjust;
 mod comment;
 pub(crate) mod contents;
+mod stack;
 pub(crate) mod timeline;
 mod versus;
 
@@ -400,7 +403,7 @@ fn markup_header(title: &str, bugzilla: &str) -> String {
 }
 
 /// `PhutilURI(bugzilla.url)->setPath('/show_bug.cgi')->setQueryParam('id', ...)`.
-fn bugzilla_uri(bugzilla: &str, bug: &str) -> String {
+pub(crate) fn bugzilla_uri(bugzilla: &str, bug: &str) -> String {
     let base = phab_remarkup::phabricator::bugzilla_origin(bugzilla);
     format!("{base}/show_bug.cgi?id={bug}")
 }
@@ -420,6 +423,8 @@ pub(crate) struct Handles {
     pub(crate) users: HashMap<Phid, UserFacts>,
     /// Projects: icon and color.
     pub(crate) projects: HashMap<Phid, (String, String)>,
+    /// `bugzilla.url`, which the Bugzilla field's links start with.
+    pub(crate) bugzilla: Option<String>,
 }
 
 impl Handles {
@@ -610,6 +615,29 @@ pub(crate) async fn load_handles<S: WebState>(
         };
         links.insert(phid.clone(), handle);
     }
+    // Buildables, which the timeline's build results name.
+    let buildables: Vec<Phid> = phids
+        .iter()
+        .filter(|phid| phid.phid_type() == PhidType::new(*b"HMBB") && !links.contains_key(*phid))
+        .cloned()
+        .collect();
+    if !buildables.is_empty() {
+        let scope = crate::harbormaster::Scope::new(state, viewer);
+        let found = crate::harbormaster::load_handles(state, &scope, &buildables).await?;
+        for (phid, handle) in found {
+            let Some(uri) = handle.uri else { continue };
+            links.insert(
+                phid.clone(),
+                Handle {
+                    phid,
+                    name: handle.full_name,
+                    uri,
+                    closed: handle.closed,
+                    is_user: false,
+                },
+            );
+        }
+    }
     let diffs: Vec<&Phid> = phids
         .iter()
         .filter(|phid| phid.phid_type() == PhidType::DIFF)
@@ -675,6 +703,7 @@ pub(crate) async fn load_handles<S: WebState>(
         links,
         users,
         projects,
+        bugzilla: config.nonempty_string("bugzilla.url").map(str::to_owned),
     })
 }
 
@@ -849,32 +878,32 @@ pub(crate) async fn render<S: WebState>(
             return Err(PageError::Fallback("base revisions Diffusion knows"));
         }
     }
-    let diff_phids: Vec<&str> = diffs.iter().map(|diff| diff.phid.as_str()).collect();
-    let mut placeholders = phab_db::placeholders(diff_phids.len());
-    placeholders.insert_str(0, "buildablePHID IN (");
-    placeholders.push(')');
-    if exists(
-        state,
-        "harbormaster",
-        "harbormaster_buildable",
-        &placeholders,
-        &diff_phids,
-    )
-    .await?
-    {
-        return Err(PageError::Fallback("diffs with buildables"));
+    // `loadHarbormasterData()` of the diffs shown: their builds, and the
+    // unit tests of the diff shown.
+    let mut target_builds =
+        crate::harbormaster::revision::diff_builds(state, viewer, &target.phid).await?;
+    let versus_builds = match vs_diff.as_ref().filter(|diff| diff.id != target.id) {
+        Some(diff) => {
+            Some(crate::harbormaster::revision::diff_builds(state, viewer, &diff.phid).await?)
+        }
+        None => None,
+    };
+    // `loadCoverageMap()`: the table of contents' coverage columns.
+    if has_coverage(state, &target.phid).await? {
+        return Err(PageError::Fallback("diffs with test coverage"));
     }
-    if exists(
-        state,
-        "differential",
-        "differential_diffproperty",
-        "diffID = ? AND name = 'local:commits'",
-        &[&target.id.to_string()],
-    )
-    .await?
-    {
-        return Err(PageError::Fallback("local commits"));
+    // `loadHistoryDiffStatus()`: diffs whose builds failed unit tests show
+    // failures in the history.
+    let broken = broken_diffs(state, &diffs).await?;
+    let mut diffs = diffs;
+    for diff in &mut diffs {
+        if broken.contains(&diff.phid) {
+            diff.unit_status = 3;
+        }
     }
+    // `DifferentialLocalCommitsView`: the "Commits" tab.
+    let local_commits =
+        crate::local_commits::load(state, &user.viewer(), revision.id, target.id).await?;
     let reviewers = load_reviewers(state, &revision.phid).await?;
     let settings = comment::Settings::load(config);
     let authority = reviewer_authority(state, &revision, &reviewers, &user.phid, settings).await?;
@@ -887,11 +916,8 @@ pub(crate) async fn render<S: WebState>(
         return Err(PageError::Fallback("package reviewers"));
     }
     let header_warning = reviewers_warning(state, &revision, &reviewers).await?;
-    let (parents, children) =
-        phab_app_differential::details::load_stack_edges(database, &revision.phid).await?;
-    if !parents.is_empty() || !children.is_empty() {
-        return Err(PageError::Fallback("stacks"));
-    }
+    // `DifferentialRevisionGraph`: the "Stack" tab.
+    let stack = stack::Stack::load(state, viewer, &revision.phid).await?;
     let custom = custom_fields(state, &revision.phid).await?;
     // The bug's field index (`PhabricatorHash::digestForIndex()` of the
     // field key) and the others Rust shows.
@@ -995,15 +1021,16 @@ pub(crate) async fn render<S: WebState>(
     }
     let repository_view = match &repository {
         Some(repository) => {
-            if diff_in_repository
-                && other_revisions(state, &revision, repository, &target, changesets).await?
-            {
+            // The controller's `$repository` is the revision's by now
+            // (whatever the diff's): the other revisions and the paths in
+            // Diffusion follow it.
+            if other_revisions(state, &revision, repository, &target, changesets).await? {
                 return Err(PageError::Fallback("other revisions affecting the files"));
             }
             Some(contents::RepositoryView::new(
                 state.config(),
                 &repository.0,
-                diff_in_repository,
+                true,
                 target.source_control_path.as_deref(),
             )?)
         }
@@ -1035,11 +1062,39 @@ pub(crate) async fn render<S: WebState>(
     let left = vs_diff.as_ref().unwrap_or(&target);
     let timeline = timeline::load(state, viewer, &revision, (left, &target), &comparison).await?;
     // `isRevisionPrivate()`: tagged with the "secure-revision" project.
-    let secure = if projects.is_empty() {
-        false
+    let secure_project = if projects.is_empty() {
+        None
     } else {
-        let secure = crate::revision::secure_project(state, &user.viewer()).await?;
-        secure.is_some_and(|secure| projects.contains(&secure))
+        crate::revision::secure_project(state, &user.viewer())
+            .await?
+            .filter(|secure| projects.contains(secure))
+    };
+    let secure = secure_project.is_some();
+    // `createPublicDependencyWarning()`: the open revisions depending on a
+    // secure revision which aren't secure themselves.
+    let public_children = match (&secure_project, &stack) {
+        (Some(secure_phid), Some(stack)) => {
+            let open: Vec<Phid> = stack
+                .reachable(edges::REVISION_DEPENDED_ON_BY_REVISION)
+                .into_iter()
+                .filter(|child| !child.is_closed())
+                .map(|child| child.phid.clone())
+                .collect();
+            let private: std::collections::HashSet<Phid> = edges::load_edges(
+                database,
+                &open,
+                &[edges::OBJECT_HAS_PROJECT],
+                Some(std::slice::from_ref(secure_phid)),
+            )
+            .await?
+            .into_iter()
+            .map(|edge| edge.src)
+            .collect();
+            open.iter()
+                .filter(|&child| !private.contains(child))
+                .count()
+        }
+        _ => 0,
     };
     let application_menu = crate::revision_list::application_menu(state, viewer).await?;
     // The summary and the test plan (`PHUIRemarkupView`).
@@ -1068,6 +1123,9 @@ pub(crate) async fn render<S: WebState>(
     phids.push(author_phid.clone());
     phids.push(user.phid.clone());
     phids.extend(timeline.handles());
+    if let Some(stack) = &stack {
+        phids.extend(stack.authors());
+    }
     let handles = load_handles(state, viewer, &phids).await?;
     let storage = phab_app_files::storage::Engines::from_config(config)
         .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?;
@@ -1090,6 +1148,26 @@ pub(crate) async fn render<S: WebState>(
             ),
         )
     });
+    // `createPublicDependencyWarning()`: the graph's table is built, and
+    // dropped.
+    let mut moz_warnings = moz_warnings;
+    if let (Some(warnings), Some(stack)) = (moz_warnings.as_mut(), &stack) {
+        stack.render_traces(&mut resources, None);
+        if public_children > 0 {
+            let plural = if public_children > 1 { "s" } else { "" };
+            warnings.push_str(&layout::info_view_icon(
+                &mut resources,
+                "warning",
+                Some(&format!(
+                    "A public revision{plural} is depending on this secure revision."
+                )),
+                Some(&format!(
+                    "Please change the child revision{plural} to private by setting the \
+                     security flag in Bugzilla."
+                )),
+            ));
+        }
+    }
     // `buildSubheaderView()`.
     let author = handles.plain(&mut resources, &author_phid)?;
     let author_facts = handles
@@ -1102,6 +1180,10 @@ pub(crate) async fn render<S: WebState>(
     );
     // `buildCurtain()`: the action list's ID.
     let action_list_id = resources.unique_id();
+    // The stack's graph (`newGraphTable()`), with its height.
+    let stack_traces = stack
+        .as_ref()
+        .map(|stack| stack.render_traces(&mut resources, Some(34)));
     let contents_box_id = resources.unique_id();
     resources.require("differential-core-view-css");
     resources.init_behavior_with(
@@ -1203,6 +1285,9 @@ pub(crate) async fn render<S: WebState>(
                 label: format!("Left (Diff {})", diff.id),
                 repository: repository_handle(versus_in_repository.unwrap_or(false)),
                 branch: branch_description(diff, versus_onto.as_deref()),
+                builds: versus_builds
+                    .as_ref()
+                    .and_then(|builds| builds.build_status.as_ref()),
             });
         }
         detail_tabs.push(DetailTab {
@@ -1213,8 +1298,15 @@ pub(crate) async fn render<S: WebState>(
             },
             repository: repository_handle(diff_in_repository),
             branch: branch_description(&target, onto.as_deref()),
+            builds: target_builds.build_status.as_ref(),
         });
         main.push_str(&diff_detail_box(resources, detail_tabs));
+        // `buildUnitMessagesView()`.
+        if let Some(summary) = target_builds.unit_tests.take() {
+            main.push_str(&crate::harbormaster::phabricator::unit_box(
+                resources, summary,
+            ));
+        }
         match timeline.render(
             resources,
             &handles,
@@ -1293,8 +1385,12 @@ pub(crate) async fn render<S: WebState>(
             (&target, vs_diff.as_ref()),
             &diffs,
             changesets,
-            &chrome,
-            revision.id,
+            (&chrome, revision.id),
+            extra_tabs(
+                local_commits.as_ref(),
+                stack.as_ref().zip(stack_traces.as_deref()),
+                (&handles, &chrome),
+            ),
         ) {
             Ok(html) => footer.push_str(&html),
             Err(error) => {
@@ -1767,6 +1863,8 @@ struct DetailTab<'a> {
     label: String,
     repository: Option<&'a Handle>,
     branch: Option<String>,
+    /// `HarbormasterUIEventListener`'s "Build Status".
+    builds: Option<&'a crate::harbormaster::revision::BuildStatus>,
 }
 
 /// `buildDiffDetailView()`: each diff's repository and branch (the other
@@ -1793,6 +1891,9 @@ fn diff_detail_box(resources: &mut Resources, tabs: Vec<DetailTab<'_>>) -> Strin
                     }
                     if let Some(branch) = &tab.branch {
                         properties.push(("Branch", escape(branch)));
+                    }
+                    if let Some(builds) = tab.builds {
+                        properties.push(("Build Status", build_status_list(resources, builds)));
                     }
                     if properties.is_empty() {
                         resources.require("phui-property-list-view-css");
@@ -2120,6 +2221,129 @@ fn curtain(
     curtain_box.children = Box::new(move |_| format!("{list}{panels_html}"));
     let rendered = curtain_box.render(resources);
     Ok(TagView::default().render(resources, "div", Attrs::new(), Some(&rendered)))
+}
+
+/// The tabs of the "Revision Contents" box after "History": "Commits",
+/// then the stack's when the revision has one.
+fn extra_tabs<'a>(
+    local_commits: Option<&'a crate::local_commits::LocalCommits>,
+    stack: Option<(&'a stack::Stack, &'a [String])>,
+    (handles, chrome): (&'a Handles, &'a Chrome),
+) -> Vec<contents::ExtraTab<'a>> {
+    let mut tabs = vec![contents::ExtraTab {
+        key: "commits",
+        name: "Commits".to_owned(),
+        color: None,
+        content: Box::new(move |resources| {
+            contents::local_commits(resources, local_commits, chrome)
+        }),
+    }];
+    if let Some((stack, traces)) = stack {
+        let (name, color) = stack.tab_name();
+        tabs.push(contents::ExtraTab {
+            key: "stack",
+            name,
+            color,
+            content: Box::new(move |resources| stack.table(resources, handles, traces)),
+        });
+    }
+    tabs
+}
+
+/// `HarbormasterUIEventListener`'s status list: the buildable, then each
+/// build with the links of its targets' artifacts.
+fn build_status_list(
+    resources: &mut Resources,
+    builds: &crate::harbormaster::revision::BuildStatus,
+) -> String {
+    let mut items = vec![StatusItem {
+        icon: Some((
+            format!("{} {}", builds.status.icon, builds.status.color),
+            Some(builds.status.name.clone()),
+        )),
+        target: format!(
+            "<strong><a href=\"/B{id}\">Buildable {id}</a></strong>",
+            id = builds.buildable_id
+        ),
+        note: None,
+        highlighted: false,
+    }];
+    for build in &builds.builds {
+        // `renderHandle()`.
+        let target = match &build.uri {
+            Some(uri) => phutil_tag(
+                "a",
+                &Attrs::new().with("href", uri).with("class", "phui-handle"),
+                Some(&escape(&build.name)),
+            ),
+            None => build.link_html.clone(),
+        };
+        items.push(StatusItem {
+            icon: Some((
+                format!("{} {}", build.status.icon, build.status.color),
+                Some(build.status.name.clone()),
+            )),
+            target,
+            note: (!build.links_html.is_empty()).then(|| build.links_html.join(" \u{b7} ")),
+            highlighted: false,
+        });
+    }
+    layout::status_list(resources, &items)
+}
+
+/// Whether the unit tests of the builds of `diff` report coverage
+/// (`loadCoverageMap()`), which the table of contents would show.
+async fn has_coverage<S: WebState>(state: &S, diff: &Phid) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} m JOIN {} t ON m.buildTargetPHID = t.phid \
+           JOIN {} b ON t.buildPHID = b.phid JOIN {} a ON b.buildablePHID = a.phid \
+         WHERE a.buildablePHID = ? AND m.properties LIKE '%\"coverage\"%' LIMIT 1",
+        database.table("harbormaster", "harbormaster_buildunitmessage"),
+        database.table("harbormaster", "harbormaster_buildtarget"),
+        database.table("harbormaster", "harbormaster_build"),
+        database.table("harbormaster", "harbormaster_buildable"),
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(diff.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .is_some())
+}
+
+/// `loadHistoryDiffStatus()`: the diffs whose builds have failed or broken
+/// unit tests.
+async fn broken_diffs<S: WebState>(
+    state: &S,
+    diffs: &[DiffRow],
+) -> Result<std::collections::HashSet<Phid>, PageError> {
+    if diffs.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT DISTINCT a.buildablePHID FROM {} m JOIN {} t ON m.buildTargetPHID = t.phid \
+           JOIN {} b ON t.buildPHID = b.phid JOIN {} a ON b.buildablePHID = a.phid \
+         WHERE a.buildablePHID IN ({}) AND m.result IN ('fail', 'broken')",
+        database.table("harbormaster", "harbormaster_buildunitmessage"),
+        database.table("harbormaster", "harbormaster_buildtarget"),
+        database.table("harbormaster", "harbormaster_build"),
+        database.table("harbormaster", "harbormaster_buildable"),
+        phab_db::placeholders(diffs.len()),
+    );
+    let found = phab_db::bind_all(
+        phab_db::sqlx::query(&sql),
+        diffs.iter().map(|diff| diff.phid.as_str()),
+    )
+    .fetch_all(database.pool())
+    .await
+    .map_err(DbError::from)?;
+    found
+        .iter()
+        .map(|row| Ok(Phid::new(rows::text(row, "buildablePHID")?)))
+        .collect::<Result<_, DbError>>()
+        .map_err(PageError::from)
 }
 
 #[cfg(test)]
