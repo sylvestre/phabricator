@@ -4353,7 +4353,7 @@ measured; a broken PNG, a GIF whose first image is smaller and a progressive JPE
 timelines, the detach dialog as a page) the same as PHP's; `ajax-compare.py` over
 `parity/ajax/file-*.json` as alice and admin: no difference (`file-detach` 7 / 5 / 0;
 `file-documents`, `file-notebooks` and `file-uploads` are all left to PHP on today's dump: the
-files they name, F32, F41 and the notebooks F149 to F155, are not in it).
+files they name, F32, F41 and the notebooks F149 to F153, are not in it).
 `SECURITY_REVIEW.md`: "Ajouts du 20 décembre".
 
 `parity-all.sh fab80 fab81 fab82`: `parity/writes/` 841 / 108 / 1 (950 scenarios, verdicts ==
