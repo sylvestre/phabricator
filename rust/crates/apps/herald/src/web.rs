@@ -335,6 +335,41 @@ pub async fn webhooks(
         .collect()
 }
 
+/// The webhooks with these PHIDs, in no particular order.
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn webhooks_by_phid(
+    database: &Database,
+    phids: &[Phid],
+) -> Result<Vec<WebhookRow>, DbError> {
+    if phids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sql = format!(
+        "SELECT id, phid, name, webhookURI, viewPolicy, status FROM {} WHERE phid IN ({})",
+        database.table("herald", "herald_webhook"),
+        phab_db::placeholders(phids.len()),
+    );
+    let query = phab_db::sqlx::query(&sql);
+    phab_db::bind_all(query, phids.iter().map(Phid::as_str))
+        .fetch_all(database.pool())
+        .await?
+        .iter()
+        .map(|row| {
+            Ok(WebhookRow {
+                id: rows::int(row, "id")?,
+                phid: Phid::new(rows::text(row, "phid")?),
+                name: rows::text(row, "name")?,
+                webhook_uri: rows::text(row, "webhookURI")?,
+                view_policy: rows::text(row, "viewPolicy")?,
+                status: rows::text(row, "status")?,
+            })
+        })
+        .collect()
+}
+
 /// A transcript with its details, decoded.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transcript {
