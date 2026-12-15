@@ -1,7 +1,8 @@
-//! `/F<id>` and `/file/view/<id>/` in the Phabricator style:
-//! `PhabricatorFileViewController` as
-//! PHP renders it, in its order. The file's content is the first view of
-//! `PhabricatorFileDocumentRenderingEngine::newDocumentView()`, with the
+//! `/F<id>[$<lines>]` and `/file/view/<id>/[<engine>/][$<lines>]` in the
+//! Phabricator style: `PhabricatorFileViewController` as
+//! PHP renders it, in its order. The file's content is the view of
+//! `PhabricatorFileDocumentRenderingEngine::newDocumentView()` the engine
+//! key selects (the first one otherwise), its lines highlighted, with the
 //! "View Options" of every document engine which can render the file
 //! (`PhabricatorDocumentEngine::getEnginesForRef()`); then the "File
 //! Metadata" box with its "Details" and "Attached" tabs, the empty timeline
@@ -34,14 +35,14 @@ use super::search::{ENGINE, FILES};
 use super::{APPLICATION, load_visible};
 use crate::diff_html::escape;
 use crate::error::PageError;
-use crate::harbormaster::{Scope, method_error};
+use crate::harbormaster::{PhuiTimeline, Scope, TimelineTitle, method_error};
 use crate::hovercard::Handle;
 use crate::object_curtain::{self, ObjectCurtain};
 use crate::phui::comment::{self, CommentActions, CommentForm, tokenizer_action};
 use crate::phui::layout::{self, Tab, Table};
 use crate::phui::page::{self, Chrome, Page};
 use crate::phui::views::{Action, Button, Crumb, Header, Icon, ObjectBox, property_list};
-use crate::phui::{Attrs, Resources, div, phutil_tag, timeline};
+use crate::phui::{Attrs, Resources, div, phutil_tag};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -350,15 +351,55 @@ fn engines_for(kind: &Kind) -> Vec<Engine> {
     engines
 }
 
-/// `newDocument()` of the engine shown first, for the engines Rust
-/// renders: the image, audio, video and void engines (the hexdump engine
-/// never comes first, after the void one).
+/// What the request selects: `getSelectedDocumentEngineKey()` and
+/// `getSelectedLineRange()`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Selection<'a> {
+    /// The engine key of `/file/view/<id>/<key>/`.
+    pub(crate) engine: Option<&'a str>,
+    /// The first and last lines of `$<lines>`, as PHP clamps them.
+    pub(crate) lines: Option<(u64, u64)>,
+}
+
+/// `AphrontRequest::parseURILineRange($range, 1000)` of the `lines` of a
+/// route (`\d+(-\d+)?`): `None` for no range (a zero discards it), and an
+/// error for numbers PHP's `(int)` would clamp.
+pub(crate) fn parse_lines(range: &str) -> Result<Option<(u64, u64)>, PageError> {
+    let mut values = Vec::new();
+    for value in range.splitn(2, '-') {
+        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(PageError::NotFound);
+        }
+        let value: u64 = value
+            .parse()
+            .ok()
+            .filter(|value| i64::try_from(*value).is_ok())
+            .ok_or(PageError::Fallback("line numbers PHP clamps"))?;
+        if value == 0 {
+            return Ok(None);
+        }
+        values.push(value);
+    }
+    let (mut first, mut last) = match values[..] {
+        [first] => (first, first),
+        [first, last] => (first, last),
+        _ => return Err(PageError::NotFound),
+    };
+    if last < first {
+        std::mem::swap(&mut first, &mut last);
+    }
+    Ok(Some((first, last.min(first + 1000))))
+}
+
+/// `newDocument()` of the selected engine, for the engines Rust renders:
+/// the image, audio, video, void, hexdump and source engines.
 fn document(
     resources: &mut Resources,
     engine: Engine,
     kind: &Kind,
-    (file, config): (&File, &Config),
+    (file, config, data): (&File, &Config, &[u8]),
     source_text: Option<&SourceText>,
+    lines: Option<(u64, u64)>,
 ) -> Result<String, PageError> {
     // `shouldRenderAsync()`: the notebook loads later.
     if engine == Engine::Jupyter {
@@ -418,10 +459,29 @@ fn document(
         // `newTextDocumentContent()`, without an encoding message.
         Engine::Source => {
             let text = source_text.ok_or(PageError::Fallback("text Rust didn't highlight"))?;
-            let view = crate::phui::source::render(resources, &text.lines, None);
+            let view = crate::phui::source::render_highlighted(resources, &text.lines, None, lines);
             format!("{}{}", text.messages, div("document-engine-text", &view))
         }
-        Engine::Hexdump | Engine::Pdf | Engine::Remarkup | Engine::Json => {
+        // `PhabricatorHexdumpDocumentEngine`: the first bytes of the larger
+        // files.
+        Engine::Hexdump => {
+            let limit = engine.byte_limit().unwrap_or(u64::MAX);
+            let shown = &data[..data.len().min(usize::try_from(limit).unwrap_or(usize::MAX))];
+            let mut markup = String::new();
+            if !engine.can_render_complete(kind) {
+                markup.push_str(&div(
+                    "document-engine-error",
+                    &escape(&format!(
+                        "This document is too large to be completely rendered inline. The \
+                         first {} bytes are shown.",
+                        files::group_thousands(limit)
+                    )),
+                ));
+            }
+            markup.push_str(&super::document::hexdump(shown));
+            markup
+        }
+        Engine::Pdf | Engine::Remarkup | Engine::Json => {
             return Err(PageError::Fallback("a document engine Rust doesn't run"));
         }
         Engine::Jupyter => unreachable!("rendered later"),
@@ -438,18 +498,27 @@ fn loading(resources: &mut Resources, engine: Engine) -> String {
     div("document-engine-loading", &format!("{spinner}{text}"))
 }
 
-/// `newDocumentView()`: the "View Options" and the first engine's
+/// The engine `newDocumentView()` shows: the selected one, if it can
+/// render the file, or the first.
+fn selected_engine(kind: &Kind, key: Option<&str>) -> Result<Engine, PageError> {
+    let engines = engines_for(kind);
+    key.and_then(|key| engines.iter().find(|engine| engine.key() == key))
+        .or_else(|| engines.first())
+        .copied()
+        .ok_or(PageError::Fallback("files no engine renders"))
+}
+
+/// `newDocumentView()`: the "View Options" and the selected engine's
 /// document, in a box whose header renders later.
 fn document_box(
     resources: &mut Resources,
-    (file, config): (&File, &Config),
+    (file, config, data): (&File, &Config, &[u8]),
     kind: &Kind,
     source: Option<&SourceText>,
+    selection: Selection<'_>,
 ) -> Result<ObjectBox<'static>, PageError> {
     let engines = engines_for(kind);
-    let engine = *engines
-        .first()
-        .ok_or(PageError::Fallback("files no engine renders"))?;
+    let engine = selected_engine(kind, selection.engine)?;
     let mut views = Vec::new();
     for candidate in &engines {
         let Some(label) = candidate.label() else {
@@ -472,7 +541,14 @@ fn document_box(
     }
     let viewport_id = resources.unique_id();
     let control_id = resources.unique_id();
-    let content = document(resources, engine, kind, (file, config), source)?;
+    let content = document(
+        resources,
+        engine,
+        kind,
+        (file, config, data),
+        source,
+        selection.lines,
+    )?;
     // An engine which can blame loads it next (`'next' => 'blame'`), and
     // the notebooks render next.
     let behavior = if engine == Engine::Jupyter {
@@ -488,7 +564,36 @@ fn document_box(
         &Attrs::new().with("id", &viewport_id),
         Some(&content),
     );
-    let meta = json!({
+    let meta = view_options(&viewport_id, engine, &views);
+    let mut button = Button {
+        tag: "a",
+        text: Some("View Options".to_owned()),
+        icon: Some(Icon::new("fa-file-image-o")),
+        color: Some("grey"),
+        dropdown: true,
+        ..Button::default()
+    };
+    button.view.id = Some(control_id);
+    button.view.metadata = Some(meta);
+    button
+        .view
+        .sigils
+        .push("document-engine-view-dropdown".to_owned());
+    let mut document_box = ObjectBox::new();
+    document_box.background = Some("phui-box-blue-property".to_owned());
+    document_box.header = Some(Header {
+        icon: Some(engine.icon().to_owned()),
+        action_links: vec![button],
+        ..Header::new(file.name.clone())
+    });
+    document_box.children = Box::new(move |_| viewport.clone());
+    Ok(document_box)
+}
+
+/// The metadata of the "View Options" button: the views and the settings
+/// of the selected engine.
+fn view_options(viewport_id: &str, engine: Engine, views: &[Value]) -> Value {
+    json!({
         "viewportID": viewport_id,
         "viewKey": engine.key(),
         "views": views,
@@ -520,30 +625,56 @@ fn document_box(
                 "X": "Not Reachable",
             }],
         },
-    });
-    let mut button = Button {
-        tag: "a",
-        text: Some("View Options".to_owned()),
-        icon: Some(Icon::new("fa-file-image-o")),
-        color: Some("grey"),
-        dropdown: true,
-        ..Button::default()
+    })
+}
+
+/// `getTitle()` of the file's transactions Rust renders: the name and the
+/// alternate text (`PhabricatorFileNameTransaction`,
+/// `PhabricatorFileAltTextTransaction`); the others, comments (refused by
+/// [`PhuiTimeline`]) and files made by the edit form go to PHP.
+fn title(
+    transaction: &phab_app_harbormaster::web::Transaction,
+) -> Result<Option<TimelineTitle>, PageError> {
+    if transaction.metadata_flag("core.create") {
+        return Err(PageError::Fallback("files created by their edit form"));
+    }
+    // `renderValue()`.
+    let value = |value: &Value| match value {
+        Value::Null => Ok("<span class=\"phui-timeline-value\"></span>".to_owned()),
+        Value::String(text) => Ok(format!(
+            "<span class=\"phui-timeline-value\">{}</span>",
+            escape(text)
+        )),
+        _ => Err(PageError::Fallback("an unusual file transaction")),
     };
-    button.view.id = Some(control_id);
-    button.view.metadata = Some(meta);
-    button
-        .view
-        .sigils
-        .push("document-engine-view-dropdown".to_owned());
-    let mut document_box = ObjectBox::new();
-    document_box.background = Some("phui-box-blue-property".to_owned());
-    document_box.header = Some(Header {
-        icon: Some(engine.icon().to_owned()),
-        action_links: vec![button],
-        ..Header::new(file.name.clone())
-    });
-    document_box.children = Box::new(move |_| viewport.clone());
-    Ok(document_box)
+    let nonempty = |value: &Value| value.as_str().is_some_and(|text| !text.is_empty());
+    let (old, new) = (&transaction.old_value, &transaction.new_value);
+    let text = match transaction.transaction_type.as_str() {
+        "file:name" => format!(
+            " updated the name for this file from \"{}\" to \"{}\".",
+            value(old)?,
+            value(new)?
+        ),
+        "file:alt" if !nonempty(old) => {
+            format!(" set the alternate text for this file to {}.", value(new)?)
+        }
+        "file:alt" if !nonempty(new) => format!(
+            " removed the alternate text for this file (was {}).",
+            value(old)?
+        ),
+        "file:alt" => format!(
+            " changed the alternate text for this file from {} to {}.",
+            value(old)?,
+            value(new)?
+        ),
+        _ => return Err(PageError::Fallback("a file transaction not ported")),
+    };
+    Ok(Some(TimelineTitle {
+        text,
+        icon: "fa-pencil",
+        color: None,
+        discard_object: false,
+    }))
 }
 
 /// `getPolicy(CAN_VIEW)` of a file, and the icon and short name of the
@@ -735,6 +866,7 @@ pub(crate) async fn render<S: WebState>(
     headers: &HeaderMap,
     id: i64,
     query: Option<&str>,
+    selection: Selection<'_>,
 ) -> Result<Response, PageError> {
     if let Some(reason) = page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
@@ -762,9 +894,14 @@ pub(crate) async fn render<S: WebState>(
     if details.ttl.is_some() || file.is_partial {
         return Err(PageError::Fallback("temporary and partial files"));
     }
-    if files::has_transactions(database, &phid).await? {
-        return Err(PageError::Fallback("a file with a timeline"));
-    }
+    let transactions = phab_app_harbormaster::web::transactions(
+        database,
+        phab_app_harbormaster::web::TransactionTable::File,
+        &phid,
+    )
+    .await?;
+    let scope = Scope::new(state, viewer);
+    let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, title).await?;
     let attachments = load_attachments(state, viewer, &file).await?;
     let storage = Storage::load(database, phid.as_str())
         .await
@@ -775,10 +912,9 @@ pub(crate) async fn render<S: WebState>(
     }
     let data = storage.load_data(database).await.map_err(method_error)?;
     let kind = Kind::of(&file, config, &data[..data.len().min(SNIPPET_LENGTH)])?;
-    // The source engine highlights text with Pygments, when it shows
-    // first.
-    let source = if engines_for(&kind).first() == Some(&Engine::Source) {
-        let (name, config) = (file.name.clone(), config.clone());
+    // The source engine highlights text with Pygments, when it shows.
+    let source = if selected_engine(&kind, selection.engine)? == Engine::Source {
+        let (name, config, data) = (file.name.clone(), config.clone(), data.clone());
         Some(
             tokio::task::spawn_blocking(move || SourceText::new(&name, &data, &config))
                 .await
@@ -816,7 +952,13 @@ pub(crate) async fn render<S: WebState>(
     // `setTransactionTimeline()` the comment its own.
     let action_list_id = resources.unique_id();
     let comment_id = resources.unique_id();
-    let document_box = document_box(&mut resources, (&file, config), &kind, source.as_ref())?;
+    let document_box = document_box(
+        &mut resources,
+        (&file, config, &data),
+        &kind,
+        source.as_ref(),
+        selection,
+    )?;
 
     // `PHUITwoColumnView`: the main column, the curtain, then the header.
     let mut main = document_box.render(&mut resources);
@@ -855,13 +997,7 @@ pub(crate) async fn render<S: WebState>(
         )
     });
     main.push_str(&metadata_box.render(&mut resources));
-    main.push_str(&timeline::render(
-        &mut resources,
-        &chrome,
-        &[],
-        &json!([]),
-        false,
-    ));
+    main.push_str(&timeline.render_terminated(&mut resources, &chrome, &phid, false)?);
     // `renderCommentPanel()`: the author changes the subscribers; the
     // actions render with the form.
     let comment_actions = can_edit.then(|| {
@@ -996,6 +1132,19 @@ pub(crate) async fn render<S: WebState>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_ranges_are_parsed_as_php_parses_them() {
+        assert_eq!(parse_lines("7").unwrap(), Some((7, 7)));
+        assert_eq!(parse_lines("9-3").unwrap(), Some((3, 9)));
+        assert_eq!(parse_lines("0").unwrap(), None);
+        assert_eq!(parse_lines("4-0").unwrap(), None);
+        assert_eq!(parse_lines("2-5000").unwrap(), Some((2, 1002)));
+        assert!(matches!(
+            parse_lines("99999999999999999999"),
+            Err(PageError::Fallback(_))
+        ));
+    }
 
     fn kind(viewable: bool, image: bool, byte_size: u64) -> Kind {
         Kind {

@@ -656,3 +656,51 @@ async fn uploads_chunks() {
 
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn measures_images_as_gd() {
+    let Some((test_db, context)) = setup(8_388_608).await else {
+        return;
+    };
+    let Some(_) = mime_command() else {
+        test_db.drop_databases().await;
+        return;
+    };
+    // A 1x1 GIF, then the same with a screen of 2x2, whose first image
+    // doesn't cover it: GD measures that one too, but Rust leaves it to PHP.
+    let gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\
+                \x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+    let phid = answer(
+        &context,
+        "file.upload",
+        json!({"data_base64": base64(gif), "name": "pixel.gif"}),
+    )
+    .await;
+    let phid = phid.as_str().expect("a PHID").to_owned();
+    let hash = phab_app_files::storage::content_hash(gif);
+    assert_eq!(
+        file_row(&test_db, &phid).await,
+        format!(
+            "pixel.gif | image/gif | {} | blob | raw | PHID-USER-bob | {hash} | \
+             {{\"storage\":[],\"integrity\":\"{}\",\"width\":1,\"height\":1}} | NULL | 1 | \
+             users | 0 | {NOW} | 20 | 20",
+            gif.len(),
+            integrity(gif)
+        )
+    );
+    let mut partial = gif.to_vec();
+    partial[6] = 2;
+    partial[8] = 2;
+    let response = call(
+        &context,
+        true,
+        "file.upload",
+        json!({"data_base64": base64(&partial)}),
+    )
+    .await;
+    assert!(
+        matches!(response, Response::Fallback(reason) if reason.contains("GD")),
+        "{response:?}"
+    );
+    test_db.drop_databases().await;
+}

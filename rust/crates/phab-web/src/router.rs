@@ -456,6 +456,18 @@ fn file_routes<S: WebState>() -> Router<Arc<S>> {
         .route("/file/info/{phid}/", routing::get(files::info::<S>))
         .route("/file/view/{id}/", routing::get(files::view::<S>))
         .route(
+            "/file/view/{id}/{tail}",
+            routing::get(files::view_selected::<S>),
+        )
+        .route(
+            "/file/view/{id}/{engine}/",
+            routing::get(files::view_selected::<S>),
+        )
+        .route(
+            "/file/view/{id}/{engine}/{tail}",
+            routing::get(files::view_selected::<S>),
+        )
+        .route(
             "/file/transforms/{id}/",
             crate::system::read_only(files::transforms::<S>),
         )

@@ -2,8 +2,9 @@
 //! (`FileUploadHashConduitAPIMethod`).
 //!
 //! Ported: files with the content of a stored file (whatever its engine),
-//! and new data stored in MySQL. Left to PHP: other engines, encryption,
-//! images (PHP measures them), MIME types without `PHAB_MIME_COMMAND`, and
+//! and new data stored in MySQL, images with the dimensions GD measures
+//! (`image.rs`). Left to PHP: other engines, encryption, images Rust can't
+//! prove GD measures the same, MIME types without `PHAB_MIME_COMMAND`, and
 //! names or policies which are not strings.
 
 use std::sync::Arc;

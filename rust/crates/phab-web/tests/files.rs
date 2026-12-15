@@ -846,6 +846,30 @@ async fn curtain_dialogs(test_db: &TestDatabase) {
         header_value(&response, FALLBACK_HEADER),
         Some("invalid CSRF tokens")
     );
+    // PHP's workflow: users' links show their availability (PHP's); the
+    // confirmed post goes to PHP.
+    assert_eq!(
+        fallback(
+            test_db,
+            "/file/ui/detach/PHID-USER-alice/PHID-FILE-1/?__wflow__=true&__ajax__=true",
+            &[("cookie", ALICE)]
+        )
+        .await,
+        "files attached to users"
+    );
+    let mut workflow = form.to_vec();
+    workflow.extend([("__wflow__", "true"), ("__ajax__", "true")]);
+    let response = post_form(
+        test_db,
+        "/file/ui/detach/PHID-USER-alice/PHID-FILE-1/",
+        ALICE,
+        &workflow,
+    )
+    .await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("files attached to users")
+    );
 
     let path = "/file/ui/curtain/attach/PHID-USER-alice/PHID-FILE-3/";
     let dialog = page(test_db, path, ALICE).await;

@@ -1714,12 +1714,24 @@ impl<'a> PhuiTimeline<'a> {
         })
     }
 
-    /// The titles render, then the timeline (`buildEvents()`).
+    /// The titles render, then the timeline (`buildEvents()`), which
+    /// terminates.
     pub(crate) fn render(
         &self,
         resources: &mut Resources,
         chrome: &Chrome,
         object: &Phid,
+    ) -> Result<String, PageError> {
+        self.render_terminated(resources, chrome, object, true)
+    }
+
+    /// [`Self::render()`], with `setShouldTerminate()` as given.
+    pub(crate) fn render_terminated(
+        &self,
+        resources: &mut Resources,
+        chrome: &Chrome,
+        object: &Phid,
+        terminate: bool,
     ) -> Result<String, PageError> {
         let mut events = Vec::new();
         for group in &self.groups {
@@ -1758,7 +1770,7 @@ impl<'a> PhuiTimeline<'a> {
             chrome,
             &events,
             &json!([]),
-            true,
+            terminate,
         ))
     }
 }

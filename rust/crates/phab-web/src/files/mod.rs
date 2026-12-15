@@ -44,7 +44,7 @@ pub(crate) use document::{ajax_markup as document_ajax_markup, document};
 pub(crate) use edit::edit;
 pub(crate) use iconset::select as iconset_select;
 pub(crate) use lightbox::thread;
-pub(crate) use page::render as render_phabricator;
+pub(crate) use page::{Selection, parse_lines, render as render_phabricator};
 pub(crate) use transforms::transforms;
 pub(crate) use upload::{drop_upload, upload, upload_dialog};
 pub(crate) use xform::xform;
@@ -92,6 +92,27 @@ pub(crate) fn parse_monogram(monogram: &str) -> Option<i64> {
         return None;
     }
     digits.parse().ok()
+}
+
+/// `/F<id>$<lines>`: the ID, and the lines when the route has them
+/// (`\$(?P<lines>\d+(?:-\d+)?)`).
+pub(crate) fn parse_monogram_with_lines(monogram: &str) -> Option<(i64, Option<&str>)> {
+    match monogram.split_once('$') {
+        None => parse_monogram(monogram).map(|id| (id, None)),
+        Some((head, lines)) => {
+            let id = parse_monogram(head)?;
+            is_line_range(lines).then_some((id, Some(lines)))
+        }
+    }
+}
+
+/// Whether `text` is a route's line range, `\d+(-\d+)?`.
+fn is_line_range(text: &str) -> bool {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    match text.split_once('-') {
+        None => digits(text),
+        Some((first, last)) => digits(first) && digits(last),
+    }
 }
 
 /// How the page shows the file itself.
@@ -221,9 +242,68 @@ pub(crate) async fn view<S: WebState>(
     uri: Uri,
 ) -> Result<Response, PageError> {
     if style == Style::Phabricator {
-        return page::render(state.as_ref(), &viewer, &headers, id, query.as_deref()).await;
+        let selection = page::Selection::default();
+        return page::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            id,
+            query.as_deref(),
+            selection,
+        )
+        .await;
     }
     Ok(show(state, viewer, id, uri).await?.into_response())
+}
+
+/// `GET /file/view/<id>/$<lines>`, `/file/view/<id>/<engine>/` and
+/// `/file/view/<id>/<engine>/$<lines>`: the file's page with an engine
+/// selected or lines highlighted, in the Phabricator style only.
+pub(crate) async fn view_selected<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
+    Path(parts): Path<Vec<(String, String)>>,
+    RawQuery(query): RawQuery,
+) -> Result<Response, PageError> {
+    let part = |name: &str| {
+        parts
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    };
+    let id = part("id")
+        .and_then(|id| parse_monogram(&format!("F{id}")))
+        .ok_or(PageError::Fallback("file IDs PHP's route doesn't match"))?;
+    // The route's last part without a slash is the lines.
+    let lines = match part("tail") {
+        Some(tail) => Some(
+            tail.strip_prefix('$')
+                .filter(|lines| is_line_range(lines))
+                .ok_or(PageError::Fallback("paths PHP's route doesn't match"))?,
+        ),
+        None => None,
+    };
+    let engine = part("engine");
+    if style != Style::Phabricator {
+        return Err(PageError::Fallback(
+            "engine keys and lines in the modern style",
+        ));
+    }
+    let selection = page::Selection {
+        engine,
+        lines: lines.map(page::parse_lines).transpose()?.flatten(),
+    };
+    page::render(
+        state.as_ref(),
+        &viewer,
+        &headers,
+        id,
+        query.as_deref(),
+        selection,
+    )
+    .await
 }
 
 /// The file the viewer can see with this PHID, unless it was deleted.

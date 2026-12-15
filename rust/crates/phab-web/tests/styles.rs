@@ -594,7 +594,7 @@ async fn project_profiles_render_in_both_styles() {
                viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
                newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
              ('PHID-XACT-PROJ-create1', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
-               '{BOB_PHID}', NULL, 0, 'core:create', 'null', 'true', '{{}}', '{{}}', 1, 1), \
+               '{BOB_PHID}', NULL, 0, 'core:create', 'null', 'true', '{{\"source\":\"web\"}}', '{{}}', 1, 1), \
              ('PHID-XACT-PROJ-name0001', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
                '{BOB_PHID}', NULL, 0, 'project:name', 'null', '\"Alpha <i>\"', '{{}}', '{{}}', \
                1, 1); \
@@ -3413,6 +3413,39 @@ async fn file_pages_render_in_both_styles() {
         ],
     )
     .await;
+    // Its "Detach File" dialog, as a page under the Files crumb.
+    assert_page_contains(
+        &test_db,
+        "/file/ui/detach/PHID-DREV-one/PHID-FILE-attached/",
+        &[
+            "<p class=\"aphront-dialog-view-paragraph\">Detach the file <strong>",
+            "</strong> from the object <strong>",
+            ">Detach File</button>",
+            r#"<span class="phui-crumb-name"> Files</span>"#,
+        ],
+    )
+    .await;
+    // The same dialog in PHP's workflow.
+    let response = get(
+        &test_db,
+        "/file/ui/detach/PHID-DREV-one/PHID-FILE-attached/?__wflow__=true&__ajax__=true\
+         &__metablock__=2",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = text(response).await;
+    assert!(
+        answer.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":"),
+        "{answer}"
+    );
+    assert!(
+        answer.contains(
+            "Detach the file \\u003cstrong\\u003e\\u003ca href=\\\"\\/F5\\\" \
+             class=\\\"phui-handle\\\"\\u003eF5: attached.bin"
+        ),
+        "{answer}"
+    );
     // Her own file: she edits it and changes its subscribers.
     assert_both_styles(
         &test_db,
@@ -3457,6 +3490,39 @@ async fn file_pages_render_in_both_styles() {
         ),
         "{page}"
     );
+    // Lines highlighted, the first the line linker's anchor; a zero
+    // discards the range.
+    for path in ["/F8$1", "/file/view/8/$1-1", "/file/view/8/source/$1"] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = text(response).await;
+        assert!(
+            page.contains(
+                "<tr class=\"phabricator-source-highlight\" id=\"phabricator-line-linker-anchor\">\
+                 <th class=\"phabricator-source-line\"><a data-n=\"1\"></a></th>"
+            ),
+            "{path}: {page}"
+        );
+    }
+    let page = text(get(&test_db, "/F8$0-1", Some(ALICE)).await).await;
+    assert!(!page.contains("phabricator-source-highlight"), "{page}");
+    // Another engine selected; an unknown one shows the first.
+    let page = text(get(&test_db, "/file/view/8/hexdump/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(
+            "<div class=\"document-engine-hexdump PhabricatorMonospaced\">00000000  61 20 3c 62 3e 0a"
+        ),
+        "{page}"
+    );
+    assert!(page.contains("fa-microchip"), "{page}");
+    let page = text(get(&test_db, "/file/view/8/nope/", Some(ALICE)).await).await;
+    assert!(
+        page.contains("<div class=\"document-engine-text\">"),
+        "{page}"
+    );
+    // The modern style leaves them to PHP.
+    let response = get(&test_db, "/F8$1", Some(ALICE_MODERN)).await;
+    assert_eq!(fallback_reason(&response), "lines in the modern style");
     // The source engine's standalone page shows the same view.
     assert_page_contains(
         &test_db,
@@ -3472,6 +3538,55 @@ async fn file_pages_render_in_both_styles() {
         ],
     )
     .await;
+    // A timeline of name and alternate text changes; other transactions
+    // and files made by the edit form go to PHP.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_file`.file_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-FILE-n', '{ALICE_PHID}', 'PHID-FILE-source', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'file:name', '\"notes.txt\"', '\"notes <b>.zzz\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 1, 1), \
+             ('PHID-XACT-FILE-a', '{ALICE_PHID}', 'PHID-FILE-source', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'file:alt', 'null', '\"a & b\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 2, 2), \
+             ('PHID-XACT-FILE-r', '{ALICE_PHID}', 'PHID-FILE-source', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'file:alt', '\"a & b\"', '\"\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 3, 3), \
+             ('PHID-XACT-FILE-c', '{ALICE_PHID}', 'PHID-FILE-blob', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'core:create', 'null', 'true', '{{\"source\":\"web\"}}', \
+               '{{\"core.create\":true}}', 1, 1), \
+             ('PHID-XACT-FILE-v', '{ALICE_PHID}', 'PHID-FILE-alice', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'core:view-policy', '\"users\"', '\"public\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 1, 1)"
+        ))
+        .await;
+    let response = get(&test_db, "/F8", Some(ALICE)).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{}",
+        fallback_reason(&response)
+    );
+    let page = text(response).await;
+    for title in [
+        " updated the name for this file from \"<span class=\"phui-timeline-value\">notes.txt\
+         </span>\" to \"<span class=\"phui-timeline-value\">notes &lt;b&gt;.zzz</span>\".",
+        " set the alternate text for this file to <span class=\"phui-timeline-value\">a &amp; \
+         b</span>.",
+        " removed the alternate text for this file (was <span class=\"phui-timeline-value\">a \
+         &amp; b</span>).",
+    ] {
+        assert!(page.contains(title), "{title}: {page}");
+    }
+    for (path, reason) in [
+        ("/F3", "files created by their edit form"),
+        ("/F6", "a file transaction not ported"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
     // A file archiving a build log the viewer can't see: the log isn't
     // listed.
     let response = get(&test_db, "/F7", Some(ALICE)).await;
@@ -3791,7 +3906,7 @@ async fn insert_commit_and_application_stories(test_db: &TestDatabase) {
                viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
                newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
              ('PHID-XACT-CMIT-merge', '{BOB_PHID}', 'PHID-CMIT-merge', 'public', \
-               '{BOB_PHID}', NULL, 0, 'audit:commit', 'null', '{merge}', '{{}}', '{{}}', 1, 1), \
+               '{BOB_PHID}', NULL, 0, 'audit:commit', 'null', '{merge}', '{{\"source\":\"web\"}}', '{{}}', 1, 1), \
              ('PHID-XACT-CMIT-readme', 'PHID-RIDT-alice', 'PHID-CMIT-readme', 'public', \
                'PHID-RIDT-alice', NULL, 0, 'audit:commit', 'null', '{readme}', '{{}}', '{{}}', \
                1, 1); \
@@ -3946,7 +4061,7 @@ async fn inline_comment_lists_render_in_the_phabricator_style() {
                oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
              (40, 'PHID-XACT-DREV-inline01', '{ALICE_PHID}', 'PHID-DREV-two', 'public', \
                '{ALICE_PHID}', 'PHID-XCMT-inline01', 1, 'differential:inline', 'null', 'null', \
-               '{{}}', '{{}}', 1, 1), \
+               '{{\"source\":\"web\"}}', '{{}}', 1, 1), \
              (41, 'PHID-XACT-DREV-inline02', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
                '{BOB_PHID}', 'PHID-XCMT-inline02', 1, 'differential:inline', 'null', 'null', \
                '{{}}', '{{}}', 1, 1); \

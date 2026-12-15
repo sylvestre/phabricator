@@ -1,0 +1,112 @@
+[
+ {
+  "name": "the detach dialog of a file attached to D1 (seed-dev-file-edits.py)",
+  "path": "/file/ui/detach/{D1}/{file:146}/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the detach dialog of a file attached to D1, in metadata block 4",
+  "path": "/file/ui/detach/{D1}/{file:146}/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "4"
+  }
+ },
+ {
+  "name": "the detach dialog of a file D1 references (seed-dev-file-edits.py)",
+  "path": "/file/ui/detach/{D1}/{file:145}/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the detach dialog of a file and a revision it isn't attached to",
+  "path": "/file/ui/detach/{D2}/{file:146}/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the detach dialog of a profile image and a revision it isn't attached to",
+  "path": "/file/ui/detach/{D1}/PHID-FILE-fm5c34wxzbuct5hw454h/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the detach dialog of a text file and an imported revision",
+  "path": "/file/ui/detach/{D9112}/{file:147}/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the detach dialog of a file attached to D1, posted as a form without its dialog field (PHP asks again)",
+  "path": "/file/ui/detach/{D1}/{file:146}/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__form__": "1",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "the detach dialog of a build log attached to its build (visible through it)",
+  "path": "/file/ui/detach/PHID-HMCL-6qvliah5not4f3uih6sd/PHID-FILE-fpussfnnrzknyahikh2r/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the detach dialog of a build log and another build",
+  "path": "/file/ui/detach/PHID-HMCL-coavy4td7bx6eomxtkz7/PHID-FILE-fpussfnnrzknyahikh2r/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the detach dialog of a favicon and alice",
+  "path": "/file/ui/detach/{@alice}/PHID-FILE-wmrlz4op55fwu2qvplii/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the detach dialog of an object which doesn't exist",
+  "path": "/file/ui/detach/PHID-DREV-doesnotexistxxxxxxxx/PHID-FILE-fm5c34wxzbuct5hw454h/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the detach dialog of a file which doesn't exist",
+  "path": "/file/ui/detach/{D1}/PHID-FILE-doesnotexistxxxxxxxx/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ }
+]

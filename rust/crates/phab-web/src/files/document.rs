@@ -101,7 +101,7 @@ fn pad(text: &str, width: usize) -> String {
 
 /// `PhabricatorHexdumpDocumentEngine::newDocumentContent()` of `data`,
 /// already cut to the limit.
-fn hexdump(data: &[u8]) -> String {
+pub(super) fn hexdump(data: &[u8]) -> String {
     let hex = |bytes: &[u8]| {
         bytes
             .iter()

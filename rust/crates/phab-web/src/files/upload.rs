@@ -16,7 +16,8 @@
 //! Left to PHP (`421`, before writing): requests without a valid CSRF
 //! token (PHP throws), read-only installs, parameters of unusual types,
 //! what the methods leave to PHP or refuse (PHP's Ajax error), which
-//! includes images (PHP measures them) and storage other than MySQL; posts
+//! includes images Rust can't prove GD measures as it does (PNG, GIF and
+//! JPEG files only, `phab_app_files::image`) and storage other than MySQL; posts
 //! of the upload form without a file, with an empty file or one larger
 //! than PHP's `upload_max_filesize` (2 MB), or which aren't plain
 //! multipart forms; the upload dialog itself (its form, which a workflow shows), and files of

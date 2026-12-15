@@ -4,8 +4,8 @@
 //! on top of it (`chunks`), with raw data.
 //!
 //! The local disk and S3 engines, encrypted storage (a default key in
-//! `keyring`) and files PHP would measure as images are left to PHP, which
-//! the checks here decide before anything is written.
+//! `keyring`) and images Rust can't measure as GD does (`image.rs`) are left
+//! to PHP, which the checks here decide before anything is written.
 
 use phab_conduit::{ApiRequest, MethodError};
 use phab_core::{Config, Phid, PhidType, hash, php, random};
@@ -555,13 +555,18 @@ pub async fn from_data(
         ))?;
         row.mime_type = Some(detected);
     }
-    // `updateDimensions()` measures images with GD.
-    if row
-        .mime_type
-        .as_deref()
-        .is_some_and(|mime| crate::is_viewable_image_type(config, mime))
+    // `updateDimensions()` measures images with GD, but not chunks.
+    if !row.is_chunk
+        && row
+            .mime_type
+            .as_deref()
+            .is_some_and(|mime| crate::is_viewable_image_type(config, mime))
     {
-        return Err(MethodError::Unsupported("measuring uploaded images"));
+        let (width, height) = crate::image::gd_dimensions(data).ok_or(MethodError::Unsupported(
+            "images Rust can't prove GD measures the same",
+        ))?;
+        row.metadata.insert("width".to_owned(), json!(width));
+        row.metadata.insert("height".to_owned(), json!(height));
     }
     Ok(Prepared::new(row, Some(data.to_vec())))
 }
