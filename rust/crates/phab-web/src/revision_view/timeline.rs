@@ -19,8 +19,9 @@
 //! to PHP.
 //!
 //! Left to PHP: more than a page of transactions, transaction types and titles not
-//! ported (custom fields, buildables, commits, edges other than projects,
-//! legacy actions), deleted or removed comments, silent, MFA and lock
+//! ported (custom fields, buildables, edges other than projects, mentions
+//! and commits, legacy actions), deleted or removed inline comments,
+//! silent, MFA and lock
 //! override transactions, inline comments on other diffs (moved forward by
 //! `PhabricatorInlineCommentAdjustmentEngine`), and transactions or
 //! comments with policies other than public or "All Users".
@@ -179,6 +180,109 @@ struct Transaction {
     date: i64,
     comment_version: i64,
     comment: Option<Comment>,
+    /// The commit of a closing by commit (`commitPHID`).
+    closing: ClosingCommit,
+}
+
+/// What [`resolve_closings()`] found of a closing's commit.
+#[derive(Debug, Clone, Default)]
+enum ClosingCommit {
+    /// Not loaded: not a closing by commit, or not resolved.
+    #[default]
+    Unresolved,
+    /// A commit the viewer can't see.
+    Hidden,
+    Visible(Closing),
+}
+
+/// The commit of a closing (`DifferentialRevisionCloseTransaction`), as
+/// `DiffusionCommitQuery` loads it with its identities: their display
+/// PHIDs (`getIdentityDisplayPHID()`).
+#[derive(Debug, Clone)]
+struct Closing {
+    commit: Phid,
+    author: Option<Phid>,
+    committer: Option<Phid>,
+}
+
+/// Loads the commits the closings by commit among `transactions` name, as
+/// the viewer.
+async fn resolve_closings<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    transactions: &mut [Transaction],
+) -> Result<(), PageError> {
+    let commit_of = |transaction: &Transaction| {
+        if transaction.kind != "differential.revision.close" {
+            return None;
+        }
+        transaction
+            .metadata("commitPHID")
+            .filter(|phid| phab_core::php::is_truthy(phid))
+            .map(|phid| phid.as_str().map(Phid::new))
+    };
+    let mut phids = Vec::new();
+    for transaction in transactions.iter() {
+        match commit_of(transaction) {
+            None => {}
+            Some(None) => return Err(PageError::Fallback("unusual commits of closings")),
+            Some(Some(phid)) => phids.push(phid),
+        }
+    }
+    if phids.is_empty() {
+        return Ok(());
+    }
+    let database = state.database();
+    let visible = phab_app_differential::commit::load_visible_by_phids(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        &phids,
+        state.now(),
+    )
+    .await
+    .map_err(super::internal)?;
+    let sql = format!(
+        "SELECT c.phid, a.phid AS author, a.currentEffectiveUserPHID AS authorUser,            m.phid AS committer, m.currentEffectiveUserPHID AS committerUser          FROM {} c LEFT JOIN {} a ON a.phid = c.authorIdentityPHID            LEFT JOIN {} m ON m.phid = c.committerIdentityPHID WHERE c.phid IN ({})",
+        database.table("repository", "repository_commit"),
+        database.table("repository", "repository_identity"),
+        database.table("repository", "repository_identity"),
+        phab_db::placeholders(phids.len())
+    );
+    let found = phab_db::bind_all(phab_db::sqlx::query(&sql), phids.iter().map(Phid::as_str))
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    let mut identities = HashMap::new();
+    for row in &found {
+        let display = |identity: &str, user: &str| -> Result<Option<Phid>, PageError> {
+            let identity = rows::opt_text(row, identity)?;
+            let user = rows::opt_text(row, user)?.filter(|user| !user.is_empty());
+            Ok(identity.map(|identity| Phid::new(user.unwrap_or(identity))))
+        };
+        identities.insert(
+            Phid::new(rows::text(row, "phid")?),
+            (
+                display("author", "authorUser")?,
+                display("committer", "committerUser")?,
+            ),
+        );
+    }
+    for transaction in transactions.iter_mut() {
+        if let Some(Some(commit)) = commit_of(transaction) {
+            transaction.closing = if visible.contains_key(&commit) {
+                let (author, committer) = identities.get(&commit).cloned().unwrap_or_default();
+                ClosingCommit::Visible(Closing {
+                    commit,
+                    author,
+                    committer,
+                })
+            } else {
+                ClosingCommit::Hidden
+            };
+        }
+    }
+    Ok(())
 }
 
 /// A transaction's comment (`DifferentialTransactionComment`).
@@ -192,8 +296,12 @@ struct Comment {
     length: i64,
     /// The index of the rendered comment in [`Timeline::markup`].
     markup: usize,
-    /// Deleted by its author (`isDeleted` 1, `getIsDeleted()`).
+    /// Deleted by its author or removed (`getIsDeleted()`: `isDeleted`
+    /// 1 or 2).
     deleted: bool,
+    /// Who removed it (`getIsRemoved()`, `isDeleted` 2): the comment
+    /// version's author.
+    removed_by: Option<Phid>,
 }
 
 impl Transaction {
@@ -217,6 +325,11 @@ impl Transaction {
         self.comment.as_ref().is_some_and(|comment| comment.deleted)
     }
 
+    /// Who removed the comment (`getIsRemoved()`).
+    fn removed_by(&self) -> Option<&Phid> {
+        self.comment.as_ref()?.removed_by.as_ref()
+    }
+
     /// `isCommentTransaction()`.
     fn is_comment(&self) -> bool {
         self.has_comment() || self.kind == "core:comment"
@@ -238,6 +351,7 @@ impl Transaction {
                 }
             }
             "differential:update" => 200,
+            "differential.revision.wrong" | "differential.builds.wrong" => 400,
             kind if ACTIONS.contains(&kind) => 300,
             _ => 100,
         }
@@ -246,6 +360,7 @@ impl Transaction {
     /// `getIcon()` and `getColor()`.
     fn icon(&self) -> Result<(&'static str, Option<&'static str>), PageError> {
         Ok(match self.kind.as_str() {
+            "core:comment" if self.removed_by().is_some() => ("fa-trash", Some("black")),
             "differential:inline" | "core:comment" => ("fa-comment", None),
             "core:view-policy" | "core:edit-policy" => ("fa-lock", None),
             "core:edge" => ("fa-link", None),
@@ -264,6 +379,10 @@ impl Transaction {
             "differential.revision.reject" => ("fa-times-circle-o", Some("red")),
             "differential.revision.plan" => ("fa-headphones", Some("red")),
             "differential.revision.abandon" => ("fa-plane", Some("indigo")),
+            "differential.revision.close" => ("fa-check", Some("indigo")),
+            "differential.revision.wrong" | "differential.builds.wrong" => {
+                ("fa-exclamation", Some("pink"))
+            }
             "harbormaster:buildable" => match self.new.as_str() {
                 Some("passed") => ("fa-check-circle", Some("green")),
                 Some("failed") => ("fa-times-circle", Some("red")),
@@ -376,7 +495,18 @@ fn title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
             transaction.phid
         )));
     }
-    if let Some(transcript) = transaction.metadata("herald:transcriptID")
+    // `DifferentialTransaction::renderExtraInformationLink()`: how a
+    // closing found its revision.
+    if transaction
+        .metadata("revisionMatchData")
+        .is_some_and(phab_core::php::is_truthy)
+    {
+        pieces.push(Piece::Text(" ".to_owned()));
+        pieces.push(Piece::Html(format!(
+            "<span class=\"phui-timeline-extra-information\"> \u{b7}  <a href=\"/differential/revision/closedetails/{}/\" data-sigil=\"workflow\">Explain Why</a></span>",
+            escape(transaction.phid.as_str())
+        )));
+    } else if let Some(transcript) = transaction.metadata("herald:transcriptID")
         && phab_core::php::is_truthy(transcript)
     {
         let transcript = phab_core::php::string_cast(transcript);
@@ -476,6 +606,21 @@ fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
                 Some(Value::String(text)) => text.parse().ok(),
                 _ => None,
             };
+            // `PhabricatorObjectMentionedByObjectEdgeType`: "mentioned this
+            // in", for the objects added. PHP hides it when the first one
+            // is policy filtered; Rust has no handle for it then, and the
+            // page goes to PHP.
+            if edge_type == Some(phab_db::edges::OBJECT_MENTIONED_BY_OBJECT) {
+                let (added, removed) = edge_changes(transaction)?;
+                if added.is_empty() || !removed.is_empty() {
+                    return Err(unsupported());
+                }
+                pieces.push(Piece::Link(author.clone()));
+                pieces.push(text(" mentioned this in "));
+                pieces.push(Piece::Links(added));
+                pieces.push(text("."));
+                return Ok(pieces);
+            }
             // The edge type's strings (`getTransactionAddString()`...), as
             // the US English translation words them.
             let (noun, nouns) = match edge_type {
@@ -485,6 +630,14 @@ fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
                 }
                 Some(phab_db::edges::REVISION_DEPENDED_ON_BY_REVISION) => {
                     ("a child revision", "child revisions")
+                }
+                // "edited commits, added X; removed Y." words it otherwise.
+                Some(phab_db::edges::REVISION_HAS_COMMIT) => {
+                    let (added, removed) = edge_changes(transaction)?;
+                    if !added.is_empty() && !removed.is_empty() {
+                        return Err(unsupported());
+                    }
+                    ("a commit", "commits")
                 }
                 _ => return Err(unsupported()),
             };
@@ -538,7 +691,10 @@ fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
         }
         "differential:update" => {
             if transaction.flag("isCommitUpdate") {
-                return Err(unsupported());
+                pieces.push(text(
+                    "This revision was automatically updated to reflect the committed changes.",
+                ));
+                return Ok(pieces);
             }
             let diff = transaction.new.as_str().ok_or_else(unsupported)?;
             pieces.push(Piece::Link(author.clone()));
@@ -577,6 +733,75 @@ fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
             simple(&mut pieces, " planned changes to this revision.");
         }
         "differential.revision.abandon" => simple(&mut pieces, " abandoned this revision."),
+        "differential.revision.close" => match &transaction.closing {
+            _ if transaction
+                .metadata("commitPHID")
+                .is_none_or(|phid| !phab_core::php::is_truthy(phid)) =>
+            {
+                simple(&mut pieces, " closed this revision.");
+            }
+            ClosingCommit::Unresolved => return Err(unsupported()),
+            ClosingCommit::Hidden => simple(&mut pieces, " closed this revision."),
+            ClosingCommit::Visible(closing) => {
+                pieces.push(text("Closed by commit "));
+                pieces.push(Piece::Plain(closing.commit.clone()));
+                match (&closing.author, &closing.committer) {
+                    (None, _) => pieces.push(text(".")),
+                    (Some(author), committer) => {
+                        pieces.push(text(" (authored by "));
+                        pieces.push(Piece::Plain(author.clone()));
+                        if let Some(committer) = committer.as_ref().filter(|c| *c != author) {
+                            pieces.push(text(", committed by "));
+                            pieces.push(Piece::Plain(committer.clone()));
+                        }
+                        pieces.push(text(")."));
+                    }
+                }
+            }
+        },
+        "differential.builds.wrong" => {
+            pieces.push(text(
+                "This revision was landed with ongoing or failed builds.",
+            ));
+        }
+        "core:inlinestate" => {
+            let (done, undone) = inline_state_counts(transaction).ok_or_else(unsupported)?;
+            let count = |count: usize, one: &str, many: &str| -> Result<String, PageError> {
+                // `PhutilNumber` groups the thousands.
+                match count {
+                    0 => Ok(String::new()),
+                    1 => Ok(one.to_owned()),
+                    2..1000 => Ok(format!("{count} {many}")),
+                    _ => Err(unsupported()),
+                }
+            };
+            let done_text = count(done, "an inline comment", "inline comments")?;
+            let undone_text = count(undone, "an inline comment", "inline comments")?;
+            pieces.push(Piece::Link(author.clone()));
+            pieces.push(text(&match (done, undone) {
+                (0, 0) => return Err(unsupported()),
+                (_, 0) => format!(" marked {done_text} as done."),
+                (0, _) => format!(" marked {undone_text} as not done."),
+                // The translation says "as done" for both when both are
+                // plural.
+                (2.., 2..) => {
+                    format!(" marked {done_text} as done and {undone_text} as done.")
+                }
+                _ => format!(" marked {done_text} as done and {undone_text} as not done."),
+            }));
+        }
+        "differential.revision.wrong" => {
+            let (name, ..) = transaction
+                .new
+                .as_str()
+                .and_then(super::status_tag)
+                .ok_or_else(unsupported)?;
+            pieces.push(text(
+                "This revision was not accepted when it landed; it landed in state ",
+            ));
+            pieces.push(Piece::Html(value_span(name)));
+            pieces.push(text("."));
+        }
         "differential.revision.status" => {
             let status = match transaction.new.as_str() {
                 Some("accepted") => "This revision is now accepted and ready to land.",
@@ -715,8 +940,7 @@ pub(crate) async fn load_titles<S: WebState>(
         .await
         .map_err(DbError::from)?;
     }
-    let mut titled = HashMap::new();
-    let mut handle_phids = Vec::new();
+    let mut transactions = Vec::new();
     for row in &found {
         let view_policy = rows::text(row, "viewPolicy")?;
         if !matches!(view_policy.as_str(), "public" | "users") {
@@ -735,7 +959,14 @@ pub(crate) async fn load_titles<S: WebState>(
             date: rows::int(row, "dateCreated")?,
             comment_version: 0,
             comment: None,
+            closing: ClosingCommit::Unresolved,
         };
+        transactions.push(transaction);
+    }
+    resolve_closings(state, viewer, &mut transactions).await?;
+    let mut titled = HashMap::new();
+    let mut handle_phids = Vec::new();
+    for transaction in transactions {
         let pieces = get_title(&transaction)?;
         for piece in &pieces {
             match piece {
@@ -950,6 +1181,33 @@ fn reviewers_title(transaction: &Transaction, pieces: &mut Vec<Piece>) -> Result
     Ok(())
 }
 
+/// `getInterestingInlineStateChangeCounts()`: the comments marked done
+/// and not done, without those the author marked done on their own
+/// comments; `None` for values Rust can't read.
+fn inline_state_counts(transaction: &Transaction) -> Option<(usize, usize)> {
+    let Value::Object(states) = &transaction.new else {
+        return None;
+    };
+    let details = transaction.metadata("inline.details");
+    let (mut done, mut undone) = (0, 0);
+    for (phid, state) in states {
+        let is_done = state.as_str()? == "done";
+        let author = details
+            .and_then(|details| details.get(phid))
+            .and_then(|inline| inline.get("authorPHID"))
+            .and_then(Value::as_str);
+        if is_done && author == Some(transaction.author.as_str()) {
+            continue;
+        }
+        if is_done {
+            done += 1;
+        } else {
+            undone += 1;
+        }
+    }
+    Some((done, undone))
+}
+
 /// `shouldHide()`.
 fn should_hide(transaction: &Transaction) -> bool {
     if transaction.has_comment() {
@@ -989,6 +1247,7 @@ fn should_hide(transaction: &Transaction) -> bool {
     }
     match transaction.kind.as_str() {
         "core:view-policy" | "core:edit-policy" if !is_create => transaction.old.is_null(),
+        "core:inlinestate" => inline_state_counts(transaction) == Some((0, 0)),
         "core:edge" => {
             let edge_type = match transaction.metadata("edge:type") {
                 Some(Value::Number(number)) => number.as_i64(),
@@ -1242,12 +1501,12 @@ pub(super) async fn load_page<S: WebState>(
             return Err(PageError::Fallback("transactions with custom policies"));
         }
         // Only the author edits a comment: `hasAutomaticCapability()`, and
-        // the edit policy is the author or no one.
+        // the edit policy is the author or no one. Removing a comment makes
+        // its remover the edit policy, which a removed comment's event
+        // doesn't use (checked once the comments are loaded).
         let author = rows::text(row, "authorPHID")?;
         let edit_policy = rows::text(row, "editPolicy")?;
-        if edit_policy != author && edit_policy != "no-one" {
-            return Err(PageError::Fallback("transactions with custom policies"));
-        }
+        let foreign_edit_policy = edit_policy != author && edit_policy != "no-one";
         let source = rows::json(row, "contentSource")?;
         let source = match source.get("source").and_then(Value::as_str) {
             Some("conduit") => "Conduit",
@@ -1276,16 +1535,17 @@ pub(super) async fn load_page<S: WebState>(
                 date: rows::int(row, "dateCreated")?,
                 comment_version: rows::int(row, "commentVersion")?,
                 comment: None,
+                closing: ClosingCommit::Unresolved,
             },
-            comment,
+            (comment, foreign_edit_policy),
         ));
     }
     // The comments, by PHID.
     let mut comments = HashMap::new();
     if !comment_phids.is_empty() {
         let sql = format!(
-            "SELECT id, phid, viewPolicy, content, isDeleted, changesetID, isNewFile, \
-               lineNumber, lineLength FROM {} WHERE phid IN ({})",
+            "SELECT id, phid, authorPHID, viewPolicy, content, isDeleted, changesetID, \
+               isNewFile, lineNumber, lineLength FROM {} WHERE phid IN ({})",
             database.table("differential", "differential_transaction_comment"),
             phab_db::placeholders(comment_phids.len())
         );
@@ -1297,11 +1557,13 @@ pub(super) async fn load_page<S: WebState>(
         .await
         .map_err(DbError::from)?;
         for row in &found {
-            // Comments removed by an administrator (2) and deleted
-            // inline comments render otherwise.
-            let deleted = match rows::int(row, "isDeleted")? {
-                0 => false,
-                1 if rows::opt_int(row, "changesetID")?.is_none() => true,
+            // Deleted (1) and removed (2) inline comments, which only a
+            // hand-made request makes, render otherwise.
+            let inline = rows::opt_int(row, "changesetID")?.is_some();
+            let (deleted, removed_by) = match rows::int(row, "isDeleted")? {
+                0 => (false, None),
+                1 if !inline => (true, None),
+                2 if !inline => (true, Some(Phid::new(rows::text(row, "authorPHID")?))),
                 1 => return Err(PageError::Fallback("deleted inline comments")),
                 _ => return Err(PageError::Fallback("removed comments")),
             };
@@ -1320,6 +1582,7 @@ pub(super) async fn load_page<S: WebState>(
                     length: rows::int(row, "lineLength")?,
                     markup: 0,
                     deleted,
+                    removed_by,
                 },
             );
         }
@@ -1327,7 +1590,7 @@ pub(super) async fn load_page<S: WebState>(
     let mut texts = Vec::new();
     let mut text_phids = Vec::new();
     let mut loaded = Vec::new();
-    for (mut transaction, comment) in transactions {
+    for (mut transaction, (comment, foreign_edit_policy)) in transactions {
         if let Some(phid) = comment {
             let mut comment = comments
                 .get(&phid)
@@ -1339,6 +1602,9 @@ pub(super) async fn load_page<S: WebState>(
                 text_phids.push(phid.clone());
             }
             transaction.comment = Some(comment);
+        }
+        if foreign_edit_policy && transaction.removed_by().is_none() {
+            return Err(PageError::Fallback("transactions with custom policies"));
         }
         if transaction.flag("core.silent")
             || transaction.flag("core.mfa")
@@ -1354,6 +1620,7 @@ pub(super) async fn load_page<S: WebState>(
         }
         loaded.push(transaction);
     }
+    resolve_closings(state, viewer, &mut loaded).await?;
     let markup = render_comments(state, viewer, &texts, &text_phids).await?;
 
     // The changesets of the inline comments: those of the sides (the
@@ -1522,7 +1789,9 @@ impl Timeline {
         let mut phids = Vec::new();
         for group in &self.groups {
             for event in group {
-                phids.push(self.transactions[event.transaction].author.clone());
+                let transaction = &self.transactions[event.transaction];
+                phids.push(transaction.author.clone());
+                phids.extend(transaction.removed_by().cloned());
                 for piece in event.title.iter().flatten() {
                     match piece {
                         Piece::Link(phid) | Piece::Discard(phid) | Piece::Plain(phid) => {
@@ -1543,14 +1812,28 @@ impl Timeline {
     /// comment in its span, with the transaction's PHID.
     fn comment_span(
         resources: &mut Resources,
-        markup: &[String],
+        (markup, handles): (&[String], &Handles),
         (transaction, preview): (&Transaction, bool),
-    ) -> Option<String> {
-        let comment = transaction.comment.as_ref()?;
+    ) -> Result<Option<String>, PageError> {
+        let Some(comment) = transaction.comment.as_ref() else {
+            return Ok(None);
+        };
         // A preview's transaction has no PHID.
         let phid = (!preview).then(|| transaction.phid.as_str());
+        if let Some(remover) = &comment.removed_by {
+            let link = handles.plain(resources, remover)?;
+            return Ok(Some(javelin_tag(
+                resources,
+                "span",
+                Attrs::new()
+                    .with("class", "comment-deleted")
+                    .with("sigil", "transaction-comment")
+                    .with("meta", json!({ "phid": phid })),
+                Some(&format!("This comment was removed by {link}.")),
+            )));
+        }
         if comment.deleted {
-            return Some(javelin_tag(
+            return Ok(Some(javelin_tag(
                 resources,
                 "span",
                 Attrs::new()
@@ -1558,12 +1841,12 @@ impl Timeline {
                     .with("sigil", "transaction-comment")
                     .with("meta", json!({ "phid": phid })),
                 Some("This comment has been deleted."),
-            ));
+            )));
         }
         if !transaction.has_comment() {
-            return None;
+            return Ok(None);
         }
-        Some(javelin_tag(
+        Ok(Some(javelin_tag(
             resources,
             "span",
             Attrs::new()
@@ -1571,7 +1854,7 @@ impl Timeline {
                 .with("sigil", "transaction-comment")
                 .with("meta", json!({ "phid": phid })),
             Some(&markup[comment.markup]),
-        ))
+        )))
     }
 
     /// `DifferentialTransactionView::renderTransactionContent()`: the
@@ -1580,7 +1863,7 @@ impl Timeline {
     fn content(
         &self,
         resources: &mut Resources,
-        markup: &[String],
+        (markup, handles): (&[String], &Handles),
         event: &Event,
     ) -> Result<(Option<String>, Vec<InlineGroup>), PageError> {
         let transaction = &self.transactions[event.transaction];
@@ -1589,7 +1872,7 @@ impl Timeline {
             inlines.push(event.transaction);
             None
         } else {
-            Self::comment_span(resources, markup, (transaction, self.preview))
+            Self::comment_span(resources, (markup, handles), (transaction, self.preview))?
         };
         inlines.extend(event.inlines.iter().copied());
         // `sortAndGroupInlines()`: by changeset, in the order of their file
@@ -1635,8 +1918,9 @@ impl Timeline {
                 let Some(comment) = inline.comment.as_ref() else {
                     continue;
                 };
-                let content = Self::comment_span(resources, markup, (inline, self.preview))
-                    .unwrap_or_default();
+                let content =
+                    Self::comment_span(resources, (markup, handles), (inline, self.preview))?
+                        .unwrap_or_default();
                 // An inline comment on a diff its side doesn't show links
                 // there.
                 let visible = if comment.is_new_file {
@@ -1703,7 +1987,7 @@ impl Timeline {
                         resources.require("phabricator-remarkup-css");
                     }
                 }
-                let content = self.content(resources, &markup, event)?;
+                let content = self.content(resources, (&markup, handles), event)?;
                 events.push((event, title, content));
             }
             built.push(events);
@@ -1887,6 +2171,10 @@ impl Timeline {
             if transaction.kind != "core:comment" || self.comment_history || self.preview {
                 continue;
             }
+            // A removed comment has no actions, and isn't edited.
+            if transaction.removed_by().is_some() {
+                continue;
+            }
             // The author's comments are editable and removable (the
             // revision lets everyone who sees it interact), and
             // administrators may remove any, deleted ones too.
@@ -2058,22 +2346,32 @@ impl Timeline {
                 children.push_str(&inline_summary(resources, inlines));
             }
         }
-        let user = handles.users.get(&first.author);
+        // The author's picture (`getImageURI()` of the handle): users',
+        // and the avatar of repository identities.
+        let picture = match handles.users.get(&first.author) {
+            Some(user) => Some((user.image.clone(), format!("/p/{}/", user.user_name))),
+            None => handles.actor_images.get(&first.author).cloned(),
+        };
         let wedge = phutil_tag(
             "div",
-            &Attrs::new()
-                .with("class", "phui-timeline-wedge")
-                .with("style", if user.is_some() { "" } else { "display: none;" }),
+            &Attrs::new().with("class", "phui-timeline-wedge").with(
+                "style",
+                if picture.is_some() {
+                    ""
+                } else {
+                    "display: none;"
+                },
+            ),
             Some(""),
         );
-        let image = match user {
-            Some(user) => javelin_tag(
+        let image = match picture {
+            Some((image, href)) => javelin_tag(
                 resources,
                 "a",
                 Attrs::new()
-                    .with("style", format!("background-image: url({})", user.image))
+                    .with("style", format!("background-image: url({image})"))
                     .with("class", "phui-timeline-image")
-                    .with("href", format!("/p/{}/", user.user_name))
+                    .with("href", href)
                     .with("aural", false),
                 Some(""),
             ),
@@ -2184,6 +2482,7 @@ pub(crate) async fn comment_history<S: WebState>(
         date: 0,
         comment_version: 0,
         comment: None,
+        closing: ClosingCommit::Unresolved,
     };
     if template.kind != "core:comment" {
         return Err(PageError::Fallback(
@@ -2238,6 +2537,7 @@ pub(crate) async fn comment_history<S: WebState>(
             length: 0,
             markup: 0,
             deleted: false,
+            removed_by: None,
         };
         if !content.trim().is_empty() {
             comment.markup = texts.len();
@@ -2249,6 +2549,7 @@ pub(crate) async fn comment_history<S: WebState>(
             date: rows::int(row, "dateCreated")?,
             comment_version: rows::int(row, "commentVersion")?,
             comment: Some(comment),
+            closing: ClosingCommit::Unresolved,
             ..template.clone()
         });
     }
@@ -2330,6 +2631,7 @@ pub(crate) async fn preview<S: WebState>(
                     length: 0,
                     markup: texts.len() - 1,
                     deleted: false,
+                    removed_by: None,
                 })
             }
             None => None,
@@ -2347,6 +2649,7 @@ pub(crate) async fn preview<S: WebState>(
             date: 0,
             comment_version: i64::from(comment.is_some()),
             comment,
+            closing: ClosingCommit::Unresolved,
         });
     }
     if transactions
@@ -2522,6 +2825,7 @@ mod tests {
             date: 0,
             comment_version: 0,
             comment: None,
+            closing: ClosingCommit::Unresolved,
         }
     }
 
