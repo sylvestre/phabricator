@@ -142,6 +142,14 @@ pub(crate) enum Control {
     Submit {
         value: String,
     },
+    /// `AphrontFormSubmitControl` with a grey link button
+    /// (`addButton()`), like the search form's "Save Query".
+    SubmitLink {
+        value: String,
+        text: String,
+        icon: &'static str,
+        href: String,
+    },
     /// `AphrontFormSubmitControl` with a cancel button (`addCancelButton()`).
     SubmitCancel {
         value: String,
@@ -340,6 +348,7 @@ impl Control {
             | Self::File { label, .. }
             | Self::TextArea { label, .. } => Some(label),
             Self::Submit { .. }
+            | Self::SubmitLink { .. }
             | Self::SubmitCancel { .. }
             | Self::SubmitCancelText { .. }
             | Self::Handles { .. }
@@ -369,9 +378,10 @@ impl Control {
                 "aphront-form-control-checkbox"
             }
             Self::Date { .. } => "aphront-form-control-date",
-            Self::Submit { .. } | Self::SubmitCancel { .. } | Self::SubmitCancelText { .. } => {
-                "aphront-form-control-submit"
-            }
+            Self::Submit { .. }
+            | Self::SubmitLink { .. }
+            | Self::SubmitCancel { .. }
+            | Self::SubmitCancelText { .. } => "aphront-form-control-submit",
         }
     }
 
@@ -1009,6 +1019,24 @@ impl Control {
                     .with("disabled", A::Null),
                 Some(&escape(value)),
             ),
+            Self::SubmitLink {
+                value,
+                text,
+                icon,
+                href,
+            } => {
+                let submit = Self::Submit {
+                    value: value.clone(),
+                }
+                .input(resources, id, user_name);
+                let button = Button {
+                    text: Some(text.clone()),
+                    icon: Some(Icon::new(*icon)),
+                    color: Some("grey"),
+                    ..Button::link(href.clone())
+                };
+                format!("{submit}{}", button.render(resources))
+            }
         }
     }
 

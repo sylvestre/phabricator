@@ -1,0 +1,234 @@
+[
+ {
+  "name": "web: revision search: save the empty form",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "",
+   "__submit__": ""
+  }
+ },
+ {
+  "name": "web: revision search: save my open revisions, latest updated first",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "updated",
+   "bucket": "none",
+   "__submit__": "",
+   "authorPHIDs[]": [
+    "viewer()"
+   ],
+   "statuses[]": [
+    "open()"
+   ]
+  }
+ },
+ {
+  "name": "web: revision search: save responsible, reviewer and subscriber functions with statuses",
+  "path": "/differential/query/all/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "outdated",
+   "bucket": "",
+   "__submit__": "",
+   "responsiblePHIDs[]": [
+    "viewer()"
+   ],
+   "reviewerPHIDs[]": [
+    "viewer()"
+   ],
+   "subscriberPHIDs[]": [
+    "viewer()"
+   ],
+   "statuses[]": [
+    "closed()",
+    "needs-review",
+    "accepted"
+   ]
+  }
+ },
+ {
+  "name": "web: revision search: save users, projects and a repository",
+  "path": "/differential/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "oldest",
+   "bucket": "",
+   "__submit__": "",
+   "authorPHIDs[]": [
+    "{@bob}",
+    "{@alice}"
+   ],
+   "reviewerPHIDs[]": [
+    "PHID-PROJ-c4buil3zjvfypggcn24f",
+    "{@carol}"
+   ],
+   "repositoryPHIDs[]": [
+    "PHID-REPO-paritygit000000"
+   ],
+   "projectPHIDs[]": [
+    "PHID-PROJ-c4buil3zjvfypggcn24f"
+   ]
+  }
+ },
+ {
+  "name": "web: revision search: save a creation date range",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "createdStart": "2026-01-01",
+   "createdEnd": "7 days ago",
+   "order": "",
+   "bucket": "",
+   "__submit__": ""
+  }
+ },
+ {
+  "name": "web: revision search: save a bucket",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "action",
+   "__submit__": "",
+   "statuses[]": [
+    "draft"
+   ]
+  }
+ },
+ {
+  "name": "web: revision search: save without the dates and the order",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "__submit__": ""
+  }
+ },
+ {
+  "name": "web: revision search: post the form of a saved query",
+  "path": "/differential/query/IxtZj7Wc.sG4/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "",
+   "__submit__": "",
+   "statuses[]": [
+    "abandoned"
+   ]
+  }
+ },
+ {
+  "name": "web: revision search: save a fulltext query (left to PHP)",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "crash",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "",
+   "__submit__": ""
+  }
+ },
+ {
+  "name": "web: revision search: save a username (left to PHP)",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "",
+   "__submit__": "",
+   "authorPHIDs[]": [
+    "bob"
+   ]
+  }
+ },
+ {
+  "name": "web: revision search: save an alias (left to PHP)",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "",
+   "__submit__": "",
+   "authors[]": [
+    "viewer()"
+   ]
+  }
+ },
+ {
+  "name": "web: revision search: save a members() function (left to PHP)",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "",
+   "__submit__": "",
+   "subscriberPHIDs[]": [
+    "members(PHID-PROJ-c4buil3zjvfypggcn24f)"
+   ]
+  }
+ },
+ {
+  "name": "web: revision search: post without __form__ (left to PHP)",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "",
+   "__submit__": "",
+   "statuses[]": [
+    "open()"
+   ]
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: revision search: post with an invalid CSRF token (left to PHP)",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "",
+   "__submit__": "",
+   "__csrf__": "nope"
+  }
+ },
+ {
+  "name": "web: revision search: post to the query editor (left to PHP)",
+  "path": "/differential/query/edit/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "",
+   "__submit__": ""
+  }
+ }
+]

@@ -1309,6 +1309,78 @@ pub async fn list_page(
     Ok((found, next))
 }
 
+/// The constraints of a saved query of the web search form, once PHP's
+/// datasources evaluated their tokens (`getValueForQuery()`): PHIDs and
+/// statuses; an empty list is no constraint (`if ($map[...])`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SavedConstraints {
+    /// The `responsiblePHIDs`.
+    pub responsibles: Vec<String>,
+    /// The `authorPHIDs`.
+    pub authors: Vec<String>,
+    /// The `reviewerPHIDs`.
+    pub reviewers: Vec<String>,
+    /// The `repositoryPHIDs`.
+    pub repositories: Vec<String>,
+    /// The `statuses` (status keys).
+    pub statuses: Vec<String>,
+    /// The `subscriberPHIDs`.
+    pub subscribers: Vec<String>,
+    /// The `projectPHIDs`.
+    pub projects: Vec<String>,
+}
+
+/// A page of the results of a saved query of the web search form, as
+/// [`list_page()`] pages the builtin ones, in the query's `order` (the
+/// first builtin one, `newest`, when it names none).
+///
+/// # Errors
+///
+/// `MethodError::Unsupported` for what PHP's query does differently
+/// (subprojects, the `relevance` order, invalid cursors), and PHP's
+/// error for an order it doesn't know.
+pub async fn saved_query_page(
+    request: &ApiRequest<'_>,
+    saved: SavedConstraints,
+    order: Option<&str>,
+    (size, after): (usize, Option<i64>),
+) -> Result<(Vec<Revision>, Option<i64>), MethodError> {
+    let list = |values: Vec<String>| (!values.is_empty()).then_some(values);
+    let mut constraints = Constraints {
+        responsibles: list(saved.responsibles),
+        authors: list(saved.authors),
+        reviewers: list(saved.reviewers),
+        repositories: list(saved.repositories),
+        statuses: list(saved.statuses),
+        subscribers: list(saved.subscribers),
+        projects: list(saved.projects),
+        ..Constraints::default()
+    };
+    let order = Order::parse(order.map(|order| json!(order)).as_ref())?;
+    constraints.resolve(request).await?;
+    let query = Revisions {
+        request,
+        constraints,
+        order,
+        memory: std::sync::Mutex::default(),
+    };
+    let cursor = after.map(|id| pager::Cursor {
+        text: id.to_string(),
+        truthy: id != 0,
+    });
+    let mut found = pager::execute(&query, cursor.as_ref(), Direction::Forward, size + 1)
+        .await
+        .map_err(|error| match error {
+            MethodError::Conduit { .. } => {
+                MethodError::Unsupported("invalid or overheated queries")
+            }
+            other => other,
+        })?;
+    let next = (found.len() > size).then(|| found[size - 1].id);
+    found.truncate(size);
+    Ok((found, next))
+}
+
 /// `differential.revision.search`.
 pub struct RevisionSearch;
 

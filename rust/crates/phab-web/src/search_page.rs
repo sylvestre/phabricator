@@ -90,10 +90,15 @@ impl Engine<'_> {
             format!("{}query/edit/", self.base),
         ));
         items.push(ListItem::label("Search"));
-        items.push(ListItem::link(
-            "Advanced Search",
-            format!("{}query/advanced/", self.base),
-        ));
+        let mut advanced =
+            ListItem::link("Advanced Search", format!("{}query/advanced/", self.base));
+        if selected == Some("advanced") {
+            advanced
+                .view
+                .classes
+                .push("phui-list-item-selected".to_owned());
+        }
+        items.push(advanced);
         for (label, links) in self.more_navigation {
             items.push(ListItem::label(*label));
             for (name, href) in *links {
@@ -224,10 +229,10 @@ impl CreateForm {
     }
 }
 
-/// The page of a builtin query: what the engine renders of it.
+/// The page of a query: what the engine renders of it.
 pub(crate) struct Query<'a> {
-    pub(crate) key: &'static str,
-    pub(crate) title: &'static str,
+    pub(crate) key: &'a str,
+    pub(crate) title: &'a str,
     /// The fields of `buildSearchForm()`, filled for the query.
     pub(crate) controls: Vec<Control>,
     /// The crumb actions of `buildApplicationCrumbs()`.
@@ -289,7 +294,6 @@ impl Frame {
 /// rendered what PHP renders before the page (`renderResultList()`).
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "the request, the engine and what it rendered, in PHP's order"
 )]
 pub(crate) fn render<S: WebState>(
@@ -299,9 +303,48 @@ pub(crate) fn render<S: WebState>(
     path: &str,
     engine: &Engine<'_>,
     frame: &Frame,
-    mut resources: Resources,
+    resources: Resources,
     query: Query<'_>,
 ) -> Result<Response, PageError> {
+    render_query(
+        state,
+        viewer,
+        headers,
+        (path, engine, frame),
+        resources,
+        query,
+        Mode::Builtin,
+    )
+}
+
+/// What a search page shows (`processSearchRequest()`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// The results of a builtin query, its form hidden.
+    Builtin,
+    /// The results of a query somebody saved without naming it, its form
+    /// open, with "Advanced Search" selected in the navigation.
+    Saved,
+    /// `query/advanced/`: the form alone (`setForm()`), without results.
+    Advanced,
+}
+
+/// Renders the page of `query` like [`render()`], in `mode`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the request, the engine and what it rendered, in PHP's order"
+)]
+pub(crate) fn render_query<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (path, engine, frame): (&str, &Engine<'_>, &Frame),
+    mut resources: Resources,
+    query: Query<'_>,
+    mode: Mode,
+) -> Result<Response, PageError> {
+    let saved = mode != Mode::Builtin;
+    let run = mode != Mode::Advanced;
     let Query {
         key,
         title,
@@ -316,7 +359,7 @@ pub(crate) fn render<S: WebState>(
     } = query;
     // "Use Results" (`newBuiltinUseActions()`).
     let mut use_actions = Vec::new();
-    if frame.can_use_dashboards && engine.can_use_in_panel && !new_user {
+    if run && frame.can_use_dashboards && engine.can_use_in_panel && !new_user {
         use_actions.push(Action {
             icon: Some("fa-dashboard".to_owned()),
             workflow: true,
@@ -326,14 +369,18 @@ pub(crate) fn render<S: WebState>(
             )
         });
     }
-    if engine.can_export && !new_user {
+    if run && engine.can_export && !new_user {
         use_actions.push(Action {
             icon: Some("fa-download".to_owned()),
             workflow: true,
             ..Action::link("Export Data", format!("{}query/{key}/export/", engine.base))
         });
     }
-    let mut action_links = if new_user { Vec::new() } else { result_actions };
+    let mut action_links = if new_user || !run {
+        Vec::new()
+    } else {
+        result_actions
+    };
     if !use_actions.is_empty() {
         action_links.push(
             Button {
@@ -356,21 +403,26 @@ pub(crate) fn render<S: WebState>(
     search_box
         .classes
         .push("application-search-results".to_owned());
-    search_box.anchor = Some("R".to_owned());
     let csrf_token = viewer.csrf_token.clone();
     let user_name = viewer.user.user_name.clone();
-    search_box.show_hide = Some((
-        ShowHide {
-            show: "Edit Query".to_owned(),
-            hide: "Hide Query".to_owned(),
-            href: format!("{}query/advanced/?query={key}", engine.application_uri),
-            open: false,
-        },
-        Box::new(move |resources: &mut Resources| {
-            form::form_view(resources, &csrf_token, &user_name, path, &controls)
-        }),
-    ));
-    search_box.children = results;
+    let form = Box::new(move |resources: &mut Resources| {
+        form::form_view(resources, &csrf_token, &user_name, path, &controls)
+    });
+    if run {
+        search_box.anchor = Some("R".to_owned());
+        search_box.show_hide = Some((
+            ShowHide {
+                show: "Edit Query".to_owned(),
+                hide: "Hide Query".to_owned(),
+                href: format!("{}query/advanced/?query={key}", engine.application_uri),
+                open: saved,
+            },
+            form,
+        ));
+        search_box.children = results;
+    } else {
+        search_box.children = form;
+    }
     search_box.collapsed = table;
     let mut body = search_box.render(&mut resources);
     if let Some(pager) = pager {
@@ -447,7 +499,7 @@ pub(crate) fn render<S: WebState>(
         .collect(),
         crumbs_border: true,
         nav: Some(SideNav {
-            items: engine.navigation(Some(key)),
+            items: engine.navigation(Some(if saved { "advanced" } else { key })),
             profile_menu: false,
         }),
         application_menu,

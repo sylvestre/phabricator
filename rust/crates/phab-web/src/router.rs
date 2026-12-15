@@ -525,10 +525,13 @@ fn file_routes<S: WebState>() -> Router<Arc<S>> {
 /// other objects share), diffs and changesets.
 fn differential<S: WebState>() -> Router<Arc<S>> {
     Router::new()
-        .route("/differential/", routing::get(queue::show::<S>))
+        .route(
+            "/differential/",
+            routing::get(queue::show::<S>).post(crate::revision_queries::post::<S>),
+        )
         .route(
             "/differential/query/{key}/",
-            routing::get(queue::query::<S>),
+            routing::get(queue::query::<S>).post(crate::revision_queries::post::<S>),
         )
         .route("/{monogram}", routing::get(revision::by_monogram::<S>))
         .route("/{monogram}/action", routing::post(actions::submit::<S>))

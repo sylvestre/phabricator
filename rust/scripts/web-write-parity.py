@@ -277,13 +277,17 @@ def form_body(scenario, token):
             # workflow requests links make.
             fields.pop(key, None)
             continue
+        if key.endswith("[]") and isinstance(value, list):
+            # The values of a tokenizer, posted as `name[]` each.
+            fields[expand(key)] = [expand(item) for item in value]
+            continue
         if not isinstance(value, str):
             value = json.dumps(value)
         fields[expand(key)] = expand(value)
     files = scenario.get("files")
     if not files:
         return ("application/x-www-form-urlencoded",
-                urllib.parse.urlencode(fields).encode(), "", [])
+                urllib.parse.urlencode(fields, doseq=True).encode(), "", [])
     parts = []
     for key, value in fields.items():
         parts.append(f'--{BOUNDARY}\r\nContent-Disposition: form-data; '

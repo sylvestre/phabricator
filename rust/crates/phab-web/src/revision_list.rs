@@ -1,4 +1,6 @@
-//! `/differential/` and its builtin queries in the Phabricator style:
+//! `/differential/`, its builtin queries, the queries people saved and
+//! the advanced search (see [`crate::revision_queries`]) in the
+//! Phabricator style:
 //! `DifferentialRevisionSearchEngine` on [`crate::search_page`], with the
 //! results grouped by bucket or listed by `DifferentialRevisionListView`.
 //!
@@ -27,7 +29,8 @@ use crate::phui::views::{
 };
 use crate::phui::{Attrs, Resources, javelin_tag_lazy, phutil_tag};
 use crate::queue;
-use crate::search_page::{self, Engine};
+use crate::revision_queries::RevisionQuery;
+use crate::search_page::{self, Engine, Mode};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -86,7 +89,7 @@ fn bucket(key: &str) -> Option<Bucket> {
 }
 
 /// `DifferentialRevisionStatus`: icon, color and name.
-fn status(status: &str) -> (&'static str, &'static str, &'static str) {
+pub(crate) fn status(status: &str) -> (&'static str, &'static str, &'static str) {
     match status {
         "needs-review" => ("fa-code", "grey", "Needs Review"),
         "needs-revision" => ("fa-refresh", "red", "Needs Revision"),
@@ -625,6 +628,14 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if let Some(saved) = key
+        .filter(|key| ENGINE.builtin(Some(key)).is_none() && !matches!(*key, "advanced" | "edit"))
+    {
+        return render_saved(state, viewer, headers, path, saved, query).await;
+    }
+    if key == Some("advanced") {
+        return render_advanced(state, viewer, headers, path, query).await;
+    }
     let (key, title) = ENGINE.check(state, viewer, key, query).await?;
     let bucket = bucket(key);
     let results = if let Some(bucket) = bucket {
@@ -641,6 +652,189 @@ pub(crate) async fn render<S: WebState>(
         }
         Results::List(revisions)
     };
+    if matches!(&results, Results::List(revisions) if revisions.is_empty())
+        && path == "/differential/"
+    {
+        return Err(PageError::Fallback("the new user view"));
+    }
+    let controls = controls(viewer, key, bucket);
+    render_results(
+        state,
+        viewer,
+        headers,
+        (path, key, title, Mode::Builtin),
+        controls,
+        results,
+    )
+    .await
+}
+
+/// `/differential/query/<key>/` of a query somebody saved without naming
+/// it, which PHP shows as an "Advanced Search" with its form open.
+async fn render_saved<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    key: &str,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    // The checks of the builtin queries, but the key's.
+    ENGINE.check(state, viewer, None, query).await?;
+    let saved = RevisionQuery::load(state, viewer, key).await?;
+    let scope = crate::harbormaster::Scope::new(state, viewer);
+    let constraints = saved.constraints(
+        &viewer.user.phid,
+        state.config().truthy("differential.close-on-accept"),
+    );
+    let (revisions, next) = phab_app_differential::search::saved_query_page(
+        &scope.request(),
+        constraints,
+        saved.order.as_deref(),
+        (100, None),
+    )
+    .await
+    .map_err(crate::harbormaster::method_error)?;
+    if next.is_some() {
+        return Err(PageError::Fallback("more than a page of revisions"));
+    }
+    let filled = saved_controls(state, viewer, &saved, true).await?;
+    render_results(
+        state,
+        viewer,
+        headers,
+        (path, key, "Advanced Search", Mode::Saved),
+        filled,
+        Results::List(revisions),
+    )
+    .await
+}
+
+/// The search form filled with the saved query `saved`, with its "Save
+/// Query" button when PHP runs the query.
+async fn saved_controls<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    saved: &RevisionQuery,
+    save_button: bool,
+) -> Result<Vec<Control>, PageError> {
+    let mut filled = Vec::new();
+    for control in controls(viewer, "", None) {
+        filled.push(match control {
+            Control::Tokenizer {
+                label,
+                name,
+                datasource,
+                placeholder,
+                ..
+            } => {
+                let tokens = saved.render_tokens(state, viewer, &name).await?;
+                Control::Tokenizer {
+                    label,
+                    name,
+                    datasource,
+                    placeholder,
+                    tokens,
+                }
+            }
+            Control::Text {
+                label,
+                name,
+                placeholder,
+                value,
+            } => {
+                let value = match name.as_str() {
+                    "createdStart" => saved.created[0].clone(),
+                    "createdEnd" => saved.created[1].clone(),
+                    _ => value,
+                };
+                Control::Text {
+                    label,
+                    name,
+                    value,
+                    placeholder,
+                }
+            }
+            Control::Select {
+                label,
+                name,
+                options,
+                ..
+            } => {
+                let value = if name == "order" {
+                    saved.order.clone()
+                } else {
+                    saved.bucket.clone()
+                };
+                Control::Select {
+                    label,
+                    name,
+                    value,
+                    options,
+                }
+            }
+            Control::Submit { value } if save_button => Control::SubmitLink {
+                value,
+                text: "Save Query".to_owned(),
+                icon: "fa-bookmark",
+                href: format!("/search/edit/key/{}/", saved.key),
+            },
+            other => other,
+        });
+    }
+    Ok(filled)
+}
+
+/// `/differential/query/advanced/[?query=<key>]`: the search form, of a
+/// saved query or empty. PHP saves the empty query it shows (on a `GET`),
+/// which Rust saves the same way. The form of a builtin query goes to PHP.
+async fn render_advanced<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let edited = crate::search_form::edited_key(query)?;
+    ENGINE.check(state, viewer, None, None).await?;
+    let controls = match edited {
+        Some(key) if ENGINE.builtin(Some(&key)).is_some() => {
+            return Err(PageError::Fallback(
+                "the advanced search of a builtin query",
+            ));
+        }
+        Some(key) => {
+            let saved = RevisionQuery::load(state, viewer, &key).await?;
+            saved_controls(state, viewer, &saved, false).await?
+        }
+        None => {
+            if state.config().is_read_only() {
+                return Err(PageError::Fallback("writes on a read-only install"));
+            }
+            crate::revision_queries::save_empty_query(state).await?;
+            controls(viewer, "", None)
+        }
+    };
+    render_results(
+        state,
+        viewer,
+        headers,
+        (path, "advanced", "Advanced Search", Mode::Advanced),
+        controls,
+        Results::List(Vec::new()),
+    )
+    .await
+}
+
+/// The page of a query's results, with its form.
+async fn render_results<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (path, key, title, mode): (&str, &str, &str, Mode),
+    controls: Vec<Control>,
+    results: Results,
+) -> Result<Response, PageError> {
     let all: Vec<Revision> = match &results {
         Results::Groups(groups) => groups
             .iter()
@@ -648,9 +842,6 @@ pub(crate) async fn render<S: WebState>(
             .collect(),
         Results::List(revisions) => revisions.clone(),
     };
-    if all.is_empty() && path == "/differential/" {
-        return Err(PageError::Fallback("the new user view"));
-    }
     let facts = load_facts(state, viewer, &all).await?;
     // The viewer's own token, which PHP renders from their handle.
     crate::hovercard::load_handles(state, viewer, std::slice::from_ref(&viewer.user.phid)).await?;
@@ -660,10 +851,12 @@ pub(crate) async fn render<S: WebState>(
     let mut resources = Resources::new(0);
     // `renderResultList()`: a list without buckets renders its sizes now.
     let mut list_items = None;
-    if let Results::List(revisions) = &results {
+    // The advanced search runs no query: it renders no results.
+    if let Results::List(revisions) = &results
+        && mode != Mode::Advanced
+    {
         list_items = Some(build_items(&mut resources, chrome, revisions, &facts));
     }
-    let controls = controls(viewer, key, bucket);
     let facts_ref = &facts;
     let results_ref = &results;
     let children = Box::new(move |resources: &mut Resources| {
@@ -710,8 +903,14 @@ pub(crate) async fn render<S: WebState>(
         pager: None,
         results: children,
     };
-    search_page::render(
-        state, viewer, headers, path, &ENGINE, &frame, resources, query,
+    search_page::render_query(
+        state,
+        viewer,
+        headers,
+        (path, &ENGINE, &frame),
+        resources,
+        query,
+        mode,
     )
 }
 

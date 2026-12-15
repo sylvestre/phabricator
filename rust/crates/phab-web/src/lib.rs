@@ -82,6 +82,7 @@ mod revision_edit;
 mod revision_edit_page;
 mod revision_list;
 mod revision_pages;
+mod revision_queries;
 mod revision_view;
 mod router;
 mod saved_queries;

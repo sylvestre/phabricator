@@ -671,3 +671,122 @@ async fn primary_searches_save_queries() {
     assert_eq!(fallback(&response), Some("invalid CSRF tokens"));
     assert_eq!(saved_queries(&test_db).await.len(), 5);
 }
+
+/// Posts a form like [`post()`], in the Phabricator style.
+async fn post_phabricator_style(
+    test_db: &TestDatabase,
+    path: &str,
+    pairs: &[(&str, &str)],
+) -> Response {
+    let Outcome::Done(key) = csrf::load_key(test_db.database()).await.unwrap() else {
+        panic!("no CSRF key");
+    };
+    let secret = CsrfSecret::for_session(
+        &Phid::new("PHID-USER-alice"),
+        ACCOUNT_SECRET,
+        &session_key("alice-token"),
+    );
+    let token = csrf::new_token(&secret, &key, NOW).unwrap();
+    let mut all = vec![("__form__", "1"), ("__csrf__", token.as_str())];
+    all.extend_from_slice(pairs);
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(&all)
+        .finish();
+    let request = Request::post(path)
+        .header(header::COOKIE, "phsid=alice-token; phab_ui=rust")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    let mut config = Config::default();
+    let mut values = Map::new();
+    values.insert(
+        "phabricator.base-uri".to_owned(),
+        json!("http://phabricator.test/"),
+    );
+    config.push_layer("test", values);
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    phab_web::router::<State>()
+        .with_state(state)
+        .oneshot(request)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_revision_search_form_saves_its_query() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let pairs = [
+        ("query", ""),
+        ("authorPHIDs[]", "viewer()"),
+        ("statuses[]", "open()"),
+        ("statuses[]", "abandoned"),
+        ("createdStart", ""),
+        ("createdEnd", ""),
+        ("order", "updated"),
+        ("bucket", "none"),
+        ("__submit__", ""),
+    ];
+    let parameters = "{\"responsiblePHIDs\":[],\"authorPHIDs\":[\"viewer()\"],\
+                      \"reviewerPHIDs\":[],\"repositoryPHIDs\":[],\
+                      \"statuses\":[\"open()\",\"abandoned\"],\"createdStart\":\"\",\
+                      \"createdEnd\":\"\",\"modifiedStart\":null,\"modifiedEnd\":null,\
+                      \"affectedPaths\":[],\"query\":\"\",\"ids\":[],\"phids\":[],\
+                      \"subscriberPHIDs\":[],\"projectPHIDs\":[],\"order\":\"updated\",\
+                      \"bucket\":\"none\"}";
+    // PHP's key: the digest of the engine and the serialized parameters.
+    let serialized = "a:17:{s:16:\"responsiblePHIDs\";a:0:{}s:11:\"authorPHIDs\";\
+                      a:1:{i:0;s:8:\"viewer()\";}s:13:\"reviewerPHIDs\";a:0:{}\
+                      s:15:\"repositoryPHIDs\";a:0:{}s:8:\"statuses\";\
+                      a:2:{i:0;s:6:\"open()\";i:1;s:9:\"abandoned\";}s:12:\"createdStart\";\
+                      s:0:\"\";s:10:\"createdEnd\";s:0:\"\";s:13:\"modifiedStart\";N;\
+                      s:11:\"modifiedEnd\";N;s:13:\"affectedPaths\";a:0:{}s:5:\"query\";\
+                      s:0:\"\";s:3:\"ids\";a:0:{}s:5:\"phids\";a:0:{}s:15:\"subscriberPHIDs\";\
+                      a:0:{}s:12:\"projectPHIDs\";a:0:{}s:5:\"order\";s:7:\"updated\";\
+                      s:6:\"bucket\";s:4:\"none\";}";
+    let key = hash::digest_for_index(format!("{ENGINE}{serialized}").as_bytes());
+    redirected(
+        &post_phabricator_style(&test_db, "/differential/query/advanced/", &pairs).await,
+        &format!("http://phabricator.test/differential/query/{key}/#R"),
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            &format!(
+                "SELECT CONCAT_WS(' ', parameters, dateCreated, dateModified) \
+                 FROM `{{ns}}_search`.search_savedquery WHERE queryKey = '{key}'"
+            ),
+        )
+        .await,
+        [format!("{parameters} {NOW} {NOW}")]
+    );
+    for (path, pairs, reason) in [
+        (
+            "/differential/",
+            &[("query", "crash")][..],
+            "fulltext search queries",
+        ),
+        (
+            "/differential/query/all/",
+            &[("authorPHIDs[]", "alice")][..],
+            "search tokens Rust doesn't evaluate",
+        ),
+        ("/differential/query/edit/", &[][..], "the query editor"),
+    ] {
+        assert_eq!(
+            fallback(&post_phabricator_style(&test_db, path, pairs).await),
+            Some(reason),
+            "{path}"
+        );
+    }
+    // The modern style's pages don't post this form.
+    assert_eq!(
+        fallback(&post(&test_db, "/differential/", "alice", &pairs).await),
+        Some("posts in Fabrique's style")
+    );
+}
