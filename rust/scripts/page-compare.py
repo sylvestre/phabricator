@@ -158,7 +158,9 @@ DIFFUSION_PAGES = ["/diffusion/2/", "/source/fabrique-contract/", "/diffusion/2/
 # `bin/repository discover R2`, `bin/repository refs R2` and the import
 # workers ran (`bin/phd debug taskmaster` until the queue is empty).
 IMPORTED_DIFFUSION_PAGES = [
-    "/diffusion/2/history/master/", "/diffusion/2/history/feature/", "/diffusion/2/browse/master/",
+    "/diffusion/2/history/master/", "/diffusion/2/history/feature/",
+    "/diffusion/2/history/master/dir/", "/diffusion/2/history/master/dir/a.txt",
+    "/diffusion/2/history/feature/dir/", "/diffusion/2/browse/master/",
     "/diffusion/2/browse/master/dir/", "/diffusion/2/browse/feature/", "/diffusion/2/browse/feature/dir/",
     "/diffusion/2/repository/feature/",
     # The commits of R2's working copy (`rust/scripts/seed-dev-git-repo.sh`), by
@@ -481,6 +483,19 @@ MANAGE_PAGES = [f"/diffusion/2/manage/{panel}/" for panel in (
     "policies", "storage", "limits", "branches", "staging", "symbols")] + [
     "/source/fabrique-contract/manage/branches/"]
 
+# The catch-all of repository URIs (`DiffusionRepositoryDefaultController`):
+# paths without their slash, clone URIs, the pages removed with repository
+# hosting, paths no route takes, a repository by another identifier (its
+# canonical path first), unknown repositories (404).
+CATCH_ALL_PAGES = [
+    "/diffusion/2", "/diffusion/1", "/source/fabrique-contract",
+    "/source/fabrique-contract.git", "/source/fabrique-contract.git/info/refs",
+    "/diffusion/2/manage", "/diffusion/2/manage/basics", "/diffusion/2/edit/",
+    "/diffusion/2/edit/dangerous/", "/diffusion/2/uri/credential/101/edit/",
+    "/diffusion/2/commit/ABC/", "/diffusion/2/foo/bar?x=1", "/source/R2/foo",
+    "/diffusion/999", "/source/nosuchrepo.git",
+]
+
 # PHP's 404 page (`Aphront404Response`) on the routes Rust draws: objects
 # which don't exist, and pages of Diffusion, whose controllers require the
 # repository's styles first.
@@ -543,7 +558,8 @@ LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAG
                       + ["/diffusion/2/clone/", "/diffusion/2/compare/"]
                       + APPLICATION_LIST_PAGES + ["/diffusion/lint/"]
                       + TYPEAHEAD_HELP_PAGES + COMPARE_PAGES + MANAGE_PAGES
-                      + NOT_FOUND_PAGES + POLICY_EXCEPTION_PAGES + PROFILE_PAGES)
+                      + NOT_FOUND_PAGES + POLICY_EXCEPTION_PAGES + PROFILE_PAGES
+                      + CATCH_ALL_PAGES)
 
 # The Herald rule editor: global rules (only administrators may edit
 # them), new rules of each type, a rule depending on another (left to PHP).
@@ -564,6 +580,12 @@ ADMIN_PAGES = HERALD_EDIT_PAGES + ["/people/query/approval/"] + [
     # callsign and short name, and a page Rust leaves to PHP.
     "/diffusion/edit/2/", "/diffusion/edit/2/page/basics/", "/diffusion/edit/1/",
     "/diffusion/edit/1/page/basics/", "/diffusion/edit/2/page/limits/",
+    # Its Limits, Branches, Staging Area and Text Encoding pages, and
+    # Policies, which Rust leaves to PHP.
+    "/diffusion/edit/1/page/limits/", "/diffusion/edit/2/page/branches/",
+    "/diffusion/edit/1/page/branches/", "/diffusion/edit/2/page/staging/",
+    "/diffusion/edit/1/page/staging/", "/diffusion/edit/2/page/encoding/",
+    "/diffusion/edit/1/page/encoding/", "/diffusion/edit/2/page/policies/",
     # The subtype dialog of the builtin project form, and the 404 of an
     # engine without subtypes.
     "/transactions/editengine/projects.project/subtype/default/",
@@ -724,6 +746,11 @@ def fetch_phabricator(path, phsid, rust):
     status, head, body = split_response(done.stdout)
     served = "x-phab-style: phabricator" in head.lower()
     body = BRAND.sub("BRAND", re.sub(r"B@[a-z0-9]+", "CSRF", body), count=1)
+    if status.startswith("3"):
+        # A redirect's body is empty: compare where it goes.
+        location = next((line.split(":", 1)[1].strip() for line in head.split("\r\n")
+                         if line.lower().startswith("location:")), None)
+        body = f"Location: {location}\n{body}"
     return status, body, served
 
 

@@ -856,6 +856,56 @@ impl FuelHandles {
     }
 }
 
+/// The revisions of the commits `commit_phids` the viewer sees
+/// (`DiffusionCommitRevisionQuery::loadRevisionMapForCommits()`), by
+/// commit in the order of their edges, as `FuelHandleListView` shows them
+/// (the revision's icon, which the list colors); none when the viewer
+/// can't use Differential (`shouldShowRevisions()`).
+pub(super) async fn revision_items<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    commit_phids: &[Phid],
+) -> Result<HashMap<Phid, Vec<HandleItem>>, PageError> {
+    let mut by_commit: HashMap<Phid, Vec<HandleItem>> = HashMap::new();
+    if commit_phids.is_empty()
+        || !harbormaster::can_use(state, viewer, phab_policy::application::DIFFERENTIAL).await?
+    {
+        return Ok(by_commit);
+    }
+    let edges = edges::load_edges(
+        state.database(),
+        commit_phids,
+        &[edges::COMMIT_HAS_REVISION],
+        None,
+    )
+    .await?;
+    if edges.is_empty() {
+        return Ok(by_commit);
+    }
+    let revisions: Vec<Phid> = edges.iter().map(|edge| edge.dst.clone()).collect();
+    let handles = harbormaster::load_handles(state, &Scope::new(state, viewer), &revisions).await?;
+    for edge in &edges {
+        let Some(handle) = handles.get(&edge.dst).filter(|handle| handle.uri.is_some()) else {
+            continue;
+        };
+        let handle = crate::hovercard::Handle {
+            phid: edge.dst.clone(),
+            name: handle.full_name.clone(),
+            uri: handle.uri.clone().unwrap_or_default(),
+            closed: handle.closed,
+            is_user: false,
+        };
+        by_commit
+            .entry(edge.src.clone())
+            .or_default()
+            .push(HandleItem {
+                icon: Some(Icon::new("fa-cog bluegrey")),
+                link: handle_html(&handle),
+            });
+    }
+    Ok(by_commit)
+}
+
 /// `renderLink()` of a handle, which renders no metadata.
 fn handle_html(handle: &crate::hovercard::Handle) -> String {
     let mut resources = Resources::new(0);
