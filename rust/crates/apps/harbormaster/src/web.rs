@@ -784,6 +784,8 @@ pub enum TransactionTable {
     HeraldRule,
     /// `PhabricatorFileTransaction`, whose rows have the same columns.
     File,
+    /// `HeraldWebhookTransaction`, whose rows have the same columns.
+    HeraldWebhook,
 }
 
 impl TransactionTable {
@@ -796,6 +798,7 @@ impl TransactionTable {
             Self::Step => ("harbormaster", "harbormaster_buildsteptransaction"),
             Self::HeraldRule => ("herald", "herald_ruletransaction"),
             Self::File => ("file", "file_transaction"),
+            Self::HeraldWebhook => ("herald", "herald_webhooktransaction"),
         }
     }
 }
