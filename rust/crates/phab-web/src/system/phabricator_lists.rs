@@ -22,7 +22,7 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 
 /// `PhabricatorApplicationsApplication`.
-const APPLICATIONS: Application = Application {
+pub(super) const APPLICATIONS: Application = Application {
     class: super::applications::APPLICATION,
     name: "Applications",
     icon: "fa-globe",
@@ -32,7 +32,7 @@ const APPLICATIONS: Application = Application {
 };
 
 /// `PhabricatorAppSearchEngine`.
-const APPLICATION_ENGINE: Engine = Engine {
+pub(super) const APPLICATION_ENGINE: Engine = Engine {
     class: "PhabricatorAppSearchEngine",
     base: "/applications/",
     application_uri: "/applications/",

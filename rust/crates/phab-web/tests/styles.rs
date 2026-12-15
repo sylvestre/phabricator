@@ -293,24 +293,29 @@ async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
     let Some(test_db) = setup().await else {
         return;
     };
+    // The configuration console (administrators only) has no Phabricator
+    // style: the configuration UI is to be replaced by `phab-cli`.
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
     for cookie in [ALICE, "phsid=alice-token; phab_style=phabricator"] {
-        let response = get(&test_db, "/conduit/log/", Some(cookie)).await;
+        let response = get(&test_db, "/config/", Some(cookie)).await;
         assert_eq!(
             fallback_reason(&response),
             "a page without its Phabricator style"
         );
     }
     // Other fallbacks keep their reason.
-    let response = get(&test_db, "/conduit/log/", None).await;
+    let response = get(&test_db, "/config/", None).await;
     assert_eq!(fallback_reason(&response), "logged out");
 
-    let response = get(&test_db, "/conduit/log/", Some(ALICE_MODERN)).await;
+    let response = get(&test_db, "/config/", Some(ALICE_MODERN)).await;
     let status = response.status();
     let page = text(response).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(
         page.contains(
-            r#"<a href="/rust-ui/style/phabricator?next=%2Fconduit%2Flog%2F">Switch to the Phabricator style</a>"#
+            r#"<a href="/rust-ui/style/phabricator?next=%2Fconfig%2F">Switch to the Phabricator style</a>"#
         ),
         "{page}"
     );
@@ -5014,7 +5019,67 @@ async fn herald_transcript_views_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    other_adapter_transcripts(&test_db).await;
     test_db.drop_databases().await;
+}
+
+/// Another adapter's transcript where no rule ran renders; its
+/// transactions, and its rules once one ran, are PHP's.
+async fn other_adapter_transcripts(test_db: &TestDatabase) {
+    let project_object = |fields: phab_db::phpser::Value| {
+        use phab_db::phpser::{Value as Php, protected};
+        hex::encode(phab_db::phpser::serialize(&Php::Object {
+            class: "HeraldObjectTranscript".to_owned(),
+            properties: vec![
+                (protected("phid"), Php::str("PHID-DREV-one")),
+                (
+                    protected("type"),
+                    Php::str("PhabricatorProjectHeraldAdapter"),
+                ),
+                (protected("name"), Php::str("One")),
+                (protected("fields"), fields),
+                (
+                    protected("appliedTransactionPHIDs"),
+                    Php::list([Php::str("PHID-XACT-PROJ-1")]),
+                ),
+            ],
+        }))
+    };
+    let empty = hex::encode(phab_db::phpser::serialize(
+        &phab_db::phpser::Value::list([]),
+    ));
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_herald`.herald_transcript (id, phid, time, host, duration, \
+               objectPHID, dryRun, objectTranscript, ruleTranscripts, conditionTranscripts, \
+               applyTranscripts, garbageCollected) VALUES \
+             (5, 'PHID-HLXS-5', {NOW}, 'web1', 0.001, 'PHID-DREV-one', 0, UNHEX('{none}'), \
+               UNHEX('{empty}'), UNHEX('{empty}'), UNHEX('{empty}'), 0), \
+             (6, 'PHID-HLXS-6', {NOW}, 'web1', 0.001, 'PHID-DREV-one', 0, UNHEX('{some}'), \
+               UNHEX('{empty}'), UNHEX('{empty}'), UNHEX('{empty}'), 0)",
+            none = project_object(phab_db::phpser::Value::list([])),
+            some = project_object(phab_db::phpser::Value::Array(vec![(
+                phab_db::phpser::Key::from("name"),
+                phab_db::phpser::Value::str("One"),
+            )])),
+        ))
+        .await;
+    for path in ["/herald/transcript/5/", "/herald/transcript/5/fields/"] {
+        assert_page_contains(
+            test_db,
+            path,
+            &["aria-hidden=\"true\"></span>Herald Transcript 5</span>"],
+        )
+        .await;
+    }
+    for path in ["/herald/transcript/5/xactions/", "/herald/transcript/6/"] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "a transcript of an adapter not ported",
+            "{path}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -7094,6 +7159,97 @@ async fn the_application_and_method_lists_render_in_both_styles() {
     .await;
     let response = get(&test_db, "/conduit/query/nope/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a saved search query");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn method_and_application_pages_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    assert_both_styles(
+        &test_db,
+        "/conduit/method/flag.edit/",
+        "\u{21f5} flag.edit",
+        &[
+            r##"<a href="#call" class="phui-list-item-href" data-sigil=""><span class="visual-only phui-icon-view phui-font-fa fa-play phui-list-item-icon" data-meta="0_"##,
+            r#"<span class="phui-header-header">API Method: flag.edit</span>"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-ban red" data-meta="0_0" aria-hidden="true"></span> OAuth clients may never call this method. </dd>"#,
+            r#"<form class="" action="/api/flag.edit" method="POST">"#,
+            r#"<input type="text" name="params[objectPHID]" id="UQ0_0" /></div><div class="aphront-form-caption">required phid</div>"#,
+            r#"<a href="/settings/user/alice/page/apitokens/">Conduit API Tokens</a>"#,
+            r#"<div class="PhabricatorMonospaced conduit-api-example-code">$ echo <strong>&lt;json-parameters&gt;</strong> | arc call-conduit"#,
+            r"&quot;tabMap&quot;:{&quot;arc&quot;:",
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/conduit/method/differential.revision.search/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a method with documentation pages"
+    );
+    let response = get(&test_db, "/conduit/method/flag.edit/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a query string");
+
+    // The call log: an empty one goes to PHP, then alice's calls of an
+    // unstable and a frozen method.
+    let response = get(&test_db, "/conduit/log/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "an empty call log");
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_conduit`.conduit_methodcalllog \
+               (callerPHID, method, error, duration, dateCreated, dateModified) VALUES \
+               ('{ALICE_PHID}', 'user.query', '', 1500, {NOW}, {NOW}), \
+               ('{ALICE_PHID}', 'differential.custom.revision.visibility', \
+                'ERR-INVALID-PARAMETER', 4029, {NOW}, {NOW})"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/conduit/log/",
+        &[
+            r#"<a class="jx-tokenizer-token blue "><span class="phui-icon-view phui-font-fa fa-user"></span>alice (Alice Liddell)<input type="hidden" name="callerPHIDs[]" value="PHID-USER-smtgbo5evsea6efnaz7m" />"#,
+            r#"<tr><th></th><th class="pri">Method</th><th>Caller</th><th class="wide right">Error</th><th>Duration</th><th>Date</th></tr><tr><td><span class="visual-only phui-icon-view phui-font-fa fa-exclamation-triangle yellow" data-sigil="has-tooltip" data-meta="0_"#,
+            r#"<td class="pri">differential.custom.revision.visibility</td><td><a href="/p/alice/" class="phui-handle phui-link-person">alice</a></td><td class="wide right">ERR-INVALID-PARAMETER</td><td>4,029 us</td>"#,
+            r#"<tr class="alt"><td><span class="visual-only phui-icon-view phui-font-fa fa-question-circle" data-sigil="has-tooltip""#,
+            r"&quot;tip&quot;:&quot;Unknown (\&quot;frozen\&quot;)&quot;",
+            r#"href="/conduit/query/advanced/?query=viewer""#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/conduit/log/?before=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a search query");
+
+    assert_both_styles(
+        &test_db,
+        "/applications/view/PhabricatorHeraldApplication/",
+        "\u{f04} Herald",
+        &[
+            r#"<span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-check" data-meta="0_"#,
+            r#"<a class="policy-link" href="/policy/explain/PHID-APPS-PhabricatorHeraldApplication/view/" data-sigil="workflow">All Users</a>"#,
+            r#"<dt class="phui-property-list-key"> </dt><dd class="phui-property-list-value"><em>Watch for danger!</em> </dd>"#,
+            r#"<dt class="phui-property-list-key">Can Create Webhooks </dt><dd class="phui-property-list-value"><a href="/policy/explain/PHID-APPS-PhabricatorHeraldApplication/herald.webhooks/" data-sigil="workflow">Administrators</a> </dd>"#,
+            r#"phabricator-action-view-disabled phabricator-action-view-href action-has-icon" style=""><a href="/applications/edit/PhabricatorHeraldApplication/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+            r#"<div class="phui-curtain-panel-header">Referenced Files</div>"#,
+            r#"<div class="phui-timeline-event-view phui-timeline-spacer"></div><div class="phui-timeline-event-view the-worlds-end"></div>"#,
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/applications/view/PhabricatorFilesApplication/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "an application configuration panel"
+    );
     test_db.drop_databases().await;
 }
 

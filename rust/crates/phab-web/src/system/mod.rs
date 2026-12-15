@@ -6,10 +6,13 @@
 //! navigation, sections of properties, tables or lists, and a side column
 //! of actions, which link to PHP's forms. Every write stays with PHP.
 
+mod application_page;
 pub(crate) mod applications;
 pub(crate) mod catalog;
 pub(crate) mod conduit;
+mod conduit_console;
 pub(crate) mod conduit_log;
+mod conduit_log_page;
 pub(crate) mod conduit_tokens;
 pub(crate) mod config;
 pub(crate) mod daemon_logs;

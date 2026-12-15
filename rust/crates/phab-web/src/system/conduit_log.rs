@@ -2,12 +2,14 @@
 //! queries of `PhabricatorConduitLogSearchEngine` over the Conduit call
 //! log, which every user may see. `/conduit/log/view/<view>/` routes to
 //! the same controller, which ignores `<view>`: it shows the default query.
-//! Saved queries, searches and pages beyond the first go to PHP.
+//! Saved queries, searches and pages beyond the first go to PHP. The
+//! Phabricator style's pages are `conduit_log_page.rs`.
 
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web::has_named_queries;
 use phab_core::Phid;
 use phab_db::{DbError, rows};
@@ -19,6 +21,7 @@ use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
 use crate::response::Page;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::time;
 use crate::viewer::WebUser;
 
@@ -38,39 +41,71 @@ const QUERIES: [(&str, &str); 4] = [
 pub(crate) async fn default_query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::conduit_log_page::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            None,
+            uri.query(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     if has_named_queries(state.database(), &viewer.user.phid, ENGINE).await? {
         return Err(PageError::Fallback("saved call log queries"));
     }
-    render(state.as_ref(), &viewer, "viewer", &uri).await
+    render(state.as_ref(), &viewer, "viewer", &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// `GET /conduit/log/view/<view>/`.
 pub(crate) async fn view<S: WebState>(
     state: State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(_view): Path<String>,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
-    default_query(state, viewer, uri).await
+) -> Result<Response, PageError> {
+    default_query(state, viewer, style, headers, uri).await
 }
 
 /// `GET /conduit/log/query/<key>/`.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return super::conduit_log_page::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            Some(&key),
+            uri.query(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     let key = QUERIES
         .iter()
         .find(|(known, _)| *known == key)
         .map(|(known, _)| *known)
         .ok_or(PageError::Fallback("a saved call log query"))?;
-    render(state.as_ref(), &viewer, key, &uri).await
+    render(state.as_ref(), &viewer, key, &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// The status icon of a method (`renderResultList()`): none for stable

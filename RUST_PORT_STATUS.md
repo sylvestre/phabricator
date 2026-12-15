@@ -5057,3 +5057,43 @@ At `c7b75556e8` (the Differential follow-up and People/Harbormaster merged), `pa
 | `web-writes/` | 1043 | 433 | 0 | 1476 |
 
 Verdicts == scenarios in both. The dev stack was rebuilt at the same commit (cookie fix included). Every Conduit method is still served by Rust (`shadow: null`). `phab-replay` of every read corpus gave alice 976 same / 112 answered 421 / 0 different, and admin 988 / 100 / 0, unchanged from 2026-12-21. Projects, transactions, home and settings were merged after this run.
+## 2026-12-22 (Herald, Conduit console and small apps)
+
+Read pages of the smaller applications in PHP's markup for the Phabricator style; nothing new is
+written, so no corpus changes:
+
+- **Conduit method pages** (`/conduit/method/<method>/`, `system/conduit_console.rs`, new):
+  `PhabricatorConduitConsoleController` byte for byte: the properties (stability, returns, errors,
+  OAuth scope), the description, PHP's "Call Method" form (posted to `/api/<method>`, which stays
+  PHP's), the arc / curl / PHP examples quoted as PHP quotes them, the navigation and the
+  application menu. Methods with documentation pages (46 on dev), saved or pinned Conduit queries,
+  query strings and call URIs PHP would quote differently go to PHP. 88 method pages are the same
+  on dev.
+- **Application pages** (`/applications/view/<class>/`, `system/application_page.rs`, new):
+  `PhabricatorApplicationDetailViewController`: details, overview, the capabilities' policies
+  (global and custom policies; user and project policies go to PHP), the empty timeline, the
+  curtain (edit policies, install / uninstall) and the header's status. Applications with
+  configuration panels (Differential, Files, Search) or transactions go to PHP.
+- **Conduit call logs** (`/conduit/log/`, its builtin queries and `/conduit/log/view/<view>/`,
+  `system/conduit_log_page.rs`, new): the search form with the caller token, the calls with the
+  status icons' tooltips and the callers' handles, the cursor pager and its next pages (`?after=`);
+  empty results, `?before=` and unknown cursors go to PHP.
+- **Herald transcripts of the other adapters** (`herald/transcript.rs`): transcripts of projects,
+  commits, Herald rules... where no rule ran and no field was read, in the rules, fields and
+  profile views, with the adapter's application checked as `getEnabledAdapterMap()` does; their
+  transactions and the transcripts where a rule ran go to PHP.
+- `page-compare.py`: `/herald/edit/3/` and the admin's rule editors listed once (fixes
+  `test_page_compare.py`'s two failures); method, application and call log pages and the
+  transcripts above added to the lists.
+
+Left to PHP: the daemon pages (`/daemon/...`), `/spaces/create/`, the Herald webhook pages (edit,
+view, test, key), the `/api/<method>` web call form's result, application install / uninstall /
+policy edits, `/config/...`.
+
+`parity-all.sh fab50 fab51 fab52`: `parity/writes/` 846 / 107 / 0 (953 scenarios, verdicts ==
+scenarios), `parity/web-writes/` 923 / 429 / 0 (1352, verdicts == scenarios). `page-compare.py
+--style phabricator`: alice 771 same, admin's viewer pages 815 same; the only DIFFERENT pages are the four
+pages of D9115 (Differential, not touched here): the imported comment's text holds `?` where
+the production emoji was (the import lost 4-byte characters) and PHP shows its markup cache.
+`phab-web` tests with MySQL pass; `cargo +nightly fmt` and `cargo clippy --workspace
+--all-targets --all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok.
