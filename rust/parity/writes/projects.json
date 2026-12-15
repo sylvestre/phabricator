@@ -45,5 +45,8 @@
   {"name": "project.create with a duplicate name", "method": "project.create", "params": {"name": "Frontend Reviewers", "members": []}},
   {"name": "project.create with an empty name", "method": "project.create", "params": {"name": "", "members": []}},
   {"name": "project.create without members", "method": "project.create", "params": {"name": "Legacy Alone"}},
-  {"name": "project.create without a name", "method": "project.create", "params": {"members": []}}
+  {"name": "project.create without a name", "method": "project.create", "params": {"members": []}},
+  {"name": "set the color of the archived Build Reviewers to what it is (its old color is disabled)", "method": "project.edit", "sql": ["UPDATE phabricator_project.project SET status = '100', color = 'blue' WHERE phid = 'PHID-PROJ-fw4ppopw3mj73juscyek'"], "params": {"objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek", "transactions": [{"type": "color", "value": "blue"}]}},
+  {"name": "rename the archived Build Reviewers", "method": "project.edit", "sql": ["UPDATE phabricator_project.project SET status = '100', color = 'blue' WHERE phid = 'PHID-PROJ-fw4ppopw3mj73juscyek'"], "params": {"objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek", "transactions": [{"type": "name", "value": "Build Reviewers Archive"}]}},
+  {"name": "add dave to the archived Build Reviewers", "method": "project.edit", "sql": ["UPDATE phabricator_project.project SET status = '100', color = 'blue' WHERE phid = 'PHID-PROJ-fw4ppopw3mj73juscyek'"], "params": {"objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek", "transactions": [{"type": "members.add", "value": ["PHID-USER-5fhrwkaff4cbtd44svtw"]}]}}
 ]

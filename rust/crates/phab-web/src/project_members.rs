@@ -7,8 +7,10 @@
 //! locking the membership (`/project/lock/<id>/`,
 //! `PhabricatorProjectLockController`) and archiving or activating the
 //! project (`/project/archive/<id>/`, `PhabricatorProjectArchiveController`),
-//! through the Rust project editor with a web content source; and the
-//! dialog before the first subproject (`/project/warning/<id>/`,
+//! through the Rust project editor with a web content source; choosing
+//! the default picture (`/project/picture/<id>/`,
+//! `PhabricatorProjectEditPictureController`); and the dialog before the
+//! first subproject (`/project/warning/<id>/`,
 //! `PhabricatorProjectSubprojectWarningController`), which only redirects
 //! to PHP's form.
 //!
@@ -19,12 +21,13 @@
 //! users checked, so that the post which writes is a PHP form post.
 //!
 //! Left to PHP (`421`, before writing): projects the viewer can't edit
-//! (PHP raises a policy exception), workflow (Ajax) requests, invalid
-//! CSRF tokens, silencing subprojects, milestones and parents, locking
-//! without `project.can.lock` (a policy exception), and every
-//! edit the editor leaves to PHP, which includes subprojects, archived
-//! projects (but their activation), PHIDs which are not users and edits
-//! without effect.
+//! (PHP raises a policy exception), invalid CSRF tokens, Quicksand
+//! requests and workflow requests ending in an error, silencing milestones
+//! and parents, locking without `project.can.lock` (a policy exception),
+//! the picture form and every picture but the default one, and every edit
+//! the editor leaves to PHP, which includes PHIDs which are not users. The
+//! dialogs answer `JX.Workflow`'s requests with PHP's JSON
+//! ([`project_edit_page::answer()`]).
 
 use std::sync::Arc;
 
@@ -49,7 +52,7 @@ use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
 use crate::viewer::WebUser;
-use crate::{actions, web_edit};
+use crate::{actions, project_edit_page, workflow};
 
 /// `PhabricatorProjectSilencedEdgeType`.
 const SILENCED: i64 = 61;
@@ -156,10 +159,24 @@ pub(crate) async fn add<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
-    let project = editable(state, &viewer, id).await?;
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = add_members(state.as_ref(), &viewer, id, style, &request).await;
+    project_edit_page::workflow_result(&request, result)
+}
+
+/// [`add()`] once the request is read.
+async fn add_members<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    style: Style,
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    let uri = &request.uri;
+    let project = editable(state, viewer, id).await?;
     let done = format!("/project/members/{id}/");
-    let phabricator = style == Style::Phabricator && method != Method::POST;
+    let page =
+        workflow::is_workflow(request) || (style == Style::Phabricator && !request.is_post());
     if !supports_edit_members(state, &project).await? {
         let content = (
             "Unsupported Project",
@@ -170,21 +187,47 @@ pub(crate) async fn add<S: WebState>(
             ],
             None,
         );
-        if phabricator {
+        if page {
             let (title, paragraphs, submit) = content;
             let dialog = new_dialog(title, uri.path(), paragraphs, submit, done);
-            return crate::project_edit_page::dialog(
-                state,
-                &viewer,
-                &headers,
-                &dialog,
-                Some(&project),
-            )
-            .await;
+            return project_edit_page::answer(state, viewer, request, &dialog, Some(&project))
+                .await;
         }
-        return Ok(dialog_page(state, &viewer, &uri, content, Vec::new(), done).into_response());
+        return Ok(dialog_page(state, viewer, uri, content, Vec::new(), done).into_response());
     }
-    if phabricator {
+    if project_edit_page::is_form_post(state, viewer, request).await? {
+        let mut phids = member_phids(request);
+        let typed = request.str("rust.add").unwrap_or_default().to_owned();
+        let names = actions::names(&typed);
+        if !names.is_empty() {
+            if workflow::is_workflow(request) {
+                return Err(PageError::Fallback("workflow posts with Rust's own input"));
+            }
+            // Rust's own input: show the dialog again with the users checked.
+            if let Some(name) = names.iter().find(|name| name.is_project) {
+                let error = format!("Members are users: #{} is a project.", name.name);
+                return add_page(state, viewer, uri, &phids, (Some(error), typed)).await;
+            }
+            match actions::resolve(state, viewer, &names).await {
+                Ok(resolved) => {
+                    for (phid, _) in resolved {
+                        if !phids.iter().any(|known| known == phid.as_str()) {
+                            phids.push(phid.into_string());
+                        }
+                    }
+                    return add_page(state, viewer, uri, &phids, (None, String::new())).await;
+                }
+                Err(PageError::Invalid(error)) => {
+                    return add_page(state, viewer, uri, &phids, (Some(error), typed)).await;
+                }
+                Err(other) => return Err(other),
+            }
+        }
+        let changes = vec![Change::Members(Operation::Add, phids)];
+        apply(state, viewer, project, changes).await?;
+        return project_edit_page::redirect(state, viewer, request, &done).await;
+    }
+    if page {
         // `appendForm()`: the tokenizer renders with the dialog.
         let user_name = viewer.user.user_name.clone();
         let control = crate::phui::form::Control::Tokenizer {
@@ -210,41 +253,9 @@ pub(crate) async fn add<S: WebState>(
                 done,
             )
         };
-        return crate::project_edit_page::dialog(state, &viewer, &headers, &dialog, Some(&project))
-            .await;
+        return project_edit_page::answer(state, viewer, request, &dialog, Some(&project)).await;
     }
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if !request.is_post() {
-        return add_page(state, &viewer, &uri, &[], (None, String::new())).await;
-    }
-    web_edit::check_form_post(state, &viewer, &request)?;
-    let mut phids = member_phids(&request);
-    let typed = request.str("rust.add").unwrap_or_default().to_owned();
-    let names = actions::names(&typed);
-    if !names.is_empty() {
-        // Rust's own input: show the dialog again with the users checked.
-        if let Some(name) = names.iter().find(|name| name.is_project) {
-            let error = format!("Members are users: #{} is a project.", name.name);
-            return add_page(state, &viewer, &uri, &phids, (Some(error), typed)).await;
-        }
-        match actions::resolve(state, &viewer, &names).await {
-            Ok(resolved) => {
-                for (phid, _) in resolved {
-                    if !phids.iter().any(|known| known == phid.as_str()) {
-                        phids.push(phid.into_string());
-                    }
-                }
-                return add_page(state, &viewer, &uri, &phids, (None, String::new())).await;
-            }
-            Err(PageError::Invalid(error)) => {
-                return add_page(state, &viewer, &uri, &phids, (Some(error), typed)).await;
-            }
-            Err(other) => return Err(other),
-        }
-    }
-    let changes = vec![Change::Members(Operation::Add, phids)];
-    apply(state, &viewer, project, changes).await?;
-    Ok(request.redirect(state.config(), &done))
+    add_page(state, viewer, uri, &[], (None, String::new())).await
 }
 
 /// `GET|POST /project/{members|watchers}/{id}/remove/`.
@@ -255,16 +266,27 @@ async fn remove<S: WebState>(
     (method, style): (Method, Style),
     (uri, headers, body): (Uri, HeaderMap, Bytes),
 ) -> Result<Response, PageError> {
-    let page_headers = headers.clone();
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = remove_as(state, viewer, (id, is_watcher), style, &request).await;
+    project_edit_page::workflow_result(&request, result)
+}
+
+/// [`remove()`] once the request is read.
+async fn remove_as<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (id, is_watcher): (i64, bool),
+    style: Style,
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    let uri = &request.uri;
     let project = editable(state, viewer, id).await?;
     if !is_watcher && !supports_edit_members(state, &project).await? {
         return Err(PageError::NotFound);
     }
     let done = format!("/project/members/{id}/");
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let phid = request.str("phid").unwrap_or_default().to_owned();
-    if request.is_post() {
-        web_edit::check_form_post(state, viewer, &request)?;
+    if project_edit_page::is_form_post(state, viewer, request).await? {
         let removed = vec![phid];
         let changes = vec![if is_watcher {
             Change::Watchers(Operation::Remove, removed)
@@ -272,7 +294,7 @@ async fn remove<S: WebState>(
             Change::Members(Operation::Remove, removed)
         }];
         apply(state, viewer, project, changes).await?;
-        return Ok(request.redirect(state.config(), &done));
+        return project_edit_page::redirect(state, viewer, request, &done).await;
     }
     let users =
         phab_auth::user::load_users_by_phid(state.database(), &[Phid::new(phid.as_str())]).await?;
@@ -299,7 +321,7 @@ async fn remove<S: WebState>(
             Some("Remove Member"),
         )
     };
-    if style == Style::Phabricator {
+    if workflow::is_workflow(request) || style == Style::Phabricator {
         // The names are in `<strong>` tags.
         let (title, submit) = if is_watcher {
             ("Remove Watcher", "Remove {user} as a watcher of {project}?")
@@ -323,10 +345,10 @@ async fn remove<S: WebState>(
             cancel_text: "Cancel".to_owned(),
             ..Dialog::default()
         };
-        return crate::project_edit_page::dialog(state, viewer, &page_headers, &dialog, None).await;
+        return project_edit_page::answer(state, viewer, request, &dialog, None).await;
     }
     let hidden = vec![("phid", phid)];
-    Ok(dialog_page(state, viewer, &uri, content, hidden, done).into_response())
+    Ok(dialog_page(state, viewer, uri, content, hidden, done).into_response())
 }
 
 /// `/project/members/{id}/remove/`.
@@ -394,13 +416,26 @@ pub(crate) async fn silence<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
-    let project = load(state, &viewer, id).await?;
-    if project.parent_phid.is_some() || !supports_edit_members(state, &project).await? {
-        // Their members are their ancestors' or their subprojects'.
-        return Err(PageError::Fallback(
-            "silencing subprojects, milestones and parents",
-        ));
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = silence_as(state.as_ref(), &viewer, id, style, &request).await;
+    project_edit_page::workflow_result(&request, result)
+}
+
+/// [`silence()`] once the request is read.
+async fn silence_as<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    style: Style,
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    let uri = &request.uri;
+    let workflow = workflow::is_workflow(request);
+    let project = load(state, viewer, id).await?;
+    if !supports_edit_members(state, &project).await? {
+        // Their members are their parent's or their subprojects'
+        // (`isUserMember()` reads the materialized members).
+        return Err(PageError::Fallback("silencing milestones and parents"));
     }
     let done = format!("/project/members/{id}/");
     let database = state.database();
@@ -420,20 +455,17 @@ pub(crate) async fn silence<S: WebState>(
             ],
             None,
         );
-        if style == Style::Phabricator && method != Method::POST {
+        if workflow || (style == Style::Phabricator && !request.is_post()) {
             let (title, paragraphs, submit) = content;
             let dialog = new_dialog(title, uri.path(), paragraphs, submit, done);
-            return crate::project_edit_page::dialog(state, &viewer, &headers, &dialog, None).await;
+            return project_edit_page::answer(state, viewer, request, &dialog, None).await;
         }
-        return Ok(dialog_page(state, &viewer, &uri, content, Vec::new(), done).into_response());
+        return Ok(dialog_page(state, viewer, uri, content, Vec::new(), done).into_response());
     }
-    let page_headers = headers.clone();
     let is_silenced = storage::load_edge_destinations(database, &project.phid, SILENCED)
         .await?
         .contains(&viewer.user.phid);
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.is_post() {
-        web_edit::check_form_post(state, &viewer, &request)?;
+    if project_edit_page::is_form_post(state, viewer, request).await? {
         // `isDialogFormPost()`: other posts show the dialog again.
         if matches!(request.str("__dialog__"), None | Some("" | "0")) {
             return Err(PageError::Fallback("posts which aren't dialog posts"));
@@ -446,12 +478,12 @@ pub(crate) async fn silence<S: WebState>(
         let actor = viewer.user.phid.as_str().to_owned();
         apply(
             state,
-            &viewer,
+            viewer,
             project,
             vec![Change::Silenced(operation, vec![actor])],
         )
         .await?;
-        return Ok(request.redirect(state.config(), &done));
+        return project_edit_page::redirect(state, viewer, request, &done).await;
     }
     let content = if is_silenced {
         (
@@ -467,7 +499,7 @@ pub(crate) async fn silence<S: WebState>(
         )
     };
     let (title, paragraph, submit) = content;
-    if style == Style::Phabricator {
+    if workflow || style == Style::Phabricator {
         let dialog = new_dialog(
             title,
             uri.path(),
@@ -475,14 +507,13 @@ pub(crate) async fn silence<S: WebState>(
             Some(submit),
             done,
         );
-        return crate::project_edit_page::dialog(state, &viewer, &page_headers, &dialog, None)
-            .await;
+        return project_edit_page::answer(state, viewer, request, &dialog, None).await;
     }
     let hidden = vec![("__dialog__", "1".to_owned())];
     Ok(dialog_page(
         state,
-        &viewer,
-        &uri,
+        viewer,
+        uri,
         (title, vec![paragraph.to_owned()], Some(submit)),
         hidden,
         done,
@@ -506,18 +537,28 @@ pub(crate) async fn archive<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
-    let page_headers = headers.clone();
-    let project = editable(state, &viewer, id).await?;
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = archive_as(state.as_ref(), &viewer, id, style, &request).await;
+    project_edit_page::workflow_result(&request, result)
+}
+
+/// [`archive()`] once the request is read.
+async fn archive_as<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    style: Style,
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    let uri = &request.uri;
+    let project = editable(state, viewer, id).await?;
     let done = format!("/project/manage/{id}/");
     let is_archived = project.is_archived();
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.is_post() {
-        web_edit::check_form_post(state, &viewer, &request)?;
+    if project_edit_page::is_form_post(state, viewer, request).await? {
         // `PhabricatorProjectStatus::STATUS_ACTIVE` and `STATUS_ARCHIVED`.
         let status = if is_archived { 0 } else { 100 };
-        apply(state, &viewer, project, vec![Change::Status(status)]).await?;
-        return Ok(request.redirect(state.config(), &done));
+        apply(state, viewer, project, vec![Change::Status(status)]).await?;
+        return project_edit_page::redirect(state, viewer, request, &done).await;
     }
     let content = if is_archived {
         (
@@ -533,7 +574,7 @@ pub(crate) async fn archive<S: WebState>(
         )
     };
     let (title, paragraph, submit) = content;
-    if style == Style::Phabricator {
+    if workflow::is_workflow(request) || style == Style::Phabricator {
         // An `AphrontDialogView` of its own: no submit URI, the text as a
         // child.
         let dialog = crate::phui::views::Dialog {
@@ -544,13 +585,12 @@ pub(crate) async fn archive<S: WebState>(
             cancel_text: "Cancel".to_owned(),
             ..crate::phui::views::Dialog::default()
         };
-        return crate::project_edit_page::dialog(state, &viewer, &page_headers, &dialog, None)
-            .await;
+        return project_edit_page::answer(state, viewer, request, &dialog, None).await;
     }
     Ok(dialog_page(
         state,
-        &viewer,
-        &uri,
+        viewer,
+        uri,
         (title, vec![paragraph.to_owned()], Some(submit)),
         Vec::new(),
         done,
@@ -573,7 +613,21 @@ pub(crate) async fn lock<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = lock_as(state.as_ref(), &viewer, id, style, &request).await;
+    project_edit_page::workflow_result(&request, result)
+}
+
+/// [`lock()`] once the request is read.
+async fn lock_as<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    style: Style,
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    let uri = &request.uri;
+    let workflow = workflow::is_workflow(request);
     viewer
         .require_application(state, phab_policy::application::PROJECT)
         .await?;
@@ -588,7 +642,7 @@ pub(crate) async fn lock<S: WebState>(
     if !can_lock {
         return Err(crate::error_pages::application_rejection(
             state,
-            &viewer,
+            viewer,
             (phab_policy::application::PROJECT, "Projects"),
             ("project.can.lock", phab_policy::POLICY_ADMIN),
             (
@@ -602,7 +656,7 @@ pub(crate) async fn lock<S: WebState>(
         )
         .await);
     }
-    let project = editable(state, &viewer, id).await?;
+    let project = editable(state, viewer, id).await?;
     let done = format!("/project/members/{id}/");
     if !supports_edit_members(state, &project).await? {
         let content = (
@@ -610,21 +664,22 @@ pub(crate) async fn lock<S: WebState>(
             vec!["This project does not support editing membership.".to_owned()],
             None,
         );
-        if style == Style::Phabricator && method != Method::POST {
+        if workflow || (style == Style::Phabricator && !request.is_post()) {
+            // `appendChild()`: the text, not a paragraph.
             let (title, paragraphs, submit) = content;
-            let dialog = new_dialog(title, uri.path(), paragraphs, submit, done);
-            return crate::project_edit_page::dialog(state, &viewer, &headers, &dialog, None).await;
+            let dialog = Dialog {
+                children: Some(text_child(&paragraphs[0])),
+                ..new_dialog(title, uri.path(), Vec::new(), submit, done)
+            };
+            return project_edit_page::answer(state, viewer, request, &dialog, None).await;
         }
-        return Ok(dialog_page(state, &viewer, &uri, content, Vec::new(), done).into_response());
+        return Ok(dialog_page(state, viewer, uri, content, Vec::new(), done).into_response());
     }
-    let page_headers = headers.clone();
     let (is_locked, _) = web::membership_flags(state.database(), &project).await?;
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.is_post() {
-        web_edit::check_form_post(state, &viewer, &request)?;
+    if project_edit_page::is_form_post(state, viewer, request).await? {
         let locked = i64::from(!is_locked);
-        apply(state, &viewer, project, vec![Change::Locked(locked)]).await?;
-        return Ok(request.redirect(state.config(), &done));
+        apply(state, viewer, project, vec![Change::Locked(locked)]).await?;
+        return project_edit_page::redirect(state, viewer, request, &done).await;
     }
     let content = if is_locked {
         (
@@ -638,7 +693,7 @@ pub(crate) async fn lock<S: WebState>(
         )
     };
     let (title, paragraph) = content;
-    if style == Style::Phabricator {
+    if workflow || style == Style::Phabricator {
         let dialog = new_dialog(
             title,
             uri.path(),
@@ -646,13 +701,12 @@ pub(crate) async fn lock<S: WebState>(
             Some(title),
             done,
         );
-        return crate::project_edit_page::dialog(state, &viewer, &page_headers, &dialog, None)
-            .await;
+        return project_edit_page::answer(state, viewer, request, &dialog, None).await;
     }
     Ok(dialog_page(
         state,
-        &viewer,
-        &uri,
+        viewer,
+        uri,
         (title, vec![paragraph.to_owned()], Some(title)),
         Vec::new(),
         done,
@@ -676,12 +730,29 @@ pub(crate) async fn warning<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
-    let project = load(state, &viewer, id).await?;
-    if !has(state, &viewer, &project, Capability::EDIT).await? {
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = warning_as(state.as_ref(), &viewer, id, style, &request).await;
+    project_edit_page::workflow_result(&request, result)
+}
+
+/// [`warning()`] once the request is read.
+async fn warning_as<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    style: Style,
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    let uri = &request.uri;
+    let project = load(state, viewer, id).await?;
+    if !has(state, viewer, &project, Capability::EDIT).await? {
         return Err(PageError::NotFound);
     }
-    if style == Style::Phabricator && method != Method::POST {
+    if project_edit_page::is_form_post(state, viewer, request).await? {
+        let next = format!("/project/edit/?parent={id}");
+        return project_edit_page::redirect(state, viewer, request, &next).await;
+    }
+    if workflow::is_workflow(request) || style == Style::Phabricator {
         // `PHUIRemarkupView` of the help, with `getDoclink()`.
         let help = "Creating a project's first subproject **moves all members** to become \
                     members of the subproject instead.\n\nSee [[ \
@@ -704,13 +775,7 @@ pub(crate) async fn warning<S: WebState>(
                 format!("/project/subprojects/{id}/"),
             )
         };
-        return crate::project_edit_page::dialog(state, &viewer, &headers, &dialog, Some(&project))
-            .await;
-    }
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.is_post() {
-        web_edit::check_form_post(state, &viewer, &request)?;
-        return Ok(request.redirect(state.config(), &format!("/project/edit/?parent={id}")));
+        return project_edit_page::answer(state, viewer, request, &dialog, Some(&project)).await;
     }
     let content = (
         "Convert to Parent Project",
@@ -725,14 +790,53 @@ pub(crate) async fn warning<S: WebState>(
         Some("Convert Project"),
     );
     let cancel = format!("/project/subprojects/{id}/");
-    Ok(
-        dialog_page(state, &viewer, &uri, content, Vec::new(), cancel)
-            .with_link(
-                "Projects User Guide",
-                crate::diffusion::manage::doclink("Projects User Guide"),
-            )
-            .into_response(),
-    )
+    Ok(dialog_page(state, viewer, uri, content, Vec::new(), cancel)
+        .with_link(
+            "Projects User Guide",
+            crate::diffusion::manage::doclink("Projects User Guide"),
+        )
+        .into_response())
+}
+
+/// `PhabricatorPHIDConstants::PHID_VOID`: the picture form's choice of
+/// the default picture.
+const PHID_VOID: &str = "PHID-VOID-00000000000000000000";
+
+/// `POST /project/picture/{id}/`: `PhabricatorProjectEditPictureController`.
+/// Only the choice of the default picture is Rust's: a `project:image`
+/// transaction to none, through the Rust editor. The form is PHP's page
+/// (it creates the builtin files it shows, the icon and color one with
+/// PHP's image library), and every other picture is a thumbnail PHP's
+/// image library makes (`PhabricatorFileThumbnailTransform`).
+pub(crate) async fn picture<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(id): Path<i64>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let project = editable(state, &viewer, id).await?;
+    let request = LoginRequest::new(method, uri, headers, &body);
+    if !request.is_post() || workflow::is_workflow(&request) {
+        return Err(PageError::Fallback("the project picture form"));
+    }
+    // A post without `__form__` shows the form, as `isFormPost()` reads it.
+    if !project_edit_page::is_form_post(state, &viewer, &request).await? {
+        return Err(PageError::Fallback("the project picture form"));
+    }
+    if request.str("phid") != Some(PHID_VOID) {
+        return Err(PageError::Fallback("project pictures (image transforms)"));
+    }
+    // `needImages()`: the query creates the builtin image of the
+    // project's icon when its file doesn't load and the builtin doesn't
+    // exist yet, which Rust leaves to PHP.
+    crate::datasource::project_images(state, &viewer, std::slice::from_ref(&project)).await?;
+    apply(state, &viewer, project, vec![Change::Image(None)]).await?;
+    let done = format!("/project/manage/{id}/");
+    project_edit_page::redirect(state, &viewer, &request, &done).await
 }
 
 /// PHP's routes of the member writes.
@@ -765,5 +869,9 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         .route(
             "/project/warning/{id}/",
             routing::get(warning::<S>).post(warning::<S>),
+        )
+        .route(
+            "/project/picture/{id}/",
+            routing::get(picture::<S>).post(picture::<S>),
         )
 }

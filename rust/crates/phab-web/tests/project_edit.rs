@@ -218,6 +218,44 @@ async fn get(test_db: &TestDatabase, path: &str) -> (StatusCode, String) {
     (status, String::from_utf8_lossy(&body).into_owned())
 }
 
+/// Posts as `JX.Workflow` does, as Bob: `pairs` with the workflow's
+/// parameters, the CSRF token in `X-Phabricator-Csrf` (`token`, a valid
+/// one by default). Returns the status, the fallback reason and the body.
+async fn workflow(
+    test_db: &TestDatabase,
+    path: &str,
+    pairs: &[(&str, &str)],
+    token: Option<&str>,
+) -> (StatusCode, Option<String>, String) {
+    let valid = csrf_token(test_db).await;
+    let mut all = vec![
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+    ];
+    all.extend_from_slice(pairs);
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(&all)
+        .finish();
+    let request = Request::post(path)
+        .header(header::COOKIE, BOB)
+        .header(header::HOST, "phabricator.test")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("X-Phabricator-Csrf", token.unwrap_or(&valid))
+        .body(Body::from(body))
+        .unwrap();
+    let response = send(test_db, request).await;
+    let status = response.status();
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, reason, String::from_utf8_lossy(&body).into_owned())
+}
+
 fn fallback_reason(response: &Response) -> &str {
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     response.headers()[FALLBACK_HEADER].to_str().unwrap()
@@ -354,19 +392,17 @@ async fn joining_and_leaving_are_written_from_the_web() {
     // Leaving a locked project needs CAN_EDIT.
     let response = post(&test_db, "/project/update/2/leave/", &[]).await;
     assert_eq!(fallback_reason(&response), "edits the actor may not make");
-    // Milestones have no members of their own.
+    // Milestones have no members of their own: PHP explains, even to a
+    // post.
     let response = post(&test_db, "/project/update/3/join/", &[]).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "members of parents and milestones"
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&body).contains("Unsupported Project"),
+        "{body:?}"
     );
-    let response = post(
-        &test_db,
-        "/project/update/1/leave/",
-        &[("__ajax__", "true"), ("__wflow__", "true")],
-    )
-    .await;
-    assert_eq!(fallback_reason(&response), "a workflow request");
 
     let response = post(&test_db, "/project/update/1/leave/", &[]).await;
     assert_eq!(
@@ -450,10 +486,31 @@ async fn watching_is_written_from_the_web() {
     );
     let response = post(&test_db, "/project/unwatch/1/", &[("__dialog__", "1")]).await;
     assert!(response.status().is_redirection(), "{}", response.status());
+    // Milestones are watched as projects are, their datasource tokens
+    // from their display name.
+    let response = post(&test_db, "/project/watch/3/", &[("__dialog__", "1")]).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/project/members/3/"
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT token AS line FROM `{ns}_project`.project_datasourcetoken \
+             WHERE projectID = 3 ORDER BY id"
+        )
+        .await,
+        ["build", "reviewers", "sprint", "1"]
+    );
+    // Watching the parent: the milestone's dialog is PHP's.
+    let response = post(&test_db, "/project/watch/1/", &[("__dialog__", "1")]).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let response = post(&test_db, "/project/unwatch/3/", &[("__dialog__", "1")]).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
     let response = post(&test_db, "/project/watch/3/", &[("__dialog__", "1")]).await;
     assert_eq!(
         fallback_reason(&response),
-        "watching subprojects and milestones"
+        "watching a subproject whose parent the viewer watches"
     );
 }
 
@@ -801,7 +858,7 @@ async fn projects_are_archived_and_locked_from_the_web() {
     );
     let (_, body) = get(&test_db, "/project/archive/1/").await;
     assert!(body.contains("Really activate project?"), "{body}");
-    // Archived projects take their activation only.
+    // Activating it again.
     let response = post(&test_db, "/project/archive/1/", &[]).await;
     assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(
@@ -819,11 +876,14 @@ async fn projects_are_archived_and_locked_from_the_web() {
         .await,
         ["0"]
     );
-    // Bob can't edit project 2; milestones are PHP's.
+    // Bob can't edit project 2; milestones are archived as projects are.
     let response = post(&test_db, "/project/archive/2/", &[]).await;
     assert_eq!(fallback_reason(&response), "projects the viewer can't edit");
     let response = post(&test_db, "/project/archive/3/", &[]).await;
-    assert_eq!(fallback_reason(&response), "subprojects and milestones");
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/project/manage/3/"
+    );
 
     // Locking needs `project.can.lock`, which administrators have.
     let (status, _) = get(&test_db, "/project/lock/1/").await;
@@ -856,6 +916,276 @@ async fn projects_are_archived_and_locked_from_the_web() {
     );
     let (_, body) = get(&test_db, "/project/lock/3/").await;
     assert!(body.contains("Membership Immutable"), "{body}");
+}
+
+#[tokio::test]
+async fn project_dialogs_answer_workflow_requests() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Opening a dialog: PHP's JSON, the dialog standalone, nothing written.
+    let (status, _, body) = workflow(&test_db, "/project/update/1/join/", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":"),
+        "{body}"
+    );
+    assert!(body.contains("aphront-dialog-view-standalone"), "{body}");
+    assert!(body.contains("Join Project"), "{body}");
+    assert_eq!(
+        transactions(&test_db, "PHID-PROJ-build").await,
+        Vec::<String>::new()
+    );
+    let (_, _, body) = workflow(&test_db, "/project/members/1/add/", &[], None).await;
+    assert!(body.contains("memberPHIDs"), "{body}");
+    assert!(body.contains("javelin_behaviors"), "{body}");
+
+    // Submitting it: the write, and the redirect as JSON.
+    let submit = [("__form__", "1"), ("__dialog__", "1")];
+    let (status, _, body) = workflow(&test_db, "/project/update/1/join/", &submit, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        "for (;;);{\"error\":null,\"payload\":{\"redirect\":\
+         \"http:\\/\\/phabricator.test\\/project\\/members\\/1\\/\",\"close\":null}}"
+    );
+    assert_eq!(
+        edges(&test_db, "project", 13).await,
+        [
+            "PHID-PROJ-build PHID-USER-bob",
+            "PHID-PROJ-build PHID-USER-carol",
+            "PHID-PROJ-locked PHID-USER-bob",
+        ]
+    );
+    let (status, _, body) = workflow(
+        &test_db,
+        "/project/watch/1/",
+        &[("__form__", "1"), ("__dialog__", "1"), ("via", "profile")],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("profile\\/1\\/"), "{body}");
+    assert_eq!(
+        edges(&test_db, "project", 47).await,
+        ["PHID-PROJ-build PHID-USER-bob"]
+    );
+
+    // What PHP answers otherwise: invalid tokens, Quicksand, errors.
+    let (status, reason, _) =
+        workflow(&test_db, "/project/update/1/leave/", &submit, Some("bad")).await;
+    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(reason.as_deref(), Some("invalid CSRF tokens"));
+    let (_, reason, _) = workflow(
+        &test_db,
+        "/project/update/1/leave/",
+        &[("__quicksand__", "1")],
+        None,
+    )
+    .await;
+    assert_eq!(reason.as_deref(), Some("Quicksand requests"));
+    let (_, reason, _) = workflow(&test_db, "/project/update/99/join/", &[], None).await;
+    assert_eq!(
+        reason.as_deref(),
+        Some("workflow requests PHP answers with an error")
+    );
+    let (_, reason, _) = workflow(&test_db, "/project/archive/2/", &[], None).await;
+    assert_eq!(reason.as_deref(), Some("projects the viewer can't edit"));
+    assert_eq!(
+        edges(&test_db, "project", 13).await,
+        [
+            "PHID-PROJ-build PHID-USER-bob",
+            "PHID-PROJ-build PHID-USER-carol",
+            "PHID-PROJ-locked PHID-USER-bob",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn archived_projects_take_member_edits_and_the_default_picture() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "UPDATE `{ns}_project`.project SET status = '100', \
+             profileImagePHID = 'PHID-FILE-picture' WHERE id = 1",
+        )
+        .await;
+    let response = post(&test_db, "/project/update/1/join/", &[]).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    // The form's color of archived projects is "disabled".
+    let response = post(&test_db, "/project/edit/1/", &edit_form(&[])).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "edit forms of archived projects"
+    );
+
+    // The picture form is PHP's, and so are pictures other than the
+    // default one, and builtin images PHP would create.
+    let response = post(
+        &test_db,
+        "/project/picture/1/",
+        &[("phid", "PHID-VOID-00000000000000000000")],
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a builtin image PHP would create"
+    );
+    let key = phab_app_project::typeahead::builtin_file_key("projects/v3/briefcase.png").unwrap();
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, \
+               secretKey, contentHash, metadata, ttl, isExplicitUpload, mailKey, viewPolicy, \
+               isPartial, builtinKey, isDeleted) VALUES \
+             (1, 'PHID-FILE-briefcase', 'briefcase.png', 'image/png', 1, 'blob', 'raw', '1', 1, \
+               1, NULL, 'abcdefghij0123456789', NULL, '{{}}', NULL, 1, 'm', 'public', 0, '{key}', \
+               0)"
+        ))
+        .await;
+    let (status, _) = get(&test_db, "/project/picture/1/").await;
+    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    let response = post(
+        &test_db,
+        "/project/picture/1/",
+        &[("phid", "PHID-FILE-other")],
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "project pictures (image transforms)"
+    );
+    let response = post(
+        &test_db,
+        "/project/picture/2/",
+        &[("phid", "PHID-VOID-00000000000000000000")],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "projects the viewer can't edit");
+    let response = post(
+        &test_db,
+        "/project/picture/1/",
+        &[("phid", "PHID-VOID-00000000000000000000")],
+    )
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/project/manage/1/"
+    );
+    assert_eq!(
+        transactions(&test_db, "PHID-PROJ-build").await,
+        vec![
+            format!(
+                r#"core:edge [] ["PHID-USER-bob"] {{"edge:type":13,"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#
+            ),
+            format!(
+                r#"project:image "PHID-FILE-picture" null {{"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#
+            ),
+        ]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', status, IFNULL(profileImagePHID, 'none')) AS line \
+             FROM `{ns}_project`.project WHERE id = 1"
+        )
+        .await,
+        ["100 none"]
+    );
+}
+
+#[tokio::test]
+async fn subprojects_take_member_edits_with_their_ancestors() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Project 1 becomes the parent of project 4, whose member is Carol.
+    test_db
+        .execute(
+            "UPDATE `{ns}_project`.project SET hasSubprojects = 1 WHERE id = 1; \
+             INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, isMembershipLocked, \
+               icon, color, mailKey, primarySlug, parentProjectPHID, milestoneNumber, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype) VALUES \
+             (4, 'Infra', 'PHID-PROJ-infra', 'PHID-USER-alice', 5, 5, '0', 'users', 'users', \
+               'users', 0, 'project', 'blue', 'k', 'infra', 'PHID-PROJ-build', NULL, 0, 0, 0, \
+               'aaaadddd', 1, 'dddd', '[]', 'default'); \
+             INSERT INTO `{ns}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-PROJ-infra', 13, 'PHID-USER-carol', 7, 0), \
+             ('PHID-PROJ-infra', 60, 'PHID-USER-carol', 7, 0); \
+             INSERT INTO `{ns}_user`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-USER-carol', 14, 'PHID-PROJ-infra', 7, 0)",
+        )
+        .await;
+    // Parents explain that their members are their subprojects'.
+    let (status, _, body) = workflow(&test_db, "/project/update/1/join/", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Unsupported Project"), "{body}");
+    let (_, reason, _) = workflow(
+        &test_db,
+        "/project/members/1/remove/",
+        &[("phid", "PHID-USER-carol")],
+        None,
+    )
+    .await;
+    assert_eq!(
+        reason.as_deref(),
+        Some("workflow requests PHP answers with an error")
+    );
+
+    let response = post(&test_db, "/project/update/4/join/", &[]).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/project/members/4/"
+    );
+    // The subproject's members, then its parent's: the members of its
+    // subprojects, the edges' first dates.
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', src, dst, dateCreated) AS line FROM `{ns}_project`.edge \
+             WHERE type = 60 AND src IN ('PHID-PROJ-build', 'PHID-PROJ-infra') ORDER BY src, dst"
+        )
+        .await,
+        [
+            "PHID-PROJ-build PHID-USER-bob 1700000000",
+            "PHID-PROJ-build PHID-USER-carol 5",
+            "PHID-PROJ-infra PHID-USER-bob 1700000000",
+            "PHID-PROJ-infra PHID-USER-carol 7",
+        ]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', id, hasSubprojects, hasMilestones) AS line \
+             FROM `{ns}_project`.project WHERE id IN (1, 4) ORDER BY id"
+        )
+        .await,
+        ["1 1 1", "4 0 0"]
+    );
+
+    // Watching the parent: the subproject's watch dialog is PHP's.
+    let response = post(&test_db, "/project/watch/1/", &[("__dialog__", "1")]).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let response = post(&test_db, "/project/watch/4/", &[("__dialog__", "1")]).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "watching a subproject whose parent the viewer watches"
+    );
+    // The edit form of subprojects is PHP's.
+    let response = post(
+        &test_db,
+        "/project/edit/4/",
+        &edit_form(&[("name", "Infra")]),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "edit forms of subprojects and parents"
+    );
 }
 
 #[tokio::test]

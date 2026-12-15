@@ -13,12 +13,13 @@
 //! color and hashtags; PHP's other transactions have no effect when their
 //! values didn't change, and are dropped as `setContinueOnNoEffect()`
 //! does. Left to PHP (`421`, before writing): changes to the description
-//! or the policies, values the form doesn't offer, workflow (Ajax)
-//! requests, invalid CSRF tokens, milestones, subprojects and parents,
-//! archived projects, projects the viewer can't edit, installs with custom
-//! fields, subtypes, spaces or configured project forms, and every edit
-//! the editor leaves to PHP, which includes the validation errors PHP shows
-//! on the form.
+//! or the policies, values the form doesn't offer, invalid CSRF tokens,
+//! the form of milestones, subprojects, parents and archived projects,
+//! projects the viewer can't edit, installs with custom fields, subtypes,
+//! spaces or configured project forms, a subproject whose parent the
+//! viewer watches, and every edit the editor leaves to PHP, which includes
+//! the validation errors PHP shows on the form. Joining, leaving, watching
+//! and unwatching answer `JX.Workflow`'s requests with PHP's JSON.
 
 use std::sync::Arc;
 
@@ -43,7 +44,7 @@ use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
 use crate::viewer::WebUser;
-use crate::web_edit;
+use crate::{project_edit_page, web_edit};
 
 /// The description's custom field key, which is its input's name.
 const DESCRIPTION: &str = "std:project:internal:description";
@@ -296,16 +297,29 @@ pub(crate) async fn update<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let page_headers = headers.clone();
     let is_join = match action.as_str() {
         "join" => true,
         "leave" => false,
         _ => return Err(PageError::NotFound),
     };
     let state = state.as_ref();
-    let project = load(state, &viewer, id).await?;
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if is_join && !can_join(state, &viewer, &project).await? {
+    let result = update_project(state, &viewer, (id, is_join), style, &request).await;
+    project_edit_page::workflow_result(&request, result)
+}
+
+/// [`update()`] once the request is read.
+async fn update_project<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (id, is_join): (i64, bool),
+    style: Style,
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    let uri = &request.uri;
+    let workflow = crate::workflow::is_workflow(request);
+    let project = load(state, viewer, id).await?;
+    if is_join && !can_join(state, viewer, &project).await? {
         // The query requires `CAN_JOIN`.
         return Err(if request.is_post() {
             PageError::Fallback("joins the viewer may not make")
@@ -314,13 +328,26 @@ pub(crate) async fn update<S: WebState>(
         });
     }
     let (locked, has_subprojects) = web::membership_flags(state.database(), &project).await?;
-    if project.is_milestone() || has_subprojects {
-        // PHP explains in a dialog that members can't change.
-        return Err(PageError::Fallback("members of parents and milestones"));
-    }
     let done = format!("/project/members/{id}/");
-    if request.is_post() {
-        web_edit::check_form_post(state, &viewer, &request)?;
+    if project.is_milestone() || has_subprojects {
+        // `supportsEditMembers()`: PHP explains, whatever the request.
+        let content = (
+            "Unsupported Project",
+            vec![
+                "Parent projects and milestones do not support adding members. You can add \
+                 members directly to any non-parent subproject.",
+            ],
+            None,
+        );
+        if workflow || (style == Style::Phabricator && !request.is_post()) {
+            let (title, paragraphs, submit) = content;
+            let paragraphs = paragraphs.into_iter().map(str::to_owned).collect();
+            let dialog = project_edit_page::new_dialog(title, uri.path(), paragraphs, submit, done);
+            return project_edit_page::answer(state, viewer, request, &dialog, None).await;
+        }
+        return Ok(dialog(state, viewer, uri, content, Vec::new(), done));
+    }
+    if project_edit_page::is_form_post(state, viewer, request).await? {
         let operation = if is_join {
             Operation::Add
         } else {
@@ -328,8 +355,8 @@ pub(crate) async fn update<S: WebState>(
         };
         let actor = viewer.user.phid.as_str().to_owned();
         let changes = vec![Change::Members(operation, vec![actor])];
-        apply(state, &viewer, project, changes).await?;
-        return Ok(request.redirect(state.config(), &done));
+        apply(state, viewer, project, changes).await?;
+        return project_edit_page::redirect(state, viewer, request, &done).await;
     }
     let content = if is_join {
         (
@@ -340,7 +367,7 @@ pub(crate) async fn update<S: WebState>(
             ],
             Some("Join Project"),
         )
-    } else if !locked || has(state, &viewer, &project, Capability::EDIT).await? {
+    } else if !locked || has(state, viewer, &project, Capability::EDIT).await? {
         (
             "Leave Project",
             vec![
@@ -356,15 +383,13 @@ pub(crate) async fn update<S: WebState>(
             None,
         )
     };
-    if style == Style::Phabricator {
+    if workflow || style == Style::Phabricator {
         let (title, paragraphs, submit) = content;
         let paragraphs = paragraphs.into_iter().map(str::to_owned).collect();
-        let dialog =
-            crate::project_edit_page::new_dialog(title, uri.path(), paragraphs, submit, done);
-        return crate::project_edit_page::dialog(state, &viewer, &page_headers, &dialog, None)
-            .await;
+        let dialog = project_edit_page::new_dialog(title, uri.path(), paragraphs, submit, done);
+        return project_edit_page::answer(state, viewer, request, &dialog, None).await;
     }
-    Ok(dialog(state, &viewer, &uri, content, Vec::new(), done))
+    Ok(dialog(state, viewer, uri, content, Vec::new(), done))
 }
 
 /// `GET|POST /project/{watch|unwatch}/{id}/`.
@@ -375,21 +400,44 @@ async fn watch<S: WebState>(
     (method, style): (Method, Style),
     (uri, headers, body): (Uri, HeaderMap, Bytes),
 ) -> Result<Response, PageError> {
-    let page_headers = headers.clone();
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = watch_project_as(state, viewer, (id, is_watch), style, &request).await;
+    project_edit_page::workflow_result(&request, result)
+}
+
+/// [`watch()`] once the request is read.
+async fn watch_project_as<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (id, is_watch): (i64, bool),
+    style: Style,
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    let uri = &request.uri;
     let project = load(state, viewer, id).await?;
-    if project.parent_phid.is_some() {
-        // Watching an ancestor watches its subprojects, which PHP says.
-        return Err(PageError::Fallback("watching subprojects and milestones"));
+    if let Some(parent) = &project.parent_phid {
+        // `isUserAncestorWatcher()`: watching the parent watches its
+        // subprojects and milestones, which PHP says with the parent's tag,
+        // whatever the request.
+        let database = state.database();
+        let watches = |phid: Phid| async move {
+            storage::load_edge_destinations(database, &phid, storage::OBJECT_HAS_WATCHER)
+                .await
+                .map(|watchers| watchers.contains(&viewer.user.phid))
+        };
+        if !watches(project.phid.clone()).await? && watches(parent.clone()).await? {
+            return Err(PageError::Fallback(
+                "watching a subproject whose parent the viewer watches",
+            ));
+        }
     }
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let via = request.str("via").unwrap_or_default().to_owned();
     let done = if via == "profile" {
         format!("/project/profile/{id}/")
     } else {
         format!("/project/members/{id}/")
     };
-    if request.is_post() {
-        web_edit::check_form_post(state, viewer, &request)?;
+    if project_edit_page::is_form_post(state, viewer, request).await? {
         // `isDialogFormPost()`: other posts show the dialog again.
         if matches!(request.str("__dialog__"), None | Some("" | "0")) {
             return Err(PageError::Fallback("posts which aren't dialog posts"));
@@ -402,7 +450,7 @@ async fn watch<S: WebState>(
         let actor = viewer.user.phid.as_str().to_owned();
         let changes = vec![Change::Watchers(operation, vec![actor])];
         apply(state, viewer, project, changes).await?;
-        return Ok(request.redirect(state.config(), &done));
+        return project_edit_page::redirect(state, viewer, request, &done).await;
     }
     let content = if is_watch {
         (
@@ -424,17 +472,16 @@ async fn watch<S: WebState>(
             Some("Unwatch Project"),
         )
     };
-    if style == Style::Phabricator {
+    if crate::workflow::is_workflow(request) || style == Style::Phabricator {
         let (title, paragraphs, submit) = content;
         let paragraphs = paragraphs.into_iter().map(str::to_owned).collect();
-        let mut dialog =
-            crate::project_edit_page::new_dialog(title, uri.path(), paragraphs, submit, done);
+        let mut dialog = project_edit_page::new_dialog(title, uri.path(), paragraphs, submit, done);
         // `addHiddenInput('via', $request->getStr('via'))`.
         dialog.hidden = vec![("via".to_owned(), request.str("via").map(str::to_owned))];
-        return crate::project_edit_page::dialog(state, viewer, &page_headers, &dialog, None).await;
+        return project_edit_page::answer(state, viewer, request, &dialog, None).await;
     }
     let hidden = vec![("__dialog__", "1".to_owned()), ("via", via)];
-    Ok(dialog(state, viewer, &uri, content, hidden, done))
+    Ok(dialog(state, viewer, uri, content, hidden, done))
 }
 
 /// `/project/watch/{id}/`.
@@ -797,6 +844,16 @@ pub(crate) async fn edit<S: WebState>(
         return Ok(Page(edit_form(state, &viewer, &project, &uri).await?).into_response());
     }
     web_edit::check_form_post(state, &viewer, &request)?;
+    let (_, has_subprojects) = web::membership_flags(state.database(), &project).await?;
+    if project.parent_phid.is_some() || has_subprojects {
+        // The form of subprojects and parents has other crumbs and hints.
+        return Err(PageError::Fallback("edit forms of subprojects and parents"));
+    }
+    if project.is_archived() {
+        // The form's color is "disabled" (`getColor()`), which its select
+        // doesn't offer: whatever it posts is a color transaction.
+        return Err(PageError::Fallback("edit forms of archived projects"));
+    }
     let submitted = Submitted::from_request(&request).map_err(PageError::Fallback)?;
     // A post without a change saves the project all the same.
     let changes = changes(state, &project, submitted).await?;

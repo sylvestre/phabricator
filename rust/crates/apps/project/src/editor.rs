@@ -11,10 +11,10 @@
 //! stories and search indexing still come from PHP's daemons.
 //!
 //! Ported transactions: the name, icon, color, additional hashtags,
-//! members, watchers and silenced members of root projects, which are neither milestones,
-//! nor parents, nor archived, and the status (`project:status`, which
-//! archived projects take too) and the membership lock (`project:locked`)
-//! the web actions set. Edits come from Conduit or from the web
+//! members, watchers and silenced members of root projects, which are neither milestones
+//! nor parents, archived or not (whose old color is "disabled", as
+//! `getColor()` reads it), and the status (`project:status`) and the
+//! membership lock (`project:locked`) the web actions set. Edits come from Conduit or from the web
 //! forms and actions ([`Source`]), which only differ by their content
 //! source. An edit of an existing project without effect is saved and
 //! published all the same, with no transaction, as every editor of
@@ -121,6 +121,10 @@ pub enum Change {
     /// `project:locked`: 1 locks the membership, 0 unlocks it
     /// (`PhabricatorProjectLockController`).
     Locked(i64),
+    /// `project:image`: the picture's file PHID, or none for the default
+    /// picture (`PhabricatorProjectEditPictureController`); only the
+    /// default picture is ported.
+    Image(Option<String>),
 }
 
 impl Change {
@@ -154,6 +158,7 @@ pub(crate) struct Outcome {
 struct Extra {
     is_membership_locked: bool,
     has_subprojects: bool,
+    profile_image: Option<String>,
 }
 
 /// The edge lists of a project before the edit.
@@ -192,6 +197,10 @@ struct State {
     /// `status`, as Lisk reads it.
     status: String,
     is_membership_locked: bool,
+    /// `profileImagePHID`.
+    profile_image: Option<String>,
+    /// The parent's name of a milestone, which `getDisplayName()` shows.
+    milestone_parent: Option<String>,
 }
 
 /// The planned edit.
@@ -415,7 +424,7 @@ async fn slug_owner(database: &Database, slug: &str) -> Result<Option<String>, M
 /// The columns of an edited project [`Project`] doesn't have.
 async fn load_extra(database: &Database, project: &Project) -> Result<Extra, MethodError> {
     let sql = format!(
-        "SELECT isMembershipLocked, hasSubprojects FROM {} WHERE id = ?",
+        "SELECT isMembershipLocked, hasSubprojects, profileImagePHID FROM {} WHERE id = ?",
         database.table("project", "project")
     );
     let row = phab_db::sqlx::query(&sql)
@@ -425,6 +434,7 @@ async fn load_extra(database: &Database, project: &Project) -> Result<Extra, Met
     Ok(Extra {
         is_membership_locked: rows::flag(&row, "isMembershipLocked")?,
         has_subprojects: rows::flag(&row, "hasSubprojects")?,
+        profile_image: rows::opt_text(&row, "profileImagePHID")?,
     })
 }
 
@@ -606,7 +616,21 @@ fn plan_transaction(
             json!(locked),
             None,
         ),
-        Change::Color(color) => ("project:color", json!(state.color), json!(color), None),
+        Change::Image(image) => (
+            "project:image",
+            json!(state.profile_image),
+            json!(image),
+            None,
+        ),
+        // `getColor()`: archived projects are "disabled".
+        Change::Color(color) => {
+            let old = if state.status == crate::storage::STATUS_ARCHIVED {
+                "disabled"
+            } else {
+                state.color.as_str()
+            };
+            ("project:color", json!(old), json!(color), None)
+        }
         Change::Slugs(given) => {
             // `generateOldValue()`: the hashtags but the primary one.
             let mut old: Vec<String> = Vec::new();
@@ -748,6 +772,8 @@ fn new_state(request: &ApiRequest<'_>) -> Result<State, MethodError> {
         join_policy: policy("project.default.join"),
         status: crate::storage::STATUS_ACTIVE.to_owned(),
         is_membership_locked: false,
+        profile_image: None,
+        milestone_parent: None,
     })
 }
 
@@ -793,6 +819,11 @@ async fn validate(
             Change::Icon(value) | Change::Color(value) if value.len() > 32 => {
                 return Err(unsupported("icons and colors longer than their column"));
             }
+            // `validateTransactions()` loads the file and checks it is a
+            // viewable image; pictures are thumbnails PHP makes.
+            Change::Image(Some(_)) => {
+                return Err(unsupported("project pictures other than the default one"));
+            }
             _ => {}
         }
     }
@@ -816,25 +847,59 @@ async fn validate(
     Ok(())
 }
 
+/// Whether `changes` are the web actions which subprojects, milestones and
+/// parents take as root projects do: members, watchers, silenced members,
+/// the status, the lock and the default picture. Their forms (and
+/// `project.edit`) have other fields, left to PHP.
+fn is_hierarchy_edit(changes: &[Change]) -> bool {
+    changes.iter().all(|change| {
+        matches!(
+            change,
+            Change::Members(..)
+                | Change::Watchers(..)
+                | Change::Silenced(..)
+                | Change::Status(_)
+                | Change::Locked(_)
+                | Change::Image(None)
+        )
+    })
+}
+
 /// An existing project before the edit, with its hashtags, its members
-/// and the columns [`Project`] doesn't have. Subprojects, milestones,
-/// parents and archived projects are left to PHP.
+/// and the columns [`Project`] doesn't have. Subprojects, milestones and
+/// parents are left to PHP but for [`is_hierarchy_edit()`], and members of
+/// parents and milestones (PHP's validation error) always.
 async fn existing_state(
     database: &Database,
     project: &Project,
     changes: &[Change],
 ) -> Result<(State, Vec<String>, Lists, Extra), MethodError> {
-    if project.parent_phid.is_some() || project.is_milestone() {
+    let in_hierarchy = is_hierarchy_edit(changes);
+    if (project.parent_phid.is_some() || project.is_milestone()) && !in_hierarchy {
         return Err(unsupported("subprojects and milestones"));
     }
-    let only_status = matches!(changes, [Change::Status(_)]);
-    if project.is_archived() && !only_status {
-        return Err(unsupported("archived projects"));
-    }
     let extra = load_extra(database, project).await?;
-    if extra.has_subprojects {
+    if extra.has_subprojects && !in_hierarchy {
         return Err(unsupported("projects with subprojects"));
     }
+    let edits_members = changes
+        .iter()
+        .any(|change| matches!(change, Change::Members(..)));
+    if edits_members && (extra.has_subprojects || project.is_milestone()) {
+        // `validateAllTransactions()`: members of parents are their
+        // subprojects', members of milestones their parent's.
+        return Err(unsupported("members of parents and milestones"));
+    }
+    let milestone_parent = match &project.parent_phid {
+        Some(parent) if project.is_milestone() => Some(
+            crate::storage::load_by_phid(database, std::slice::from_ref(parent))
+                .await?
+                .pop()
+                .ok_or_else(|| unsupported("milestones whose parent doesn't exist"))?
+                .name,
+        ),
+        _ => None,
+    };
     let phid = project.phid.as_str();
     let slugs = load_slugs(database, phid).await?;
     let mut lists = Lists::default();
@@ -867,6 +932,8 @@ async fn existing_state(
         join_policy: project.join_policy.clone(),
         status: project.status.clone(),
         is_membership_locked: extra.is_membership_locked,
+        profile_image: extra.profile_image.clone(),
+        milestone_parent,
     };
     Ok((state, slugs, lists, extra))
 }
@@ -948,6 +1015,7 @@ async fn plan(
             Change::Color(color) => state.color.clone_from(color),
             Change::Status(status) => state.status = status.to_string(),
             Change::Locked(locked) => state.is_membership_locked = *locked != 0,
+            Change::Image(image) => state.profile_image.clone_from(image),
             _ => {}
         }
     }
@@ -1063,16 +1131,129 @@ async fn remove_slugs(
     Ok(())
 }
 
-/// `PhabricatorProjectsMembershipIndexEngineExtension::materializeProject()`
-/// of a root project without subprojects: its members are its
-/// materialized members.
+/// A project as `materializeProject()` reads it.
+struct Material {
+    id: i64,
+    phid: String,
+    parent: Option<String>,
+    is_milestone: bool,
+    path: String,
+    depth: i64,
+}
+
+/// The project `phid` as [`Material`], if it exists.
+async fn load_material(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    phid: &str,
+) -> Result<Option<Material>, MethodError> {
+    let row = phab_db::sqlx::query(&format!(
+        "SELECT id, phid, parentProjectPHID, milestoneNumber, projectPath, projectDepth FROM {} \
+         WHERE phid = ?",
+        database.table("project", "project")
+    ))
+    .bind(phid)
+    .fetch_optional(&mut *connection)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    Ok(Some(Material {
+        id: rows::int(&row, "id")?,
+        phid: rows::text(&row, "phid")?,
+        parent: rows::opt_text(&row, "parentProjectPHID")?,
+        is_milestone: rows::opt_int(&row, "milestoneNumber")?.is_some(),
+        path: rows::text(&row, "projectPath")?,
+        depth: rows::int(&row, "projectDepth")?,
+    }))
+}
+
+/// `qsprintf()`'s `%>`: `escapeStringForLikeClause()`, then `%`.
+fn like_prefix(text: &str) -> String {
+    let mut pattern = String::with_capacity(text.len() + 1);
+    for character in text.chars() {
+        if matches!(character, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
+    pattern.push('%');
+    pattern
+}
+
+/// `PhabricatorProjectsMembershipIndexEngineExtension::rematerialize()`:
+/// the project, then its ancestors from its parent up.
 async fn rematerialize(
     connection: &mut MySqlConnection,
     database: &Database,
-    (id, phid): (i64, &str),
+    phid: &str,
+) -> Result<(), MethodError> {
+    let mut chain = Vec::new();
+    let mut next = Some(phid.to_owned());
+    while let Some(current) = next.take() {
+        if chain.iter().any(|known: &Material| known.phid == current) || chain.len() > 16 {
+            return Err(unsupported("project graphs which loop"));
+        }
+        let material = load_material(connection, database, &current)
+            .await?
+            .ok_or_else(|| unsupported("projects whose ancestors don't exist"))?;
+        next.clone_from(&material.parent);
+        chain.push(material);
+    }
+    for material in &chain {
+        materialize_project(connection, database, material).await?;
+    }
+    Ok(())
+}
+
+/// The projects whose members are `project`'s materialized members, and
+/// whether it is a parent.
+async fn sources(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    project: &Material,
+) -> Result<(Vec<String>, bool), MethodError> {
+    let projects = database.table("project", "project");
+    let phid = project.phid.as_str();
+    Ok(if project.is_milestone {
+        (vec![project.parent.clone().unwrap_or_default()], false)
+    } else {
+        // `withAncestorProjectPHIDs()`, `withIsMilestone(false)` and
+        // `withHasSubprojects(false)`, as the omnipotent viewer.
+        let pattern = like_prefix(&project.path);
+        let descendants: Vec<String> = phab_db::sqlx::query(&format!(
+            "SELECT phid FROM {projects} WHERE (projectPath LIKE ? AND projectDepth > ?) AND \
+             parentProjectPHID IS NOT NULL AND milestoneNumber IS NULL AND hasSubprojects = 0 \
+             ORDER BY id DESC"
+        ))
+        .bind(&pattern)
+        .bind(project.depth)
+        .fetch_all(&mut *connection)
+        .await?
+        .iter()
+        .map(|row| rows::text(row, "phid"))
+        .collect::<Result<_, _>>()?;
+        if descendants.is_empty() {
+            (vec![phid.to_owned()], false)
+        } else {
+            (descendants, true)
+        }
+    })
+}
+
+/// `PhabricatorProjectsMembershipIndexEngineExtension::materializeProject()`:
+/// the materialized members of a project are its members, its parent's for
+/// a milestone, or those of its descendants which are neither milestones
+/// nor parents for a parent.
+async fn materialize_project(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    project: &Material,
 ) -> Result<(), MethodError> {
     let projects = database.table("project", "project");
     let edge = database.table("project", "edge");
+    let phid = project.phid.as_str();
+    let (sources, has_subprojects) = sources(connection, database, project).await?;
     let has_milestones = phab_db::sqlx::query(&format!(
         "SELECT id FROM {projects} WHERE parentProjectPHID = ? AND milestoneNumber IS NOT NULL \
          LIMIT 1"
@@ -1091,22 +1272,31 @@ async fn rematerialize(
     .iter()
     .map(|row| rows::text(row, "dst"))
     .collect::<Result<_, _>>()?;
-    let want: Vec<(String, i64, i64)> = phab_db::sqlx::query(&format!(
-        "SELECT dst, dateCreated, seq FROM {edge} WHERE src = ? AND type = ?"
-    ))
-    .bind(phid)
+    let sql = format!(
+        "SELECT dst, dateCreated, seq FROM {edge} WHERE src IN ({}) AND type = ?",
+        phab_db::placeholders(sources.len())
+    );
+    let rows_found = phab_db::bind_all(
+        phab_db::sqlx::query(&sql),
+        sources.iter().map(String::as_str),
+    )
     .bind(edges::PROJECT_HAS_MEMBER)
     .fetch_all(&mut *connection)
-    .await?
-    .iter()
-    .map(|row| {
-        Ok((
+    .await?;
+    // `ipull($want_rows, null, 'dst')`: the first position of each member,
+    // with its last row.
+    let mut want: Vec<(String, i64, i64)> = Vec::new();
+    for row in &rows_found {
+        let found = (
             rows::text(row, "dst")?,
             rows::int(row, "dateCreated")?,
             rows::int(row, "seq")?,
-        ))
-    })
-    .collect::<Result<_, phab_db::DbError>>()?;
+        );
+        match want.iter_mut().find(|(dst, _, _)| *dst == found.0) {
+            Some(known) => *known = found,
+            None => want.push(found),
+        }
+    }
     let removed: Vec<&String> = have
         .iter()
         .filter(|dst| !want.iter().any(|(wanted, _, _)| wanted == *dst))
@@ -1136,10 +1326,13 @@ async fn rematerialize(
         .execute(&mut *connection)
         .await?;
     }
-    for (column, value) in [("hasSubprojects", false), ("hasMilestones", has_milestones)] {
+    for (column, value) in [
+        ("hasSubprojects", has_subprojects),
+        ("hasMilestones", has_milestones),
+    ] {
         phab_db::sqlx::query(&format!("UPDATE {projects} SET {column} = ? WHERE id = ?"))
             .bind(value)
-            .bind(id)
+            .bind(project.id)
             .execute(&mut *connection)
             .await?;
     }
@@ -1159,7 +1352,7 @@ async fn write_project(
     if let Some(id) = state.id {
         phab_db::sqlx::query(&format!(
             "UPDATE {table} SET name = ?, primarySlug = ?, icon = ?, color = ?, status = ?, \
-             isMembershipLocked = ?, dateModified = ? WHERE id = ?"
+             isMembershipLocked = ?, profileImagePHID = ?, dateModified = ? WHERE id = ?"
         ))
         .bind(&state.name)
         .bind(state.primary_slug.as_deref())
@@ -1167,6 +1360,7 @@ async fn write_project(
         .bind(&state.color)
         .bind(&state.status)
         .bind(state.is_membership_locked)
+        .bind(state.profile_image.as_deref())
         .bind(now)
         .bind(id)
         .execute(&mut *connection)
@@ -1214,7 +1408,11 @@ async fn write_tokens(
 ) -> Result<(), MethodError> {
     let table = database.table("project", "project_datasourcetoken");
     let mut strings = state.slugs.clone();
-    strings.push(state.name.clone());
+    // `getDisplayName()`.
+    strings.push(match &state.milestone_parent {
+        Some(parent) => format!("{parent} ({})", state.name),
+        None => state.name.clone(),
+    });
     let tokens = tokenize(&strings.join(" "));
     phab_db::sqlx::query(&format!("DELETE FROM {table} WHERE projectID = ?"))
         .bind(id)
@@ -1384,7 +1582,7 @@ async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError
 
     // applyFinalEffects().
     if materialize {
-        rematerialize(connection, database, (id, project)).await?;
+        rematerialize(connection, database, project).await?;
     }
     phab_db::sqlx::query(&format!(
         "UPDATE {} SET spacePHID = NULL WHERE parentProjectPHID = ? AND milestoneNumber IS NOT \
@@ -1437,6 +1635,12 @@ mod tests {
 
     fn list(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn escapes_like_prefixes_like_php() {
+        assert_eq!(like_prefix("ab_c%d\\"), "ab\\_c\\%d\\\\%");
+        assert_eq!(like_prefix("aaaa"), "aaaa%");
     }
 
     #[test]

@@ -13,7 +13,9 @@
 //! form get its configuration's link.
 //!
 //! The dialogs of the project controllers (joining, leaving, watching,
-//! silencing, archiving and locking) are pages too, in [`dialog`].
+//! silencing, archiving and locking) are pages too, in [`dialog`], or
+//! PHP's JSON when `JX.Workflow` asks for them ([`answer`]): the links of
+//! PHP's project pages are workflow links, and so are the dialogs' forms.
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -21,6 +23,7 @@ use phab_app_project::web::{self, Choices};
 use phab_app_project::{Project, storage};
 
 use crate::error::PageError;
+use crate::login::request::LoginRequest;
 use crate::phui::Resources;
 use crate::phui::form::Control;
 use crate::phui::page::{self, Application, Chrome};
@@ -72,6 +75,85 @@ pub(crate) async fn dialog<S: WebState>(
         (&PROJECTS_DIALOG, crumbs),
     )
     .await
+}
+
+/// Answers a project controller's request with `dialog`: PHP's JSON to a
+/// workflow request (`JX.Workflow`, [`crate::workflow::dialog()`]), the
+/// page of [`dialog()`] otherwise.
+pub(crate) async fn answer<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    dialog: &Dialog,
+    project: Option<&Project>,
+) -> Result<Response, PageError> {
+    if crate::workflow::is_workflow(request) {
+        return crate::workflow::dialog(state, viewer, request, dialog).await;
+    }
+    self::dialog(state, viewer, request.headers(), dialog, project).await
+}
+
+/// `isFormPost()` in a project controller: whether the request writes.
+/// A workflow request writes when it submits the dialog's form (an Ajax
+/// post with `__form__` and a valid CSRF token, everything its answer
+/// needs checked before); it opens the dialog otherwise. Other posts
+/// must be form posts with a valid token: the others go to PHP.
+pub(crate) async fn is_form_post<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<bool, PageError> {
+    if crate::workflow::is_workflow(request) {
+        if !crate::workflow::is_form_post(request) {
+            return Ok(false);
+        }
+        crate::workflow::check_post(state, viewer, request, true).await?;
+        return Ok(true);
+    }
+    if !request.is_post() {
+        return Ok(false);
+    }
+    crate::web_edit::check_form_post(state, viewer, request)?;
+    Ok(true)
+}
+
+/// The `AphrontRedirectResponse` to `path` after a write: PHP's JSON to a
+/// workflow request.
+pub(crate) async fn redirect<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    path: &str,
+) -> Result<Response, PageError> {
+    if crate::workflow::is_workflow(request) {
+        return crate::workflow::redirect(state, viewer, request, Some(path)).await;
+    }
+    let mut response = crate::diffusion::redirect(state.config(), path);
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    Ok(response)
+}
+
+/// The answer to a workflow request which ends in an error (a 404, a
+/// policy exception): PHP's JSON, which Rust doesn't draw, so PHP
+/// answers. Other requests keep their error pages.
+pub(crate) fn workflow_result(
+    request: &LoginRequest,
+    result: Result<Response, PageError>,
+) -> Result<Response, PageError> {
+    match result {
+        Err(error)
+            if crate::workflow::is_workflow(request)
+                && !matches!(error, PageError::Fallback(_) | PageError::Internal(_)) =>
+        {
+            Err(PageError::Fallback(
+                "workflow requests PHP answers with an error",
+            ))
+        }
+        other => other,
+    }
 }
 
 /// `newDialog()` of a project controller: it posts to the request's
