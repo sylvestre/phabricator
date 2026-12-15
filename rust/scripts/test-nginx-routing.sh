@@ -158,7 +158,7 @@ check "people log queries go to Rust with the opt-in" "rust /people/logs/query/a
 check "a people log entry goes to Rust with the opt-in" "rust /people/logs/12/" -b "$optin" "$site/people/logs/12/"
 check "people log queries with an action go to PHP" "php /people/logs/query/all/export/ " -b "$optin" "$site/people/logs/query/all/export/"
 check "disabling users goes to Rust" "rust /people/disable/1/" -b "$optin" "$site/people/disable/1/"
-check "making administrators goes to PHP" "php /people/empower/1/ " -b "$optin" "$site/people/empower/1/"
+check "making administrators goes to Rust" "rust /people/empower/1/" -b "$optin" "$site/people/empower/1/"
 check "panels go to Rust with the opt-in" "rust /W3" -b "$optin" "$site/W3"
 check "the dashboard list goes to Rust with the opt-in" "rust /dashboard/" -b "$optin" "$site/dashboard/"
 check "panel queries go to Rust with the opt-in" "rust /dashboard/panel/query/all/" -b "$optin" "$site/dashboard/panel/query/all/"

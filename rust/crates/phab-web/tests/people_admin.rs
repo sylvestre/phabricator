@@ -320,11 +320,10 @@ async fn disabling(test_db: &TestDatabase) {
     )
     .await;
     assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
+    // Posts which aren't form posts show the dialog, as PHP does.
     let response = post_raw(test_db, ROOT, "/people/disable/3/", &[("x", "1")]).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "requests which aren't form posts"
-    );
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(text(response).await.contains("Disable User?"));
     assert_eq!(flags(test_db, 3).await, "0 0 1");
     let (status, _) = get(test_db, ROOT, "/people/disable/99/").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -590,6 +589,108 @@ async fn welcoming(test_db: &TestDatabase) {
     assert_eq!(mail, expected);
 }
 
+/// Posts as `JX.Workflow` does, as `who`: `pairs` with the workflow's
+/// parameters, the CSRF token in `X-Phabricator-Csrf`.
+async fn workflow(
+    test_db: &TestDatabase,
+    who: (&str, &str),
+    path: &str,
+    pairs: &[(&str, &str)],
+) -> Response {
+    let token = csrf_token(test_db, who).await;
+    let mut all = vec![
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+    ];
+    all.extend_from_slice(pairs);
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(&all)
+        .finish();
+    let request = Request::post(path)
+        .header(header::COOKIE, cookie(who))
+        .header(header::HOST, "phabricator.test")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("X-Phabricator-Csrf", token)
+        .body(Body::from(body))
+        .unwrap();
+    send(test_db, request).await
+}
+
+/// The payload of PHP's JSON answer to a workflow request.
+async fn payload(response: Response) -> serde_json::Value {
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    let body = text(response).await;
+    let json = body.strip_prefix("for (;;);").expect("PHP's JSON prefix");
+    serde_json::from_str::<serde_json::Value>(json).unwrap()["payload"].clone()
+}
+
+/// The dialog of a workflow answer.
+async fn workflow_dialog(
+    test_db: &TestDatabase,
+    who: (&str, &str),
+    path: &str,
+    pairs: &[(&str, &str)],
+) -> String {
+    let payload = payload(workflow(test_db, who, path, pairs).await).await;
+    payload["dialog"].as_str().expect("a dialog").to_owned()
+}
+
+/// The dialogs of the "Manage" page's workflow links, and their posts.
+async fn workflows(test_db: &TestDatabase) {
+    const SUBMIT: &[(&str, &str)] = &[("__form__", "1"), ("__dialog__", "1")];
+    // Opening a dialog writes nothing and answers PHP's JSON.
+    let before = flags(test_db, 3).await;
+    let dialog = workflow_dialog(test_db, ROOT, "/people/disable/3/", &[]).await;
+    assert!(
+        dialog.contains("aphront-dialog-view-standalone"),
+        "{dialog}"
+    );
+    assert!(
+        dialog.contains("Disable <strong>caroline</strong>?"),
+        "{dialog}"
+    );
+    assert_eq!(flags(test_db, 3).await, before);
+    // Its form's post writes, then redirects.
+    let answer = payload(workflow(test_db, ROOT, "/people/disable/3/", SUBMIT).await).await;
+    assert_eq!(
+        answer,
+        json!({"redirect": "http://phabricator.test/people/manage/3/", "close": null})
+    );
+    assert!(flags(test_db, 3).await.starts_with('1'));
+    // A post without a form shows the dialog, here the enable one.
+    let dialog = workflow_dialog(test_db, ROOT, "/people/disable/3/", &[]).await;
+    assert!(
+        dialog.contains("Enable <strong>caroline</strong>?"),
+        "{dialog}"
+    );
+    payload(workflow(test_db, ROOT, "/people/disable/3/", SUBMIT).await).await;
+    assert_eq!(flags(test_db, 3).await, before);
+    // Validation errors in the dialog.
+    let dialog = workflow_dialog(test_db, ROOT, "/people/empower/1/", SUBMIT).await;
+    assert!(dialog.contains("phui-info-severity-error"), "{dialog}");
+    // The rename form, and the deletion dialog's command.
+    let dialog = workflow_dialog(test_db, ROOT, "/people/rename/3/", &[]).await;
+    assert!(dialog.contains("Old Username"), "{dialog}");
+    assert!(dialog.contains(r#"name="username""#), "{dialog}");
+    let dialog = workflow_dialog(test_db, ROOT, "/people/delete/3/", &[]).await;
+    assert!(dialog.contains("aphront-dialog-view-command"), "{dialog}");
+    // PHP's errors (a 403, a 404) and invalid tokens go to PHP.
+    let response = workflow(test_db, ALICE, "/people/empower/3/", &[]).await;
+    assert!(fallback_reason(&response).contains("error"));
+    let response = workflow(test_db, ROOT, "/people/disable/99/", &[]).await;
+    assert!(fallback_reason(&response).contains("error"));
+    let response = workflow(
+        test_db,
+        ROOT,
+        "/people/disable/3/",
+        &[("__form__", "1"), ("__csrf__", "nope")],
+    )
+    .await;
+    assert!(fallback_reason(&response).contains("CSRF"));
+    assert_eq!(flags(test_db, 3).await, before);
+}
+
 async fn deleting(test_db: &TestDatabase) {
     let (status, _) = get(test_db, ALICE, "/people/delete/3/").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -770,6 +871,7 @@ async fn people_admin_dialogs() {
     empowering(&test_db).await;
     renaming(&test_db).await;
     deleting(&test_db).await;
+    workflows(&test_db).await;
     welcoming(&test_db).await;
     profiles(&test_db).await;
     pictures(&test_db).await;

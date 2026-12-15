@@ -646,16 +646,6 @@ pub(crate) async fn render<S: WebState>(
     ))
 }
 
-/// `PHUIInfoView::setErrors()`: one error as it is, several in a list.
 fn error_view(resources: &mut Resources, errors: &[String]) -> String {
-    let body = if let [error] = errors {
-        escape(error)
-    } else {
-        let items: String = errors
-            .iter()
-            .map(|error| phutil_tag("li", &Attrs::new(), Some(&escape(error))))
-            .collect();
-        format!("<ul class=\"phui-info-view-list\">{items}</ul>")
-    };
-    crate::phui::layout::info_view_icon(resources, "error", None, Some(&body))
+    crate::phui::layout::info_errors(resources, errors)
 }

@@ -1,0 +1,598 @@
+[
+  {
+    "name": "web: admin opens the dialog disabling carol (workflow)",
+    "path": "/people/disable/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin disables carol (workflow)",
+    "path": "/people/disable/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin opens the dialog enabling bob (workflow)",
+    "path": "/people/disable/5/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')",
+      "UPDATE phabricator_user.user SET isDisabled = 1 WHERE userName = 'bob'"
+    ]
+  },
+  {
+    "name": "web: admin enables bob (workflow)",
+    "path": "/people/disable/5/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')",
+      "UPDATE phabricator_user.user SET isDisabled = 1 WHERE userName = 'bob'"
+    ]
+  },
+  {
+    "name": "web: admin opens the dialog disabling themself (workflow)",
+    "path": "/people/disable/1/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin opens the dialog disapproving dave (workflow)",
+    "path": "/people/disapprove/7/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 0 WHERE userName = 'dave'"
+    ]
+  },
+  {
+    "name": "web: admin disapproves dave (workflow)",
+    "path": "/people/disapprove/7/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 0 WHERE userName = 'dave'"
+    ]
+  },
+  {
+    "name": "web: admin opens the dialog disapproving carol, who is approved (workflow)",
+    "path": "/people/disapprove/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin opens the dialog approving dave from his profile (workflow)",
+    "path": "/people/approve/7/via/profile/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 0 WHERE userName = 'dave'"
+    ]
+  },
+  {
+    "name": "web: admin approves dave from his profile (mail) (workflow)",
+    "path": "/people/approve/7/via/profile/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 0 WHERE userName = 'dave'"
+    ]
+  },
+  {
+    "name": "web: admin approves dave from the queue (mail) (workflow)",
+    "path": "/people/approve/7/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 0 WHERE userName = 'dave'"
+    ]
+  },
+  {
+    "name": "web: admin opens the dialog approving carol, who is approved (workflow)",
+    "path": "/people/approve/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin opens the dialog making carol an administrator (workflow)",
+    "path": "/people/empower/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin makes carol an administrator (workflow)",
+    "path": "/people/empower/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin opens the dialog removing bob as an administrator (workflow)",
+    "path": "/people/empower/5/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')",
+      "UPDATE phabricator_user.user SET isAdmin = 1 WHERE userName = 'bob'"
+    ]
+  },
+  {
+    "name": "web: admin removes bob as an administrator (workflow)",
+    "path": "/people/empower/5/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')",
+      "UPDATE phabricator_user.user SET isAdmin = 1 WHERE userName = 'bob'"
+    ]
+  },
+  {
+    "name": "web: admin removes themself as an administrator (a validation error) (workflow)",
+    "path": "/people/empower/1/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1"
+    },
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin opens the rename dialog of carol (workflow)",
+    "path": "/people/rename/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin renames carol to caroline (mail) (workflow)",
+    "path": "/people/rename/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1",
+      "username": "caroline"
+    },
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin renames carol to an invalid name (a validation error) (workflow)",
+    "path": "/people/rename/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1",
+      "username": "bad."
+    },
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin renames carol to alice's name (a validation error) (workflow)",
+    "path": "/people/rename/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1",
+      "username": "ALICE"
+    },
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin renames carol to carol (left to PHP: no effect) (workflow)",
+    "path": "/people/rename/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1",
+      "username": "carol"
+    },
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin opens carol's deletion dialog (workflow)",
+    "path": "/people/delete/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin opens the welcome dialog of a disabled user (workflow)",
+    "path": "/people/welcome/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')",
+      "UPDATE phabricator_user.user SET isDisabled = 1 WHERE userName = 'carol'"
+    ]
+  },
+  {
+    "name": "web: admin opens the welcome dialog of a bot (workflow)",
+    "path": "/people/welcome/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')",
+      "UPDATE phabricator_user.user SET isSystemAgent = 1 WHERE userName = 'carol'"
+    ]
+  },
+  {
+    "name": "web: admin opens the welcome form of carol (workflow)",
+    "path": "/people/welcome/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin sends carol a welcome mail (workflow)",
+    "path": "/people/welcome/6/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1",
+      "message": ""
+    },
+    "csrf_header": true,
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin opens the dialog disabling a user who doesn't exist (left to PHP: 404) (workflow)",
+    "path": "/people/disable/999/",
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true
+  },
+  {
+    "name": "web: admin disables carol with a bad CSRF token (workflow, left to PHP)",
+    "path": "/people/disable/6/",
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ],
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1",
+      "__dialog__": "1",
+      "__csrf__": "nope"
+    }
+  },
+  {
+    "name": "web: admin's dialog disabling carol (page)",
+    "path": "/people/disable/6/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ],
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin's dialog enabling bob (page)",
+    "path": "/people/disable/5/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ],
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')",
+      "UPDATE phabricator_user.user SET isDisabled = 1 WHERE userName = 'bob'"
+    ]
+  },
+  {
+    "name": "web: admin's dialog disapproving dave (page)",
+    "path": "/people/disapprove/7/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ],
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 0 WHERE userName = 'dave'"
+    ]
+  },
+  {
+    "name": "web: admin's dialog approving dave (page)",
+    "path": "/people/approve/7/via/profile/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ],
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 0 WHERE userName = 'dave'"
+    ]
+  },
+  {
+    "name": "web: admin's dialog approving carol, who is approved (page)",
+    "path": "/people/approve/6/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ],
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin's dialog making carol an administrator (page)",
+    "path": "/people/empower/6/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ],
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin's dialog removing bob as an administrator (page)",
+    "path": "/people/empower/5/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ],
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')",
+      "UPDATE phabricator_user.user SET isAdmin = 1 WHERE userName = 'bob'"
+    ]
+  },
+  {
+    "name": "web: admin's rename dialog of carol (page)",
+    "path": "/people/rename/6/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ],
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin's deletion dialog of carol (page)",
+    "path": "/people/delete/6/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ],
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ]
+  },
+  {
+    "name": "web: admin's welcome dialog of a bot (page)",
+    "path": "/people/welcome/6/",
+    "fields": {},
+    "omit": [
+      "__form__"
+    ],
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')",
+      "UPDATE phabricator_user.user SET isSystemAgent = 1 WHERE userName = 'carol'"
+    ]
+  },
+  {
+    "name": "web: admin's welcome form of carol (page)",
+    "path": "/people/welcome/6/",
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')"
+    ],
+    "fields": {},
+    "omit": [
+      "__form__"
+    ]
+  },
+  {
+    "name": "web: admin opens the welcome form of carol with a default message (workflow, left to PHP)",
+    "path": "/people/welcome/6/",
+    "sql": [
+      "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')",
+      "DELETE FROM phabricator_auth.auth_message WHERE messageKey = 'mail.welcome'",
+      "INSERT INTO phabricator_auth.auth_message (phid, messageKey, messageText, dateCreated, dateModified) VALUES ('PHID-AMSG-parity00001', 'mail.welcome', 'Welcome!', 1, 1)"
+    ],
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true
+  }
+]
