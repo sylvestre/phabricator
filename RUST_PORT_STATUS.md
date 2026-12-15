@@ -4709,3 +4709,61 @@ passed; `cargo +nightly fmt --check` and workspace clippy `-D warnings` clean.
 `parity-all.sh fab70 fab71 fab72` (fresh copies, every corpus): `parity/writes/` 846 / 107 / 0
 (953 scenarios), `parity/web-writes/` 758 / 388 / 0 (1146), verdicts == scenarios, no rerun
 needed.
+
+## 2026-12-22 (Differential diffs, changesets and lists)
+
+What the revision page's neighbours still left to PHP, now Rust's in the Phabricator style, byte
+for byte, with every write proven against PHP's rows:
+
+- **Changeset view state** (`changeset_view.rs`): the Ajax requests which pick a renderer, a
+  language to highlight with or hide and show a changeset (`?renderer=`, `?highlight=`,
+  `?hidden=`, `?discard=`) save the viewer's `differential_viewstate` row as
+  `PhabricatorChangesetViewStateEngine` does (once the answer is ready; `?discard=` answers
+  PHP's empty Ajax answer). A picked language skips PHP's parse cache and highlights with
+  Pygments in that language (`changeset_parse.rs`). Encodings, document engines, the standalone
+  page's and comparisons' view state changes, comparisons and notebooks with a picked language
+  go to PHP. The changeset Ajax answers carry `X-Phab-Style`, so `web-write-parity.py` compares
+  them. New corpus `parity/web-writes/changeset-view-state-alice.json` (22).
+- **The diff page's "Attach To"** (`diff_page.rs`): the post redirects to the revision's update
+  form as PHP does (no write). **`/differential/diff/create/`** reads PHP's multipart form
+  (`files::multipart::parse_with_array_names()`, a file chosen for `diff-file` replacing the
+  pasted diff); unusual multipart bodies, uploads over 2 MiB or not UTF-8 go to PHP. New corpus
+  `differential-diff-attach-alice.json` (8), `differential-diffs.json` + 6 multipart posts.
+- **Saved revision queries** (`revision_queries.rs`, `revision_list.rs`, `search_page::Mode`):
+  the search form's post saves the query (`buildSavedQueryFromRequest()`'s 17 parameters, in
+  order) and redirects to `/differential/query/<key>/#R`; a saved query's page ("Advanced
+  Search", its form open, "Save Query") and `/differential/query/advanced/[?query=]` (which saves
+  the empty query on its `GET`, like PHP). Tokens Rust evaluates like PHP's datasources: users,
+  projects and repositories by PHID, `viewer()`, status keys, `open()`, `closed()`; the orders
+  but `relevance`. Usernames, `members()`, packages, fulltext queries (the other agent's),
+  dates, Conduit-only parameters, buckets, aliases, named queries and the advanced search of a
+  builtin query go to PHP. New corpus `differential-saved-queries-alice.json` (15);
+  `web-write-parity.py` posts `name[]` lists.
+- **Revision page**: drafts and revisions which don't broadcast yet (D9101, D9104: the "Draft"
+  header tag, the draft's warning, the comment form's warning, "Submit Quietly", "Request
+  Review"/"Begin Review Now" for members of secure-revision with "Publish Revision", no accept or
+  reject), and "Accept Revision" for other reviewers (its checkboxes, checked on a seeded project
+  reviewer of D50, then removed). Revisions with commits (`DifferentialCommitsField`, D7) now go
+  to PHP: D7's page had hidden it behind the accept fallback. Drafts with builds or with the
+  reviewers' warning too go to PHP.
+
+Still PHP's on the dev stack: Mozilla's AI change box (D3–D6; needs the moz-extensions Celerity
+map, which Rust doesn't read), D7 (commits), D54 (base revisions Diffusion knows), diff 9
+(moves and copies), admin-removed comments and deleted inline comments, stacks with hidden
+revisions or cycles.
+
+Checks: `page-compare.py --style phabricator` as alice and admin over the lists, D1–D7, D50–D54,
+D9101, D9104, comparisons, diffs 8/9/954, the create form and changesets list: the same as PHP's
+or left to PHP; the 50 production revisions the same except the known D9115 emoji of the copy's
+data. `ajax-compare.py` over every `parity/ajax/*changesets*.json` as alice and admin: no
+difference. Tests of `phab-web` (583) and `phab-app-differential` (229) with MySQL;
+`cargo +nightly fmt --check` and workspace clippy `-D warnings` clean; `test-nginx-routing.sh`
+397 ok. No route changes its status: the totals of `PORT_INVENTORY.md` are unchanged.
+`SECURITY_REVIEW.md`: "Ajouts du 22 décembre".
+
+`parity-all.sh fab70 fab71 fab72` (every corpus): `parity/writes/` 845 / 107 / 1 (953
+scenarios; the DIFFERENT is the known `herald-actions` race, rerun alone: 48 / 0 / 0),
+`parity/web-writes/` 883 / 425 / 0 (1308), verdicts == scenarios.
+
+Commits: `a633ca4a92` (view state), `e813d450d5` (highlight), `bd063eabb0` (Attach, multipart),
+`955178d926` (saved queries), `cdffd3e272` (drafts, accept for others).
