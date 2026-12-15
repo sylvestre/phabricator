@@ -1781,6 +1781,48 @@ async fn the_revision_page_shows_the_builds_of_its_diff() {
 }
 
 #[tokio::test]
+async fn the_revision_page_shows_deleted_comments() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // Alice deleted her comment: its author may still edit and remove it,
+    // and see its history, but not quote it.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_differential`.differential_transaction SET authorPHID = \
+               '{ALICE_PHID}', editPolicy = '{ALICE_PHID}', commentVersion = 2 \
+             WHERE id = 31; \
+             UPDATE `{{ns}}_differential`.differential_transaction_comment SET authorPHID = \
+               '{ALICE_PHID}', editPolicy = '{ALICE_PHID}', commentVersion = 2, content = '', \
+               isDeleted = 1"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/D2",
+        &[
+            r#"<span class="comment-deleted" data-sigil="transaction-comment" data-meta="0_"#,
+            ">This comment has been deleted.</span>",
+            "Edit Comment",
+            "View Raw Remarkup",
+            "View Edit History",
+            "Remove Comment",
+        ],
+    )
+    .await;
+    let page = text(get(&test_db, "/D2", Some(ALICE)).await).await;
+    assert!(!page.contains("Quote Comment"), "{page}");
+    // Comments an administrator removed render otherwise.
+    test_db
+        .execute("UPDATE `{ns}_differential`.differential_transaction_comment SET isDeleted = 2")
+        .await;
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "removed comments");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn the_revision_page_shows_its_stack() {
     let Some(test_db) = setup().await else {
         return;

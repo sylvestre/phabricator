@@ -192,6 +192,8 @@ struct Comment {
     length: i64,
     /// The index of the rendered comment in [`Timeline::markup`].
     markup: usize,
+    /// Deleted by its author (`isDeleted` 1, `getIsDeleted()`).
+    deleted: bool,
 }
 
 impl Transaction {
@@ -208,6 +210,11 @@ impl Transaction {
         self.comment
             .as_ref()
             .is_some_and(|comment| !comment.content.trim().is_empty())
+    }
+
+    /// A comment its author deleted (`getIsDeleted()`).
+    fn has_deleted_comment(&self) -> bool {
+        self.comment.as_ref().is_some_and(|comment| comment.deleted)
     }
 
     /// `isCommentTransaction()`.
@@ -1290,9 +1297,14 @@ pub(super) async fn load_page<S: WebState>(
         .await
         .map_err(DbError::from)?;
         for row in &found {
-            if rows::int(row, "isDeleted")? != 0 {
-                return Err(PageError::Fallback("deleted comments"));
-            }
+            // Comments removed by an administrator (2) and deleted
+            // inline comments render otherwise.
+            let deleted = match rows::int(row, "isDeleted")? {
+                0 => false,
+                1 if rows::opt_int(row, "changesetID")?.is_none() => true,
+                1 => return Err(PageError::Fallback("deleted inline comments")),
+                _ => return Err(PageError::Fallback("removed comments")),
+            };
             let view_policy = rows::text(row, "viewPolicy")?;
             if !matches!(view_policy.as_str(), "public" | "users") {
                 return Err(PageError::Fallback("comments with custom policies"));
@@ -1307,6 +1319,7 @@ pub(super) async fn load_page<S: WebState>(
                     line: rows::int(row, "lineNumber")?,
                     length: rows::int(row, "lineLength")?,
                     markup: 0,
+                    deleted,
                 },
             );
         }
@@ -1333,7 +1346,10 @@ pub(super) async fn load_page<S: WebState>(
         {
             return Err(PageError::Fallback("silent, MFA and lock override edits"));
         }
-        if transaction.kind == "core:comment" && !transaction.has_comment() {
+        if transaction.kind == "core:comment"
+            && !transaction.has_comment()
+            && !transaction.has_deleted_comment()
+        {
             return Err(PageError::Fallback("removed comments"));
         }
         loaded.push(transaction);
@@ -1531,11 +1547,22 @@ impl Timeline {
         (transaction, preview): (&Transaction, bool),
     ) -> Option<String> {
         let comment = transaction.comment.as_ref()?;
+        // A preview's transaction has no PHID.
+        let phid = (!preview).then(|| transaction.phid.as_str());
+        if comment.deleted {
+            return Some(javelin_tag(
+                resources,
+                "span",
+                Attrs::new()
+                    .with("class", "comment-deleted")
+                    .with("sigil", "transaction-comment")
+                    .with("meta", json!({ "phid": phid })),
+                Some("This comment has been deleted."),
+            ));
+        }
         if !transaction.has_comment() {
             return None;
         }
-        // A preview's transaction has no PHID.
-        let phid = (!preview).then(|| transaction.phid.as_str());
         Some(javelin_tag(
             resources,
             "span",
@@ -1862,10 +1889,10 @@ impl Timeline {
             }
             // The author's comments are editable and removable (the
             // revision lets everyone who sees it interact), and
-            // administrators may remove any.
-            let is_own = transaction.author == self.viewer && transaction.has_comment();
-            let is_removable =
-                is_own || (chrome.is_some_and(Chrome::is_admin) && transaction.has_comment());
+            // administrators may remove any, deleted ones too.
+            let has_comment = transaction.has_comment() || transaction.has_deleted_comment();
+            let is_own = transaction.author == self.viewer && has_comment;
+            let is_removable = is_own || (chrome.is_some_and(Chrome::is_admin) && has_comment);
             let is_edited = transaction.comment_version > 1;
             edited |= is_edited;
             let phid = transaction.phid.as_str();
@@ -2210,6 +2237,7 @@ pub(crate) async fn comment_history<S: WebState>(
             line: 0,
             length: 0,
             markup: 0,
+            deleted: false,
         };
         if !content.trim().is_empty() {
             comment.markup = texts.len();
@@ -2301,6 +2329,7 @@ pub(crate) async fn preview<S: WebState>(
                     line: 0,
                     length: 0,
                     markup: texts.len() - 1,
+                    deleted: false,
                 })
             }
             None => None,
