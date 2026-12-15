@@ -5097,3 +5097,61 @@ pages of D9115 (Differential, not touched here): the imported comment's text hol
 the production emoji was (the import lost 4-byte characters) and PHP shows its markup cache.
 `phab-web` tests with MySQL pass; `cargo +nightly fmt` and `cargo clippy --workspace
 --all-targets --all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok.
+
+## 2026-12-22 (revision page: commits, AI box and remaining cases)
+
+The revision page cases which still went to PHP, in PHP's markup for the Phabricator style:
+
+- **Landed revisions** (`revision_view/mod.rs`, `timeline.rs`): the "Commits" property
+  (`DifferentialCommitsField`, the commits' handles rendered before the curtain as PHP's eager
+  `renderHandleList()`, so the metadata IDs follow), and the transactions of landed revisions:
+  "Closed by commit ... (authored by ..., committed by ...)" from the commit's identities, with the
+  "Explain Why" link when the transaction keeps the commit message's match data
+  (`revisionMatchData`), "... closed this revision." when the viewer
+  can't see the commit, the automatic update ("This revision was automatically updated to reflect
+  the committed changes."), "not accepted when it landed" and "landed with ongoing or failed
+  builds" (strength 400, pink), commit and mention edges, and inline comments marked done or not
+  done (with PHP's translation quirks; the author's own done comments don't count). Identities
+  (`RIDT`) and Diffusion render as PHP's handles, with the default avatar for non-users. D7 and
+  the 19 `workers/update-after-commit` scenarios' pages are the same.
+- **Mozilla's AI change box** on D3–D6 (`revision_view/ai_box.rs`, new): `DifferentialAIChangeView`
+  in its info view, with the confidence tag, the details and the approval; its style comes from
+  moz-extensions' Celerity map, which `celerity.rs` now reads as a second source (rendered after
+  Phabricator's, as `CelerityStaticResourceResponse` groups them). The comment form gets "Approve AI
+  Change" and its checkbox. Boxes with a comparison button (`baseDiffID`) and approvers who aren't
+  users go to PHP.
+- **D54**: the history's base commit links to Diffusion when the viewer can see the commit.
+- **Removed comments**: "This comment was removed by ..." with the trash icon and no actions; the
+  transaction's edit policy, which the removal sets to the remover, is accepted only there.
+  Removed or deleted inline comments, which only hand-made requests make, go to PHP.
+- **Diff 9** (`/differential/diff/9/`): files moved or copied within their directory show their
+  old name under the new one in the table of contents (`newTreeVector()` pairs the file names; the
+  edit string is a single substitution). Other moves, copy sources and multicopies, and moves on
+  the revision page (whose comparisons match changesets across diffs), go to PHP.
+
+Left to PHP: drafts with builds (no draft has a buildable in the corpus; it needs
+`loadImpactfulBuilds()` with the build plans' "Hold Drafts" behavior and the builds' handles). A
+draft can't have the reviewers' warning: `DifferentialReviewersField` only warns on revisions
+needing review, so "several revision warnings" never happens for drafts.
+
+**D9115**: the row is wrong, not the cache. `differential_transaction_comment` 38
+(`PHID-XCMT-tb5zizhiqvfxru3jy7nt`) ends with `?` (0x3F) on the shared dev DB and on every copy;
+`cache_markupcache` 236 (`XCMT:PHID-XCMT-tb5zizhiqvfxru3jy7nt@22@...`), written by PHP at import
+time (2026-12-02 15:16), holds 🙏 (`F0 9F 99 8F`). The import wrote the emoji; a later dump and
+restore lost it: MySQL 5.7's `mysqldump` writes `SET NAMES utf8` (3 bytes) by default, and
+4-byte characters become `?`. No comment row in the dev DB holds a 4-byte character any more.
+Fix, not applied here: `--default-character-set=utf8mb4` on the `mysqldump` calls of
+`write-parity.py` (`dump()`, `dump_tables()`) and `parity-copy.sh dump`; then, on the shared DB,
+with `mysql --default-character-set=utf8mb4`:
+`UPDATE phabricator_differential.differential_transaction_comment SET content =
+CONCAT(LEFT(content, CHAR_LENGTH(content) - 1), CONVERT(0xF09F998F USING utf8mb4)) WHERE phid =
+'PHID-XCMT-tb5zizhiqvfxru3jy7nt' AND content LIKE '%completely ?'`. On a copy this makes D9115
+the same for alice and admin.
+
+`page-compare.py --style phabricator` on a copy, over D1–D7, D50–D54, D9101, D9104, D9112–D9161
+and `/differential/diff/9/`: alice 64 same, admin 64 same, every page served by Rust; the only
+DIFFERENT page is D9115 for both (the row above). `parity-all.sh fab20 fab21 fab22`:
+`parity/writes/` 846 / 107 / 0 (953 scenarios, verdicts == scenarios), `parity/web-writes/`
+1043 / 433 / 0 (1476 scenarios, verdicts == scenarios). `phab-web`, `phab-server` and `phab-db`
+tests with MySQL pass; `cargo +nightly fmt` and `cargo clippy --workspace --all-targets
+--all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok.
