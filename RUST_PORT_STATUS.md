@@ -5305,7 +5305,7 @@ finished and verified on cebu:
   the transaction before `applyInternalEffects()`; and `reviewhelper.request` leaves string
   revision IDs such as `"D1"` to PHP, whose `withIDs()` throws on `%Ld` (`ERR-CONDUIT-CORE`), where
   the WIP assumed revision 0.
-- Corpora extended: `conduit2` (+20), `inline` (+17), `inline-done` (+9), `diffusion` (+2),
+- Corpora extended (+41): `conduit2` (+9), `inline` (+17), `inline-done` (+9), `diffusion` (+2),
   `projects` (+2), `review-helper-alice` (+2).
 
 Verification on cebu (copies `fab20`–`fab22` from a dump of pulau's dev database, branch merged
