@@ -113,6 +113,14 @@ const ADAPTERS: [(&str, &str); 7] = [
     ),
 ];
 
+/// The application of an adapter of `getEnabledAdapterMap()`.
+pub(super) fn adapter_application(content_type: &str) -> Option<&'static str> {
+    ADAPTERS
+        .iter()
+        .find(|(adapter, _)| *adapter == content_type)
+        .map(|(_, application)| *application)
+}
+
 /// The content types of `getEnabledAdapterMap()`: the adapters of the
 /// applications the viewer can use, as checkboxes.
 async fn content_types<S: WebState>(

@@ -202,20 +202,46 @@ pub(crate) fn tab_group(
     selected: &str,
     hide_single: bool,
 ) -> String {
+    let tabs = tabs.into_iter().map(|tab| (tab, None)).collect();
+    tab_group_view(resources, tabs, selected, hide_single, false)
+}
+
+/// `PHUITabGroupView` with `setVertical(true)`: the menu in a column of
+/// a table, left of the content; each tab has the icon of its menu item.
+pub(crate) fn vertical_tab_group(
+    resources: &mut Resources,
+    tabs: Vec<(Tab<'_>, &'static str)>,
+    selected: &str,
+) -> String {
+    let tabs = tabs
+        .into_iter()
+        .map(|(tab, icon)| (tab, Some(icon)))
+        .collect();
+    tab_group_view(resources, tabs, selected, false, true)
+}
+
+/// [`tab_group()`] and [`vertical_tab_group()`].
+fn tab_group_view(
+    resources: &mut Resources,
+    tabs: Vec<(Tab<'_>, Option<&'static str>)>,
+    selected: &str,
+    hide_single: bool,
+    vertical: bool,
+) -> String {
     // `getTagAttributes()`: the tabs' content IDs.
     let ids: Vec<String> = tabs.iter().map(|_| resources.unique_id()).collect();
     // Keys which are the tabs' positions are PHP's integer keys.
     let positional = tabs
         .iter()
         .enumerate()
-        .all(|(index, tab)| tab.key == index.to_string());
+        .all(|(index, (tab, _))| tab.key == index.to_string());
     let tab_map: Value = if positional {
         Value::Array(ids.iter().map(|id| Value::from(id.clone())).collect())
     } else {
         Value::Object(
             tabs.iter()
                 .zip(&ids)
-                .map(|(tab, id)| (tab.key.clone(), Value::from(id.clone())))
+                .map(|((tab, _), id)| (tab.key.clone(), Value::from(id.clone())))
                 .collect(),
         )
     };
@@ -224,8 +250,9 @@ pub(crate) fn tab_group(
     let count = tabs.len();
     let mut items = Vec::new();
     let mut content = String::new();
-    for (tab, id) in tabs.into_iter().zip(ids) {
+    for ((tab, icon), id) in tabs.into_iter().zip(ids) {
         let mut item = ListItem::link(tab.name.clone(), "#");
+        item.icon = icon.map(str::to_owned);
         item.view.sigils.push("phui-tab-view".to_owned());
         let key = match tab.key.parse::<i64>() {
             Ok(index) if positional => json!(index),
@@ -250,22 +277,41 @@ pub(crate) fn tab_group(
         ));
     }
     let show_menu = !(hide_single && count == 1);
+    let kind = if vertical {
+        "phui-list-navbar phui-list-navbar-vertical"
+    } else {
+        "phui-list-navbar phui-list-navbar-horizontal"
+    };
+    // A vertical menu renders in the table `getTagContent()` builds, before
+    // the group's tag; a horizontal one with the tag.
+    let content = if vertical && show_menu {
+        let menu = list_view(resources, &items, &TagView::default(), Some(kind));
+        format!(
+            "<table style=\"width: 100%\"><tbody><tr>\
+             <td class=\"phui-tab-group-view-tab-column\">{menu}</td>\
+             <td>{content}</td></tr></tbody></table>"
+        )
+    } else {
+        content
+    };
+    let lazy_menu = show_menu && !vertical;
     TagView::default().render_lazy(
         resources,
         "div",
         Attrs::new()
-            .with("class", "")
+            .with(
+                "class",
+                if vertical {
+                    "phui-tab-group-view-vertical"
+                } else {
+                    ""
+                },
+            )
             .with("sigil", "phui-tab-group-view")
             .with("meta", json!({ "tabMap": tab_map })),
         move |resources| {
-            let menu = show_menu.then(|| {
-                list_view(
-                    resources,
-                    &items,
-                    &TagView::default(),
-                    Some("phui-list-navbar phui-list-navbar-horizontal"),
-                )
-            });
+            let menu =
+                lazy_menu.then(|| list_view(resources, &items, &TagView::default(), Some(kind)));
             Some(format!("{}{content}", menu.unwrap_or_default()))
         },
     )

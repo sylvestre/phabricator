@@ -244,7 +244,11 @@ TRANSCRIPT_LIST_PAGES = ["/herald/transcript/", "/herald/transcript/query/all/"]
     # and transactions (their titles) views; 139's titles name a parent
     # revision: PHP's.
     f"/herald/transcript/{id}/{view}" for id in (723, 600, 300, 170, 135, 139)
-    for view in ("", "fields/", "xactions/")]
+    for view in ("", "fields/", "xactions/")] + [
+    # Transcripts of a project (209), a Herald rule (178) and a commit
+    # (167) where no rule ran; their transactions are PHP's.
+    f"/herald/transcript/{id}/{view}" for id in (209, 178, 167)
+    for view in ("", "fields/", "profile/", "xactions/")]
 
 # The edit forms of projects and the dialogs of the project controllers
 # (joining, leaving, watching, silencing, archiving, locking, adding and
@@ -579,6 +583,25 @@ LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAG
                       + NOT_FOUND_PAGES + POLICY_EXCEPTION_PAGES + PROFILE_PAGES
                       + CATCH_ALL_PAGES)
 
+# The small applications (2026-12-22): Conduit's method pages (without
+# documentation pages; a search method's goes to PHP), an unstable, a
+# deprecated and a frozen one, the call logs, and the applications' pages (Files' storage
+# panel and Differential's policy edits go to PHP).
+SMALL_APP_PAGES = [
+    "/conduit/method/conduit.ping/", "/conduit/method/flag.edit/",
+    "/conduit/method/differential.query/", "/conduit/method/differential.getrawdiff/",
+    "/conduit/method/user.disable/", "/conduit/method/conduit.connect/",
+    "/conduit/method/differential.revision.search/",
+    "/conduit/log/query/viewer/", "/conduit/log/query/viewerdeprecated/",
+    "/conduit/log/view/all/",
+    "/applications/view/PhabricatorHeraldApplication/",
+    "/applications/view/PhabricatorDiffusionApplication/",
+    "/applications/view/PhabricatorCalendarApplication/",
+    "/applications/view/PhabricatorConduitApplication/",
+    "/applications/view/PhabricatorDifferentialApplication/",
+    "/applications/view/PhabricatorFilesApplication/",
+]
+
 # The Herald rule editor: global rules (only administrators may edit
 # them), new rules of each type, a rule depending on another (left to PHP).
 HERALD_EDIT_PAGES = [f"/herald/edit/{rule}/" for rule in (
@@ -586,9 +609,10 @@ HERALD_EDIT_PAGES = [f"/herald/edit/{rule}/" for rule in (
     "/herald/edit/?content_type=differential&rule_type=global",
     "/herald/edit/?content_type=differential&rule_type=personal"]
 
-# alice's personal rules, a new one, and a global rule she may not edit.
+# alice's personal rules and a new one (the global rule she may not edit,
+# `/herald/edit/3/`, is among the policy exceptions).
 HERALD_EDIT_ALICE_PAGES = [
-    "/herald/edit/19/", "/herald/edit/28/", "/herald/edit/3/",
+    "/herald/edit/19/", "/herald/edit/28/",
     "/herald/edit/?content_type=differential&rule_type=personal"]
 
 # Pages only administrators have: the people lists' approval queue.
@@ -669,7 +693,8 @@ PHABRICATOR_PAGES = [
      + NOTEBOOK_PAGES
      + SURVEY_PAGES
      + LATER_SURVEY_PAGES
-     + HERALD_EDIT_ALICE_PAGES)
+     + HERALD_EDIT_ALICE_PAGES
+     + SMALL_APP_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -727,7 +752,10 @@ VIEWER_PAGES = {
     + LATER_SURVEY_PAGES,
     # An administrator: the menu counts the open setup issues, and pages
     # check the protocol.
-    "admin": PHABRICATOR_PAGES + settings_pages("admin") + ADMIN_PAGES,
+    # The rule editors alice's list already holds (policy exceptions for
+    # her) are compared once.
+    "admin": PHABRICATOR_PAGES + settings_pages("admin")
+    + [page for page in ADMIN_PAGES if page not in PHABRICATOR_PAGES],
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,

@@ -55,16 +55,29 @@ fn crumb(name: &str, href: Option<String>, icon: Option<&str>) -> Crumb {
 
 /// The page of `menu` with the content of the item `item_id`, or of the
 /// default item.
+pub(crate) async fn item_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    menu: (MenuRef<'_>, Option<&str>),
+    request: (&Uri, Option<&str>),
+) -> Result<Response, PageError> {
+    item_page_with_classes(state, viewer, headers, menu, request, Vec::new()).await
+}
+
+/// [`item_page()`] with the page classes of `addContentPageClass()` (the
+/// home page's `phabricator-home` at `/`).
 #[expect(
     clippy::too_many_lines,
     reason = "PHP builds the response in one method, whose order the metadata follows"
 )]
-pub(crate) async fn item_page<S: WebState>(
+pub(crate) async fn item_page_with_classes<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
     (menu, item_id): (MenuRef<'_>, Option<&str>),
     (uri, query): (&Uri, Option<&str>),
+    classes: Vec<String>,
 ) -> Result<Response, PageError> {
     if let Some(reason) = page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
@@ -222,7 +235,7 @@ pub(crate) async fn item_page<S: WebState>(
             profile_menu: true,
         }),
         application_menu: nav,
-        classes: Vec::new(),
+        classes,
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
     Ok(page::html_response(

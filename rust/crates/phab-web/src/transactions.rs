@@ -426,8 +426,9 @@ fn json_detail_text(value: &Value) -> Result<String, PageError> {
 }
 
 /// The change details of the transaction `phid`: summary and test plan
-/// edits of revisions, edits of Herald rules (their JSON), and the
-/// preamble, field order and locks of saved forms.
+/// edits of revisions, description edits of projects, edits of Herald
+/// rules (their JSON), and the preamble, field order and locks of saved
+/// forms.
 async fn load_change_detail<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -440,6 +441,15 @@ async fn load_change_detail<S: WebState>(
             new: json_detail_text(&transaction.new_value)?,
             object_uri: format!("/H{id}"),
             object_name: format!("H{id}"),
+        });
+    }
+    if phid.starts_with("PHID-XACT-PROJ-") {
+        let edit = crate::project_manage::description_edit(state, viewer, phid).await?;
+        return Ok(ChangeDetail {
+            old: detail_text(&edit.transaction.old_value)?,
+            new: detail_text(&edit.transaction.new_value)?,
+            object_uri: edit.uri,
+            object_name: edit.object_name,
         });
     }
     if phid.starts_with("PHID-XACT-FORM-") {

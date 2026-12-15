@@ -454,6 +454,106 @@ async fn timeline<S: WebState>(
         .collect()
 }
 
+/// The custom field key of a project's description.
+const DESCRIPTION_FIELD: &str = "std:project:internal:description";
+
+/// A project's description edit (`core:customfield` of its description
+/// field) as `/transactions/detail/` shows it, with the URI and object
+/// name of the project's handle.
+pub(crate) struct DescriptionEdit {
+    pub(crate) transaction: Transaction,
+    pub(crate) uri: String,
+    pub(crate) object_name: String,
+}
+
+/// The project transaction `phid`, when it edits the description of a
+/// project the viewer sees; others (projects the viewer can't see, whose
+/// exceptions PHP raises, other transactions) go to PHP.
+pub(crate) async fn description_edit<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+) -> Result<DescriptionEdit, PageError> {
+    viewer
+        .require_application(state, "PhabricatorProjectApplication")
+        .await?;
+    let database = state.database();
+    let sql = format!(
+        "SELECT objectPHID FROM {} WHERE phid = ?",
+        database.table("project", "project_transaction")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .ok_or(PageError::NotFound)?;
+    let object = Phid::new(phab_db::rows::text(&row, "objectPHID")?);
+    let project = storage::load_by_phid(database, std::slice::from_ref(&object))
+        .await?
+        .pop()
+        .ok_or(PageError::Fallback(
+            "a transaction of a project which doesn't exist",
+        ))?;
+    let as_viewer = viewer.user.viewer();
+    let (mut visible, graph) = policy::visible_projects(
+        database,
+        state.config(),
+        &as_viewer,
+        vec![project],
+        state.now(),
+    )
+    .await
+    .map_err(internal)?;
+    let project = visible.pop().ok_or(PageError::Fallback(
+        "a transaction of a project the viewer can't see",
+    ))?;
+    let transaction =
+        dashboard::object_transactions(database, ("project", "project_transaction"), &object)
+            .await?
+            .into_iter()
+            .find(|transaction| transaction.phid.as_str() == phid)
+            .ok_or(PageError::NotFound)?;
+    let shown = differential::visible_subjects(
+        database,
+        state.config(),
+        &as_viewer,
+        &[transaction.subject()],
+        state.now(),
+    )
+    .await
+    .map_err(internal)?;
+    if shown.first() != Some(&true) {
+        return Err(PageError::Fallback("transactions the viewer can't see"));
+    }
+    let is_description = transaction.transaction_type == "core:customfield"
+        && transaction
+            .metadata
+            .get("customfield:key")
+            .and_then(Value::as_str)
+            == Some(DESCRIPTION_FIELD);
+    if !is_description {
+        return Err(PageError::Fallback("change details not ported"));
+    }
+    // `PhabricatorProjectProjectPHIDType::loadHandles()`.
+    let (uri, object_name) = match project
+        .primary_slug
+        .as_deref()
+        .filter(|slug| !slug.is_empty())
+    {
+        Some(slug) => (format!("/tag/{slug}/"), format!("#{slug}")),
+        None => (
+            format!("/project/view/{}/", project.id),
+            project.display_name(graph.parent(&project)),
+        ),
+    };
+    Ok(DescriptionEdit {
+        transaction,
+        uri,
+        object_name,
+    })
+}
+
 /// The curtain's actions (`buildCurtain()`), which link to PHP.
 fn actions(id: i64, archived: bool, can_edit: bool) -> Vec<Action> {
     let action = |name, icon, uri: String| Action {

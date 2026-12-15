@@ -4985,6 +4985,169 @@ scenarios). `cargo test -p phab-web -p phab-app-people -p phab-app-harbormaster`
 passed), workspace clippy `-D warnings`, `cargo +nightly fmt --check`, `test-nginx-routing.sh` (414
 ok). PORT_INVENTORY totals: web routes 69 Rust / 242 partial / 5 ported, not routed / 56 not ported.
 
+## 2026-12-22 (Projects, transactions, home and settings)
+
+What the most used requests of projects, transactions, home, typeahead, policy and help still
+left to PHP, now Rust's, byte for byte (read-only: none of them writes):
+
+- **Typeahead** (`datasource.rs`): the subscribers of every edit form and of Herald's actions
+  (`PhabricatorMetaMTAMailableDatasource`), Herald's users or projects
+  (`PhabricatorProjectOrUserDatasource`), and the search forms' users and subscribers with the
+  results of the `viewer()` and `members()` functions (`PhabricatorPeopleUserFunctionDatasource`,
+  `PhabricatorMetaMTAMailableFunctionDatasource`, `PhabricatorProjectMembersDatasource`,
+  `PhabricatorViewerDatasource`; unique results sort first, as `getSortKey()` does). Names with
+  uppercase Latin or Cyrillic letters are lowercased as `mb_convert_case()` does (they all went
+  to PHP: the dev stack has some); other uppercase letters, typed functions (`members(...`),
+  browsing, away users and pages PHP would query again (a full page thinned by the phase filter)
+  go to PHP. New corpus `parity/ajax/typeaheads.json` (83).
+- **Keyboard shortcuts** (`system/help.rs`): the dialog `JX.KeyboardShortcut` opens with "?"
+  (a workflow post of the page's shortcuts), and in the Phabricator style the dialog as a page;
+  the vertical `PHUITabGroupView` (`phui::layout::vertical_tab_group()`: its menu renders in the
+  table before the group's tag, so its metadata comes first, unlike the horizontal one's).
+  Shortcuts which aren't JSON (PHP's 400) or of unusual types go to PHP. The route becomes
+  **Rust**. New corpus `parity/ajax/keyboard-shortcuts.json` (5).
+- **Policy dialogs** (`system/policy.rs`): projects (their special rules for viewing and
+  joining, the object section with the project's icon), and the dialog of PHP's workflow
+  requests (the policy links of the headers) for applications, revisions and projects.
+  Subprojects and milestones (the parent's extended policy), object policies, projects the
+  viewer can't see and the refusals of workflow requests go to PHP. New corpus
+  `parity/ajax/policy-dialogs.json` (22).
+- **Change details of project descriptions** (`/transactions/detail/PHID-XACT-PROJ-.../`,
+  `project_manage::description_edit()`): the `core:customfield` transactions of
+  `std:project:internal:description`, as pages and dialogs. New corpus
+  `parity/ajax/project-details.json` (5).
+- **Home** (`home_page.rs`): a pinned dashboard as the home menu's default item (personal or
+  global) renders as its item's page (`profile_menu::phabricator::item_page_with_classes()`,
+  `phabricator-home` at `/`, not at `/home/`); checked with a dashboard pinned for alice on a
+  copy (`/`, `/home/`, `/home/menu/view/901/` the same as PHP's).
+
+Still PHP's: the header search's typeahead (`PhabricatorSearchDatasource`: applications,
+repositories, symbols and monograms of every object type), the "External Accounts" settings
+panel (the BMO OAuth provider refreshes tokens as it renders), the global default settings
+(`/settings/builtin/global/`), removed comments (PHP's 400) and comments of other objects than
+revisions (the dev stack has none), and Workboards, which aren't in this tree.
+
+Checks: `ajax-compare.py` over the four new corpora as alice and admin (typeaheads 80 / 3 / 0 as
+alice; policy dialogs 18 / 4 / 0 as alice, 21 / 1 / 0 as admin; keyboard shortcuts 3 / 2 / 0;
+project details 2 / 3 / 0 as alice, the projects she can't see going to PHP) and over every
+other `parity/ajax/*.json`: no difference (`remarkup-previews` showed 2 once, 0 on its rerun:
+the known cache-order flake; `dashboard-panels` and `file-detach` need seeds the copies lack).
+`page-compare.py --style phabricator` over the help pages, the project description details,
+the project policy pages, the home pages with a pinned dashboard and the default page list: the
+same as PHP's or left to PHP, except the known D9115 emoji of the copy's data. Tests of
+`phab-web` (613) with MySQL; `cargo +nightly fmt --check` and workspace clippy `-D warnings`
+clean; `test-nginx-routing.sh` 421 ok. `PORT_INVENTORY.md`: `/help/keyboardshortcut/` becomes
+**Rust** (web routes 70 / – / 240 / 6 / 56, 372). `SECURITY_REVIEW.md`: "Ajouts du 22
+décembre" (projets, transactions, accueil et réglages).
+
+`parity-all.sh fab80 fab81 fab82` (every corpus): `parity/writes/` 845 / 108 / 0 (953
+scenarios), `parity/web-writes/` 939 / 464 / 0 (1403), verdicts == scenarios (8 corpora whose
+output stopped short while another ajax run shared a copy, rerun alone: 69 / 20 / 0 and
+78 / 54 / 0).
+
+Commits: `75f06353da` (typeaheads, keyboard shortcuts, policy dialogs, project details, home).
+
+## 2026-12-22 (coordinator): the merged tree verified on copies, the dev stack rebuilt
+
+At `c7b75556e8` (the Differential follow-up and People/Harbormaster merged), `parity-all.sh` over the 161 corpora on three fresh copies of the dev stack:
+
+| Corpora | same | left to PHP | DIFFERENT | scenarios |
+|---|---|---|---|---|
+| `writes/` | 846 | 107 | 0 | 953 |
+| `web-writes/` | 1043 | 433 | 0 | 1476 |
+
+Verdicts == scenarios in both. The dev stack was rebuilt at the same commit (cookie fix included). Every Conduit method is still served by Rust (`shadow: null`). `phab-replay` of every read corpus gave alice 976 same / 112 answered 421 / 0 different, and admin 988 / 100 / 0, unchanged from 2026-12-21. Projects, transactions, home and settings were merged after this run.
+## 2026-12-22 (Herald, Conduit console and small apps)
+
+Read pages of the smaller applications in PHP's markup for the Phabricator style; nothing new is
+written, so no corpus changes:
+
+- **Conduit method pages** (`/conduit/method/<method>/`, `system/conduit_console.rs`, new):
+  `PhabricatorConduitConsoleController` byte for byte: the properties (stability, returns, errors,
+  OAuth scope), the description, PHP's "Call Method" form (posted to `/api/<method>`, which stays
+  PHP's), the arc / curl / PHP examples quoted as PHP quotes them, the navigation and the
+  application menu. Methods with documentation pages (46 on dev), saved or pinned Conduit queries,
+  query strings and call URIs PHP would quote differently go to PHP. 88 method pages are the same
+  on dev.
+- **Application pages** (`/applications/view/<class>/`, `system/application_page.rs`, new):
+  `PhabricatorApplicationDetailViewController`: details, overview, the capabilities' policies
+  (global and custom policies; user and project policies go to PHP), the empty timeline, the
+  curtain (edit policies, install / uninstall) and the header's status. Applications with
+  configuration panels (Differential, Files, Search) or transactions go to PHP.
+- **Conduit call logs** (`/conduit/log/`, its builtin queries and `/conduit/log/view/<view>/`,
+  `system/conduit_log_page.rs`, new): the search form with the caller token, the calls with the
+  status icons' tooltips and the callers' handles, the cursor pager and its next pages (`?after=`);
+  empty results, `?before=` and unknown cursors go to PHP.
+- **Herald transcripts of the other adapters** (`herald/transcript.rs`): transcripts of projects,
+  commits, Herald rules... where no rule ran and no field was read, in the rules, fields and
+  profile views, with the adapter's application checked as `getEnabledAdapterMap()` does; their
+  transactions and the transcripts where a rule ran go to PHP.
+- `page-compare.py`: `/herald/edit/3/` and the admin's rule editors listed once (fixes
+  `test_page_compare.py`'s two failures); method, application and call log pages and the
+  transcripts above added to the lists.
+
+Left to PHP: the daemon pages (`/daemon/...`), `/spaces/create/`, the Herald webhook pages (edit,
+view, test, key), the `/api/<method>` web call form's result, application install / uninstall /
+policy edits, `/config/...`.
+
+`parity-all.sh fab50 fab51 fab52`: `parity/writes/` 846 / 107 / 0 (953 scenarios, verdicts ==
+scenarios), `parity/web-writes/` 923 / 429 / 0 (1352, verdicts == scenarios). `page-compare.py
+--style phabricator`: alice 771 same, admin's viewer pages 815 same; the only DIFFERENT pages are the four
+pages of D9115 (Differential, not touched here): the imported comment's text holds `?` where
+the production emoji was (the import lost 4-byte characters) and PHP shows its markup cache.
+`phab-web` tests with MySQL pass; `cargo +nightly fmt` and `cargo clippy --workspace
+--all-targets --all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok.
+## 2026-12-22 (Files, Diffusion, dashboards and portals)
+
+The Files, Diffusion (Git) and Dashboards routes `PORT_INVENTORY.md` listed as partial or not
+routed, the most used first, each step committed once its tests and comparisons showed no
+difference:
+
+- **Files' dialogs answer `JX.Workflow`** (`files/delete.rs`, `files/curtain.rs`): deleting a file
+  (PHP's dialog, its `appendChild()` of the escaped sentence, the post's redirect JSON; posts which
+  aren't form posts show the dialog) and "Referenced Files" in a workflow. The attach dialog
+  (`/file/ui/curtain/attach/<object>/<file>/`, ported, not routed before) is routed in nginx with
+  the opt-in: the question and its confirmation with `appendRemarkup()`'s `(WARNING)` and
+  `(IMPORTANT)` blocks, as workflow dialogs and Phabricator-style pages; the confirmed post
+  (attaching through the object's editor) goes to PHP before writing.
+- **The file edit form and the upload form in the Phabricator style** (`files/edit.rs`,
+  `files/upload.rs`): PHP's pages byte for byte (the edit engine's "Configure Form" with its
+  documentation only, the name, the alternate text, the view policy with the subscribers' object
+  policy, the subscribers' tokenizer; the upload form's file control marked Required, the view
+  policy of new files, the drag and drop instructions and the global upload target shown if
+  supported). Uploads themselves are unchanged: anything Rust doesn't write exactly (storage rows,
+  chunks) stays PHP's.
+- **Every management panel of a Git repository in the Phabricator style** (`diffusion/manage.rs`):
+  Basics (the state and the working copy's status as `PHUIStatusListView`s, "Updates OK" in the
+  viewer's zone, the description's `PHUIRemarkupView`, the panel's own action list with its
+  dividers and workflows), URIs (the observed notice, each URI's status, I/O and display) and the
+  History of repositories without transactions. The modern Basics gains PHP's "Repository Active"
+  item. `phui::views::curtain_with_list_id()`.
+- **The dialogs choosing a panel** (`dashboards/adjust.rs`, `dashboards/tabs.rs`): adding a panel to
+  a dashboard's column (the instructions, then PHP's panel tokenizer marked Required) and adding a
+  tab to a tab panel, as workflow dialogs and Phabricator-style pages; their posts were Rust's
+  already. `phui::form::Control::Required`.
+
+Corpora: `parity/web-writes/files.json` (+11 delete and attach scenarios: 24 same / 14 left to PHP),
+new `parity/ajax/file-attach.json` (11: 7 / 4), `dashboard-workflows.json` (45: 40 / 5, 5 new).
+`page-compare.py --style phabricator` as admin and alice: the attach pages, the curtain list,
+`/file/delete/`, `/file/edit/` (subscribers, no-one and object policies), `/file/upload/`, and
+`/diffusion/2/manage/{,basics,uris,history,policies,storage}` with R2 active and inactive: same.
+`SECURITY_REVIEW.md`: Ajouts du 22 décembre (Files, Diffusion, tableaux de bord), mainly the
+routing of the attach dialog.
+
+Still left to PHP: the confirmed attach post, new repositories, raw working-copy errors and the
+History of repositories with transactions, repository edits touching daemons or the working copy,
+the panel dialogs' errors, file forms with query parameters, and every write Rust doesn't
+reproduce exactly.
+
+Verified on fresh copies `fab40`, `fab41`, `fab42` (dump of the shared stack of 2026-12-15):
+`parity-all.sh` over every corpus (161): `parity/writes/` 846 same / 107 left to PHP / 0
+DIFFERENT (953, verdicts == scenarios), `parity/web-writes/` 1058 / 434 / 0 (1492, verdicts ==
+scenarios). `cargo test -p phab-web` with MySQL (611 passed), workspace clippy `-D warnings`,
+`cargo +nightly fmt --check`, `test-nginx-routing.sh` (416 ok). PORT_INVENTORY totals: web routes
+69 Rust / 243 partial / 4 ported, not routed / 56 not ported (372); Conduit unchanged.
+
 ## 2026-12-22 (auth, login, search and mail)
 
 The Search, Services and Review Helper routes `PORT_INVENTORY.md` listed as partial, the most used

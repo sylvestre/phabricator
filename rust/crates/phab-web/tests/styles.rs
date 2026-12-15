@@ -293,24 +293,29 @@ async fn pages_without_a_phabricator_rendering_go_to_php_by_default() {
     let Some(test_db) = setup().await else {
         return;
     };
+    // The configuration console (administrators only) has no Phabricator
+    // style: the configuration UI is to be replaced by `phab-cli`.
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
     for cookie in [ALICE, "phsid=alice-token; phab_style=phabricator"] {
-        let response = get(&test_db, "/conduit/log/", Some(cookie)).await;
+        let response = get(&test_db, "/config/", Some(cookie)).await;
         assert_eq!(
             fallback_reason(&response),
             "a page without its Phabricator style"
         );
     }
     // Other fallbacks keep their reason.
-    let response = get(&test_db, "/conduit/log/", None).await;
+    let response = get(&test_db, "/config/", None).await;
     assert_eq!(fallback_reason(&response), "logged out");
 
-    let response = get(&test_db, "/conduit/log/", Some(ALICE_MODERN)).await;
+    let response = get(&test_db, "/config/", Some(ALICE_MODERN)).await;
     let status = response.status();
     let page = text(response).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(
         page.contains(
-            r#"<a href="/rust-ui/style/phabricator?next=%2Fconduit%2Flog%2F">Switch to the Phabricator style</a>"#
+            r#"<a href="/rust-ui/style/phabricator?next=%2Fconfig%2F">Switch to the Phabricator style</a>"#
         ),
         "{page}"
     );
@@ -1400,6 +1405,30 @@ async fn the_home_page_renders_in_both_styles() {
         ],
     )
     .await;
+    // Pinned by alice as her default item, the dashboard is her home
+    // page: at `/` with the `phabricator-home` class, at `/home/` without.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_search`.search_profilepanelconfiguration SET visibility = 'default', \
+             customPHID = '{ALICE_PHID}', menuItemOrder = 1 WHERE id = 22"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/",
+        &[
+            r#"<body class="device-desktop phui-theme-blindigo phabricator-home">"#,
+            "<title>Notes</title>",
+            r#"<li class="phui-list-item-view phui-list-item-type-link phui-list-item-has-icon phui-list-item-has-action-icon phui-list-item-selected"><a href="/home/menu/view/22/""#,
+        ],
+    )
+    .await;
+    let home = text(get(&test_db, "/home/", Some(ALICE)).await).await;
+    assert!(
+        home.contains(r#"<body class="device-desktop phui-theme-blindigo">"#)
+            && home.contains("<title>Notes</title>"),
+        "{home}"
+    );
     test_db.drop_databases().await;
 }
 
@@ -3136,13 +3165,33 @@ async fn repository_management_panels_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    for (path, reason) in [
-        ("/diffusion/1/manage/", "a management panel not ported"),
-        ("/diffusion/1/manage/uris/", "a management panel not ported"),
-    ] {
-        let response = get(&test_db, path, Some(ALICE)).await;
-        assert_eq!(fallback_reason(&response), reason, "{path}");
-    }
+    // Basics: the state, the properties and the working copy's status as
+    // status lists; its action list has no ID, so no header menu.
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/manage/",
+        &[
+            "<title>Basics \u{b7} R1</title>",
+            r#"<span class="phui-header-header">State</span>"#,
+            r#"<table class="phui-status-list-view "><tr class=" "><td class="phui-status-item-target"><span class="visual-only phui-icon-view phui-font-fa fa-times red" data-meta="0_0" aria-hidden="true"></span>Not Active</td>"#,
+            "Activate this repository to begin or resume import.",
+            r#"<span class="phui-header-header">Working Copy Status</span>"#,
+            "Diffusion%20User%20Guide%3A%20Repository%20Updates",
+            r#"class="phabricator-action-view phabricator-action-view-type-divider""#,
+            r#"<ul class="phabricator-action-list-view ">"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/manage/history/",
+        &[
+            "<title>History \u{b7} R1</title>",
+            r#"<h3 class="aural-only">Event Timeline</h3>"#,
+            r#"<div class="phui-side-column"></div>"#,
+        ],
+    )
+    .await;
     test_db.drop_databases().await;
 }
 
@@ -4154,6 +4203,151 @@ async fn referenced_files_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// The dialogs of the Files application in PHP's workflow and as pages:
+/// "Referenced Files", attaching a referenced file, deleting a file.
+#[tokio::test]
+async fn file_dialogs_answer_workflow_requests() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_files(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
+               attachmentMode, dateCreated, dateModified) VALUES \
+             ('PHID-DREV-one', 'PHID-FILE-text', NULL, 'reference', 2, 2)",
+        )
+        .await;
+    let workflow = "__wflow__=true&__ajax__=true&__metablock__=2";
+    let response = get(
+        &test_db,
+        &format!("/file/ui/curtain/list/PHID-DREV-one/?{workflow}"),
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = text(response).await;
+    assert!(
+        answer.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":"),
+        "{answer}"
+    );
+    assert!(answer.contains("F5: attached.bin"), "{answer}");
+
+    let attach = "/file/ui/curtain/attach/PHID-DREV-one/PHID-FILE-text/";
+    assert_page_contains(
+        &test_db,
+        attach,
+        &[
+            "<title>Attach File</title>",
+            "<div class=\"aphront-dialog-view-paragraph\"><div class=\"phabricator-remarkup\">",
+            "This file is referenced by this object, but not formally attached to it.",
+            "<p class=\"aphront-dialog-view-paragraph\">Do you want to attach the file <strong>",
+            ">Attach File</button>",
+            r#"<span class="phui-crumb-name"> Files</span>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, &format!("{attach}?{workflow}"), Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = text(response).await;
+    assert!(
+        answer.contains("Do you want to attach the file"),
+        "{answer}"
+    );
+    assert_page_contains(
+        &test_db,
+        "/file/ui/curtain/attach/PHID-DREV-one/PHID-FILE-attached/",
+        &["is already attached to the object"],
+    )
+    .await;
+    let response = get(&test_db, &format!("{attach}?x=1"), Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+
+    // Alice's own file.
+    assert_page_contains(
+        &test_db,
+        "/file/delete/6/",
+        &[
+            "<title>Really delete file?</title>",
+            "<p>Permanently delete &quot;alice.bin&quot;? This action can not be undone.</p>",
+            ">Delete</button>",
+            r#"<a href="/F6" class="button button-grey" name="__cancel__""#,
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        &format!("/file/delete/6/?{workflow}"),
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = text(response).await;
+    assert!(
+        answer.contains("Permanently delete &quot;alice.bin&quot;?"),
+        "{answer}"
+    );
+    // Not hers: PHP's policy exception, which PHP answers to workflows.
+    let response = get(
+        &test_db,
+        &format!("/file/delete/5/?{workflow}"),
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "workflow requests PHP answers with an error"
+    );
+    test_db.drop_databases().await;
+}
+
+/// The edit form of a file and the upload form, as PHP's pages.
+#[tokio::test]
+async fn file_forms_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_files(&test_db).await;
+    // Alice's own file, which she edits.
+    assert_page_contains(
+        &test_db,
+        "/file/edit/6/",
+        &[
+            "<title>\u{21ea} Edit File: alice.bin</title>",
+            r#"<span class="phui-header-header">Edit File: alice.bin</span>"#,
+            r#"<div class="phui-button-text">Configure Form</div>"#,
+            r#"<form class="" action="/file/edit/6/" method="POST">"#,
+            r#"<input type="hidden" name="editEngine" value="true" />"#,
+            r#"<input type="text" name="name" value="alice.bin" id="UQ0_6" />"#,
+            r#"<input type="text" name="alt" id="UQ0_7" />"#,
+            r#"<input type="hidden" id="UQ0_10" name="policy.view" value="users" />"#,
+            r#"<input name="subscriberPHIDs" class="jx-tokenizer-input""#,
+            r#"<span class="phui-crumb-name"> Edit</span>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/file/edit/6/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "edit forms with parameters");
+    assert_page_contains(
+        &test_db,
+        "/file/upload/",
+        &[
+            "<title>\u{21ea} Upload File</title>",
+            r#"<form class="" method="POST" enctype="multipart/form-data">"#,
+            r#"<label class="aphront-form-label" for="UQ0_1">File<span class="aphront-form-error aphront-form-required">Required</span></label>"#,
+            r#"<input type="text" name="name" id="UQ0_2" />"#,
+            r#"name="viewPolicy" value="users" />"#,
+            r#"id="UQ0_0" style="display: none"><div class="aphront-form-input"><br /><br /><strong>Drag and Drop:</strong>"#,
+            r#"<div id="phabricator-global-drag-and-drop-upload-instructions" class="phabricator-global-upload-instructions" style="display: none;">"#,
+            r#"<a href="/file/upload/" class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Upload</span> </a>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/file/upload/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+    test_db.drop_databases().await;
+}
+
 /// Herald's test console: the form asking for an object.
 #[tokio::test]
 async fn the_herald_test_console_renders_in_the_phabricator_style() {
@@ -4990,7 +5184,67 @@ async fn herald_transcript_views_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    other_adapter_transcripts(&test_db).await;
     test_db.drop_databases().await;
+}
+
+/// Another adapter's transcript where no rule ran renders; its
+/// transactions, and its rules once one ran, are PHP's.
+async fn other_adapter_transcripts(test_db: &TestDatabase) {
+    let project_object = |fields: phab_db::phpser::Value| {
+        use phab_db::phpser::{Value as Php, protected};
+        hex::encode(phab_db::phpser::serialize(&Php::Object {
+            class: "HeraldObjectTranscript".to_owned(),
+            properties: vec![
+                (protected("phid"), Php::str("PHID-DREV-one")),
+                (
+                    protected("type"),
+                    Php::str("PhabricatorProjectHeraldAdapter"),
+                ),
+                (protected("name"), Php::str("One")),
+                (protected("fields"), fields),
+                (
+                    protected("appliedTransactionPHIDs"),
+                    Php::list([Php::str("PHID-XACT-PROJ-1")]),
+                ),
+            ],
+        }))
+    };
+    let empty = hex::encode(phab_db::phpser::serialize(
+        &phab_db::phpser::Value::list([]),
+    ));
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_herald`.herald_transcript (id, phid, time, host, duration, \
+               objectPHID, dryRun, objectTranscript, ruleTranscripts, conditionTranscripts, \
+               applyTranscripts, garbageCollected) VALUES \
+             (5, 'PHID-HLXS-5', {NOW}, 'web1', 0.001, 'PHID-DREV-one', 0, UNHEX('{none}'), \
+               UNHEX('{empty}'), UNHEX('{empty}'), UNHEX('{empty}'), 0), \
+             (6, 'PHID-HLXS-6', {NOW}, 'web1', 0.001, 'PHID-DREV-one', 0, UNHEX('{some}'), \
+               UNHEX('{empty}'), UNHEX('{empty}'), UNHEX('{empty}'), 0)",
+            none = project_object(phab_db::phpser::Value::list([])),
+            some = project_object(phab_db::phpser::Value::Array(vec![(
+                phab_db::phpser::Key::from("name"),
+                phab_db::phpser::Value::str("One"),
+            )])),
+        ))
+        .await;
+    for path in ["/herald/transcript/5/", "/herald/transcript/5/fields/"] {
+        assert_page_contains(
+            test_db,
+            path,
+            &["aria-hidden=\"true\"></span>Herald Transcript 5</span>"],
+        )
+        .await;
+    }
+    for path in ["/herald/transcript/5/xactions/", "/herald/transcript/6/"] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "a transcript of an adapter not ported",
+            "{path}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -6447,6 +6701,32 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // The dialogs choosing a panel: for a column of the dashboard, and
+    // for a tab of the tab panel.
+    assert_page_contains(
+        &test_db,
+        "/dashboard/adjust/add/?contextPHID=PHID-DSHB-team&columnKey=right",
+        &[
+            "<title>Add Panel</title>",
+            r#"<input type="hidden" name="panelKey" data-sigil="aphront-dialog-application-input" />"#,
+            r#"<div class="aphront-form-instructions"><div class="phabricator-remarkup"><p>Choose a panel to add to this dashboard:</p></div></div>"#,
+            r#"<label class="aphront-form-label" for="UQ0_0">Panel<span class="aphront-form-error aphront-form-required">Required</span></label><span class="aphront-form-error aphront-form-required">Required</span>"#,
+            r#"<input name="panelPHIDs" class="jx-tokenizer-input""#,
+            "&quot;limit&quot;:1",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/dashboard/panel/tabs/5/add/?after=0",
+        &[
+            "<title>Choose Dashboard Panel</title>",
+            r#"<input type="hidden" name="after" value="0" data-sigil="aphront-dialog-application-input" />"#,
+            r#"<label class="aphront-form-label" for="UQ0_0">Panel</label><div class="aphront-form-input">"#,
+            r#"<input name="panelPHID" class="jx-tokenizer-input""#,
+        ],
+    )
+    .await;
     // A portal's dashboard item, its default page.
     test_db
         .execute(
@@ -7074,6 +7354,97 @@ async fn the_application_and_method_lists_render_in_both_styles() {
 }
 
 #[tokio::test]
+async fn method_and_application_pages_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    assert_both_styles(
+        &test_db,
+        "/conduit/method/flag.edit/",
+        "\u{21f5} flag.edit",
+        &[
+            r##"<a href="#call" class="phui-list-item-href" data-sigil=""><span class="visual-only phui-icon-view phui-font-fa fa-play phui-list-item-icon" data-meta="0_"##,
+            r#"<span class="phui-header-header">API Method: flag.edit</span>"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-ban red" data-meta="0_0" aria-hidden="true"></span> OAuth clients may never call this method. </dd>"#,
+            r#"<form class="" action="/api/flag.edit" method="POST">"#,
+            r#"<input type="text" name="params[objectPHID]" id="UQ0_0" /></div><div class="aphront-form-caption">required phid</div>"#,
+            r#"<a href="/settings/user/alice/page/apitokens/">Conduit API Tokens</a>"#,
+            r#"<div class="PhabricatorMonospaced conduit-api-example-code">$ echo <strong>&lt;json-parameters&gt;</strong> | arc call-conduit"#,
+            r"&quot;tabMap&quot;:{&quot;arc&quot;:",
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/conduit/method/differential.revision.search/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a method with documentation pages"
+    );
+    let response = get(&test_db, "/conduit/method/flag.edit/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a query string");
+
+    // The call log: an empty one goes to PHP, then alice's calls of an
+    // unstable and a frozen method.
+    let response = get(&test_db, "/conduit/log/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "an empty call log");
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_conduit`.conduit_methodcalllog \
+               (callerPHID, method, error, duration, dateCreated, dateModified) VALUES \
+               ('{ALICE_PHID}', 'user.query', '', 1500, {NOW}, {NOW}), \
+               ('{ALICE_PHID}', 'differential.custom.revision.visibility', \
+                'ERR-INVALID-PARAMETER', 4029, {NOW}, {NOW})"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/conduit/log/",
+        &[
+            r#"<a class="jx-tokenizer-token blue "><span class="phui-icon-view phui-font-fa fa-user"></span>alice (Alice Liddell)<input type="hidden" name="callerPHIDs[]" value="PHID-USER-smtgbo5evsea6efnaz7m" />"#,
+            r#"<tr><th></th><th class="pri">Method</th><th>Caller</th><th class="wide right">Error</th><th>Duration</th><th>Date</th></tr><tr><td><span class="visual-only phui-icon-view phui-font-fa fa-exclamation-triangle yellow" data-sigil="has-tooltip" data-meta="0_"#,
+            r#"<td class="pri">differential.custom.revision.visibility</td><td><a href="/p/alice/" class="phui-handle phui-link-person">alice</a></td><td class="wide right">ERR-INVALID-PARAMETER</td><td>4,029 us</td>"#,
+            r#"<tr class="alt"><td><span class="visual-only phui-icon-view phui-font-fa fa-question-circle" data-sigil="has-tooltip""#,
+            r"&quot;tip&quot;:&quot;Unknown (\&quot;frozen\&quot;)&quot;",
+            r#"href="/conduit/query/advanced/?query=viewer""#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/conduit/log/?before=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a search query");
+
+    assert_both_styles(
+        &test_db,
+        "/applications/view/PhabricatorHeraldApplication/",
+        "\u{f04} Herald",
+        &[
+            r#"<span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-check" data-meta="0_"#,
+            r#"<a class="policy-link" href="/policy/explain/PHID-APPS-PhabricatorHeraldApplication/view/" data-sigil="workflow">All Users</a>"#,
+            r#"<dt class="phui-property-list-key"> </dt><dd class="phui-property-list-value"><em>Watch for danger!</em> </dd>"#,
+            r#"<dt class="phui-property-list-key">Can Create Webhooks </dt><dd class="phui-property-list-value"><a href="/policy/explain/PHID-APPS-PhabricatorHeraldApplication/herald.webhooks/" data-sigil="workflow">Administrators</a> </dd>"#,
+            r#"phabricator-action-view-disabled phabricator-action-view-href action-has-icon" style=""><a href="/applications/edit/PhabricatorHeraldApplication/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+            r#"<div class="phui-curtain-panel-header">Referenced Files</div>"#,
+            r#"<div class="phui-timeline-event-view phui-timeline-spacer"></div><div class="phui-timeline-event-view the-worlds-end"></div>"#,
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/applications/view/PhabricatorFilesApplication/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "an application configuration panel"
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn all_lint_renders_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;
@@ -7418,5 +7789,201 @@ async fn csrf_refreshes_and_the_health_check_answer_like_php() {
         "text/html; charset=UTF-8"
     );
     assert_eq!(text(response).await, "ALIVE\n");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn the_keyboard_shortcut_dialog_renders_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // `[{"keys":["j","down"],"description":"Next <change>","group":"diff-nav"}]`.
+    let keys = "%5B%7B%22keys%22%3A%5B%22j%22%2C%22down%22%5D%2C%22description%22%3A\
+                %22Next%20%3Cchange%3E%22%2C%22group%22%3A%22diff-nav%22%7D%5D";
+    assert_page_contains(
+        &test_db,
+        &format!("/help/keyboardshortcut/?keys={keys}"),
+        &[
+            "<title>Keyboard Shortcuts</title>",
+            r#"class="aphront-dialog-view  aphront-dialog-flush aphront-dialog-view-width-full""#,
+            r#"<div class="phui-tab-group-view-vertical " data-sigil="phui-tab-group-view""#,
+            r#"<table style="width: 100%"><tbody><tr><td class="phui-tab-group-view-tab-column"><ul class="phui-list-view phui-list-navbar phui-list-navbar-vertical ">"#,
+            "fa-arrows",
+            r#"<table class="keyboard-shortcut-help"><tr><th><span class="keyboard-shortcut-key">j</span> or <span class="keyboard-shortcut-key">"#,
+            "</span></th><td>Next &lt;change&gt;</td></tr></table>",
+            "<td>Close any dialog, including this one.</td>",
+            ">Close</a>",
+        ],
+    )
+    .await;
+    // The workflow request of PHP's pages: the dialog alone.
+    let response = get(
+        &test_db,
+        &format!(
+            "/help/keyboardshortcut/?__wflow__=true&__ajax__=true&__metablock__=2&keys={keys}"
+        ),
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = text(response).await;
+    assert!(
+        answer.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":"),
+        "{answer}"
+    );
+    assert!(
+        answer.contains("aphront-dialog-view-standalone"),
+        "{answer}"
+    );
+    // Keys which aren't JSON (PHP's 400) and unusual shortcuts go to PHP.
+    let response = get(&test_db, "/help/keyboardshortcut/?keys=%5B", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "keyboard shortcuts which aren't JSON"
+    );
+    let response = get(
+        &test_db,
+        "/help/keyboardshortcut/?keys=%5B%7B%22keys%22%3A%5B1%5D%7D%5D",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "an unusual keyboard shortcut");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn project_description_details_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-PROJ-descr001', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:customfield', 'null', '\"A <b>team</b>.\"', \
+               '{{\"source\":\"web\"}}', \
+               '{{\"customfield:key\":\"std:project:internal:description\"}}', 1, 1), \
+             ('PHID-XACT-PROJ-name0002', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'project:name', '\"A\"', '\"B\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 1, 1), \
+             ('PHID-XACT-PROJ-hidden01', '{BOB_PHID}', 'PHID-PROJ-alpha', '{BOB_PHID}', \
+               '{BOB_PHID}', NULL, 0, 'core:customfield', 'null', '\"x\"', \
+               '{{\"source\":\"web\"}}', \
+               '{{\"customfield:key\":\"std:project:internal:description\"}}', 1, 1)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/transactions/detail/PHID-XACT-PROJ-descr001/",
+        &[
+            "<title>Change Details</title>",
+            r#"<a href="/tag/alpha/" class="phui-crumb-view"><span class="phui-crumb-name"> #alpha</span> </a>"#,
+            r#"<div class="prose-diff">A &lt;b&gt;team&lt;/b&gt;.</div>"#,
+            r#"<a href="/tag/alpha/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Continue</a>"#,
+        ],
+    )
+    .await;
+    for (phid, reason) in [
+        ("PHID-XACT-PROJ-name0002", "change details not ported"),
+        (
+            "PHID-XACT-PROJ-hidden01",
+            "transactions the viewer can't see",
+        ),
+    ] {
+        let path = format!("/transactions/detail/{phid}/");
+        let response = get(&test_db, &path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    let response = get(
+        &test_db,
+        "/transactions/detail/PHID-XACT-PROJ-missing1/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn project_policy_explanations_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    assert_page_contains(
+        &test_db,
+        "/policy/explain/PHID-PROJ-alpha/view/",
+        &[
+            "<title>Policy Details: Alpha &lt;i&gt;</title>",
+            r#"<span class="phui-policy-section-view-header-text">Special Rules</span></div><div class="phui-policy-section-view-body"><p>This object has special rules which override normal object policy rules:</p><ul class="remarkup-list"><li class="remarkup-list-item">Members of a project can always view it.</li></ul>"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-briefcase bluegrey""#,
+            "<p><strong>Can View:</strong> All Users</p>",
+            r#"<a href="/tag/alpha/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Done</a>"#,
+        ],
+    )
+    .await;
+    let edit = text(
+        get(
+            &test_db,
+            "/policy/explain/PHID-PROJ-alpha/edit/",
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    assert!(
+        edit.contains("<strong>Can Edit:</strong> All Users"),
+        "{edit}"
+    );
+    assert!(!edit.contains("Special Rules"), "{edit}");
+    let join = text(
+        get(
+            &test_db,
+            "/policy/explain/PHID-PROJ-alpha/join/",
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    assert!(
+        join.contains("Users who can edit a project can always join it."),
+        "{join}"
+    );
+    // PHP's pages open it with a workflow request: the dialog alone.
+    for path in [
+        "/policy/explain/PHID-PROJ-alpha/view/?__wflow__=true&__ajax__=true&__metablock__=2",
+        "/policy/explain/PHID-APPS-PhabricatorDifferentialApplication/view/?__wflow__=true\
+         &__ajax__=true&__metablock__=2",
+    ] {
+        let response = get(&test_db, path, Some(ALICE_MODERN)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let answer = text(response).await;
+        assert!(
+            answer.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":")
+                && answer.contains("aphront-dialog-view-standalone"),
+            "{path}: {answer}"
+        );
+    }
+    // Unknown capabilities are PHP's 404 dialog in a workflow.
+    let response = get(
+        &test_db,
+        "/policy/explain/PHID-PROJ-alpha/nope/?__wflow__=true&__ajax__=true&__metablock__=2",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the refusals of a policy dialog"
+    );
+    let response = get(
+        &test_db,
+        "/policy/explain/PHID-PROJ-alpha/nope/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     test_db.drop_databases().await;
 }

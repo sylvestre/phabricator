@@ -299,11 +299,19 @@ async fn has_transactions<S: WebState>(state: &S, phid: &str) -> Result<bool, Pa
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(class): Path<String>,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
     viewer.require_application(&*state, APPLICATION).await?;
-    no_query(&uri)?;
+    if style == Style::Phabricator {
+        if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
+            return Err(PageError::Fallback(reason));
+        }
+    } else {
+        no_query(&uri)?;
+    }
     let state = state.as_ref();
     let application = catalog::application(&class).ok_or(PageError::NotFound)?;
     if !viewer
@@ -324,6 +332,18 @@ pub(crate) async fn view<S: WebState>(
     }
     if has_transactions(state, &application.phid()).await? {
         return Err(PageError::Fallback("an application with policy edits"));
+    }
+    if style == Style::Phabricator {
+        let can_edit = policy::can_edit_application(state, &viewer, application).await?;
+        return super::application_page::render(
+            state,
+            &viewer,
+            &headers,
+            uri.query(),
+            application,
+            can_edit,
+        )
+        .await;
     }
     let config = state.config();
     let policies = ApplicationPolicies::from_config(config);
@@ -423,5 +443,5 @@ pub(crate) async fn view<S: WebState>(
                 .inactive(true),
         );
     }
-    Ok(page.build(state, &viewer, &uri))
+    Ok(page.build(state, &viewer, &uri).into_response())
 }

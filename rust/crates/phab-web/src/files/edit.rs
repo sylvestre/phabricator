@@ -8,6 +8,13 @@
 //! alternate text; PHP's other transactions have no effect when their
 //! values didn't change, and are dropped as `setContinueOnNoEffect()` does.
 //!
+//! In the Phabricator style, the form is PHP's page byte for byte
+//! (`buildEditResponse()`: the "Configure Form" menu with the engine's
+//! documentation only, as `supportsEditEngineConfiguration()` is false,
+//! the name, the alternate text, the view policy with the subscribers'
+//! object policy, and the subscribers' tokenizer); query strings and what
+//! the policy control and the tokens can't describe go to PHP.
+//!
 //! Left to PHP (`421`, before writing): changes to the view policy or the
 //! subscribers, a missing field, edits without effect (PHP still saves the
 //! file), deleted files (which PHP's form edits), the form of new files (`/file/edit/`) and edit actions, workflow
@@ -32,10 +39,16 @@ use super::delete::{apply, load_editable};
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
 use crate::login::request::LoginRequest;
+use crate::phui::Resources;
+use crate::phui::form::Control;
+use crate::phui::page::Chrome;
+use crate::phui::views::{Action, Button, Crumb, Header, Icon, ObjectBox};
+use crate::policy_control::Policies;
 use crate::project_edit::{self, PolicyField};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::web_edit;
 
@@ -164,6 +177,13 @@ pub(crate) async fn edit<S: WebState>(
         .map(ToString::to_string)
         .collect();
     let monogram = format!("/{}", file.monogram());
+    if !request.is_post() && Style::from_headers(request.headers()) == Style::Phabricator {
+        if uri.query().is_some() {
+            return Err(PageError::Fallback("edit forms with parameters"));
+        }
+        return render_phabricator(state, &viewer, request.headers(), &file, subscriber_phids)
+            .await;
+    }
     if !request.is_post() {
         let title = format!("Edit File: {}", file.name);
         let values = vec![("policy.view", "Visible To", file.view_policy.clone())];
@@ -201,4 +221,122 @@ pub(crate) async fn edit<S: WebState>(
     let mut request = request;
     request.set_submit_cookie(state.config(), "files.file", state.now());
     Ok(request.redirect(state.config(), &monogram))
+}
+
+/// The object policies of files: the subscribers rule, with its icon.
+const RULES: [(&str, &str, &str); 1] = [("subscriptions.subscribers", "Subscribers", "fa-cube")];
+
+/// `buildEditFormActions()` of an engine which doesn't support form
+/// configurations: the documentation only.
+fn documentation_actions(id: i64) -> Vec<Action> {
+    crate::revision_edit_page::form_actions("files.file", "/file/edit/", id, None)
+        .into_iter()
+        .skip_while(|action| action.name != "Documentation")
+        .collect()
+}
+
+/// `GET /file/edit/<id>/` in the Phabricator style: PHP's form, in a box
+/// without a page header, under the Files, file and "Edit" crumbs.
+async fn render_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    file: &File,
+    subscriber_phids: Vec<String>,
+) -> Result<Response, PageError> {
+    let policies = Policies::load(state, viewer, &[file.view_policy.as_str()], &RULES).await?;
+    let view_groups = policies.groups("view", &file.view_policy)?;
+    let subscribers = crate::revision_edit_page::tokens(state, viewer, &subscriber_phids).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let id = file.id;
+    let monogram = file.monogram();
+    let configure = Button {
+        text: Some("Configure Form".to_owned()),
+        icon: Some(Icon::new("fa-gear")),
+        ..Button::link("#")
+    }
+    .dropdown_menu(&mut resources, &documentation_actions(id));
+    let alt = file
+        .custom_alt_text()
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let controls = vec![
+        Control::EditText {
+            label: "Name".to_owned(),
+            name: "name".to_owned(),
+            value: Some(file.name.clone()),
+            required: false,
+            caption: None,
+        },
+        Control::EditText {
+            label: "Alt Text".to_owned(),
+            name: "alt".to_owned(),
+            value: alt,
+            required: false,
+            caption: None,
+        },
+        Control::Policy {
+            label: "Visible To".to_owned(),
+            name: "policy.view".to_owned(),
+            value: file.view_policy.clone(),
+            capability: "view".to_owned(),
+            groups: view_groups,
+            edit_uri: format!("/policy/edit/object/{}/", file.phid),
+        },
+        Control::EditTokenizer {
+            label: "Subscribers".to_owned(),
+            name: "subscriberPHIDs".to_owned(),
+            datasource: "PhabricatorMetaMTAMailableDatasource".to_owned(),
+            placeholder: "Type a user, project, package, or mailing list name...".to_owned(),
+            tokens: subscribers,
+            limit: None,
+            initial: subscriber_phids,
+        },
+        Control::SubmitCancel {
+            value: "Save Changes".to_owned(),
+            cancel_uri: format!("/{monogram}"),
+        },
+    ];
+    let heading = format!("Edit File: {}", file.name);
+    let mut form_box = ObjectBox::new();
+    form_box.header = Some(Header {
+        action_links: vec![configure],
+        ..Header::new(heading.clone())
+    });
+    form_box.background = Some("phui-box-white-config".to_owned());
+    let user_name = viewer.user.user_name.clone();
+    let csrf = viewer.csrf_token.clone();
+    let action = format!("/file/edit/{id}/");
+    form_box.children = Box::new(move |resources: &mut Resources| {
+        crate::phui::form::form_view_with(
+            resources,
+            &csrf,
+            &user_name,
+            Some(&action),
+            &[("editEngine", "true")],
+            &controls,
+        )
+    });
+    let footer = form_box.render(&mut resources);
+    let body = crate::phui::views::two_column_without_header(&mut resources, &footer);
+    super::phabricator_page(
+        state,
+        headers,
+        (chrome, resources),
+        heading,
+        vec![
+            Crumb {
+                name: monogram.clone(),
+                href: Some(format!("/{monogram}")),
+                icon: None,
+            },
+            Crumb {
+                name: "Edit".to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        &body,
+    )
 }

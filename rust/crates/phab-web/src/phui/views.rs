@@ -2147,8 +2147,19 @@ pub(crate) fn curtain(
     actions: &[Action],
     panels: &[(String, String)],
 ) -> String {
+    curtain_with_list_id(resources, Some(action_list_id), actions, panels)
+}
+
+/// [`curtain()`] whose action list may have no ID (a list the panel made
+/// itself, which the header's menu doesn't share).
+pub(crate) fn curtain_with_list_id(
+    resources: &mut Resources,
+    action_list_id: Option<&str>,
+    actions: &[Action],
+    panels: &[(String, String)],
+) -> String {
     resources.require("phui-curtain-view-css");
-    let list = action_list_with_id(resources, actions, Some(action_list_id));
+    let list = action_list_with_id(resources, actions, action_list_id);
     let panels_html: String = panels
         .iter()
         .map(|(header, body)| {

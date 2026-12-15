@@ -6,10 +6,13 @@
 //! navigation, sections of properties, tables or lists, and a side column
 //! of actions, which link to PHP's forms. Every write stays with PHP.
 
+mod application_page;
 pub(crate) mod applications;
 pub(crate) mod catalog;
 pub(crate) mod conduit;
+mod conduit_console;
 pub(crate) mod conduit_log;
+mod conduit_log_page;
 pub(crate) mod conduit_tokens;
 pub(crate) mod config;
 pub(crate) mod daemon_logs;
@@ -331,7 +334,7 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/policy/explain/{phid}/{capability}/",
-            read_only(policy::explain::<S>),
+            routing::get(policy::explain::<S>).post(policy::explain::<S>),
         )
         .route("/spaces/", read_only(spaces::list::<S>))
         .route("/spaces/query/{key}/", read_only(spaces::query::<S>))
@@ -351,7 +354,7 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/help/keyboardshortcut/",
-            read_only(help::keyboard_shortcuts::<S>),
+            routing::get(help::keyboard_shortcuts::<S>).post(help::keyboard_shortcuts::<S>),
         )
         .route(
             "/search/",

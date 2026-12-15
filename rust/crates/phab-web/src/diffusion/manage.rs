@@ -8,11 +8,15 @@
 //! Spaces, "Visible To" names the repository's space first, and the
 //! Policies icon compares the space with the viewer's default one.
 //!
-//! In the Phabricator style ([`phabricator()`]), the panels whose content
-//! is a property list: Policies (global policies), Storage, Limits,
-//! Branches, Staging Area and Symbols (without sources), in the side
-//! navigation of the panels, under the repository's profile header; Basics
-//! (the working copy's status) is PHP's too.
+//! In the Phabricator style ([`phabricator()`]), every panel, in the side
+//! navigation of the panels, under the repository's profile header:
+//! Basics (the state and the working copy's status as status lists, the
+//! description's `PHUIRemarkupView`, its own action list without an ID),
+//! Policies (global policies), URIs (the observed notice and the table),
+//! Storage, Limits, Branches, History (repositories without transactions:
+//! an empty timeline, no curtain), Staging Area and Symbols (without
+//! sources). Left to PHP there: Basics with a notice (new repositories) or
+//! a raw update error, and History with transactions.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -59,6 +63,9 @@ pub(crate) struct Action {
     disabled: bool,
     /// A divider before the action.
     divider: bool,
+    /// `setWorkflow()`: none for `setWorkflow(!$can_edit)`, as disabled
+    /// actions are.
+    workflow: Option<bool>,
 }
 
 /// A box of a panel (`PHUIObjectBoxView`).
@@ -71,6 +78,9 @@ pub(crate) struct PanelBox {
     sections: Vec<(&'static str, String)>,
     text_html: Option<String>,
     table: Option<Table>,
+    /// The properties whose values are status lists, by index, for PHP's
+    /// markup.
+    statuses: Vec<(usize, Vec<Status>)>,
 }
 
 /// An `AphrontTableView`.
@@ -112,21 +122,58 @@ fn em(text: &str) -> String {
 }
 
 /// A `PHUIStatusItemView`: its icon, color, target and note, as HTML.
-fn status_item(icon: &str, color: &str, target_html: &str, note_html: Option<&str>) -> String {
-    let mut html = format!(
-        "<li><span class=\"fa {icon} remarkup-icon-{color}\" aria-hidden=\"true\"></span> \
-         {target_html}"
-    );
-    if let Some(note) = note_html {
-        let _ = write!(html, " <span class=\"muted\">{note}</span>");
+#[derive(Clone)]
+pub(crate) struct Status {
+    icon: String,
+    color: String,
+    target_html: String,
+    note_html: Option<String>,
+    /// The epoch and age of "Updates OK"'s note, which PHP's markup
+    /// writes in the viewer's zone (`phabricator_datetime()`).
+    updated: Option<(i64, String)>,
+}
+
+/// A [`Status`].
+fn status_item(icon: &str, color: &str, target_html: &str, note_html: Option<&str>) -> Status {
+    Status {
+        icon: icon.to_owned(),
+        color: color.to_owned(),
+        target_html: target_html.to_owned(),
+        note_html: note_html.map(str::to_owned),
+        updated: None,
     }
-    html.push_str("</li>");
+}
+
+/// A `PHUIStatusListView` of items, in the modern style.
+fn status_list(items: &[Status]) -> String {
+    let mut html = String::from("<ul class=\"build-status\">");
+    for item in items {
+        let _ = write!(
+            html,
+            "<li><span class=\"fa {} remarkup-icon-{}\" aria-hidden=\"true\"></span> {}",
+            item.icon, item.color, item.target_html
+        );
+        if let Some(note) = &item.note_html {
+            let _ = write!(html, " <span class=\"muted\">{note}</span>");
+        }
+        html.push_str("</li>");
+    }
+    html.push_str("</ul>");
     html
 }
 
-/// A `PHUIStatusListView` of items.
-fn status_list(items: &[String]) -> String {
-    format!("<ul class=\"build-status\">{}</ul>", items.concat())
+/// A `PHUIStatusListView` of items, in PHP's markup.
+fn phui_status_list(resources: &mut crate::phui::Resources, items: &[Status]) -> String {
+    let items: Vec<crate::phui::layout::StatusItem> = items
+        .iter()
+        .map(|item| crate::phui::layout::StatusItem {
+            icon: Some((format!("{} {}", item.icon, item.color), None)),
+            target: item.target_html.clone(),
+            note: item.note_html.clone(),
+            highlighted: false,
+        })
+        .collect();
+    crate::phui::layout::status_list(resources, &items)
 }
 
 /// The keys of a detail which maps rules to `true`.
@@ -390,7 +437,8 @@ fn state_box(repository: &Repository) -> PanelBox {
     } else {
         ("fa-check", "green", "Repository Active", None)
     };
-    let active = status_list(&[status_item(icon, color, &escape(label), note)]);
+    let active_items = vec![status_item(icon, color, &escape(label), note)];
+    let active = status_list(&active_items);
     let (icon, color, label, note) = if repository.detail("herald-disabled").is_some_and(is_truthy)
     {
         (
@@ -420,10 +468,12 @@ fn state_box(repository: &Repository) -> PanelBox {
     } else {
         ("fa-check", "green", "Publishing Active", None)
     };
-    let publishing = status_list(&[status_item(icon, color, &escape(label), note)]);
+    let publishing_items = vec![status_item(icon, color, &escape(label), note)];
+    let publishing = status_list(&publishing_items);
     PanelBox {
         title: "State".to_owned(),
         properties: vec![("Active", active), ("Publishing", publishing)],
+        statuses: vec![(0, active_items), (1, publishing_items)],
         ..PanelBox::default()
     }
 }
@@ -435,7 +485,7 @@ async fn repository_status<S: WebState>(
     repository: &Repository,
     storage: &Storage,
     messages: &[(String, StatusMessage)],
-) -> Result<String, PageError> {
+) -> Result<Vec<Status>, PageError> {
     let mut items = Vec::new();
     if !repository.is_tracked() {
         items.push(status_item(
@@ -444,8 +494,14 @@ async fn repository_status<S: WebState>(
             "Repository Inactive",
             Some("Activate this repository to begin or resume import."),
         ));
-        return Ok(status_list(&items));
+        return Ok(items);
     }
+    items.push(status_item(
+        "fa-check-circle",
+        "green",
+        "Repository Active",
+        None,
+    ));
     let binary = if repository.vcs == "hg" { "hg" } else { "git" };
     match resolve_binary(state.config(), binary) {
         Some(path) => items.push(status_item(
@@ -518,7 +574,7 @@ async fn repository_status<S: WebState>(
                 tt(&parent)
             )),
         ));
-        return Ok(status_list(&items));
+        return Ok(items);
     }
     match message(messages, "init") {
         Some(init) if init.code == "error" => {
@@ -528,7 +584,7 @@ async fn repository_status<S: WebState>(
                 "Initialization Error",
                 Some(&escape(&message_text(init))),
             ));
-            return Ok(status_list(&items));
+            return Ok(items);
         }
         Some(init) if init.code == "okay" => {
             if Path::new(local_path).exists() {
@@ -550,7 +606,7 @@ async fn repository_status<S: WebState>(
                         tt(local_path)
                     )),
                 ));
-                return Ok(status_list(&items));
+                return Ok(items);
             }
         }
         Some(_) => {
@@ -560,7 +616,7 @@ async fn repository_status<S: WebState>(
                 "Initializing Working Copy",
                 Some("Daemons are initializing the working copy."),
             ));
-            return Ok(status_list(&items));
+            return Ok(items);
         }
         None => {
             items.push(status_item(
@@ -569,7 +625,7 @@ async fn repository_status<S: WebState>(
                 "No Working Copy Yet",
                 Some("Waiting for daemons to build a working copy."),
             ));
-            return Ok(status_list(&items));
+            return Ok(items);
         }
     }
     match message(messages, "fetch") {
@@ -586,11 +642,11 @@ async fn repository_status<S: WebState>(
                 "Update Error",
                 suggestion,
             ));
-            return Ok(status_list(&items));
+            return Ok(items);
         }
         Some(fetch) if fetch.code == "okay" => {
             let ago = phab_app_people::profile::relative_time(state.now() - fetch.epoch, 2);
-            items.push(status_item(
+            let mut item = status_item(
                 "fa-check-circle",
                 "green",
                 "Updates OK",
@@ -598,7 +654,9 @@ async fn repository_status<S: WebState>(
                     "Last updated {} ({ago} ago).",
                     time::format_utc(fetch.epoch)
                 ))),
-            ));
+            );
+            item.updated = Some((fetch.epoch, ago));
+            items.push(item);
         }
         Some(_) => {}
         None => items.push(status_item(
@@ -632,7 +690,7 @@ async fn repository_status<S: WebState>(
             Some("This repository will be updated soon!"),
         ));
     }
-    Ok(status_list(&items))
+    Ok(items)
 }
 
 /// The Basics panel.
@@ -702,10 +760,14 @@ async fn basics<S: WebState>(
         escape(&phab_app_people::profile::relative_time(interval, 2)),
         escape(&doclink("Diffusion User Guide: Repository Updates"))
     );
-    let status = repository_status(state, repository, storage, &messages).await?;
+    let status_items = repository_status(state, repository, storage, &messages).await?;
     let mut status_box = PanelBox {
         title: "Working Copy Status".to_owned(),
-        properties: vec![("Update Frequency", frequency), ("Status", status)],
+        properties: vec![
+            ("Update Frequency", frequency),
+            ("Status", status_list(&status_items)),
+        ],
+        statuses: vec![(1, status_items)],
         ..PanelBox::default()
     };
     if let Some(fetch) = message(&messages, "fetch")
@@ -901,6 +963,7 @@ fn curtain(repository: &Repository, panel: &str, can_edit: bool) -> Vec<Action> 
         href,
         disabled,
         divider: false,
+        workflow: None,
     };
     match panel {
         "basics" => {
@@ -944,6 +1007,9 @@ fn curtain(repository: &Repository, panel: &str, can_edit: bool) -> Vec<Action> 
             ];
             actions[2].divider = true;
             actions[5].divider = true;
+            for action in &mut actions[2..] {
+                action.workflow = Some(true);
+            }
             actions
         }
         "policies" => vec![action(
@@ -978,6 +1044,19 @@ fn curtain(repository: &Repository, panel: &str, can_edit: bool) -> Vec<Action> 
                 false,
             ),
         ],
+        "uris" => {
+            let mut add = action("Add New URI", "fa-plus", path("uri/edit/"), !can_edit);
+            add.workflow = Some(false);
+            vec![
+                add,
+                action(
+                    "URI Documentation",
+                    "fa-book",
+                    doclink("Diffusion User Guide: URIs"),
+                    false,
+                ),
+            ]
+        }
         "staging" => vec![action(
             "Edit Staging",
             "fa-pencil",
@@ -1222,6 +1301,86 @@ fn phui_policy_link(
     ))
 }
 
+/// Whether the repository has transactions, which History shows.
+async fn has_transactions<S: WebState>(
+    state: &S,
+    repository: &Repository,
+) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE objectPHID = ? LIMIT 1",
+        database.table("repository", "repository_transaction")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(repository.phid.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some())
+}
+
+/// The content of the URIs panel in PHP's markup: the notice that the
+/// remote is observed, then the table of the URIs.
+fn uris_content(
+    resources: &mut crate::phui::Resources,
+    repository: &Repository,
+    uris: &[super::uris::UriRow],
+) -> String {
+    use crate::phui::views::{Header, Icon, ObjectBox};
+
+    let observe = if repository
+        .detail("newly-initialized")
+        .is_some_and(is_truthy)
+    {
+        "This repository will be observed."
+    } else {
+        "This remote repository is being observed."
+    };
+    let notice = crate::phui::layout::info_list(resources, "notice", &[observe.to_owned()]);
+    let rows = uris.to_vec();
+    let mut object_box = ObjectBox::new();
+    object_box.header = Some(Header::new("Repository URIs"));
+    object_box.background = Some("phui-box-blue-property".to_owned());
+    object_box.children = Box::new(move |resources: &mut crate::phui::Resources| {
+        let icon = |resources: &mut crate::phui::Resources, icon: String| {
+            Icon::new(icon).render(resources)
+        };
+        let rows = rows
+            .iter()
+            .map(|row| {
+                let status = icon(resources, row.status_icon.clone());
+                let io = icon(resources, row.io_icon.clone());
+                let display = icon(resources, row.display_icon.clone());
+                vec![
+                    Some(status),
+                    Some(format!(
+                        "<a href=\"{}\">{}</a>",
+                        escape(&row.view_uri),
+                        escape(&row.display_uri)
+                    )),
+                    Some(format!("{io} {}", escape(&row.io_label))),
+                    Some(format!("{display} {}", escape(&row.display_label))),
+                ]
+            })
+            .collect();
+        crate::phui::layout::Table {
+            headers: vec![
+                String::new(),
+                "URI".to_owned(),
+                "I/O".to_owned(),
+                "Display".to_owned(),
+            ],
+            column_classes: vec!["", "pri wide", "", ""],
+            rows,
+            no_data: Some("This repository has no URIs.".to_owned()),
+            zebra: true,
+            ..crate::phui::layout::Table::default()
+        }
+        .render(resources)
+    });
+    format!("{notice}{}", object_box.render(resources))
+}
+
 /// `GET /source/<x>/manage/[<panel>/]` in the Phabricator style
 /// (`DiffusionRepositoryManagePanelsController`).
 #[expect(
@@ -1246,11 +1405,8 @@ pub(crate) async fn phabricator<S: WebState>(
     let Some(current) = panels.iter().find(|(key, ..)| *key == selected) else {
         return Err(PageError::NotFound);
     };
-    if !matches!(
-        selected,
-        "policies" | "storage" | "limits" | "branches" | "staging" | "symbols"
-    ) {
-        return Err(PageError::Fallback("a management panel not ported"));
+    if selected == "history" && has_transactions(state, repository).await? {
+        return Err(PageError::Fallback("the repository's transactions"));
     }
     let storage = storage(state, repository).await?;
     if storage.service.is_some() {
@@ -1268,13 +1424,50 @@ pub(crate) async fn phabricator<S: WebState>(
     )
     .await
     .map_err(internal)?;
-    let (notice, mut boxes) = content(
-        state, viewer, &context, selected, &storage, can_edit, &spaces,
-    )
-    .await?;
+    let (notice, mut boxes) = match selected {
+        "uris" | "history" => (None, Vec::new()),
+        _ => {
+            content(
+                state, viewer, &context, selected, &storage, can_edit, &spaces,
+            )
+            .await?
+        }
+    };
     if notice.is_some() {
         return Err(PageError::Fallback("a management panel's notice"));
     }
+    if boxes.iter().any(|panel_box| !panel_box.sections.is_empty()) {
+        return Err(PageError::Fallback("a working copy's raw error"));
+    }
+    // The documentation links of PHP's markup.
+    let updates = "Diffusion User Guide: Repository Updates";
+    for panel_box in &mut boxes {
+        for (_, value) in &mut panel_box.properties {
+            *value = value.replace(&escape(&doclink(updates)), &escape(&phui_doclink(updates)));
+        }
+    }
+    // `PHUIRemarkupView` of the description, in PHP's markup.
+    if let Some(Value::String(description)) = repository.detail("description")
+        && let Some(panel_box) = boxes
+            .iter_mut()
+            .find(|panel_box| panel_box.text_html.is_some())
+    {
+        let mut ignored = Resources::new(0);
+        panel_box.text_html = Some(
+            crate::remarkup::render_phui_view(
+                state,
+                &viewer.user.viewer(),
+                &mut ignored,
+                description,
+            )
+            .await?,
+        );
+    }
+    let uris = if selected == "uris" {
+        super::uris::attached(state, &context).await?
+    } else {
+        Vec::new()
+    };
     if selected == "policies" {
         let [view, edit] = policies_of(repository);
         boxes[0].properties = vec![
@@ -1294,18 +1487,41 @@ pub(crate) async fn phabricator<S: WebState>(
     }
     let image = super::home_page::profile_image(state, &context).await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
+    for panel_box in &mut boxes {
+        for (_, items) in &mut panel_box.statuses {
+            for item in items {
+                if let Some((epoch, ago)) = &item.updated {
+                    item.note_html = Some(escape(&format!(
+                        "Last updated {} ({ago} ago).",
+                        chrome.datetime(*epoch)
+                    )));
+                }
+            }
+        }
+    }
 
     let mut resources = Resources::new(0);
     // `loadDiffusionContext()`.
     resources.require("diffusion-repository-css");
-    if selected == "storage" {
-        // `buildClusterStatusPanel()`, as the panel builds its content.
+    if matches!(selected, "storage" | "uris") {
+        // `buildClusterStatusPanel()` and the URIs' table, as the panel
+        // builds its content.
         resources.init_behavior("phabricator-tooltips");
     }
-    // `newActionList()`, as the panel builds its curtain.
-    let action_list_id = resources.unique_id();
+    // `newActionList()`, as the panel builds its curtain (History has
+    // none).
+    // Basics makes its own action list, which has no ID.
+    let action_list_id = (!matches!(selected, "history" | "basics")).then(|| resources.unique_id());
     // The boxes (`newBox()`), then the curtain and the header.
-    let mut main = String::new();
+    let mut main = match selected {
+        "uris" => uris_content(&mut resources, repository, &uris),
+        "history" => {
+            crate::phui::timeline::render_lazy(&mut resources, &serde_json::json!([]), true, |_| {
+                Vec::new()
+            })
+        }
+        _ => String::new(),
+    };
     for panel_box in boxes {
         let mut object_box = ObjectBox::new();
         object_box.header = Some(Header::new(panel_box.title.clone()));
@@ -1322,16 +1538,33 @@ pub(crate) async fn phabricator<S: WebState>(
                 }
                 .render(resources);
             }
-            views::property_list(resources, &panel_box.properties)
+            // The list requires its stylesheet before its values render.
+            resources.require("phui-property-list-view-css");
+            if let Some(text) = &panel_box.text_html {
+                resources.require("phabricator-remarkup-css");
+                return crate::phui::div(
+                    "phui-property-list-section",
+                    &crate::phui::div("phui-property-list-text-content", text),
+                );
+            }
+            let mut properties = panel_box.properties.clone();
+            for (index, items) in &panel_box.statuses {
+                properties[*index].1 = phui_status_list(resources, items);
+            }
+            views::property_list(resources, &properties)
         });
         main.push_str(&object_box.render(&mut resources));
     }
     let default_branch = repository.default_branch().unwrap_or_default();
-    let actions: Vec<views::Action> = curtain(repository, selected, can_edit)
-        .into_iter()
-        .map(|action| {
+    let mut actions: Vec<views::Action> = Vec::new();
+    for action in curtain(repository, selected, can_edit) {
+        if action.divider {
+            actions.push(views::Action::divider());
+        }
+        actions.push({
             let href = match action.name {
                 "Cluster Documentation" => phui_doclink("Cluster: Repositories"),
+                "URI Documentation" => phui_doclink("Diffusion User Guide: URIs"),
                 // A `DiffusionRequest` without a branch: the default one.
                 "View Branches" => super::uri::generate(
                     repository,
@@ -1346,12 +1579,16 @@ pub(crate) async fn phabricator<S: WebState>(
             views::Action {
                 icon: Some(action.icon.to_owned()),
                 disabled: action.disabled,
-                workflow: action.disabled,
+                workflow: action.workflow.unwrap_or(action.disabled),
                 ..views::Action::link(action.name, href)
             }
-        })
-        .collect();
-    let side = views::curtain(&mut resources, &action_list_id, &actions, &[]);
+        });
+    }
+    let side = if selected == "history" {
+        String::new()
+    } else {
+        views::curtain_with_list_id(&mut resources, action_list_id.as_deref(), &actions, &[])
+    };
     // `buildHeaderView()`.
     let (status_icon, status_color, status) = if repository.is_tracked() {
         ("fa-check", "bluegrey", "Active")
@@ -1382,7 +1619,7 @@ pub(crate) async fn phabricator<S: WebState>(
                 phui_doclink("Diffusion User Guide: Managing Repositories"),
             ),
         ],
-        action_list_id: Some(action_list_id),
+        action_list_id,
         ..Header::new(repository.display_name())
     }
     .render(&mut resources);

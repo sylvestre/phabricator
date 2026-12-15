@@ -1,0 +1,127 @@
+[
+ {
+  "name": "the keyboard shortcuts of a page",
+  "path": "/help/keyboardshortcut/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "keys": [
+    {
+     "keys": [
+      "j"
+     ],
+     "description": "Jump to next change."
+    },
+    {
+     "keys": [
+      "k"
+     ],
+     "description": "Jump to previous change."
+    },
+    {
+     "keys": [
+      "left",
+      "right"
+     ],
+     "description": "Hide or show <files>.",
+     "group": "diff-vis"
+    },
+    {
+     "keys": [
+      "n",
+      "N"
+     ],
+     "description": "Next inline comment.",
+     "group": "diff-nav"
+    },
+    {
+     "keys": [
+      "r"
+     ],
+     "description": "Reply.",
+     "group": "inline"
+    },
+    {
+     "keys": [
+      "return"
+     ],
+     "description": "Comment & quote",
+     "group": "xactions"
+    },
+    {
+     "keys": [
+      "tab",
+      "delete",
+      "up",
+      "down"
+     ],
+     "description": "Other",
+     "group": "unknown"
+    }
+   ]
+  }
+ },
+ {
+  "name": "the keyboard shortcuts of a page without its own",
+  "path": "/help/keyboardshortcut/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "keys": []
+  }
+ },
+ {
+  "name": "the keyboard shortcuts of the global shortcuts only",
+  "path": "/help/keyboardshortcut/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "keys": [
+    {
+     "keys": [
+      "/"
+     ],
+     "description": "Give keyboard focus to the search box.",
+     "group": "global"
+    },
+    {
+     "keys": [
+      "?"
+     ],
+     "description": "Show keyboard shortcut help for the current page.",
+     "group": "global"
+    }
+   ]
+  }
+ },
+ {
+  "name": "keyboard shortcuts which aren't JSON (left to PHP)",
+  "path": "/help/keyboardshortcut/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "keys": "[{"
+  }
+ },
+ {
+  "name": "keyboard shortcuts with a number as key (left to PHP)",
+  "path": "/help/keyboardshortcut/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "keys": [
+    {
+     "keys": [
+      1
+     ],
+     "description": "x"
+    }
+   ]
+  }
+ }
+]

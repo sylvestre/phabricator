@@ -1,14 +1,16 @@
 //! Policy names and explanations (`PhabricatorPolicy`), and
 //! `/policy/explain/<phid>/<capability>/` (`PhabricatorPolicyExplainController`)
-//! for applications. Other objects have special rules, extended policies
-//! and spaces Rust doesn't describe, and go to PHP.
+//! for applications, revisions and projects, as pages and as the dialogs
+//! of PHP's workflow requests. Other objects have special rules, extended
+//! policies and spaces Rust doesn't describe, and go to PHP.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::http::{Method, Uri};
 use phab_core::Phid;
 use phab_db::rows;
 use phab_policy::loader::{self, NoExtendedObjects};
@@ -20,6 +22,7 @@ use super::{Body, Link, PageBuilder, Section, no_query};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
+use crate::login::request::LoginRequest;
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -187,26 +190,49 @@ fn capability_name(application: &Application, capability: &str) -> String {
     }
 }
 
-/// `GET /policy/explain/<phid>/<capability>/`.
+/// `GET /policy/explain/<phid>/<capability>/`, and the workflow requests
+/// of PHP's pages (the policy links of their headers): the dialog alone.
 pub(crate) async fn explain<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     style: crate::style::Style,
     Path((phid, capability)): Path<(String, String)>,
-    (uri, headers): (Uri, axum::http::HeaderMap),
+    (method, uri, headers): (Method, Uri, axum::http::HeaderMap),
+    body: Bytes,
 ) -> Result<axum::response::Response, PageError> {
     use axum::response::IntoResponse as _;
     viewer.require_application(&*state, APPLICATION).await?;
-    no_query(&uri)?;
     let state = state.as_ref();
-    if phid.starts_with("PHID-DREV-") && style == crate::style::Style::Phabricator {
-        return explain_revision(state, &viewer, &headers, (&phid, &capability)).await;
+    let request = LoginRequest::new(method.clone(), uri.clone(), headers.clone(), &body);
+    let workflow = crate::workflow::is_workflow(&request).then_some(&request);
+    if workflow.is_none() {
+        if method != Method::GET {
+            return Err(PageError::Fallback("posts which aren't workflow requests"));
+        }
+        no_query(&uri)?;
+    }
+    let phabricator = workflow.is_some() || style == crate::style::Style::Phabricator;
+    let answer = Answer {
+        headers: &headers,
+        workflow,
+    };
+    if phid.starts_with("PHID-DREV-") && phabricator {
+        return explain_revision(state, &viewer, &answer, (&phid, &capability))
+            .await
+            .map_err(|error| answer.refusal(error));
+    }
+    if phid.starts_with("PHID-PROJ-") && phabricator {
+        return explain_project(state, &viewer, &answer, (&phid, &capability))
+            .await
+            .map_err(|error| answer.refusal(error));
     }
     let Some(class) = phid.strip_prefix("PHID-APPS-") else {
         return Err(PageError::Fallback("the policies of an object not ported"));
     };
     // `PhabricatorObjectQuery`: applications the viewer can see.
-    let application = catalog::application(class).ok_or(PageError::NotFound)?;
+    let application = catalog::application(class)
+        .ok_or(PageError::NotFound)
+        .map_err(|error| answer.refusal(error))?;
     if !viewer
         .can_view_applications(state, &[class])
         .await?
@@ -214,13 +240,13 @@ pub(crate) async fn explain<S: WebState>(
         .copied()
         .unwrap_or(false)
     {
-        return Err(PageError::NotFound);
+        return Err(answer.refusal(PageError::NotFound));
     }
     if !super::applications::capabilities(application)
         .iter()
         .any(|(key, _)| *key == capability)
     {
-        return Err(PageError::NotFound);
+        return Err(answer.refusal(PageError::NotFound));
     }
     let config = state.config();
     let policies = ApplicationPolicies::from_config(config);
@@ -232,11 +258,11 @@ pub(crate) async fn explain<S: WebState>(
     );
     let described = describe(state, &viewer, std::slice::from_ref(&identifier)).await?;
     let policy = &described[&identifier];
-    if style == crate::style::Style::Phabricator {
+    if phabricator {
         return explain_phabricator(
             state,
             &viewer,
-            &headers,
+            &answer,
             (application, &capability),
             (&identifier, policy),
         )
@@ -278,6 +304,69 @@ const POLICY_DIALOG: crate::phui::page::Application = crate::phui::page::Applica
     searchable: false,
     help: &[],
 };
+
+/// Where a policy dialog goes: the answer to a workflow request, or a
+/// page in the Phabricator style.
+struct Answer<'a> {
+    headers: &'a axum::http::HeaderMap,
+    workflow: Option<&'a LoginRequest>,
+}
+
+impl Answer<'_> {
+    /// The resources the dialog renders in, before it is built: the
+    /// workflow's metadata block, or a page's.
+    async fn resources<S: WebState>(
+        &self,
+        state: &S,
+        viewer: &WebUser,
+    ) -> Result<crate::phui::Resources, PageError> {
+        match self.workflow {
+            Some(request) => crate::workflow::resources(state, viewer, request).await,
+            None => Ok(crate::phui::Resources::new(0)),
+        }
+    }
+
+    /// The dialog, standalone to a workflow request, else as a page under
+    /// the policy application's crumb.
+    async fn dialog<S: WebState>(
+        &self,
+        state: &S,
+        viewer: &WebUser,
+        resources: crate::phui::Resources,
+        dialog: &crate::phui::views::Dialog,
+    ) -> Result<axum::response::Response, PageError> {
+        match self.workflow {
+            Some(request) => crate::workflow::dialog_in(state, viewer, request, resources, dialog),
+            None => {
+                crate::revision_edit_page::application_dialog_page_in(
+                    state,
+                    viewer,
+                    self.headers,
+                    (resources, dialog),
+                    (&POLICY_DIALOG, policy_crumbs()),
+                    None,
+                )
+                .await
+            }
+        }
+    }
+
+    /// A refusal: in a workflow, PHP's error dialogs, which Rust doesn't
+    /// draw, so PHP answers.
+    fn refusal(&self, error: PageError) -> PageError {
+        match (self.workflow, error) {
+            (
+                Some(_),
+                PageError::NotFound
+                | PageError::PolicyDenied
+                | PageError::Forbidden
+                | PageError::Rejected(_)
+                | PageError::BadRequest(_),
+            ) => PageError::Fallback("the refusals of a policy dialog"),
+            (_, other) => other,
+        }
+    }
+}
 
 /// `PHUIPolicySectionView`: its icon, header and body (HTML).
 fn policy_section(
@@ -363,7 +452,7 @@ fn policy_crumbs() -> Vec<crate::phui::views::Crumb> {
 async fn explain_revision<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &axum::http::HeaderMap,
+    answer: &Answer<'_>,
     (phid, capability): (&str, &str),
 ) -> Result<axum::response::Response, PageError> {
     use crate::phui::views::{Dialog, LazyHtml, Tag};
@@ -389,7 +478,7 @@ async fn explain_revision<S: WebState>(
     }
     let described = describe(state, viewer, std::slice::from_ref(&identifier)).await?;
     let policy = &described[&identifier];
-    let mut resources = crate::phui::Resources::new(0);
+    let mut resources = answer.resources(state, viewer).await?;
     // `buildExtendedSection()`: the repository's tag renders as the list is
     // built.
     let mut extended = None;
@@ -474,15 +563,7 @@ async fn explain_revision<S: WebState>(
         cancel_text: "Done".to_owned(),
         ..Dialog::default()
     };
-    crate::revision_edit_page::application_dialog_page_in(
-        state,
-        viewer,
-        headers,
-        (resources, &dialog),
-        (&POLICY_DIALOG, policy_crumbs()),
-        None,
-    )
-    .await
+    answer.dialog(state, viewer, resources, &dialog).await
 }
 
 /// `PhabricatorPolicyExplainController` in the Phabricator style, for an
@@ -493,12 +574,12 @@ async fn explain_revision<S: WebState>(
 async fn explain_phabricator<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &axum::http::HeaderMap,
+    answer: &Answer<'_>,
     (application, capability): (&Application, &str),
     (identifier, policy): (&str, &Described),
 ) -> Result<axum::response::Response, PageError> {
     use crate::phui::views::{Dialog, LazyHtml};
-    let mut resources = crate::phui::Resources::new(0);
+    let mut resources = answer.resources(state, viewer).await?;
     let rules = custom_rules(state, viewer, &mut resources, (identifier, policy)).await?;
     let body = object_section_body(&capability_name(application, capability), policy, &rules);
     // `getIcon()` of the application's handle.
@@ -520,15 +601,119 @@ async fn explain_phabricator<S: WebState>(
         cancel_text: "Done".to_owned(),
         ..Dialog::default()
     };
-    crate::revision_edit_page::application_dialog_page_in(
-        state,
-        viewer,
-        headers,
-        (resources, &dialog),
-        (&POLICY_DIALOG, policy_crumbs()),
-        None,
+    answer.dialog(state, viewer, resources, &dialog).await
+}
+
+/// `PhabricatorPolicyExplainController` for a project
+/// (`/policy/explain/PHID-PROJ-.../{view|edit|join}/`): its special rules
+/// (`describeAutomaticCapability()`) and the object section, with the
+/// icon of the project's handle. Projects with a parent (their extended
+/// policy, the parent's handle as a tag), installs with Spaces, object
+/// policies and the exceptions of projects the viewer can't see go to
+/// PHP.
+async fn explain_project<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    answer: &Answer<'_>,
+    (phid, capability): (&str, &str),
+) -> Result<axum::response::Response, PageError> {
+    use crate::phui::views::{Dialog, LazyHtml};
+    use phab_app_project::{policy as project_policy, storage as project_storage};
+    viewer
+        .require_application(state, "PhabricatorProjectApplication")
+        .await?;
+    let database = state.database();
+    let project = project_storage::load_by_phid(database, &[Phid::new(phid)])
+        .await?
+        .pop()
+        .ok_or(PageError::NotFound)?;
+    let (mut visible, graph) = project_policy::visible_projects(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        vec![project],
+        state.now(),
     )
     .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let project = visible.pop().ok_or(PageError::Fallback(
+        "the policies of a project the viewer can't see",
+    ))?;
+    if project.parent_phid.is_some() {
+        return Err(PageError::Fallback(
+            "the extended policies of subprojects and milestones",
+        ));
+    }
+    let (identifier, capability_name, special) = match capability {
+        "view" => (
+            project.view_policy.clone(),
+            "Can View",
+            Some("Members of a project can always view it."),
+        ),
+        "edit" => (project.edit_policy.clone(), "Can Edit", None),
+        "join" => (
+            project.join_policy.clone(),
+            "Can Join",
+            Some("Users who can edit a project can always join it."),
+        ),
+        _ => return Err(PageError::NotFound),
+    };
+    if crate::hovercard::spaces_exist(state).await? {
+        return Err(PageError::Fallback(
+            "the space section of policy explanations",
+        ));
+    }
+    let icon = phab_app_project::typeahead::Icons::load(state.config())
+        .display_icon(&project)
+        .and_then(|icon| icon.as_str().map(str::to_owned))
+        .ok_or(PageError::Fallback("a project icon which is not a string"))?;
+    let described = describe(state, viewer, std::slice::from_ref(&identifier)).await?;
+    let policy = &described[&identifier];
+    let mut resources = answer.resources(state, viewer).await?;
+    let rules = custom_rules(state, viewer, &mut resources, (&identifier, policy)).await?;
+    let body = object_section_body(capability_name, policy, &rules);
+    // `PhabricatorProjectProjectPHIDType::loadHandles()`.
+    let uri = match project
+        .primary_slug
+        .as_deref()
+        .filter(|slug| !slug.is_empty())
+    {
+        Some(slug) => format!("/tag/{slug}/"),
+        None => format!("/project/view/{}/", project.id),
+    };
+    let name = project.display_name(graph.parent(&project));
+    let special = special.map(|rule| {
+        format!(
+            "<p>This object has special rules which override normal object policy rules:</p>\
+             <ul class=\"remarkup-list\"><li class=\"remarkup-list-item\">{rule}</li></ul>"
+        )
+    });
+    let dialog = Dialog {
+        title: format!("Policy Details: {name}"),
+        class: Some("aphront-access-dialog aphront-policy-explain-dialog"),
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            let mut html = String::new();
+            if let Some(special) = &special {
+                html.push_str(&policy_section(
+                    resources,
+                    "fa-unlock-alt red",
+                    "Special Rules",
+                    special,
+                ));
+            }
+            html.push_str(&policy_section(
+                resources,
+                &format!("{icon} bluegrey"),
+                "Object Policy",
+                &body,
+            ));
+            html
+        }))),
+        cancel_uri: uri,
+        cancel_text: "Done".to_owned(),
+        ..Dialog::default()
+    };
+    answer.dialog(state, viewer, resources, &dialog).await
 }
 
 /// `getRuleDescription()` of the `PhabricatorPolicyRule` classes, and
