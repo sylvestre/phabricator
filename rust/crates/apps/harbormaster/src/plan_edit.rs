@@ -169,8 +169,13 @@ fn plan_changes(
                 }
                 let mut planned = Planned::new(PLAN, "behavior", (json!(old), json!(value)));
                 planned.metadata.insert(BEHAVIOR_KEY.to_owned(), json!(key));
+                // The editor drops a transaction without effect (the
+                // option the plan already has, its default included)
+                // before `applyInternalEffects()`: the property stays unset.
+                if planned.has_effect() {
+                    edited.properties.insert(storage_key, json!(value));
+                }
                 transactions.push(planned);
-                edited.properties.insert(storage_key, json!(value));
             }
         }
     }
@@ -357,7 +362,7 @@ mod tests {
         assert!(!transactions[1].has_effect());
         assert_eq!(
             Value::Object(edited.properties),
-            json!({"behavior.hold-drafts": "never", "behavior.arc-land": "always"})
+            json!({"behavior.hold-drafts": "never"})
         );
 
         let (_, _, errors) =
