@@ -57,6 +57,19 @@ Three agents were stopped mid-work. Their committed steps plus a final "WIP (unv
   - removed comments' edit policy.
 - Review Helper's successful-answer path is only covered by Rust tests with a fake service (`reviewhelper.url` must be https).
 
+## Moving the dev data to another machine
+
+A new machine has the branch but no dev stack, and `parity-copy.sh create` has nothing to copy until it does. A copy needs these four things from the old machine:
+
+- the shared database (`phabricator-phabdb-1`): `rust/scripts/parity-copy.sh dump X.sql`, which dumps in utf8mb4 since `5153c06fc3`;
+- the repository volume `phabricator_phabricator-repo` (Diffusion's git repositories, mounted at `/var/repo`);
+- the app volume `phabricator_phabricator-app`;
+- the `phabricator-phabricator` image. Rebuilding it from the dev checkout's `docker compose … build` also works.
+
+Copy the volumes with `docker run --rm -v phabricator_phabricator-repo:/v:ro alpine tar -C /v -czf - . > repo.tgz`, and restore them on the new machine into a volume of the same name. Then start the stack with the compose command below, load the dump into `phabricator-phabdb-1` (`mysql --default-character-set=utf8mb4`), and the copies work as before.
+
+Rebuilding from `seed-dev-stack.sh` and the `seed-dev-*` scripts gives a different database. That database lacks the Mozilla sample import, D9115 and other data built by hand, so the scenario counts aren't comparable with the runs above.
+
 ## How the work was run
 
 - One integration worktree. Agents worked in their own git worktrees, each on a disjoint area, up to three at a time.
