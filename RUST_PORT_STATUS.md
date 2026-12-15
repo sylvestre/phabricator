@@ -5275,5 +5275,8 @@ Verification on cebu (copy `fab30` from a dump of pulau's dev database, branch m
 `rust-port`): `page-compare.py --style phabricator` over `MAIL_PAGES` plus `/mail/` and
 `/mail/query/outbox/`: alice 10 same / 2 PHP's; admin, over `MAIL_PAGES`, 2 same / 8 PHP's; none different. Over
 alice's whole list (`--viewer-pages alice`): 781 same, 13 PHP's, 4 DIFFERENT, all D9115 (the
-comment row which lost its emoji, see "D9115" above). Workspace tests with MySQL pass; clippy
-clean.
+comment row which lost its emoji, see "D9115" above). `parity-all.sh fab30 fab31 fab32`:
+`parity/writes/` 846 / 107 / 0 (953 scenarios, verdicts == scenarios), `parity/web-writes/`
+1136 / 440 / 0 (1576 scenarios, verdicts == scenarios). Workspace tests with MySQL pass;
+`cargo +nightly fmt --check` and `cargo clippy --workspace --all-targets --all-features -- -D
+warnings` clean; `test-nginx-routing.sh` 424 ok, 0 non-ok.
