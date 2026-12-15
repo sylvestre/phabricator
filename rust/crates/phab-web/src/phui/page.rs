@@ -1911,62 +1911,79 @@ impl Chrome {
             );
             return format!("{crumbs}{body}{footer}");
         };
-        resources.require("phui-basic-nav-view-css");
-        resources.require("phabricator-nav-view-css");
-        let content_id = resources.unique_id();
-        let main_id = resources.unique_id();
-        let mut local_menu = String::new();
-        let mut classes = vec!["phabricator-nav"];
-        if !nav.items.is_empty() {
-            let local_id = resources.unique_id();
-            let _background_id = resources.unique_id();
-            classes.push("has-local-nav");
-            let menu = super::views::list_view(resources, &nav.items, &TagView::default(), None);
-            local_menu = phutil_tag(
-                "div",
-                &Attrs::new()
-                    .with("class", "phabricator-nav-local phabricator-side-menu")
-                    .with("id", local_id),
-                Some(&menu),
-            );
-        }
-        // `setShowContentCrumbs(false)`: no crumbs at all.
-        let has_crumbs = !page.crumbs.is_empty() || !page.crumb_actions.is_empty();
-        let crumbs = if has_crumbs {
-            classes.push("has-crumbs");
-            super::views::crumbs(
-                resources,
-                &page.crumb_actions,
-                &page.crumbs,
-                page.crumbs_border,
-            )
-        } else {
-            String::new()
-        };
-        let menu = phutil_tag(
+        nav_view(
+            resources,
+            nav,
+            &page.crumb_actions,
+            &page.crumbs,
+            page.crumbs_border,
+            |_| format!("{body}{footer}"),
+        )
+    }
+}
+
+/// `AphrontSideNavFilterView` with its crumbs, around content which renders
+/// after the menu and the crumbs: the navigation a controller appends to
+/// its page itself (`newPage()->appendChild($nav)`).
+pub(crate) fn nav_view(
+    resources: &mut Resources,
+    nav: &SideNav,
+    crumb_actions: &[CrumbAction],
+    crumbs: &[Crumb],
+    crumbs_border: bool,
+    content: impl FnOnce(&mut Resources) -> String,
+) -> String {
+    resources.require("phui-basic-nav-view-css");
+    resources.require("phabricator-nav-view-css");
+    let content_id = resources.unique_id();
+    let main_id = resources.unique_id();
+    let mut local_menu = String::new();
+    let mut classes = vec!["phabricator-nav"];
+    if !nav.items.is_empty() {
+        let local_id = resources.unique_id();
+        let _background_id = resources.unique_id();
+        classes.push("has-local-nav");
+        let menu = super::views::list_view(resources, &nav.items, &TagView::default(), None);
+        local_menu = phutil_tag(
             "div",
             &Attrs::new()
-                .with("class", classes.join(" "))
-                .with("id", main_id),
-            Some(&format!(
-                "{local_menu}{}",
-                phutil_tag(
-                    "div",
-                    &Attrs::new()
-                        .with("class", "phabricator-nav-content plb")
-                        .with("id", content_id),
-                    Some(&format!("{crumbs}{body}{footer}")),
-                )
-            )),
+                .with("class", "phabricator-nav-local phabricator-side-menu")
+                .with("id", local_id),
+            Some(&menu),
         );
-        if nav.profile_menu {
-            div(
-                "phui-navigation-shell phui-profile-menu phui-basic-nav",
-                &menu,
+    }
+    // `setShowContentCrumbs(false)`: no crumbs at all.
+    let has_crumbs = !crumbs.is_empty() || !crumb_actions.is_empty();
+    let crumbs = if has_crumbs {
+        classes.push("has-crumbs");
+        super::views::crumbs(resources, crumb_actions, crumbs, crumbs_border)
+    } else {
+        String::new()
+    };
+    let body = content(resources);
+    let menu = phutil_tag(
+        "div",
+        &Attrs::new()
+            .with("class", classes.join(" "))
+            .with("id", main_id),
+        Some(&format!(
+            "{local_menu}{}",
+            phutil_tag(
+                "div",
+                &Attrs::new()
+                    .with("class", "phabricator-nav-content plb")
+                    .with("id", content_id),
+                Some(&format!("{crumbs}{body}")),
             )
-        } else {
-            div("phui-navigation-shell phui-basic-nav", &menu)
-        }
+        )),
+    );
+    if nav.profile_menu {
+        div(
+            "phui-navigation-shell phui-profile-menu phui-basic-nav",
+            &menu,
+        )
+    } else {
+        div("phui-navigation-shell phui-basic-nav", &menu)
     }
 }
 

@@ -5282,3 +5282,29 @@ scenarios, verdicts == scenarios), `parity/web-writes/` 1142 / 443 / 0 (1585 sce
 == scenarios); `herald-webhooks` 8 / 3 / 0, `subscriptions` 8 / 2 / 0. Workspace tests with MySQL
 (`PHAB_TEST_REQUIRE_MYSQL=1`) pass; `cargo +nightly fmt --check` and `cargo clippy --workspace
 --all-targets --all-features -- -D warnings` clean; `test-nginx-routing.sh` 424 ok, 0 non-ok.
+
+## 2026-12-15 (mail in the Phabricator style; finished on cebu)
+
+The branch `wip/mail-auth-admin`, stopped before its first build on the old machine, finished and
+verified on cebu. Despite its name, it holds only the mail pages: the auth admin pages stay in PHP.
+
+- **`/mail/`, `/mail/query/{inbox|outbox}/` and `/mail/detail/<id>/`** in PHP's markup
+  (`system/mail_page.rs`, new): the builtin queries of `PhabricatorMetaMTAMailSearchEngine` on
+  `search_page` (a cursor pager of 100 mails), and the page of a mail
+  (`PhabricatorMetaMTAMailViewController`: its header with the status, the "No One" policy and
+  "Must Encrypt", and the message, headers, delivery and metadata tabs). `phui/page.rs` and
+  `phui/views.rs` gain what these pages need.
+- Left to PHP, as with the modern pages: mail to projects or lists, mail the viewer can't see
+  (PHP's policy exception), previous pages (`?before=`) and cursors the viewer can't see, attached
+  files, Herald's routing rules, handles of objects other than users, revisions and Herald rules,
+  and users or objects PHP marks (disabled, away, restricted).
+
+Verification on cebu (copy `fab30` from a dump of pulau's dev database, branch merged with
+`rust-port`): `page-compare.py --style phabricator` over `MAIL_PAGES` plus `/mail/` and
+`/mail/query/outbox/`: alice 10 same / 2 PHP's; admin, over `MAIL_PAGES`, 2 same / 8 PHP's; none different. Over
+alice's whole list (`--viewer-pages alice`): 781 same, 13 PHP's, 4 DIFFERENT, all D9115 (the
+comment row which lost its emoji, see "D9115" above). `parity-all.sh fab30 fab31 fab32`:
+`parity/writes/` 846 / 107 / 0 (953 scenarios, verdicts == scenarios), `parity/web-writes/`
+1136 / 440 / 0 (1576 scenarios, verdicts == scenarios). Workspace tests with MySQL pass;
+`cargo +nightly fmt --check` and `cargo clippy --workspace --all-targets --all-features -- -D
+warnings` clean; `test-nginx-routing.sh` 424 ok, 0 non-ok.

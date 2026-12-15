@@ -134,6 +134,12 @@ impl ProviderConfig {
     pub fn allows_registration(&self) -> bool {
         self.allow_login && self.allow_registration
     }
+
+    /// `getShouldAllowRegistration()`: the configuration's setting, which
+    /// the provider pages show as it is.
+    pub fn registration_setting(&self) -> bool {
+        self.allow_registration
+    }
 }
 
 /// A property as a string, like `getProperty()` read with `%s`.

@@ -680,6 +680,14 @@ EDITED_COMMENT_PAGES = [f"/feed/{key}/" for key in (
     "/p/valentin/", "/transactions/history/PHID-XACT-DREV-ismkfrgp5zg7lgc/"]
 
 # The pages Rust draws in the Phabricator style.
+# Mail (2026-12-22): the inbox and outbox with a next page, and mails of
+# alice's (Herald's encryption reasons, a rule, a commit) and admin's.
+MAIL_PAGES = [
+    "/mail/query/inbox/", "/mail/?after=1229", "/mail/query/inbox/?after=1229",
+    "/mail/detail/1823/", "/mail/detail/1583/", "/mail/detail/625/", "/mail/detail/82/",
+    "/mail/detail/71/", "/mail/detail/14/", "/mail/detail/27/",
+]
+
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
     "/differential/query/action-with-needs-changes/",
@@ -717,7 +725,7 @@ PHABRICATOR_PAGES = [
      + LATER_SURVEY_PAGES
      + HERALD_EDIT_ALICE_PAGES
      + SMALL_APP_PAGES
-     + WEBHOOK_PAGES + SPACE_EDIT_PAGES)
+     + WEBHOOK_PAGES + SPACE_EDIT_PAGES + MAIL_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
