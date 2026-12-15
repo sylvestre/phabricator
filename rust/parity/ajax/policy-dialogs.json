@@ -1,0 +1,200 @@
+[
+ {
+  "name": "the view policy of PHID-PROJ-cvurjiwfvh756mv2vhvi",
+  "path": "/policy/explain/PHID-PROJ-cvurjiwfvh756mv2vhvi/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the edit policy of PHID-PROJ-cvurjiwfvh756mv2vhvi",
+  "path": "/policy/explain/PHID-PROJ-cvurjiwfvh756mv2vhvi/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the join policy of PHID-PROJ-cvurjiwfvh756mv2vhvi",
+  "path": "/policy/explain/PHID-PROJ-cvurjiwfvh756mv2vhvi/join/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the view policy of PHID-PROJ-ny4vv46ou3q6czrebiig",
+  "path": "/policy/explain/PHID-PROJ-ny4vv46ou3q6czrebiig/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the edit policy of PHID-PROJ-ny4vv46ou3q6czrebiig",
+  "path": "/policy/explain/PHID-PROJ-ny4vv46ou3q6czrebiig/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the join policy of PHID-PROJ-ny4vv46ou3q6czrebiig",
+  "path": "/policy/explain/PHID-PROJ-ny4vv46ou3q6czrebiig/join/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the view policy of PHID-PROJ-j3yuddryzkdl7b777uln",
+  "path": "/policy/explain/PHID-PROJ-j3yuddryzkdl7b777uln/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the edit policy of PHID-PROJ-j3yuddryzkdl7b777uln",
+  "path": "/policy/explain/PHID-PROJ-j3yuddryzkdl7b777uln/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the join policy of PHID-PROJ-j3yuddryzkdl7b777uln",
+  "path": "/policy/explain/PHID-PROJ-j3yuddryzkdl7b777uln/join/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the view policy of PHID-PROJ-fw4ppopw3mj73juscyek",
+  "path": "/policy/explain/PHID-PROJ-fw4ppopw3mj73juscyek/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the edit policy of PHID-PROJ-fw4ppopw3mj73juscyek",
+  "path": "/policy/explain/PHID-PROJ-fw4ppopw3mj73juscyek/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the join policy of PHID-PROJ-fw4ppopw3mj73juscyek",
+  "path": "/policy/explain/PHID-PROJ-fw4ppopw3mj73juscyek/join/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the view policy of PHID-PROJ-khtxjzad2s2mazsxur2g",
+  "path": "/policy/explain/PHID-PROJ-khtxjzad2s2mazsxur2g/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the edit policy of PHID-PROJ-khtxjzad2s2mazsxur2g",
+  "path": "/policy/explain/PHID-PROJ-khtxjzad2s2mazsxur2g/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the join policy of PHID-PROJ-khtxjzad2s2mazsxur2g",
+  "path": "/policy/explain/PHID-PROJ-khtxjzad2s2mazsxur2g/join/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the view policy of PHID-DREV-2sj7m2nfbseplup7mu2m",
+  "path": "/policy/explain/PHID-DREV-2sj7m2nfbseplup7mu2m/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the edit policy of PHID-DREV-2sj7m2nfbseplup7mu2m",
+  "path": "/policy/explain/PHID-DREV-2sj7m2nfbseplup7mu2m/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the view policy of PHID-DREV-47vmqwaqznndbhoczzhu",
+  "path": "/policy/explain/PHID-DREV-47vmqwaqznndbhoczzhu/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the edit policy of PHID-DREV-47vmqwaqznndbhoczzhu",
+  "path": "/policy/explain/PHID-DREV-47vmqwaqznndbhoczzhu/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the view policy of PhabricatorDifferentialApplication",
+  "path": "/policy/explain/PHID-APPS-PhabricatorDifferentialApplication/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the view policy of PhabricatorProjectApplication",
+  "path": "/policy/explain/PHID-APPS-PhabricatorProjectApplication/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "an unknown capability of a project (PHP's 404 dialog, left to PHP)",
+  "path": "/policy/explain/PHID-PROJ-cvurjiwfvh756mv2vhvi/nope/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ }
+]

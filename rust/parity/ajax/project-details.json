@@ -1,0 +1,47 @@
+[
+ {
+  "name": "the change details of PHID-XACT-PROJ-7eso7jbiqkokz2z",
+  "path": "/transactions/detail/PHID-XACT-PROJ-7eso7jbiqkokz2z/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of PHID-XACT-PROJ-n3j4c2aiy6lq3sv",
+  "path": "/transactions/detail/PHID-XACT-PROJ-n3j4c2aiy6lq3sv/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of PHID-XACT-PROJ-c6ayt4gz5tft2uc (a project alice can't see, left to PHP)",
+  "path": "/transactions/detail/PHID-XACT-PROJ-c6ayt4gz5tft2uc/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of PHID-XACT-PROJ-f62l7j7goem42gc (a project alice can't see, left to PHP)",
+  "path": "/transactions/detail/PHID-XACT-PROJ-f62l7j7goem42gc/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of PHID-XACT-PROJ-mawwi76qd5viipn (a project alice can't see, left to PHP)",
+  "path": "/transactions/detail/PHID-XACT-PROJ-mawwi76qd5viipn/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ }
+]

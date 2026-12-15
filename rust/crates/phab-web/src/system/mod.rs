@@ -331,7 +331,7 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/policy/explain/{phid}/{capability}/",
-            read_only(policy::explain::<S>),
+            routing::get(policy::explain::<S>).post(policy::explain::<S>),
         )
         .route("/spaces/", read_only(spaces::list::<S>))
         .route("/spaces/query/{key}/", read_only(spaces::query::<S>))
@@ -351,7 +351,7 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/help/keyboardshortcut/",
-            read_only(help::keyboard_shortcuts::<S>),
+            routing::get(help::keyboard_shortcuts::<S>).post(help::keyboard_shortcuts::<S>),
         )
         .route(
             "/search/",

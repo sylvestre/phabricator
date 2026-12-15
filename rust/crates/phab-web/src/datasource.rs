@@ -4,16 +4,24 @@
 //!
 //! Ported datasources: users (`PhabricatorPeopleDatasource`), projects
 //! (`PhabricatorProjectDatasource`, with its `policy` and `autocomplete`
-//! parameters) and reviewers (`DifferentialReviewerDatasource` and
-//! `DifferentialBlockingReviewerDatasource`). The composite datasources'
+//! parameters), reviewers (`DifferentialReviewerDatasource` and
+//! `DifferentialBlockingReviewerDatasource`), and users and projects
+//! together: the subscribers of edit forms and Herald actions
+//! (`PhabricatorMetaMTAMailableDatasource`) and Herald's fields
+//! (`PhabricatorProjectOrUserDatasource`); and the search forms' users
+//! and subscribers with the results of the `viewer()` and `members()`
+//! functions (`PhabricatorPeopleUserFunctionDatasource`,
+//! `PhabricatorMetaMTAMailableFunctionDatasource`,
+//! `PhabricatorProjectMembersDatasource`, `PhabricatorViewerDatasource`). The composite datasources'
 //! phases (names starting with what was typed first, then the others),
 //! sorting and limits are reproduced as `PhabricatorTypeaheadCompositeDatasource`
 //! runs them. PHP keeps (421): other datasources, the browse dialog and
 //! its selections, the debug page of requests which aren't Ajax,
-//! functions (`blocking(...)`), users who are away (their availability
+//! typed functions (`blocking(...`), users who are away (their availability
 //! colour) or whose availability comes from calendar events, projects
 //! hidden by policy among a full page, and names whose lowercase PHP's
-//! `mb_strtolower()` might write differently.
+//! `mb_strtolower()` might write differently (uppercase letters beyond
+//! Latin and Cyrillic).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -39,6 +47,21 @@ const PEOPLE: &str = "PhabricatorPeopleDatasource";
 const PROJECTS: &str = "PhabricatorProjectDatasource";
 const REVIEWERS: &str = "DifferentialReviewerDatasource";
 const BLOCKING: &str = "DifferentialBlockingReviewerDatasource";
+const MAILABLE: &str = "PhabricatorMetaMTAMailableDatasource";
+const PROJECT_OR_USER: &str = "PhabricatorProjectOrUserDatasource";
+const PEOPLE_FUNCTIONS: &str = "PhabricatorPeopleUserFunctionDatasource";
+const MAILABLE_FUNCTIONS: &str = "PhabricatorMetaMTAMailableFunctionDatasource";
+const MEMBERS: &str = "PhabricatorProjectMembersDatasource";
+const VIEWER: &str = "PhabricatorViewerDatasource";
+
+/// The applications whose datasources Rust runs, which the viewer may not
+/// be able to use.
+const APPLICATIONS: [&str; 4] = [
+    "PhabricatorPeopleApplication",
+    "PhabricatorProjectApplication",
+    "PhabricatorDifferentialApplication",
+    "PhabricatorMetaMTAApplication",
+];
 
 /// `PHASE_PREFIX` and `PHASE_CONTENT`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,19 +80,31 @@ impl Phase {
 }
 
 /// A datasource.
+/// What a composite's `didLoadResults()` makes of its results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Transform {
+    None,
+    /// `DifferentialBlockingReviewerDatasource`: `blocking(...)`.
+    Blocking,
+    /// `PhabricatorProjectMembersDatasource`: `members(...)`.
+    Members,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Source {
     People,
+    /// `PhabricatorViewerDatasource`: `viewer()`.
+    Viewer,
     Projects {
         /// The `policy` parameter: no milestones.
         for_policy: bool,
         /// The `autocomplete` parameter: only projects with a hashtag.
         for_autocomplete: bool,
     },
-    /// A composite datasource: the controller's runtime one, reviewers or
-    /// blocking reviewers.
+    /// A composite datasource: the controller's runtime one, reviewers,
+    /// blocking reviewers, subscribers, members...
     Composite {
-        blocking: bool,
+        transform: Transform,
         application: Option<&'static str>,
         children: Vec<Self>,
     },
@@ -79,7 +114,7 @@ impl Source {
     /// `getDatasourceApplicationClass()`.
     fn application(&self) -> Option<&'static str> {
         match self {
-            Self::People => Some("PhabricatorPeopleApplication"),
+            Self::People | Self::Viewer => Some("PhabricatorPeopleApplication"),
             Self::Projects { .. } => Some("PhabricatorProjectApplication"),
             Self::Composite { application, .. } => *application,
         }
@@ -87,7 +122,7 @@ impl Source {
 
     fn blocking() -> Self {
         Self::Composite {
-            blocking: true,
+            transform: Transform::Blocking,
             application: Some("PhabricatorDifferentialApplication"),
             children: vec![Self::people(), Self::projects()],
         }
@@ -95,6 +130,14 @@ impl Source {
 
     fn people() -> Self {
         Self::People
+    }
+
+    fn members() -> Self {
+        Self::Composite {
+            transform: Transform::Members,
+            application: Some("PhabricatorProjectApplication"),
+            children: vec![Self::projects()],
+        }
     }
 
     fn projects() -> Self {
@@ -114,11 +157,38 @@ impl Source {
                 for_autocomplete: parameter("autocomplete"),
             },
             REVIEWERS => Self::Composite {
-                blocking: false,
+                transform: Transform::None,
                 application: Some("PhabricatorDifferentialApplication"),
                 children: vec![Self::people(), Self::projects(), Self::blocking()],
             },
             BLOCKING => Self::blocking(),
+            MAILABLE => Self::Composite {
+                transform: Transform::None,
+                application: Some("PhabricatorMetaMTAApplication"),
+                children: vec![Self::people(), Self::projects()],
+            },
+            PEOPLE_FUNCTIONS => Self::Composite {
+                transform: Transform::None,
+                application: None,
+                children: vec![Self::Viewer, Self::people(), Self::members()],
+            },
+            MAILABLE_FUNCTIONS => Self::Composite {
+                transform: Transform::None,
+                application: Some("PhabricatorMetaMTAApplication"),
+                children: vec![
+                    Self::Viewer,
+                    Self::people(),
+                    Self::members(),
+                    Self::projects(),
+                ],
+            },
+            MEMBERS => Self::members(),
+            VIEWER => Self::Viewer,
+            PROJECT_OR_USER => Self::Composite {
+                transform: Transform::None,
+                application: None,
+                children: vec![Self::people(), Self::projects()],
+            },
             _ => return None,
         })
     }
@@ -143,12 +213,15 @@ struct Item {
     token_type: Option<&'static str>,
     autocomplete: Option<String>,
     phase: Option<Phase>,
+    /// `setUnique()`: special parameter functions, sorted first.
+    unique: bool,
 }
 
 impl Item {
     /// `getSortKey()`.
     fn sort_key(&self) -> String {
-        format!("B{}", lowercase(&self.name))
+        let prefix = if self.unique { 'A' } else { 'B' };
+        format!("{prefix}{}", lowercase(&self.name))
     }
 
     /// `getWireFormat()`: trailing `null`s are dropped.
@@ -172,7 +245,7 @@ impl Item {
             Value::Null,
             text(&self.color),
             self.token_type.map_or(Value::Null, |kind| json!(kind)),
-            Value::Null,
+            if self.unique { json!(1) } else { Value::Null },
             text(&self.autocomplete),
             self.phase.map_or(Value::Null, |phase| json!(phase.key())),
             Value::Null,
@@ -184,18 +257,32 @@ impl Item {
     }
 }
 
-/// `phutil_utf8_strtolower()` of text Rust lowercases as PHP does: the
-/// pages refuse others first (see [`check_case`]).
+/// `phutil_utf8_strtolower()` (`mb_convert_case(MB_CASE_LOWER)`) of text
+/// Rust lowercases as PHP does: the pages refuse others first (see
+/// [`check_case`]).
 fn lowercase(text: &str) -> String {
-    text.to_ascii_lowercase()
+    if text.is_ascii() {
+        text.to_ascii_lowercase()
+    } else {
+        text.to_lowercase()
+    }
 }
 
-/// Whether `mb_strtolower()` and ASCII lowercasing agree on `text`.
+/// Uppercase letters whose lowercase mapping is a single letter, the same
+/// in every Unicode version PHP's and Rust's tables follow, and without
+/// context (unlike the final sigma): Latin-1, Latin Extended-A and B, and
+/// Cyrillic.
+fn has_stable_lowercase(character: char) -> bool {
+    matches!(character, '\u{c0}'..='\u{24f}' | '\u{400}'..='\u{4ff}')
+        && character != '\u{130}'
+        && character.to_lowercase().count() == 1
+}
+
+/// Whether `mb_strtolower()` and [`lowercase`] agree on `text`.
 fn check_case(text: &str) -> Result<(), PageError> {
-    if text
-        .chars()
-        .any(|character| !character.is_ascii() && character.is_uppercase())
-    {
+    if text.chars().any(|character| {
+        !character.is_ascii() && character.is_uppercase() && !has_stable_lowercase(character)
+    }) {
         return Err(PageError::Fallback(
             "a typeahead name with uppercase beyond ASCII",
         ));
@@ -260,6 +347,7 @@ impl<S: WebState> Run<'_, S> {
         let Source::Composite { children, .. } = source else {
             return match source {
                 Source::People => self.people(phase, limit).await,
+                Source::Viewer => Ok(self.viewer_function()),
                 Source::Projects {
                     for_policy,
                     for_autocomplete,
@@ -283,13 +371,39 @@ impl<S: WebState> Run<'_, S> {
             let total = (limit * 3).div_ceil(2) + 1;
             let found =
                 Box::pin(self.load(child, phase, limit, total, child_prefix.as_deref())).await?;
-            let found = did_load(child, found);
-            results.extend(filter_phase(phase, found, prefix));
+            let loaded = found.len();
+            let found = filter_phase(phase, did_load(child, found), prefix);
+            // PHP queries again for more when the filter thinned a full
+            // page.
+            if loaded >= total && found.len() < total {
+                return Err(PageError::Fallback(
+                    "a full page of typeahead results thinned",
+                ));
+            }
+            results.extend(found);
         }
         // `msort()` is stable.
         results.sort_by_cached_key(Item::sort_key);
         results.truncate(self_limit);
         Ok(results)
+    }
+
+    /// `PhabricatorViewerDatasource::loadResults()`: `viewer()`, when its
+    /// name matches what was typed (`filterResultsAgainstTokens()`).
+    fn viewer_function(&self) -> Vec<Item> {
+        let item = Item {
+            name: "Current Viewer".to_owned(),
+            phid: "viewer()".to_owned(),
+            icon: Some(json!("fa-user")),
+            token_type: Some("function"),
+            unique: true,
+            ..Item::default()
+        };
+        let names = tokenize(&item.name);
+        let matches = tokenize(self.raw.as_deref().unwrap_or(""))
+            .iter()
+            .all(|token| names.iter().any(|name| name.starts_with(token.as_str())));
+        if matches { vec![item] } else { Vec::new() }
     }
 
     /// `PhabricatorPeopleDatasource::loadResults()`.
@@ -488,9 +602,13 @@ fn user_item(user: &User) -> Result<Item, PageError> {
 
 /// `didLoadResults()` of a datasource.
 fn did_load(source: &Source, items: Vec<Item>) -> Vec<Item> {
-    let Source::Composite { blocking: true, .. } = source else {
+    let Source::Composite { transform, .. } = source else {
         return items;
     };
+    let transform = *transform;
+    if transform == Transform::None {
+        return items;
+    }
     items
         .into_iter()
         .map(|item| {
@@ -498,14 +616,25 @@ fn did_load(source: &Source, items: Vec<Item>) -> Vec<Item> {
                 .display_name
                 .clone()
                 .unwrap_or_else(|| item.name.clone());
-            Item {
-                color: Some("red".to_owned()),
-                token_type: Some("function"),
-                icon: Some(json!("fa-asterisk")),
-                phid: format!("blocking({})", item.phid),
-                display_name: Some(format!("Blocking: {display}")),
-                name: format!("{} blocking", item.name),
-                ..item
+            match transform {
+                Transform::Blocking => Item {
+                    color: Some("red".to_owned()),
+                    token_type: Some("function"),
+                    icon: Some(json!("fa-asterisk")),
+                    phid: format!("blocking({})", item.phid),
+                    display_name: Some(format!("Blocking: {display}")),
+                    name: format!("{} blocking", item.name),
+                    ..item
+                },
+                Transform::Members | Transform::None => Item {
+                    color: None,
+                    token_type: Some("function"),
+                    icon: Some(json!("fa-users")),
+                    phid: format!("members({})", item.phid),
+                    display_name: Some(format!("Members: {display}")),
+                    name: format!("{} members", item.name),
+                    ..item
+                },
             }
         })
         .collect()
@@ -589,11 +718,7 @@ pub(crate) async fn class<S: WebState>(
         check_case(raw)?;
     }
 
-    let classes = [
-        "PhabricatorPeopleApplication",
-        "PhabricatorProjectApplication",
-        "PhabricatorDifferentialApplication",
-    ];
+    let classes = APPLICATIONS;
     let visible = viewer.can_see_applications(&*state, &classes).await?;
     let run = Run {
         state: state.as_ref(),
@@ -606,7 +731,7 @@ pub(crate) async fn class<S: WebState>(
     // the limit of the controller. Its prefix stays set once the prefix
     // phase ran.
     let runtime = Source::Composite {
-        blocking: false,
+        transform: Transform::None,
         application: None,
         children: vec![source],
     };
@@ -665,6 +790,16 @@ mod tests {
             longest_tokens(tokenize("a bbb cc dddd e ffff")),
             ["dddd", "ffff", "bbb", "cc", "a"]
         );
+    }
+
+    #[test]
+    fn latin_and_cyrillic_lowercase_like_php() {
+        assert_eq!(lowercase("Émilio ÖZTÜRK Łukasz"), "émilio öztürk łukasz");
+        assert_eq!(lowercase("Дмитрий"), "дмитрий");
+        assert!(check_case("Émilio Дмитрий").is_ok());
+        // `İ` lowercases to two characters, `Σ` with its context.
+        assert!(check_case("İstanbul").is_err());
+        assert!(check_case("ΣΟΦΙΑ").is_err());
     }
 
     #[test]

@@ -246,6 +246,74 @@ async fn typeahead() {
          \"function\",null,\"@alice\",\"prefix\"]]"
     );
 
+    // Subscribers, and users or projects: users and projects together,
+    // those starting with what was typed first, each phase by name.
+    for class in [
+        "PhabricatorMetaMTAMailableDatasource",
+        "PhabricatorProjectOrUserDatasource",
+    ] {
+        let mixed = payload(&test_db, class, "q=al&raw=al&__ajax__=true").await;
+        let phids: Vec<&str> = mixed
+            .split("\"PHID-")
+            .skip(1)
+            .map(|rest| rest.split('"').next().unwrap())
+            .collect();
+        assert_eq!(
+            phids,
+            [
+                "USER-albert",
+                "USER-alfred",
+                "USER-alice",
+                "PROJ-alpha",
+                "PROJ-beta",
+                "USER-bob"
+            ],
+            "{class}: {mixed}"
+        );
+        assert!(
+            mixed.contains("\"#alpha\",\"prefix\"]") && mixed.ends_with("\"@bob\",\"content\"]]"),
+            "{class}: {mixed}"
+        );
+    }
+
+    // The search forms' functions: `viewer()` first when its name
+    // matches, users, then projects' members.
+    let functions = payload(
+        &test_db,
+        "PhabricatorPeopleUserFunctionDatasource",
+        "q=al&raw=al&__ajax__=true",
+    )
+    .await;
+    assert!(
+        functions.contains(
+            "[\"Alpha\\nalpha members\",\"\\/project\\/view\\/1\\/\",\"members(PHID-PROJ-alpha)\",\
+             null,\"Members: Alpha\""
+        ) && functions.contains("\"fa-users\",null,null,null,\"function\",null,\"#alpha\""),
+        "{functions}"
+    );
+    assert!(!functions.contains("viewer()"), "{functions}");
+    let viewer = payload(
+        &test_db,
+        "PhabricatorMetaMTAMailableFunctionDatasource",
+        "q=cu&raw=cu&__ajax__=true",
+    )
+    .await;
+    assert_eq!(
+        viewer,
+        "[[\"Current Viewer\",null,\"viewer()\",null,null,null,null,null,\"fa-user\",null,null,\
+         null,\"function\",1,null,\"prefix\"]]"
+    );
+    let everything = payload(
+        &test_db,
+        "PhabricatorPeopleUserFunctionDatasource",
+        "__ajax__=1",
+    )
+    .await;
+    assert!(
+        everything.starts_with("[[\"Current Viewer\""),
+        "{everything}"
+    );
+
     // What PHP keeps.
     assert_eq!(
         fallback(&test_db, "PhabricatorPeopleDatasource", "q=al").await,
