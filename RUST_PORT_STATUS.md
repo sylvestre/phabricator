@@ -4909,8 +4909,8 @@ policy edits, `/config/...`.
 
 `parity-all.sh fab50 fab51 fab52`: `parity/writes/` 846 / 107 / 0 (953 scenarios, verdicts ==
 scenarios), `parity/web-writes/` 923 / 429 / 0 (1352, verdicts == scenarios). `page-compare.py
---style phabricator`: alice 771 same, admin's viewer pages 815 same; the only DIFFERENT pages are
-D9115 and its diffs (Differential, not touched here): the imported comment's text holds `?` where
+--style phabricator`: alice 771 same, admin's viewer pages 815 same; the only DIFFERENT pages are the four
+pages of D9115 (Differential, not touched here): the imported comment's text holds `?` where
 the production emoji was (the import lost 4-byte characters) and PHP shows its markup cache.
 `phab-web` tests with MySQL pass; `cargo +nightly fmt` and `cargo clippy --workspace
 --all-targets --all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok.
