@@ -253,7 +253,7 @@ impl GraphCache {
                 Some(&parent) if parent != 0 => {
                     commit = parent;
                     iterations += 1;
-                    if (did_fill || iterations % 64 == 0) && start.elapsed() > time {
+                    if (did_fill || iterations.is_multiple_of(64)) && start.elapsed() > time {
                         return Ok(Lookup::Unknown);
                     }
                 }

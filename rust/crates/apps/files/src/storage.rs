@@ -885,7 +885,7 @@ pub fn decode_base64(text: &[u8]) -> Option<Vec<u8>> {
     if count % 4 == 1 {
         return None;
     }
-    if padding > 0 && (padding > 2 || (count + padding) % 4 != 0) {
+    if padding > 0 && (padding > 2 || !(count + padding).is_multiple_of(4)) {
         return None;
     }
     Some(output)
