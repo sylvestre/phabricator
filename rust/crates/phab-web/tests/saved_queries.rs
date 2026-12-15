@@ -157,11 +157,15 @@ async fn post(test_db: &TestDatabase, path: &str, user: &str, pairs: &[(&str, &s
 
 async fn text(response: Response) -> String {
     let status = response.status();
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
     let bytes = body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
     let text = String::from_utf8(bytes.to_vec()).unwrap();
-    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(status, StatusCode::OK, "{text} {reason:?}");
     text
 }
 
@@ -789,4 +793,93 @@ async fn the_revision_search_form_saves_its_query() {
         fallback(&post(&test_db, "/differential/", "alice", &pairs).await),
         Some("posts in Fabrique's style")
     );
+}
+
+/// Sends `request` in the Phabricator style (no style cookie).
+async fn send_phabricator_style(test_db: &TestDatabase, request: Request<Body>) -> Response {
+    let mut config = Config::default();
+    let mut values = Map::new();
+    values.insert(
+        "phabricator.base-uri".to_owned(),
+        json!("http://phabricator.test/"),
+    );
+    config.push_layer("test", values);
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    phab_web::router::<State>()
+        .with_state(state)
+        .oneshot(request)
+        .await
+        .unwrap()
+}
+
+/// A workflow request of `JX.Workflow`: an Ajax post, with the dialog's
+/// form fields when `submit`.
+async fn workflow(test_db: &TestDatabase, path: &str, submit: bool) -> Response {
+    let Outcome::Done(key) = csrf::load_key(test_db.database()).await.unwrap() else {
+        panic!("no CSRF key");
+    };
+    let secret = CsrfSecret::for_session(
+        &Phid::new("PHID-USER-alice"),
+        ACCOUNT_SECRET,
+        &session_key("alice-token"),
+    );
+    let token = csrf::new_token(&secret, &key, NOW).unwrap();
+    let mut pairs = vec![
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+    ];
+    if submit {
+        pairs.extend([("__form__", "1"), ("__dialog__", "1")]);
+    }
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(&pairs)
+        .finish();
+    let request = Request::post(path)
+        .header(header::COOKIE, "phsid=alice-token; phab_ui=rust")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("X-Phabricator-Csrf", token)
+        .body(Body::from(body))
+        .unwrap();
+    send_phabricator_style(test_db, request).await
+}
+
+#[tokio::test]
+async fn workflow_dialogs_have_phps_answers() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // The pinning dialog to a workflow request, and its post (the pages
+    // in the Phabricator style need the chrome's caches; the corpora
+    // `saved-query-pages*.json` compare them with PHP's).
+    let path = format!("/search/default/active/{ENGINE}/");
+    let answer = text(workflow(&test_db, &path, false).await).await;
+    assert!(
+        answer.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":"),
+        "{answer}"
+    );
+    let answer = text(workflow(&test_db, &path, true).await).await;
+    assert!(
+        answer.contains(r#""redirect":"http:\/\/phabricator.test\/differential\/query\/edit\/""#),
+        "{answer}"
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT properties FROM `{ns}_search`.search_namedqueryconfig",
+        )
+        .await,
+        ["{\"pinned\":\"active\"}"]
+    );
+    // PHP answers the errors of workflow requests.
+    let path = format!("/search/default/nope/{ENGINE}/");
+    assert_eq!(
+        fallback(&workflow(&test_db, &path, false).await),
+        Some("workflow requests PHP answers with an error")
+    );
+    test_db.drop_databases().await;
 }

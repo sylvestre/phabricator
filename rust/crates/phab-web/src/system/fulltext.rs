@@ -57,7 +57,7 @@ use crate::viewer::WebUser;
 const ENGINE_CLASS: &str = "PhabricatorSearchApplicationSearchEngine";
 
 /// `PhabricatorSearchApplication`, as its pages' chrome shows it.
-const SEARCH: Application = Application {
+pub(crate) const SEARCH: Application = Application {
     class: super::search::APPLICATION,
     name: "Search",
     icon: "fa-search",

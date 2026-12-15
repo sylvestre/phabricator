@@ -1,0 +1,313 @@
+[
+ {
+  "name": "web: admin opens the form saving a revision query",
+  "path": "/search/edit/key/parity000001/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{}', 1, 1, 'parity000001')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE queryKey IN ('parity000001', 'parity000002') OR id BETWEEN 901 AND 909"
+  ]
+ },
+ {
+  "name": "web: admin opens the form saving a project query",
+  "path": "/search/edit/key/parity000002/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorProjectSearchEngine', '{}', 1, 1, 'parity000002')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'"
+  ]
+ },
+ {
+  "name": "web: admin opens the form renaming a saved project query",
+  "path": "/search/edit/id/901/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorProjectSearchEngine', '{}', 1, 1, 'parity000002')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'PhabricatorProjectSearchEngine', 'Parity <projects>', 'parity000002', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the form renaming an unknown query (404)",
+  "path": "/search/edit/id/909/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorProjectSearchEngine', '{}', 1, 1, 'parity000002')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'PhabricatorProjectSearchEngine', 'Parity <projects>', 'parity000002', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the dialog deleting a saved project query",
+  "path": "/search/delete/id/901/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorProjectSearchEngine', '{}', 1, 1, 'parity000002')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'PhabricatorProjectSearchEngine', 'Parity <projects>', 'parity000002', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the dialog deleting a saved project query (workflow)",
+  "path": "/search/delete/id/901/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorProjectSearchEngine', '{}', 1, 1, 'parity000002')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'PhabricatorProjectSearchEngine', 'Parity <projects>', 'parity000002', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin deletes a saved project query (workflow)",
+  "path": "/search/delete/id/901/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true,
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorProjectSearchEngine', '{}', 1, 1, 'parity000002')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'PhabricatorProjectSearchEngine', 'Parity <projects>', 'parity000002', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin posts the delete dialog without __dialog__ (the dialog again)",
+  "path": "/search/delete/id/901/",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorProjectSearchEngine', '{}', 1, 1, 'parity000002')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'PhabricatorProjectSearchEngine', 'Parity <projects>', 'parity000002', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the dialog pinning a saved project query",
+  "path": "/search/default/parity000002/PhabricatorProjectSearchEngine/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorProjectSearchEngine', '{}', 1, 1, 'parity000002')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'PhabricatorProjectSearchEngine', 'Parity <projects>', 'parity000002', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the dialog pinning a saved project query (workflow)",
+  "path": "/search/default/parity000002/PhabricatorProjectSearchEngine/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorProjectSearchEngine', '{}', 1, 1, 'parity000002')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'PhabricatorProjectSearchEngine', 'Parity <projects>', 'parity000002', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin pins a saved project query (workflow)",
+  "path": "/search/default/parity000002/PhabricatorProjectSearchEngine/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true,
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorProjectSearchEngine', '{}', 1, 1, 'parity000002')",
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (901, '{@admin}', 'PhabricatorProjectSearchEngine', 'Parity <projects>', 'parity000002', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the dialog pinning a builtin project query",
+  "path": "/search/default/active/PhabricatorProjectSearchEngine/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'"
+  ]
+ },
+ {
+  "name": "web: admin pins a builtin project query (workflow)",
+  "path": "/search/default/active/PhabricatorProjectSearchEngine/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true,
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'"
+  ]
+ },
+ {
+  "name": "web: admin opens the dialog pinning an unknown query (workflow, left to PHP: PHP's 404)",
+  "path": "/search/default/nope00000000/PhabricatorProjectSearchEngine/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'"
+  ]
+ },
+ {
+  "name": "web: admin opens the dialog disabling a builtin project query by key",
+  "path": "/search/delete/key/joined/PhabricatorProjectSearchEngine/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'"
+  ]
+ },
+ {
+  "name": "web: admin opens the dialog disabling a builtin project query by key (workflow)",
+  "path": "/search/delete/key/joined/PhabricatorProjectSearchEngine/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'"
+  ]
+ },
+ {
+  "name": "web: admin disables a builtin project query by key (workflow)",
+  "path": "/search/delete/key/joined/PhabricatorProjectSearchEngine/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true,
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'"
+  ]
+ },
+ {
+  "name": "web: admin opens the dialog disabling a builtin project query's row",
+  "path": "/search/delete/id/902/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (902, 'scope.global', 'PhabricatorProjectSearchEngine', 'Joined', 'joined', 1, 1, 1, 0, 16777216)"
+  ]
+ },
+ {
+  "name": "web: admin disables a builtin project query's row (workflow)",
+  "path": "/search/delete/id/902/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true,
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (902, 'scope.global', 'PhabricatorProjectSearchEngine', 'Joined', 'joined', 1, 1, 1, 0, 16777216)"
+  ]
+ },
+ {
+  "name": "web: admin opens the dialog enabling a builtin project query's row",
+  "path": "/search/delete/id/902/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (902, 'scope.global', 'PhabricatorProjectSearchEngine', 'Joined', 'joined', 1, 1, 1, 1, 16777216)"
+  ]
+ },
+ {
+  "name": "web: admin opens the dialog enabling a builtin project query's row (workflow)",
+  "path": "/search/delete/id/902/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (902, 'scope.global', 'PhabricatorProjectSearchEngine', 'Joined', 'joined', 1, 1, 1, 1, 16777216)"
+  ]
+ },
+ {
+  "name": "web: admin enables a builtin project query's row (workflow)",
+  "path": "/search/delete/id/902/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true,
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (902, 'scope.global', 'PhabricatorProjectSearchEngine', 'Joined', 'joined', 1, 1, 1, 1, 16777216)"
+  ]
+ }
+]

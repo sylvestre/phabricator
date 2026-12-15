@@ -38,8 +38,9 @@ use crate::response::Page;
 use crate::search_engines::{self, Builtin, SearchEngine};
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
-use crate::{project_edit, web_edit};
+use crate::{project_edit, saved_query_pages as pages, web_edit, workflow};
 
 /// `PhabricatorNamedQuery::SCOPE_GLOBAL`.
 const SCOPE_GLOBAL: &str = "scope.global";
@@ -261,6 +262,24 @@ pub(crate) async fn save<S: WebState>(
             .map_err(phab_db::DbError::from)?;
         return Ok(request.redirect(state.config(), &management_uri(&class)?));
     }
+    if workflow::is_workflow(&request) {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    if Style::from_headers(request.headers()) == Style::Phabricator {
+        return pages::edit_page(
+            state,
+            &viewer,
+            request.headers(),
+            pages::EditForm {
+                title: "Save Query",
+                icon: "fa-search",
+                name: None,
+                can_global,
+                cancel_uri: format!("{base}query/{key}/"),
+            },
+        )
+        .await;
+    }
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
     Ok(Page(EditPage {
         shell: Shell::for_user(state.config(), &viewer, "Save Query", current),
@@ -321,6 +340,24 @@ pub(crate) async fn rename<S: WebState>(
             .map_err(phab_db::DbError::from)?;
         return Ok(request.redirect(state.config(), &manage));
     }
+    if workflow::is_workflow(&request) {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    if Style::from_headers(request.headers()) == Style::Phabricator {
+        return pages::edit_page(
+            state,
+            &viewer,
+            request.headers(),
+            pages::EditForm {
+                title: "Edit Saved Query",
+                icon: "fa-pencil",
+                name: Some(&query.query_name),
+                can_global: false,
+                cancel_uri: manage,
+            },
+        )
+        .await;
+    }
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
     Ok(Page(EditPage {
         shell: Shell::for_user(state.config(), &viewer, "Edit Saved Query", current),
@@ -345,17 +382,32 @@ pub(crate) async fn delete<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
-    start(state, &viewer).await?;
-    let query = editable_by_id(state, &viewer, &id).await?;
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = delete_query(state, &viewer, &id, &request).await;
+    pages::workflow_result(&request, result)
+}
+
+async fn delete_query<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: &str,
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    start(state, viewer).await?;
+    let query = editable_by_id(state, viewer, id).await?;
     let manage = management_uri(&query.engine_class)?;
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.exists("__ajax__") || request.exists("__wflow__") {
-        return Err(PageError::Fallback("a workflow request"));
-    }
+    let php = pages::is_php_markup(request);
+    let writes = if php {
+        pages::is_dialog_form_post(state, viewer, request).await?
+    } else if request.is_post() && request.exists("__form__") && request.exists("__dialog__") {
+        web_edit::check_form_post(state, viewer, request)?;
+        true
+    } else {
+        false
+    };
     let database = state.database();
     let table = database.table("search", "search_namedquery");
-    if request.is_post() && request.exists("__form__") && request.exists("__dialog__") {
-        web_edit::check_form_post(state, &viewer, &request)?;
+    if writes {
         if query.is_builtin {
             let sql = format!("UPDATE {table} SET isDisabled = ?, dateModified = ? WHERE id = ?");
             phab_db::sqlx::query(&sql)
@@ -373,7 +425,7 @@ pub(crate) async fn delete<S: WebState>(
                 .await
                 .map_err(phab_db::DbError::from)?;
         }
-        return Ok(request.redirect(state.config(), &manage));
+        return pages::redirect(state, viewer, request, &manage).await;
     }
     let (title, button) = match (query.is_builtin, query.is_disabled) {
         (true, true) => ("Enable Query?", "Enable Query"),
@@ -385,27 +437,35 @@ pub(crate) async fn delete<S: WebState>(
             "Enable the built-in query \"{}\"? It will appear in your menu again.",
             query.query_name
         ),
-        (true, false) => format!(
-            "This built-in query can not be deleted, but you can disable it so it does not \
-             appear in your query menu. You can enable it again later. Disable built-in query \
-             \"{}\"?",
-            query.query_name
-        ),
+        (true, false) => disable_text(&query.query_name),
         (false, _) => format!(
             "Really delete the query \"{}\"? You can not undo this. Remember all the great \
              times you had filtering results together?",
             query.query_name
         ),
     };
+    if php {
+        // A bare `AphrontDialogView`: no submit URI.
+        let dialog = pages::text_dialog(title, &text, button, None, manage);
+        return pages::answer(state, viewer, request, &dialog).await;
+    }
     Ok(project_edit::dialog_page(
         state,
-        &viewer,
-        &uri,
+        viewer,
+        &request.uri,
         (title, vec![text], Some(button)),
         vec![("__dialog__", "1".to_owned())],
         manage,
     )
     .into_response())
+}
+
+/// The text of the dialog disabling a builtin query.
+fn disable_text(name: &str) -> String {
+    format!(
+        "This built-in query can not be deleted, but you can disable it so it does not appear \
+         in your query menu. You can enable it again later. Disable built-in query \"{name}\"?"
+    )
 }
 
 /// `GET|POST /search/default/<key>/<engine>/`: pins a saved query as the
@@ -420,35 +480,50 @@ pub(crate) async fn pin<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
-    start(state, &viewer).await?;
-    let engine = find_engine(&class)?;
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = pin_query(state, &viewer, (&key, &class), &request).await;
+    pages::workflow_result(&request, result)
+}
+
+async fn pin_query<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (key, class): (&str, &str),
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    start(state, viewer).await?;
+    let engine = find_engine(class)?;
     let manage = engine.management_uri();
     let database = state.database();
     let found = load_named_queries(
         database,
         "engineClassName = ? AND queryKey = ? AND userPHID IN (?, ?)",
-        &[&class, &key, viewer.user.phid.as_str(), SCOPE_GLOBAL],
+        &[class, key, viewer.user.phid.as_str(), SCOPE_GLOBAL],
     )
     .await?;
-    if found.is_empty() && builtin_query(engine, &viewer, &key).is_none() {
+    if found.is_empty() && builtin_query(engine, viewer, key).is_none() {
         return Err(PageError::NotFound);
     }
     if found.len() > 1 {
         // executeOne() fails.
         return Err(PageError::Fallback("queries saved twice"));
     }
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.exists("__ajax__") || request.exists("__wflow__") {
-        return Err(PageError::Fallback("a workflow request"));
-    }
-    if request.is_post() && request.exists("__form__") {
-        web_edit::check_form_post(state, &viewer, &request)?;
+    let php = pages::is_php_markup(request);
+    let writes = if php {
+        pages::is_form_post(state, viewer, request).await?
+    } else if request.is_post() && request.exists("__form__") {
+        web_edit::check_form_post(state, viewer, request)?;
+        true
+    } else {
+        false
+    };
+    if writes {
         let table = database.table("search", "search_namedqueryconfig");
         let sql = format!(
             "SELECT id, properties FROM {table} WHERE engineClassName = ? AND scopePHID = ?"
         );
         let existing = phab_db::sqlx::query(&sql)
-            .bind(&class)
+            .bind(class)
             .bind(viewer.user.phid.as_str())
             .fetch_optional(database.pool())
             .await
@@ -460,7 +535,7 @@ pub(crate) async fn pin<S: WebState>(
                 Ok(Value::Array(list)) if list.is_empty() => Map::new(),
                 _ => return Err(PageError::Fallback("unusual query configurations")),
             };
-            properties.insert(PROPERTY_PINNED.to_owned(), Value::String(key.clone()));
+            properties.insert(PROPERTY_PINNED.to_owned(), Value::String(key.to_owned()));
             let sql = format!("UPDATE {table} SET properties = ?, dateModified = ? WHERE id = ?");
             phab_db::sqlx::query(&sql)
                 .bind(php::json_encode(&Value::Object(properties)))
@@ -471,13 +546,13 @@ pub(crate) async fn pin<S: WebState>(
                 .map_err(phab_db::DbError::from)?;
         } else {
             let mut properties = Map::new();
-            properties.insert(PROPERTY_PINNED.to_owned(), Value::String(key.clone()));
+            properties.insert(PROPERTY_PINNED.to_owned(), Value::String(key.to_owned()));
             let sql = format!(
                 "INSERT INTO {table} (engineClassName, scopePHID, properties, dateCreated, \
                  dateModified) VALUES (?, ?, ?, ?, ?)"
             );
             phab_db::sqlx::query(&sql)
-                .bind(&class)
+                .bind(class)
                 .bind(viewer.user.phid.as_str())
                 .bind(php::json_encode(&Value::Object(properties)))
                 .bind(state.now())
@@ -486,17 +561,26 @@ pub(crate) async fn pin<S: WebState>(
                 .await
                 .map_err(phab_db::DbError::from)?;
         }
-        return Ok(request.redirect(state.config(), &manage));
+        return pages::redirect(state, viewer, request, &manage).await;
+    }
+    let title = "Set Default Query";
+    let text = "This query will become your default query in the current application.";
+    if php {
+        // `newDialog()`: posted to the request's path.
+        let dialog = pages::text_dialog(
+            title,
+            text,
+            title,
+            Some(request.uri.path().to_owned()),
+            manage,
+        );
+        return pages::answer(state, viewer, request, &dialog).await;
     }
     Ok(project_edit::dialog(
         state,
-        &viewer,
-        &uri,
-        (
-            "Set Default Query",
-            vec!["This query will become your default query in the current application."],
-            Some("Set Default Query"),
-        ),
+        viewer,
+        &request.uri,
+        (title, vec![text], Some(title)),
         Vec::new(),
         manage,
     ))
@@ -514,21 +598,35 @@ pub(crate) async fn delete_builtin<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
-    start(state, &viewer).await?;
-    let engine = find_engine(&class)?;
-    let ((key, name), sequence) =
-        builtin_query(engine, &viewer, &key).ok_or(PageError::NotFound)?;
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = disable_builtin(state, &viewer, (&key, &class), &request).await;
+    pages::workflow_result(&request, result)
+}
+
+async fn disable_builtin<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (key, class): (&str, &str),
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    start(state, viewer).await?;
+    let engine = find_engine(class)?;
+    let ((key, name), sequence) = builtin_query(engine, viewer, key).ok_or(PageError::NotFound)?;
     // A builtin query is global: only administrators may edit it.
     if !viewer.user.is_admin {
         return Err(PageError::Fallback("policy exceptions"));
     }
     let manage = engine.management_uri();
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.exists("__ajax__") || request.exists("__wflow__") {
-        return Err(PageError::Fallback("a workflow request"));
-    }
-    if request.is_post() && request.exists("__form__") && request.exists("__dialog__") {
-        web_edit::check_form_post(state, &viewer, &request)?;
+    let php = pages::is_php_markup(request);
+    let writes = if php {
+        pages::is_dialog_form_post(state, viewer, request).await?
+    } else if request.is_post() && request.exists("__form__") && request.exists("__dialog__") {
+        web_edit::check_form_post(state, viewer, request)?;
+        true
+    } else {
+        false
+    };
+    if writes {
         if key.len() > QUERY_KEY_LENGTH {
             // The column refuses the key (strict mode).
             return Err(PageError::Fallback("builtin keys longer than their column"));
@@ -552,16 +650,17 @@ pub(crate) async fn delete_builtin<S: WebState>(
             sequence,
         };
         insert_builtin(state, &query).await?;
-        return Ok(request.redirect(state.config(), &manage));
+        return pages::redirect(state, viewer, request, &manage).await;
     }
-    let text = format!(
-        "This built-in query can not be deleted, but you can disable it so it does not appear \
-         in your query menu. You can enable it again later. Disable built-in query \"{name}\"?"
-    );
+    let text = disable_text(name);
+    if php {
+        let dialog = pages::text_dialog("Disable Query?", &text, "Disable Query", None, manage);
+        return pages::answer(state, viewer, request, &dialog).await;
+    }
     Ok(project_edit::dialog_page(
         state,
-        &viewer,
-        &uri,
+        viewer,
+        &request.uri,
         ("Disable Query?", vec![text], Some("Disable Query")),
         vec![("__dialog__", "1".to_owned())],
         manage,
