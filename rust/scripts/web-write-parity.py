@@ -218,8 +218,22 @@ def dashboard_object_phid(match):
     return out
 
 
+# `{file:145}`: the PHID of a file by ID (`seed-dev-file-edits.py` makes
+# files on a copy, with PHIDs of their own).
+FILE_OBJECT = re.compile(r"\{file:([1-9][0-9]*)\}")
+
+
+def file_phid(match):
+    out = WP.sh(["docker", "exec", WP.DB, "sh", "-c",
+                 f"{WP.MYSQL} -N -e \"SELECT phid FROM phabricator_file.file "
+                 f"WHERE id = {int(match.group(1))}\" 2>/dev/null"]).decode().strip()
+    if not out:
+        raise SystemExit(f"no file {match.group(1)}")
+    return out
+
+
 def expand(text):
-    text = DASHBOARD_OBJECT.sub(dashboard_object_phid, text)
+    text = FILE_OBJECT.sub(file_phid, DASHBOARD_OBJECT.sub(dashboard_object_phid, text))
     return USER.sub(user_phid, REVISION.sub(revision_phid, text))
 
 

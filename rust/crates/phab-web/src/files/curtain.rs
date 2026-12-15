@@ -12,9 +12,13 @@
 //! object, newest first (`PhabricatorFileAttachmentQuery`), with the
 //! handles of its files, restricted when the viewer can't see them.
 //!
-//! Left to PHP (`421`): workflow (Ajax) requests, which want PHP's
-//! dialog, objects of types Rust doesn't load, and the posts which attach
-//! or detach.
+//! The detach dialog is also answered to workflow (Ajax) requests, PHP's
+//! dialog byte for byte, and drawn in the Phabricator style as PHP draws a
+//! dialog outside a workflow (a page under the Files crumb).
+//!
+//! Left to PHP (`421`): the attach dialog's workflow requests and
+//! Phabricator style, objects of types Rust doesn't load, and the posts
+//! which attach or detach.
 
 use std::sync::Arc;
 
@@ -255,22 +259,21 @@ pub(super) struct DialogRequest {
 }
 
 /// The request of a dialog: `isFormPost()` checks the CSRF token, and
-/// PHP's error dialog answers an invalid one.
+/// PHP's error dialog answers an invalid one. Workflow requests are
+/// refused unless `workflow` (the dialogs Rust answers them).
 pub(super) fn dialog_request<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: &LoginRequest,
+    workflow: bool,
 ) -> Result<DialogRequest, PageError> {
-    if request.exists("__ajax__") || request.exists("__wflow__") {
+    if !workflow && crate::workflow::is_workflow(request) {
         return Err(PageError::Fallback("a workflow request"));
     }
     let form_post =
         request.is_post() && request.exists("__form__") && !request.exists("__getmethod__");
-    if form_post {
-        let token = request.str("__csrf__").unwrap_or_default();
-        if !viewer.is_valid_csrf_token(token, state.now())? {
-            return Err(PageError::Fallback("invalid CSRF tokens"));
-        }
+    if form_post && !crate::workflow::has_valid_csrf(state, viewer, request)? {
+        return Err(PageError::Fallback("invalid CSRF tokens"));
     }
     Ok(DialogRequest {
         dialog_post: form_post && request.nonempty_str("__dialog__").is_some(),
@@ -280,9 +283,14 @@ pub(super) fn dialog_request<S: WebState>(
 
 /// `GET|POST /file/ui/detach/{objectPHID}/{filePHID}/`
 /// (`PhabricatorFileDetachController`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts and the viewer's style, as axum extracts them"
+)]
 pub(crate) async fn detach<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path((object_phid, file_phid)): Path<(String, String)>,
     method: Method,
     uri: Uri,
@@ -290,39 +298,114 @@ pub(crate) async fn detach<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    let kind = dialog_request(state, &viewer, &request)?;
+    let request = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
+    let workflow = crate::workflow::is_workflow(&request);
+    let kind = dialog_request(state, &viewer, &request, true)?;
     let phids = (&Phid::new(object_phid), &Phid::new(file_phid));
     let context = load_context(state, &viewer, phids).await?;
-    let (file_link, object_link) = context.links();
+    let phabricator = workflow || style == Style::Phabricator;
+    let (file_link, object_link) = if phabricator {
+        (
+            format!(
+                "<strong>{}</strong>",
+                phabricator_link(&context.file, phids.1)?
+            ),
+            format!(
+                "<strong>{}</strong>",
+                phabricator_link(&context.object, phids.0)?
+            ),
+        )
+    } else {
+        context.links()
+    };
     let cancel = context.file.uri.clone().unwrap_or_default();
-    let current = uri.path_and_query().map_or("/", |path| path.as_str());
-    let shell = Shell::for_user(state.config(), &viewer, "Detach File", current);
-    let dialog = FileDialog::new(shell, "Detach File", uri.path(), ("Close", &cancel));
-    let dialog = match &context.attachment {
-        None => dialog.paragraph(format!(
-            "The file {file_link} is not attached to the object {object_link}."
-        )),
-        Some(attachment) if attachment.mode == MODE_REFERENCE => dialog.paragraph(format!(
-            "The file {file_link} is referenced by the object {object_link}, but not \
-             attached to it, so it can not be detached."
-        )),
-        Some(attachment) if attachment.mode != MODE_ATTACH => dialog.paragraph(format!(
-            "The file {file_link} can not be detached from the object {object_link}."
-        )),
-        Some(_) if !kind.dialog_post => dialog
-            .paragraph(format!(
-                "Detach the file {file_link} from the object {object_link}?"
-            ))
-            .hidden("__dialog__", "1")
-            .submit("Detach File"),
+    // The paragraph, and whether the dialog asks to detach.
+    let (paragraph, asks) = match &context.attachment {
+        None => (
+            format!("The file {file_link} is not attached to the object {object_link}."),
+            false,
+        ),
+        Some(attachment) if attachment.mode == MODE_REFERENCE => (
+            format!(
+                "The file {file_link} is referenced by the object {object_link}, but not \
+                 attached to it, so it can not be detached."
+            ),
+            false,
+        ),
+        Some(attachment) if attachment.mode != MODE_ATTACH => (
+            format!("The file {file_link} can not be detached from the object {object_link}."),
+            false,
+        ),
+        Some(_) if !kind.dialog_post => (
+            format!("Detach the file {file_link} from the object {object_link}?"),
+            true,
+        ),
         Some(_) => {
             return Err(PageError::Fallback(
                 "detaching files through the object's editor",
             ));
         }
     };
+    if phabricator {
+        if !workflow && uri.query().is_some() {
+            return Err(PageError::Fallback("query parameters"));
+        }
+        // `newDialog()`: the request's path as the submit URI.
+        let dialog = Dialog {
+            title: "Detach File".to_owned(),
+            submit_uri: Some(uri.path().to_owned()),
+            paragraphs: vec![paragraph],
+            submit: asks.then(|| "Detach File".to_owned()),
+            cancel_uri: cancel,
+            cancel_text: "Close".to_owned(),
+            ..Dialog::default()
+        };
+        if workflow {
+            return crate::workflow::dialog(state, &viewer, &request, &dialog).await;
+        }
+        return crate::revision_edit_page::application_dialog_page(
+            state,
+            &viewer,
+            &headers,
+            &dialog,
+            (&super::FILES_DIALOG, super::files_crumbs()),
+        )
+        .await;
+    }
+    let current = uri.path_and_query().map_or("/", |path| path.as_str());
+    let shell = Shell::for_user(state.config(), &viewer, "Detach File", current);
+    let dialog =
+        FileDialog::new(shell, "Detach File", uri.path(), ("Close", &cancel)).paragraph(paragraph);
+    let dialog = if asks {
+        dialog.hidden("__dialog__", "1").submit("Detach File")
+    } else {
+        dialog
+    };
     Ok(Page(dialog).into_response())
+}
+
+/// `renderLink()` of a handle in PHP's markup: objects the viewer sees
+/// (restricted files may be visible through the objects they are attached
+/// to, which Rust's handles don't know) other than users (their
+/// availability shows).
+fn phabricator_link(handle: &Handle, phid: &Phid) -> Result<String, PageError> {
+    let uri = handle
+        .uri
+        .as_deref()
+        .ok_or(PageError::Fallback("files visible through their objects"))?;
+    if phid.phid_type() == PhidType::USER {
+        return Err(PageError::Fallback("files attached to users"));
+    }
+    Ok(format!(
+        "<a href=\"{}\" class=\"phui-handle{}\">{}</a>",
+        crate::diff_html::escape(uri),
+        if handle.closed {
+            " handle-status-closed"
+        } else {
+            ""
+        },
+        crate::diff_html::escape(&handle.full_name)
+    ))
 }
 
 /// `GET|POST /file/ui/curtain/attach/{objectPHID}/{filePHID}/`
@@ -338,7 +421,7 @@ pub(crate) async fn attach<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    let kind = dialog_request(state, &viewer, &request)?;
+    let kind = dialog_request(state, &viewer, &request, false)?;
     let phids = (&Phid::new(object_phid), &Phid::new(file_phid));
     let context = load_context(state, &viewer, phids).await?;
     let Some(attachment) = &context.attachment else {

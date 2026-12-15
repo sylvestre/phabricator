@@ -3356,6 +3356,39 @@ async fn file_pages_render_in_both_styles() {
         ],
     )
     .await;
+    // Its "Detach File" dialog, as a page under the Files crumb.
+    assert_page_contains(
+        &test_db,
+        "/file/ui/detach/PHID-DREV-one/PHID-FILE-attached/",
+        &[
+            "<p class=\"aphront-dialog-view-paragraph\">Detach the file <strong>",
+            "</strong> from the object <strong>",
+            ">Detach File</button>",
+            r#"<span class="phui-crumb-name"> Files</span>"#,
+        ],
+    )
+    .await;
+    // The same dialog in PHP's workflow.
+    let response = get(
+        &test_db,
+        "/file/ui/detach/PHID-DREV-one/PHID-FILE-attached/?__wflow__=true&__ajax__=true\
+         &__metablock__=2",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = text(response).await;
+    assert!(
+        answer.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":"),
+        "{answer}"
+    );
+    assert!(
+        answer.contains(
+            "Detach the file \\u003cstrong\\u003e\\u003ca href=\\\"\\/F5\\\" \
+             class=\\\"phui-handle\\\"\\u003eF5: attached.bin"
+        ),
+        "{answer}"
+    );
     // Her own file: she edits it and changes its subscribers.
     assert_both_styles(
         &test_db,
