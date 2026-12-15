@@ -9,8 +9,9 @@
 //! other than IDs and PHIDs, projects the viewer can't see, and edit forms
 //! configured in the web UI.
 
+use phab_conduit::edit::{self, Identifier};
 use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture};
-use phab_core::{Phid, php};
+use phab_core::Phid;
 use serde_json::{Value, json};
 
 use crate::editor::{self, Change, Operation, Source, Target};
@@ -72,31 +73,20 @@ fn changes(request: &ApiRequest<'_>) -> Result<Vec<Change>, MethodError> {
 /// which the viewer must see.
 async fn load_project(
     request: &ApiRequest<'_>,
-    identifier: &Value,
+    identifier: &Identifier,
 ) -> Result<Project, MethodError> {
     let context = request.context;
     let database = &context.database;
     let found = match identifier {
-        Value::Number(number) => match number.as_i64() {
-            Some(id) => storage::load_by_id(database, id).await?,
-            None => None,
-        },
-        Value::String(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => {
-            match text.parse() {
-                Ok(id) => storage::load_by_id(database, id).await?,
-                Err(_) => None,
-            }
-        }
-        Value::String(text) if text.starts_with("PHID-PROJ-") => {
-            storage::load_by_phid(database, &[Phid::new(text.as_str())])
-                .await?
-                .into_iter()
-                .next()
-        }
-        _ => return Err(unsupported("identifiers other than IDs and PHIDs")),
+        Identifier::Id(id) => storage::load_by_id(database, *id).await?,
+        Identifier::Phid(phid) => storage::load_by_phid(database, &[Phid::new(phid.as_str())])
+            .await?
+            .into_iter()
+            .next(),
     };
-    // PHP raises an exception for unknown and hidden projects.
-    let project = found.ok_or_else(|| unsupported("unknown projects"))?;
+    // PHP raises an exception for unknown and hidden projects; Rust
+    // explains the unknown ones.
+    let project = found.ok_or_else(|| edit::missing_object(request, identifier))?;
     let (visible, _) = policy::visible_projects(
         database,
         &context.config,
@@ -137,12 +127,9 @@ impl ProjectEdit {
     async fn run(request: &ApiRequest<'_>) -> Result<Value, MethodError> {
         check_configuration(request).await?;
         let mut changes = changes(request)?;
-        let identifier = request
-            .value("objectIdentifier")
-            .filter(|value| php::is_truthy(value));
-        let target = if let Some(identifier) = identifier {
+        let target = if let Some(identifier) = edit::identifier(request)? {
             Target {
-                project: Some(load_project(request, identifier).await?),
+                project: Some(load_project(request, &identifier).await?),
             }
         } else {
             editor::check_create_capability(request).await?;

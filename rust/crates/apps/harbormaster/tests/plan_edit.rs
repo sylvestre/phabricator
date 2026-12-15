@@ -220,14 +220,55 @@ async fn edits_names_and_behaviors() {
         ))
     );
 
+    // Unknown plans: `newObjectFromIdentifier()`'s exception.
+    let response = call(
+        &context,
+        json!({"objectIdentifier": "PHID-HMCP-nope", "transactions": [{"type": "name", "value": "X"}]}),
+    )
+    .await;
+    assert_eq!(
+        response,
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "No object exists with PHID \"PHID-HMCP-nope\"."
+        ))
+    );
+
+    // An edit without effect saves the plan and queues the publish task
+    // anyway.
+    let tasks = "SELECT CAST(COUNT(*) AS CHAR) AS value FROM `{ns}_worker`.worker_activetask";
+    let before = rows(&test_db, tasks).await;
+    let response = call(
+        &context,
+        json!({"objectIdentifier": 1, "transactions": [{"type": "name", "value": "Try harder"}]}),
+    )
+    .await;
+    let Response::Envelope(Envelope {
+        result,
+        error_code: None,
+        ..
+    }) = response
+    else {
+        panic!("expected an answer, got {response:?}");
+    };
+    assert_eq!(result["transactions"], json!([]));
+    let after = rows(&test_db, tasks).await;
+    assert_ne!(before, after);
+    let data = rows(
+        &test_db,
+        "SELECT data AS value FROM `{ns}_worker`.worker_taskdata ORDER BY id DESC LIMIT 1",
+    )
+    .await;
+    let data: Value = serde_json::from_str(&data[0]).expect("JSON");
+    assert_eq!(data["xactionPHIDs"], json!([]));
+
     // Left to PHP: plans alice can't edit, autoplans, creations, other
-    // types and edits without effect.
+    // types and empty names.
     for params in [
         json!({"objectIdentifier": 2, "transactions": [{"type": "name", "value": "X"}]}),
         json!({"objectIdentifier": 3, "transactions": [{"type": "name", "value": "X"}]}),
         json!({"transactions": [{"type": "name", "value": "X"}]}),
         json!({"objectIdentifier": 1, "transactions": [{"type": "view", "value": "users"}]}),
-        json!({"objectIdentifier": 1, "transactions": [{"type": "name", "value": "Try harder"}]}),
         json!({"objectIdentifier": 1, "transactions": [{"type": "name", "value": ""}]}),
     ] {
         let response = call(&context, params.clone()).await;

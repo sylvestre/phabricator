@@ -38,6 +38,8 @@
   {"name": "edit the secure-revision project", "method": "project.edit", "params": {"objectIdentifier": "PHID-PROJ-ny4vv46ou3q6czrebiig", "transactions": [{"type": "color", "value": "green"}]}},
   {"name": "edit a project alice can't see", "method": "project.edit", "params": {"objectIdentifier": "PHID-PROJ-c4buil3zjvfypggcn24f", "transactions": [{"type": "color", "value": "green"}]}},
   {"name": "edit an unknown project", "method": "project.edit", "params": {"objectIdentifier": "PHID-PROJ-doesnotexist00000000", "transactions": [{"type": "color", "value": "green"}]}},
+  {"name": "edit an unknown project by ID", "method": "project.edit", "params": {"objectIdentifier": 99999, "transactions": [{"type": "color", "value": "green"}]}},
+  {"name": "edit a project by a revision's PHID", "method": "project.edit", "params": {"objectIdentifier": "PHID-DREV-edjtusnk22iepdwjfktk", "transactions": [{"type": "color", "value": "green"}]}},
   {"name": "edit with a hashtag identifier", "method": "project.edit", "params": {"objectIdentifier": "#build_reviewers", "transactions": [{"type": "color", "value": "green"}]}},
   {"name": "edit without transactions", "method": "project.edit", "params": {"objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek", "transactions": []}},
   {"name": "project.create with members, a color and hashtags", "method": "project.create", "params": {"name": "Legacy Parity", "members": ["PHID-USER-5fhrwkaff4cbtd44svtw"], "color": "green", "tags": ["legacy", "legacy_parity"]}},

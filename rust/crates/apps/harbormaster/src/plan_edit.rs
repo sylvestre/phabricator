@@ -6,8 +6,9 @@
 //! Ported edit types: `name` and the plan behaviors (`behavior.<key>`),
 //! once each. Left to PHP: creating plans, the other types (policies,
 //! projects, subscribers), empty names, plans the viewer can't see or
-//! edit (PHP raises policy exceptions), edits without effect, and several
-//! validation errors at once.
+//! edit (PHP raises policy exceptions), edits of the web pages without
+//! effect, and several validation errors at once. Unknown plans get
+//! `newObjectFromIdentifier()`'s exception.
 //!
 //! The web pages of plans apply their transactions with the same editor
 //! and a web content source ([`edit_plan()`]): enabling or disabling a
@@ -84,14 +85,22 @@ fn changes(raw: &[RawTransaction]) -> Result<Vec<Change>, MethodError> {
 }
 
 /// `newObjectFromIdentifier()` with `CAN_VIEW`, then `CAN_EDIT`, which
-/// every transaction needs (`applyCapabilityChecks()`).
-async fn load_plan(request: &ApiRequest<'_>, identifier: Identifier) -> Result<Plan, MethodError> {
+/// every transaction needs (`applyCapabilityChecks()`). `missing()` is the
+/// error of a plan which doesn't exist.
+async fn load_plan(
+    request: &ApiRequest<'_>,
+    identifier: Identifier,
+    missing: impl FnOnce() -> MethodError,
+) -> Result<Plan, MethodError> {
     let database = &request.context.database;
     let (column, value) = match identifier {
         Identifier::Id(id) => ("id", id.to_string()),
         Identifier::Phid(phid) => ("phid", phid),
     };
     let found: Vec<Plan> = storage::load_where(database, column, &[value]).await?;
+    if found.is_empty() {
+        return Err(missing());
+    }
     let plan = crate::visibility::visible_plans(request, found)
         .await?
         .into_iter()
@@ -178,7 +187,9 @@ impl BuildPlanEdit {
             return Err(unsupported("creating build plans"));
         };
         let actor = crate::writes::actor(request)?;
-        let plan = load_plan(request, identifier).await?;
+        // `newObjectFromIdentifier()`'s exception quotes the identifier.
+        let missing = || edit::missing_object(request, &identifier);
+        let plan = load_plan(request, identifier.clone(), missing).await?;
         let changes = changes(&raw)?;
         let publication = write(request, (actor, CONDUIT_SOURCE), &plan, changes).await?;
         Ok(publication.response(plan.id))
@@ -195,7 +206,8 @@ pub async fn edit_plan(
     change: PlanChange,
 ) -> Result<(), MethodError> {
     let actor = crate::writes::actor(request)?;
-    let plan = load_plan(request, Identifier::Id(id)).await?;
+    let missing = || unsupported("plans the viewer can't see");
+    let plan = load_plan(request, Identifier::Id(id), missing).await?;
     let change = match change {
         PlanChange::Status(status) => Change::Status(status.to_owned()),
         PlanChange::Name(name) => Change::Name(name),
@@ -230,7 +242,9 @@ async fn write(
         .into_iter()
         .filter(Planned::has_effect)
         .collect();
-    if transactions.is_empty() {
+    // Conduit's editor continues on no effect (`setContinueOnNoEffect()`):
+    // it saves the plan and queues the publish task anyway.
+    if transactions.is_empty() && source != CONDUIT_SOURCE {
         return Err(unsupported("edits without effect"));
     }
 

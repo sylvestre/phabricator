@@ -70,12 +70,21 @@ pub fn identifier(request: &ApiRequest<'_>) -> Result<Option<Identifier>, Method
         Value::String(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => {
             text.parse().ok().map(Identifier::Id)
         }
-        Value::String(text) if text.starts_with("PHID-") => Some(Identifier::Phid(text.clone())),
+        Value::String(text) if has_phid_type(text) => Some(Identifier::Phid(text.clone())),
         _ => None,
     };
     identifier.map(Some).ok_or(MethodError::Unsupported(
         "identifiers other than IDs and PHIDs",
     ))
+}
+
+/// Whether `phid_get_type()` finds a type in `text` (`/^PHID-([^-]{4})-/`):
+/// `newObjectFromIdentifier()` loads such identifiers as PHIDs, and the
+/// others as monograms.
+fn has_phid_type(text: &str) -> bool {
+    text.strip_prefix("PHID-")
+        .map(str::as_bytes)
+        .is_some_and(|rest| rest.len() > 4 && rest[4] == b'-' && !rest[..4].contains(&b'-'))
 }
 
 /// The exception of `newObjectFromIdentifier()` when no object has the
@@ -537,6 +546,17 @@ mod tests {
             pager::core_error("[Access Denied: bob] (Can Edit) No. // ".to_owned())
         );
         assert_eq!(global_policy_explanation("PHID-PROJ-x"), None);
+    }
+
+    #[test]
+    fn finds_phid_types_like_php() {
+        assert!(has_phid_type("PHID-DSHP-abc"));
+        assert!(has_phid_type("PHID-XACT-DREV-abc"));
+        assert!(has_phid_type("PHID-ABCD-"));
+        assert!(!has_phid_type("PHID-ABC-x"));
+        assert!(!has_phid_type("PHID-ABCD"));
+        assert!(!has_phid_type("PHID-AB-D-x"));
+        assert!(!has_phid_type("D12"));
     }
 
     #[test]

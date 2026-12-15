@@ -279,11 +279,23 @@ fn name(raw: &[RawTransaction]) -> Result<String, MethodError> {
 
 /// `newObjectFromIdentifier()` with `CAN_VIEW`, then `CAN_EDIT`, which
 /// the transactions need (`applyCapabilityChecks()`; the archive
-/// controllers query with both).
+/// controllers query with both). An object which doesn't exist is left to
+/// PHP.
 async fn load(
     request: &ApiRequest<'_>,
     kind: &Kind,
     identifier: Identifier,
+) -> Result<Edited, MethodError> {
+    load_or(request, kind, identifier, || unsupported("unknown objects")).await
+}
+
+/// [`load()`], with `missing()` the error of an object which doesn't
+/// exist.
+async fn load_or(
+    request: &ApiRequest<'_>,
+    kind: &Kind,
+    identifier: Identifier,
+    missing: impl FnOnce() -> MethodError,
 ) -> Result<Edited, MethodError> {
     let context = request.context;
     let database = &context.database;
@@ -307,7 +319,7 @@ async fn load(
         .bind(value)
         .fetch_optional(database.pool())
         .await?
-        .ok_or_else(|| unsupported("unknown objects"))?;
+        .ok_or_else(missing)?;
     let state = if kind.state == "isArchived" {
         json!(rows::flag(&row, "state")?)
     } else {
@@ -1182,7 +1194,9 @@ async fn rename(request: &ApiRequest<'_>, target: Target) -> Result<Value, Metho
     edit::require_writes(request)?;
     let actor = edit::actor(request)?;
     let kind = target.kind();
-    let object = load(request, kind, identifier).await?;
+    // `newObjectFromIdentifier()`'s exception quotes the identifier.
+    let missing = || edit::missing_object(request, &identifier);
+    let object = load_or(request, kind, identifier.clone(), missing).await?;
     let name = name(&raw)?;
     let source = phab_db::editor::CONDUIT_SOURCE;
     write(request, (kind, object), Change::Name(name), (actor, source)).await

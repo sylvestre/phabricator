@@ -924,9 +924,13 @@ impl phab_conduit::Method for ReviewHelperRequest {
 }
 
 /// The revision ID of a call: an integer, or the digits of a form field.
+/// `withIDs()` reads the others with `intval()`: none, `null` and strings
+/// which start with a letter are 0, which no revision has.
 fn revision_id(value: Option<&Value>) -> Result<i64, PageError> {
     let unusual = PageError::Fallback("unusual revision IDs");
     match value {
+        None | Some(Value::Null) => Ok(0),
+        Some(Value::String(text)) if text.starts_with(|c: char| c.is_ascii_alphabetic()) => Ok(0),
         Some(Value::Number(number)) => number.as_i64().ok_or(unusual),
         Some(Value::String(text))
             if !text.is_empty() && text.len() < 18 && text.bytes().all(|b| b.is_ascii_digit()) =>

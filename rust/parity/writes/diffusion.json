@@ -22,6 +22,8 @@
   {"name": "observe what R2 observes", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 101, "transactions": [{"type": "io", "value": "observe"}]}},
   {"name": "edit a builtin URI, which PHP ignores since hosting went", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 1, "transactions": [{"type": "display", "value": "never"}]}},
   {"name": "edit an unknown URI", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 99999, "transactions": [{"type": "display", "value": "never"}]}},
+  {"name": "edit an unknown URI by PHID", "method": "diffusion.uri.edit", "params": {"objectIdentifier": "PHID-RURI-doesnotexist", "transactions": [{"type": "display", "value": "never"}]}},
+  {"name": "edit an unknown URI by string ID", "method": "diffusion.uri.edit", "params": {"objectIdentifier": "99999", "transactions": [{"type": "display", "value": "never"}]}},
   {"name": "remove a URI's credential, an edit type PHP no longer has (Passphrase went)", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 101, "transactions": [{"type": "credential", "value": null}]}},
   {"name": "create a URI", "method": "diffusion.uri.edit", "params": {"transactions": [{"type": "repository", "value": "PHID-REPO-paritygit000000"}, {"type": "uri", "value": "https://example.com/parity.git"}, {"type": "io", "value": "mirror"}]}}
 ]

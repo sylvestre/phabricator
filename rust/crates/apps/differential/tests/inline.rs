@@ -359,7 +359,7 @@ async fn the_authors_inline_comments_start_done() {
         rows[0]
     );
 
-    // What PHP refuses or does more of is left to it.
+    // What PHP refuses is answered with its exception.
     for value in [
         json!({"path": "apple", "line": 1, "content": "x"}),
         json!({"diff": 3, "path": "fruit", "line": 1, "content": "x"}),
@@ -369,14 +369,10 @@ async fn the_authors_inline_comments_start_done() {
     ] {
         let params = json!({"objectIdentifier": "D1",
             "transactions": [{"type": "inline", "value": value}]});
-        assert!(
-            matches!(
-                call(&context, "differential.revision.edit", ALICE, params).await,
-                Response::Fallback(_)
-            ),
-            "{value}"
-        );
+        let response = call(&context, "differential.revision.edit", ALICE, params).await;
+        assert!(refusal(response).is_ok(), "{value}");
     }
+    // New revisions with inline comments are left to PHP.
     let creation = json!({"transactions": [
         {"type": "update", "value": "PHID-DIFF-9"},
         {"type": "title", "value": "New"},
@@ -539,4 +535,125 @@ async fn drafts_being_edited_go_to_php() {
         publish_drafts(&context, comment).await,
         Err("Unsupported(\"inline comments being edited\")".to_owned())
     );
+}
+
+/// The answer to a call PHP refuses, or why it is left to PHP.
+fn refusal(response: Response) -> Result<String, &'static str> {
+    match response {
+        Response::Envelope(Envelope {
+            error_code: Some(code),
+            error_info: Some(info),
+            ..
+        }) => {
+            assert_eq!(code, "ERR-CONDUIT-CORE");
+            Ok(info)
+        }
+        Response::Fallback(reason) => Err(reason),
+        other @ Response::Envelope(_) => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn refuses_inline_values_like_php() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let inline = "Exception when processing transaction of type \"inline\": ";
+    let done = "Exception when processing transaction of type \"inline.done\": ";
+    let cases = [
+        (
+            json!([{"type": "inline", "value": {"path": "nope", "line": 1, "content": "x"}}]),
+            Ok(format!(
+                "{inline}Inline comment \"path\" (\"nope\") is not a file changed by diff 2."
+            )),
+        ),
+        // The file is looked for before the line is read.
+        (
+            json!([{"type": "inline", "value": {"path": "nope", "line": 0, "content": "x"}}]),
+            Ok(format!(
+                "{inline}Inline comment \"path\" (\"nope\") is not a file changed by diff 2."
+            )),
+        ),
+        (
+            json!([{"type": "inline", "value": {"path": "fruit", "line": 0, "content": "x",
+                "diff": "1"}}]),
+            Ok(format!(
+                "{inline}Inline comment \"line\" must be a positive integer."
+            )),
+        ),
+        (
+            json!([{"type": "inline", "value": {"path": "fruit", "line": 1, "content": "x",
+                "diff": "03"}}]),
+            Ok(format!(
+                "{inline}Inline comment \"diff\" (\"03\") is not a diff of this revision."
+            )),
+        ),
+        (
+            json!([{"type": "inline", "value": {"replyToCommentPHID": "PHID-XCMT-none",
+                "content": "x", "path": "fruit"}}]),
+            Ok(format!(
+                "{inline}Inline comment \"replyToCommentPHID\" (\"PHID-XCMT-none\") is not a \
+                 published inline comment on this revision."
+            )),
+        ),
+        (
+            json!([{"type": "inline", "value": {"replyToCommentPHID": PARENT,
+                "content": "x", "path": "fruit"}}]),
+            Ok(format!(
+                "{inline}Inline comment replies go on the same lines as the comment they reply \
+                 to, so they can not have these keys: path."
+            )),
+        ),
+        // The first exception, in the order of the transactions.
+        (
+            json!([
+                {"type": "comment", "value": "Hm."},
+                {"type": "inline.done", "value": {"commentPHID": "PHID-XCMT-none",
+                    "done": true}},
+                {"type": "inline", "value": "x"},
+            ]),
+            Ok(format!(
+                "{done}Inline done \"commentPHID\" (\"PHID-XCMT-none\") is not a published \
+                 inline comment on this revision."
+            )),
+        ),
+        (
+            json!([
+                {"type": "inline.done", "value": {"commentPHID": PARENT, "done": "yes"}},
+                {"type": "inline", "value": {"path": "nope", "line": 1, "content": "x"}},
+            ]),
+            Ok(format!(
+                "{done}Error while reading \"done\": Expected boolean (true or false), got \
+                 something else."
+            )),
+        ),
+        (
+            json!([
+                {"type": "inline.done", "value": {"commentPHID": PARENT, "done": true}},
+                {"type": "inline", "value": {"content": "x"}},
+            ]),
+            Ok(format!("{inline}Inline comment must have a \"path\".")),
+        ),
+        // PHP checks every type first; Rust leaves unknown types to it.
+        (
+            json!([
+                {"type": "inline", "value": "x"},
+                {"type": "nope", "value": true},
+            ]),
+            Err("transactions not ported"),
+        ),
+        // Hidden revisions raise a policy exception first.
+        (
+            json!([{"type": "inline", "value": "x"}]),
+            Err("revisions the viewer can't see"),
+        ),
+    ];
+    for (index, (transactions, expected)) in cases.into_iter().enumerate() {
+        let revision = if index == 10 { "D2" } else { "D1" };
+        let params = json!({"objectIdentifier": revision, "transactions": transactions});
+        let response = call(&context, "differential.revision.edit", BOB, params).await;
+        assert_eq!(refusal(response), expected, "{transactions}");
+    }
+    assert_eq!(values(&test_db, COMMENTS).await.len(), 0);
+    assert_eq!(transactions(&test_db).await.len(), 0);
 }
