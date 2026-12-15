@@ -4427,3 +4427,31 @@ Totals, a verdict for every scenario: `parity/writes/` 839 / 106 / 0 (945);
 `parity/web-writes/` 561 / 357 / 0 (918). Tests of `phab-web`, `phab-app-diffusion` and
 `phab-server` with MySQL: 675 passed; `cargo +nightly fmt --check` and clippy `-D warnings` clean;
 
+
+## 2026-12-20 (merge-conflict task order)
+
+- `parity/writes/create-alice.json`'s "create a revision depending on D1" was DIFFERENT in
+  some full runs: the `RevisionMergeConflictWorker` tasks of D1 and of the new revision in
+  opposite orders. Not a PHID or hash order: D1's inverse edit
+  (`applyInverseEdgeTransactions()`, from `didCommitTransactions()`) runs its own
+  `queueMergeConflictChecks()`, whose `queueChecks()` lists D1 and the revisions above it (its
+  child D2 and the new revision) as `DifferentialRevisionQuery` orders them, latest
+  `dateModified` first, then highest ID. PHP saves the new revision, then D1, each with
+  `time()`: when a second ticks in between, D1 comes first; otherwise the new revision (higher
+  ID) does. Rust saves the whole edit at the request's time, so it always gives PHP's
+  same-second order, and no Rust code changed. `--sides php,php` shows the race (2 of 20 runs
+  of PHP against PHP differ). The same race of `mozphab.json` got its `races` note on
+  2026-12-06 (4271a2b221, 1191736cf8); this scenario now has one too, so `write-parity.py`
+  runs it again while the sides differ (up to 4 runs).
+- New test `orders_the_merge_checks_of_a_new_dependent_revision_whatever_the_phids`
+  (`crates/apps/differential/tests/edit_update.rs`): "Depends on D2" in the summary, D2 with a
+  child saved later, and D2's PHID before (`PHID-DREV-000...`) and after (`PHID-DREV-zzz...`)
+  any PHID the new revision gets; it fails when the checks are ordered by PHID (either way) or
+  by ID alone.
+- On `fab70`, 12 runs of the scenario against PHP, and 8 runs each with D1 renamed to
+  `PHID-DREV-000...` and `PHID-DREV-zzz...` (both PHID orders): all same, 4 of them after a
+  rerun of PHP's race.
+- `parity-all.sh fab70 fab71 fab72`, every corpus: `parity/writes/` 839 / 106 / 0 (945
+  scenarios), `parity/web-writes/` 695 / 379 / 0 (1074), verdicts == scenarios;
+  `writes/create-alice` 26 / 0 / 0. Tests of `phab-app-differential` with MySQL: 229 passed;
+  `cargo +nightly fmt --check` and clippy `-D warnings` clean.

@@ -527,6 +527,88 @@ async fn queues_the_merge_checks_of_new_revisions_like_php() {
     );
 }
 
+/// The merge conflict rechecks of a new revision whose summary says
+/// "Depends on D2", as `create-alice.json` creates one on D1: D2 has a
+/// child already, saved after the edit (`dateModified` in the future).
+/// The parent's inverse edit runs first (`didCommitTransactions()`), and
+/// its `queueChecks()` lists D2 and the revisions above it as
+/// `DifferentialRevisionQuery` orders them: latest `dateModified` first,
+/// then highest ID, never by PHID. With D2's PHID before and after any
+/// PHID the new revision gets, the order is the same: the child, then the
+/// new revision and D2 (saved in the same second, the new revision has
+/// the higher ID), then the new revision's own check of its diff.
+#[tokio::test]
+async fn orders_the_merge_checks_of_a_new_dependent_revision_whatever_the_phids() {
+    for parent in [
+        "PHID-DREV-00000000000000000000",
+        "PHID-DREV-zzzzzzzzzzzzzzzzzzzz",
+    ] {
+        let Some((test_db, mut context)) = setup().await else {
+            return;
+        };
+        if let Value::Object(map) = json!({
+            "merge.conflict.enabled": true,
+            "merge.conflict.repository-phids": ["PHID-REPO-git"],
+        }) {
+            context.config.push_layer("test", map);
+        }
+        test_db
+            .execute(&format!(
+                "UPDATE `{{ns}}_differential`.differential_revision \
+                 SET repositoryPHID = 'PHID-REPO-git', phid = '{parent}' WHERE id = 2; \
+                 UPDATE `{{ns}}_differential`.differential_reviewer \
+                 SET revisionPHID = '{parent}' WHERE revisionPHID = 'PHID-DREV-2'; \
+                 INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, \
+                   status, summary, testPlan, authorPHID, dateCreated, dateModified, attached, \
+                   mailKey, viewPolicy, editPolicy, repositoryPHID, properties, \
+                   activeDiffPHID) VALUES \
+                 (3, 'Child', 'PHID-DREV-child', 'needs-review', '', '', 'PHID-USER-alice', 1, \
+                   2000000000, '{{}}', 'k', 'users', 'users', 'PHID-REPO-git', '{{}}', \
+                   'PHID-DIFF-3'); \
+                 INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+                   authorPHID, repositoryPHID, sourceControlSystem, sourceControlPath, \
+                   lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy) \
+                   VALUES (3, 'PHID-DIFF-3', 3, 'PHID-USER-alice', 'PHID-REPO-git', 'git', '/', \
+                   0, 0, 1, 1, 1, 'PHID-USER-alice'); \
+                 INSERT INTO `{{ns}}_differential`.edge (src, type, dst, dateCreated, seq) \
+                   VALUES ('{parent}', 6, 'PHID-DREV-child', 1, 0), \
+                   ('PHID-DREV-child', 5, '{parent}', 1, 0)"
+            ))
+            .await;
+        let params = json!({"transactions": [
+            {"type": "update", "value": "PHID-DIFF-new"},
+            {"type": "title", "value": "Child"},
+            {"type": "summary", "value": "Depends on D2"},
+            {"type": "testPlan", "value": "None."},
+        ]});
+        let result = answer(edit(&context, ALICE, params).await);
+        let phid = result["object"]["phid"].as_str().unwrap_or_default();
+        assert_eq!(result["object"]["id"], json!(4), "{parent}");
+        assert_eq!(
+            transactions_of(&test_db, parent).await,
+            [format!("core:edge [] [\"{phid}\"] {{\"edge:type\":6")],
+            "{parent}"
+        );
+        let sql = "SELECT CONCAT_WS(' ', task.objectPHID, data.data) AS value \
+                   FROM `{ns}_worker`.worker_activetask task \
+                   JOIN `{ns}_worker`.worker_taskdata data ON data.id = task.dataID \
+                   WHERE task.taskClass = 'RevisionMergeConflictWorker' ORDER BY task.id";
+        let check = |revision: &str, diff: &str| {
+            format!("{revision} {{\"revisionPHID\":\"{revision}\",\"diffPHID\":\"{diff}\"}}")
+        };
+        assert_eq!(
+            values(&test_db, sql).await,
+            [
+                check("PHID-DREV-child", "PHID-DIFF-3"),
+                check(phid, "PHID-DIFF-new"),
+                check(parent, "PHID-DIFF-2"),
+                check(phid, "PHID-DIFF-new"),
+            ],
+            "{parent}"
+        );
+    }
+}
+
 /// A new revision's summary and test plan with a mention, a dependency
 /// and a reference: the subscription of the mentioned user, then the
 /// "depends on" edge, then the mention edge, after the fields
