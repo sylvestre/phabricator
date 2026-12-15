@@ -4829,3 +4829,11 @@ Differential's, not touched here). `parity-all.sh fab90 fab91 fab92` on fresh co
 `phab-app-people`, `-project`, `-differential`, `-diffusion` with MySQL pass; workspace clippy
 `-D warnings` and `cargo +nightly fmt` clean. PORT_INVENTORY totals unchanged (`/search/` was
 already partial).
+
+## 2026-12-21 (coordinator): every Conduit method served by Rust on the dev stack
+
+- With the user's go-ahead, the dev stack runs with an empty `PHAB_SHADOW_METHODS` (0a3062f459): the 76 methods which were shadowed, whose shadow replay showed no difference with alice's and admin's tokens (2026-12-18), are now answered by Rust there; a 421 still hands a call to PHP through nginx. Production keeps its list (`DEPLOY.md`) in shadow mode until its real traffic has been watched.
+- The dev stack was rebuilt at 0a3062f459 (it ran d307a5ce80 before), so every page and write merged since is served there too; the login routes stay with PHP (no `PHAB_RUST_LOGIN`). `test-nginx-routing.sh`: all ok.
+- `phab-replay http://phabricator.test http://<phab-rust>:8080 parity/*.json` on the dev stack (PHP with `X-Phab-Skip-Rust`, Rust directly):
+  - alice: 976 same, 112 answered 421 by Rust (left to PHP), 0 different;
+  - admin: 988 same, 100 answered 421, 0 different.
