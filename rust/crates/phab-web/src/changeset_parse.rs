@@ -32,6 +32,9 @@ pub(crate) struct Parse<'a> {
     /// A top-level render (no range), which skips highlighting shielded
     /// files.
     pub(crate) top_level: bool,
+    /// The language the viewer picked (`getHighlightLanguage()`), which
+    /// replaces the file name's, without its size limit.
+    pub(crate) language: Option<&'a str>,
 }
 
 fn failed(reason: &'static str) -> PageError {
@@ -104,10 +107,16 @@ pub(crate) fn process(
     }
 
     let old_corpus = parser.old_corpus().concat();
+    // `getHighlightFuture()`: `if (!$language)`.
+    let picked = parse
+        .language
+        .filter(|language| !language.is_empty() && *language != "0");
     let language = engine.language_from_filename(changeset.filename.as_bytes());
     let mut highlight = |corpus: &str| -> Result<Markup, PageError> {
         let mut language = language.as_deref();
-        if language != Some(b"txt") && corpus.len() > HIGHLIGHT_BYTE_LIMIT {
+        if let Some(picked) = picked {
+            language = Some(picked.as_bytes());
+        } else if language != Some(b"txt") && corpus.len() > HIGHLIGHT_BYTE_LIMIT {
             cache.highlighting_disabled = true;
             language = Some(b"txt");
         }

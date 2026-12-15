@@ -710,7 +710,7 @@ async fn view_state_changes_are_saved_like_php() {
     };
     // Requests which change the view state: the renderer and hiding are
     // saved as PHP saves them, then rendered; highlighting isn't.
-    let path = format!("{}&highlight=c", ajax_path("101", None));
+    let path = format!("{}&encoding=latin1", ajax_path("101", None));
     assert_eq!(reason(path).await, "view state changes Rust doesn't render");
     let path = format!("{}&renderer=1up", ajax_path("101", None));
     let (changeset, answer) = ajax_answer(&test_db, &path).await;
@@ -743,6 +743,18 @@ async fn view_state_changes_are_saved_like_php() {
         "for (;;);{\"error\":null,\"payload\":null}"
     );
     assert!(stored().await.contains("\"hidden\":{\"101\":{\"value\":1,"));
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_viewstate")
+        .await;
+    // A language the viewer picks skips PHP's cache.
+    let path = format!("{}&highlight=c", ajax_path("101", None));
+    let (_, answer) = ajax_answer(&test_db, &path).await;
+    assert_eq!(answer["payload"]["highlight"], json!("c"));
+    assert!(
+        stored()
+            .await
+            .contains("\"highlight\":{\"101\":{\"value\":\"c\",")
+    );
     test_db
         .execute("DELETE FROM `{ns}_differential`.differential_viewstate")
         .await;

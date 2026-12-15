@@ -218,7 +218,7 @@
   ]
  },
  {
-  "name": "web: changeset view state: pick another highlighting (left to PHP)",
+  "name": "web: changeset view state: highlight a changeset of D1 as Python",
   "path": "/differential/changeset/",
   "fields": {
    "__ajax__": "true",
@@ -230,6 +230,104 @@
   },
   "omit": [
    "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset view state: go back to the automatic highlighting of a changeset of D1",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "highlight": ""
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset view state: highlight a production changeset as JavaScript, unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "1up",
+   "ref": "91133",
+   "highlight": "js"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset view state: highlight the old file of a changeset as plain text",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "2",
+   "highlight": "text"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset view state: pick a renderer of a changeset highlighted as JavaScript",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "renderer": "1up"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D1}', '{\"changesets\":{\"QGKStjd4dOvU\":{\"highlight\":{\"1\":{\"value\":\"js\",\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}}}}}', 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "web: changeset view state: show more context of a changeset highlighted as JavaScript",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "range": "0-20/0-20"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D1}', '{\"changesets\":{\"QGKStjd4dOvU\":{\"highlight\":{\"1\":{\"value\":\"js\",\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}}}}}', 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "web: changeset view state: compare a changeset highlighted as JavaScript with its old file (left to PHP)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1/-1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D1}', '{\"changesets\":{\"QGKStjd4dOvU\":{\"highlight\":{\"1\":{\"value\":\"js\",\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}}}}}', 1794600000, 1794600000)"
   ]
  },
  {

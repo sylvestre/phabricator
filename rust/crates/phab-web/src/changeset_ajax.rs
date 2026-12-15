@@ -1590,6 +1590,8 @@ pub(crate) struct Rendering<'a> {
     pub(crate) coverage: Option<&'a str>,
     /// The blocks of a notebook the Jupyter engine renders.
     pub(crate) notebook: Option<&'a Notebook>,
+    /// The language the viewer picked.
+    pub(crate) highlight: Option<&'a str>,
 }
 
 /// The inline comments the parser shows (`parseInlineComment()`), with
@@ -1848,6 +1850,7 @@ pub(crate) fn render_suggestion(
         one_up: true,
         coverage: None,
         notebook: None,
+        highlight: None,
     };
     render_in_mode(&rendering, meta, true)
 }
@@ -1974,7 +1977,7 @@ fn changeset_state(rendering: &Rendering<'_>) -> Result<Map<String, Value>, Page
         "rendererKey".to_owned(),
         json!(if rendering.one_up { "1up" } else { "2up" }),
     );
-    state.insert("highlight".to_owned(), Value::Null);
+    state.insert("highlight".to_owned(), json!(rendering.highlight));
     state.insert("characterEncoding".to_owned(), Value::Null);
     state.insert("requestDocumentEngineKey".to_owned(), Value::Null);
     state.insert(

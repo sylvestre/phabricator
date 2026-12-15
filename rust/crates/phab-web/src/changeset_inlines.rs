@@ -1001,6 +1001,7 @@ async fn suggestion<S: WebState>(
                     is_text: true,
                     generated_path,
                     top_level: false,
+                    language: None,
                 };
                 crate::changeset_parse::process(&parse, &engine, &command)
             })

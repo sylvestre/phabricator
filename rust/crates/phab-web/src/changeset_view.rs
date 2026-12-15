@@ -16,15 +16,16 @@
 //! the viewer sees on their sides ([`crate::changeset_inlines`]), and so
 //! does the standalone page, in the renderer the viewer picked.
 //! The Ajax requests which change the viewer's view state of a changeset
-//! (`?renderer=`, `?hidden=`, with `?discard=` when the changeset is
-//! hidden or shown) save it as `PhabricatorChangesetViewStateEngine`
+//! (`?renderer=`, `?highlight=`, whose language skips PHP's cache,
+//! `?hidden=`, with `?discard=` when the changeset is hidden or shown) save it as `PhabricatorChangesetViewStateEngine`
 //! does (the `differential_viewstate` row of the revision or the diff),
 //! once the answer is ready, then answer with the new state, or with
 //! nothing for `discard`.
 //! Left to PHP (`421`): the standalone page of a comparison, ranges of the
 //! standalone page (`?range=`), the view state changes of the standalone
-//! page and of comparisons, and the highlighting, encoding and document
-//! engine changes (`?highlight=`, `?encoding=`, `?engine=`), and the raw
+//! page and of comparisons, comparisons and notebooks with a language the
+//! viewer picked, the encoding and document engine changes (`?encoding=`,
+//! `?engine=`), and the raw
 //! files (`?view=old|new`), which PHP stores as files the first time; a
 //! binary file's view goes to its file page, as PHP's does.
 
@@ -268,6 +269,7 @@ async fn phabricator_page<S: WebState>(
         viewer,
         (revision.as_ref(), &changeset),
         (lint_inlines(&changeset, &results, 0)?, true),
+        view_state.highlight.as_deref(),
         &mut resources,
     )
     .await?;
@@ -294,6 +296,7 @@ async fn phabricator_page<S: WebState>(
         one_up,
         coverage: results.coverage.as_deref(),
         notebook: None,
+        highlight: view_state.highlight.as_deref(),
     };
     // The list renders with the page (`willRenderPage()` first), the
     // parser first: its metadata come after the comments' views'.
@@ -384,6 +387,7 @@ async fn comments_and_parse<S: WebState>(
     viewer: &WebUser,
     (revision, changeset): (Option<&Revision>, &Changeset),
     (lint, top_level): (Vec<changeset_inlines::Inline>, bool),
+    highlight: Option<&str>,
     resources: &mut crate::phui::Resources,
 ) -> Result<(Option<ShownComments>, ParseCache), PageError> {
     let comments = if let Some(revision) = revision {
@@ -406,13 +410,16 @@ async fn comments_and_parse<S: WebState>(
     let has_comments = comments
         .as_ref()
         .is_some_and(|(inlines, _)| !inlines.is_empty());
+    // `tryCacheStuff()`: a language the viewer picked skips the cache.
     let cache = match parse_cache(state, changeset).await? {
-        Some(data) => ParseCache::decode(&data, top_level && !has_comments)?,
-        None => None,
+        Some(data) if highlight.is_none() => ParseCache::decode(&data, top_level && !has_comments)?,
+        _ => None,
     };
     let cache = match cache {
         Some(cache) => cache,
-        None => process_changeset(state, changeset, top_level && !has_comments).await?,
+        None => {
+            process_changeset(state, changeset, (top_level && !has_comments, highlight)).await?
+        }
     };
     Ok((comments, cache))
 }
@@ -497,6 +504,8 @@ fn path_hash(changeset: &Changeset) -> String {
 struct ViewState {
     renderer: Option<String>,
     is_hidden: bool,
+    /// The language the viewer picked for the file's highlighting.
+    highlight: Option<String>,
 }
 
 /// The entries of a property, by epoch (`isort()`), last one last.
@@ -564,11 +573,16 @@ fn read_view_state(stored: &Value, changeset: &Changeset) -> Result<ViewState, P
         .cloned()
         .unwrap_or(Value::Null);
     let value = |key: &str| property_value(&properties, key);
-    for key in ["highlight", "encoding", "engine"] {
+    for key in ["encoding", "engine"] {
         if !value(key).is_null() {
             return Err(PageError::Fallback("stored view state Rust doesn't render"));
         }
     }
+    let highlight = match value("highlight") {
+        Value::Null => None,
+        Value::String(language) => Some(language),
+        _ => return Err(PageError::Fallback("unusual view states")),
+    };
     let renderer = match value("renderer") {
         Value::Null => None,
         Value::String(renderer) => Some(renderer),
@@ -585,6 +599,7 @@ fn read_view_state(stored: &Value, changeset: &Changeset) -> Result<ViewState, P
     Ok(ViewState {
         renderer,
         is_hidden,
+        highlight,
     })
 }
 
@@ -606,6 +621,7 @@ fn property_value(properties: &Value, key: &str) -> Value {
 /// render, go to PHP.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct ViewStateChanges {
+    highlight: Option<String>,
     renderer: Option<String>,
     /// `(int)$hidden`.
     hidden: Option<i64>,
@@ -614,7 +630,7 @@ struct ViewStateChanges {
 
 impl ViewStateChanges {
     fn from_request(request: &LoginRequest) -> Result<Self, PageError> {
-        if ["highlight", "encoding", "engine"]
+        if ["encoding", "engine"]
             .iter()
             .any(|name| request.str(name).is_some())
         {
@@ -623,6 +639,7 @@ impl ViewStateChanges {
             ));
         }
         Ok(Self {
+            highlight: request.str("highlight").map(str::to_owned),
             renderer: request.str("renderer").map(str::to_owned),
             hidden: request.str("hidden").map(crate::search_form::int_cast),
             discard: request.str("discard").is_some(),
@@ -642,6 +659,15 @@ impl ViewStateChanges {
         now: i64,
     ) -> Result<bool, PageError> {
         let mut modified = false;
+        if let Some(highlight) = &self.highlight {
+            modified |= set_property(
+                stored,
+                changeset,
+                "highlight",
+                Value::String(highlight.clone()),
+                now,
+            )?;
+        }
         if let Some(renderer) = &self.renderer {
             modified |= set_property(
                 stored,
@@ -1069,6 +1095,7 @@ async fn ajax<S: WebState>(
         viewer,
         (revision.as_ref(), &changeset),
         (lint_inlines(&changeset, &results, 0)?, is_top_level),
+        view_state.highlight.as_deref(),
         &mut resources,
     )
     .await?;
@@ -1079,6 +1106,11 @@ async fn ajax<S: WebState>(
                 .is_some_and(|(inlines, _)| !inlines.is_empty()) =>
         {
             return Err(PageError::Fallback("inline comments on notebooks"));
+        }
+        Some(_) if view_state.highlight.is_some() => {
+            return Err(PageError::Fallback(
+                "notebooks with the highlighting the viewer picked",
+            ));
         }
         Some(sides) => Some(load_notebook(state, sides).await?),
         None => None,
@@ -1102,6 +1134,7 @@ async fn ajax<S: WebState>(
         one_up,
         coverage: results.coverage.as_deref(),
         notebook: notebook.as_ref(),
+        highlight: view_state.highlight.as_deref(),
     };
     let payload = changeset_ajax::response(&rendering, &mut resources)?;
     // PHP saves the view state before it renders: the answer is made
@@ -1120,7 +1153,7 @@ async fn ajax<S: WebState>(
 async fn process_changeset<S: WebState>(
     state: &S,
     changeset: &Changeset,
-    top_level: bool,
+    (top_level, language): (bool, Option<&str>),
 ) -> Result<ParseCache, PageError> {
     if state.config().truthy("events.listeners") {
         return Err(PageError::Fallback("event listeners"));
@@ -1129,12 +1162,14 @@ async fn process_changeset<S: WebState>(
     let command = crate::revision::diff_command();
     let generated_path = is_generated_path(state, &changeset.filename)?;
     let changeset = changeset.clone();
+    let language = language.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
         let parse = crate::changeset_parse::Parse {
             changeset: &changeset,
             is_text: matches!(changeset.file_type, FileType::Text | FileType::Symlink),
             generated_path,
             top_level,
+            language: language.as_deref(),
         };
         crate::changeset_parse::process(&parse, &engine, &command)
     })
@@ -1433,6 +1468,7 @@ fn parse_comparison(
         is_text: false,
         generated_path,
         top_level,
+        language: None,
     };
     let cache = crate::changeset_parse::process(&parse, engine, command)?;
     let Some(right) = right else {
@@ -1537,6 +1573,23 @@ async fn comparison_comments<S: WebState>(
     .await
 }
 
+/// The view state of a comparison, which PHP highlights as the viewer
+/// picked on every request: that goes to PHP.
+async fn comparison_view_state<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    container: &Phid,
+    comparison: &Changeset,
+) -> Result<ViewState, PageError> {
+    let view_state = view_state(state, viewer, container, comparison).await?;
+    if view_state.highlight.is_some() {
+        return Err(PageError::Fallback(
+            "comparisons with the highlighting the viewer picked",
+        ));
+    }
+    Ok(view_state)
+}
+
 /// The Ajax answer of a comparison (`ref=<id>/<vs>`): the changeset `id`
 /// against changeset `vs`, or against its own old file (`vs` of `-1`),
 /// parsed and highlighted as PHP does on every request.
@@ -1614,7 +1667,7 @@ async fn comparison_ajax<S: WebState>(
     let container = revision
         .as_ref()
         .map_or_else(|| left_diff.phid.clone(), |revision| revision.phid.clone());
-    let view_state = view_state(state, viewer, &container, &comparison).await?;
+    let view_state = comparison_view_state(state, viewer, &container, &comparison).await?;
     let one_up = is_one_up(state, viewer, &view_state, request.str("device")).await?;
     check_rendering(&comparison, &cache)?;
     let request = changeset_ajax::Request { reference, range };
@@ -1639,6 +1692,7 @@ async fn comparison_ajax<S: WebState>(
         one_up,
         coverage: coverage.as_deref(),
         notebook: None,
+        highlight: None,
     };
     let payload = changeset_ajax::response(&rendering, &mut resources)?;
     ajax_answer(state, request_headers, &resources, payload)
@@ -1686,6 +1740,7 @@ mod tests {
             renderer: Some("1up".to_owned()),
             hidden: Some(1),
             discard: true,
+            ..ViewStateChanges::default()
         };
         let mut stored = json!([]);
         assert!(changes.apply(&mut stored, &first, 100).unwrap());
