@@ -4154,6 +4154,104 @@ async fn referenced_files_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// The dialogs of the Files application in PHP's workflow and as pages:
+/// "Referenced Files", attaching a referenced file, deleting a file.
+#[tokio::test]
+async fn file_dialogs_answer_workflow_requests() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_files(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
+               attachmentMode, dateCreated, dateModified) VALUES \
+             ('PHID-DREV-one', 'PHID-FILE-text', NULL, 'reference', 2, 2)",
+        )
+        .await;
+    let workflow = "__wflow__=true&__ajax__=true&__metablock__=2";
+    let response = get(
+        &test_db,
+        &format!("/file/ui/curtain/list/PHID-DREV-one/?{workflow}"),
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = text(response).await;
+    assert!(
+        answer.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":"),
+        "{answer}"
+    );
+    assert!(answer.contains("F5: attached.bin"), "{answer}");
+
+    let attach = "/file/ui/curtain/attach/PHID-DREV-one/PHID-FILE-text/";
+    assert_page_contains(
+        &test_db,
+        attach,
+        &[
+            "<title>Attach File</title>",
+            "<div class=\"aphront-dialog-view-paragraph\"><div class=\"phabricator-remarkup\">",
+            "This file is referenced by this object, but not formally attached to it.",
+            "<p class=\"aphront-dialog-view-paragraph\">Do you want to attach the file <strong>",
+            ">Attach File</button>",
+            r#"<span class="phui-crumb-name"> Files</span>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, &format!("{attach}?{workflow}"), Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = text(response).await;
+    assert!(
+        answer.contains("Do you want to attach the file"),
+        "{answer}"
+    );
+    assert_page_contains(
+        &test_db,
+        "/file/ui/curtain/attach/PHID-DREV-one/PHID-FILE-attached/",
+        &["is already attached to the object"],
+    )
+    .await;
+    let response = get(&test_db, &format!("{attach}?x=1"), Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+
+    // Alice's own file.
+    assert_page_contains(
+        &test_db,
+        "/file/delete/6/",
+        &[
+            "<title>Really delete file?</title>",
+            "<p>Permanently delete &quot;alice.bin&quot;? This action can not be undone.</p>",
+            ">Delete</button>",
+            r#"<a href="/F6" class="button button-grey" name="__cancel__""#,
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        &format!("/file/delete/6/?{workflow}"),
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = text(response).await;
+    assert!(
+        answer.contains("Permanently delete &quot;alice.bin&quot;?"),
+        "{answer}"
+    );
+    // Not hers: PHP's policy exception, which PHP answers to workflows.
+    let response = get(
+        &test_db,
+        &format!("/file/delete/5/?{workflow}"),
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "workflow requests PHP answers with an error"
+    );
+    test_db.drop_databases().await;
+}
+
 /// Herald's test console: the form asking for an object.
 #[tokio::test]
 async fn the_herald_test_console_renders_in_the_phabricator_style() {

@@ -12,13 +12,13 @@
 //! object, newest first (`PhabricatorFileAttachmentQuery`), with the
 //! handles of its files, restricted when the viewer can't see them.
 //!
-//! The detach dialog is also answered to workflow (Ajax) requests, PHP's
-//! dialog byte for byte, and drawn in the Phabricator style as PHP draws a
-//! dialog outside a workflow (a page under the Files crumb).
+//! The detach and attach dialogs are also answered to workflow (Ajax)
+//! requests, PHP's dialog byte for byte, and drawn in the Phabricator
+//! style as PHP draws a dialog outside a workflow (a page under the Files
+//! crumb); the list too, in the Phabricator style.
 //!
-//! Left to PHP (`421`): the attach dialog's workflow requests and
-//! Phabricator style, objects of types Rust doesn't load, and the posts
-//! which attach or detach.
+//! Left to PHP (`421`): the list's workflow requests, objects of types
+//! Rust doesn't load, and the posts which attach or detach.
 
 use std::sync::Arc;
 
@@ -97,21 +97,48 @@ pub(super) async fn visible_object<S: WebState>(
     }
 }
 
-/// `GET /file/ui/curtain/list/{phid}/`.
+/// `GET|POST /file/ui/curtain/list/{phid}/`: in the modern style, posts
+/// (a form) go to PHP.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts and the viewer's style, as axum extracts them"
+)]
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     style: Style,
-    headers: HeaderMap,
     Path(phid): Path<String>,
+    method: Method,
     uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
-    if transactions::is_ajax(uri.query()) {
+    let request = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
+    let workflow = crate::workflow::is_workflow(&request);
+    if !workflow && transactions::is_ajax(uri.query()) {
         return Err(PageError::Fallback("a workflow request"));
     }
+    if !workflow && style != Style::Phabricator && request.is_post() {
+        return Err(PageError::Fallback("a form"));
+    }
+    let result = list_page(state, &viewer, style, &request, phid).await;
+    crate::project_edit_page::workflow_result(&request, result)
+}
+
+/// [`list()`], errors not yet turned into PHP's workflow answers.
+async fn list_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    style: Style,
+    request: &LoginRequest,
+    phid: String,
+) -> Result<Response, PageError> {
+    let uri = &request.uri;
+    let headers = request.headers();
+    let workflow = crate::workflow::is_workflow(request);
     viewer.require_application(state, APPLICATION).await?;
-    let scope = Scope::new(state, &viewer);
+    let scope = Scope::new(state, viewer);
     let object_phid = Phid::new(phid);
     let object = visible_object(state, &scope, &object_phid).await?;
     let attachments = attachments(state.database(), &object_phid, None).await?;
@@ -135,8 +162,8 @@ pub(crate) async fn list<S: WebState>(
         })
         .collect();
     let close = object.uri.clone().unwrap_or_default();
-    if style == Style::Phabricator {
-        if uri.query().is_some() {
+    if workflow || style == Style::Phabricator {
+        if !workflow && uri.query().is_some() {
             return Err(PageError::Fallback("query parameters"));
         }
         // PHP's files are visible through the objects they are attached
@@ -178,10 +205,13 @@ pub(crate) async fn list<S: WebState>(
             cancel_text: "Close".to_owned(),
             ..Dialog::default()
         };
+        if workflow {
+            return crate::workflow::dialog(state, viewer, request, &dialog).await;
+        }
         return crate::revision_edit_page::application_dialog_page(
             state,
-            &viewer,
-            &headers,
+            viewer,
+            headers,
             &dialog,
             (&super::FILES_DIALOG, super::files_crumbs()),
         )
@@ -193,7 +223,7 @@ pub(crate) async fn list<S: WebState>(
             empty: "No data.".to_owned(),
         })))
         .side(Link::new("Close", close).icon("fa-times"))
-        .build(state, &viewer, &uri)
+        .build(state, viewer, uri)
         .into_response())
 }
 
@@ -410,9 +440,14 @@ fn phabricator_link(handle: &Handle, phid: &Phid) -> Result<String, PageError> {
 
 /// `GET|POST /file/ui/curtain/attach/{objectPHID}/{filePHID}/`
 /// (`PhabricatorFileUICurtainAttachController`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts and the viewer's style, as axum extracts them"
+)]
 pub(crate) async fn attach<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path((object_phid, file_phid)): Path<(String, String)>,
     method: Method,
     uri: Uri,
@@ -420,24 +455,74 @@ pub(crate) async fn attach<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    let kind = dialog_request(state, &viewer, &request, false)?;
+    let request = LoginRequest::new(method, uri, headers, &body);
     let phids = (&Phid::new(object_phid), &Phid::new(file_phid));
-    let context = load_context(state, &viewer, phids).await?;
+    let result = attach_dialog(state, &viewer, style, &request, phids).await;
+    crate::project_edit_page::workflow_result(&request, result)
+}
+
+/// The steps of the attach dialog.
+enum AttachStep {
+    /// The file is attached already.
+    Attached,
+    /// The first question.
+    Ask,
+    /// The confirmation.
+    Confirm,
+}
+
+/// `(WARNING)` of the first question, as remarkup.
+const ATTACH_WARNING: &str = "(WARNING) This file is referenced by this object, but not \
+                              formally attached to it. Users who can see the object may not \
+                              be able to see the file.";
+
+/// `(IMPORTANT)` of the confirmation, as remarkup.
+const ATTACH_IMPORTANT: &str = "(IMPORTANT) If you attach this file to this object, any user \
+                                who has permission to view the object will be able to view \
+                                and download the file!";
+
+/// [`attach()`], errors not yet turned into PHP's workflow answers.
+async fn attach_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    style: Style,
+    request: &LoginRequest,
+    phids: (&Phid, &Phid),
+) -> Result<Response, PageError> {
+    let uri = &request.uri;
+    let workflow = crate::workflow::is_workflow(request);
+    let kind = dialog_request(state, viewer, request, true)?;
+    let context = load_context(state, viewer, phids).await?;
     let Some(attachment) = &context.attachment else {
         return Err(PageError::NotFound);
     };
-    let (file_link, object_link) = context.links();
-    let cancel = context.object.uri.clone().unwrap_or_default();
-    let current = uri.path_and_query().map_or("/", |path| path.as_str());
-    let shell = Shell::for_user(state.config(), &viewer, "Attach File", current);
-    let dialog = FileDialog::new(shell, "Attach File", uri.path(), ("Close", &cancel));
-    let dialog = if attachment.mode == MODE_ATTACH {
-        dialog.paragraph(format!(
-            "The file {file_link} is already attached to the object {object_link}."
-        ))
+    let step = if attachment.mode == MODE_ATTACH {
+        AttachStep::Attached
     } else if !kind.dialog_post {
-        dialog
+        AttachStep::Ask
+    } else if !kind.confirm {
+        AttachStep::Confirm
+    } else {
+        return Err(PageError::Fallback(
+            "attaching files through the object's editor",
+        ));
+    };
+    let cancel = context.object.uri.clone().unwrap_or_default();
+    if workflow || style == Style::Phabricator {
+        if !workflow && uri.query().is_some() {
+            return Err(PageError::Fallback("query parameters"));
+        }
+        return attach_phabricator(state, viewer, request, (&context, phids), step, cancel).await;
+    }
+    let (file_link, object_link) = context.links();
+    let current = uri.path_and_query().map_or("/", |path| path.as_str());
+    let shell = Shell::for_user(state.config(), viewer, "Attach File", current);
+    let dialog = FileDialog::new(shell, "Attach File", uri.path(), ("Close", &cancel));
+    let dialog = match step {
+        AttachStep::Attached => dialog.paragraph(format!(
+            "The file {file_link} is already attached to the object {object_link}."
+        )),
+        AttachStep::Ask => dialog
             .paragraph(
                 "WARNING: This file is referenced by this object, but not formally attached \
                  to it. Users who can see the object may not be able to see the file."
@@ -447,9 +532,8 @@ pub(crate) async fn attach<S: WebState>(
                 "Do you want to attach the file {file_link} to the object {object_link}?"
             ))
             .hidden("__dialog__", "1")
-            .submit("Attach File")
-    } else if !kind.confirm {
-        dialog
+            .submit("Attach File"),
+        AttachStep::Confirm => dialog
             .title("Confirm File Attachment")
             .hidden("__dialog__", "1")
             .hidden("confirm", "1")
@@ -462,11 +546,107 @@ pub(crate) async fn attach<S: WebState>(
                 "Really attach the file {file_link} to the object {object_link}, allowing \
                  any user who can view the object to view and download the file?"
             ))
-            .submit("Grant Permission")
-    } else {
-        return Err(PageError::Fallback(
-            "attaching files through the object's editor",
-        ));
+            .submit("Grant Permission"),
     };
     Ok(Page(dialog).into_response())
+}
+
+/// The attach dialog in PHP's markup: to a workflow request, or as PHP's
+/// page of the dialog.
+async fn attach_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    (context, phids): (&Context, (&Phid, &Phid)),
+    step: AttachStep,
+    cancel: String,
+) -> Result<Response, PageError> {
+    let uri = &request.uri;
+    let workflow = crate::workflow::is_workflow(request);
+    let file_link = format!(
+        "<strong>{}</strong>",
+        phabricator_link(&context.file, phids.1)?
+    );
+    let object_link = format!(
+        "<strong>{}</strong>",
+        phabricator_link(&context.object, phids.0)?
+    );
+    let remarkup = |text: &'static str| async move {
+        // The view requires its stylesheet as the dialog renders it.
+        let mut ignored = crate::phui::Resources::new(0);
+        let html =
+            crate::remarkup::render_phui_view(state, &viewer.user.viewer(), &mut ignored, text)
+                .await?;
+        Ok::<_, PageError>(format!(
+            "<div class=\"aphront-dialog-view-paragraph\">{html}</div>"
+        ))
+    };
+    let paragraph = |html: String| format!("<p class=\"aphront-dialog-view-paragraph\">{html}</p>");
+    let mut dialog = Dialog {
+        title: "Attach File".to_owned(),
+        submit_uri: Some(uri.path().to_owned()),
+        cancel_uri: cancel,
+        cancel_text: "Close".to_owned(),
+        ..Dialog::default()
+    };
+    // `appendRemarkup()` and `appendParagraph()` are children in
+    // their order.
+    let (children, remarkup_css) = match step {
+        AttachStep::Attached => (
+            paragraph(format!(
+                "The file {file_link} is already attached to the object {object_link}."
+            )),
+            false,
+        ),
+        AttachStep::Ask => {
+            dialog.submit = Some("Attach File".to_owned());
+            (
+                format!(
+                    "{}{}",
+                    remarkup(ATTACH_WARNING).await?,
+                    paragraph(format!(
+                        "Do you want to attach the file {file_link} to the object \
+                         {object_link}?"
+                    ))
+                ),
+                true,
+            )
+        }
+        AttachStep::Confirm => {
+            "Confirm File Attachment".clone_into(&mut dialog.title);
+            dialog
+                .hidden
+                .push(("confirm".to_owned(), Some("1".to_owned())));
+            dialog.submit = Some("Grant Permission".to_owned());
+            (
+                format!(
+                    "{}{}",
+                    remarkup(ATTACH_IMPORTANT).await?,
+                    paragraph(format!(
+                        "Really attach the file {file_link} to the object {object_link}, \
+                         allowing any user who can view the object to view and download \
+                         the file?"
+                    ))
+                ),
+                true,
+            )
+        }
+    };
+    dialog.children = Some(LazyHtml(Arc::new(move |resources| {
+        if remarkup_css {
+            resources.require("phabricator-remarkup-css");
+        }
+        children.clone()
+    })));
+    if workflow {
+        return crate::workflow::dialog(state, viewer, request, &dialog).await;
+    }
+    return crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        request.headers(),
+        &dialog,
+        (&super::FILES_DIALOG, super::files_crumbs()),
+    )
+    .await;
 }
