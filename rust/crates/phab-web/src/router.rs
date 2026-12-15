@@ -827,18 +827,6 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .merge(dashboards::<S>())
         .merge(profile_menus::<S>())
         .merge(profile_menu_writes::<S>())
-        .route(
-            "/source/{short}/",
-            routing::get(diffusion::source_root::<S>),
-        )
-        .route(
-            "/source/{short}/{*rest}",
-            routing::get(diffusion::source::<S>).post(diffusion::source_post::<S>),
-        )
-        .route(
-            "/diffusion/{identifier}/",
-            routing::get(diffusion::diffusion_root::<S>),
-        )
         .route("/diffusion/", routing::get(diffusion::list::<S>))
         .route(
             "/diffusion/commit/",
@@ -873,10 +861,7 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
             routing::get(diffusion::list_query::<S>),
         )
         .merge(diffusion::routes::<S>())
-        .route(
-            "/diffusion/{identifier}/{*rest}",
-            routing::get(diffusion::diffusion::<S>).post(diffusion::diffusion_post::<S>),
-        )
+        .merge(diffusion::repository_routes::<S>())
         .merge(settings::routes::<S>())
         .merge(login_routes::<S>())
         .merge(rust_ui_routes::<S>())

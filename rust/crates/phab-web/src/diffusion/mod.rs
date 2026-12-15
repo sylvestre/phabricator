@@ -23,6 +23,7 @@ pub(crate) mod commit_list;
 mod commit_page;
 mod commits;
 mod compare;
+mod default;
 mod dialogs;
 mod document;
 mod edit;
@@ -128,74 +129,7 @@ impl Context {
         blob: Option<Blob>,
         uri: &Uri,
     ) -> Result<Self, Box<Response>> {
-        viewer
-            .require_application(state, APPLICATION)
-            .await
-            .map_err(|error| Box::new(error.into_response()))?;
-        let identifier = match prefix {
-            Prefix::Source => identifier.strip_suffix(".git").unwrap_or(identifier),
-            Prefix::Parameter => identifier,
-            Prefix::Diffusion | Prefix::Commit => {
-                let callsign = !identifier.is_empty()
-                    && identifier.bytes().all(|byte| byte.is_ascii_uppercase());
-                let id = identifier.starts_with(|first: char| ('1'..='9').contains(&first))
-                    && identifier.bytes().all(|byte| byte.is_ascii_digit());
-                if !callsign && !id {
-                    return Err(Box::new(crate::fallback_response(
-                        "a Diffusion page not ported",
-                    )));
-                }
-                identifier
-            }
-        };
-        let database = state.database();
-        let found = repository::load_by_identifiers(database, &[identifier.to_owned()])
-            .await
-            .map_err(|error| Box::new(PageError::from(error).into_response()))?;
-        let Some(found) = found.into_values().next() else {
-            // `loadDiffusionContext()` required the repository's styles.
-            return Err(Box::new(crate::error_pages::not_found_requiring(&[
-                "diffusion-repository-css",
-            ])));
-        };
-        let visible = repository::visible(
-            database,
-            state.config(),
-            &viewer.user.viewer(),
-            vec![found.clone()],
-            state.now(),
-        )
-        .await
-        .map_err(|error| Box::new(harbormaster::internal(error).into_response()))?
-        .pop();
-        // `DiffusionRequest::newFromDictionary()` raises the policy
-        // exception, after `loadDiffusionContext()` required the styles.
-        let Some(repository) = visible else {
-            return Err(Box::new(
-                view_rejection(state, &viewer.user.viewer(), &found)
-                    .await
-                    .into_response(),
-            ));
-        };
-
-        // getCanonicalPath(): the repository's own prefix.
-        if matches!(prefix, Prefix::Source | Prefix::Diffusion) {
-            let segment = match prefix {
-                Prefix::Source => "source",
-                _ => "diffusion",
-            };
-            let raw = uri.path();
-            let after_prefix = raw
-                .strip_prefix(&format!("/{segment}/"))
-                .and_then(|rest| rest.find('/').map(|slash| &rest[slash + 1..]));
-            if let Some(suffix) = after_prefix {
-                let canonical = format!("{}{suffix}", repository.uri());
-                if canonical != raw {
-                    return Err(Box::new(redirect(state.config(), &canonical)));
-                }
-            }
-        }
-
+        let repository = load_repository(state, viewer, prefix, identifier, uri).await?;
         if repository.vcs != "git" {
             return Err(Box::new(crate::fallback_response("Mercurial repositories")));
         }
@@ -502,6 +436,86 @@ impl Context {
 /// `DiffusionRequest::newFromDictionary()` raises after
 /// `loadDiffusionContext()` required the repository's styles, or for its
 /// space.
+/// The first half of `loadDiffusionContext()`: the repository the viewer
+/// asked for (`DiffusionRequest::newFromDictionary()`), its 404 or policy
+/// exception, and the redirect to its canonical path
+/// (`getCanonicalPath()`).
+async fn load_repository<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    prefix: Prefix,
+    identifier: &str,
+    uri: &Uri,
+) -> Result<Repository, Box<Response>> {
+    viewer
+        .require_application(state, APPLICATION)
+        .await
+        .map_err(|error| Box::new(error.into_response()))?;
+    let identifier = match prefix {
+        Prefix::Source => identifier.strip_suffix(".git").unwrap_or(identifier),
+        Prefix::Parameter => identifier,
+        Prefix::Diffusion | Prefix::Commit => {
+            let callsign =
+                !identifier.is_empty() && identifier.bytes().all(|byte| byte.is_ascii_uppercase());
+            let id = identifier.starts_with(|first: char| ('1'..='9').contains(&first))
+                && identifier.bytes().all(|byte| byte.is_ascii_digit());
+            if !callsign && !id {
+                return Err(Box::new(crate::fallback_response(
+                    "a Diffusion page not ported",
+                )));
+            }
+            identifier
+        }
+    };
+    let database = state.database();
+    let found = repository::load_by_identifiers(database, &[identifier.to_owned()])
+        .await
+        .map_err(|error| Box::new(PageError::from(error).into_response()))?;
+    let Some(found) = found.into_values().next() else {
+        // `loadDiffusionContext()` required the repository's styles.
+        return Err(Box::new(crate::error_pages::not_found_requiring(&[
+            "diffusion-repository-css",
+        ])));
+    };
+    let visible = repository::visible(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        vec![found.clone()],
+        state.now(),
+    )
+    .await
+    .map_err(|error| Box::new(harbormaster::internal(error).into_response()))?
+    .pop();
+    // `DiffusionRequest::newFromDictionary()` raises the policy
+    // exception, after `loadDiffusionContext()` required the styles.
+    let Some(repository) = visible else {
+        return Err(Box::new(
+            view_rejection(state, &viewer.user.viewer(), &found)
+                .await
+                .into_response(),
+        ));
+    };
+
+    // getCanonicalPath(): the repository's own prefix, then what follows
+    // the identifier without its leading slashes (`getPathURI()`).
+    if matches!(prefix, Prefix::Source | Prefix::Diffusion) {
+        let segment = match prefix {
+            Prefix::Source => "source",
+            _ => "diffusion",
+        };
+        let raw = uri.path();
+        if let Some(rest) = raw.strip_prefix(&format!("/{segment}/")) {
+            let suffix = rest.find('/').map_or("", |slash| &rest[slash..]);
+            let canonical = format!("{}{}", repository.uri(), suffix.trim_start_matches('/'));
+            if canonical != raw {
+                return Err(Box::new(redirect(state.config(), &canonical)));
+            }
+        }
+    }
+    Ok(repository)
+}
+
 async fn view_rejection<S: WebState>(
     state: &S,
     viewer: &phab_policy::Viewer,
@@ -692,6 +706,9 @@ async fn dispatch<S: WebState>(
     rest: &str,
     request: RepositoryRequest,
 ) -> Result<Response, PageError> {
+    if default::is_catch_all(Some(rest)) {
+        return default::redirect_to_repository(state, viewer, prefix, identifier, &request).await;
+    }
     let uri = &request.uri;
     let query = request.query.as_deref();
     // PHP's routes end each action with a slash.
@@ -1018,6 +1035,38 @@ pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
         )
 }
 
+/// The routes of repository URIs: `/source/<short name>` and
+/// `/diffusion/<callsign or ID>`, without the slash (the catch-all), the
+/// repository home and the rest.
+pub(crate) fn repository_routes<S: WebState>() -> axum::Router<Arc<S>> {
+    use axum::routing;
+    axum::Router::new()
+        .route(
+            "/source/{short}",
+            routing::get(source_bare::<S>).post(source_bare::<S>),
+        )
+        .route(
+            "/source/{short}/",
+            routing::get(source_root::<S>).post(root_post),
+        )
+        .route(
+            "/source/{short}/{*rest}",
+            routing::get(source::<S>).post(source_post::<S>),
+        )
+        .route(
+            "/diffusion/{identifier}",
+            routing::get(diffusion_bare::<S>).post(diffusion_bare::<S>),
+        )
+        .route(
+            "/diffusion/{identifier}/",
+            routing::get(diffusion_root::<S>).post(root_post),
+        )
+        .route(
+            "/diffusion/{identifier}/{*rest}",
+            routing::get(diffusion::<S>).post(diffusion_post::<S>),
+        )
+}
+
 /// `GET /source/{short}/`.
 pub(crate) async fn source_root<S: WebState>(
     State(state): State<Arc<S>>,
@@ -1179,4 +1228,66 @@ pub(crate) async fn diffusion_post<S: WebState>(
         },
     )
     .await
+}
+
+/// `/source/{short}` and `/diffusion/{identifier}`, without the slash
+/// after the identifier: `DiffusionRepositoryDefaultController`.
+async fn bare<S: WebState>(
+    state: Arc<S>,
+    viewer: WebUser,
+    prefix: Prefix,
+    identifier: &str,
+    request: RepositoryRequest,
+) -> Result<Response, PageError> {
+    default::redirect_to_repository(state, viewer, prefix, identifier, &request).await
+}
+
+/// `GET` and `POST /source/{short}`.
+pub(crate) async fn source_bare<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(short): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+    method: axum::http::Method,
+) -> Result<Response, PageError> {
+    let request = bare_request(uri, headers, query, &method);
+    bare(state, viewer, Prefix::Source, &short, request).await
+}
+
+/// `GET` and `POST /diffusion/{identifier}`.
+pub(crate) async fn diffusion_bare<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(identifier): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+    method: axum::http::Method,
+) -> Result<Response, PageError> {
+    let request = bare_request(uri, headers, query, &method);
+    bare(state, viewer, Prefix::Diffusion, &identifier, request).await
+}
+
+/// `POST /source/{short}/` and `/diffusion/{identifier}/`: PHP's
+/// repository page, which Rust doesn't answer.
+pub(crate) async fn root_post() -> Response {
+    crate::fallback_response("a form post")
+}
+
+fn bare_request(
+    uri: Uri,
+    headers: HeaderMap,
+    query: Option<String>,
+    method: &axum::http::Method,
+) -> RepositoryRequest {
+    RepositoryRequest {
+        uri,
+        style: Style::from_headers(&headers),
+        headers,
+        query,
+        // Only whether it is a post matters.
+        body: (method == axum::http::Method::POST).then(Bytes::new),
+    }
 }

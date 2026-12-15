@@ -433,7 +433,8 @@ async fn home_and_policies(fixture: &Fixture) {
     // PHP no longer serves repositories (Bug 2077950): a Git client gets
     // the pages, and the repository's default controller the other paths.
     let response = get_with(fixture, "/diffusion/GIT/info/refs", ALICE, Some("git/2.43")).await;
-    check_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    check_eq!(response.status(), StatusCode::FOUND);
+    check_eq!(response.headers()[header::LOCATION], "/diffusion/GIT/");
     check_eq!(
         get_with(fixture, "/diffusion/GIT/", ALICE, Some("git/2.43"))
             .await
@@ -443,6 +444,69 @@ async fn home_and_policies(fixture: &Fixture) {
     fallback(fixture, "/diffusion/GIT/manage/uris/").await;
     fallback(fixture, "/diffusion/GIT/browse/master/?grep=Hello").await;
     fallback(fixture, "/diffusion/GIT/browse/master/README?view=raw").await;
+}
+
+/// `DiffusionRepositoryDefaultController`: the paths no other route takes
+/// redirect to the repository, after its canonical path.
+async fn catch_all(fixture: &Fixture) {
+    for (path, location) in [
+        ("/diffusion/GIT", "/diffusion/GIT/"),
+        ("/diffusion/1", "/diffusion/GIT/"),
+        ("/diffusion/1/foo", "/diffusion/GIT/foo"),
+        ("/diffusion/GIT/foo/bar", "/diffusion/GIT/"),
+        ("/diffusion/GIT/manage", "/diffusion/GIT/"),
+        ("/diffusion/GIT/edit/", "/diffusion/GIT/"),
+        ("/diffusion/GIT/edit/dangerous/", "/diffusion/GIT/"),
+        ("/diffusion/GIT/uri/credential/1/edit/", "/diffusion/GIT/"),
+        ("/diffusion/GIT/commit/ABC/", "/diffusion/GIT/"),
+        ("/diffusion/GIT/clone/x", "/diffusion/GIT/"),
+        ("/diffusion/7", "/source/slugged/"),
+        ("/source/slugged", "/source/slugged/"),
+        ("/source/slugged.git", "/source/slugged/"),
+        // The canonical path first, as PHP's `getCanonicalPath()`.
+        (
+            "/source/slugged.git/info/refs?service=git-upload-pack",
+            "/source/slugged/info/refs",
+        ),
+        ("/source/slugged/info/refs", "/source/slugged/"),
+        ("/source/GIT/x", "/diffusion/GIT/x"),
+        // Mercurial repositories redirect too.
+        ("/diffusion/HG", "/diffusion/HG/"),
+        ("/diffusion/HG/x", "/diffusion/HG/"),
+    ] {
+        let found = redirect(fixture, path).await;
+        check!(found == location, format!("{path}: {found}"));
+    }
+    check_eq!(
+        get(fixture, "/diffusion/SEC", ALICE).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    check_eq!(
+        get(fixture, "/diffusion/NOPE/x", ALICE).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    check_eq!(
+        get(fixture, "/source/nope.git", ALICE).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    // What PHP answers otherwise: Ajax requests (JSON), posts, paths nginx
+    // normalizes.
+    check_eq!(
+        fallback(fixture, "/diffusion/GIT/x?__ajax__=1").await,
+        "an Ajax request"
+    );
+    check_eq!(
+        fallback(fixture, "/diffusion/GIT/a%20b").await,
+        "a path nginx normalizes"
+    );
+    check_eq!(
+        fallback(fixture, "/diffusion/GIT/x/../y").await,
+        "a path nginx normalizes"
+    );
+    let response = post(fixture, "/diffusion/GIT/foo", "x=1").await;
+    check_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    let response = post(fixture, "/diffusion/GIT", "x=1").await;
+    check_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
 }
 
 async fn browse(fixture: &Fixture) {
@@ -1145,7 +1209,11 @@ async fn uris_refs_and_lint(fixture: &Fixture) {
     check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
     check_eq!(reason, "URIs with transactions");
     fallback(fixture, "/diffusion/GIT/uri/edit/100/").await;
-    fallback(fixture, "/diffusion/GIT/uri/view/x/").await;
+    // No route takes it: the catch-all's redirect.
+    check_eq!(
+        redirect(fixture, "/diffusion/GIT/uri/view/x/").await,
+        "/diffusion/GIT/"
+    );
 
     let page = self::page(fixture, "/diffusion/GIT/refs/master/", ALICE).await;
     check!(page.contains("Ref &#34;master&#34;"), page);
@@ -1403,19 +1471,20 @@ async fn edits(fixture: &Fixture) {
         let (status, ..) = answer(fixture, root_request(path, None, token)).await;
         check_eq!((path, status), (path, StatusCode::NOT_FOUND));
     }
-    // The dangerous and enormous changes dialogs went with hosting: PHP's
-    // repository default controller answers them.
+    // The dangerous and enormous changes dialogs went with hosting: the
+    // repository default controller redirects them, and leaves their posts
+    // to PHP.
     for path in [
         "/diffusion/GIT/edit/dangerous/",
         "/diffusion/GIT/edit/enormous/",
     ] {
-        let (status, reason, _) = answer(fixture, root_request(path, None, token)).await;
+        let (status, ..) = answer(fixture, root_request(path, None, token)).await;
+        check_eq!((path, status), (path, StatusCode::FOUND));
+        let (status, reason, _) =
+            answer(fixture, root_request(path, Some(&[("x", "1")]), token)).await;
         check_eq!(
             (status, reason),
-            (
-                StatusCode::MISDIRECTED_REQUEST,
-                "a Diffusion page not ported".to_owned()
-            )
+            (StatusCode::MISDIRECTED_REQUEST, "a form post".to_owned())
         );
     }
     let (status, reason, _) = answer(
@@ -1595,8 +1664,12 @@ async fn repository_form(fixture: &Fixture) {
     ];
     for (path, reason) in [
         (
-            "/diffusion/edit/1/page/limits/",
+            "/diffusion/edit/1/page/policies/",
             "the pages of the repository form whose fields Rust doesn't write",
+        ),
+        (
+            "/diffusion/edit/1/page/limits/",
+            "a form without one of its fields",
         ),
         ("/diffusion/edit/9/", "repositories which don't exist"),
     ] {
@@ -1660,6 +1733,181 @@ async fn repository_form(fixture: &Fixture) {
             "edits without effect".to_owned()
         )
     );
+}
+
+/// The Limits, Branches, Staging Area and Text Encoding pages of the
+/// repository form, as root.
+async fn repository_form_pages(fixture: &Fixture) {
+    let (_, _, page) = answer(fixture, root_request("/diffusion/edit/1/", None, "")).await;
+    let marker = "name=\"__csrf__\" value=\"";
+    let start = page.find(marker).expect("a CSRF token") + marker.len();
+    let token = &page[start..start + page[start..].find('"').unwrap()];
+    // The modern style has no template for them.
+    let (status, why, _) = answer(
+        fixture,
+        root_request("/diffusion/edit/1/page/branches/", None, ""),
+    )
+    .await;
+    check_eq!(
+        (status, why),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "the repository form's other pages in the modern style".to_owned()
+        )
+    );
+    let post = |path: &'static str, fields: Vec<(&'static str, &'static str)>| {
+        let token = token.to_owned();
+        async move {
+            let mut all = vec![("editEngine", "true")];
+            all.extend(fields);
+            send_with_base(fixture, root_request(path, Some(&all), &token)).await
+        }
+    };
+    let location = |response: &Response| {
+        response
+            .headers()
+            .get(header::LOCATION)
+            .map(|value| value.to_str().unwrap().to_owned())
+            .unwrap_or_default()
+    };
+    let response = post(
+        "/diffusion/edit/1/page/limits/",
+        vec![("copyTimeLimit", "900")],
+    )
+    .await;
+    check_eq!(response.status(), StatusCode::FOUND);
+    check_eq!(
+        location(&response),
+        "http://phabricator.test/diffusion/GIT/manage/limits/"
+    );
+    let response = post(
+        "/diffusion/edit/1/page/branches/",
+        vec![
+            ("defaultBranch", "main"),
+            ("fetchRefs", "refs/heads/*\nrefs/tags/*"),
+            ("permanentRefs", "main, release"),
+            ("trackOnly", ""),
+        ],
+    )
+    .await;
+    check_eq!(response.status(), StatusCode::FOUND);
+    check_eq!(
+        location(&response),
+        "http://phabricator.test/diffusion/GIT/manage/branches/"
+    );
+    let response = post(
+        "/diffusion/edit/1/page/encoding/",
+        vec![("encoding", "latin1")],
+    )
+    .await;
+    check_eq!(
+        location(&response),
+        "http://phabricator.test/diffusion/GIT/manage/basics/"
+    );
+    let response = post(
+        "/diffusion/edit/1/page/staging/",
+        vec![("stagingAreaURI", "https://stage.example.com/git.git")],
+    )
+    .await;
+    check_eq!(
+        location(&response),
+        "http://phabricator.test/diffusion/GIT/manage/staging/"
+    );
+    check_eq!(
+        lines(
+            fixture,
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue) AS line \
+             FROM `{ns}_repository`.repository_transaction \
+             WHERE objectPHID = 'PHID-REPO-git' AND transactionType IN ('limit.copy', \
+               'repo:default-branch', 'fetch-refs', 'repo:autoclose-only', \
+               'repo:track-only', 'repo:encoding', 'repo:staging-uri') ORDER BY id"
+        )
+        .await,
+        [
+            "limit.copy null 900",
+            "repo:default-branch null \"main\"",
+            "fetch-refs [] [\"refs\\/heads\\/*\",\"refs\\/tags\\/*\"]",
+            "repo:autoclose-only [] [\"main\",\"release\"]",
+            "repo:encoding null \"latin1\"",
+            "repo:staging-uri null \"https:\\/\\/stage.example.com\\/git.git\"",
+        ]
+    );
+    let details = lines(
+        fixture,
+        "SELECT details AS line FROM `{ns}_repository`.repository WHERE id = 1",
+    )
+    .await;
+    check!(
+        details[0].contains("\"limit.copy\":900")
+            && details[0].contains("\"close-commits-filter\":{\"main\":true,\"release\":true}")
+            && !details[0].contains("branch-filter"),
+        details[0]
+    );
+    // What PHP answers: validation errors, rules with functions, lists
+    // posted as arrays.
+    for (path, fields, reason) in [
+        (
+            "/diffusion/edit/1/page/limits/",
+            vec![("copyTimeLimit", "12abc")],
+            "the validation errors of time limits",
+        ),
+        (
+            "/diffusion/edit/1/page/limits/",
+            vec![("copyTimeLimit", "900")],
+            "edits without effect",
+        ),
+        (
+            "/diffusion/edit/1/page/encoding/",
+            vec![("encoding", "nonsense")],
+            "encodings Rust doesn't know",
+        ),
+        (
+            "/diffusion/edit/1/page/staging/",
+            vec![("stagingAreaURI", "file:///tmp/x")],
+            "staging URIs Rust doesn't check",
+        ),
+        (
+            "/diffusion/edit/1/page/branches/",
+            vec![
+                ("defaultBranch", "main"),
+                ("fetchRefs", "a:b"),
+                ("permanentRefs", ""),
+                ("trackOnly", ""),
+            ],
+            "the validation errors of fetch rules",
+        ),
+        (
+            "/diffusion/edit/1/page/branches/",
+            vec![
+                ("defaultBranch", "main"),
+                ("fetchRefs", ""),
+                ("permanentRefs", "regexp(/^r/)"),
+                ("trackOnly", ""),
+            ],
+            "ref rules with functions or integers",
+        ),
+        (
+            "/diffusion/edit/1/page/branches/",
+            vec![
+                ("defaultBranch", "main"),
+                ("fetchRefs[]", "a"),
+                ("permanentRefs", ""),
+                ("trackOnly", ""),
+            ],
+            "string lists posted as arrays",
+        ),
+    ] {
+        let response = post(path, fields).await;
+        let why = response
+            .headers()
+            .get(FALLBACK_HEADER)
+            .map(|value| value.to_str().unwrap().to_owned())
+            .unwrap_or_default();
+        check_eq!(
+            (response.status(), why),
+            (StatusCode::MISDIRECTED_REQUEST, reason.to_owned())
+        );
+    }
 }
 
 /// The commit edit form, as root.
@@ -1921,6 +2169,7 @@ async fn diffusion_pages() {
         return;
     };
     home_and_policies(&fixture).await;
+    catch_all(&fixture).await;
     browse(&fixture).await;
     history_and_refs(&fixture).await;
     commits(&fixture).await;
@@ -1935,6 +2184,7 @@ async fn diffusion_pages() {
     logs(&fixture).await;
     edits(&fixture).await;
     repository_form(&fixture).await;
+    repository_form_pages(&fixture).await;
     commit_edits(&fixture).await;
     identity_edits(&fixture).await;
     let Fixture {
