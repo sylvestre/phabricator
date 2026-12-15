@@ -4610,3 +4610,69 @@ scenarios), `parity/web-writes/` 709 / 380 / 0 (1089 scenarios), a verdict for e
 `cargo clippy --workspace --all-targets --all-features -- -D warnings` clean;
 `test-nginx-routing.sh` all ok. `PORT_INVENTORY.md`: `disable/`, `defaultcreate/`,
 `defaultedit/` and `save/` become Rust (web routes 65 → 69 Rust, 233 → 229 partial).
+
+## 2026-12-21 (auth and login)
+
+The `/auth/...`, `/login/...`, `/logout/` and `/emailverify/...` routes Mozilla users reach, in
+PHP's markup for the Phabricator style; every session, token, cookie and redirect written as PHP
+writes it, and what Rust can't reproduce exactly left to PHP (421) before anything is written:
+
+- **Logged-out chrome** (`phui/page.rs`, `Chrome::logged_out()`): the brand alone, no search, no
+  timezone or HTTPS checks; `policy.allow-public`, read-only hosts, translations and global
+  rendering settings go to PHP. `phui::views::Dialog` gets footers and dialogs without a cancel
+  button.
+- **Login page** (`/login/`, `/auth/start/`, `/auth/loggedout/`; `login/start.rs`,
+  `login/phabricator.rs`): PHP's page byte for byte, the BMO button form (OAuth state, `form-action`
+  CSP through `php_headers::add_form_action()`) and the administrators' password dialog. Fixed:
+  the authorize URI's scope is always `user:read` (`PhutilBMOAuthAdapter::getScope()`); Rust took
+  a `scope` parameter of the request. Logged-in visitors go home as in PHP.
+- **BMO callback** (`/auth/login/<pkey>/`, `login/provider.rs`): in the Phabricator style, the
+  chrome is loaded before the code is spent, and the errors after it are PHP's `renderErrorPage()`
+  (an error `PHUIInfoView` with its icon). BMO's own failures (code refused, profile failing) go to
+  PHP, which shows its exception page. The fake BMO (`docker/fake-bmo/server.py`) answers
+  `/oauth/access_token` and `/api/user/profile`.
+- **End of the login** (`/auth/validate/`, `/auth/finish/`, `login/finish.rs`): the cookie check's
+  failure pages in PHP's markup; the partial session made full and the `next_uri` redirect (local
+  URIs only).
+- **Logout** (`/logout/`, `login/logout.rs`), served without `PHAB_RUST_LOGIN`: the dialog as a
+  page and as the account menu's workflow dialog, the post (`logout` log row, session deleted,
+  cookie cleared, PHP's Ajax redirect in a workflow).
+- **One-time login links** (`/login/once/...`, `login/once.rs`, new): the dialogs of logged-out
+  visitors (invalid or spent links, bots and mailing lists, the confirmation), as
+  `willSendResponse()` makes pages of them (`logged_out_dialog_page()`); the post which logs in
+  stays PHP's.
+- **Email verification** (`/emailverify/<code>/`, `login/email_verify.rs`, new; served without
+  `PHAB_RUST_LOGIN`): the dialog page and the post verifying the address
+  (`phab_auth::email::verify()`, `email-verify` log row) for users whose account is email verified;
+  unverified accounts (PHP saves the user), logged-out, unapproved and disabled visitors go to PHP.
+- nginx routes the login page, the BMO callback, `/auth/validate/`, `/auth/finish/`,
+  `/login/once/...`, `/logout/` and `/emailverify/...` to Rust (with the `phab_ui` cookie); the
+  routes creating sessions still answer 421 without `PHAB_RUST_LOGIN=1`. Parity copies run with
+  `PHAB_RUST_LOGIN=1` (`parity-copy.sh deploy` recreates the container).
+- `web-write-parity.py`: scenarios with their own cookies (`"cookies"`, `{phsid:alice}`), `GET`
+  requests, a CSRF page per scenario, `Set-Cookie` headers compared (random values normalized),
+  `{oauth_state:<phcid>}`, `{session_key:<token>}` and `{weak_digest:<text>}` placeholders, and
+  normalizations of session keys, log rows' session digests, external accounts' secrets and
+  registration keys.
+
+Left to PHP: the must-verify roadblock (only with `auth.require-email-verification` or
+`auth.email-domains`, unset at Mozilla), `/login/email/`, MFA enrollment and the Phabricator
+style's MFA prompt (no factor providers on the dev stack), the admin pages of auth providers, MFA
+providers and auth messages (the guidance engine and the Auth navigation aren't ported),
+registration and account linking routes (not in nginx), invites, SSH keys, passwords.
+
+New corpora: `parity/web-writes/login-pages.json` (19), `login-bmo.json` (16), `login-finish.json`
+(13), `login-once.json` (16), `logout-alice.json` (9), `emailverify-alice.json` (12): 64 same, 21
+left to PHP, 0 DIFFERENT. `SECURITY_REVIEW.md`: "Ajouts du 21 décembre", four open questions.
+
+`Set-Cookie` headers are compared for the scenarios which send their own cookies only: compared
+everywhere, they showed that PHP's edit forms set the `phfrm` cookie (the last form used,
+`edit-engine/search.profilemenu` in `menu-workflows.json`) and Rust's don't — a difference left
+for the owners of those forms.
+
+`parity-all.sh fab50 fab51 fab52`: `parity/writes/` 846 / 107 / 0 (953 scenarios, verdicts ==
+scenarios), `parity/web-writes/` 836 / 410 / 0 (1246, verdicts == scenarios; `menu-workflows`
+rerun alone after the cookie comparison was limited, 37 / 8 / 0). `phab-web` and `phab-auth` tests
+with MySQL pass; `cargo +nightly fmt --check` and `cargo clippy --workspace --all-targets -- -D
+warnings` clean; `test-nginx-routing.sh` all ok. Totals of `PORT_INVENTORY.md`: web routes
+partial 231 → 240, ported, not routed 13 → 6, not ported 59 → 57.
