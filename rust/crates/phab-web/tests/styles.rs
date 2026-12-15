@@ -6867,12 +6867,12 @@ async fn refused_revision_forms_render_phps_dialogs() {
 }
 
 #[tokio::test]
-async fn unwritten_dialogs_of_posts_go_to_php_by_default() {
+async fn edit_engine_dialogs_of_posts_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
     };
-    // A dialog without its Phabricator-style rendering, drawn before any
-    // write, is PHP's even for a post.
+    // A post which draws a dialog without writing: the builtin form is
+    // already editable. PHP's dialog, as a page.
     test_db
         .execute(
             "INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
@@ -6888,9 +6888,16 @@ async fn unwritten_dialogs_of_posts_go_to_php_by_default() {
         &[],
     )
     .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "a page without its Phabricator style"
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-phab-style"], "phabricator");
+    let page = text(response).await;
+    assert!(
+        page.contains("This form configuration is already editable."),
+        "{page}"
+    );
+    assert!(
+        page.contains("href=\"/transactions/editengine/differential.revision/\""),
+        "{page}"
     );
     test_db.drop_databases().await;
 }

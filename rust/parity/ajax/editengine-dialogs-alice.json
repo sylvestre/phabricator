@@ -1,0 +1,56 @@
+[
+ {
+  "name": "alice opens the disable dialog of the builtin revision form (left to PHP)",
+  "path": "/transactions/editengine/differential.revision/disable/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "alice opens the save dialog of the saved builtin revision form",
+  "path": "/transactions/editengine/differential.revision/save/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "alice opens the save dialog of the builtin files form",
+  "path": "/transactions/editengine/files.file/save/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "alice opens the sort dialog of revision create forms (left to PHP)",
+  "path": "/transactions/editengine/differential.revision/sort/create/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "alice opens the reorder dialog of revision form 2 (left to PHP)",
+  "path": "/transactions/editengine/differential.revision/reorder/2/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "alice opens the lock dialog of the builtin files form (left to PHP)",
+  "path": "/transactions/editengine/files.file/lock/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ }
+]

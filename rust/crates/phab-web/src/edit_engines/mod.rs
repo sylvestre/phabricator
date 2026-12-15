@@ -12,6 +12,7 @@
 //! `PhabricatorEditEngineConfigurationEditor` ([`editor`]).
 
 mod editor;
+mod fields;
 mod forms;
 
 pub(crate) use forms::{
@@ -43,6 +44,8 @@ const APPLICATION: &str = "PhabricatorTransactionsApplication";
 /// A configurable `PhabricatorEditEngine` (`isEngineConfigurable()`).
 pub(crate) struct Engine {
     pub(crate) key: &'static str,
+    /// `getEngineName()`.
+    pub(crate) name: &'static str,
     /// `getSummaryHeader()`.
     header: &'static str,
     /// `getSummaryText()`.
@@ -59,6 +62,7 @@ pub(crate) const ENGINES: [Engine; 5] = [
     // DifferentialRevisionEditEngine
     Engine {
         key: "differential.revision",
+        name: "Revisions",
         header: "Configure Revision Forms",
         text: "Configure creation and editing revision forms in Differential.",
         application: "PhabricatorDifferentialApplication",
@@ -67,6 +71,7 @@ pub(crate) const ENGINES: [Engine; 5] = [
     // PhabricatorCalendarEventEditEngine
     Engine {
         key: "calendar.event",
+        name: "Calendar Events",
         header: "Configure Calendar Event Forms",
         text: "Configure how users create and edit events.",
         application: "PhabricatorCalendarApplication",
@@ -75,6 +80,7 @@ pub(crate) const ENGINES: [Engine; 5] = [
     // PhabricatorEditEngineConfigurationEditEngine
     Engine {
         key: "transactions.editengine.config",
+        name: "Edit Configurations",
         header: "Configure Forms for Configuring Forms",
         text: "Change how forms in other applications are created and edited. Advanced!",
         application: APPLICATION,
@@ -83,6 +89,7 @@ pub(crate) const ENGINES: [Engine; 5] = [
     // PhabricatorFileEditEngine
     Engine {
         key: "files.file",
+        name: "Files",
         header: "Configure Files Forms",
         text: "Configure creation and editing forms in Files.",
         application: "PhabricatorFilesApplication",
@@ -91,6 +98,7 @@ pub(crate) const ENGINES: [Engine; 5] = [
     // PhabricatorProjectEditEngine
     Engine {
         key: "projects.project",
+        name: "Projects",
         header: "Configure Project Forms",
         text: "Configure forms for creating projects.",
         application: "PhabricatorProjectApplication",

@@ -9,8 +9,8 @@
 //     < rust/scripts/generate-catalogs.php \
 //     > rust/crates/phab-web/catalog/applications.json
 //
-// with "applications", "config", "conduit", "storage" or "herald" as the
-// argument.
+// with "applications", "config", "conduit", "storage", "herald" or
+// "editengine" as the argument.
 
 $which = isset($argv[1]) ? $argv[1] : null;
 $root = '/app/phabricator';
@@ -307,6 +307,60 @@ function catalog_herald() {
   return $out;
 }
 
+// The fields of the configurable edit engines the Rust pages serve, as
+// `getFieldsForConfig()` builds them for a form without locks, order,
+// defaults or preamble, and the configuration they depend on (the Rust
+// pages leave the forms to PHP when it differs).
+function catalog_editengine() {
+  $viewer = head(id(new PhabricatorPeopleQuery())
+    ->setViewer(PhabricatorUser::getOmnipotentUser())
+    ->withIsAdmin(true)
+    ->needUserSettings(true)
+    ->execute());
+  $keys = array(
+    'differential.fields',
+    'merge.conflict.enabled',
+    'projects.fields',
+    'projects.custom-field-definitions',
+    'projects.subtypes',
+  );
+  $config = array();
+  foreach ($keys as $key) {
+    $config[$key] = PhabricatorEnv::getEnvConfig($key);
+  }
+  $engines = array();
+  $engine_keys = array(
+    'differential.revision',
+    'transactions.editengine.config',
+    'files.file',
+    'projects.project',
+  );
+  foreach ($engine_keys as $engine_key) {
+    $engine = PhabricatorEditEngine::getByKey($viewer, $engine_key)
+      ->setViewer($viewer);
+    $form = PhabricatorEditEngineConfiguration::initializeNewConfiguration(
+      $viewer,
+      $engine);
+    $fields = array();
+    foreach ($engine->getFieldsForConfig($form) as $field) {
+      $fields[] = array(
+        'key' => $field->getKey(),
+        'label' => catalog_string($field->getLabel()),
+        'form' => (bool)$field->getIsFormField(),
+        'reorderable' => (bool)$field->getIsReorderable(),
+        'lockable' => (bool)$field->getIsLockable(),
+        'hidden' => (bool)$field->getIsHidden(),
+        'locked' => (bool)$field->getIsLocked(),
+      );
+    }
+    $engines[$engine_key] = $fields;
+  }
+  return array(
+    'config' => $config,
+    'engines' => $engines,
+  );
+}
+
 switch ($which) {
   case 'applications':
     $data = catalog_applications();
@@ -323,8 +377,11 @@ switch ($which) {
   case 'herald':
     echo id(new PhutilJSON())->encodeFormatted(catalog_herald());
     exit(0);
+  case 'editengine':
+    echo id(new PhutilJSON())->encodeFormatted(catalog_editengine());
+    exit(0);
   default:
-    fwrite(STDERR, "usage: generate-catalogs.php applications|config|conduit|storage|herald\n");
+    fwrite(STDERR, "usage: generate-catalogs.php applications|config|conduit|storage|herald|editengine\n");
     exit(1);
 }
 echo id(new PhutilJSON())->encodeAsList($data);

@@ -455,6 +455,8 @@ check "editing portal items goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$
 check "builtin project items go to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/project/1/item/builtin/project.manage/"
 check "editing forms goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/transactions/editengine/differential.revision/edit/2/"
 check "disabling forms goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/transactions/editengine/differential.revision/disable/default/"
+check "the dialogs of form pages go to Rust" "rust" -X POST -d '__wflow__=true' -b "$optin" "$site/transactions/editengine/differential.revision/reorder/2/"
+check "form dialogs Rust leaves are replayed with their body" "php /transactions/editengine/differential.revision/lock/2/ __wflow__=fallback" -X POST -d '__wflow__=fallback' -b "$optin" "$site/transactions/editengine/differential.revision/lock/2/"
 check "form subtypes go to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/transactions/editengine/projects.project/subtype/default/"
 check "form field defaults go to PHP" "php /transactions/editengine/differential.revision/defaults/default/ x=1" -X POST -d 'x=1' -b "$optin" "$site/transactions/editengine/differential.revision/defaults/default/"
 check "the switch always goes to Rust" "rust /rust-ui/on?next=/D1" "$site/rust-ui/on?next=/D1"

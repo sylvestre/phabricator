@@ -1,0 +1,308 @@
+[
+ {
+  "name": "the disable dialog of differential.revision form 2",
+  "path": "/transactions/editengine/differential.revision/disable/2/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the disable dialog of differential.revision form default",
+  "path": "/transactions/editengine/differential.revision/disable/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the disable dialog of files.file form default",
+  "path": "/transactions/editengine/files.file/disable/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the defaultcreate dialog of differential.revision form 2",
+  "path": "/transactions/editengine/differential.revision/defaultcreate/2/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the defaultcreate dialog of differential.revision form default",
+  "path": "/transactions/editengine/differential.revision/defaultcreate/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the defaultcreate dialog of files.file form default",
+  "path": "/transactions/editengine/files.file/defaultcreate/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the defaultedit dialog of differential.revision form 2",
+  "path": "/transactions/editengine/differential.revision/defaultedit/2/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the defaultedit dialog of differential.revision form default",
+  "path": "/transactions/editengine/differential.revision/defaultedit/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the defaultedit dialog of files.file form default",
+  "path": "/transactions/editengine/files.file/defaultedit/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the save dialog of the builtin files form",
+  "path": "/transactions/editengine/files.file/save/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the save dialog of the saved builtin revision form (already editable)",
+  "path": "/transactions/editengine/differential.revision/save/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the save dialog of revision form 2 (already editable)",
+  "path": "/transactions/editengine/differential.revision/save/2/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the sort dialog of differential.revision create forms",
+  "path": "/transactions/editengine/differential.revision/sort/create/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the sort dialog of differential.revision edit forms",
+  "path": "/transactions/editengine/differential.revision/sort/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the sort dialog of transactions.editengine.config create forms",
+  "path": "/transactions/editengine/transactions.editengine.config/sort/create/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the sort dialog of transactions.editengine.config edit forms",
+  "path": "/transactions/editengine/transactions.editengine.config/sort/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the sort dialog of files forms (left to PHP)",
+  "path": "/transactions/editengine/files.file/sort/create/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the reorder dialog of differential.revision form 2",
+  "path": "/transactions/editengine/differential.revision/reorder/2/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the reorder dialog of differential.revision form default",
+  "path": "/transactions/editengine/differential.revision/reorder/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the reorder dialog of files.file form default",
+  "path": "/transactions/editengine/files.file/reorder/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the reorder dialog of transactions.editengine.config form default",
+  "path": "/transactions/editengine/transactions.editengine.config/reorder/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the reorder dialog of projects.project form default",
+  "path": "/transactions/editengine/projects.project/reorder/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the reorder dialog of an unknown form (left to PHP)",
+  "path": "/transactions/editengine/differential.revision/reorder/999/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the reorder dialog of a calendar form (left to PHP)",
+  "path": "/transactions/editengine/calendar.event/reorder/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the lock dialog of differential.revision form 2",
+  "path": "/transactions/editengine/differential.revision/lock/2/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the lock dialog of differential.revision form default",
+  "path": "/transactions/editengine/differential.revision/lock/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the lock dialog of files.file form default",
+  "path": "/transactions/editengine/files.file/lock/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the lock dialog of transactions.editengine.config form default",
+  "path": "/transactions/editengine/transactions.editengine.config/lock/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the lock dialog of projects.project form default",
+  "path": "/transactions/editengine/projects.project/lock/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the lock dialog of an unknown form (left to PHP)",
+  "path": "/transactions/editengine/differential.revision/lock/999/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the lock dialog of a calendar form (left to PHP)",
+  "path": "/transactions/editengine/calendar.event/lock/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the disable dialog of a form not loaded (left to PHP)",
+  "path": "/transactions/editengine/differential.revision/disable/999/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the subtype dialog of the builtin project form",
+  "path": "/transactions/editengine/projects.project/subtype/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the subtype dialog of a revision form (left to PHP)",
+  "path": "/transactions/editengine/differential.revision/subtype/2/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ }
+]

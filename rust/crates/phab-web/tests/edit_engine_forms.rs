@@ -39,6 +39,7 @@ const DATABASES: &[&str] = &[
     "search",
     "application",
     "project",
+    "cache",
 ];
 
 struct State {
@@ -286,10 +287,14 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
             .status(),
         StatusCode::NOT_FOUND
     );
-    for path in ["defaults/1/", "reorder/1/", "lock/1/"] {
+    assert_eq!(
+        fallback_reason(&get(&test_db, BOB, &format!("{BASE}/defaults/1/")).await),
+        "the fields of the engine"
+    );
+    for path in ["reorder/1/", "lock/1/"] {
         assert_eq!(
             fallback_reason(&get(&test_db, BOB, &format!("{BASE}/{path}")).await),
-            "the fields of the engine",
+            "the field dialogs in the modern style",
             "{path}"
         );
     }
@@ -455,6 +460,109 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
     )
     .await;
     assert_eq!(tasks, ["8"]);
+
+    test_db.drop_databases().await;
+}
+
+/// A workflow request (`JX.Workflow`) as `user`: the dialog it opens, or
+/// with `form` its form's post, with a valid CSRF token unless `csrf`
+/// gives one.
+async fn workflow(
+    test_db: &TestDatabase,
+    (user, cookie): (&str, &str),
+    path: &str,
+    (form, csrf, pairs): (bool, Option<&str>, &[(&str, &str)]),
+) -> Response {
+    let token = csrf_token(test_db, user).await;
+    let mut all = vec![
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+    ];
+    if form {
+        all.push(("__form__", "1"));
+        all.push(("__csrf__", csrf.unwrap_or(&token)));
+    }
+    all.extend_from_slice(pairs);
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(&all)
+        .finish();
+    let request = Request::post(path)
+        .header(header::COOKIE, cookie)
+        .header(header::HOST, "phabricator.test")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    send(test_db, request).await
+}
+
+#[tokio::test]
+async fn edit_engine_dialogs_answer_workflow_requests() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let open = (false, None, &[][..]);
+
+    // The dialogs the form's page opens.
+    let response = workflow(&test_db, BOB, &format!("{BASE}/disable/1/"), open).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_of(response).await;
+    assert!(body.starts_with("for (;;);{\"error\":null"), "{body}");
+    assert!(body.contains("Disable this form?"), "{body}");
+    assert!(body.contains("aphront-dialog-view-standalone"), "{body}");
+    let body = body_of(workflow(&test_db, BOB, &format!("{BASE}/reorder/1/"), open).await).await;
+    assert!(body.contains("Reorder Fields"), "{body}");
+    assert!(body.contains("phui-oi-grippable"), "{body}");
+    assert!(body.contains("editengine-reorder-fields"), "{body}");
+    // The fixed fields aren't listed, the preamble's instructions neither.
+    assert!(body.contains("value=\\\"title, author, summary"), "{body}");
+    assert!(!body.contains("config.preamble"), "{body}");
+    let body = body_of(workflow(&test_db, BOB, &format!("{BASE}/lock/1/"), open).await).await;
+    assert!(body.contains("Lock \\/ Hide Fields"), "{body}");
+    assert!(body.contains("locks[title]"), "{body}");
+    let body = body_of(workflow(&test_db, BOB, &format!("{BASE}/sort/edit/"), open).await).await;
+    assert!(body.contains("editengine-form-config"), "{body}");
+    // Alice can't see form 1: PHP's refusal.
+    assert_eq!(
+        fallback_reason(&workflow(&test_db, ALICE, &format!("{BASE}/disable/1/"), open).await),
+        "the refusals of an edit engine dialog"
+    );
+
+    // The posts of the dialogs' forms.
+    let response = workflow(
+        &test_db,
+        BOB,
+        &format!("{BASE}/lock/1/"),
+        (true, Some("nope"), &[("locks[title]", "locked")]),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
+    let response = workflow(
+        &test_db,
+        BOB,
+        &format!("{BASE}/lock/1/"),
+        (true, None, &[("locks[title]", "locked")]),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_of(response).await,
+        "for (;;);{\"error\":null,\"payload\":{\"redirect\":\"http:\\/\\/phabricator.test\\/\
+         transactions\\/editengine\\/differential.revision\\/view\\/1\\/\",\"close\":null}}"
+    );
+    let response = workflow(
+        &test_db,
+        BOB,
+        &format!("{BASE}/disable/1/"),
+        (true, None, &[]),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        forms(&test_db).await,
+        ["1 differential.revision - Security admin 1 0 1 0 0 \
+          {\"preamble\":\"Careful.\",\"locks\":{\"title\":\"locked\"}}"]
+    );
 
     test_db.drop_databases().await;
 }

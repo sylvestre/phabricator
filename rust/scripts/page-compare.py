@@ -593,7 +593,21 @@ ADMIN_PAGES = HERALD_EDIT_PAGES + ["/people/query/approval/"] + [
     # The subtype dialog of the builtin project form, and the 404 of an
     # engine without subtypes.
     "/transactions/editengine/projects.project/subtype/default/",
-    "/transactions/editengine/differential.revision/subtype/default/"]
+    "/transactions/editengine/differential.revision/subtype/default/",
+    # The dialogs of the forms' pages, as pages: the toggles, the save
+    # dialog (already editable, or making the builtin form editable), the
+    # order of the forms and of the fields, and the locks.
+    "/transactions/editengine/differential.revision/disable/2/",
+    "/transactions/editengine/differential.revision/defaultcreate/default/",
+    "/transactions/editengine/files.file/defaultedit/default/",
+    "/transactions/editengine/differential.revision/save/default/",
+    "/transactions/editengine/files.file/save/default/",
+    "/transactions/editengine/differential.revision/sort/create/",
+    "/transactions/editengine/transactions.editengine.config/sort/edit/",
+    "/transactions/editengine/differential.revision/reorder/2/",
+    "/transactions/editengine/projects.project/reorder/default/",
+    "/transactions/editengine/differential.revision/lock/default/",
+    "/transactions/editengine/files.file/lock/default/"]
 
 # Stories whose comment was edited or removed after PHP first rendered
 # them (on a copy, through PHP's comment edit and remove controllers):
