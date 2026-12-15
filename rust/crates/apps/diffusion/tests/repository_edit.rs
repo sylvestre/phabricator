@@ -331,7 +331,10 @@ async fn edits_repositories() {
             json!(1),
             json!([{"type": "description", "value": "Ask @alice"}]),
         ),
-        edit(json!(1), json!([{"type": "defaultBranch", "value": "dev"}])),
+        edit(
+            json!(1),
+            json!([{"type": "symbolLanguages", "value": ["c"]}]),
+        ),
         json!({"transactions": [{"type": "name", "value": "New"}]}),
     ] {
         let response = call(&context, params.clone()).await;

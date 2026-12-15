@@ -7,11 +7,17 @@
 //!
 //! Ported edit types: `name`, `callsign`, `shortName`, `description`
 //! (without mentions, references or files, which add transactions),
-//! `status` and `publish`, once each. Left to PHP: creating repositories,
-//! the other types (policies, projects, refs, limits, symbols...), empty
-//! names, repositories the viewer can't see or edit (PHP raises policy
-//! exceptions), repositories served by a cluster or without a local path,
-//! edits without effect, and several validation errors at once.
+//! `status`, `publish`, `encoding` (the encodings `mb_convert_encoding()`
+//! is known to accept), `defaultBranch`, `fetchRefs`, `permanentRefs` and
+//! `trackOnly` (rules without functions or regular expressions, which PHP
+//! compiles, and which aren't integers, which PHP's arrays key as
+//! integers), `stagingAreaURI` (plain `http`, `https` and `git` URIs) and
+//! `copyTimeLimit`, once each. Left to PHP: creating repositories, the
+//! other types (policies, projects, symbols...), empty names, repositories
+//! the viewer can't see or edit (PHP raises policy exceptions),
+//! repositories served by a cluster or without a local path, edits
+//! without effect, the validation errors of the new types, and several
+//! validation errors at once.
 
 use phab_app_differential::repository;
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
@@ -41,6 +47,41 @@ enum Change {
     Description(String),
     Status(String),
     Publish(bool),
+    Encoding(String),
+    DefaultBranch(String),
+    /// `fetch-refs`, `repo:autoclose-only` or `repo:track-only`.
+    Refs(RefList, Vec<String>),
+    StagingUri(String),
+    CopyTimeLimit(String),
+}
+
+/// The ref lists of the Branches page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RefList {
+    /// `fetch-refs`: the `fetch-rules` detail, a list.
+    Fetch,
+    /// `repo:autoclose-only`: the keys of `close-commits-filter`.
+    Permanent,
+    /// `repo:track-only`: the keys of `branch-filter`.
+    TrackOnly,
+}
+
+impl RefList {
+    fn transaction(self) -> &'static str {
+        match self {
+            Self::Fetch => "fetch-refs",
+            Self::Permanent => "repo:autoclose-only",
+            Self::TrackOnly => "repo:track-only",
+        }
+    }
+
+    fn detail(self) -> &'static str {
+        match self {
+            Self::Fetch => "fetch-rules",
+            Self::Permanent => "close-commits-filter",
+            Self::TrackOnly => "branch-filter",
+        }
+    }
 }
 
 /// The transactions of the request, as the edit types build them.
@@ -63,6 +104,15 @@ fn changes(request: &ApiRequest<'_>, raw: &[RawTransaction]) -> Result<Vec<Chang
                 "publish" => {
                     Change::Publish(edit::boolean(kind, &xaction.value, request.strictly_typed)?)
                 }
+                "encoding" => Change::Encoding(text()?),
+                "defaultBranch" => Change::DefaultBranch(text()?),
+                "fetchRefs" => Change::Refs(RefList::Fetch, edit::string_list(&xaction.value)?),
+                "permanentRefs" => {
+                    Change::Refs(RefList::Permanent, edit::string_list(&xaction.value)?)
+                }
+                "trackOnly" => Change::Refs(RefList::TrackOnly, edit::string_list(&xaction.value)?),
+                "stagingAreaURI" => Change::StagingUri(text()?),
+                "copyTimeLimit" => Change::CopyTimeLimit(text()?),
                 _ => return Err(unsupported("transactions not ported")),
             })
         })
@@ -292,6 +342,204 @@ fn optional(value: Option<&str>) -> Value {
     value.map_or(Value::Null, |text| json!(text))
 }
 
+/// Encodings `mb_convert_encoding()` accepts (checked on PHP's image),
+/// matched without case; `phutil_utf8_convert()` doesn't convert UTF-8 to
+/// itself whatever the hyphens.
+const ENCODINGS: [&str; 8] = [
+    "ISO-8859-1",
+    "ISO-8859-15",
+    "WINDOWS-1252",
+    "CP1252",
+    "ASCII",
+    "SHIFT_JIS",
+    "EUC-JP",
+    "LATIN1",
+];
+
+/// Whether Rust knows that `PhabricatorRepositoryEncodingTransaction`
+/// accepts `encoding` (`phutil_utf8_convert('.', $encoding, 'UTF-8')`
+/// doesn't throw).
+fn encoding_is_known(encoding: &str) -> bool {
+    encoding.is_empty()
+        || encoding.replace('-', "").eq_ignore_ascii_case("UTF8")
+        || ENCODINGS
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(encoding))
+}
+
+/// Whether `text` is an integer PHP keys an array with (`"12"`, `"-3"`,
+/// `"0"`): such rules turn into integers through `array_keys()`.
+fn is_integer_key(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (digits == "0" || !digits.starts_with('0'))
+        && !(text.starts_with('-') && digits == "0")
+}
+
+/// The rules of a ref list as `generateOldValue()` reads them: the list of
+/// `fetch-rules`, the keys of the filters.
+fn old_rules(details: &Map<String, Value>, list: RefList) -> Result<Vec<Value>, MethodError> {
+    let unsupported_rules = || unsupported("ref rules PHP stores differently");
+    match (list, details.get(list.detail())) {
+        (_, None) => Ok(Vec::new()),
+        (RefList::Fetch, Some(Value::Array(rules))) => Ok(rules.clone()),
+        (_, Some(Value::Array(rules))) if rules.is_empty() => Ok(Vec::new()),
+        (RefList::Permanent | RefList::TrackOnly, Some(Value::Object(rules))) => {
+            if rules.keys().any(|key| is_integer_key(key)) {
+                return Err(unsupported_rules());
+            }
+            Ok(rules.keys().map(|key| json!(key)).collect())
+        }
+        _ => Err(unsupported_rules()),
+    }
+}
+
+/// `validateRefList()` and the fetch rules' validation, for the rules
+/// Rust checks: none with a function (`regexp(...)`, which PHP compiles),
+/// none an integer.
+fn check_rules(list: RefList, rules: &[String]) -> Result<(), MethodError> {
+    for rule in rules {
+        if rule.contains('(') || is_integer_key(rule) {
+            return Err(unsupported("ref rules with functions or integers"));
+        }
+        if list == RefList::Fetch && (rule.is_empty() || rule.contains(':')) {
+            return Err(unsupported("the validation errors of fetch rules"));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `PhabricatorRepository::assertValidRemoteURI()` accepts `uri`,
+/// for the URIs Rust reads as `PhutilURI` does: `http`, `https` or `git`,
+/// a plain host and port, and a plain path.
+fn is_plain_remote_uri(uri: &str) -> bool {
+    let Some((protocol, rest)) = uri.split_once("://") else {
+        return false;
+    };
+    if !matches!(protocol, "http" | "https" | "git") {
+        return false;
+    }
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (host, port) = authority.split_once(':').unwrap_or((authority, ""));
+    !host.is_empty()
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b".-".contains(&byte))
+        && port.bytes().all(|byte| byte.is_ascii_digit())
+        && !(port.is_empty() && authority.contains(':'))
+        && path
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/._~-".contains(&byte))
+}
+
+/// `PhabricatorRepositoryCopyTimeLimitTransaction`: the validation of the
+/// raw value (`^\d+\z` or empty), then `generateNewValue()` (`null` for
+/// empty and zero, else `(int)`).
+fn copy_time_limit(value: &str) -> Result<Value, MethodError> {
+    if value.is_empty() {
+        return Ok(Value::Null);
+    }
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(unsupported("the validation errors of time limits"));
+    }
+    if value.len() > 18 {
+        return Err(unsupported("time limits beyond PHP's integers"));
+    }
+    let limit: i64 = value
+        .parse()
+        .map_err(|_| unsupported("time limits beyond PHP's integers"))?;
+    Ok(if limit == 0 {
+        Value::Null
+    } else {
+        json!(limit)
+    })
+}
+
+/// The transaction of a change to one of the repository's details
+/// (publishing, and the fields of the Limits, Branches, Staging Area and
+/// Text Encoding pages), applied to `edited`.
+fn plan_detail(
+    row: &Row,
+    edited: &mut Row,
+    change: Change,
+) -> Result<(&'static str, Value, Value), MethodError> {
+    Ok(match change {
+        Change::Publish(publish) => {
+            let disabled = row
+                .details
+                .get("herald-disabled")
+                .is_some_and(php::is_truthy);
+            edited
+                .details
+                .insert("herald-disabled".to_owned(), json!(i64::from(!publish)));
+            (
+                "repo:notify",
+                json!(i64::from(!disabled)),
+                json!(i64::from(publish)),
+            )
+        }
+        Change::Encoding(encoding) => {
+            if !encoding_is_known(&encoding) {
+                return Err(unsupported("encodings Rust doesn't know"));
+            }
+            let old = row.details.get("encoding").cloned();
+            edited
+                .details
+                .insert("encoding".to_owned(), json!(encoding));
+            ("repo:encoding", old.unwrap_or(Value::Null), json!(encoding))
+        }
+        Change::DefaultBranch(branch) => {
+            let old = row.details.get("default-branch").cloned();
+            edited
+                .details
+                .insert("default-branch".to_owned(), json!(branch));
+            (
+                "repo:default-branch",
+                old.unwrap_or(Value::Null),
+                json!(branch),
+            )
+        }
+        Change::Refs(list, rules) => {
+            check_rules(list, &rules)?;
+            let old = old_rules(&row.details, list)?;
+            let stored = match list {
+                RefList::Fetch => json!(rules),
+                // `array_fill_keys($rules, true)`.
+                RefList::Permanent | RefList::TrackOnly => {
+                    let mut filter = Map::new();
+                    for rule in &rules {
+                        filter.entry(rule.clone()).or_insert(json!(true));
+                    }
+                    if filter.is_empty() {
+                        json!([])
+                    } else {
+                        Value::Object(filter)
+                    }
+                }
+            };
+            edited.details.insert(list.detail().to_owned(), stored);
+            (list.transaction(), Value::Array(old), json!(rules))
+        }
+        Change::StagingUri(uri) => {
+            let old = row.details.get("staging-uri").cloned();
+            let unchanged = old.as_ref().and_then(Value::as_str) == Some(uri.as_str());
+            if !uri.is_empty() && !unchanged && !is_plain_remote_uri(&uri) {
+                return Err(unsupported("staging URIs Rust doesn't check"));
+            }
+            edited.details.insert("staging-uri".to_owned(), json!(uri));
+            ("repo:staging-uri", old.unwrap_or(Value::Null), json!(uri))
+        }
+        Change::CopyTimeLimit(limit) => {
+            let new = copy_time_limit(&limit)?;
+            let old = row.details.get("limit.copy").cloned();
+            edited.details.insert("limit.copy".to_owned(), new.clone());
+            ("limit.copy", old.unwrap_or(Value::Null), new)
+        }
+        _ => return Err(unsupported("transactions not ported")),
+    })
+}
+
 /// The values of the transactions, the repository as they leave it, and
 /// the validation errors.
 async fn plan(
@@ -379,20 +627,7 @@ async fn plan(
                     json!(status),
                 )
             }
-            Change::Publish(publish) => {
-                let disabled = row
-                    .details
-                    .get("herald-disabled")
-                    .is_some_and(php::is_truthy);
-                edited
-                    .details
-                    .insert("herald-disabled".to_owned(), json!(i64::from(!publish)));
-                (
-                    "repo:notify",
-                    json!(i64::from(!disabled)),
-                    json!(i64::from(publish)),
-                )
-            }
+            other => plan_detail(row, &mut edited, other)?,
         };
         let planned = Planned::new(PhidType::REPOSITORY, kind, (old, new));
         if !planned.has_effect() {
@@ -562,6 +797,37 @@ mod tests {
                 "{slug}"
             );
         }
+    }
+
+    #[test]
+    fn reads_time_limits_like_php() {
+        assert_eq!(copy_time_limit("").ok(), Some(Value::Null));
+        assert_eq!(copy_time_limit("0").ok(), Some(Value::Null));
+        assert_eq!(copy_time_limit("007").ok(), Some(json!(7)));
+        assert_eq!(copy_time_limit("900").ok(), Some(json!(900)));
+        for value in ["abc", "12abc", " 12", "-5", "1e3", "9999999999999999999"] {
+            assert!(copy_time_limit(value).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn knows_integer_keys_and_plain_uris() {
+        for key in ["0", "12", "-3"] {
+            assert!(is_integer_key(key), "{key}");
+        }
+        for key in ["012", "-0", "a1", "", "master", "1.5"] {
+            assert!(!is_integer_key(key), "{key}");
+        }
+        assert!(is_plain_remote_uri("https://stage.example.com/parity.git"));
+        assert!(is_plain_remote_uri("git://host:9418/a"));
+        assert!(!is_plain_remote_uri("file:///tmp/x"));
+        assert!(!is_plain_remote_uri("ssh://host/x"));
+        assert!(!is_plain_remote_uri("https://user@host/x"));
+        assert!(!is_plain_remote_uri("https://host:/x"));
+        assert!(!is_plain_remote_uri(" https://host/x"));
+        assert!(encoding_is_known("utf-8"));
+        assert!(encoding_is_known("iso-8859-1"));
+        assert!(!encoding_is_known("nonsense"));
     }
 
     #[test]

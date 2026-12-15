@@ -3000,6 +3000,23 @@ async fn repository_history_renders_in_both_styles() {
         ],
     )
     .await;
+    // The revisions of a commit, after its author.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-CMIT-merge', 32, 'PHID-DREV-one', 1, 0)",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/history/master/",
+        &[
+            "<div class=\"fuel-map-name\">Revisions</div>",
+            "<div class=\"fuel-handle-list-item-cell fuel-handle-list-item-handle\"><a \
+             href=\"/D1\" class=\"phui-handle\">D1: One &lt;b&gt;</a></div>",
+        ],
+    )
+    .await;
     // One list per commit, the day's header on the first one only.
     let page = text(get(&test_db, "/diffusion/1/history/master/", Some(ALICE)).await).await;
     assert_eq!(page.matches("phui-oi-list-header").count(), 1);
@@ -3007,12 +3024,22 @@ async fn repository_history_renders_in_both_styles() {
         page.matches("diffusion-commit-graph-content-cell").count(),
         5
     );
+    // A path's history: the path's links, no graph.
+    let page = text(get(&test_db, "/diffusion/1/history/master/dir/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(
+            "<a href=\"/diffusion/1/history/master/\">R1</a><span \
+             class=\"phui-header-divider\">/</span>dir</span>"
+        ),
+        "{page}"
+    );
+    assert!(!page.contains("diffusion-commit-graph-path-cell"), "{page}");
+    assert!(page.contains("phui-oi-list-header"), "{page}");
     for (path, reason) in [
         (
             "/diffusion/1/history/master/?offset=100",
             "query parameters",
         ),
-        ("/diffusion/1/history/master/dir/", "the history of a path"),
         (
             "/diffusion/1/history/master/;v1",
             "the history of a symbolic commit",
@@ -3133,6 +3160,34 @@ World</p></div></div></div>"#;
     test_db.drop_databases().await;
 }
 
+/// The revision of the commit `hash`: "Differential Revision", with the
+/// revision's link; a second revision goes to PHP.
+async fn commit_revisions_render(test_db: &TestDatabase, hash: &str) {
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-CMIT-delete', 32, 'PHID-DREV-one', 1, 0)",
+        )
+        .await;
+    assert_page_contains(
+        test_db,
+        &format!("/R1:{hash}"),
+        &[
+            "Differential Revision </dt><dd class=\"phui-property-list-value\"><a href=\"/D1\" \
+             class=\"phui-handle\">D1: One &lt;b&gt;</a> </dd>",
+        ],
+    )
+    .await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-CMIT-delete', 32, 'PHID-DREV-two', 2, 0)",
+        )
+        .await;
+    let response = get(test_db, &format!("/R1:{hash}"), Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "commits with several revisions");
+}
+
 #[tokio::test]
 async fn commit_pages_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
@@ -3212,9 +3267,11 @@ async fn commit_pages_render_in_the_phabricator_style() {
         let response = get(&test_db, &path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    commit_revisions_render(&test_db, hash).await;
     test_db
         .execute(
-            "UPDATE `{ns}_repository`.repository_commit SET auditStatus = 'needs-audit' \
+            "DELETE FROM `{ns}_repository`.edge WHERE src = 'PHID-CMIT-delete'; \
+             UPDATE `{ns}_repository`.repository_commit SET auditStatus = 'needs-audit' \
              WHERE id = 14",
         )
         .await;

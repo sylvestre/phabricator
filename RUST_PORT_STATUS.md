@@ -4314,6 +4314,119 @@ the totals of `PORT_INVENTORY.md` are unchanged.
 - The 2 DIFFERENT are `remarkup-previews.json`'s "remarkuppreview: a navigation sequence" and "navigation sequences and icons" as admin; rerun alone on the same copy both are the same (a first-request effect on a fresh copy).
 - Herald, settings, flags and spaces (2026-12-19) merged after this run, on its own copies 838 / 107 / 0 and 556 / 341 / 0.
 
+## 2026-12-19 (profile menus)
+
+The writes of `PhabricatorProfileMenuEngine` on the home menu, the favorites and the project
+menus (`/home/menu/...`, `/favorites/menu/...`, `/project/<id>/item/...`) as Mozilla's users
+reach them: from PHP's "Configure Menu" page, whose actions are workflow links and whose
+drag-and-drop reordering is a `JX.Workflow` post.
+
+- **Workflow answers** (`crates/phab-web/src/workflow.rs`, new): PHP's
+  `PhabricatorController::willSendResponse()` for Ajax requests. A dialog becomes the
+  `AphrontAjaxResponse` of the standalone dialog (`{"dialog": ...}`, the
+  `aphront-dialog-view-standalone` class, metadata in the request's `__metablock__`), a redirect
+  `{"redirect": <absolute URI>, "close": null}`, both with the resources the controller required
+  (the project menus' navigation requires `people-picture-menu-item-css` before any action).
+  `validate_csrf()` reads `__csrf__`, or the `X-Phabricator-Csrf` header `JX.Request` sends when
+  it is empty, as `validateCSRF()` does.
+- **Hiding and pinning** (`profile_menu/writes.rs`): the dialogs of workflow requests as PHP's JSON
+  and the posts which submit them answered with the redirect's JSON; the dialogs of other requests
+  in the Phabricator style as PHP's page (the controller's crumbs: Home, Favorites, or Projects and
+  the project). A post without `__form__` shows the dialog, as `isFormPost()` does (it was a 421).
+- **Reordering**: PHP's drag-and-drop post (no form, the token in the header), answered with the
+  redirect's JSON.
+- **Item forms** (`profile_menu/forms.rs`): the posts of the form as PHP's dialog (workflow), with
+  the redirect's JSON and the submit cookie; the dialog itself stays PHP's.
+- **Motivators** (`profile_menu/motivator.rs`): the home menu's `PhabricatorMotivatorProfileMenuItem`
+  in every menu Rust draws (its name, "Cat Facts" with `selectFact()`'s fact of the day in PHP's
+  default time zone as its tooltip), and its form (`new/{global|custom}/motivator/`, `edit/<id>/`:
+  the source, whose default is always null as PHP's select field has no value). Menus with
+  motivators no longer go to PHP.
+- `web-write-parity.py`: scenarios may `omit` the default `__form__` and `__csrf__` fields and send
+  the token as `X-Phabricator-Csrf` (`csrf_header`), to post as `JX.Workflow` does; Rust's Ajax
+  answers carry `X-Phab-Style: phabricator`, so their JSON is compared with PHP's, CSRF tokens aside.
+
+Left to PHP: invalid CSRF tokens (PHP's exception), Quicksand requests, the dialog of an item form
+and its validation errors, workflow requests ending in a 404, portals' workflow requests and
+Phabricator-style dialogs (outside this step), menus with items not ported (user profile items,
+forms other than the default project and repository ones, configured forms). Not started:
+posted comments of `/file/thread/` (they need a `PhabricatorFileEditor` with mentions, subscribers,
+drafts and the publish task, and the file timeline's comment events) and `/transactions/showolder/`
+for objects other than revisions.
+
+New corpora: `parity/web-writes/menu-workflows.json` (45 scenarios, admin) and
+`menu-workflows-alice.json` (16, alice): 37 same and 8 left to PHP, and 13 same and 3 left to
+PHP (the 404s, invalid tokens, Quicksand, the item form's dialog). `menu-items.json`'s Ajax reorder,
+a 421 before, is now Rust's (same): 16/5, `menu-items-alice` 5/2, `menu-item-forms` 14/7,
+`menu-item-forms-alice` 4/2, none DIFFERENT.
+
+`parity-all.sh fab90 fab91 fab92` (135 corpora): `parity/writes/` 838 same, 107 left to PHP,
+0 DIFFERENT of 945 (`herald-actions`' known race, "Herald subscribes dave with a comment on D50",
+same on its rerun, 48/0/0); `parity/web-writes/` 594 same, 346 left to PHP, 0 DIFFERENT of 940;
+verdicts == scenarios. `test-nginx-routing.sh`: 355 ok (no route changed).
+
+Merged with the integration branch (Herald, settings, flags, spaces; Harbormaster and search):
+the two `workflow.rs` are one module. Both batches share `csrf_token()` (`__csrf__`, or the
+`X-Phabricator-Csrf` header when it is empty as PHP's `empty()` reads it, `"0"` included),
+`validate_csrf()`/`has_valid_csrf()`, and `resources()`, which checks before any write what the
+answer needs (not Quicksand, `__ajax__`, an English viewer with the default postprocessor, a
+numeric `__metablock__`, the Celerity map, the base URI); `dialog()`/`redirect()` answer with the
+dialog's resources, `dialog_in()`/`redirect_in()` with the controller's (the menus' navigation).
+The menus' Ajax posts now make these checks before writing. `web-write-parity.py` keeps both
+null-field dropping and `omit`/`csrf_header`. On fresh copies, `parity-all.sh fab90 fab91 fab92`:
+`parity/writes/` 838 / 107 / 0 (945), `parity/web-writes/` 674 / 361 / 0 (1035), verdicts ==
+scenarios, no rerun needed; both batches' corpora unchanged (`menu-workflows` 37 / 8 / 0,
+`-alice` 13 / 3 / 0, `menu-items` 16 / 5 / 0, `flags-alice` 10 / 4 / 0, `herald-rules`
+18 / 3 / 0, `spaces` 7 / 8 / 0). `phab-web`: 570 tests pass; workspace clippy -D warnings and
+fmt clean; `test-nginx-routing.sh` 360 ok.
+
+--all-targets --all-features -- -D warnings` clean; 
+
+## 2026-12-19 (Diffusion): the repository catch-all, the repository form's other pages, revisions of commits, the history of a path
+
+Each step was checked with its tests, page comparisons and write corpora (no difference):
+
+- **The `/{repo}[/*]` catch-all** (`diffusion/default.rs`, `DiffusionRepositoryDefaultController`):
+  every `/source/<short>…` and `/diffusion/<callsign or id>…` URI none of PHP's Diffusion routes
+  match (the routes of the repository submap replayed by `is_catch_all()`, and by a negative
+  lookahead in `rust-web.conf` so nginx sends only those to Rust) redirects to the repository's
+  page after `loadDiffusionContext()` (404, policies, the canonical redirect first), byte for
+  byte, Git's `info/refs` included when the HTTP clone handler isn't reached. Left to PHP: posts,
+  Ajax requests (`__…__` parameters: PHP answers JSON), and paths nginx would normalize for PHP
+  (`%`, `//`, dot segments, control bytes).
+- **The repository form's Limits, Branches, Staging Area and Text Encoding pages**
+  (`diffusion/repository_form.rs`, `repository_edit.rs`): `/diffusion/edit/<id>/page/<page>/`
+  in the Phabricator style (PHP's page byte for byte) and their posts, through the Rust editor's
+  new transactions `limit.copy`, `repo:default-branch`, `fetch-refs`, `repo:permanent-refs`,
+  `repo:track-only`, `repo:staging-uri`, `repo:encoding` (also new `diffusion.repository.edit`
+  types). Left to PHP: the modern style of these pages, the Policies, Extensions and Symbols
+  pages, ref rules with `regexp(…)`/integer keys, unknown encodings, staging URIs with
+  credentials or other schemes, values posted as arrays, edits without effect and PHP's
+  validation errors.
+- **Revisions of commits**: the "Differential Revision" property of the commit page and the
+  "Revisions" map of history and comparison items (`commit_list::revision_items()`), for the
+  revisions the viewer sees. Left to PHP: commits with several revisions or a revision the
+  viewer can't see (commit page).
+- **The history of a path** (`history_page.rs`): the path's links as header and no graph, as
+  `DiffusionHistoryController` for a path.
+
+New scenarios: `parity/web-writes/diffusion-repository-form-pages.json` (37) and `-alice.json`
+(2); page comparison entries `CATCH_ALL_PAGES`, the form pages in `ADMIN_PAGES`, path histories
+in `IMPORTED_DIFFUSION_PAGES` (all "same" on `fab50`, R2 imported for the latter, as alice, bob
+and emilio for revisions). `SECURITY_REVIEW.md`: "Ajouts du 19 décembre".
+
+`parity-all.sh fab50 fab51 fab52`, same / left to PHP / different:
+
+| corpus | before | after |
+|---|---|---|
+| `web-writes/diffusion-repository-form-pages` | (new) | 20 / 17 / 0 |
+| `web-writes/diffusion-repository-form-pages-alice` | (new) | 0 / 2 / 0 |
+| `web-writes/diffusion-repository-form` | 8 / 14 / 0 | 9 / 13 / 0 (Limits now in Rust) |
+
+Totals, a verdict for every scenario: `parity/writes/` 839 / 106 / 0 (945);
+`parity/web-writes/` 561 / 357 / 0 (918). Tests of `phab-web`, `phab-app-diffusion` and
+`phab-server` with MySQL: 675 passed; `cargo +nightly fmt --check` and clippy `-D warnings` clean;
+
 ## 2026-12-20 (Files)
 
 Routes of Files which were partial or not routed, picked by what Mozilla users reach first, each

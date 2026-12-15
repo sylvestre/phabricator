@@ -1,28 +1,34 @@
 //! The edit form of repositories (`/diffusion/edit/<id>/[page/<page>/]`,
 //! `DiffusionRepositoryEditController`, the form of
 //! `DiffusionRepositoryEditEngine` through
-//! `PhabricatorEditEngine::buildEditResponse()`), for its Basics page: the
-//! default page (`head_key()` of the engine's pages) and `page/basics/`.
+//! `PhabricatorEditEngine::buildEditResponse()`), for its Basics page (the
+//! default page, `head_key()` of the engine's pages, and `page/basics/`)
+//! and the Limits, Branches, Staging Area and Text Encoding pages.
 //!
-//! The page's fields are `name`, `callsign`, `shortName`, the remarkup
-//! `description` and the `projectPHIDs` tokenizer ("Tags", with its
-//! `.initial` values). The post runs the Rust `diffusion.repository.edit`
-//! editor ([`phab_app_diffusion::repository_edit::apply_form`]) with a web
+//! Basics has `name`, `callsign`, `shortName`, the remarkup `description`
+//! and the `projectPHIDs` tokenizer ("Tags", with its `.initial` values);
+//! Limits `copyTimeLimit`; Branches `defaultBranch` and the string lists
+//! `fetchRefs`, `permanentRefs` and `trackOnly` (textareas, one rule per
+//! line, read with `getStrList()`), the last with its deprecation warning;
+//! Staging Area its instructions and `stagingAreaURI`; Text Encoding
+//! `encoding`. The post runs the Rust `diffusion.repository.edit` editor
+//! ([`phab_app_diffusion::repository_edit::apply_form`]) with a web
 //! content source, the transactions in the order of PHP's fields; PHP's
 //! editor drops those without effect (`setContinueOnNoEffect()`), as the
-//! Rust one does. Saving redirects to the Basics panel as the engine saw
-//! it before the edit (its pages are built first), with the `phfrm`
-//! cookie of `newEditResponse()`.
+//! Rust one does. Saving redirects to the page's panel (Basics for Text
+//! Encoding) as the engine saw it before the edit (its pages are built
+//! first), with the `phfrm` cookie of `newEditResponse()`.
 //!
 //! The Phabricator style is PHP's page byte for byte: crumbs, a box
 //! without the "Configure Form" button (`isEngineConfigurable()` is
-//! false) and the form. The modern style has its own template, which posts
-//! the same fields (the tags as hidden inputs, unchanged).
+//! false) and the form. The modern style has its own template for Basics,
+//! which posts the same fields (the tags as hidden inputs, unchanged); the
+//! other pages go to PHP in the modern style.
 //!
 //! Left to PHP (`421`, before writing): creating repositories (no ID), the
-//! other pages (Limits, Policies, Branches, Text Encoding, Extensions,
-//! Symbols, Staging Area: the Rust editor doesn't write their
-//! transactions), the edit actions and form keys, forms with parameters,
+//! other pages (Policies, Extensions, Symbols: the Rust editor doesn't
+//! write their transactions), lists posted as arrays (`fetchRefs[]`),
+//! rule lists with characters beyond ASCII, the edit actions and form keys, forms with parameters,
 //! repositories the viewer can't see or edit (PHP's 404 and policy
 //! exception), workflow (Ajax) requests, invalid CSRF tokens, posts which
 //! aren't edit form posts or lack a field, description metadata other
@@ -61,8 +67,64 @@ use crate::{project_edit, revision_edit, revision_edit_page, web_edit};
 const SUBMIT_COOKIE: &str = "phfrm";
 /// `getEditEngineSubmitKey()`.
 const SUBMIT_KEY: &str = "edit-engine/diffusion.repository";
-/// The page Rust serves: the first of the engine's pages.
+/// The first of the engine's pages.
 const BASICS: &str = "basics";
+
+/// A page of the engine Rust serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FormPage {
+    Basics,
+    Limits,
+    Branches,
+    Staging,
+    Encoding,
+}
+
+impl FormPage {
+    /// The page of `page/<key>/`.
+    fn from_key(key: &str) -> Option<Self> {
+        Some(match key {
+            BASICS => Self::Basics,
+            "limits" => Self::Limits,
+            "branches" => Self::Branches,
+            "staging" => Self::Staging,
+            "encoding" => Self::Encoding,
+            _ => return None,
+        })
+    }
+
+    /// The management panel of the page's view URI.
+    fn panel(self) -> &'static str {
+        match self {
+            Self::Basics | Self::Encoding => BASICS,
+            Self::Limits => "limits",
+            Self::Branches => "branches",
+            Self::Staging => "staging",
+        }
+    }
+}
+
+/// The deprecation warning of "Track Only" (`setControlInstructions()`),
+/// as remarkup renders it.
+const TRACK_ONLY_WARNING: &str = "<div class=\"remarkup-warning\"><span \
+     class=\"remarkup-note-word\">WARNING:</span> The &quot;Track Only&quot; feature is \
+     deprecated. Use &quot;Fetch Refs&quot; and &quot;Permanent Refs&quot; instead. This \
+     feature will be removed in a future version of this software.</div>";
+
+/// The instructions of "Staging Area URI", as remarkup renders them.
+const STAGING_INSTRUCTIONS: &str = "<p>To make it easier to run integration tests and \
+     builds on code under review, you can configure a <strong>Staging Area</strong>. When \
+     <tt class=\"remarkup-monospaced\">arc</tt> creates a diff, it will push a copy of the \
+     changes to the configured staging area with a corresponding tag.</p>\n\n<div \
+     class=\"remarkup-important\"><span class=\"remarkup-note-word\">IMPORTANT:</span> This \
+     feature is new, experimental, and not supported. Use it at your own risk.</div>";
+
+/// The string list fields of the Branches page, in order.
+const REF_LISTS: [(&str, &str); 3] = [
+    ("fetchRefs", "Fetch Refs"),
+    ("permanentRefs", "Permanent Refs"),
+    ("trackOnly", "Track Only"),
+];
 /// The tags tokenizer's key and edit type.
 const TAGS: (&str, &str) = ("projectPHIDs", "projects");
 
@@ -155,7 +217,7 @@ pub(crate) async fn edit_default<S: WebState>(
     respond(
         state.as_ref(),
         &viewer,
-        &id,
+        (&id, FormPage::Basics),
         (method, style, uri, headers, body),
     )
     .await
@@ -176,15 +238,15 @@ pub(crate) async fn edit_page<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    if page != BASICS {
+    let Some(page) = FormPage::from_key(&page) else {
         return Err(PageError::Fallback(
             "the pages of the repository form whose fields Rust doesn't write",
         ));
-    }
+    };
     respond(
         state.as_ref(),
         &viewer,
-        &id,
+        (&id, page),
         (method, style, uri, headers, body),
     )
     .await
@@ -194,7 +256,7 @@ pub(crate) async fn edit_page<S: WebState>(
 async fn respond<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    id: &str,
+    (id, page): (&str, FormPage),
     (method, style, uri, headers, body): (Method, Style, Uri, HeaderMap, Bytes),
 ) -> Result<Response, PageError> {
     if uri.query().is_some_and(|query| !query.is_empty()) {
@@ -202,16 +264,21 @@ async fn respond<S: WebState>(
     }
     let repository = editable(state, viewer, id).await?;
     let current = tags(state, &repository).await?;
-    // The Basics panel, as the engine's pages saw it before the edit.
-    let panel = format!("{}manage/{BASICS}/", repository.uri());
+    // The page's panel, as the engine's pages saw it before the edit.
+    let panel = format!("{}manage/{}/", repository.uri(), page.panel());
     let request = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
     if !request.is_post() {
+        if page != FormPage::Basics && style != Style::Phabricator {
+            return Err(PageError::Fallback(
+                "the repository form's other pages in the modern style",
+            ));
+        }
         if style == Style::Phabricator {
             return render(
                 state,
                 viewer,
                 &headers,
-                (&repository, &uri, &panel),
+                (&repository, &uri, &panel, page),
                 current,
             )
             .await;
@@ -236,7 +303,10 @@ async fn respond<S: WebState>(
         // PHP shows the form again.
         return Err(PageError::Fallback("posts which aren't edit form posts"));
     }
-    let transactions = transactions(&request, &current)?;
+    let transactions = match page {
+        FormPage::Basics => transactions(&request, &current)?,
+        _ => page_transactions(&request, page)?,
+    };
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
@@ -290,23 +360,213 @@ fn transactions(request: &LoginRequest, current: &[String]) -> Result<Vec<Value>
     Ok(transactions)
 }
 
+/// The editor's transactions for the posted fields of a page other than
+/// Basics, in the order of PHP's fields.
+fn page_transactions(request: &LoginRequest, page: FormPage) -> Result<Vec<Value>, PageError> {
+    let field = |name: &str| {
+        request
+            .str(name)
+            .map(str::to_owned)
+            .ok_or(PageError::Fallback("a form without one of its fields"))
+    };
+    let text = |name: &str| -> Result<Value, PageError> {
+        Ok(json!({"type": name, "value": field(name)?}))
+    };
+    Ok(match page {
+        FormPage::Basics => Vec::new(),
+        FormPage::Limits => vec![text("copyTimeLimit")?],
+        FormPage::Staging => vec![text("stagingAreaURI")?],
+        FormPage::Encoding => vec![text("encoding")?],
+        FormPage::Branches => {
+            let mut transactions = vec![text("defaultBranch")?];
+            for (name, _) in REF_LISTS {
+                // `AphrontStringListHTTPParameterType`: `getArr()` first.
+                if !request.array(name).is_empty() {
+                    return Err(PageError::Fallback("string lists posted as arrays"));
+                }
+                transactions.push(json!({"type": name, "value": str_list(&field(name)?)?}));
+            }
+            transactions
+        }
+    })
+}
+
+/// `getStrList()`: the text split on `[\s,]+`, without empty parts.
+fn str_list(text: &str) -> Result<Vec<String>, PageError> {
+    if !text.is_ascii() {
+        return Err(PageError::Fallback("string lists beyond ASCII"));
+    }
+    Ok(text
+        .split([' ', '\t', '\n', '\x0B', '\x0C', '\r', ','])
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// A detail as a text control shows it: strings as they are, numbers
+/// printed, nothing for `null`.
+fn detail_text(repository: &Repository, key: &str) -> Result<Option<String>, PageError> {
+    match repository.detail(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(Value::Number(number)) if number.is_i64() => Ok(Some(number.to_string())),
+        Some(_) => Err(PageError::Fallback("repository details Rust can't show")),
+    }
+}
+
+/// The rules of a ref list as the textarea shows them
+/// (`implode("\n", ...)`): the list of `fetch-rules`, the keys of the
+/// filters.
+fn rules_text(repository: &Repository, name: &str) -> Result<String, PageError> {
+    let unknown = || PageError::Fallback("ref rules Rust can't show");
+    let rules: Vec<String> = match (
+        name,
+        repository.detail(match name {
+            "fetchRefs" => "fetch-rules",
+            "permanentRefs" => "close-commits-filter",
+            _ => "branch-filter",
+        }),
+    ) {
+        (_, None) => Vec::new(),
+        ("fetchRefs", Some(Value::Array(rules))) => rules
+            .iter()
+            .map(|rule| rule.as_str().map(str::to_owned))
+            .collect::<Option<_>>()
+            .ok_or_else(unknown)?,
+        (_, Some(Value::Array(rules))) if rules.is_empty() => Vec::new(),
+        ("permanentRefs" | "trackOnly", Some(Value::Object(rules))) => {
+            rules.keys().cloned().collect()
+        }
+        _ => return Err(unknown()),
+    };
+    Ok(rules.join("\n"))
+}
+
+/// The controls of a page other than Basics.
+fn page_controls(repository: &Repository, page: FormPage) -> Result<Vec<Control>, PageError> {
+    let text = |label: &str, name: &str, key: &str| -> Result<Control, PageError> {
+        Ok(Control::EditText {
+            label: label.to_owned(),
+            name: name.to_owned(),
+            value: detail_text(repository, key)?,
+            required: false,
+            caption: None,
+        })
+    };
+    let mut controls = Vec::new();
+    match page {
+        FormPage::Basics => {}
+        FormPage::Limits => {
+            controls.push(text("Clone/Fetch Timeout", "copyTimeLimit", "limit.copy")?);
+        }
+        FormPage::Encoding => controls.push(text("Text Encoding", "encoding", "encoding")?),
+        FormPage::Staging => {
+            controls.push(Control::Instructions(STAGING_INSTRUCTIONS.to_owned()));
+            controls.push(text("Staging Area URI", "stagingAreaURI", "staging-uri")?);
+        }
+        FormPage::Branches => {
+            controls.push(text("Default Branch", "defaultBranch", "default-branch")?);
+            for (name, label) in REF_LISTS {
+                if name == "trackOnly" {
+                    controls.push(Control::Instructions(TRACK_ONLY_WARNING.to_owned()));
+                }
+                controls.push(Control::TextArea {
+                    label: label.to_owned(),
+                    name: Some(name.to_owned()),
+                    value: rules_text(repository, name)?,
+                    height: None,
+                    read_only: false,
+                    sigil: None,
+                });
+            }
+        }
+    }
+    Ok(controls)
+}
+
 /// The form in the Phabricator style.
 async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
-    (repository, uri, panel): (&Repository, &Uri, &str),
+    (repository, uri, panel, page): (&Repository, &Uri, &str, FormPage),
     current: Vec<String>,
 ) -> Result<Response, PageError> {
     let config = state.config();
-    let chunk_threshold = phab_app_files::storage::Engines::from_config(config)
+    let mut controls = if page == FormPage::Basics {
+        basics_controls(state, viewer, repository, current).await?
+    } else {
+        page_controls(repository, page)?
+    };
+    controls.push(Control::SubmitCancel {
+        value: "Save Changes".to_owned(),
+        cancel_uri: panel.to_owned(),
+    });
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let heading = format!("Edit Repository: {}", repository.name);
+    let mut form_box = ObjectBox::new();
+    form_box.header = Some(Header::new(heading.clone()));
+    form_box.background = Some("phui-box-white-config".to_owned());
+    let user_name = viewer.user.user_name.clone();
+    let csrf = viewer.csrf_token.clone();
+    // `buildEditForm()`: the form posts to the request's path.
+    let action = uri.path().to_owned();
+    form_box.children = Box::new(move |resources: &mut Resources| {
+        crate::phui::form::form_view_with(
+            resources,
+            &csrf,
+            &user_name,
+            Some(&action),
+            &[("editEngine", "true")],
+            &controls,
+        )
+    });
+    let footer = form_box.render(&mut resources);
+    let body = crate::phui::views::two_column_without_header(&mut resources, &footer);
+    let diffusion = &super::search::DIFFUSION;
+    let view = page::Page {
+        title: heading,
+        application: diffusion,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: diffusion.name.to_owned(),
+                href: Some("/diffusion/".to_owned()),
+                icon: Some(diffusion.icon.to_owned()),
+            },
+            Crumb {
+                name: repository.display_name(),
+                href: Some(panel.to_owned()),
+                icon: None,
+            },
+            Crumb {
+                name: "Edit".to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: None,
+        application_menu: Vec::new(),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, config, &view, &body, headers)?;
+    Ok(page::html_response(config, headers, state.now(), html))
+}
+
+/// The controls of the Basics page.
+async fn basics_controls<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    repository: &Repository,
+    current: Vec<String>,
+) -> Result<Vec<Control>, PageError> {
+    let chunk_threshold = phab_app_files::storage::Engines::from_config(state.config())
         .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
         .chunk_threshold();
     let tokens = revision_edit_page::tokens(state, viewer, &current).await?;
-    let chrome = Chrome::load(state, viewer, headers).await?;
-
-    let mut resources = Resources::new(0);
-    let controls = vec![
+    Ok(vec![
         Control::EditText {
             label: "Name".to_owned(),
             name: "name".to_owned(),
@@ -344,58 +604,5 @@ async fn render<S: WebState>(
             limit: None,
             initial: current,
         },
-        Control::SubmitCancel {
-            value: "Save Changes".to_owned(),
-            cancel_uri: panel.to_owned(),
-        },
-    ];
-    let heading = format!("Edit Repository: {}", repository.name);
-    let mut form_box = ObjectBox::new();
-    form_box.header = Some(Header::new(heading.clone()));
-    form_box.background = Some("phui-box-white-config".to_owned());
-    let user_name = viewer.user.user_name.clone();
-    let csrf = viewer.csrf_token.clone();
-    // `buildEditForm()`: the form posts to the request's path.
-    let action = uri.path().to_owned();
-    form_box.children = Box::new(move |resources: &mut Resources| {
-        crate::phui::form::form_view_with(
-            resources,
-            &csrf,
-            &user_name,
-            Some(&action),
-            &[("editEngine", "true")],
-            &controls,
-        )
-    });
-    let footer = form_box.render(&mut resources);
-    let body = crate::phui::views::two_column_without_header(&mut resources, &footer);
-    let diffusion = &super::search::DIFFUSION;
-    let page = page::Page {
-        title: heading,
-        application: diffusion,
-        crumb_actions: Vec::new(),
-        crumbs: vec![
-            Crumb {
-                name: diffusion.name.to_owned(),
-                href: Some("/diffusion/".to_owned()),
-                icon: Some(diffusion.icon.to_owned()),
-            },
-            Crumb {
-                name: repository.display_name(),
-                href: Some(panel.to_owned()),
-                icon: None,
-            },
-            Crumb {
-                name: "Edit".to_owned(),
-                href: None,
-                icon: None,
-            },
-        ],
-        crumbs_border: true,
-        nav: None,
-        application_menu: Vec::new(),
-        classes: Vec::new(),
-    };
-    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
-    Ok(page::html_response(config, headers, state.now(), html))
+    ])
 }

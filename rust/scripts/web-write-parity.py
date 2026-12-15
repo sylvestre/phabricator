@@ -16,8 +16,13 @@ the stack and copy it from the browser). A scenario posts one form:
 
 `fields` are the form's fields; a list or an object is sent JSON-encoded
 (as `editengine.actions` is), a null drops the field. `__form__` and a
-`__csrf__` token are added unless the scenario gives its own or drops
-them. The token comes from the `__csrf__`
+`__csrf__` token are added unless the scenario gives its own, drops them
+or names them in `omit`. With `"csrf_header": true`, the token goes in
+the `X-Phabricator-Csrf` header too, as `JX.Request` sends it: a workflow
+request (`JX.Workflow`) is a scenario with `"__wflow__": "true",
+"__ajax__": "true", "__metablock__": "1"` in its fields, without
+`__form__` and `__csrf__` when it opens a dialog or reorders, with them
+when it submits one. The token comes from the `__csrf__`
 input of `--csrf-page`, fetched from PHP before the first snapshot. `{D3}`
 in a path, a field or a field's name is the PHID of revision D3, `{@alice}`
 the PHID of user alice. A scenario with `files` (a field name mapped to
@@ -264,6 +269,8 @@ def form_body(scenario, token):
                 "?" + urllib.parse.urlencode(fields),
                 [f"X-Phabricator-Csrf: {token}"])
     fields = {"__form__": "1", "__csrf__": token}
+    for key in scenario.get("omit", []):
+        fields.pop(key, None)
     for key, value in scenario.get("fields", {}).items():
         if value is None:
             # A field the request doesn't have, like the `__form__` of the
@@ -357,10 +364,19 @@ def phabricator_style(headers):
                for line in headers)
 
 
+def extra_headers(scenario, token):
+    """The headers the scenario adds: the CSRF header of Ajax requests."""
+    if scenario.get("csrf_header"):
+        return [f"X-Phabricator-Csrf: {token}"]
+    return []
+
+
 def post(side, scenario, phsid, token):
     """The status, the Location and the page of the answer, and whether
     it is in the Phabricator style."""
     content_type, body, query, extra = form_body(scenario, token)
+    extra += [line for line in extra_headers(scenario, token)
+              if line not in extra]
     path = expand(scenario["path"]) + query
     if side == "php":
         command = ["curl", "-s", "-D", "-",

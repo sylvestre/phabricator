@@ -13,7 +13,8 @@
 //! leave it: abbreviated hashes shorter than 12 characters (PHP resolves
 //! them through Git), query strings (`?diff=`, `?show_all=`), Bugtraq links,
 //! ambiguous, unimported, unreachable or unpublished commits, commits
-//! with audits or an audit status, with revisions, reverts, a reviewer,
+//! with audits or an audit status, with several revisions or one the
+//! viewer can't see, reverts, a reviewer,
 //! projects, comments or other transactions, authors and committers who
 //! aren't users, empty commits and commits of more than 100 paths, moves
 //! and copies, more than 50 merged commits, and the viewer's paths panel
@@ -178,6 +179,8 @@ struct Facts {
     author: Phid,
     committer: Option<Phid>,
     author_epoch: i64,
+    /// The handle of the commit's revision, if any.
+    revision: Option<Handle>,
 }
 
 impl Facts {
@@ -256,11 +259,37 @@ async fn load<S: WebState>(
         None,
     )
     .await?;
-    if !related.is_empty() {
-        return Err(PageError::Fallback(
-            "commits with revisions, reverts or projects",
-        ));
+    if related
+        .iter()
+        .any(|edge| edge.edge_type != edges::COMMIT_HAS_REVISION)
+    {
+        return Err(PageError::Fallback("commits with reverts or projects"));
     }
+    // "Differential Revision": the first revision's link
+    // (`renderLink()`), which the viewer must see.
+    let revision = match related.as_slice() {
+        [] => None,
+        [edge] => {
+            let handles = crate::harbormaster::load_handles(
+                state,
+                &crate::harbormaster::Scope::new(state, viewer),
+                std::slice::from_ref(&edge.dst),
+            )
+            .await?;
+            let handle = handles
+                .get(&edge.dst)
+                .filter(|handle| handle.uri.is_some())
+                .ok_or(PageError::Fallback("revisions the viewer can't see"))?;
+            Some(Handle {
+                phid: edge.dst.clone(),
+                name: handle.full_name.clone(),
+                uri: handle.uri.clone().unwrap_or_default(),
+                closed: handle.closed,
+                is_user: false,
+            })
+        }
+        _ => return Err(PageError::Fallback("commits with several revisions")),
+    };
     let transactions = transactions(state, &commit).await?;
 
     // `loadCommitState()`: a failure is an error PHP shows.
@@ -410,6 +439,7 @@ async fn load<S: WebState>(
         author,
         committer,
         author_epoch,
+        revision,
     })
 }
 
@@ -491,6 +521,12 @@ fn details_box(
         });
     }
     properties.push(("Provenance", layout::status_list(resources, &provenance)));
+    if let Some(revision) = &facts.revision {
+        properties.push((
+            "Differential Revision",
+            crate::hovercard::handle_link(resources, revision, false),
+        ));
+    }
     if !facts.parents.is_empty() {
         // `renderHandleList()`: one parent per line.
         let links: Vec<String> = facts

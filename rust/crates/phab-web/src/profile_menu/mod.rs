@@ -16,13 +16,18 @@
 //! - `new/{global|custom}/<type>/`, `builtin/<item>/` and `edit/<id>/`
 //!   ([`forms`]): the item forms of the simple item types.
 //!
+//! Workflow (Ajax) requests of the configure page get PHP's JSON
+//! (`crate::workflow`), on every menu but portals.
+//!
 //! Left to PHP: the forms of the other item types, items of
-//! types not ported (motivators, user profile items, forms other than
-//! the default project and repository ones, installs with configured
-//! forms), the "Manage Portal" page and workflow (Ajax) requests.
+//! types not ported (user profile items, forms other than the default
+//! project and repository ones, installs with configured forms), the
+//! "Manage Portal" page, the item forms' dialogs and the workflow
+//! requests of portals.
 
 mod configure;
 mod forms;
+mod motivator;
 mod phabricator;
 mod view;
 mod writes;
@@ -492,6 +497,8 @@ struct Loaded {
     applications: HashMap<String, bool>,
     /// The quick-create forms the viewer may use, by form key.
     forms: HashMap<String, bool>,
+    /// The motivators' fact of the day.
+    fact: &'static str,
 }
 
 impl Loaded {
@@ -575,6 +582,7 @@ impl Loaded {
             projects,
             applications,
             forms,
+            fact: motivator::fact_of_the_day(state.config(), state.now()),
         })
     }
 }
@@ -752,6 +760,25 @@ fn resolve_item(
                 action: None,
             });
             simple("Application", Some("fa-globe"), name, view)
+        }
+        "motivator" => {
+            // Every source shows the cat facts.
+            let view = MenuView::Link {
+                name: "Cat Facts".to_owned(),
+                uri: "#".to_owned(),
+                icon: "fa-paw".to_owned(),
+                tooltip: Some(loaded.fact.to_owned()),
+                external: false,
+                disabled: false,
+                selected: false,
+                action: None,
+            };
+            simple(
+                "Motivator",
+                Some("fa-coffee"),
+                motivator::display_name(item.property("source")),
+                Some(view),
+            )
         }
         "home.dashboard" => Resolved {
             name: named("Home"),

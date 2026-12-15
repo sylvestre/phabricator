@@ -2,17 +2,20 @@
 //! (`DiffusionHistoryController` with `DiffusionCommitGraphView`): the
 //! graph of the commits next to their items, one list per commit with the
 //! day's header on the first commit of each day, each item with its menu
-//! ("Browse Repository", the builds and the audit) and its author.
+//! ("Browse Repository", the builds and the audit), its author and the
+//! revisions the viewer sees.
+//!
+//! The history of a path has the path's links as its header and no graph.
 //!
 //! The comparisons of two refs (`DiffusionCompareController`) show the
 //! same graph, of the commits on the head but not on the other ref
 //! ([`compare()`]).
 //!
 //! Left to PHP (`421`), on top of what [`super::phabricator::check()`]
-//! leaves it: more than a page of commits, paths (the header's path
-//! links, and no graph), symbolic commits (the header's tag), commits
-//! Diffusion hasn't imported or which are still importing, commits with
-//! revisions, and authors who aren't users.
+//! leaves it: more than a page of commits, symbolic commits (the header's
+//! tag), commits
+//! Diffusion hasn't imported or which are still importing, and authors
+//! who aren't users.
 
 use std::collections::HashMap;
 
@@ -21,14 +24,13 @@ use axum::response::Response;
 use phab_app_diffusion::history_query::HistoryQuery;
 use phab_app_diffusion::query::Query;
 use phab_core::{Phid, PhidType};
-use phab_db::edges;
 use serde_json::{Value, json};
 
 use super::commits::{self, Commit, Identifiers};
 use super::phabricator::{self, Last};
 use super::{Context, Link, PAGE_SIZE, local_name};
 use crate::error::PageError;
-use crate::harbormaster::{self, status};
+use crate::harbormaster::status;
 use crate::phui::fuel::{HandleItem, MapItem, MapValue, MenuItem};
 use crate::phui::page::Chrome;
 use crate::phui::views::{Icon, ObjectItem, ObjectList};
@@ -97,13 +99,38 @@ pub(super) fn path_changes(changes: &Value) -> Vec<(String, Option<i64>)> {
         .unwrap_or_default()
 }
 
+/// The handles of the commits' `authors`, by PHID.
+async fn author_handles<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    authors: &[Phid],
+) -> Result<HashMap<Phid, HandleItem>, PageError> {
+    let mut unique = authors.to_vec();
+    unique.sort();
+    unique.dedup();
+    let refs = crate::object_curtain::load_user_refs(state, viewer, &unique).await?;
+    let refs = unique
+        .iter()
+        .cloned()
+        .zip(refs)
+        .map(|(phid, user_ref)| {
+            let item = HandleItem {
+                icon: Some(Icon::image(user_ref.image.clone(), None)),
+                link: format!(
+                    r#"<a href="{}" class="phui-handle phui-link-person">{}</a>"#,
+                    crate::diff_html::escape(&user_ref.handle.uri),
+                    crate::diff_html::escape(&user_ref.handle.name)
+                ),
+            };
+            (phid, item)
+        })
+        .collect();
+    Ok(refs)
+}
+
 /// `DiffusionCommitGraphView::newObjectItemViews()` of these commits:
-/// their items with the menu and the author, which render with their
-/// list; commits Rust can't show go to PHP.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the queries, then the items, as the view loads them"
-)]
+/// their items with the menu, the author and the revisions, which render
+/// with their list; commits Rust can't show go to PHP.
 pub(super) async fn graph_items<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -131,21 +158,11 @@ pub(super) async fn graph_items<S: WebState>(
         }
         entries.push((hash, commit));
     }
-    let show_revisions =
-        harbormaster::can_use(state, viewer, phab_policy::application::DIFFERENTIAL).await?;
-    if show_revisions {
-        let phids: Vec<Phid> = loaded.iter().map(|commit| commit.phid.clone()).collect();
-        let revisions = edges::load_edges(
-            state.database(),
-            &phids,
-            &[edges::COMMIT_HAS_REVISION],
-            None,
-        )
-        .await?;
-        if !revisions.is_empty() {
-            return Err(PageError::Fallback("commits with revisions"));
-        }
-    }
+    let commit_phids: Vec<Phid> = entries
+        .iter()
+        .map(|(_, commit)| commit.phid.clone())
+        .collect();
+    let mut revisions = super::commit_list::revision_items(state, viewer, &commit_phids).await?;
     let mut authors = Vec::new();
     for (_, commit) in &entries {
         let author = commit
@@ -154,26 +171,7 @@ pub(super) async fn graph_items<S: WebState>(
             .ok_or(PageError::Fallback("commit authors who aren't users"))?;
         authors.push(author);
     }
-    let mut unique = authors.clone();
-    unique.sort();
-    unique.dedup();
-    let refs = crate::object_curtain::load_user_refs(state, viewer, &unique).await?;
-    let refs: HashMap<Phid, HandleItem> = unique
-        .iter()
-        .cloned()
-        .zip(refs)
-        .map(|(phid, user_ref)| {
-            let item = HandleItem {
-                icon: Some(Icon::image(user_ref.image.clone(), None)),
-                link: format!(
-                    r#"<a href="{}" class="phui-handle phui-link-person">{}</a>"#,
-                    crate::diff_html::escape(&user_ref.handle.uri),
-                    crate::diff_html::escape(&user_ref.handle.name)
-                ),
-            };
-            (phid, item)
-        })
-        .collect();
+    let refs = author_handles(state, viewer, &authors).await?;
     let found: Vec<&Commit> = loaded.iter().collect();
     let builds = super::history::buildables(state, viewer, &context.scope, &found).await?;
     let mut items = Vec::new();
@@ -198,15 +196,22 @@ pub(super) async fn graph_items<S: WebState>(
             .get(author)
             .cloned()
             .ok_or(PageError::Fallback("commit authors Rust can't show"))?;
+        let mut properties = vec![MapItem {
+            name: "Author".to_owned(),
+            value: MapValue::Handles(vec![author]),
+        }];
+        if let Some(revisions) = revisions.remove(&commit.phid) {
+            properties.push(MapItem {
+                name: "Revisions".to_owned(),
+                value: MapValue::Handles(revisions),
+            });
+        }
         items.push(ObjectItem {
             object_name: Some(local_name(&context.repository, hash)),
             header: commit.summary.clone(),
             href: Some(context.repository.commit_uri(hash)),
             disabled: commit.has_flags(commits::IMPORTED_UNREACHABLE),
-            map_views: vec![vec![MapItem {
-                name: "Author".to_owned(),
-                value: MapValue::Handles(vec![author]),
-            }]],
+            map_views: vec![properties],
             menu,
             ..ObjectItem::default()
         });
@@ -214,24 +219,38 @@ pub(super) async fn graph_items<S: WebState>(
     Ok(items)
 }
 
+/// Which graph `DiffusionCommitGraphView` draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Graph {
+    /// Every parent (the history of a branch).
+    All,
+    /// The parents among the commits shown (`setFilterParents()`, the
+    /// comparisons).
+    Filtered,
+    /// None (`setParents()` not called: the history of a path).
+    None,
+}
+
 /// `DiffusionCommitGraphView::render()` of a first and last page of
 /// `changes` (`setIsHead()`, `setIsTail()`) whose items are `items`: the
-/// graph of `result`'s parents (only those among the commits shown when
-/// `filter_parents`), then each commit's list, with the day's header on
-/// the first commit of each day.
+/// graph of `result`'s parents (see [`Graph`]), then each commit's list,
+/// with the day's header on the first commit of each day.
 fn graph_table(
     resources: &mut Resources,
     chrome: &Chrome,
     result: &Value,
     (changes, items): (&[(String, Option<i64>)], Vec<ObjectItem>),
-    filter_parents: bool,
+    graph_kind: Graph,
 ) -> Result<String, PageError> {
     let mut epochs = Vec::new();
     for (_, epoch) in changes {
         epochs.push(epoch.ok_or(PageError::Fallback("path changes without a date"))?);
     }
-    let mut parents = super::graph::parents_of(result);
-    if filter_parents {
+    let mut parents = match graph_kind {
+        Graph::None => Vec::new(),
+        Graph::All | Graph::Filtered => super::graph::parents_of(result),
+    };
+    if graph_kind == Graph::Filtered {
         super::graph::filter_parents(&mut parents);
     }
     let mut graph = Vec::new();
@@ -346,7 +365,8 @@ pub(super) async fn compare<S: WebState>(
             true,
         )
     } else {
-        graph_table(&mut resources, &chrome, &result, (&changes, items), true)?
+        let shown = (changes.as_slice(), items);
+        graph_table(&mut resources, &chrome, &result, shown, Graph::Filtered)?
     };
     let actions = vec![
         crate::phui::views::Action {
@@ -409,9 +429,6 @@ pub(super) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     phabricator::check(&context, query)?;
-    if !context.path.is_empty() {
-        return Err(PageError::Fallback("the history of a path"));
-    }
     if context.commit.is_some() {
         return Err(PageError::Fallback("the history of a symbolic commit"));
     }
@@ -444,7 +461,20 @@ pub(super) async fn render<S: WebState>(
     Chrome::will_render(&mut resources);
 
     // `render()`: the graph renders first, then the rows.
-    let mut footer = graph_table(&mut resources, &chrome, &result, (&changes, items), false)?;
+    // A path's history has no graph: the commits which didn't touch the
+    // path are missing from it.
+    let graph_kind = if context.path.is_empty() {
+        Graph::All
+    } else {
+        Graph::None
+    };
+    let mut footer = graph_table(
+        &mut resources,
+        &chrome,
+        &result,
+        (&changes, items),
+        graph_kind,
+    )?;
     // The pager of a single page, in its box.
     resources.require("phui-box-css");
     let pager = {
@@ -469,7 +499,12 @@ pub(super) async fn render<S: WebState>(
     );
 
     // The two-column view renders its header before its tabs.
-    let header = phabricator::header(&context, "History", "fa-clock-o").render(&mut resources);
+    // `buildHeader()`: the path's links, if any.
+    let mut header = phabricator::header(&context, "History", "fa-clock-o");
+    if !context.path.is_empty() {
+        header.text_html = Some(phabricator::path_links(&context, "history"));
+    }
+    let header = header.render(&mut resources);
     let tabs = phabricator::tabs(&mut resources, &context, "history");
     let body = crate::phui::views::two_column_tabs(&mut resources, &header, &tabs, &footer);
     let crumbs = phabricator::crumbs(&context, &Last::View("History"));

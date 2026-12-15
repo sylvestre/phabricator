@@ -7,9 +7,15 @@
 //! as `PhabricatorProfileMenuEditor` does, with a web content source
 //! ([`menu::apply()`]).
 //!
-//! Left to PHP (`421`, before writing): workflow (Ajax) requests, which
-//! PHP's drag-and-drop reordering makes, posts without a valid CSRF token,
-//! read-only installs, and menus with items of types not ported.
+//! Workflow (Ajax) requests, which PHP's configure page makes (its
+//! actions are workflow links, its drag-and-drop reordering a
+//! `JX.Workflow` post), get PHP's JSON ([`workflow`]), and the dialogs
+//! of other requests in the Phabricator style PHP's page.
+//!
+//! Left to PHP (`421`, before writing): posts without a valid CSRF token,
+//! Quicksand requests, read-only installs, menus with items of types not
+//! ported, and the workflow requests and Phabricator-style dialogs of
+//! portals.
 
 use std::sync::Arc;
 
@@ -21,12 +27,40 @@ use phab_app_dashboard::menu::{self, Change, MenuItem, Mode};
 use phab_db::editor::WEB_SOURCE;
 
 use super::configure::custom_or_global;
-use super::{Engine, MenuRef, resolve, select_edit_item};
+use super::{Engine, MenuRef, Owner, resolve, select_edit_item};
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::phui::Resources;
+use crate::phui::page::Application;
+use crate::phui::views::{Crumb, Dialog as PhuiDialog};
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
-use crate::{project_edit, web_edit};
+use crate::{project_edit, workflow};
+
+/// Home as the chrome of its controller's dialog pages, whose titles
+/// name no application.
+const HOME_DIALOG: Application = Application {
+    name: "",
+    glyph: "",
+    ..crate::home_page::HOME
+};
+
+/// `PhabricatorFavoritesApplication`.
+const FAVORITES_APPLICATION: Application = Application {
+    class: "PhabricatorFavoritesApplication",
+    name: "Favorites",
+    icon: "fa-bookmark",
+    glyph: "",
+    searchable: false,
+    help: &[],
+};
+
+/// Favorites as the chrome of its controller's dialog pages.
+const FAVORITES_DIALOG: Application = Application {
+    name: "",
+    ..FAVORITES_APPLICATION
+};
 
 /// A dialog's title, paragraph and submit button.
 type Dialog = (&'static str, &'static str, Option<&'static str>);
@@ -90,23 +124,162 @@ async fn apply<S: WebState>(
     Ok(())
 }
 
-/// Shows `dialog`, which posts to the page and cancels to `cancel`. Nothing
-/// is written before it: viewers in the Phabricator style get PHP's.
-fn dialog<S: WebState>(
+/// Shows `dialog`, which posts to the page and cancels to `cancel`.
+/// Nothing is written before it. Ajax (workflow) requests get PHP's
+/// standalone dialog as JSON, other requests in the Phabricator style
+/// PHP's page with the controller's crumbs, and the modern style its own
+/// dialog. Portals' dialogs in the Phabricator style stay PHP's.
+async fn dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    uri: &Uri,
+    (engine, items, request): (&Engine, &[MenuItem], &LoginRequest),
     (title, paragraph, submit): Dialog,
     cancel: String,
-) -> Response {
-    crate::style::unwritten(project_edit::dialog(
+) -> Result<Response, PageError> {
+    let uri = request.uri.clone();
+    let headers = request.headers();
+    let style = Style::from_headers(headers);
+    let is_portal = matches!(engine.owner, Owner::Portal(_));
+    if workflow::is_quicksand(request) {
+        return Err(PageError::Fallback("Quicksand requests"));
+    }
+    let phui_dialog = || {
+        crate::project_edit_page::new_dialog(
+            title,
+            uri.path(),
+            vec![paragraph.to_owned()],
+            submit,
+            cancel.clone(),
+        )
+    };
+    if workflow::is_ajax(request) {
+        if is_portal {
+            return Err(PageError::Fallback("a workflow request"));
+        }
+        let resources = workflow::resources(state, viewer, request).await?;
+        let resources = navigation_resources(resources, engine, items);
+        return workflow::dialog_in(state, viewer, request, resources, &phui_dialog());
+    }
+    if style == Style::Phabricator && !is_portal {
+        let resources = navigation_resources(Resources::new(0), engine, items);
+        return controller_dialog_page(state, viewer, headers, (engine, resources), &phui_dialog())
+            .await;
+    }
+    Ok(crate::style::unwritten(project_edit::dialog(
         state,
         viewer,
-        uri,
+        &uri,
         (title, vec![paragraph], submit),
         Vec::new(),
         cancel,
-    ))
+    )))
+}
+
+/// A dialog as the page of the menu's controller
+/// (`PhabricatorController::willSendResponse()`): its crumbs
+/// (`buildApplicationCrumbs()`) then the dialog's title.
+async fn controller_dialog_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (engine, resources): (&Engine, Resources),
+    dialog: &PhuiDialog,
+) -> Result<Response, PageError> {
+    // The application's crumb, to its base URI.
+    let crumb = |application: &Application, href: &str| Crumb {
+        name: application.name.to_owned(),
+        href: Some(href.to_owned()),
+        icon: Some(application.icon.to_owned()),
+    };
+    let (chrome, crumbs) = match &engine.owner {
+        Owner::Project(project) => {
+            if project.parent_phid.is_some() {
+                return Err(PageError::Fallback("the crumbs of subprojects"));
+            }
+            let crumbs = vec![
+                crumb(&crate::project_search::PROJECTS, "/project/"),
+                Crumb {
+                    name: project.name.clone(),
+                    href: Some(format!("/project/profile/{}/", project.id)),
+                    icon: None,
+                },
+            ];
+            (&crate::project_edit_page::PROJECTS_DIALOG, crumbs)
+        }
+        Owner::Home => (&HOME_DIALOG, vec![crumb(&crate::home_page::HOME, "/home/")]),
+        Owner::Favorites => (
+            &FAVORITES_DIALOG,
+            vec![crumb(&FAVORITES_APPLICATION, "/favorites/")],
+        ),
+        Owner::Portal(_) => return Err(PageError::Fallback("the dialogs of portals")),
+    };
+    crate::revision_edit_page::application_dialog_page_in(
+        state,
+        viewer,
+        headers,
+        (resources, dialog),
+        (chrome, crumbs),
+        None,
+    )
+    .await
+}
+
+/// What building the menu's navigation (`newNavigationView()`, which
+/// `buildResponse()` does before any action) requires: the CSS of
+/// profile pictures, for a project menu whose picture shows.
+pub(super) fn navigation_resources(
+    mut resources: Resources,
+    engine: &Engine,
+    items: &[MenuItem],
+) -> Resources {
+    let has_picture = items
+        .iter()
+        .any(|item| item.menu_item_key == "project.picture" && !item.is_disabled());
+    if matches!(engine.owner, Owner::Project(_)) && has_picture {
+        resources.require("people-picture-menu-item-css");
+    }
+    resources
+}
+
+/// The answer to a post which wrote: a redirect to `done`, as JSON to
+/// Ajax requests.
+async fn written<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (engine, items, request): (&Engine, &[MenuItem], LoginRequest),
+    done: &str,
+) -> Result<Response, PageError> {
+    if workflow::is_ajax(&request) {
+        let resources = workflow::resources(state, viewer, &request).await?;
+        let resources = navigation_resources(resources, engine, items);
+        return workflow::redirect_in(state, &request, &resources, Some(done));
+    }
+    Ok(request.redirect(state.config(), done))
+}
+
+/// What a dialog route accepts as its post (`isFormPost()`): Quicksand,
+/// and Ajax posts on portals, are left to PHP; a post with an invalid
+/// CSRF token is PHP's exception page. What the answer of an Ajax post
+/// needs is checked before the route writes.
+async fn form_post<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    engine: &Engine,
+    request: &LoginRequest,
+) -> Result<bool, PageError> {
+    if !workflow::is_form_post(request) {
+        return Ok(false);
+    }
+    if workflow::is_quicksand(request)
+        || (workflow::is_ajax(request) && matches!(engine.owner, Owner::Portal(_)))
+    {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    workflow::validate_csrf(state, viewer, request)?;
+    if workflow::is_ajax(request) {
+        workflow::resources(state, viewer, request).await?;
+    }
+    Ok(true)
 }
 
 /// `hide/<item>/`.
@@ -121,6 +294,7 @@ async fn hide<S: WebState>(
     if !engine.can_edit_item(viewer, item) {
         return Err(PageError::PolicyDenied);
     }
+    let request = LoginRequest::new(method, uri, headers, &body);
     let done = engine.configure_uri(mode);
     if !item.can_hide() {
         let mandatory = (
@@ -128,7 +302,7 @@ async fn hide<S: WebState>(
             "This menu item is very important, and can not be disabled.",
             None,
         );
-        return Ok(dialog(state, viewer, &uri, mandatory, done));
+        return dialog(state, viewer, (&engine, &items, &request), mandatory, done).await;
     }
     let (change, content) = if item.builtin_key.is_none() {
         (
@@ -159,11 +333,9 @@ async fn hide<S: WebState>(
             ),
         )
     };
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if !request.is_post() {
-        return Ok(dialog(state, viewer, &uri, content, done));
+    if !form_post(state, viewer, &engine, &request).await? {
+        return dialog(state, viewer, (&engine, &items, &request), content, done).await;
     }
-    web_edit::check_form_post(state, viewer, &request)?;
     require_writes(state)?;
     match (change, item.id) {
         (Some(change), _) => apply(state, viewer, item, change).await?,
@@ -171,7 +343,7 @@ async fn hide<S: WebState>(
         // Only stored items have no builtin key.
         (None, None) => return Err(PageError::NotFound),
     }
-    Ok(request.redirect(state.config(), &done))
+    written(state, viewer, (&engine, &items, request), &done).await
 }
 
 /// `(int)` of a string: its leading digits.
@@ -232,6 +404,7 @@ async fn make_default<S: WebState>(
     if !engine.can_edit_item(viewer, item) {
         return Err(PageError::PolicyDenied);
     }
+    let request = LoginRequest::new(method, uri, headers, &body);
     let done = engine.configure_uri(mode);
     let resolved = resolve(state, viewer, &engine, &[item]).await?;
     if !resolved[0].can_make_default {
@@ -241,7 +414,7 @@ async fn make_default<S: WebState>(
              has no page of its own, or links to an external page.",
             None,
         );
-        return Ok(dialog(state, viewer, &uri, refused, done));
+        return dialog(state, viewer, (&engine, &items, &request), refused, done).await;
     }
     if item.is_default() {
         let already = (
@@ -249,22 +422,20 @@ async fn make_default<S: WebState>(
             "This item is already set as the default item for this menu.",
             None,
         );
-        return Ok(dialog(state, viewer, &uri, already, done));
+        return dialog(state, viewer, (&engine, &items, &request), already, done).await;
     }
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if !request.is_post() {
+    if !form_post(state, viewer, &engine, &request).await? {
         let content = (
             "Make Default",
             "Set this item as the default for this menu? Users arriving on this page will be \
              shown the content of this item by default.",
             Some("Make Default"),
         );
-        return Ok(dialog(state, viewer, &uri, content, done));
+        return dialog(state, viewer, (&engine, &items, &request), content, done).await;
     }
-    web_edit::check_form_post(state, viewer, &request)?;
     require_writes(state)?;
     adjust_default(state, viewer, &engine, &item.identifier()).await?;
-    Ok(request.redirect(state.config(), &done))
+    written(state, viewer, (&engine, &items, request), &done).await
 }
 
 /// The items in the order `order` asks (`array_select_keys($items,
@@ -309,16 +480,19 @@ async fn reorder_items<S: WebState>(
         return Err(PageError::NotFound);
     }
     let request = LoginRequest::new(method, uri, headers, &body);
-    // `validateCSRF()`: PHP's own page posts with Ajax.
+    // `validateCSRF()`: PHP's own page posts with `JX.Workflow`, the
+    // token in a header.
     if !request.is_post() {
         return Err(PageError::Fallback("reorder requests which aren't posts"));
     }
-    if request.exists("__ajax__") || request.exists("__wflow__") {
+    if workflow::is_quicksand(&request)
+        || (workflow::is_ajax(&request) && matches!(engine.owner, Owner::Portal(_)))
+    {
         return Err(PageError::Fallback("a workflow request"));
     }
-    let token = request.str("__csrf__").unwrap_or_default();
-    if !viewer.is_valid_csrf_token(token, state.now())? {
-        return Err(PageError::Fallback("invalid CSRF tokens"));
+    workflow::validate_csrf(state, viewer, &request)?;
+    if workflow::is_ajax(&request) {
+        workflow::resources(state, viewer, &request).await?;
     }
     require_writes(state)?;
     let order = request
@@ -330,7 +504,14 @@ async fn reorder_items<S: WebState>(
         let position = i64::try_from(position).unwrap_or(i64::MAX - 1) + 1;
         apply(state, viewer, item, Change::Order(position)).await?;
     }
-    Ok(request.redirect(state.config(), &engine.configure_uri(Some(mode))))
+    let combined = engine.load_items(state, Mode::Combined).await?;
+    written(
+        state,
+        viewer,
+        (&engine, &combined, request),
+        &engine.configure_uri(Some(mode)),
+    )
+    .await
 }
 
 /// The request parts the write routes read.
