@@ -8,13 +8,17 @@
 //! `panelKey`, `columnKey` and the add dialog's `panelPHIDs[]`), so the
 //! replay of a post Rust leaves to PHP is PHP's. The move is the Ajax
 //! request of the dashboard's drag and drop: any request with a valid CSRF
-//! token (`validateCSRF()`), answered with an empty Ajax response.
+//! token (`validateCSRF()`), answered with an empty Ajax response. The
+//! arrange mode opens the dialogs with `JX.Workflow`: the remove dialog
+//! and both posts are answered with PHP's JSON ([`super::dialogs`]), and
+//! the remove dialog is PHP's page in the Phabricator style.
 //!
 //! Left to PHP (`421`, before writing): dashboards the viewer can see but
-//! not edit (PHP's policy exception), workflow (Ajax) requests to add or
-//! remove, invalid CSRF tokens, the add dialog's errors (no panel, a panel
-//! the viewer can't see), moves without a panel or a column (which PHP
-//! fails on), and every edit the editor leaves to PHP (edits without
+//! not edit (PHP's policy exception), the add dialog itself in PHP's
+//! markup (its tokenizer), workflow requests which end in a 404, invalid
+//! CSRF tokens, Quicksand requests, the add dialog's errors (no panel, a
+//! panel the viewer can't see), moves without a panel or a column (which
+//! PHP fails on), and every edit the editor leaves to PHP (edits without
 //! effect...).
 //!
 //! The Rust add dialog has no tokenizer: a panel monogram typed in its
@@ -33,15 +37,18 @@ use phab_app_dashboard::storage::{self, Dashboard, Panel, PanelRef};
 use phab_core::Phid;
 use serde_json::{Value, json};
 
+use super::dialogs;
 use super::edit::{apply, visible};
 use super::lists::parse_panel_monogram;
+use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::phui::views::Dialog;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::viewer::WebUser;
-use crate::{project_edit, web_edit};
+use crate::{project_edit, workflow};
 
 /// The dialog choosing a panel, as a page.
 #[derive(Template)]
@@ -329,6 +336,24 @@ fn selection<'a>(
     Ok((panel_ref, column_key, after_key))
 }
 
+/// The handle name of panel `phid` (`getFullName()`): its monogram and
+/// name, or the names of the handles of panels the viewer can't see and
+/// of those which don't exist.
+async fn panel_handle_name<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+) -> Result<String, PageError> {
+    let panels = storage::load_panels(state.database(), &[Phid::new(phid)]).await?;
+    if panels.is_empty() {
+        return Ok("Unknown Object (Panel)".to_owned());
+    }
+    Ok(match visible(state, viewer, panels).await? {
+        Some((panel, _)) => format!("{} {}", panel.monogram(), panel.name),
+        None => "Restricted Panel".to_owned(),
+    })
+}
+
 /// `GET|POST /dashboard/adjust/{op}/`.
 pub(crate) async fn adjust<S: WebState>(
     State(state): State<Arc<S>>,
@@ -339,9 +364,24 @@ pub(crate) async fn adjust<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    let dashboard = context_dashboard(state, &viewer, &request).await?;
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = adjust_as(state.as_ref(), &viewer, &op, &request).await;
+    crate::project_edit_page::workflow_result(&request, result)
+}
+
+/// [`adjust()`] once the request is read.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP's controller, whose three operations share their checks"
+)]
+async fn adjust_as<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    op: &str,
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    let uri = &request.uri;
+    let dashboard = context_dashboard(state, viewer, request).await?;
     let done = dashboard.uri();
     let refs = panel_refs(&dashboard);
     let columns: Vec<&'static str> = dashboard
@@ -349,7 +389,7 @@ pub(crate) async fn adjust<S: WebState>(
         .iter()
         .map(|column| column.key)
         .collect();
-    let (panel_ref, column_key, after_key) = selection(&request, &refs, &columns)?;
+    let (panel_ref, column_key, after_key) = selection(request, &refs, &columns)?;
     // `newEditDialog()`'s hidden inputs.
     let hidden = vec![
         ("contextPHID", dashboard.phid.to_string()),
@@ -363,45 +403,71 @@ pub(crate) async fn adjust<S: WebState>(
         ("columnKey", column_key.unwrap_or_default().to_owned()),
     ];
     let id = dashboard.id;
-    match op.as_str() {
+    match op {
         "add" => {
-            if !request.is_post()
-                || request
-                    .str("rust.panel")
-                    .is_some_and(|typed| !typed.trim().is_empty())
-            {
-                let chooser = Chooser {
-                    title: "Add Panel",
-                    paragraphs: vec!["Choose a panel to add to this dashboard:"],
-                    field: "panelPHIDs",
-                    submit: "Add Panel",
-                };
-                return choose_dialog(state, &viewer, (&request, chooser), hidden, done).await;
+            let typed = request
+                .str("rust.panel")
+                .is_some_and(|typed| !typed.trim().is_empty());
+            if typed && workflow::is_workflow(request) {
+                return Err(PageError::Fallback("workflow posts with Rust's own input"));
             }
-            web_edit::check_form_post(state, &viewer, &request)?;
-            let panel = posted_panel(state, &viewer, &request, "panelPHIDs").await?;
-            let mut refs = refs;
-            refs.push(Placed {
-                panel_phid: panel.phid.to_string(),
-                panel_key: phab_core::random::random_characters(8),
-                column_key: column_key.unwrap_or(columns[0]),
-            });
-            let change = Change::DashboardPanels(to_dictionary(&refs));
-            apply(state, &viewer, (Target::Dashboard, id), change).await?;
-            Ok(request.redirect(state.config(), &done))
+            if !typed && dialogs::is_form_post(state, viewer, request).await? {
+                let panel = posted_panel(state, viewer, request, "panelPHIDs").await?;
+                let mut refs = refs;
+                refs.push(Placed {
+                    panel_phid: panel.phid.to_string(),
+                    panel_key: phab_core::random::random_characters(8),
+                    column_key: column_key.unwrap_or(columns[0]),
+                });
+                let change = Change::DashboardPanels(to_dictionary(&refs));
+                apply(state, viewer, (Target::Dashboard, id), change).await?;
+                return dialogs::redirect(state, viewer, request, &done).await;
+            }
+            if dialogs::is_php_markup(request) {
+                // PHP's dialog, with its tokenizer.
+                return Err(PageError::Fallback("the dialog choosing a panel"));
+            }
+            let chooser = Chooser {
+                title: "Add Panel",
+                paragraphs: vec!["Choose a panel to add to this dashboard:"],
+                field: "panelPHIDs",
+                submit: "Add Panel",
+            };
+            choose_dialog(state, viewer, (request, chooser), hidden, done).await
         }
         "remove" => {
             let target = panel_ref.ok_or(PageError::NotFound)?;
-            if !request.is_post() {
-                let name = match visible_panel(state, &viewer, &target.panel_phid).await? {
-                    Some(panel) => format!("{} {}", panel.monogram(), panel.name),
-                    None => "Restricted Dashboard Panel".to_owned(),
-                };
+            if dialogs::is_form_post(state, viewer, request).await? {
+                let refs: Vec<Placed> = refs
+                    .into_iter()
+                    .filter(|placed| placed.panel_key != target.panel_key)
+                    .collect();
+                let change = Change::DashboardPanels(to_dictionary(&refs));
+                apply(state, viewer, (Target::Dashboard, id), change).await?;
+                return dialogs::redirect(state, viewer, request, &done).await;
+            }
+            let name = panel_handle_name(state, viewer, &target.panel_phid).await?;
+            let strong = |text: &str| format!("<strong>{}</strong>", escape(text));
+            let dialog = Dialog {
+                hidden: vec![
+                    dialogs::hidden("contextPHID", Some(dashboard.phid.as_str())),
+                    dialogs::hidden("panelKey", Some(&target.panel_key)),
+                    dialogs::hidden("columnKey", column_key),
+                ],
+                paragraphs: vec![format!(
+                    "Remove panel {} from dashboard {}?",
+                    strong(&name),
+                    strong(&dashboard.name)
+                )],
+                submit: Some("Remove Panel".to_owned()),
+                ..dialogs::new_dialog(request, "Remove Dashboard Panel", done.clone())
+            };
+            dialogs::answer(state, viewer, request, &dialog, || {
                 let paragraph = format!("Remove panel {name} from dashboard {}?", dashboard.name);
-                return Ok(project_edit::dialog_page(
+                project_edit::dialog_page(
                     state,
-                    &viewer,
-                    &uri,
+                    viewer,
+                    uri,
                     (
                         "Remove Dashboard Panel",
                         vec![paragraph],
@@ -410,26 +476,19 @@ pub(crate) async fn adjust<S: WebState>(
                     hidden,
                     done,
                 )
-                .into_response());
-            }
-            web_edit::check_form_post(state, &viewer, &request)?;
-            let refs: Vec<Placed> = refs
-                .into_iter()
-                .filter(|placed| placed.panel_key != target.panel_key)
-                .collect();
-            let change = Change::DashboardPanels(to_dictionary(&refs));
-            apply(state, &viewer, (Target::Dashboard, id), change).await?;
-            Ok(request.redirect(state.config(), &done))
+                .into_response()
+            })
+            .await
         }
         "move" => {
-            if !has_valid_csrf(state, &viewer, &request)? {
+            if !has_valid_csrf(state, viewer, request)? {
                 return Err(PageError::Fallback("invalid CSRF tokens"));
             }
             let target = panel_ref.ok_or(PageError::Fallback("moves without a panel"))?;
             let column = column_key.ok_or(PageError::Fallback("moves without a column"))?;
             let moved = move_ref(&refs, &target, column, after_key);
             let change = Change::DashboardPanels(to_dictionary(&moved));
-            apply(state, &viewer, (Target::Dashboard, id), change).await?;
+            apply(state, viewer, (Target::Dashboard, id), change).await?;
             Ok(crate::diffusion::ajax_response(&json!([])))
         }
         _ => Err(PageError::NotFound),

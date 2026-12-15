@@ -11,6 +11,7 @@
 
 mod adjust;
 mod dashboard;
+mod dialogs;
 mod edit;
 mod install;
 mod lists;

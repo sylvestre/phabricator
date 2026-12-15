@@ -457,15 +457,64 @@ async fn panels_and_dashboards_are_archived_from_the_web() {
         ]
     );
 
-    // Posts which aren't form posts go to PHP.
+    // Posts which aren't form posts show the dialog, as PHP does.
     let request = Request::post("/dashboard/archive/1/")
         .header(header::COOKIE, BOB)
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from("x=1"))
         .unwrap();
+    let response = send(&test_db, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("Activate Dashboard"));
+
+    // Workflow requests: the dialog, then the redirect, as JSON.
+    let token = csrf_token(&test_db).await;
+    let workflow = |body: String| {
+        Request::post("/dashboard/archive/1/")
+            .header(header::COOKIE, BOB)
+            .header(header::HOST, "phabricator.test")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("X-Phabricator-Csrf", token.as_str())
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let opened = send(
+        &test_db,
+        workflow("__wflow__=true&__ajax__=true&__metablock__=2".to_owned()),
+    )
+    .await;
+    let body = axum::body::to_bytes(opened.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.starts_with("for (;;);"), "{body}");
+    assert!(
+        body.contains("This dashboard will become active again."),
+        "{body}"
+    );
+    let submitted = send(
+        &test_db,
+        workflow("__wflow__=true&__ajax__=true&__metablock__=3&__form__=1&__dialog__=1".to_owned()),
+    )
+    .await;
+    let body = axum::body::to_bytes(submitted.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(
+        body.contains(r#""redirect":"http:\/\/phabricator.test\/dashboard\/view\/1\/""#),
+        "{body}"
+    );
     assert_eq!(
-        fallback_reason(&send(&test_db, request).await),
-        "requests which aren't form posts"
+        lines(
+            &test_db,
+            "SELECT status AS line FROM `{ns}_dashboard`.dashboard ORDER BY id",
+        )
+        .await,
+        ["active", "active"]
     );
 
     test_db.drop_databases().await;
@@ -735,7 +784,9 @@ async fn menu_items_are_hidden_pinned_and_reordered_from_the_web() {
         .unwrap();
     let body = String::from_utf8_lossy(&body);
     assert!(
-        body.contains(r#""redirect":"http:\/\/phabricator.test\/portal\/view\/1\/configure\/global\/""#),
+        body.contains(
+            r#""redirect":"http:\/\/phabricator.test\/portal\/view\/1\/configure\/global\/""#
+        ),
         "{body}"
     );
     assert_eq!(

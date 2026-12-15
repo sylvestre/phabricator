@@ -38,10 +38,11 @@ use phab_core::Phid;
 use phab_db::editor::WEB_SOURCE;
 use serde_json::Map;
 
-use super::{APPLICATION, internal, parse_id};
+use super::{APPLICATION, dialogs, internal, parse_id};
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
 use crate::login::request::LoginRequest;
+use crate::phui::views::Dialog;
 use crate::project_edit::{self, PolicyField};
 use crate::response::Page;
 use crate::shell::Shell;
@@ -594,39 +595,48 @@ pub(crate) async fn panel_archive<S: WebState>(
     let state = state.as_ref();
     let id = parse_id(&id)?;
     let panels = storage::load_panels_by_ids(state.database(), &[id]).await?;
-    let panel = archivable(state, &viewer, panels).await?;
-    let next = format!("/{}", panel.monogram());
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.is_post() {
-        web_edit::check_form_post(state, &viewer, &request)?;
-        let change = Change::PanelArchived(!panel.is_archived);
-        apply(state, &viewer, (Target::Panel, id), change).await?;
-        return Ok(request.redirect(state.config(), &next));
-    }
-    let content = if panel.is_archived {
-        (
-            "Activate Panel?",
-            vec![
+    let result = async {
+        let panel = archivable(state, &viewer, panels).await?;
+        let next = format!("/{}", panel.monogram());
+        if dialogs::is_form_post(state, &viewer, &request).await? {
+            let change = Change::PanelArchived(!panel.is_archived);
+            apply(state, &viewer, (Target::Panel, id), change).await?;
+            return dialogs::redirect(state, &viewer, &request, &next).await;
+        }
+        let (title, paragraph, submit) = if panel.is_archived {
+            (
+                "Activate Panel?",
                 "This panel will be reactivated and appear in other interfaces as an active \
                  panel.",
-            ],
-            Some("Activate Panel"),
-        )
-    } else {
-        (
-            "Archive Panel?",
-            vec!["This panel will be archived and no longer appear in lists of active panels."],
-            Some("Archive Panel"),
-        )
-    };
-    Ok(project_edit::dialog(
-        state,
-        &viewer,
-        &uri,
-        content,
-        Vec::new(),
-        next,
-    ))
+                "Activate Panel",
+            )
+        } else {
+            (
+                "Archive Panel?",
+                "This panel will be archived and no longer appear in lists of active panels.",
+                "Archive Panel",
+            )
+        };
+        let dialog = Dialog {
+            paragraphs: vec![dialogs::paragraph(paragraph)],
+            submit: Some(submit.to_owned()),
+            ..dialogs::new_dialog(&request, title, next.clone())
+        };
+        dialogs::answer(state, &viewer, &request, &dialog, || {
+            project_edit::dialog(
+                state,
+                &viewer,
+                &uri,
+                (title, vec![paragraph], Some(submit)),
+                Vec::new(),
+                next,
+            )
+        })
+        .await
+    }
+    .await;
+    crate::project_edit_page::workflow_result(&request, result)
 }
 
 /// `GET|POST /dashboard/archive/{id}/`
@@ -643,41 +653,51 @@ pub(crate) async fn dashboard_archive<S: WebState>(
     let state = state.as_ref();
     let id = parse_id(&id)?;
     let dashboards = storage::load_dashboards_by_ids(state.database(), &[id]).await?;
-    let dashboard: Dashboard = archivable(state, &viewer, dashboards).await?;
-    let view = dashboard.uri();
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.is_post() {
-        web_edit::check_form_post(state, &viewer, &request)?;
-        let status = if dashboard.is_archived() {
-            "active"
+    let result = async {
+        let dashboard: Dashboard = archivable(state, &viewer, dashboards).await?;
+        let view = dashboard.uri();
+        if dialogs::is_form_post(state, &viewer, &request).await? {
+            let status = if dashboard.is_archived() {
+                "active"
+            } else {
+                "archived"
+            };
+            let change = Change::DashboardStatus(status);
+            apply(state, &viewer, (Target::Dashboard, id), change).await?;
+            return dialogs::redirect(state, &viewer, &request, &view).await;
+        }
+        let (title, body) = if dashboard.is_archived() {
+            (
+                "Activate Dashboard",
+                "This dashboard will become active again.",
+            )
         } else {
-            "archived"
+            (
+                "Archive Dashboard",
+                "This dashboard will be marked as archived.",
+            )
         };
-        let change = Change::DashboardStatus(status);
-        apply(state, &viewer, (Target::Dashboard, id), change).await?;
-        return Ok(request.redirect(state.config(), &view));
+        // The text is the dialog's child, not a paragraph.
+        let dialog = Dialog {
+            children: Some(dialogs::text_child(body)),
+            submit: Some(title.to_owned()),
+            ..dialogs::new_dialog(&request, title, view.clone())
+        };
+        dialogs::answer(state, &viewer, &request, &dialog, || {
+            project_edit::dialog(
+                state,
+                &viewer,
+                &uri,
+                (title, vec![body], Some(title)),
+                Vec::new(),
+                view,
+            )
+        })
+        .await
     }
-    let content = if dashboard.is_archived() {
-        (
-            "Activate Dashboard",
-            vec!["This dashboard will become active again."],
-            Some("Activate Dashboard"),
-        )
-    } else {
-        (
-            "Archive Dashboard",
-            vec!["This dashboard will be marked as archived."],
-            Some("Archive Dashboard"),
-        )
-    };
-    Ok(project_edit::dialog(
-        state,
-        &viewer,
-        &uri,
-        content,
-        Vec::new(),
-        view,
-    ))
+    .await;
+    crate::project_edit_page::workflow_result(&request, result)
 }
 
 /// PHP's routes of the dashboard writes.
