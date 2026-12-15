@@ -10,13 +10,20 @@ Written when the work moved to another machine. This page covers the state of th
 
 ## Verified state
 
+- **Full parity run of the merged tree on cebu, 2026-12-15**: binary at `10e60b5cb3`, scripts at `452f5f7366`. Fresh copies `fab20`–`fab22` from a dump of pulau's dev database. 41 min.
+  - `writes/`: 846 same / 107 left to PHP / 0 DIFFERENT (953 scenarios, verdicts == scenarios)
+  - `web-writes/`: 1136 / 440 / 0 (1576 scenarios, verdicts == scenarios)
+  - This checks tags .16–.20 together and the utf8mb4 dump change. The first attempt had DIFFERENT scenarios in 7 corpora, where PHP and Rust named different hosts in resource URLs (`parity-copy.sh`'s hardcoded tailscale URI, fixed in `452f5f7366`).
+
+Earlier state, from the old machine:
+
 - **Last full parity run** at `c7b75556e8`, on three fresh copies:
   - `writes/`: 846 same / 107 left to PHP / 0 DIFFERENT (953 scenarios)
   - `web-writes/`: 1043 / 433 / 0 (1476 scenarios)
 - **Merged since that run** (tags .16–.20): Projects/transactions/home/settings, Herald/Conduit console/small apps, Files/Diffusion/dashboards, auth/login/search/mail, revision page.
   - Each agent's own full run on its branch had 0 DIFFERENT.
   - Each merge passed `test-nginx-routing.sh` (0 non-ok) and workspace clippy `-D warnings`.
-  - A full run of the merged tree was started and interrupted. **Run it first on the new machine.**
+  - A full run of the merged tree was started and interrupted there (done on cebu, above).
 - **Dev stack** was rebuilt at `c7b75556e8`. Every Conduit method is served by Rust (empty `PHAB_SHADOW_METHODS`). `phab-replay` gave alice 976 ok / 112 answered 421 / 0 different, admin 988 / 100 / 0.
   - Production keeps its own shadow list (DEPLOY.md). Don't change production without the user.
 - **Inventory**:
@@ -35,7 +42,7 @@ Three agents were stopped mid-work. Their committed steps plus a final "WIP (unv
 
 ## Next steps
 
-1. Full parity run of `rust-port`'s tip. This also checks the utf8mb4 dump change.
+1. ~~Full parity run of `rust-port`'s tip~~: done on cebu, 0 DIFFERENT (above).
 2. Finish and merge the three WIP branches. Merge `rust-port` into each first, because the docs conflict and the code may too.
 3. Rebuild the dev stack at the new tip and run `phab-replay` as alice and admin.
 4. Remaining areas:
@@ -57,11 +64,26 @@ Three agents were stopped mid-work. Their committed steps plus a final "WIP (unv
   - removed comments' edit policy.
 - Review Helper's successful-answer path is only covered by Rust tests with a fake service (`reviewhelper.url` must be https).
 
+## Moving the dev data to another machine
+
+A new machine has the branch but no dev stack, and `parity-copy.sh create` has nothing to copy until it does. A copy needs these four things from the old machine:
+
+- the shared database (`phabricator-phabdb-1`): `rust/scripts/parity-copy.sh dump X.sql`, which dumps in utf8mb4 since `5153c06fc3`;
+- the repository volume `phabricator_phabricator-repo` (Diffusion's git repositories, mounted at `/var/repo`);
+- the app volume `phabricator_phabricator-app`;
+- the `phabricator-phabricator` image. Rebuilding it from the dev checkout's `docker compose … build` also works.
+
+Copy the volumes with `docker run --rm -v phabricator_phabricator-repo:/v:ro alpine tar -C /v -czf - . > repo.tgz`, and restore them on the new machine into a volume of the same name. Then start the stack with the compose command below, load the dump into `phabricator-phabdb-1` (`mysql --default-character-set=utf8mb4`), and the copies work as before.
+
+Rebuilding from `seed-dev-stack.sh` and the `seed-dev-*` scripts gives a different database. That database lacks the Mozilla sample import, D9115 and other data built by hand, so the scenario counts aren't comparable with the runs above.
+
 ## How the work was run
 
 - One integration worktree. Agents worked in their own git worktrees, each on a disjoint area, up to three at a time.
 - Each agent made its own tmpfs copies of the dev stack with `rust/scripts/parity-copy.sh create fabNN --dump …`, and its own tmpfs test MySQL with 8 GB (3 GB crashed). The shared `phab-rust-test-mysql` is slow (thousands of leaked `phabtest*` schemas); don't scan its `information_schema`.
-- Builds: `export RUSTC_WRAPPER=sccache CARGO_INCREMENTAL=0 SCCACHE_CACHE_SIZE=40G CARGO_BUILD_JOBS=4`.
+- Builds: `export RUSTC_WRAPPER=sccache CARGO_INCREMENTAL=0 SCCACHE_CACHE_SIZE=40G CARGO_BUILD_JOBS=4`. Without sccache (cebu has none), set `RUSTC_WRAPPER=` because `parity-copy.sh` defaults to it.
+  - Never share `CARGO_TARGET_DIR` between worktrees. Two worktrees of this workspace overwrite each other's artifacts in a shared directory. On 2026-12-15 that gave a bogus "cannot find function" from clippy, and a test that failed because it was linked against another branch's `phab-web`.
+  - A worktree's debug `target/` with every test binary takes 30–70 GB. `CARGO_PROFILE_DEV_DEBUG=0` makes it much smaller. Delete `target/debug` once a branch's tests are done, or the disk fills up, as it did on cebu.
 - Before each push: `bash rust/scripts/test-nginx-routing.sh | grep -vc '^ok '` prints 0, and `cargo clippy -q --workspace --all-targets -- -D warnings` is clean.
 - Full run: `rust/scripts/parity-copy.sh dump /tmp/parity-dumps/X.sql`, create three copies from it, then `rust/scripts/parity-all.sh fabA fabB fabC`. Verdicts must equal scenarios.
   - Known PHP races: `writes/herald-actions`, and `writes/create-alice` (`races` note). Rerun a single DIFFERENT once.
