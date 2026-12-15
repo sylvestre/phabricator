@@ -624,10 +624,22 @@ async fn conduit_requests_reviews_like_php() {
     );
     assert_eq!(taken(&recorded).len(), 0);
 
-    // What PHP answers itself, before anything is sent.
+    // No revision ID, or `null`: no revision.
+    for params in [json!({}), json!({"revisionID": null})] {
+        assert_eq!(
+            outcome(conduit(&test_db, &ok, alice, params.clone()).await),
+            Err((
+                "ERR-REVISION-NOT-FOUND".to_owned(),
+                "Revision D0 not found or not visible.".to_owned()
+            )),
+            "{params}"
+        );
+    }
+    // What PHP answers itself, before anything is sent: other strings make
+    // its query throw (`%Ld`).
     for params in [
-        json!({}),
         json!({"revisionID": "1x"}),
+        json!({"revisionID": "D1"}),
         json!({"revisionID": [1]}),
     ] {
         let response = conduit(&test_db, &ok, alice, params.clone()).await;

@@ -379,13 +379,50 @@ async fn edits_uris() {
         ["example.com/two"]
     );
 
-    // Left to PHP: unknown URIs (builtin ones too).
-    for params in [
-        edit(json!(4), json!([{"type": "io", "value": "none"}])),
-        edit(json!(5), json!([{"type": "io", "value": "none"}])),
-        edit(json!(6), json!([{"type": "io", "value": "mirror"}])),
-        edit(json!(99), json!([{"type": "io", "value": "mirror"}])),
+    // Unknown URIs, builtin ones too, which PHP's query no longer loads.
+    for (id, quoted) in [
+        (json!(4), "ID \"4\""),
+        (json!("5"), "ID \"5\""),
+        (json!(99), "ID \"99\""),
+        (json!("PHID-RURI-4"), "PHID \"PHID-RURI-4\""),
+    ] {
+        assert_eq!(
+            call(&context, edit(id, json!([{"type": "io", "value": "none"}]))).await,
+            Response::Envelope(Envelope::error(
+                "ERR-CONDUIT-CORE",
+                format!("No object exists with {quoted}.")
+            ))
+        );
+    }
+
+    // An edit without effect saves the URI anyway.
+    let response = call(
+        &context,
         edit(json!(1), json!([{"type": "io", "value": "observe"}])),
+    )
+    .await;
+    let Response::Envelope(Envelope {
+        result,
+        error_code: None,
+        ..
+    }) = response
+    else {
+        panic!("expected an answer, got {response:?}");
+    };
+    assert_eq!(result["transactions"], json!([]));
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CAST(dateModified AS CHAR) AS value FROM `{ns}_repository`.repository_uri \
+             WHERE id = 1",
+        )
+        .await,
+        [NOW.to_string()]
+    );
+
+    // Left to PHP: what is not ported.
+    for params in [
+        edit(json!(6), json!([{"type": "io", "value": "mirror"}])),
         edit(json!(1), json!([{"type": "uri", "value": ""}])),
         edit(
             json!(1),

@@ -153,7 +153,7 @@ async fn renames_panels_and_portals() {
         ))
     );
     // Left to PHP: a panel alice can't edit, edits without effect, other
-    // types.
+    // types, monograms and malformed PHIDs.
     for (method, params) in [
         ("dashboard.panel.edit", rename(json!(2), json!("X"))),
         ("portal.edit", rename(json!(1), json!("Start"))),
@@ -161,6 +161,8 @@ async fn renames_panels_and_portals() {
             "dashboard.panel.edit",
             json!({"objectIdentifier": 1, "transactions": [{"type": "text", "value": "x"}]}),
         ),
+        ("portal.edit", rename(json!("PHID-X-1"), json!("Start"))),
+        ("portal.edit", rename(json!("K1"), json!("Start"))),
     ] {
         let response = call(&context, method, params.clone()).await;
         assert!(
@@ -169,5 +171,38 @@ async fn renames_panels_and_portals() {
         );
     }
 
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn refuses_unknown_panels_and_portals() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let rename = |id: Value, name: Value| json!({"objectIdentifier": id, "transactions": [{"type": "name", "value": name}]});
+    // Objects which don't exist (`newObjectFromIdentifier()`), whatever
+    // the transactions.
+    for (method, id, error) in [
+        (
+            "dashboard.panel.edit",
+            json!(9),
+            "No object exists with ID \"9\".",
+        ),
+        (
+            "portal.edit",
+            json!("09"),
+            "No object exists with ID \"09\".",
+        ),
+        (
+            "portal.edit",
+            json!("PHID-DSHP-1"),
+            "No object exists with PHID \"PHID-DSHP-1\".",
+        ),
+    ] {
+        assert_eq!(
+            call(&context, method, rename(id, json!([]))).await,
+            Response::Envelope(Envelope::error("ERR-CONDUIT-CORE", error))
+        );
+    }
     test_db.drop_databases().await;
 }

@@ -9,6 +9,8 @@
   {"name": "reviewhelper.request: alice asks for D52, two diffs, private and created now (ineligible)", "method": "reviewhelper.request", "params": {"revisionID": 52}, "sql": ["UPDATE phabricator_differential.differential_revision SET dateCreated = UNIX_TIMESTAMP() WHERE id = 52"]},
   {"name": "reviewhelper.request: alice asks for an unknown revision", "method": "reviewhelper.request", "params": {"revisionID": 999999}},
   {"name": "reviewhelper.request: alice asks for revision 0", "method": "reviewhelper.request", "params": {"revisionID": 0}},
-  {"name": "reviewhelper.request: without a revision ID (left to PHP)", "method": "reviewhelper.request", "params": {}},
-  {"name": "reviewhelper.request: with a revision ID which isn't a number (left to PHP)", "method": "reviewhelper.request", "params": {"revisionID": "D1"}}
+  {"name": "reviewhelper.request: without a revision ID (revision 0 for PHP)", "method": "reviewhelper.request", "params": {}},
+  {"name": "reviewhelper.request: with a revision ID which isn't a number (left to PHP, whose query throws)", "method": "reviewhelper.request", "params": {"revisionID": "D1"}},
+  {"name": "reviewhelper.request: with a null revision ID (revision 0 for PHP)", "method": "reviewhelper.request", "params": {"revisionID": null}},
+  {"name": "reviewhelper.request: with a revision ID starting with digits (left to PHP)", "method": "reviewhelper.request", "params": {"revisionID": "1x"}}
 ]

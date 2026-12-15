@@ -12,10 +12,12 @@
 //!
 //! Ported edit types: `uri`, `io`, `display` and `disable`, once each, on
 //! URIs of Git repositories. Left to PHP: creating URIs, the `repository`
-//! type, unknown URIs, URIs `PhutilURI` may read differently (see
+//! type, URIs `PhutilURI` may read differently (see
 //! [`crate::remote_uri`]), repositories served by a cluster, empty URIs,
-//! URIs and repositories the viewer can't see or edit, edits without
-//! effect, and several validation errors at once.
+//! URIs and repositories the viewer can't see or edit, edits of the web
+//! pages without effect, and several validation errors at once. Conduit
+//! gets `newObjectFromIdentifier()`'s exception for unknown URIs, and its
+//! edits without effect save the URI as PHP's editor does.
 
 use phab_app_differential::repository;
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
@@ -134,6 +136,7 @@ struct RepositoryRow {
 async fn load(
     request: &ApiRequest<'_>,
     identifier: Identifier,
+    missing: impl FnOnce() -> MethodError,
 ) -> Result<(UriRow, RepositoryRow), MethodError> {
     let context = request.context;
     let database = &context.database;
@@ -149,7 +152,7 @@ async fn load(
         .bind(value)
         .fetch_optional(database.pool())
         .await?
-        .ok_or(unsupported("unknown URIs"))?;
+        .ok_or_else(missing)?;
     let uri = UriRow::from_row(&row)?;
     let repository_phid = rows::text(&row, "repositoryPHID")?;
 
@@ -522,7 +525,16 @@ impl UriEdit {
         };
         edit::require_writes(request)?;
         let actor = edit::actor(request)?;
-        let (row, repository) = load(request, identifier).await?;
+        // Conduit gets `newObjectFromIdentifier()`'s exception, which
+        // quotes the identifier; the web pages leave it to PHP.
+        let missing = || {
+            if source == CONDUIT_SOURCE {
+                edit::missing_object(request, &identifier)
+            } else {
+                unsupported("unknown URIs")
+            }
+        };
+        let (row, repository) = load(request, identifier.clone(), missing).await?;
         let config = &request.context.config;
         let base = config
             .base_uri()
@@ -541,7 +553,10 @@ impl UriEdit {
             .into_iter()
             .filter(Planned::has_effect)
             .collect();
-        if transactions.is_empty() {
+        // Conduit's editor continues on no effect
+        // (`setContinueOnNoEffect()`): it saves the URI, applies the final
+        // effects and queues the publish task anyway.
+        if transactions.is_empty() && source != CONDUIT_SOURCE {
             return Err(unsupported("edits without effect"));
         }
         let saved: Vec<UriRow> = uris

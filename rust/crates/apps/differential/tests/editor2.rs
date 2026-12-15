@@ -634,11 +634,12 @@ async fn skips_inline_comments_already_in_their_state() {
 }
 
 #[tokio::test]
-async fn leaves_refused_inline_done_to_php() {
+async fn refuses_inline_done_like_php() {
     let Some((test_db, context)) = setup().await else {
         return;
     };
     add_published_inlines(&test_db).await;
+    // PHP's exceptions.
     for value in [
         json!(["PHID-XCMT-r1"]),
         json!({"commentPHID": "PHID-XCMT-r1", "done": true, "x": 1}),
@@ -653,11 +654,29 @@ async fn leaves_refused_inline_done_to_php() {
         let params = json!({"objectIdentifier": "D2", "transactions": [
             {"type": "inline.done", "value": value},
         ]});
+        let response = edit(&context, ALICE, params).await;
+        let Response::Envelope(envelope) = response else {
+            panic!("{value}: expected an exception, got {response:?}");
+        };
+        assert_eq!(
+            envelope.error_code.as_deref(),
+            Some("ERR-CONDUIT-CORE"),
+            "{value}"
+        );
         assert!(
-            matches!(edit(&context, ALICE, params).await, Response::Fallback(_)),
+            envelope.error_info.as_deref().is_some_and(|info| info
+                .starts_with("Exception when processing transaction of type \"inline.done\": ")),
             "{value}"
         );
     }
+    // A `done` `phutil_utf8_strtolower()` can't take is left to PHP.
+    let params = json!({"objectIdentifier": "D2", "transactions": [
+        inline_done("PHID-XCMT-r1", &json!([true])),
+    ]});
+    assert!(matches!(
+        edit(&context, ALICE, params).await,
+        Response::Fallback(_)
+    ));
     // Inline comments can not be marked while creating a revision.
     let params = json!({"transactions": [
         {"type": "update", "value": "PHID-DIFF-new"},

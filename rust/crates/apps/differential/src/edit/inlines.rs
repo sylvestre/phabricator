@@ -49,9 +49,47 @@ const FILE_DIRECTORY: i64 = 4;
 /// The largest value of the `uint32` line columns.
 const MAX_LINE: i64 = 4_294_967_295;
 
-/// PHP throws: the edit engine's errors are left to it.
+/// What Rust leaves to PHP once it has checked PHP's exceptions.
 fn refused() -> MethodError {
     MethodError::Unsupported("inline comments PHP refuses")
+}
+
+/// PHP's exception of an `inline` value, as `getConduitTransactions()`
+/// wraps it.
+fn refusal(message: &str) -> MethodError {
+    phab_conduit::pager::core_error(format!(
+        "Exception when processing transaction of type \"inline\": {message}"
+    ))
+}
+
+/// Whether PHP sees a JSON object as a list (`phutil_is_natural_list()`):
+/// its keys are `0` to `n - 1` in order, which PHP turns into integers.
+pub(super) fn is_natural_list(map: &Map<String, Value>) -> bool {
+    map.keys()
+        .enumerate()
+        .all(|(index, key)| *key == index.to_string())
+}
+
+/// A value as a dictionary, as `!is_array($value) || ($value &&
+/// phutil_is_natural_list($value))` lets it through: objects which aren't
+/// lists, and the empty list.
+pub(super) fn dictionary(value: &Value) -> Option<Map<String, Value>> {
+    match value {
+        Value::Object(map) if map.is_empty() || !is_natural_list(map) => Some(map.clone()),
+        Value::Array(list) if list.is_empty() => Some(Map::new()),
+        _ => None,
+    }
+}
+
+/// The keys of `map` not in `valid`, in the order of `map`
+/// (`array_diff()`), and `None` without any.
+pub(super) fn unknown_keys(map: &Map<String, Value>, valid: &[&str]) -> Option<String> {
+    let unknown: Vec<&str> = map
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !valid.contains(key))
+        .collect();
+    (!unknown.is_empty()).then(|| unknown.join(", "))
 }
 
 /// The text of an inline comment: its content, and the replacement of
@@ -87,6 +125,40 @@ pub(super) enum Wanted {
     Reply { phid: String, text: Text },
 }
 
+/// What `getTransactionValueFromConduit()` reads of an `inline` value, once
+/// the revision is loaded, and the exception which follows the reads when
+/// PHP refuses the value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Check {
+    reads: Reads,
+    refusal: Option<String>,
+}
+
+/// The rows PHP reads before it accepts or refuses an `inline` value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Reads {
+    /// None: the value is refused first.
+    Nothing,
+    /// The published comment replied to.
+    Parent(String),
+    /// The diff (with the value naming it, which the exception quotes)
+    /// and its file.
+    Location {
+        diff: DiffRef,
+        named: String,
+        path: String,
+    },
+}
+
+impl Check {
+    fn refused(message: &str) -> Self {
+        Self {
+            reads: Reads::Nothing,
+            refusal: Some(message.to_owned()),
+        }
+    }
+}
+
 /// `readInt()`: an integer, or the digits form-encoded calls send.
 enum Int {
     Null,
@@ -102,7 +174,7 @@ fn read_int(value: Option<&Value>) -> Int {
             if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) =>
         {
             // PHP saturates digits beyond its integers.
-            text.parse().map_or(Int::Invalid, Int::Value)
+            Int::Value(text.parse().unwrap_or(i64::MAX))
         }
         Some(_) => Int::Invalid,
     }
@@ -122,29 +194,44 @@ fn read_bool(value: Option<&Value>) -> Option<bool> {
     }
 }
 
-/// `getTransactionValueFromConduit()` without the reads: the value of an
-/// `inline` transaction, or what PHP refuses.
-pub(super) fn parse(value: &Value) -> Result<Wanted, MethodError> {
-    // A dictionary; one keyed `0..n` is a list, whose keys are unknown.
-    let Value::Object(map) = value else {
-        return Err(refused());
+/// `getTransactionValueFromConduit()` without the reads: what PHP reads of
+/// an `inline` transaction's value and how it refuses it, with the value
+/// when PHP takes it. [`MethodError::Unsupported`] for values PHP takes
+/// which Rust leaves to it.
+pub(super) fn parse(value: &Value) -> Result<(Check, Option<Wanted>), MethodError> {
+    let Some(map) = dictionary(value) else {
+        return Ok((
+            Check::refused("Inline comment value must be a dictionary."),
+            None,
+        ));
     };
-    if map.keys().any(|key| !KEYS.contains(&key.as_str())) {
-        return Err(refused());
+    if let Some(unknown) = unknown_keys(&map, KEYS) {
+        let message = format!(
+            "Inline comment value has unknown keys: {unknown}. Valid keys are: {}.",
+            KEYS.join(", ")
+        );
+        return Ok((Check::refused(&message), None));
     }
     // `idx($value, 'content', '')` is null for an explicit null.
     let content = match map.get("content") {
         None => String::new(),
         Some(Value::String(content)) => content.clone(),
-        Some(_) => return Err(refused()),
+        Some(_) => {
+            let message = "Inline comment \"content\" must be a string.";
+            return Ok((Check::refused(message), None));
+        }
     };
     let suggestion = match map.get("suggestionText") {
         None | Some(Value::Null) => None,
         Some(Value::String(text)) => Some(text.clone()),
-        Some(_) => return Err(refused()),
+        Some(_) => {
+            let message = "Inline comment \"suggestionText\" must be a string.";
+            return Ok((Check::refused(message), None));
+        }
     };
     if content.is_empty() && suggestion.as_deref().is_none_or(str::is_empty) {
-        return Err(refused());
+        let message = "Inline comment must have a nonempty \"content\" or \"suggestionText\".";
+        return Ok((Check::refused(message), None));
     }
     // The suggestion replaces whole lines: it ends with a newline.
     let suggestion = suggestion.map(|mut text| {
@@ -160,52 +247,156 @@ pub(super) fn parse(value: &Value) -> Result<Wanted, MethodError> {
     match map.get("replyToCommentPHID") {
         None | Some(Value::Null) => {}
         Some(Value::String(phid)) => {
-            if LOCATION_KEYS.iter().any(|key| map.contains_key(*key)) {
-                return Err(refused());
+            // `array_intersect()` keeps the order of the location keys.
+            let sent: Vec<&str> = LOCATION_KEYS
+                .iter()
+                .copied()
+                .filter(|key| map.contains_key(*key))
+                .collect();
+            let reads = Reads::Parent(phid.clone());
+            if !sent.is_empty() {
+                let message = format!(
+                    "Inline comment replies go on the same lines as the comment they reply \
+                     to, so they can not have these keys: {}.",
+                    sent.join(", ")
+                );
+                let refusal = Some(message);
+                return Ok((Check { reads, refusal }, None));
             }
-            return Ok(Wanted::Reply {
+            let wanted = Wanted::Reply {
                 phid: phid.clone(),
                 text,
-            });
+            };
+            let check = Check {
+                reads,
+                refusal: None,
+            };
+            return Ok((check, Some(wanted)));
         }
-        Some(_) => return Err(refused()),
+        Some(_) => {
+            let message = "Inline comment \"replyToCommentPHID\" must be a string.";
+            return Ok((Check::refused(message), None));
+        }
     }
+    parse_location(&map, text)
+}
+
+/// The rest of [`parse()`] for a new comment, which isn't a reply: its
+/// file, diff and lines.
+fn parse_location(
+    map: &Map<String, Value>,
+    text: Text,
+) -> Result<(Check, Option<Wanted>), MethodError> {
     let path = match map.get("path") {
+        None | Some(Value::Null) => {
+            return Ok((Check::refused("Inline comment must have a \"path\"."), None));
+        }
         Some(Value::String(path)) if !path.is_empty() => path.clone(),
-        _ => return Err(refused()),
+        Some(_) => {
+            let message = "Inline comment \"path\" must be a nonempty string.";
+            return Ok((Check::refused(message), None));
+        }
     };
-    let diff = match map.get("diff") {
-        None | Some(Value::Null) => DiffRef::Active,
+    let (diff, named) = match map.get("diff") {
+        None | Some(Value::Null) => (DiffRef::Active, String::new()),
         Some(value) => match (read_int(Some(value)), value) {
-            (Int::Value(id), _) => DiffRef::Id(id),
-            (_, Value::String(phid)) if !phid.is_empty() => DiffRef::Phid(phid.clone()),
-            _ => return Err(refused()),
+            (Int::Value(id), _) => (DiffRef::Id(id), php::string_cast(value).into_owned()),
+            (_, Value::String(phid)) if !phid.is_empty() => {
+                (DiffRef::Phid(phid.clone()), phid.clone())
+            }
+            _ => {
+                let message = "Inline comment \"diff\" must be a diff ID or PHID.";
+                return Ok((Check::refused(message), None));
+            }
         },
+    };
+    let reads = Reads::Location {
+        diff: diff.clone(),
+        named,
+        path: path.clone(),
+    };
+    let after_reads = |message: &str| {
+        let check = Check {
+            reads: reads.clone(),
+            refusal: Some(message.to_owned()),
+        };
+        Ok((check, None))
     };
     let line = match read_int(map.get("line")) {
         Int::Value(line) if line >= 1 => line,
-        _ => return Err(refused()),
+        Int::Null => return after_reads("Inline comment must have a \"line\"."),
+        _ => return after_reads("Inline comment \"line\" must be a positive integer."),
     };
     // An explicit null is no length.
     let length = match map.get("length") {
         None => 1,
         Some(value) => match read_int(Some(value)) {
             Int::Value(length) if length >= 1 => length,
-            _ => return Err(refused()),
+            _ => return after_reads("Inline comment \"length\" must be a positive integer."),
         },
     };
-    let is_new_file = read_bool(map.get("isNewFile")).ok_or_else(refused)?;
+    let Some(is_new_file) = read_bool(map.get("isNewFile")) else {
+        return after_reads("Inline comment \"isNewFile\" must be a boolean.");
+    };
     if line > MAX_LINE || length - 1 > MAX_LINE {
         return Err(MethodError::Unsupported("values longer than their column"));
     }
-    Ok(Wanted::New {
+    let wanted = Wanted::New {
         diff,
         path,
         line,
         length,
         is_new_file,
         text,
-    })
+    };
+    let check = Check {
+        reads,
+        refusal: None,
+    };
+    Ok((check, Some(wanted)))
+}
+
+/// Reads what `check` needs on `revision`, and raises PHP's exception when
+/// it refuses the value.
+pub(super) async fn check(
+    request: &ApiRequest<'_>,
+    revision: &Revision,
+    check: &Check,
+) -> Result<(), MethodError> {
+    match &check.reads {
+        Reads::Nothing => {}
+        Reads::Parent(phid) => {
+            if load_parent(request, phid, Some(revision)).await?.is_none() {
+                return Err(refusal(&format!(
+                    "Inline comment \"replyToCommentPHID\" (\"{phid}\") is not a published \
+                     inline comment on this revision."
+                )));
+            }
+        }
+        Reads::Location { diff, named, path } => {
+            match find_changeset(request, revision, diff, path).await? {
+                Located::Changeset(_) => {}
+                Located::NoDiff if *diff == DiffRef::Active => {
+                    return Err(refusal("Unable to load the active diff for this revision."));
+                }
+                Located::NoDiff => {
+                    return Err(refusal(&format!(
+                        "Inline comment \"diff\" (\"{named}\") is not a diff of this revision."
+                    )));
+                }
+                Located::NoFile(diff_id) => {
+                    return Err(refusal(&format!(
+                        "Inline comment \"path\" (\"{path}\") is not a file changed by diff \
+                         {diff_id}."
+                    )));
+                }
+            }
+        }
+    }
+    match &check.refusal {
+        Some(message) => Err(refusal(message)),
+        None => Ok(()),
+    }
 }
 
 /// A planned `differential:inline` transaction and its comment.
@@ -379,6 +570,15 @@ async fn load_parent(
     Ok(transaction.map(|_| parent))
 }
 
+/// What `loadDiff()` and `findChangeset()` find.
+enum Located {
+    Changeset(i64),
+    /// No diff of the revision.
+    NoDiff,
+    /// No file of the diff, by ID.
+    NoFile(i64),
+}
+
 /// `loadDiff()` and `findChangeset()`: the changeset of `path` in the diff
 /// of `revision` `diff` names.
 async fn find_changeset(
@@ -386,13 +586,13 @@ async fn find_changeset(
     revision: &Revision,
     diff: &DiffRef,
     path: &str,
-) -> Result<i64, MethodError> {
+) -> Result<Located, MethodError> {
     let database = &request.context.database;
     let diffs = database.table("differential", "differential_diff");
     let (column, value) = match diff {
         DiffRef::Active => {
             let Some(active) = &revision.active_diff_phid else {
-                return Err(refused());
+                return Ok(Located::NoDiff);
             };
             ("phid", active.as_str().to_owned())
         }
@@ -406,7 +606,7 @@ async fn find_changeset(
         .fetch_optional(database.pool())
         .await?
     else {
-        return Err(refused());
+        return Ok(Located::NoDiff);
     };
     let diff_id = rows::int(&row, "id")?;
     let sql = format!(
@@ -440,8 +640,8 @@ async fn find_changeset(
         by_name
     };
     match found.as_slice() {
-        [(id, ..)] => Ok(*id),
-        [] => Err(refused()),
+        [(id, ..)] => Ok(Located::Changeset(*id)),
+        [] => Ok(Located::NoFile(diff_id)),
         // PHP takes the first in its query's order.
         _ => Err(MethodError::Unsupported("paths of several files of a diff")),
     }
@@ -483,7 +683,11 @@ pub(super) async fn plan(
                 is_new_file,
                 text,
             } => {
-                let changeset = find_changeset(request, revision, diff, path).await?;
+                let Located::Changeset(changeset) =
+                    find_changeset(request, revision, diff, path).await?
+                else {
+                    return Err(refused());
+                };
                 // Storage counts the lines after the first.
                 (text, None, (changeset, *is_new_file, *line, length - 1))
             }
@@ -747,14 +951,19 @@ mod tests {
         }
     }
 
+    /// The value PHP takes, if it does.
+    fn read(value: &Value) -> Option<Wanted> {
+        parse(value).ok().and_then(|(_, wanted)| wanted)
+    }
+
     #[test]
     fn reads_values_like_php() {
         assert_eq!(
-            parse(
+            read(
                 &json!({"path": "fruit", "line": 2, "length": 2, "content": "Hm",
                 "suggestionText": "banana\ncherry"})
             ),
-            Ok(Wanted::New {
+            Some(Wanted::New {
                 diff: DiffRef::Active,
                 path: "fruit".to_owned(),
                 line: 2,
@@ -765,11 +974,11 @@ mod tests {
         );
         // Form-encoded values are strings.
         assert_eq!(
-            parse(
+            read(
                 &json!({"diff": "7", "path": "basket", "line": "2", "isNewFile": "false",
                 "content": "Old side."})
             ),
-            Ok(Wanted::New {
+            Some(Wanted::New {
                 diff: DiffRef::Id(7),
                 path: "basket".to_owned(),
                 line: 2,
@@ -779,11 +988,11 @@ mod tests {
             })
         );
         assert_eq!(
-            parse(
+            read(
                 &json!({"diff": "PHID-DIFF-x", "path": "a", "line": 1, "suggestionText": ""
                 , "content": "Delete"})
             ),
-            Ok(Wanted::New {
+            Some(Wanted::New {
                 diff: DiffRef::Phid("PHID-DIFF-x".to_owned()),
                 path: "a".to_owned(),
                 line: 1,
@@ -793,8 +1002,8 @@ mod tests {
             })
         );
         assert_eq!(
-            parse(&json!({"replyToCommentPHID": "PHID-XCMT-1", "content": "Fixed."})),
-            Ok(Wanted::Reply {
+            read(&json!({"replyToCommentPHID": "PHID-XCMT-1", "content": "Fixed."})),
+            Some(Wanted::Reply {
                 phid: "PHID-XCMT-1".to_owned(),
                 text: text("Fixed.", None),
             })
@@ -802,28 +1011,162 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "a table of PHP's exceptions")]
     fn refuses_what_php_refuses() {
-        for value in [
-            json!(["fruit"]),
-            json!({"path": "fruit", "line": 1, "content": "x", "lineNumber": 1}),
-            json!({"line": 1, "content": "x"}),
-            json!({"path": "fruit", "content": "x"}),
-            json!({"path": "fruit", "line": 0, "content": "x"}),
-            json!({"path": "fruit", "line": 1, "length": 0, "content": "x"}),
-            json!({"path": "fruit", "line": 1, "length": null, "content": "x"}),
-            json!({"path": "fruit", "line": 1.0, "content": "x"}),
-            json!({"path": "fruit", "line": 1, "isNewFile": "yes", "content": "x"}),
-            json!({"path": "fruit", "line": 1, "isNewFile": 1, "content": "x"}),
-            json!({"path": "fruit", "line": 1}),
-            json!({"path": "fruit", "line": 1, "suggestionText": ""}),
-            json!({"path": "fruit", "line": 1, "content": null}),
-            json!({"path": "fruit", "line": 1, "content": "x", "diff": ""}),
-            json!({"replyToCommentPHID": "PHID-XCMT-1", "content": "x", "path": "fruit"}),
-            json!({"replyToCommentPHID": "PHID-XCMT-1", "content": "x", "diff": null}),
-            json!({"replyToCommentPHID": 1, "content": "x"}),
+        let location = |diff: DiffRef, named: &str| Reads::Location {
+            diff,
+            named: named.to_owned(),
+            path: "fruit".to_owned(),
+        };
+        let active = || location(DiffRef::Active, "");
+        let parent = || Reads::Parent("PHID-XCMT-1".to_owned());
+        let keys = "Valid keys are: diff, path, line, length, isNewFile, content, \
+                    suggestionText, replyToCommentPHID.";
+        for (value, reads, message) in [
+            (
+                json!(["fruit"]),
+                Reads::Nothing,
+                "Inline comment value must be a dictionary.".to_owned(),
+            ),
+            (
+                json!({"0": "fruit", "1": "x"}),
+                Reads::Nothing,
+                "Inline comment value must be a dictionary.".to_owned(),
+            ),
+            (
+                json!("fruit"),
+                Reads::Nothing,
+                "Inline comment value must be a dictionary.".to_owned(),
+            ),
+            (
+                json!({"1": "fruit", "zz": 1, "path": "x"}),
+                Reads::Nothing,
+                format!("Inline comment value has unknown keys: 1, zz. {keys}"),
+            ),
+            (
+                json!({"path": "fruit", "line": 1, "content": "x", "lineNumber": 1}),
+                Reads::Nothing,
+                format!("Inline comment value has unknown keys: lineNumber. {keys}"),
+            ),
+            (
+                json!([]),
+                Reads::Nothing,
+                "Inline comment must have a nonempty \"content\" or \"suggestionText\".".to_owned(),
+            ),
+            (
+                json!({"line": 1, "content": "x"}),
+                Reads::Nothing,
+                "Inline comment must have a \"path\".".to_owned(),
+            ),
+            (
+                json!({"path": "", "line": 1, "content": "x"}),
+                Reads::Nothing,
+                "Inline comment \"path\" must be a nonempty string.".to_owned(),
+            ),
+            (
+                json!({"path": "fruit", "content": "x"}),
+                active(),
+                "Inline comment must have a \"line\".".to_owned(),
+            ),
+            (
+                json!({"path": "fruit", "line": 0, "content": "x"}),
+                active(),
+                "Inline comment \"line\" must be a positive integer.".to_owned(),
+            ),
+            (
+                json!({"path": "fruit", "line": 1, "length": 0, "content": "x"}),
+                active(),
+                "Inline comment \"length\" must be a positive integer.".to_owned(),
+            ),
+            (
+                json!({"path": "fruit", "line": 1, "length": null, "content": "x"}),
+                active(),
+                "Inline comment \"length\" must be a positive integer.".to_owned(),
+            ),
+            (
+                json!({"path": "fruit", "line": 1.0, "content": "x", "diff": "007"}),
+                location(DiffRef::Id(7), "007"),
+                "Inline comment \"line\" must be a positive integer.".to_owned(),
+            ),
+            (
+                json!({"path": "fruit", "line": 1, "isNewFile": "yes", "content": "x"}),
+                active(),
+                "Inline comment \"isNewFile\" must be a boolean.".to_owned(),
+            ),
+            (
+                json!({"path": "fruit", "line": 1, "isNewFile": 1, "content": "x", "diff": 3}),
+                location(DiffRef::Id(3), "3"),
+                "Inline comment \"isNewFile\" must be a boolean.".to_owned(),
+            ),
+            (
+                json!({"path": "fruit", "line": 1}),
+                Reads::Nothing,
+                "Inline comment must have a nonempty \"content\" or \"suggestionText\".".to_owned(),
+            ),
+            (
+                json!({"path": "fruit", "line": 1, "suggestionText": ""}),
+                Reads::Nothing,
+                "Inline comment must have a nonempty \"content\" or \"suggestionText\".".to_owned(),
+            ),
+            (
+                json!({"path": "fruit", "line": 1, "content": null}),
+                Reads::Nothing,
+                "Inline comment \"content\" must be a string.".to_owned(),
+            ),
+            (
+                json!({"path": "fruit", "line": 1, "content": "x", "suggestionText": 1}),
+                Reads::Nothing,
+                "Inline comment \"suggestionText\" must be a string.".to_owned(),
+            ),
+            (
+                json!({"path": "fruit", "line": 1, "content": "x", "diff": ""}),
+                Reads::Nothing,
+                "Inline comment \"diff\" must be a diff ID or PHID.".to_owned(),
+            ),
+            (
+                json!({"path": "fruit", "line": 1, "content": "x", "diff": 1.5}),
+                Reads::Nothing,
+                "Inline comment \"diff\" must be a diff ID or PHID.".to_owned(),
+            ),
+            (
+                json!({"replyToCommentPHID": "PHID-XCMT-1", "content": "x", "path": "fruit",
+                "isNewFile": true, "diff": 1}),
+                parent(),
+                "Inline comment replies go on the same lines as the comment they reply to, \
+                 so they can not have these keys: diff, path, isNewFile."
+                    .to_owned(),
+            ),
+            (
+                json!({"replyToCommentPHID": "PHID-XCMT-1", "content": "x", "diff": null}),
+                parent(),
+                "Inline comment replies go on the same lines as the comment they reply to, \
+                 so they can not have these keys: diff."
+                    .to_owned(),
+            ),
+            (
+                json!({"replyToCommentPHID": 1, "content": "x"}),
+                Reads::Nothing,
+                "Inline comment \"replyToCommentPHID\" must be a string.".to_owned(),
+            ),
         ] {
-            assert_eq!(parse(&value), Err(refused()), "{value}");
+            assert_eq!(
+                parse(&value),
+                Ok((
+                    Check {
+                        reads,
+                        refusal: Some(message)
+                    },
+                    None
+                )),
+                "{value}"
+            );
         }
+        // Digits beyond PHP's integers saturate: a line too long for its
+        // column.
+        assert_eq!(
+            parse(&json!({"path": "fruit", "line": "99999999999999999999", "content": "x"})),
+            Err(MethodError::Unsupported("values longer than their column"))
+        );
     }
 
     #[test]

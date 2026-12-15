@@ -5308,3 +5308,33 @@ comment row which lost its emoji, see "D9115" above). `parity-all.sh fab30 fab31
 1136 / 440 / 0 (1576 scenarios, verdicts == scenarios). Workspace tests with MySQL pass;
 `cargo +nightly fmt --check` and `cargo clippy --workspace --all-targets --all-features -- -D
 warnings` clean; `test-nginx-routing.sh` 424 ok, 0 non-ok.
+
+## 2026-12-15 (fewer Conduit write fallbacks; finished on cebu)
+
+The branch `wip/conduit-write-fallbacks`, a single unverified WIP commit on the old machine,
+finished and verified on cebu:
+
+- **Unknown objects** (`dashboard.panel.edit`, `portal.edit`, `project.edit`,
+  `harbormaster.buildplan.edit`, `diffusion.uri.edit`): PHP's `newObjectFromIdentifier()`
+  exception ("No object exists with ID/PHID ...") when no row has the identifier. Objects the
+  caller can't see, and `PHID-...` identifiers without a four-letter type, stay with PHP.
+- **Refused `inline` and `inline.done` values** of `differential.revision.edit`: PHP's
+  exceptions, in the transactions' order, once the revision is loaded with the caller's visibility
+  filter (`edit/inlines.rs`, `edit/inline_state.rs`). Comments with a policy other than `public`,
+  and callers not acting for themselves, stay with PHP.
+- **Edits without effect** through Conduit (`harbormaster.buildplan.edit`, `diffusion.uri.edit`,
+  `diffusion.repository.edit`): the object is saved as is and its publish task queued, as PHP's
+  editor does with `setContinueOnNoEffect(true)`.
+- **Two fixes made on cebu**, after the first full run found them DIFFERENT:
+  `harbormaster.buildplan.edit` no longer stores a behavior's property when its transaction has
+  no effect (setting the option the plan already has, its default included), as PHP's editor drops
+  the transaction before `applyInternalEffects()`; and `reviewhelper.request` leaves string
+  revision IDs such as `"D1"` to PHP, whose `withIDs()` throws on `%Ld` (`ERR-CONDUIT-CORE`), where
+  the WIP assumed revision 0.
+- Corpora extended (+41): `conduit2` (+9), `inline` (+17), `inline-done` (+9), `diffusion` (+2),
+  `projects` (+2), `review-helper-alice` (+2).
+
+Verification on cebu (copies `fab20`–`fab22` from a dump of pulau's dev database, branch merged
+with `rust-port` at `6232df00e4`): `parity-all.sh`: `parity/writes/` 908 / 86 / 0 (994 scenarios,
+verdicts == scenarios; before: 846 / 107 / 0 of 953), `parity/web-writes/` 1142 / 443 / 0 (1585
+scenarios, verdicts == scenarios). Workspace tests with MySQL pass.

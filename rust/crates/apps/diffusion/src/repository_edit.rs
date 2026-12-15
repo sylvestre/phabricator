@@ -15,9 +15,9 @@
 //! `copyTimeLimit`, once each. Left to PHP: creating repositories, the
 //! other types (policies, projects, symbols...), empty names, repositories
 //! the viewer can't see or edit (PHP raises policy exceptions),
-//! repositories served by a cluster or without a local path, edits
-//! without effect, the validation errors of the new types, and several
-//! validation errors at once.
+//! repositories served by a cluster or without a local path, edits of
+//! the web forms without effect, the validation errors of the new types,
+//! and several validation errors at once.
 
 use phab_app_differential::repository;
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
@@ -703,7 +703,10 @@ impl RepositoryEdit {
                 }
             }
         }
-        if transactions.is_empty() {
+        // Conduit's editor continues on no effect
+        // (`setContinueOnNoEffect()`): it saves the repository, applies the
+        // final effects and queues the publish task anyway.
+        if transactions.is_empty() && source != CONDUIT_SOURCE {
             return Err(unsupported("edits without effect"));
         }
 

@@ -43,31 +43,77 @@ pub(super) struct Done {
     done: bool,
 }
 
-/// `getTransactionValueFromConduit()`: a dictionary of a `commentPHID` and
-/// a boolean `done`, or a string `ConduitBoolParameterType` reads as one.
-/// PHP refuses the others.
-pub(super) fn parse_done(value: &Value) -> Result<Done, MethodError> {
-    let refused = || MethodError::Unsupported("inline.done values PHP refuses");
-    let Value::Object(map) = value else {
-        return Err(refused());
+/// PHP's exception of an `inline.done` value, as `getConduitTransactions()`
+/// wraps it.
+pub(super) fn refusal(message: &str) -> MethodError {
+    phab_conduit::pager::core_error(format!(
+        "Exception when processing transaction of type \"inline.done\": {message}"
+    ))
+}
+
+/// The keys of an `inline.done` value.
+const KEYS: &[&str] = &["commentPHID", "done"];
+
+/// `getTransactionValueFromConduit()` without the read of the comment: a
+/// dictionary of a `commentPHID` and a boolean `done`, or a string
+/// `ConduitBoolParameterType` reads as one. PHP refuses the others: their
+/// exception is the inner `Err`. A `done` which `phutil_utf8_strtolower()`
+/// can't take (a list) is left to PHP.
+pub(super) fn parse_done(value: &Value) -> Result<Result<Done, MethodError>, MethodError> {
+    let Some(map) = super::inlines::dictionary(value) else {
+        return Ok(Err(refusal("Inline done value must be a dictionary.")));
     };
-    if map.keys().any(|key| key != "commentPHID" && key != "done") {
-        return Err(refused());
+    if let Some(unknown) = super::inlines::unknown_keys(&map, KEYS) {
+        return Ok(Err(refusal(&format!(
+            "Inline done value has unknown keys: {unknown}. Valid keys are: {}.",
+            KEYS.join(", ")
+        ))));
     }
     let phid = match map.get("commentPHID") {
         Some(Value::String(phid)) if !phid.is_empty() => phid.clone(),
-        _ => return Err(refused()),
+        _ => {
+            return Ok(Err(refusal(
+                "Inline done value must have a \"commentPHID\" string.",
+            )));
+        }
     };
     let done = match map.get("done") {
+        None => {
+            return Ok(Err(refusal(
+                "Inline done value must have a boolean \"done\".",
+            )));
+        }
         Some(Value::Bool(done)) => *done,
-        Some(Value::String(text)) => match text.to_lowercase().as_str() {
-            "1" | "true" => true,
-            "0" | "false" => false,
-            _ => return Err(refused()),
-        },
-        _ => return Err(refused()),
+        Some(Value::String(text)) if matches!(text.to_lowercase().as_str(), "1" | "true") => true,
+        Some(Value::String(text)) if matches!(text.to_lowercase().as_str(), "0" | "false") => false,
+        Some(Value::Array(_) | Value::Object(_)) => {
+            return Err(MethodError::Unsupported("inline.done values PHP refuses"));
+        }
+        Some(_) => {
+            return Ok(Err(refusal(
+                "Error while reading \"done\": Expected boolean (true or false), got something \
+                 else.",
+            )));
+        }
     };
-    Ok(Done { phid, done })
+    Ok(Ok(Done { phid, done }))
+}
+
+/// The published inline comment of `revision` an `inline.done` names, or
+/// PHP's exception when there is none.
+pub(super) async fn check_done(
+    request: &ApiRequest<'_>,
+    revision: &Revision,
+    done: &Done,
+) -> Result<(), MethodError> {
+    match find_published(request, revision, &done.phid).await? {
+        Some(_) => Ok(()),
+        None => Err(refusal(&format!(
+            "Inline done \"commentPHID\" (\"{}\") is not a published inline comment on this \
+             revision.",
+            done.phid
+        ))),
+    }
 }
 
 /// What the edit asks of the inline states.
@@ -105,6 +151,18 @@ async fn load_published(
     revision: &Revision,
     phid: &str,
 ) -> Result<(String, Option<String>), MethodError> {
+    // "... is not a published inline comment on this revision."
+    find_published(request, revision, phid)
+        .await?
+        .ok_or(MethodError::Unsupported("inline.done values PHP refuses"))
+}
+
+/// [`load_published()`], `None` without the comment.
+async fn find_published(
+    request: &ApiRequest<'_>,
+    revision: &Revision,
+    phid: &str,
+) -> Result<Option<(String, Option<String>)>, MethodError> {
     let database = &request.context.database;
     let sql = format!(
         "SELECT authorPHID, viewPolicy, fixedState FROM {} WHERE changesetID IS NOT NULL AND \
@@ -117,18 +175,17 @@ async fn load_published(
         .fetch_optional(database.pool())
         .await?
     else {
-        // "... is not a published inline comment on this revision."
-        return Err(MethodError::Unsupported("inline.done values PHP refuses"));
+        return Ok(None);
     };
     if rows::text(&row, "viewPolicy")? != "public" {
         return Err(MethodError::Unsupported(
             "inline comments with unusual policies",
         ));
     }
-    Ok((
+    Ok(Some((
         rows::text(&row, "authorPHID")?,
         rows::opt_text(&row, "fixedState")?,
-    ))
+    )))
 }
 
 /// The transaction, if any inline comment changes state.
@@ -337,7 +394,10 @@ mod tests {
 
     #[test]
     fn parses_inline_done_like_php() {
-        let done = |value: Value| parse_done(&value).map(|done| done.done).ok();
+        let done = |value: Value| match parse_done(&value) {
+            Ok(Ok(done)) => Some(done.done),
+            _ => None,
+        };
         let phid = "PHID-XCMT-1";
         assert_eq!(done(json!({"commentPHID": phid, "done": true})), Some(true));
         // Form-encoded calls send strings, which non-strict parsing reads.
@@ -350,21 +410,35 @@ mod tests {
             Some(true)
         );
         assert_eq!(done(json!({"commentPHID": phid, "done": "0"})), Some(false));
-        // "Expected boolean", "must have a boolean", unknown keys, no
-        // comment, not a dictionary.
-        for refused in [
-            json!({"commentPHID": phid, "done": "yes"}),
-            json!({"commentPHID": phid, "done": 1}),
-            json!({"commentPHID": phid, "done": null}),
-            json!({"commentPHID": phid}),
-            json!({"commentPHID": phid, "done": true, "x": 1}),
-            json!({"commentPHID": "", "done": true}),
-            json!({"done": true}),
-            json!([phid]),
-            json!([]),
+        let expected = "Error while reading \"done\": Expected boolean (true or false), got \
+                        something else.";
+        let comment = "Inline done value must have a \"commentPHID\" string.";
+        let dictionary = "Inline done value must be a dictionary.";
+        for (value, message) in [
+            (json!({"commentPHID": phid, "done": "yes"}), expected),
+            (json!({"commentPHID": phid, "done": 1}), expected),
+            (json!({"commentPHID": phid, "done": null}), expected),
+            (
+                json!({"commentPHID": phid}),
+                "Inline done value must have a boolean \"done\".",
+            ),
+            (
+                json!({"commentPHID": phid, "done": true, "x": 1}),
+                "Inline done value has unknown keys: x. Valid keys are: commentPHID, done.",
+            ),
+            (json!({"commentPHID": "", "done": true}), comment),
+            (json!({"commentPHID": 1, "done": true}), comment),
+            (json!({"done": true}), comment),
+            (json!([]), comment),
+            (json!([phid]), dictionary),
+            (json!(true), dictionary),
         ] {
-            assert_eq!(done(refused.clone()), None, "{refused}");
+            assert_eq!(parse_done(&value), Ok(Err(refusal(message))), "{value}");
         }
+        assert_eq!(
+            parse_done(&json!({"commentPHID": phid, "done": [true]})),
+            Err(MethodError::Unsupported("inline.done values PHP refuses"))
+        );
     }
 
     #[test]

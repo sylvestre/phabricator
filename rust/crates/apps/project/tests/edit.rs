@@ -616,10 +616,6 @@ async fn leaves_the_rest_to_php() {
                 json!([{"type": "color", "value": "red"}]),
             ),
         ),
-        (
-            "project.edit",
-            edit(json!(99), json!([{"type": "color", "value": "red"}])),
-        ),
         // Empty names on edits.
         (
             "project.edit",
@@ -690,6 +686,23 @@ async fn leaves_the_rest_to_php() {
                 Response::Fallback(_)
             ),
             "{method} {params}"
+        );
+    }
+    // Unknown projects: `newObjectFromIdentifier()`'s exception.
+    for (identifier, quoted) in [
+        (json!(99), "ID \"99\""),
+        (json!("099"), "ID \"099\""),
+        (json!("PHID-PROJ-nobody"), "PHID \"PHID-PROJ-nobody\""),
+        (json!("PHID-USER-bob"), "PHID \"PHID-USER-bob\""),
+    ] {
+        assert_eq!(
+            error_info(
+                &context,
+                "project.edit",
+                edit(identifier, json!([{"type": "color", "value": "red"}]))
+            )
+            .await,
+            format!("No object exists with {quoted}.")
         );
     }
     // Herald rules about projects.

@@ -469,6 +469,9 @@ struct Wanted {
     inline_texts: Vec<String>,
     /// The `inline.done` transactions.
     inline_done: Vec<inline_state::Done>,
+    /// What PHP reads and refuses of the values of the transactions once
+    /// the revision is loaded, in their order.
+    value_checks: Vec<ValueCheck>,
     /// How many actions come before the first comment, inline comment,
     /// diff update (that one included) or `inline.done`, which the inline
     /// state follows.
@@ -493,6 +496,50 @@ struct Wanted {
     mute: Option<bool>,
     /// The new view and edit policies.
     policies: Vec<(policies::Kind, String)>,
+}
+
+/// A value of the `transactions` parameter which PHP reads or refuses in
+/// `getConduitTransactions()`, once the revision is loaded: the first
+/// exception, in the order of the transactions, is the answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ValueCheck {
+    /// An `inline` transaction's reads and exception.
+    Inline(inlines::Check),
+    /// An `inline.done` transaction's comment, which must be published.
+    Done(inline_state::Done),
+    /// An exception before any read: of an `inline.done` value
+    /// (`of_inline`), or of an AI change approval, raised whatever the
+    /// source.
+    Refused { error: MethodError, of_inline: bool },
+}
+
+/// Raises the first exception of `checks` on `revision`. Those of the
+/// inline comments are left to PHP unless the edit `explains` its refusals
+/// (a Conduit call of the actor's own).
+async fn check_values(
+    request: &ApiRequest<'_>,
+    revision: &Revision,
+    checks: &[ValueCheck],
+    explains: bool,
+) -> Result<(), MethodError> {
+    for check in checks {
+        let (result, of_inline) = match check {
+            ValueCheck::Inline(check) => (inlines::check(request, revision, check).await, true),
+            ValueCheck::Done(done) => (
+                inline_state::check_done(request, revision, done).await,
+                true,
+            ),
+            ValueCheck::Refused { error, of_inline } => (Err(error.clone()), *of_inline),
+        };
+        match result {
+            Ok(()) | Err(MethodError::Unsupported(_)) => result?,
+            Err(_) if of_inline && !explains => {
+                return Err(MethodError::Unsupported("inline comments PHP refuses"));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 /// The ported transactions of the `transactions` parameter: a comment, a
@@ -627,11 +674,22 @@ fn wanted_action(wanted: &mut Wanted, kind: &str) -> bool {
 /// expand the inline state.
 fn wanted_inline(wanted: &mut Wanted, kind: &str, value: &Value) -> Result<(), MethodError> {
     if kind == "inline" {
-        wanted.inlines.push(inlines::parse(value)?);
+        let (check, parsed) = inlines::parse(value)?;
+        wanted.value_checks.push(ValueCheck::Inline(check));
+        wanted.inlines.extend(parsed);
         wanted.state_trigger.get_or_insert(wanted.order.len());
         return Ok(());
     }
-    wanted.inline_done.push(inline_state::parse_done(value)?);
+    match inline_state::parse_done(value)? {
+        Ok(done) => {
+            wanted.value_checks.push(ValueCheck::Done(done.clone()));
+            wanted.inline_done.push(done);
+        }
+        Err(error) => wanted.value_checks.push(ValueCheck::Refused {
+            error,
+            of_inline: true,
+        }),
+    }
     if wanted.state_trigger.is_none() {
         wanted.state_trigger = Some(wanted.order.len());
         wanted.state_explicit_first = true;
@@ -777,7 +835,14 @@ fn wanted_field(
         if wanted.ai_change.is_some() {
             return Err(MethodError::Unsupported("transactions not ported"));
         }
-        wanted.ai_change = Some(ai_change::parse(kind, value, typing)?);
+        let parsed = ai_change::parse(kind, value, typing)?;
+        if let ai_change::Wanted::Unreadable(error) = &parsed {
+            wanted.value_checks.push(ValueCheck::Refused {
+                error: error.clone(),
+                of_inline: false,
+            });
+        }
+        wanted.ai_change = Some(parsed);
         wanted.order.push(Action::AiChange);
         return Ok(());
     }
@@ -3293,7 +3358,7 @@ async fn plan_remarkup(
 async fn load_target(
     request: &ApiRequest<'_>,
     wanted: &mut Wanted,
-    is_new: bool,
+    (is_new, explains): (bool, bool),
     actor: &str,
 ) -> Result<(Revision, Facts, Vec<(TextField, String)>), MethodError> {
     let (revision, facts) = if is_new {
@@ -3301,6 +3366,9 @@ async fn load_target(
         new_revision(request, actor)
     } else {
         let revision = load_revision(request).await?;
+        // PHP reads the values once it loaded the revision, before
+        // anything else.
+        check_values(request, &revision, &wanted.value_checks, explains).await?;
         let facts = Facts::load(&request.context.database, &revision).await?;
         (revision, facts)
     };
@@ -3743,11 +3811,12 @@ async fn plan_wanted(
     editor: Editor,
     (mut wanted, is_new): (Wanted, bool),
 ) -> Result<Plan, MethodError> {
+    let explains = editor.source == Source::Conduit && editor.acting_as.is_none();
     let (source, drafts, commit) = (editor.source, editor.drafts, editor.commit);
     let (actor, edit_policy) = actor_phid(request, editor.acting_as)?;
     wanted.continues = source.continues_on_no_effect() || editor.reports_no_effect;
     let (mut revision, mut facts, old_texts) =
-        load_target(request, &mut wanted, is_new, &actor).await?;
+        load_target(request, &mut wanted, (is_new, explains), &actor).await?;
     ai_change::check_readable(wanted.ai_change.as_ref(), is_new)?;
     let by = (drafts, source.saves_without_effect(), actor.as_str());
     let inlines = plan_inlines(request, &mut wanted, (&revision, &facts), by).await?;

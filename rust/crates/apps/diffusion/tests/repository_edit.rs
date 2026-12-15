@@ -318,10 +318,25 @@ async fn edits_repositories() {
         ))
     );
 
+    // An edit without effect saves the repository anyway.
+    let response = call(
+        &context,
+        edit(json!(1), json!([{"type": "name", "value": "One!"}])),
+    )
+    .await;
+    let Response::Envelope(Envelope {
+        result,
+        error_code: None,
+        ..
+    }) = response
+    else {
+        panic!("expected an answer, got {response:?}");
+    };
+    assert_eq!(result["transactions"], json!([]));
+
     // Left to PHP.
     for params in [
         edit(json!(3), json!([{"type": "name", "value": "X"}])),
-        edit(json!(1), json!([{"type": "name", "value": "One!"}])),
         edit(json!(1), json!([{"type": "name", "value": ""}])),
         edit(
             json!(1),
