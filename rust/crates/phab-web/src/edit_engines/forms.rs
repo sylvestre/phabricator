@@ -113,6 +113,79 @@ async fn load_form<S: WebState>(
     Ok(form)
 }
 
+/// A transaction of a saved form, for its change details.
+pub(crate) struct FormTransaction {
+    pub(crate) transaction_type: String,
+    pub(crate) old_value: Value,
+    pub(crate) new_value: Value,
+    /// The form's page and name (its handle's).
+    pub(crate) form_uri: String,
+    pub(crate) form_name: String,
+}
+
+/// The transaction `phid` of a form the viewer sees
+/// (`PhabricatorEditEngineConfigurationTransactionQuery`): 404 when there
+/// is none; forms or transactions the viewer can't see go to PHP.
+pub(crate) async fn form_transaction<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+) -> Result<FormTransaction, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT objectPHID, viewPolicy, transactionType, oldValue, newValue FROM {} \
+         WHERE phid = ?",
+        database.table("search", "search_editengineconfigurationtransaction")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .ok_or(PageError::NotFound)?;
+    let object = phab_db::rows::text(&row, "objectPHID")?;
+    let sql = format!(
+        "SELECT {FORM_COLUMNS} FROM {} WHERE phid = ?",
+        database.table("search", "search_editengineconfiguration")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(&object)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .ok_or(PageError::NotFound)?;
+    let found = Form::from_row(&found)?;
+    let refused = |error: PageError| match error {
+        PageError::NotFound | PageError::PolicyDenied => {
+            PageError::Fallback("forms the viewer can't see")
+        }
+        other => other,
+    };
+    let engine = engine(state, viewer, &found.engine_key)
+        .await
+        .map_err(refused)?;
+    let form = load_form(state, viewer, (engine, &found.identifier()), false)
+        .await
+        .map_err(refused)?;
+    if !crate::transactions::can_view_transaction(
+        state,
+        viewer,
+        phid,
+        &phab_db::rows::text(&row, "viewPolicy")?,
+    )
+    .await?
+    {
+        return Err(PageError::Fallback("transactions the viewer can't see"));
+    }
+    Ok(FormTransaction {
+        transaction_type: phab_db::rows::text(&row, "transactionType")?,
+        old_value: phab_db::rows::json(&row, "oldValue")?,
+        new_value: phab_db::rows::json(&row, "newValue")?,
+        form_uri: view_uri(engine, &form.identifier()),
+        form_name: form.name,
+    })
+}
+
 /// Writes are PHP's on read-only installs.
 fn require_writes<S: WebState>(state: &S) -> Result<(), PageError> {
     if state.config().is_read_only() {

@@ -15,8 +15,8 @@ mod editor;
 mod forms;
 
 pub(crate) use forms::{
-    default_create, default_edit, defaults, disable, edit_create, edit_form, lock, reorder, save,
-    sort, subtype,
+    default_create, default_edit, defaults, disable, edit_create, edit_form, form_transaction,
+    lock, reorder, save, sort, subtype,
 };
 
 use std::sync::Arc;

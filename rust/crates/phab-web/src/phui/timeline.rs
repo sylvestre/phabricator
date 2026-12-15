@@ -106,6 +106,22 @@ pub(crate) fn render_lazy(
     )
 }
 
+/// `buildEvents()` without spacers around the events nor an end marker,
+/// as `/transactions/showolder/` answers them: the events between
+/// spacers, or a lone spacer when there are none.
+pub(crate) fn render_older(resources: &mut Resources, chrome: &Chrome, events: &[Event]) -> String {
+    resources.require("phui-timeline-view-css");
+    let spacer = div("phui-timeline-event-view phui-timeline-spacer", "");
+    let rendered: Vec<String> = events
+        .iter()
+        .map(|event| render_event(resources, chrome, event))
+        .collect();
+    if rendered.is_empty() {
+        return spacer;
+    }
+    rendered.join(&spacer)
+}
+
 /// `PHUITimelineEventView::render()` of a minor event.
 fn render_event(resources: &mut Resources, chrome: &Chrome, event: &Event) -> String {
     let anchor = event.anchor.to_string();

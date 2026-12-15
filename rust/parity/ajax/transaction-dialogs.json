@@ -289,6 +289,51 @@
   }
  },
  {
+  "name": "the change details of Herald rule edit PHID-XACT-HRUL-lovjitxtnsjazhd",
+  "path": "/transactions/detail/PHID-XACT-HRUL-lovjitxtnsjazhd/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of Herald rule edit PHID-XACT-HRUL-u6emajp4l453lem",
+  "path": "/transactions/detail/PHID-XACT-HRUL-u6emajp4l453lem/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of Herald rule edit PHID-XACT-HRUL-7dttyztctc4zkve",
+  "path": "/transactions/detail/PHID-XACT-HRUL-7dttyztctc4zkve/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of a form's locks",
+  "path": "/transactions/detail/PHID-XACT-FORM-suvjuyptdbfbwao/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of a form's preamble",
+  "path": "/transactions/detail/PHID-XACT-FORM-7gov7fnhampltqf/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
   "name": "the old policy of an application, not a custom one (a 404, left to PHP)",
   "path": "/transactions/old/PHID-XACT-APPS-cxtyouf3bdhuewp/",
   "fields": {
@@ -320,6 +365,15 @@
   "path": "/transactions/raw/PHID-XACT-DREV-to3veya3jhdfy4p/",
   "fields": {
    "__wflow__": "true"
+  }
+ },
+ {
+  "name": "the change details of a form's name (left to PHP)",
+  "path": "/transactions/detail/PHID-XACT-FORM-hmydgf6qsv2a2fc/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
   }
  }
 ]

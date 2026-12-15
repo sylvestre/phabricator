@@ -394,6 +394,83 @@ async fn history_phabricator<S: WebState>(
     comment_dialog_page(state, viewer, (headers, workflow), &dialog).await
 }
 
+/// What the "Change Details" dialog of a transaction shows: the old and
+/// new texts (`PhabricatorApplicationTransactionTextDiffDetailView`), and
+/// the object's handle, its URI and name.
+struct ChangeDetail {
+    old: String,
+    new: String,
+    object_uri: String,
+    object_name: String,
+}
+
+/// `PhutilJSON::encodeFormatted()` of a transaction value, as
+/// `PhabricatorApplicationTransactionJSONDiffDetailView` shows it: every
+/// array prints as an object at the top level, and what PHP's `empty()`
+/// takes for empty as `{}`.
+fn json_detail_text(value: &Value) -> Result<String, PageError> {
+    use serde_json::Map;
+    let map = match value {
+        Value::Object(map) => map.clone(),
+        Value::Array(list) => list
+            .iter()
+            .enumerate()
+            .map(|(index, value)| (index.to_string(), value.clone()))
+            .collect(),
+        Value::Null | Value::Bool(false) => Map::new(),
+        Value::String(text) if text.is_empty() || text == "0" => Map::new(),
+        Value::Number(number) if number.as_f64() == Some(0.0) => Map::new(),
+        _ => return Err(PageError::Fallback("change details of unusual values")),
+    };
+    Ok(phab_app_config::json::encode_formatted(&map))
+}
+
+/// The change details of the transaction `phid`: summary and test plan
+/// edits of revisions, edits of Herald rules (their JSON), and the
+/// preamble, field order and locks of saved forms.
+async fn load_change_detail<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+) -> Result<ChangeDetail, PageError> {
+    if phid.starts_with("PHID-XACT-HRUL-") {
+        let (transaction, id) = crate::herald::rule_edit_transaction(state, viewer, phid).await?;
+        return Ok(ChangeDetail {
+            old: json_detail_text(&transaction.old_value)?,
+            new: json_detail_text(&transaction.new_value)?,
+            object_uri: format!("/H{id}"),
+            object_name: format!("H{id}"),
+        });
+    }
+    if phid.starts_with("PHID-XACT-FORM-") {
+        let found = crate::edit_engines::form_transaction(state, viewer, phid).await?;
+        let text: fn(&Value) -> Result<String, PageError> = match found.transaction_type.as_str() {
+            "editengine.config.preamble" => detail_text,
+            "editengine.config.locks" | "editengine.config.order" => json_detail_text,
+            _ => return Err(PageError::Fallback("change details not ported")),
+        };
+        return Ok(ChangeDetail {
+            old: text(&found.old_value)?,
+            new: text(&found.new_value)?,
+            object_uri: found.form_uri,
+            object_name: found.form_name,
+        });
+    }
+    let (transaction, revision) = load(state, viewer, phid).await?;
+    if !matches!(
+        transaction.transaction_type.as_str(),
+        "differential.revision.summary" | "differential.revision.testplan"
+    ) {
+        return Err(PageError::Fallback("change details not ported"));
+    }
+    Ok(ChangeDetail {
+        old: detail_text(&transaction.old_value)?,
+        new: detail_text(&transaction.new_value)?,
+        object_uri: format!("/D{}", revision.id),
+        object_name: format!("D{}", revision.id),
+    })
+}
+
 /// The old or new text of a summary or test plan edit.
 fn detail_text(value: &Value) -> Result<String, PageError> {
     match value {
@@ -414,15 +491,12 @@ async fn detail_phabricator<S: WebState>(
     (phid, path): (&str, &str),
 ) -> Result<Response, PageError> {
     use crate::phui::views::LazyHtml;
-    let (transaction, revision) = load(state, viewer, phid).await?;
-    if !matches!(
-        transaction.transaction_type.as_str(),
-        "differential.revision.summary" | "differential.revision.testplan"
-    ) {
-        return Err(PageError::Fallback("change details not ported"));
-    }
-    let old = detail_text(&transaction.old_value)?;
-    let new = detail_text(&transaction.new_value)?;
+    let ChangeDetail {
+        old,
+        new,
+        object_uri,
+        object_name,
+    } = load_change_detail(state, viewer, phid).await?;
     let diff = {
         let (old, new) = (old.clone(), new.clone());
         tokio::task::spawn_blocking(move || {
@@ -465,14 +539,13 @@ async fn detail_phabricator<S: WebState>(
         .collect();
         crate::phui::layout::tab_group(resources, tabs, "diff", false)
     }));
-    let revision_uri = format!("/D{}", revision.id);
     let dialog = Dialog {
         title: "Change Details".to_owned(),
         submit_uri: Some(path.to_owned()),
         width_form: true,
         class: Some("aphront-dialog-tab-group"),
         children: Some(details),
-        cancel_uri: revision_uri.clone(),
+        cancel_uri: object_uri.clone(),
         cancel_text: if workflow.is_some() {
             "Done"
         } else {
@@ -485,8 +558,8 @@ async fn detail_phabricator<S: WebState>(
     // follows.
     let mut crumbs = transactions_crumbs();
     crumbs.push(Crumb {
-        name: format!("D{}", revision.id),
-        href: Some(revision_uri),
+        name: object_name,
+        href: Some(object_uri),
         icon: None,
     });
     answer_dialog(state, viewer, (headers, workflow), &dialog, crumbs).await
@@ -873,6 +946,32 @@ struct PolicyEdit {
     object_uri: String,
 }
 
+/// Whether the viewer may see the transaction `phid` of view policy
+/// `view_policy` (the transaction's own policy check).
+pub(crate) async fn can_view_transaction<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+    view_policy: &str,
+) -> Result<bool, PageError> {
+    let subject =
+        phab_policy::PolicySubject::new(Some(Phid::new(phid)), phab_policy::ObjectKind::Other)
+            .with_policy(phab_policy::Capability::VIEW, view_policy.to_owned());
+    let as_viewer = viewer.user.viewer();
+    let facts = phab_policy::loader::load_facts(
+        state.database(),
+        state.config(),
+        &as_viewer,
+        &[&subject],
+        &phab_policy::loader::NoExtendedObjects,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    phab_policy::filter::has_capability(&as_viewer, &subject, phab_policy::Capability::VIEW, &facts)
+        .map_err(|error| PageError::Internal(Box::new(error)))
+}
+
 /// The application transaction with this PHID, if the viewer can see it
 /// and its application (`PhabricatorApplicationApplicationTransactionQuery`).
 async fn load_application_transaction<S: WebState>(
@@ -909,31 +1008,13 @@ async fn load_application_transaction<S: WebState>(
     if viewer.can_view_applications(state, &[class]).await?.first() != Some(&true) {
         return Err(PageError::NotFound);
     }
-    let subject =
-        phab_policy::PolicySubject::new(Some(Phid::new(phid)), phab_policy::ObjectKind::Other)
-            .with_policy(
-                phab_policy::Capability::VIEW,
-                phab_db::rows::text(&row, "viewPolicy")?,
-            );
-    let as_viewer = viewer.user.viewer();
-    let internal = |error: phab_policy::loader::LoaderError| PageError::Internal(Box::new(error));
-    let facts = phab_policy::loader::load_facts(
-        database,
-        state.config(),
-        &as_viewer,
-        &[&subject],
-        &phab_policy::loader::NoExtendedObjects,
-        state.now(),
+    if !can_view_transaction(
+        state,
+        viewer,
+        phid,
+        &phab_db::rows::text(&row, "viewPolicy")?,
     )
-    .await
-    .map_err(internal)?;
-    if !phab_policy::filter::has_capability(
-        &as_viewer,
-        &subject,
-        phab_policy::Capability::VIEW,
-        &facts,
-    )
-    .map_err(|error| PageError::Internal(Box::new(error)))?
+    .await?
     {
         return Err(PageError::NotFound);
     }
@@ -1100,6 +1181,32 @@ async fn value_phabricator<S: WebState>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_details_format_like_phutil_json() {
+        use serde_json::json;
+        assert_eq!(
+            json_detail_text(&json!({"match_all": true, "conditions": [], "x": {"a": null}}))
+                .unwrap(),
+            "{\n  \"match_all\": true,\n  \"conditions\": [],\n  \"x\": {\n    \"a\": null\n  }\n}\n"
+        );
+        // A list prints as an object at the top level only.
+        assert_eq!(
+            json_detail_text(&json!(["title", ["a"]])).unwrap(),
+            "{\n  \"0\": \"title\",\n  \"1\": [\n    \"a\"\n  ]\n}\n"
+        );
+        for empty in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!(""),
+            json!("0"),
+            json!(0),
+        ] {
+            assert_eq!(json_detail_text(&empty).unwrap(), "{}\n", "{empty}");
+        }
+        assert!(json_detail_text(&json!("text")).is_err());
+    }
 
     #[test]
     fn quotes_like_php() {

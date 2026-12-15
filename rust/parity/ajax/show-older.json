@@ -1676,5 +1676,55 @@
    "__metablock__": "1",
    "viewData": "{\"left\":\"7\",\"right\":\"7\",\"old\":\"8\",\"new\":\"8\"}"
   }
+ },
+ {
+  "name": "/H1: the whole timeline",
+  "path": "/transactions/showolder/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "/H2: the whole timeline",
+  "path": "/transactions/showolder/PHID-HRUL-ra3gvxfqfrm7h4tidmci/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "/H28: the whole timeline",
+  "path": "/transactions/showolder/PHID-HRUL-qapcj3hh6pn5kdtrnj3g/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "/H3: the whole timeline",
+  "path": "/transactions/showolder/PHID-HRUL-parityfields0003/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "/H1: a page after a cursor (left to PHP)",
+  "path": "/transactions/showolder/PHID-HRUL-qfiuh4wcceqot7c3zeoq/?after=1",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
  }
 ]

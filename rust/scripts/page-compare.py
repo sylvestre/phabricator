@@ -276,7 +276,11 @@ HARBORMASTER_PAGES = [
 # diff), of development and imported revisions.
 CHANGE_DETAIL_PAGES = [f"/transactions/detail/PHID-XACT-DREV-{phid}/" for phid in (
     "eyziyfo52uxfxjs", "ionyimbhda7hi6r", "f4a5hcsbhemltgn", "j24h5th3xwvmck4",
-    "fyyazfbmteyaul2", "7x3jqc3xgwnijda")]
+    "fyyazfbmteyaul2", "7x3jqc3xgwnijda")] + [
+    # Herald rule edits (their JSON), and the locks and preamble of forms.
+    f"/transactions/detail/PHID-XACT-{phid}/" for phid in (
+        "HRUL-lovjitxtnsjazhd", "HRUL-u6emajp4l453lem", "HRUL-7dttyztctc4zkve",
+        "FORM-suvjuyptdbfbwao", "FORM-7gov7fnhampltqf")]
 
 # The flag dialog of revisions and users, as a page.
 FLAG_EDIT_PAGES = ["/flag/edit/PHID-DREV-paritypublic00/", "/flag/edit/PHID-DREV-hscfqol4k5fdjgiy6sel/",

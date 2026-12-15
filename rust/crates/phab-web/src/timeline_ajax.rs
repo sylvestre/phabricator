@@ -5,7 +5,9 @@
 //! Ajax answer (`AphrontAjaxResponse`) byte for byte with PHP's.
 //!
 //! Ported: revisions, with the revision page's timeline
-//! (`revision_view::timeline`). Left to PHP (`421`): other objects,
+//! (`revision_view::timeline`), and Herald rules, the whole timeline of
+//! the rule page (`herald::rule_older_events()`). Left to PHP (`421`):
+//! other objects,
 //! objects which don't load or the viewer can't see (PHP's 404), pages
 //! before a cursor (`before`) or of more than a page of transactions,
 //! requests without the quote target the pages send, view data unlike the
@@ -41,12 +43,15 @@ pub(crate) async fn show_older<S: WebState>(
     if parameters.contains_key("__quicksand__") {
         return Err(PageError::Fallback("Quicksand requests"));
     }
-    if !phid.starts_with("PHID-DREV-") {
+    let is_rule = phid.starts_with("PHID-HRUL-");
+    if !phid.starts_with("PHID-DREV-") && !is_rule {
         return Err(PageError::Fallback("timelines of objects not ported"));
     }
-    viewer
-        .require_application(state, application::DIFFERENTIAL)
-        .await?;
+    if !is_rule {
+        viewer
+            .require_application(state, application::DIFFERENTIAL)
+            .await?;
+    }
     // `AphrontCursorPagerView::readFromRequest()`.
     if parameters
         .get("before")
@@ -62,6 +67,29 @@ pub(crate) async fn show_older<S: WebState>(
         ),
         Some(_) => return Err(PageError::Fallback("unusual cursors")),
     };
+    if is_rule {
+        if after.is_some() {
+            return Err(PageError::Fallback("pages of older transactions"));
+        }
+        let block = crate::hovercard::metadata_block(parameters.get("__metablock__"))?;
+        crate::hovercard::viewer_time_zone(state, &viewer).await?;
+        let mut resources = crate::phui::Resources::new(block);
+        let timeline = crate::herald::rule_older_events(
+            state,
+            &viewer,
+            &headers,
+            &Phid::new(&phid),
+            &mut resources,
+        )
+        .await
+        .map_err(|error| match error {
+            PageError::NotFound | PageError::PolicyDenied => {
+                PageError::Fallback("objects which don't load")
+            }
+            other => other,
+        })?;
+        return answer(state, &headers, &resources, &timeline);
+    }
     let (Some(quote_target), Some(quote_ref)) =
         (parameters.get("quoteTargetID"), parameters.get("quoteRef"))
     else {
@@ -105,6 +133,16 @@ pub(crate) async fn show_older<S: WebState>(
         &mut resources,
     )
     .await?;
+    answer(state, &headers, &resources, &timeline)
+}
+
+/// PHP's `AphrontAjaxResponse` of the timeline's events.
+fn answer<S: WebState>(
+    state: &S,
+    headers: &HeaderMap,
+    resources: &crate::phui::Resources,
+    timeline: &str,
+) -> Result<Response, PageError> {
     let map =
         crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
     let answer = resources
@@ -119,5 +157,5 @@ pub(crate) async fn show_older<S: WebState>(
         "for (;;);{}",
         phab_conduit::json::encode(&Value::Object(answer))
     );
-    Ok(crate::datasource::ajax_response(state, &headers, body))
+    Ok(crate::datasource::ajax_response(state, headers, body))
 }
