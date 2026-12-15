@@ -579,6 +579,23 @@ LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAG
                       + NOT_FOUND_PAGES + POLICY_EXCEPTION_PAGES + PROFILE_PAGES
                       + CATCH_ALL_PAGES)
 
+# The small applications (2026-12-22): Conduit's method pages (without
+# documentation pages; a search method's goes to PHP), an unstable, a
+# deprecated and a frozen one, and the applications' pages (Files' storage
+# panel and Differential's policy edits go to PHP).
+SMALL_APP_PAGES = [
+    "/conduit/method/conduit.ping/", "/conduit/method/flag.edit/",
+    "/conduit/method/differential.query/", "/conduit/method/differential.getrawdiff/",
+    "/conduit/method/user.disable/", "/conduit/method/conduit.connect/",
+    "/conduit/method/differential.revision.search/",
+    "/applications/view/PhabricatorHeraldApplication/",
+    "/applications/view/PhabricatorDiffusionApplication/",
+    "/applications/view/PhabricatorCalendarApplication/",
+    "/applications/view/PhabricatorConduitApplication/",
+    "/applications/view/PhabricatorDifferentialApplication/",
+    "/applications/view/PhabricatorFilesApplication/",
+]
+
 # The Herald rule editor: global rules (only administrators may edit
 # them), new rules of each type, a rule depending on another (left to PHP).
 HERALD_EDIT_PAGES = [f"/herald/edit/{rule}/" for rule in (
@@ -670,7 +687,8 @@ PHABRICATOR_PAGES = [
      + NOTEBOOK_PAGES
      + SURVEY_PAGES
      + LATER_SURVEY_PAGES
-     + HERALD_EDIT_ALICE_PAGES)
+     + HERALD_EDIT_ALICE_PAGES
+     + SMALL_APP_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.

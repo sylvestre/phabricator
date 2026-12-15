@@ -7054,6 +7054,68 @@ async fn the_application_and_method_lists_render_in_both_styles() {
 }
 
 #[tokio::test]
+async fn method_and_application_pages_render_in_both_styles() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    assert_both_styles(
+        &test_db,
+        "/conduit/method/flag.edit/",
+        "\u{21f5} flag.edit",
+        &[
+            r##"<a href="#call" class="phui-list-item-href" data-sigil=""><span class="visual-only phui-icon-view phui-font-fa fa-play phui-list-item-icon" data-meta="0_"##,
+            r#"<span class="phui-header-header">API Method: flag.edit</span>"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-ban red" data-meta="0_0" aria-hidden="true"></span> OAuth clients may never call this method. </dd>"#,
+            r#"<form class="" action="/api/flag.edit" method="POST">"#,
+            r#"<input type="text" name="params[objectPHID]" id="UQ0_0" /></div><div class="aphront-form-caption">required phid</div>"#,
+            r#"<a href="/settings/user/alice/page/apitokens/">Conduit API Tokens</a>"#,
+            r#"<div class="PhabricatorMonospaced conduit-api-example-code">$ echo <strong>&lt;json-parameters&gt;</strong> | arc call-conduit"#,
+            r"&quot;tabMap&quot;:{&quot;arc&quot;:",
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/conduit/method/differential.revision.search/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a method with documentation pages"
+    );
+    let response = get(&test_db, "/conduit/method/flag.edit/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a query string");
+
+    assert_both_styles(
+        &test_db,
+        "/applications/view/PhabricatorHeraldApplication/",
+        "\u{f04} Herald",
+        &[
+            r#"<span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-check" data-meta="0_"#,
+            r#"<a class="policy-link" href="/policy/explain/PHID-APPS-PhabricatorHeraldApplication/view/" data-sigil="workflow">All Users</a>"#,
+            r#"<dt class="phui-property-list-key"> </dt><dd class="phui-property-list-value"><em>Watch for danger!</em> </dd>"#,
+            r#"<dt class="phui-property-list-key">Can Create Webhooks </dt><dd class="phui-property-list-value"><a href="/policy/explain/PHID-APPS-PhabricatorHeraldApplication/herald.webhooks/" data-sigil="workflow">Administrators</a> </dd>"#,
+            r#"phabricator-action-view-disabled phabricator-action-view-href action-has-icon" style=""><a href="/applications/edit/PhabricatorHeraldApplication/" class="phabricator-action-view-item" data-sigil="workflow">"#,
+            r#"<div class="phui-curtain-panel-header">Referenced Files</div>"#,
+            r#"<div class="phui-timeline-event-view phui-timeline-spacer"></div><div class="phui-timeline-event-view the-worlds-end"></div>"#,
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/applications/view/PhabricatorFilesApplication/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "an application configuration panel"
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn all_lint_renders_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;

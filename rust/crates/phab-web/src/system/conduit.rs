@@ -1,10 +1,11 @@
 //! `/conduit/`: the method list (`PhabricatorConduitListController` with
 //! the builtin queries of `PhabricatorConduitSearchEngine`) and a method's
 //! page (`PhabricatorConduitConsoleController`), from the method catalog.
-//! The "Call Method" form stays with PHP (the page links to it); methods
-//! with documentation pages (the search and edit engines, whose fields
-//! depend on the install) and the examples, which show the viewer's API
-//! token, stay with PHP.
+//! In the modern style, the "Call Method" form stays with PHP (the page
+//! links to it); methods with documentation pages (the search and edit
+//! engines, whose fields depend on the install) stay with PHP. The
+//! Phabricator style's page, with PHP's form and examples, is
+//! `conduit_console.rs`.
 
 use std::sync::Arc;
 
@@ -220,11 +221,19 @@ async fn render_list<S: WebState>(
 pub(crate) async fn method<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(name): Path<String>,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
     viewer.require_application(&*state, APPLICATION).await?;
-    no_query(&uri)?;
+    if style == Style::Phabricator {
+        if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
+            return Err(PageError::Fallback(reason));
+        }
+    } else {
+        no_query(&uri)?;
+    }
     let state = state.as_ref();
     // `withMethods()` on the unfiltered statuses: deprecated methods have
     // a page too, internal ones as well.
@@ -248,6 +257,9 @@ pub(crate) async fn method<S: WebState>(
             .unwrap_or(false)
     {
         return Err(PageError::NotFound);
+    }
+    if style == Style::Phabricator {
+        return super::conduit_console::render(state, &viewer, &headers, uri.query(), method).await;
     }
     if method.documentation_pages != 0 {
         return Err(PageError::Fallback("a method with documentation pages"));
@@ -382,5 +394,6 @@ pub(crate) async fn method<S: WebState>(
         .side(Link::new("Overview", "#overview").icon("fa-list"))
         .side(Link::new("Documentation", "#documentation").icon("fa-book"))
         .side(Link::new("Call Method", "#call").icon("fa-play"))
-        .build(state, &viewer, &uri))
+        .build(state, &viewer, &uri)
+        .into_response())
 }
