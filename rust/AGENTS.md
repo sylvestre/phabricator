@@ -148,11 +148,17 @@ repository or the policies, and the errors PHP shows on the form, go to
 PHP. So do the project edit form (`/project/edit/N/`: name, icon,
 color and hashtags), joining and leaving (`/project/update/N/join|leave/`),
 watching (`/project/watch|unwatch/N/`), adding and removing members and
-watchers (`/project/members/N/add/`, `/project/{members|watchers}/N/remove/`)
-and silencing project mail (`/project/silence/N/`), through the Rust
+watchers (`/project/members/N/add/`, `/project/{members|watchers}/N/remove/`),
+silencing project mail (`/project/silence/N/`), archiving and locking
+(`/project/{archive|lock}/N/`) and choosing the default picture
+(`/project/picture/N/`, `project:image` to none), through the Rust
 project editor with a web content source (`crates/phab-web/src/project_edit.rs`,
-`project_members.rs`);
-description and policy changes, subprojects and milestones go to PHP.
+`project_members.rs`), for archived projects, subprojects (their ancestors'
+materialized members rewritten), milestones and parents too; their dialogs
+answer PHP's workflow requests (`JX.Workflow`) with PHP's JSON
+(`project_edit_page::answer()`, through `workflow.rs`). Description and
+policy changes, the edit form of subprojects, parents and archived
+projects, other pictures and creating subprojects and milestones go to PHP.
 So do the edit forms of panels and portals (`/dashboard/panel/edit/N/`,
 `/portal/edit/N/`: the name) and archiving panels and dashboards
 (`/dashboard/panel/archive/N/`, `/dashboard/archive/N/`), through the

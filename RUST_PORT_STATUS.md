@@ -4427,3 +4427,47 @@ Totals, a verdict for every scenario: `parity/writes/` 839 / 106 / 0 (945);
 `parity/web-writes/` 561 / 357 / 0 (918). Tests of `phab-web`, `phab-app-diffusion` and
 `phab-server` with MySQL: 675 passed; `cargo +nightly fmt --check` and clippy `-D warnings` clean;
 
+
+## 2026-12-20 (Projects)
+
+The project routes Mozilla's users reach first, from PHP's project pages, whose actions are
+workflow links (`JX.Workflow`):
+
+- **Workflow answers of the project dialogs** (`project_edit_page::answer()`, `is_form_post()`,
+  `redirect()`, `workflow_result()`, on the shared `workflow.rs`): joining and leaving
+  (`/project/update/N/{join|leave}/`), watching (`/project/{watch|unwatch}/N/`), adding and
+  removing members and watchers, silencing, archiving, locking and the warning before a first
+  subproject. Opening a dialog gets PHP's `{"dialog": ...}` JSON, submitting it the write and
+  `{"redirect": ..., "close": null}`. Invalid CSRF tokens, Quicksand, requests without Ajax and
+  workflow requests which end in an error (404, policy exceptions) go to PHP before writing.
+  Parents and milestones now get PHP's "Unsupported Project" dialog when joined or left
+  (it was a 421), and "Membership Immutable" has its text as PHP's child, not a paragraph.
+- **Archived projects** in the project editor (and `project.edit`): members, watchers, silenced
+  members, lock and picture; the old color of a `project:color` transaction is "disabled", as
+  `getColor()` reads it. Their edit form stays PHP's.
+- **Subprojects, milestones and parents** in the editor, for the web actions only (members,
+  watchers, silenced members, status, lock, default picture; `is_hierarchy_edit()`): member
+  edits of a subproject rematerialize it and each ancestor as
+  `PhabricatorProjectsMembershipIndexEngineExtension` does (sources: the leaf descendants,
+  PHP's `ipull()` keeping each member's first position and last row); milestones' datasource
+  tokens use `getDisplayName()` ("Parent (Milestone)"); members of parents and milestones are
+  PHP's validation error (421). Left to PHP: "Watching Ancestor" (a subproject whose parent
+  the viewer watches), silencing parents and milestones, the edit form of subprojects and
+  parents, other `project.edit` edits of them, and creating subprojects and milestones
+  (`/project/edit/?parent=N`, `?milestone=N`).
+- **The default project picture** (`POST /project/picture/N/` with `phid` = `PHID-VOID-…`): a
+  `project:image` transaction to none (new `Change::Image`), after the `needImages()` check
+  (a builtin image PHP would create goes to PHP). The form, uploads and other pictures (GD
+  thumbnails) go to PHP; nginx now sends the route to Rust (`test-nginx-routing.sh`: 376 ok).
+- Workboards and columns are not in this tree.
+
+New corpora: `web-writes/project-workflows-alice.json` (29: 24 same, 5 left to PHP),
+`project-workflows.json` (9: 8 / 1), `project-hierarchy-alice.json` (23: 19 / 4),
+`project-hierarchy.json` (3: 3 / 0); three archived-project scenarios in `writes/projects.json`
+(34 / 16 / 0). The workflow scenarios of `project-members`, `project-archive` and
+`projects-alice` and the archived lock are now Rust's (11 / 0, 6 / 2, 13 / 6).
+
+`parity-all.sh fab90 fab91 fab92` (144 corpora): `parity/writes/` 842 same, 106 left to PHP,
+0 DIFFERENT (948); `parity/web-writes/` 753 / 385 / 0 (1138); verdicts == scenarios, no rerun
+needed. Tests of `phab-app-project`, `phab-web` and `phab-server` with MySQL: 600 passed;
+`cargo +nightly fmt --check` and workspace clippy `-D warnings` clean.
