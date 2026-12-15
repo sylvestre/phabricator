@@ -89,7 +89,7 @@ dump() {
   dbs=$(docker exec "$SHARED_DB" sh -c \
     "$MYSQL -N -e 'SHOW DATABASES LIKE \"phabricator%\"' 2>/dev/null" | tr '\n' ' ')
   log "dumping the shared database to $file"
-  docker exec "$SHARED_DB" sh -c "mysqldump -uroot -ppassword --single-transaction \
+  docker exec "$SHARED_DB" sh -c "mysqldump -uroot -ppassword --default-character-set=utf8mb4 --single-transaction \
     --routines --events --databases $dbs 2>/dev/null" > "$file.part"
   tail -1 "$file.part" | grep -q 'Dump completed' || die "the dump of $file is incomplete"
   mv "$file.part" "$file"

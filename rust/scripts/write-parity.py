@@ -133,7 +133,7 @@ def dump(names=None, rows_only=True):
     names = names or databases()
     style = "--skip-extended-insert" if rows_only else "--extended-insert"
     return sh(["docker", "exec", DB, "sh", "-c",
-               f"mysqldump -uroot -ppassword {style} --skip-dump-date "
+               f"mysqldump -uroot -ppassword --default-character-set=utf8mb4 {style} --skip-dump-date "
                f"--order-by-primary --databases {' '.join(names)} "
                "2>/dev/null"])
 
@@ -237,7 +237,7 @@ def dump_tables(tables):
     for schema, table in sorted(tables):
         by_database.setdefault(schema, []).append(table)
     script = "; ".join(
-        f"echo 'USE `{schema}`;'; mysqldump -uroot -ppassword "
+        f"echo 'USE `{schema}`;'; mysqldump -uroot -ppassword --default-character-set=utf8mb4 "
         "--skip-extended-insert --skip-dump-date --order-by-primary "
         f"{schema} {' '.join(names)} 2>/dev/null"
         for schema, names in by_database.items())
