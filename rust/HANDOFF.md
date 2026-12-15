@@ -74,7 +74,9 @@ Rebuilding from `seed-dev-stack.sh` and the `seed-dev-*` scripts gives a differe
 
 - One integration worktree. Agents worked in their own git worktrees, each on a disjoint area, up to three at a time.
 - Each agent made its own tmpfs copies of the dev stack with `rust/scripts/parity-copy.sh create fabNN --dump …`, and its own tmpfs test MySQL with 8 GB (3 GB crashed). The shared `phab-rust-test-mysql` is slow (thousands of leaked `phabtest*` schemas); don't scan its `information_schema`.
-- Builds: `export RUSTC_WRAPPER=sccache CARGO_INCREMENTAL=0 SCCACHE_CACHE_SIZE=40G CARGO_BUILD_JOBS=4`.
+- Builds: `export RUSTC_WRAPPER=sccache CARGO_INCREMENTAL=0 SCCACHE_CACHE_SIZE=40G CARGO_BUILD_JOBS=4`. Without sccache (cebu has none), set `RUSTC_WRAPPER=` because `parity-copy.sh` defaults to it.
+  - Never share `CARGO_TARGET_DIR` between worktrees. Two worktrees of this workspace overwrite each other's artifacts in a shared directory. On 2026-12-15 that gave a bogus "cannot find function" from clippy, and a test that failed because it was linked against another branch's `phab-web`.
+  - A worktree's debug `target/` with every test binary takes 30–70 GB. `CARGO_PROFILE_DEV_DEBUG=0` makes it much smaller. Delete `target/debug` once a branch's tests are done, or the disk fills up, as it did on cebu.
 - Before each push: `bash rust/scripts/test-nginx-routing.sh | grep -vc '^ok '` prints 0, and `cargo clippy -q --workspace --all-targets -- -D warnings` is clean.
 - Full run: `rust/scripts/parity-copy.sh dump /tmp/parity-dumps/X.sql`, create three copies from it, then `rust/scripts/parity-all.sh fabA fabB fabC`. Verdicts must equal scenarios.
   - Known PHP races: `writes/herald-actions`, and `writes/create-alice` (`races` note). Rerun a single DIFFERENT once.
