@@ -2,11 +2,12 @@
 //! through `buildConduitResponse()`.
 //!
 //! Ported: the `callsigns`, `shortNames`, `types`, `almanacServicePHIDs`,
-//! `ids` and `phids` constraints, every builtin order but `relevance`
-//! (the default is `committed`, by the date of the latest commit), paging,
-//! the fields and the `projects` attachment. Left to PHP: `uris`,
-//! `projects` and `query` constraints, the `uris` and `metrics`
-//! attachments, saved queries and order vectors.
+//! `ids`, `phids` and fulltext `query` constraints
+//! (`phab_app_search::fulltext`), every builtin order but `relevance` (the
+//! default is `committed`, by the date of the latest commit), paging, the
+//! fields and the `projects` attachment. Left to PHP: `uris` and
+//! `projects` constraints, the `uris` and `metrics` attachments, saved
+//! queries and order vectors.
 
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -97,6 +98,13 @@ impl Order {
     }
 }
 
+/// `PhabricatorRepositoryFulltextEngine`'s index.
+const REPOSITORY_FERRET: phab_app_search::ferret::Engine = phab_app_search::ferret::Engine {
+    database: "repository",
+    application: "repository",
+    scope: "repository",
+};
+
 /// The ported constraints.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Filters {
@@ -108,6 +116,8 @@ pub(crate) struct Filters {
     pub(crate) phids: Option<Vec<String>>,
     /// `withUUIDs()`, which only `repository.query` uses.
     pub(crate) uuids: Option<Vec<String>>,
+    /// `query`, not empty: the Ferret engine's constraint.
+    pub(crate) query: Option<String>,
 }
 
 impl Filters {
@@ -131,10 +141,8 @@ impl Filters {
             return Err(MethodError::Unsupported("repository URI constraints"));
         }
         filters.services = list("almanacServicePHIDs", false)?;
-        if let Some((key, value)) = constraints.get(&["query"])
-            && !search::string(key, value)?.is_empty()
-        {
-            return Err(MethodError::Unsupported("fulltext repository search"));
+        if let Some((key, value)) = constraints.get(&["query"]) {
+            filters.query = Some(search::string(key, value)?).filter(|query| !query.is_empty());
         }
         if let Some((key, value)) = constraints.get(&["ids"]) {
             filters.ids = Some(search::int_list(key, value, strict)?);
@@ -241,6 +249,17 @@ impl PolicyAwareQuery for Repositories<'_> {
             clauses.in_list("r.id", ids.iter().map(|id| json!(id)));
         } else {
             self.filters.add_conditions(&mut clauses);
+            if let Some(query) = &self.filters.query
+                && let Some((sql, binds)) = phab_app_search::fulltext::search_condition(
+                    database,
+                    REPOSITORY_FERRET,
+                    query,
+                    "r.phid",
+                )
+                .await?
+            {
+                clauses.condition(sql, binds);
+            }
         }
         let columns = self.order.columns();
         let reversed = direction == Direction::Backward;

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 phab-app-herald.workspace = true
+phab-app-search.workspace = true
 phab-conduit.workspace = true
 phab-core.workspace = true
 phab-db.workspace = true

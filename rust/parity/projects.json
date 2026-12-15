@@ -35,5 +35,18 @@
   {"name": "project.search: hidden cursor", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"after": "1"}},
   {"name": "project.search: unknown constraint", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"memberPHIDs": ["PHID-USER-smtgbo5evsea6efnaz7m"]}}},
   {"name": "project.search: member usernames (PHP)", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"members": ["alice"]}}},
-  {"name": "project.search: fulltext (PHP)", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "build"}}}
+  {"name": "project.search: fulltext", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "build"}}},
+  {"name": "project.search: fulltext 'bmo'", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "bmo"}}},
+  {"name": "project.search: fulltext 'security'", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "security"}}},
+  {"name": "project.search: fulltext '-bmo'", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "-bmo"}}},
+  {"name": "project.search: fulltext '~rev'", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "~rev"}}},
+  {"name": "project.search: fulltext '=bmo-timetrackers'", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "=bmo-timetrackers"}}},
+  {"name": "project.search: fulltext 'title:build'", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "title:build"}}},
+  {"name": "project.search: fulltext '\"build reviewers\"'", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "\"build reviewers\""}}},
+  {"name": "project.search: fulltext 'zzznomatch'", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "zzznomatch"}}},
+  {"name": "project.search: fulltext 'about:x'", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "about:x"}}},
+  {"name": "project.search: fulltext 'core:bmo body:bmo'", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "core:bmo body:bmo"}}},
+  {"name": "project.search: fulltext, newest", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "bmo"}, "order": "newest"}},
+  {"name": "project.search: fulltext, limit 1", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "bmo"}, "limit": 1}},
+  {"name": "project.search: fulltext, relevance (PHP)", "method": "project.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "bmo"}, "order": "relevance"}}
 ]

@@ -4781,3 +4781,51 @@ rerun alone after the cookie comparison was limited, 37 / 8 / 0). `phab-web` and
 with MySQL pass; `cargo +nightly fmt --check` and `cargo clippy --workspace --all-targets -- -D
 warnings` clean; `test-nginx-routing.sh` all ok. Totals of `PORT_INVENTORY.md`: web routes
 partial 231 → 240, ported, not routed 13 → 6, not ported 59 → 57.
+
+## 2026-12-21 (fulltext search)
+
+The results of fulltext searches and the fulltext `query` constraint of the shadowed searches:
+
+- **Query compiler and stemmer** (`phab_app_search::compiler`, `text::stem_token()`): a port of
+  `PhutilSearchQueryCompiler::newTokens()` (1024-byte limit, quotes, `-`/`~`/`=`/`+` operators,
+  `title:`-style functions which stick, absent and present fields, the syntax errors with PHP's
+  messages) and of `stemToken()`. `tests/oracle/compiler.php` runs PHP's own code on a word list
+  (American English and French, 463,023 lines: `stems.tsv.gz`) and on 4,082 hand-written and random
+  queries with and without functions (`compiler.json`: tokens or error, field keys, terms, stems,
+  term and substring ngrams); `tests/compiler.rs` matches them.
+- **Ferret constraint** (`phab_app_search::fulltext`): `buildFerretJoinClause()`,
+  `buildFerretWhereClause()` and the rank of `buildFerretSelectClause()` on the document table alone
+  (ngram joins without the common ngrams, field joins, `LIKE` conditions on the raw, term and normal
+  corpora, all values bound); `ranked()` reads each document's `_ft_rank` and `epochModified`,
+  `object_condition()` / `search_condition()` turn the constraint into `phid IN (SELECT ...)`.
+- **Results pages** (`/search/query/<key>/`, `phab-web/src/system/fulltext.rs`, Phabricator style):
+  `all`, `open` and saved queries of `PhabricatorSearchApplicationSearchEngine`, as
+  `PhabricatorFerretFulltextStorageEngine::executeSearch()` (each type's query with the omnipotent
+  viewer, in PHP's class order, ordered by relevance or by ID without tokens, merged by type
+  relevance and rank) and `PhabricatorSearchDocumentQuery` (the viewer's handles of users,
+  revisions, projects, repositories, commits, dashboards, panels and portals, pages until full,
+  overheating at ten times the page); the "Searched For" tags (tooltips, rendered before the page),
+  the matches in bold (`preg_quote()`, PCRE2 with `u`/`i`), the form filled with the saved query,
+  "Save Query", the offset pager. nginx routes `^/search/query/[^/]+/$`
+  (`test-nginx-routing.sh`: all 399 ok).
+- **`query` constraint** of `user.search`, `project.search`, `differential.revision.search` and
+  `diffusion.repository.search` (still shadowed): the subquery added to each query's conditions;
+  20–30 fulltext scenarios added to `parity/people.json`, `projects.json`, `differential.json`,
+  `diffusion.json`; `shadow-replay.py` as admin and alice: 0 differed.
+
+Left to PHP: queries PHP's compiler rejects (its error page and Conduit error), the `relevance`
+order of the Conduit searches, saved queries with authors, owners, subscribers or tags, calendar
+events among the results, installs with spaces, named or pinned queries, the modern style,
+`query/advanced/`, `/search/?query=` (which saves a query), the web list pages' saved queries with
+a fulltext query, and an overheated filter.
+
+`page-compare.py --style phabricator` on 118 results pages (49 saved queries, each with
+`?offset=100`, and the builtin queries; restricted revisions and projects among the matches) as
+admin, alice, bob, emilio and gsvelto: 112 same, 6 PHP's (compiler errors), 0 DIFFERENT; the
+default page list as alice: 744 same, 10 PHP's, 4 DIFFERENT, all D9115 (an emoji in a comment,
+Differential's, not touched here). `parity-all.sh fab90 fab91 fab92` on fresh copies:
+`parity/writes/` 846 same, 107 left to PHP, 0 DIFFERENT (953); `parity/web-writes/` 848 / 409 / 0
+(1257); verdicts == scenarios. Tests of `phab-app-search`, `phab-web` (new `tests/fulltext.rs`),
+`phab-app-people`, `-project`, `-differential`, `-diffusion` with MySQL pass; workspace clippy
+`-D warnings` and `cargo +nightly fmt` clean. PORT_INVENTORY totals unchanged (`/search/` was
+already partial).

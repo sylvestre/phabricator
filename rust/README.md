@@ -73,6 +73,7 @@ of the applications, and one module per page):
 | `/file/`, `/file/query/<key>/` | The file list and its builtin queries (`authored`, `all`; `files/search.rs`) |
 | `/herald/`, `/herald/query/<key>/` | Herald's rule list and its builtin queries (`authored`, `active`, `all`; `herald/search.rs`) |
 | `/diffusion/`, `/diffusion/query/<key>/` | The repository list and its builtin queries (`active`, `all`), with the builtin form's crumb for viewers who can create repositories (`diffusion/search.rs`), with Spaces too |
+| `/search/query/<key>/` | The results of fulltext searches: the builtin queries (`all`, `open`) and saved queries of the fulltext engine, ranked as PHP's Ferret engine ranks them, filtered by the viewer's handles, with the "Searched For" tags, the matches in bold and the offset pager (`system/fulltext.rs`, `phab_app_search::{compiler, fulltext}`) |
 | `/H<id>` | A Herald rule of revisions: its details, its conditions and actions with PHP's handle lists, its curtain and its timeline (`herald/rule_page.rs`, `page_handles.rs`, `object_curtain.rs`, `phui/timeline.rs`) |
 | `/source/<x>/`, `/diffusion/<x>/`, `/source/<x>/repository/<branch>/` | A Git repository's home: the listing of the branch's root, its README and the branch menu, or why there is nothing to browse ("No Default Branch", "No Such Branch", "Empty Repository"; `diffusion/home_page.rs`) |
 | `/source/<x>/history/<branch>/` | The history of a Git branch: the commit graph and the commits with their Fuel menus and authors (`diffusion/history_page.rs`, `phui/fuel.rs`) |

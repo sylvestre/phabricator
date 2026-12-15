@@ -45,6 +45,10 @@ output in as the expected value:
   Differential transactions (`titles.expected`).
 - `crates/phab-diff/tests/data/pipeline.php`: hunk parsing and realignment
   (`pipeline_expected.json`).
+- `crates/apps/search/tests/oracle/compiler.php`: the fulltext query
+  compiler and the stemmer, on a word list (`stems.tsv.gz`, 463,023 words)
+  and on hand-written and random queries (`compiler.json`, 4,082 queries,
+  with and without functions).
 
 Each script says in its header how to regenerate the output. Regenerate it
 when the PHP side changes, and say so in the commit.
