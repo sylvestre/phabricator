@@ -4313,3 +4313,53 @@ the totals of `PORT_INVENTORY.md` are unchanged.
   - alice: 2185 / 106 / 0 (2291).
 - The 2 DIFFERENT are `remarkup-previews.json`'s "remarkuppreview: a navigation sequence" and "navigation sequences and icons" as admin; rerun alone on the same copy both are the same (a first-request effect on a fresh copy).
 - Herald, settings, flags and spaces (2026-12-19) merged after this run, on its own copies 838 / 107 / 0 and 556 / 341 / 0.
+
+## 2026-12-20 (Files)
+
+Routes of Files which were partial or not routed, picked by what Mozilla users reach first, each
+step committed once its tests, comparisons and corpora showed no difference:
+
+- **Images measured as GD measures them** (`phab_app_files::image`, new): `file.upload`, the
+  upload form and drag and drop no longer leave every image to PHP. Well formed PNG (CRCs, critical
+  chunks, the zlib stream inflated in 64 KiB steps to exactly the rows the header announces), GIF
+  (the first image covering the screen) and baseline JPEG (tables, scan and entropy data checked)
+  files get the `width` and `height` PHP's `updateDimensions()` stores; anything Rust can't prove
+  GD decodes the same (progressive JPEGs, broken or unknown chunks, ...) goes to PHP before
+  anything is written. An oracle of PHP's `imagecreatefromstring()` over 243 generated files
+  (`crates/apps/files/tests/oracle/images.php`): Rust never gives other dimensions, and measures
+  146 of them. `web-write-parity.py` posts binary files (`data_base64`) and raw drop bodies
+  (`raw`).
+- **File pages with an engine selected or lines highlighted** (`/file/view/<id>/<engine>/[$lines]`,
+  `/F<id>$lines`), Phabricator style: the selected engine's document (hexdump on the page too),
+  the source view's highlighted rows and line linker anchor (`phui/source.rs`
+  `render_highlighted`), PHP's 1000 line clamp; routed in nginx.
+- **File timelines** (`files/page.rs`): name and alternate text changes (`file:name`, `file:alt`)
+  through `PhuiTimeline` (not terminated, as PHP's file page); other transactions and files made by
+  the edit form 421. `scripts/seed-dev-file-edits.py` makes such files through PHP on a copy (and
+  references and attaches two of them on D1); `page-compare.py`'s `FILE_TIMELINE_PAGES`.
+- **"Detach File" dialog routed** (`/file/ui/detach/<object>/<file>/`, ported, not routed →
+  partial): PHP's dialog in the workflow of file pages' buttons and as a page in the Phabricator
+  style, byte for byte; the confirmed post (the object's editor), files Rust sees restricted, users
+  as objects and invalid CSRF tokens 421. `parity/ajax/file-detach.json`, with a `{file:N}`
+  placeholder in `web-write-parity.py` / `ajax-compare.py`.
+
+Left to PHP: GD-built images (thumbnails, profile pictures, `/file/compose/`), the attach dialog
+(`/file/ui/curtain/attach/`, its first dialog mixes remarkup and paragraphs), text files whose
+first engine is Mozilla's PDF engine, engines Rust doesn't run (PDF, Remarkup, JSON).
+
+Scenarios: `web-writes/files.json` 16 / 11 / 0 (PNG, GIF and JPEG drops and form uploads
+measured; a broken PNG, a GIF whose first image is smaller and a progressive JPEG left to PHP),
+`writes/files.json` 35 / 4 / 0. On a copy: every file page of `page-compare.py` (engines, lines,
+timelines, the detach dialog as a page) the same as PHP's; `ajax-compare.py` over
+`parity/ajax/file-*.json` as alice and admin: no difference (`file-detach` 7 / 5 / 0;
+`file-documents`, `file-notebooks` and `file-uploads` are all left to PHP on today's dump: the
+files they name, F32, F41 and the notebooks F149 to F155, are not in it).
+`SECURITY_REVIEW.md`: "Ajouts du 20 décembre".
+
+`parity-all.sh fab80 fab81 fab82`: `parity/writes/` 841 / 108 / 1 (950 scenarios, verdicts ==
+scenarios), `parity/web-writes/` 625 / 357 / 0 (982); the DIFFERENT, `create-alice` "create a
+revision depending on D1", ran on the copy where D1 had the seeded comment and attachments, and is
+26 / 0 / 0 rerun alone on another copy. `phab-web`, `phab-app-files` and `phab-app-harbormaster`
+tests with MySQL pass; `cargo +nightly fmt --check` and `cargo clippy --workspace --all-targets --
+-D warnings` clean; `test-nginx-routing.sh` 369 ok. Totals of `PORT_INVENTORY.md`: web routes
+partial 233 → 234, ported, not routed 14 → 13.
