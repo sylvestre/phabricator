@@ -714,6 +714,7 @@ fn comment_form(
                 actions,
                 groups: &[("audit", "Audit Actions"), ("commit", "Commit Actions")],
                 view_data: &view_data,
+                warning: None,
             }),
         },
     )

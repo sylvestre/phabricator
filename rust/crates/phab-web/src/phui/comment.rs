@@ -94,6 +94,8 @@ pub(crate) struct CommentActions<'a> {
     pub(crate) groups: &'a [(&'a str, &'a str)],
     /// The timeline's `viewData`.
     pub(crate) view_data: &'a Value,
+    /// `setInfoView()`: a warning after the action bar (text).
+    pub(crate) warning: Option<&'a str>,
 }
 
 /// What the form needs.
@@ -531,7 +533,7 @@ pub(crate) fn render(resources: &mut Resources, form: &CommentForm<'_>) -> Strin
                 "viewData": actions.view_data,
             }),
         );
-        action_bar = Some((action_id, options, invisi_bar));
+        action_bar = Some((action_id, options, invisi_bar, actions.warning));
         (panel_id, timeline_id)
     } else {
         // `renderPreviewPanel()` asks for the timeline's ID first.
@@ -603,7 +605,7 @@ pub(crate) fn render(resources: &mut Resources, form: &CommentForm<'_>) -> Strin
     comment_box.children = Box::new(move |resources: &mut Resources| {
         resources.require("phui-form-view-css");
         let (action_bar, invisi_bar) = match &action_bar {
-            Some((action_id, options, invisi_bar)) => {
+            Some((action_id, options, invisi_bar, warning)) => {
                 let select = javelin_tag(
                     resources,
                     "select",
@@ -624,7 +626,19 @@ pub(crate) fn render(resources: &mut Resources, form: &CommentForm<'_>) -> Strin
                         &select,
                     ),
                 );
-                (bar, invisi_bar.as_str())
+                // The info view renders with the form, after the bar.
+                let info = warning.map(|warning| {
+                    super::layout::info_view_icon(
+                        resources,
+                        "warning",
+                        None,
+                        Some(&escape(warning)),
+                    )
+                });
+                (
+                    format!("{bar}{}", info.unwrap_or_default()),
+                    invisi_bar.as_str(),
+                )
             }
             None => (String::new(), ""),
         };

@@ -1035,6 +1035,7 @@ pub(crate) async fn render<S: WebState>(
                 actions,
                 groups: &[],
                 view_data: &view_data,
+                warning: None,
             }),
         },
     ));

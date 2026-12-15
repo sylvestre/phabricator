@@ -44,6 +44,12 @@ pub(super) struct Facts<'a> {
     pub(super) viewer_image: &'a str,
     pub(super) view_data: &'a Value,
     pub(super) chunk_threshold: Option<i64>,
+    /// `getShouldBroadcast()`.
+    pub(super) broadcast: bool,
+    /// Whether the viewer is a member of the "secure-revision" project,
+    /// whose members may begin the review of others' drafts (Mozilla's
+    /// `validateAction()` of "Request Review").
+    pub(super) secure_member: bool,
 }
 
 /// Loads the viewer's draft of a comment on the revision.
@@ -128,12 +134,22 @@ fn is_viewer_fully(facts: &Facts<'_>, status: &str) -> bool {
         })
 }
 
-/// A revision action: key, label, group and description.
-type RevisionAction = (&'static str, &'static str, &'static str, &'static str);
+/// A revision action: key, label, group, description and submit button
+/// text.
+type RevisionAction = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+);
 
 /// The revision actions the viewer may take, in the edit engine's order
-/// (`getRevisionActionOrderVector()`, then the class names), for a
-/// revision which isn't a draft and broadcasts.
+/// (`getRevisionActionOrderVector()`, then the class names).
+#[expect(
+    clippy::too_many_lines,
+    reason = "each action's availability, in the edit engine's order"
+)]
 fn revision_actions(facts: &Facts<'_>) -> Vec<RevisionAction> {
     let revision = facts.revision;
     let status = revision.status.as_str();
@@ -145,22 +161,44 @@ fn revision_actions(facts: &Facts<'_>) -> Vec<RevisionAction> {
         .iter()
         .find(|reviewer| reviewer.phid == *facts.viewer)
         .map(|reviewer| reviewer.status.as_str());
+    let draft = status == "draft";
+    // Drafts can be accepted or rejected once they broadcast.
+    let reviewable = !draft && facts.broadcast;
     let mut actions = Vec::new();
-    if author && status != "changes-planned" && !closed {
+    // The web can't plan changes to a draft.
+    if author && status != "changes-planned" && !closed && !draft {
         actions.push((
             "plan-changes",
             "Plan Changes",
             "revision",
             "This revision will be removed from review queues until it is revised.",
+            None,
         ));
     }
-    // Others may request review of drafts only.
-    if author && status != "needs-review" && !closed {
+    // Others may begin the review of drafts, if they are members of
+    // "secure-revision".
+    if (author || (draft && facts.secure_member)) && status != "needs-review" && !closed {
+        let (label, description) = match (draft, author) {
+            (true, false) => (
+                "Begin Review Now",
+                "This revision will be moved out of the draft state so you can review it \
+                 immediately.",
+            ),
+            (true, true) => (
+                "Request Review",
+                "This revision will be submitted to reviewers for feedback.",
+            ),
+            (false, _) => (
+                "Request Review",
+                "This revision will be returned to reviewers for feedback.",
+            ),
+        };
         actions.push((
             "request-review",
-            "Request Review",
+            label,
             "revision",
-            "This revision will be returned to reviewers for feedback.",
+            description,
+            draft.then_some("Publish Revision"),
         ));
     }
     if !closed && status == "accepted" && (settings.always_allow_close || author) {
@@ -169,6 +207,7 @@ fn revision_actions(facts: &Facts<'_>) -> Vec<RevisionAction> {
             "Close Revision",
             "revision",
             "This revision will be closed.",
+            None,
         ));
     }
     if status == "published" && settings.allow_reopen {
@@ -177,6 +216,7 @@ fn revision_actions(facts: &Facts<'_>) -> Vec<RevisionAction> {
             "Reopen Revision",
             "revision",
             "This revision will be reopened for review.",
+            None,
         ));
     }
     if !closed && (settings.always_allow_abandon || author) {
@@ -185,14 +225,20 @@ fn revision_actions(facts: &Facts<'_>) -> Vec<RevisionAction> {
             "Abandon Revision",
             "revision",
             "This revision will be abandoned and closed.",
+            None,
         ));
     }
-    if !closed && (settings.allow_self_accept || !author) && !is_viewer_fully(facts, "accepted") {
+    if !closed
+        && reviewable
+        && (settings.allow_self_accept || !author)
+        && !is_viewer_fully(facts, "accepted")
+    {
         actions.push((
             "accept",
             "Accept Revision",
             "review",
             "These changes will be approved.",
+            None,
         ));
     }
     if status == "abandoned" && author {
@@ -201,14 +247,16 @@ fn revision_actions(facts: &Facts<'_>) -> Vec<RevisionAction> {
             "Reclaim Revision",
             "revision",
             "This revision will be reclaimed and reopened.",
+            None,
         ));
     }
-    if !closed && !author && !is_viewer_fully(facts, "rejected") {
+    if !closed && !author && reviewable && !is_viewer_fully(facts, "rejected") {
         actions.push((
             "reject",
             "Request Changes",
             "review",
             "This revision will be returned to the author for updates.",
+            None,
         ));
     }
     if (!closed || status == "abandoned") && !author {
@@ -217,6 +265,7 @@ fn revision_actions(facts: &Facts<'_>) -> Vec<RevisionAction> {
             "Commandeer Revision",
             "revision",
             "You will take control of this revision and become its author.",
+            None,
         ));
     }
     if !closed && viewer_status != Some("resigned") && !facts.authority.is_empty() {
@@ -225,15 +274,16 @@ fn revision_actions(facts: &Facts<'_>) -> Vec<RevisionAction> {
             "Resign as Reviewer",
             "review",
             "You will resign as a reviewer for this change.",
+            None,
         ));
     }
     actions
 }
 
-/// `DifferentialRevisionAcceptTransaction::getActionOptions()`: whether
-/// "Accept" offers checkboxes (the viewer may accept for a reviewer other
-/// than themselves, or for several).
-fn accept_has_options(facts: &Facts<'_>) -> bool {
+/// `DifferentialRevisionAcceptTransaction::getActionOptions()`: the
+/// reviewers "Accept" offers checkboxes for, when it offers them (the
+/// viewer may accept for a reviewer other than themselves, or for several).
+fn accept_options<'a>(facts: &'a Facts<'_>) -> Option<Vec<&'a Phid>> {
     let mut options: Vec<&Phid> = Vec::new();
     if !facts
         .reviewers
@@ -258,7 +308,35 @@ fn accept_has_options(facts: &Facts<'_>) -> bool {
             options.push(&reviewer.phid);
         }
     }
-    options.len() > 1 || options.first().is_some_and(|first| *first != facts.viewer)
+    (options.len() > 1 || options.first().is_some_and(|first| *first != facts.viewer))
+        .then_some(options)
+}
+
+/// "Accept" with its checkboxes (`PhabricatorEditEngineCheckboxesCommentAction`):
+/// "Accept as" each reviewer's handle, all of them ticked.
+fn accept_checkboxes(
+    resources: &mut Resources,
+    facts: &Facts<'_>,
+    (label, group): (&str, &str),
+    options: &[&Phid],
+) -> Result<Value, PageError> {
+    let mut labels = serde_json::Map::new();
+    for phid in options {
+        let link = crate::hovercard::handle_link(resources, facts.handles.link(phid)?, false);
+        labels.insert(phid.as_str().to_owned(), json!(format!("Accept as {link}")));
+    }
+    let keys: Vec<&str> = options.iter().map(|phid| phid.as_str()).collect();
+    Ok(json!({
+        "key": "accept",
+        "label": label,
+        "type": "checkboxes",
+        "spec": { "value": keys, "keys": keys, "labels": labels },
+        "initialValue": null,
+        "groupKey": group,
+        "conflictKey": "revision.action",
+        "auralLabel": format!("Remove Action: {label}"),
+        "buttonText": null,
+    }))
 }
 
 /// `PhabricatorTypeaheadTokenView::getWireFormat()` of an object's token
@@ -300,7 +378,12 @@ fn token(handles: &Handles, phid: &Phid) -> Result<Value, PageError> {
 }
 
 /// A comment action of a review or revision action.
-fn static_action(key: &str, label: &str, group: &str, value: &Value, description: &str) -> Value {
+fn static_action(
+    (key, label, group): (&str, &str, &str),
+    value: &Value,
+    description: &str,
+    button_text: Option<&str>,
+) -> Value {
     json!({
         "key": key,
         "label": label,
@@ -310,7 +393,7 @@ fn static_action(key: &str, label: &str, group: &str, value: &Value, description
         "groupKey": group,
         "conflictKey": "revision.action",
         "auralLabel": format!("Remove Action: {label}"),
-        "buttonText": null,
+        "buttonText": button_text,
     })
 }
 
@@ -393,12 +476,18 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
             ),
         ));
     }
-    for (key, label, group, description) in revision_actions(facts) {
+    for (key, label, group, description, button_text) in revision_actions(facts) {
         if !can_edit && group != "review" {
             continue;
         }
-        if key == "accept" && accept_has_options(facts) {
-            return Err(PageError::Fallback("accepting for other reviewers"));
+        if key == "accept"
+            && let Some(options) = accept_options(facts)
+        {
+            actions.push((
+                key.to_owned(),
+                accept_checkboxes(resources, facts, (label, group), &options)?,
+            ));
+            continue;
         }
         // Only "Accept" keeps its value: `newEditField()` gives the others
         // their empty options (`head_key()` of none isn't the viewer).
@@ -409,7 +498,7 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
         };
         actions.push((
             key.to_owned(),
-            static_action(key, label, group, &value, description),
+            static_action((key, label, group), &value, description, button_text),
         ));
     }
     if can_edit {
@@ -460,7 +549,12 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
             viewer_image: facts.viewer_image,
             draft: facts.draft,
             chunk_threshold: facts.chunk_threshold,
-            submit: "Submit",
+            // `getCommentViewButtonText()`.
+            submit: if revision.status == "draft" {
+                "Submit Quietly"
+            } else {
+                "Submit"
+            },
             actions: Some(CommentActions {
                 actions,
                 groups: &[
@@ -468,6 +562,10 @@ pub(super) fn render(resources: &mut Resources, facts: &Facts<'_>) -> Result<Str
                     ("revision", "Revision Actions"),
                 ],
                 view_data: facts.view_data,
+                warning: (!facts.broadcast).then_some(
+                    "This revision is currently a draft. You can leave comments, but no one will \
+                     be notified until the revision is submitted for review.",
+                ),
             }),
         },
     ))

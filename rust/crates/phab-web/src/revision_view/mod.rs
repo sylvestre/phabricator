@@ -43,7 +43,7 @@
 //! broadcasting, diffs with buildables, large diffs,
 //! moved and copied files, generated files, Mozilla's AI change box and
 //! uplift requests, flags, referenced files, subscribers other than users,
-//! accepting for other reviewers (the accept action's checkboxes), drafts
+//! revisions with commits (`DifferentialCommitsField`), drafts
 //! of comments with actions or attachments, the paths panel shown,
 //! policies other than global and custom ones, and what [`timeline`]
 //! leaves.
@@ -340,6 +340,26 @@ async fn custom_fields<S: WebState>(
         );
     }
     Ok(fields)
+}
+
+/// Whether `viewer` is a member of the project named "secure-revision"
+/// (`withMemberPHIDs()`, its materialized members, and `withNames()`, as
+/// the omnipotent user).
+async fn secure_revision_member<S: WebState>(state: &S, viewer: &Phid) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} p JOIN {} e ON e.src = p.phid AND e.type = ? \
+         WHERE p.name = 'secure-revision' AND e.dst = ? LIMIT 1",
+        database.table("project", "project"),
+        database.table("project", "edge"),
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(edges::PROJECT_MATERIALIZED_MEMBER)
+        .bind(viewer.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .is_some())
 }
 
 /// `DifferentialRevisionStatus`: the name, icon and tag color of a status.
@@ -778,9 +798,6 @@ pub(crate) async fn render<S: WebState>(
     let database = state.database();
     let config = state.config();
     let user = &viewer.user;
-    if revision.status == "draft" {
-        return Err(PageError::Fallback("draft revisions"));
-    }
     let (Some(view_policy), Some(_)) = (
         policy_name(&revision.view_policy),
         policy_name(&revision.edit_policy),
@@ -806,12 +823,14 @@ pub(crate) async fn render<S: WebState>(
         .ok_or(PageError::Fallback("revisions without an author"))?;
     let properties = revision_properties(state, &revision.phid).await?;
     // `getShouldBroadcast()`: `draft.broadcast`, true by default.
-    if properties
+    let broadcast = properties
         .get("draft.broadcast")
-        .is_some_and(|value| !phab_core::php::is_truthy(value))
-    {
-        return Err(PageError::Fallback("revisions not broadcasting"));
-    }
+        .is_none_or(phab_core::php::is_truthy);
+    // Mozilla's "Request Review" of others' drafts: members of the
+    // "secure-revision" project (an omnipotent query by name).
+    let secure_member = revision.status == "draft"
+        && revision.author_phid.as_ref() != Some(&user.phid)
+        && secure_revision_member(state, &user.phid).await?;
     let details = phab_app_differential::details::load_details(database, &revision.phid)
         .await?
         .ok_or(PageError::NotFound)?;
@@ -915,7 +934,31 @@ pub(crate) async fn render<S: WebState>(
     }) {
         return Err(PageError::Fallback("package reviewers"));
     }
-    let header_warning = reviewers_warning(state, &revision, &reviewers).await?;
+    let mut header_warning = reviewers_warning(state, &revision, &reviewers).await?;
+    // `DifferentialDraftField::getWarningsForRevisionHeader()`: a draft
+    // held as such (`draft.hold`), or without builds, says so.
+    if revision.status == "draft" {
+        let held = properties
+            .get("draft.hold")
+            .is_some_and(phab_core::php::is_truthy);
+        if !held
+            && exists(
+                state,
+                "harbormaster",
+                "harbormaster_buildable",
+                "buildablePHID = ? AND isManualBuildable = 0",
+                &[active.phid.as_str()],
+            )
+            .await?
+        {
+            return Err(PageError::Fallback("drafts with builds"));
+        }
+        if header_warning.is_some() {
+            return Err(PageError::Fallback("several revision warnings"));
+        }
+        header_warning =
+            Some("This is a draft revision that has not yet been submitted for review.");
+    }
     // `DifferentialRevisionGraph`: the "Stack" tab.
     let stack = stack::Stack::load(state, viewer, &revision.phid).await?;
     let custom = custom_fields(state, &revision.phid).await?;
@@ -1058,6 +1101,19 @@ pub(crate) async fn render<S: WebState>(
         None,
     )
     .await?;
+    // `DifferentialCommitsField`: the commits' handles render with the
+    // field list, before the page.
+    if !edges::load_destination_phids(
+        database,
+        std::slice::from_ref(&revision.phid),
+        &[edges::REVISION_HAS_COMMIT],
+        None,
+    )
+    .await?
+    .is_empty()
+    {
+        return Err(PageError::Fallback("revisions with commits"));
+    }
     // `buildTransactions()`: the left diff is the one compared with.
     let left = vs_diff.as_ref().unwrap_or(&target);
     let timeline = timeline::load(state, viewer, &revision, (left, &target), &comparison).await?;
@@ -1428,6 +1484,8 @@ pub(crate) async fn render<S: WebState>(
                 viewer_image: &chrome_image(&handles, &user.phid),
                 view_data: &view_data,
                 chunk_threshold: storage.chunk_threshold(),
+                broadcast,
+                secure_member,
             },
         ) {
             Ok(html) => footer.push_str(&html),
@@ -1456,6 +1514,19 @@ pub(crate) async fn render<S: WebState>(
                 view_policy.0.to_owned(),
                 view_policy.1.to_owned(),
             )),
+            // `buildHeader()`: a revision which doesn't broadcast yet is
+            // tagged as a draft too.
+            tags: if broadcast || revision.status == "draft" {
+                Vec::new()
+            } else {
+                vec![Tag {
+                    name: "Draft".to_owned(),
+                    icon: Some("fa-spinner".to_owned()),
+                    color: Some("pink".to_owned()),
+                    view: TagView::default(),
+                    ..Tag::default()
+                }]
+            },
             ..Header::default()
         }
         .render(resources);

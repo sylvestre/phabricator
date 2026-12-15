@@ -2213,15 +2213,21 @@ async fn the_revision_page_renders_custom_policies_and_repositories() {
         &[r#"<tr class="no-data"><td colspan="2">No data available.</td></tr>"#],
     )
     .await;
-    // Revisions which don't broadcast are PHP's.
+    // A revision which doesn't broadcast yet is tagged as a draft, can't
+    // be accepted, and its comment form says nobody is notified.
     test_db
         .execute(
             "UPDATE `{ns}_differential`.differential_revision \
              SET properties = '{\"draft.broadcast\":false}'",
         )
         .await;
-    let response = get(&test_db, "/D2", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "revisions not broadcasting");
+    let page = text(get(&test_db, "/D2", Some(ALICE)).await).await;
+    assert!(page.contains("phui-tag-pink"));
+    assert!(page.contains(
+        "This revision is currently a draft. You can leave comments, but no one will be \
+         notified until the revision is submitted for review."
+    ));
+    assert!(!page.contains("&quot;accept&quot;"));
     test_db.drop_databases().await;
 }
 
