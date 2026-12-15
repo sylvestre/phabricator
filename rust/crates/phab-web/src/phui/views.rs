@@ -599,6 +599,8 @@ pub(crate) struct ListItem {
     /// with a caret. Without an action icon, `setDropdownMenu()` renders
     /// it at once into the view's metadata too: the caller does that.
     pub(crate) dropdown: Option<Vec<Action>>,
+    /// `setStatusColor()`: its class (`phui-list-item-fail`...).
+    pub(crate) status_color: Option<&'static str>,
     pub(crate) view: TagView,
 }
 
@@ -637,6 +639,9 @@ impl ListItem {
         }
         if self.disabled {
             classes.push("phui-list-item-disabled".to_owned());
+        }
+        if let Some(color) = self.status_color {
+            classes.push(color.to_owned());
         }
         if self.action_icon.is_some() {
             classes.push("phui-list-item-has-action-icon".to_owned());

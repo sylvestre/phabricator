@@ -20,14 +20,14 @@ mod list_pages;
 mod lists;
 mod log;
 mod log_render;
-mod phabricator;
+pub(crate) mod phabricator;
 mod plan;
 mod results;
-mod revision;
+pub(crate) mod revision;
 pub(crate) mod status;
 mod step;
 mod step_forms;
-mod unit;
+pub(crate) mod unit;
 
 use std::collections::{HashMap, HashSet};
 

@@ -603,6 +603,19 @@ fn history(
     Ok(csrf_free_form(resources, format!("{table}{footer}")))
 }
 
+/// A tab of the "Revision Contents" box after "History": "Commits"
+/// (`DifferentialLocalCommitsView`), "Stack" (`DifferentialRevisionGraph`).
+pub(super) struct ExtraTab<'a> {
+    pub(super) key: &'static str,
+    pub(super) name: String,
+    /// `setColor()`.
+    pub(super) color: Option<&'static str>,
+    pub(super) content: TabContent<'a>,
+}
+
+/// What renders a tab's content, when the tab group renders.
+pub(super) type TabContent<'a> = Box<dyn FnOnce(&mut Resources) -> Result<String, PageError> + 'a>;
+
 /// The "Revision Contents" box: its header buttons, then its tabs.
 pub(super) fn contents_box(
     resources: &mut Resources,
@@ -610,11 +623,11 @@ pub(super) fn contents_box(
     (target, versus): (&DiffRow, Option<&DiffRow>),
     diffs: &[DiffRow],
     changesets: &[Changeset],
-    chrome: &Chrome,
-    revision_id: i64,
+    (chrome, revision_id): (&Chrome, i64),
+    extra_tabs: Vec<ExtraTab<'_>>,
 ) -> Result<String, PageError> {
-    let mut failure = None;
-    let failure_ref = &mut failure;
+    let failure = std::cell::RefCell::new(None);
+    let failure_ref = &failure;
     let header = Header {
         action_links: vec![
             Button {
@@ -667,24 +680,34 @@ pub(super) fn contents_box(
                     match history(resources, diffs, selected, chrome, revision_id, form) {
                         Ok(html) => html,
                         Err(error) => {
-                            *failure_ref = Some(error);
+                            failure_ref.borrow_mut().get_or_insert(error);
                             String::new()
                         }
                     }
                 }),
                 color: None,
             },
-            Tab {
-                key: "commits".to_owned(),
-                name: "Commits".to_owned(),
-                content: Box::new(|_| String::new()),
-                color: None,
-            },
         ];
+        let mut tabs = tabs;
+        for extra in extra_tabs {
+            let content = extra.content;
+            tabs.push(Tab {
+                key: extra.key.to_owned(),
+                name: extra.name,
+                content: Box::new(move |resources: &mut Resources| match content(resources) {
+                    Ok(html) => html,
+                    Err(error) => {
+                        failure_ref.borrow_mut().get_or_insert(error);
+                        String::new()
+                    }
+                }),
+                color: extra.color,
+            });
+        }
         layout::tab_group(resources, tabs, "files", false)
     });
     let html = contents.render(resources);
-    match failure {
+    match failure.into_inner() {
         Some(error) => Err(error),
         None => Ok(html),
     }
@@ -1261,4 +1284,123 @@ pub(crate) fn changeset_list(
     list.collapsed = true;
     list.children = Box::new(move |_| content);
     list.render(resources)
+}
+
+/// `nl2br()` of escaped HTML (`phutil_escape_html_newlines()`): `<br />`
+/// before each line break (`\r\n`, `\n\r`, `\n` or `\r`).
+fn nl2br(html: &str) -> String {
+    let mut result = String::with_capacity(html.len());
+    let mut characters = html.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '\r' | '\n' => {
+                result.push_str("<br />");
+                result.push(character);
+                let pair = if character == '\r' { '\n' } else { '\r' };
+                if characters.peek() == Some(&pair) {
+                    result.push(pair);
+                    characters.next();
+                }
+            }
+            other => result.push(other),
+        }
+    }
+    result
+}
+
+/// `buildCommitLink()`: the abbreviated hash, linked to its commit.
+fn commit_link(link: &crate::local_commits::CommitLink) -> String {
+    match &link.uri {
+        Some(uri) => phutil_tag(
+            "a",
+            &Attrs::new().with("href", uri),
+            Some(&escape(&link.label)),
+        ),
+        None => escape(&link.label),
+    }
+}
+
+/// The "Commits" tab (`DifferentialLocalCommitsView`): the diff's local
+/// commits, or nothing when it has none.
+pub(super) fn local_commits(
+    resources: &mut Resources,
+    local: Option<&crate::local_commits::LocalCommits>,
+    chrome: &Chrome,
+) -> Result<String, PageError> {
+    let Some(local) = local else {
+        return Ok(String::new());
+    };
+    let mut rows = Vec::new();
+    for commit in &local.rows {
+        let mut row = vec![commit.commit.as_ref().map(commit_link)];
+        if local.has_tree {
+            row.push(commit.tree.as_ref().map(commit_link));
+        }
+        if local.has_local {
+            row.push(commit.local.as_ref().map(commit_link));
+        }
+        let parents: Vec<String> = commit.parents.iter().map(commit_link).collect();
+        row.push(Some(parents.join("<br />")));
+        row.push(Some(escape(&commit.author)));
+        // `AphrontMoreView`: the summary, and the whole message behind
+        // "Show More" when it says more.
+        let mut content = escape(&commit.summary);
+        if let Some(message) = &commit.message {
+            let more = nl2br(&escape(message));
+            if more != commit.summary {
+                // `!=` of two numeric strings compares numbers.
+                let numeric = |text: &str| !text.is_empty() && text.trim().parse::<f64>().is_ok();
+                if numeric(&more) && numeric(&commit.summary) {
+                    return Err(PageError::Fallback(
+                        "local commits PHP would not render (values of other types)",
+                    ));
+                }
+                resources.init_behavior("aphront-more");
+                content.push(' ');
+                content.push_str(&javelin_tag(
+                    resources,
+                    "a",
+                    Attrs::new()
+                        .with("sigil", "aphront-more-view-show-more")
+                        .with("mustcapture", crate::phui::A::Flag(true))
+                        .with("href", "#")
+                        .with("meta", json!({ "more": more })),
+                    Some("(Show More\u{2026})"),
+                ));
+            }
+        }
+        row.push(Some(javelin_tag(
+            resources,
+            "div",
+            Attrs::new().with("sigil", "aphront-more-view"),
+            Some(&content),
+        )));
+        row.push(commit.epoch.map(|epoch| escape(&chrome.datetime(epoch))));
+        rows.push(row);
+    }
+    let mut headers = vec!["Commit"];
+    let mut column_classes = vec![""];
+    if local.has_tree {
+        headers.push("Tree");
+        column_classes.push("");
+    }
+    if local.has_local {
+        headers.push("Local");
+        column_classes.push("");
+    }
+    headers.extend(["Parents", "Author", "Summary", "Date"]);
+    column_classes.extend(["", "", "wide", "date"]);
+    Ok(Table {
+        headers: headers.into_iter().map(str::to_owned).collect(),
+        column_classes,
+        visible: Vec::new(),
+        device_visible: Vec::new(),
+        rows,
+        row_classes: Vec::new(),
+        class_name: None,
+        zebra: true,
+        no_data: None,
+        widths: Vec::new(),
+    }
+    .render(resources))
 }

@@ -24,6 +24,10 @@ const UNIT_LIMIT: usize = 5;
 /// A build of the diff's buildable.
 pub(crate) struct BuildLine {
     pub(crate) link_html: String,
+    /// The build's handle: its full name and URI (`None` when the viewer
+    /// can't see it).
+    pub(crate) name: String,
+    pub(crate) uri: Option<String>,
     pub(crate) status: Status,
     /// The links to external build systems, as HTML.
     pub(crate) links_html: Vec<String>,
@@ -230,8 +234,11 @@ async fn build_status<S: WebState>(
                 .collect();
             links.extend(super::build::external_links(state.config(), &of_target)?);
         }
+        let handle = super::handle(&handles, &build.phid);
         build_lines.push(BuildLine {
-            link_html: super::handle(&handles, &build.phid).link_html(),
+            link_html: handle.link_html(),
+            name: handle.full_name.clone(),
+            uri: handle.uri.clone(),
             // The stored status, without pending commands.
             status: status::build(&build.status),
             links_html: links,
@@ -311,8 +318,8 @@ async fn unit_tests<S: WebState>(
     state: &S,
     scope: &Scope,
     diff: DiffStatus,
-    buildable: &Buildable,
-    target_phids: &[Phid],
+    (buildable, target_phids): (&Buildable, &[Phid]),
+    phui: bool,
 ) -> Result<Option<UnitSummary>, PageError> {
     let database = state.database();
     let messages = harbormaster::unit_messages(database, target_phids).await?;
@@ -329,12 +336,12 @@ async fn unit_tests<S: WebState>(
         return Ok(None);
     }
     Ok(Some(
-        unit::summary(
+        unit::summary_with(
             state,
             &scope.viewer(),
             buildable.id,
             messages,
-            Some(UNIT_LIMIT),
+            (Some(UNIT_LIMIT), phui),
         )
         .await?,
     ))
@@ -360,8 +367,14 @@ pub(crate) async fn diff_checks<S: WebState>(
     let mut checks = DiffChecks::default();
     if let Some((buildable, builds, targets)) = &found {
         checks.build_status = Some(build_status(state, &scope, buildable, builds, targets).await?);
-        checks.unit_tests =
-            unit_tests(state, &scope, diff_status, buildable, &target_phids).await?;
+        checks.unit_tests = unit_tests(
+            state,
+            &scope,
+            diff_status,
+            (buildable, &target_phids),
+            false,
+        )
+        .await?;
     }
     for field in enabled_fields(state.config()) {
         match field {
@@ -403,6 +416,44 @@ pub(crate) async fn diff_checks<S: WebState>(
         }
     }
     Ok(checks)
+}
+
+/// What the revision page of the Phabricator style shows of a diff's
+/// automatic buildable (`loadHarbormasterData()`): the "Build Status"
+/// property of its diff detail, and its "Unit Tests" box.
+#[derive(Default)]
+pub(crate) struct DiffBuilds {
+    pub(crate) build_status: Option<BuildStatus>,
+    pub(crate) unit_tests: Option<UnitSummary>,
+}
+
+/// [`DiffBuilds`] of `diff`, as the viewer sees them.
+pub(crate) async fn diff_builds<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    diff: &Phid,
+) -> Result<DiffBuilds, PageError> {
+    let database = state.database();
+    let Some(diff_status) = details::load_diff_status(database, diff).await? else {
+        return Ok(DiffBuilds::default());
+    };
+    let scope = Scope::new(state, viewer);
+    let Some((buildable, builds, targets)) = buildable_targets(state, viewer, &scope, diff).await?
+    else {
+        return Ok(DiffBuilds::default());
+    };
+    let target_phids: Vec<Phid> = targets.iter().map(|target| target.phid.clone()).collect();
+    Ok(DiffBuilds {
+        build_status: Some(build_status(state, &scope, &buildable, &builds, &targets).await?),
+        unit_tests: unit_tests(
+            state,
+            &scope,
+            diff_status,
+            (&buildable, &target_phids),
+            true,
+        )
+        .await?,
+    })
 }
 
 #[cfg(test)]

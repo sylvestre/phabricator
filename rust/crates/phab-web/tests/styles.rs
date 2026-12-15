@@ -1703,6 +1703,155 @@ async fn the_revision_page_shows_the_authors_actions_and_drafts() {
 }
 
 #[tokio::test]
+async fn the_revision_page_shows_the_local_commits() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_diffproperty (diffID, name, data, \
+               dateCreated, dateModified) VALUES \
+             (20, 'local:commits', '{\"a\":{\"author\":\"Bob <b>\",\"time\":1000, \
+               \"summary\":\"Fix it\",\"message\":\"Fix it\\\\n\\\\nBody & more\", \
+               \"commit\":\"0123456789abcdef\",\"parents\":[\"p1\",\"p2\"]}}', 1, 1)",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/D2",
+        &[
+            r##"<table class="aphront-table-view"><tr><th>Commit</th><th>Parents</th><th>Author</th><th class="wide">Summary</th><th class="date">Date</th></tr><tr><td>0123456789ab</td><td>p1<br />p2</td><td>Bob &lt;b&gt;</td><td class="wide"><div data-sigil="aphront-more-view">Fix it <a href="#" data-sigil="aphront-more-view-show-more" data-mustcapture="1" data-meta="0_"##,
+            r"&quot;more&quot;:&quot;Fix it\u003cbr \/\u003e\n\u003cbr \/\u003e\nBody &amp;amp; more&quot;",
+            "&quot;aphront-more&quot;:[]",
+        ],
+    )
+    .await;
+    // A value PHP would fail on is PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diffproperty \
+             SET data = '{\"a\":{\"time\":\"yesterday\"}}'",
+        )
+        .await;
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "local commits PHP would not render (values of other types)"
+    );
+
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn the_revision_page_shows_the_builds_of_its_diff() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_harbormaster`.harbormaster_buildable (id, phid, buildablePHID, \
+               containerPHID, buildableStatus, isManualBuildable, dateCreated, dateModified) \
+             VALUES (1, 'PHID-HMBB-twenty', 'PHID-DIFF-twenty', 'PHID-DREV-two', 'failed', 0, \
+               1, 1); \
+             INSERT INTO `{ns}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (42, 'PHID-XACT-DREV-build001', 'PHID-APPS-PhabricatorHarbormasterApplication', \
+               'PHID-DREV-two', 'public', 'no-one', NULL, 0, 'harbormaster:buildable', \
+               'null', '\"failed\"', '{\"source\":\"daemon\"}', \
+               '{\"harbormaster:buildablePHID\":\"PHID-HMBB-twenty\"}', 4000, 4000)",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/D2",
+        &[
+            r#"<dt class="phui-property-list-key">Build Status </dt><dd class="phui-property-list-value"><table class="phui-status-list-view "><tr class=" "><td class="phui-status-item-target"><span class="visual-only phui-icon-view phui-font-fa fa-times-circle red" data-sigil="has-tooltip" data-meta="0_"#,
+            r#"<strong><a href="/B1">Buildable 1</a></strong>"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-times-circle phui-timeline-icon""#,
+            r#"<a href="/harbormaster/" class="phui-handle" data-sigil="hovercard" data-meta="0_"#,
+            r#"</a> failed remote builds in <a href="/B1" class="phui-handle">B1: Diff 20</a>!"#,
+        ],
+    )
+    .await;
+
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn the_revision_page_shows_its_stack() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // D3 is D2's open parent, and D2's edge transaction and Bugzilla bug
+    // change show in the timeline.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
+             (3, 'Three <i>', 'PHID-DREV-three', 'needs-review', '', '', '{BOB_PHID}', 1, 1, \
+               '{{}}', 'k', 'public', 'users', '{{}}', 'PHID-DIFF-none'); \
+             INSERT INTO `{{ns}}_differential`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-DREV-two', 5, 'PHID-DREV-three', 1, 0), \
+             ('PHID-DREV-three', 6, 'PHID-DREV-two', 1, 0); \
+             INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (40, 'PHID-XACT-DREV-edge0001', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:edge', '[]', '[\"PHID-DREV-three\"]', \
+               '{{\"source\":\"web\"}}', '{{\"edge:type\":5}}', 2000, 2000), \
+             (41, 'PHID-XACT-DREV-bug00001', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:customfield', '\"123\"', '\"124\"', \
+               '{{\"source\":\"web\"}}', \
+               '{{\"customfield:key\":\"differential:bugzilla-bug-id\"}}', 3000, 3000)"
+        ))
+        .await;
+    let bugzilla = [("bugzilla.url", serde_json::json!("http://bmo.test"))];
+    let page = text(get_configured(&test_db, "/D2", Some(ALICE), &bugzilla).await).await;
+    for expected in [
+        r#"<li class="phui-list-item-view phui-list-item-type-link phui-list-item-fail " data-sigil="phui-tab-view""#,
+        r#"<span class="phui-list-item-name">Stack (1 Open)</span>"#,
+        r#"<table class="aphront-table-view object-graph-table"><tr><th class="threads"></th><th class="graph-status">Status</th><th>Author</th><th class="wide pri object-link">Revision</th></tr>"#,
+        r#"<tr class="highlighted"><td class="threads"><div data-sigil="commit-graph" data-meta="0_"#,
+        r#"<span class="single-display-line-content">D3 <a href="/D3">Three &lt;i&gt;</a></span>"#,
+        r"&quot;diffusion-commit-graph&quot;:[{&quot;count&quot;:1,&quot;height&quot;:34}]",
+        r#"</a> added a parent revision: <a href="/D3" class="phui-handle" data-sigil="hovercard" data-meta="0_"#,
+        r#"</a> changed the Bugzilla Bug ID from <a href="http://bmo.test/show_bug.cgi?id=123">123</a> to <a href="http://bmo.test/show_bug.cgi?id=124">124</a>."#,
+    ] {
+        assert!(page.contains(expected), "{expected} not in {page}");
+    }
+    // A revision of the stack alice can't see, and cycles, are PHP's.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_differential`.differential_revision SET viewPolicy = '{BOB_PHID}' \
+             WHERE id = 3"
+        ))
+        .await;
+    let response = get_configured(&test_db, "/D2", Some(ALICE), &bugzilla).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "stacks with revisions the viewer can't see"
+    );
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'public' \
+             WHERE id = 3; \
+             INSERT INTO `{ns}_differential`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-DREV-three', 5, 'PHID-DREV-two', 1, 0), \
+             ('PHID-DREV-two', 6, 'PHID-DREV-three', 1, 0)",
+        )
+        .await;
+    let response = get_configured(&test_db, "/D2", Some(ALICE), &bugzilla).await;
+    assert_eq!(fallback_reason(&response), "stacks with cycles");
+
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "the page, then the older events it hides and their fallbacks"
