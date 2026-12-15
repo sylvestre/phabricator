@@ -27,7 +27,7 @@
 mod configure;
 mod forms;
 mod motivator;
-mod phabricator;
+pub(crate) mod phabricator;
 mod view;
 mod writes;
 

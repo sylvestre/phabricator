@@ -99,10 +99,37 @@ pub(crate) async fn render<S: WebState>(
         .first()
         .copied()
         .ok_or(PageError::Fallback("a home menu without a default item"))?;
-    if !matches!(resolved[selected].content, ItemContent::Home) {
-        return Err(PageError::Fallback(
-            "a home page other than the builtin one",
-        ));
+    match &resolved[selected].content {
+        ItemContent::Home => {}
+        // A pinned dashboard: the page of its item, as the menu's.
+        ItemContent::Dashboard(_) => {
+            let uri: axum::http::Uri = match query {
+                Some(query) => format!("{path}?{query}"),
+                None => path.to_owned(),
+            }
+            .parse()
+            .map_err(|_| PageError::Fallback("an unusual home URI"))?;
+            // `/home/` shows the content to mobile users; `/` the menu.
+            let classes = if path == "/home/" {
+                Vec::new()
+            } else {
+                vec!["phabricator-home".to_owned()]
+            };
+            return crate::profile_menu::phabricator::item_page_with_classes(
+                state,
+                viewer,
+                headers,
+                (MenuRef::Home, None),
+                (&uri, query),
+                classes,
+            )
+            .await;
+        }
+        _ => {
+            return Err(PageError::Fallback(
+                "a home page other than the builtin one or a dashboard",
+            ));
+        }
     }
     let title = resolved[selected].name.clone();
     let nav = crate::project_profile::menu_list_items(resolved, Some(selected), None)?;

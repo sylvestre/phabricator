@@ -1400,6 +1400,30 @@ async fn the_home_page_renders_in_both_styles() {
         ],
     )
     .await;
+    // Pinned by alice as her default item, the dashboard is her home
+    // page: at `/` with the `phabricator-home` class, at `/home/` without.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_search`.search_profilepanelconfiguration SET visibility = 'default', \
+             customPHID = '{ALICE_PHID}', menuItemOrder = 1 WHERE id = 22"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/",
+        &[
+            r#"<body class="device-desktop phui-theme-blindigo phabricator-home">"#,
+            "<title>Notes</title>",
+            r#"<li class="phui-list-item-view phui-list-item-type-link phui-list-item-has-icon phui-list-item-has-action-icon phui-list-item-selected"><a href="/home/menu/view/22/""#,
+        ],
+    )
+    .await;
+    let home = text(get(&test_db, "/home/", Some(ALICE)).await).await;
+    assert!(
+        home.contains(r#"<body class="device-desktop phui-theme-blindigo">"#)
+            && home.contains("<title>Notes</title>"),
+        "{home}"
+    );
     test_db.drop_databases().await;
 }
 
@@ -7418,5 +7442,201 @@ async fn csrf_refreshes_and_the_health_check_answer_like_php() {
         "text/html; charset=UTF-8"
     );
     assert_eq!(text(response).await, "ALIVE\n");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn the_keyboard_shortcut_dialog_renders_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // `[{"keys":["j","down"],"description":"Next <change>","group":"diff-nav"}]`.
+    let keys = "%5B%7B%22keys%22%3A%5B%22j%22%2C%22down%22%5D%2C%22description%22%3A\
+                %22Next%20%3Cchange%3E%22%2C%22group%22%3A%22diff-nav%22%7D%5D";
+    assert_page_contains(
+        &test_db,
+        &format!("/help/keyboardshortcut/?keys={keys}"),
+        &[
+            "<title>Keyboard Shortcuts</title>",
+            r#"class="aphront-dialog-view  aphront-dialog-flush aphront-dialog-view-width-full""#,
+            r#"<div class="phui-tab-group-view-vertical " data-sigil="phui-tab-group-view""#,
+            r#"<table style="width: 100%"><tbody><tr><td class="phui-tab-group-view-tab-column"><ul class="phui-list-view phui-list-navbar phui-list-navbar-vertical ">"#,
+            "fa-arrows",
+            r#"<table class="keyboard-shortcut-help"><tr><th><span class="keyboard-shortcut-key">j</span> or <span class="keyboard-shortcut-key">"#,
+            "</span></th><td>Next &lt;change&gt;</td></tr></table>",
+            "<td>Close any dialog, including this one.</td>",
+            ">Close</a>",
+        ],
+    )
+    .await;
+    // The workflow request of PHP's pages: the dialog alone.
+    let response = get(
+        &test_db,
+        &format!(
+            "/help/keyboardshortcut/?__wflow__=true&__ajax__=true&__metablock__=2&keys={keys}"
+        ),
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = text(response).await;
+    assert!(
+        answer.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":"),
+        "{answer}"
+    );
+    assert!(
+        answer.contains("aphront-dialog-view-standalone"),
+        "{answer}"
+    );
+    // Keys which aren't JSON (PHP's 400) and unusual shortcuts go to PHP.
+    let response = get(&test_db, "/help/keyboardshortcut/?keys=%5B", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "keyboard shortcuts which aren't JSON"
+    );
+    let response = get(
+        &test_db,
+        "/help/keyboardshortcut/?keys=%5B%7B%22keys%22%3A%5B1%5D%7D%5D",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "an unusual keyboard shortcut");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn project_description_details_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-PROJ-descr001', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:customfield', 'null', '\"A <b>team</b>.\"', \
+               '{{\"source\":\"web\"}}', \
+               '{{\"customfield:key\":\"std:project:internal:description\"}}', 1, 1), \
+             ('PHID-XACT-PROJ-name0002', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'project:name', '\"A\"', '\"B\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 1, 1), \
+             ('PHID-XACT-PROJ-hidden01', '{BOB_PHID}', 'PHID-PROJ-alpha', '{BOB_PHID}', \
+               '{BOB_PHID}', NULL, 0, 'core:customfield', 'null', '\"x\"', \
+               '{{\"source\":\"web\"}}', \
+               '{{\"customfield:key\":\"std:project:internal:description\"}}', 1, 1)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/transactions/detail/PHID-XACT-PROJ-descr001/",
+        &[
+            "<title>Change Details</title>",
+            r#"<a href="/tag/alpha/" class="phui-crumb-view"><span class="phui-crumb-name"> #alpha</span> </a>"#,
+            r#"<div class="prose-diff">A &lt;b&gt;team&lt;/b&gt;.</div>"#,
+            r#"<a href="/tag/alpha/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Continue</a>"#,
+        ],
+    )
+    .await;
+    for (phid, reason) in [
+        ("PHID-XACT-PROJ-name0002", "change details not ported"),
+        (
+            "PHID-XACT-PROJ-hidden01",
+            "transactions the viewer can't see",
+        ),
+    ] {
+        let path = format!("/transactions/detail/{phid}/");
+        let response = get(&test_db, &path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    let response = get(
+        &test_db,
+        "/transactions/detail/PHID-XACT-PROJ-missing1/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn project_policy_explanations_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    assert_page_contains(
+        &test_db,
+        "/policy/explain/PHID-PROJ-alpha/view/",
+        &[
+            "<title>Policy Details: Alpha &lt;i&gt;</title>",
+            r#"<span class="phui-policy-section-view-header-text">Special Rules</span></div><div class="phui-policy-section-view-body"><p>This object has special rules which override normal object policy rules:</p><ul class="remarkup-list"><li class="remarkup-list-item">Members of a project can always view it.</li></ul>"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-briefcase bluegrey""#,
+            "<p><strong>Can View:</strong> All Users</p>",
+            r#"<a href="/tag/alpha/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Done</a>"#,
+        ],
+    )
+    .await;
+    let edit = text(
+        get(
+            &test_db,
+            "/policy/explain/PHID-PROJ-alpha/edit/",
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    assert!(
+        edit.contains("<strong>Can Edit:</strong> All Users"),
+        "{edit}"
+    );
+    assert!(!edit.contains("Special Rules"), "{edit}");
+    let join = text(
+        get(
+            &test_db,
+            "/policy/explain/PHID-PROJ-alpha/join/",
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    assert!(
+        join.contains("Users who can edit a project can always join it."),
+        "{join}"
+    );
+    // PHP's pages open it with a workflow request: the dialog alone.
+    for path in [
+        "/policy/explain/PHID-PROJ-alpha/view/?__wflow__=true&__ajax__=true&__metablock__=2",
+        "/policy/explain/PHID-APPS-PhabricatorDifferentialApplication/view/?__wflow__=true\
+         &__ajax__=true&__metablock__=2",
+    ] {
+        let response = get(&test_db, path, Some(ALICE_MODERN)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let answer = text(response).await;
+        assert!(
+            answer.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":")
+                && answer.contains("aphront-dialog-view-standalone"),
+            "{path}: {answer}"
+        );
+    }
+    // Unknown capabilities are PHP's 404 dialog in a workflow.
+    let response = get(
+        &test_db,
+        "/policy/explain/PHID-PROJ-alpha/nope/?__wflow__=true&__ajax__=true&__metablock__=2",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the refusals of a policy dialog"
+    );
+    let response = get(
+        &test_db,
+        "/policy/explain/PHID-PROJ-alpha/nope/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     test_db.drop_databases().await;
 }
