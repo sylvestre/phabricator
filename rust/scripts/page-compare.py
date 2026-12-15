@@ -131,7 +131,7 @@ def settings_pages(name):
         f"/settings/user/{name}/page/{panel}/" for panel in (
             "datetime", "language", "diff", "display", "editor", "emaildelivery",
             "emailformat", "emailpreferences", "email", "multifactor", "apitokens",
-            "sessions")]
+            "sessions", "tokens", "activity")]
 
 
 # The viewer's notifications and flags, and the lists of files, Herald rules
@@ -545,8 +545,20 @@ LATER_SURVEY_PAGES = (DASHBOARD_PAGES + HERALD_CREATE_PAGES + FILE_TRANSFORM_PAG
                       + TYPEAHEAD_HELP_PAGES + COMPARE_PAGES + MANAGE_PAGES
                       + NOT_FOUND_PAGES + POLICY_EXCEPTION_PAGES + PROFILE_PAGES)
 
+# The Herald rule editor: global rules (only administrators may edit
+# them), new rules of each type, a rule depending on another (left to PHP).
+HERALD_EDIT_PAGES = [f"/herald/edit/{rule}/" for rule in (
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 21, 23, 24, 25, 26, 27)] + [
+    "/herald/edit/?content_type=differential&rule_type=global",
+    "/herald/edit/?content_type=differential&rule_type=personal"]
+
+# alice's personal rules, a new one, and a global rule she may not edit.
+HERALD_EDIT_ALICE_PAGES = [
+    "/herald/edit/19/", "/herald/edit/28/", "/herald/edit/3/",
+    "/herald/edit/?content_type=differential&rule_type=personal"]
+
 # Pages only administrators have: the people lists' approval queue.
-ADMIN_PAGES = ["/people/query/approval/"] + [
+ADMIN_PAGES = HERALD_EDIT_PAGES + ["/people/query/approval/"] + [
     # The repository edit form (only administrators edit the stack's
     # repositories): its default page and Basics, a repository with a
     # callsign and short name, and a page Rust leaves to PHP.
@@ -602,7 +614,8 @@ PHABRICATOR_PAGES = [
      + EDITED_COMMENT_PAGES
      + NOTEBOOK_PAGES
      + SURVEY_PAGES
-     + LATER_SURVEY_PAGES)
+     + LATER_SURVEY_PAGES
+     + HERALD_EDIT_ALICE_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.

@@ -85,6 +85,7 @@ mod revision_pages;
 mod revision_view;
 mod router;
 mod saved_queries;
+mod saved_query_store;
 mod search_engines;
 mod search_form;
 mod search_page;

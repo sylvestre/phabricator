@@ -9,7 +9,8 @@
 //     < rust/scripts/generate-catalogs.php \
 //     > rust/crates/phab-web/catalog/applications.json
 //
-// with "applications", "config", "conduit" or "storage" as the argument.
+// with "applications", "config", "conduit", "storage" or "herald" as the
+// argument.
 
 $which = isset($argv[1]) ? $argv[1] : null;
 $root = '/app/phabricator';
@@ -201,6 +202,111 @@ function catalog_storage() {
   return $out;
 }
 
+// What HeraldRuleController::setupEditorBehavior() gives the rule editor's
+// script for a new rule of each adapter and rule type (but object rules):
+// the "info" (fields, conditions, actions and their values), the default
+// row, the repetition options and the names. None of it depends on the
+// viewer or the rule; the rules a rule may depend on, the rule's own
+// conditions and actions and the tokenizer template are the page's.
+function catalog_herald() {
+  $viewer = new PhabricatorUser();
+  $controller = new HeraldRuleController();
+  $call = function ($name, array $args) use ($controller) {
+    $method = new ReflectionMethod($controller, $name);
+    $method->setAccessible(true);
+    return $method->invokeArgs($controller, $args);
+  };
+  $rule_types = HeraldRuleTypeConfig::getRuleTypeMap();
+  $out = array();
+  $adapters = HeraldAdapter::getAllAdapters();
+  $adapters = msort($adapters, 'getAdapterContentType');
+  foreach ($adapters as $adapter) {
+    $content_type = $adapter->getAdapterContentType();
+    $types = array();
+    foreach ($rule_types as $rule_type => $rule_type_name) {
+      if ($rule_type == HeraldRuleTypeConfig::RULE_TYPE_OBJECT) {
+        continue;
+      }
+      if (!$adapter->supportsRuleType($rule_type)) {
+        continue;
+      }
+      // As the controller has it: a new adapter for each rule.
+      $adapter = HeraldAdapter::getAdapterForContentType($content_type);
+      $all_fields = $adapter->getFieldNameMap();
+      $all_conditions = $adapter->getConditionNameMap();
+      $all_actions = $adapter->getActionNameMap($rule_type);
+      $field_map = array_select_keys($all_fields, $adapter->getFields());
+      $action_map = array_select_keys(
+        $all_actions,
+        $adapter->getActions($rule_type));
+
+      $info = array();
+      $info['fields'] = $call('getFieldGroups', array($adapter, $field_map));
+      $info['conditions'] = $all_conditions;
+      $info['actions'] = $call('getActionGroups', array($adapter, $action_map));
+      $info['valueMap'] = array();
+      foreach ($field_map as $field => $name) {
+        try {
+          $field_conditions = $adapter->getConditionsForField($field);
+        } catch (Exception $ex) {
+          $field_conditions = array(HeraldAdapter::CONDITION_UNCONDITIONALLY);
+        }
+        $info['conditionMap'][$field] = $field_conditions;
+      }
+      foreach ($field_map as $field => $fname) {
+        foreach ($info['conditionMap'][$field] as $condition) {
+          $value_key = $adapter->getValueTypeForFieldAndCondition(
+            $field,
+            $condition);
+          if ($value_key instanceof HeraldFieldValue) {
+            $value_key->setViewer($viewer);
+            $spec = $value_key->getControlSpecificationDictionary();
+            $value_key = $value_key->getFieldValueKey();
+            $info['valueMap'][$value_key] = $spec;
+          }
+          $info['values'][$field][$condition] = $value_key;
+        }
+      }
+      $info['rule_type'] = $rule_type;
+      foreach ($action_map as $action => $name) {
+        try {
+          $value_key = $adapter->getValueTypeForAction($action, $rule_type);
+        } catch (Exception $ex) {
+          $value_key = new HeraldEmptyFieldValue();
+        }
+        if ($value_key instanceof HeraldFieldValue) {
+          $value_key->setViewer($viewer);
+          $spec = $value_key->getControlSpecificationDictionary();
+          $value_key = $value_key->getFieldValueKey();
+          $info['valueMap'][$value_key] = $spec;
+        }
+        $info['targets'][$action] = $value_key;
+      }
+
+      $default_group = head($info['fields']);
+      $default_field = head_key($default_group['options']);
+      $default_actions = head($info['actions']);
+      $types[$rule_type] = array(
+        'default' => array(
+          'field' => $default_field,
+          'condition' => head($info['conditionMap'][$default_field]),
+          'action' => head_key($default_actions['options']),
+        ),
+        'info' => $info,
+      );
+    }
+    $repetition = array_select_keys(
+      HeraldRule::getRepetitionPolicySelectOptionMap(),
+      $adapter->getRepetitionOptions());
+    $out[$content_type] = array(
+      'name' => catalog_string($adapter->getAdapterContentName()),
+      'repetition' => array_map('catalog_string', $repetition),
+      'rule_types' => $types,
+    );
+  }
+  return $out;
+}
+
 switch ($which) {
   case 'applications':
     $data = catalog_applications();
@@ -214,8 +320,11 @@ switch ($which) {
   case 'storage':
     $data = catalog_storage();
     break;
+  case 'herald':
+    echo id(new PhutilJSON())->encodeFormatted(catalog_herald());
+    exit(0);
   default:
-    fwrite(STDERR, "usage: generate-catalogs.php applications|config|conduit|storage\n");
+    fwrite(STDERR, "usage: generate-catalogs.php applications|config|conduit|storage|herald\n");
     exit(1);
 }
 echo id(new PhutilJSON())->encodeAsList($data);

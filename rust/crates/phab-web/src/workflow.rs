@@ -1,13 +1,24 @@
-//! PHP's answers to Ajax and workflow requests
-//! (`PhabricatorController::willSendResponse()`): a dialog becomes an
-//! `AphrontAjaxResponse` with the standalone dialog's markup
-//! (`{"dialog": ...}`), a redirect one with its URI (`{"redirect": ...,
-//! "close": null}`). `JX.Workflow` makes these requests when a link or
-//! a form with the workflow sigil is followed (`__wflow__`), and adds
-//! `__ajax__`, `__metablock__` and the CSRF token as a header
-//! (`X-Phabricator-Csrf`), as every `JX.Request` does.
+//! The answers of PHP's controllers to workflow requests, the Ajax
+//! requests `JX.Workflow` makes when a link or a dialog's form has the
+//! `workflow` sigil (`__wflow__`, `__ajax__` and `__metablock__`, the CSRF
+//! token in the `X-Phabricator-Csrf` header, as every `JX.Request` sends
+//! it, when the form has none).
+//! `PhabricatorController::willSendResponse()` turns a dialog into an
+//! `AphrontAjaxResponse` of `{"dialog": ...}`, the dialog standalone, and
+//! a redirect into `{"redirect": ..., "close": null}`;
+//! `AphrontAjaxResponse` adds the metadata of the views' sigils and the
+//! resources they required.
+//!
+//! Quicksand requests, workflow requests without Ajax (PHP renders them as
+//! pages), viewers with another language or postprocessor, unusual
+//! metadata blocks and invalid CSRF tokens go to PHP.
+//!
+//! Two kinds of callers: [`check_post()`], [`dialog()`] and [`redirect()`]
+//! answer with the resources the dialog requires; [`resources()`],
+//! [`dialog_in()`] and [`redirect_in()`] let the controller require its
+//! own first (the profile menus' navigation).
 
-use axum::http::{HeaderMap, HeaderName, HeaderValue};
+use axum::http::{HeaderName, HeaderValue};
 use axum::response::Response;
 use serde_json::{Value, json};
 
@@ -20,6 +31,12 @@ use crate::viewer::WebUser;
 
 /// `AphrontRequest::getCSRFHeaderName()`.
 const CSRF_HEADER: &str = "x-phabricator-csrf";
+
+/// Whether PHP answers the request as a workflow (Ajax or Quicksand):
+/// `isAjax() || isQuicksand()`, or a workflow request without Ajax.
+pub(crate) fn is_workflow(request: &LoginRequest) -> bool {
+    is_ajax(request) || request.exists("__wflow__") || is_quicksand(request)
+}
 
 /// `isAjax()`, without Quicksand (whose requests are left to PHP: the
 /// callers check [`is_quicksand()`] first).
@@ -38,15 +55,11 @@ pub(crate) fn is_form_post(request: &LoginRequest) -> bool {
     request.is_post() && request.exists("__form__") && !request.exists("__hisec__")
 }
 
-/// `validateCSRF()`: the `__csrf__` parameter, or else (when it is
-/// empty, as PHP's `empty()` reads it) the header Ajax requests carry.
-/// An invalid token is PHP's exception page: left to PHP.
-pub(crate) fn validate_csrf<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    request: &LoginRequest,
-) -> Result<(), PageError> {
-    let token = request
+/// The token `validateCSRF()` checks: the `__csrf__` parameter, or else
+/// (when it is empty, as PHP's `empty()` reads it: `""` or `"0"`) the
+/// header Ajax requests carry.
+fn csrf_token(request: &LoginRequest) -> &str {
+    request
         .str("__csrf__")
         .filter(|token| !token.is_empty() && *token != "0")
         .or_else(|| {
@@ -55,18 +68,150 @@ pub(crate) fn validate_csrf<S: WebState>(
                 .get(CSRF_HEADER)
                 .and_then(|value| value.to_str().ok())
         })
-        .unwrap_or_default();
-    if !viewer.is_valid_csrf_token(token, state.now())? {
+        .unwrap_or_default()
+}
+
+/// `validateCSRF()`: whether the request's token ([`csrf_token()`]) is
+/// the viewer's.
+pub(crate) fn has_valid_csrf<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<bool, PageError> {
+    viewer.is_valid_csrf_token(csrf_token(request), state.now())
+}
+
+/// [`has_valid_csrf()`], an invalid token being PHP's exception page:
+/// left to PHP.
+pub(crate) fn validate_csrf<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<(), PageError> {
+    if !has_valid_csrf(state, viewer, request)? {
         return Err(PageError::Fallback("invalid CSRF tokens"));
     }
     Ok(())
 }
 
-/// The `for (;;);`-shielded JSON of an `AphrontAjaxResponse` whose
-/// payload is `payload`, with the resources `resources` required.
-fn ajax<S: WebState>(
+/// The resources of the answer to an Ajax request, in the block
+/// `JX.Request` allocated (`__metablock__`), once the request is one Rust
+/// answers as PHP does. Everything the answer needs is checked here, so
+/// callers which write call it first: the answer can't fall back to PHP
+/// afterwards.
+pub(crate) async fn resources<S: WebState>(
     state: &S,
-    headers: &HeaderMap,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<Resources, PageError> {
+    if is_quicksand(request) {
+        return Err(PageError::Fallback("Quicksand requests"));
+    }
+    if !is_ajax(request) {
+        return Err(PageError::Fallback("workflow requests without Ajax"));
+    }
+    // The viewer's language and postprocessor.
+    crate::hovercard::viewer_time_zone(state, viewer).await?;
+    let block =
+        crate::hovercard::metadata_block(request.str("__metablock__").map(str::to_owned).as_ref())?;
+    crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
+    state
+        .config()
+        .uri("/")
+        .map_err(|_| PageError::Fallback("installs without a base URI"))?;
+    Ok(Resources::new(block))
+}
+
+/// A workflow request PHP writes on: an Ajax post with a valid CSRF token
+/// (the write guard's check); `form` also requires `isFormPost()`'s
+/// `__form__` (dialog forms post it, links don't). Everything the answer
+/// needs is checked here, before the caller writes.
+pub(crate) async fn check_post<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    form: bool,
+) -> Result<(), PageError> {
+    if !request.is_post() || request.exists("__hisec__") || (form && !request.exists("__form__")) {
+        return Err(PageError::Fallback(
+            "workflow requests which aren't form posts",
+        ));
+    }
+    if is_quicksand(request) || !is_ajax(request) {
+        return Err(PageError::Fallback("workflow requests without Ajax"));
+    }
+    validate_csrf(state, viewer, request)?;
+    resources(state, viewer, request).await?;
+    Ok(())
+}
+
+/// `AphrontDialogResponse` to a workflow request: the dialog, standalone,
+/// in an `AphrontAjaxResponse`.
+pub(crate) async fn dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    dialog: &Dialog,
+) -> Result<Response, PageError> {
+    let resources = resources(state, viewer, request).await?;
+    dialog_in(state, viewer, request, resources, dialog)
+}
+
+/// [`dialog()`] with the resources the controller required
+/// ([`resources()`]).
+pub(crate) fn dialog_in<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    mut resources: Resources,
+    dialog: &Dialog,
+) -> Result<Response, PageError> {
+    let dialog = Dialog {
+        standalone: true,
+        ..dialog.clone()
+    };
+    let html = dialog.render(&mut resources, &viewer.csrf_token);
+    answer(state, request, &resources, json!({ "dialog": html }))
+}
+
+/// `AphrontRedirectResponse` to `path` (or `AphrontReloadResponse`, whose
+/// URI is null in Ajax) to a workflow request, without
+/// `setCloseDialogBeforeRedirect()`: the URI `getURIForRedirect()` makes.
+pub(crate) async fn redirect<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    path: Option<&str>,
+) -> Result<Response, PageError> {
+    let resources = resources(state, viewer, request).await?;
+    redirect_in(state, request, &resources, path)
+}
+
+/// [`redirect()`] with the resources the controller required
+/// ([`resources()`]).
+pub(crate) fn redirect_in<S: WebState>(
+    state: &S,
+    request: &LoginRequest,
+    resources: &Resources,
+    path: Option<&str>,
+) -> Result<Response, PageError> {
+    let uri = path
+        .map(|path| state.config().uri(path))
+        .transpose()
+        .map_err(|_| PageError::Fallback("installs without a base URI"))?;
+    answer(
+        state,
+        request,
+        resources,
+        json!({ "redirect": uri, "close": Value::Null }),
+    )
+}
+
+/// An `AphrontAjaxResponse` of `payload` with the resources the views
+/// required.
+fn answer<S: WebState>(
+    state: &S,
+    request: &LoginRequest,
     resources: &Resources,
     payload: Value,
 ) -> Result<Response, PageError> {
@@ -79,7 +224,7 @@ fn ajax<S: WebState>(
         "for (;;);{}",
         phab_conduit::json::encode(&Value::Object(answer))
     );
-    let mut response = crate::datasource::ajax_response(state, headers, body);
+    let mut response = crate::datasource::ajax_response(state, request.headers(), body);
     // PHP's markup, which the parity scripts compare.
     response.headers_mut().insert(
         HeaderName::from_static("x-phab-style"),
@@ -88,61 +233,10 @@ fn ajax<S: WebState>(
     Ok(response)
 }
 
-/// The metadata block `JX.Request` allocated (`__metablock__`).
-fn metablock(request: &LoginRequest) -> i64 {
-    request
-        .str("__metablock__")
-        .and_then(|block| block.parse().ok())
-        .unwrap_or(0)
-}
-
-/// The resources of an answer to `request`, in its metadata block, for
-/// what the controller requires before it answers.
-pub(crate) fn resources(request: &LoginRequest) -> Resources {
-    Resources::new(metablock(request))
-}
-
-/// A dialog answered to an Ajax request: standalone, in the payload's
-/// `dialog`, with `resources` ([`resources()`]).
-pub(crate) fn dialog<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    headers: &HeaderMap,
-    mut resources: Resources,
-    dialog: &Dialog,
-) -> Result<Response, PageError> {
-    let standalone = Dialog {
-        standalone: true,
-        ..dialog.clone()
-    };
-    let markup = standalone.render(&mut resources, &viewer.csrf_token);
-    ajax(state, headers, &resources, json!({ "dialog": markup }))
-}
-
-/// A redirect to the local `path` answered to an Ajax request, with
-/// `resources` ([`resources()`]).
-pub(crate) fn redirect<S: WebState>(
-    state: &S,
-    headers: &HeaderMap,
-    resources: &Resources,
-    path: &str,
-) -> Result<Response, PageError> {
-    let uri = state
-        .config()
-        .uri(path)
-        .map_err(|_| PageError::Fallback("a redirect Rust can't make absolute"))?;
-    ajax(
-        state,
-        headers,
-        resources,
-        json!({ "redirect": uri, "close": Value::Null }),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use axum::body::Bytes;
-    use axum::http::{Method, Uri, header};
+    use axum::http::{HeaderMap, Method, Uri, header};
 
     use super::*;
 
@@ -152,6 +246,7 @@ mod tests {
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/x-www-form-urlencoded"),
         );
+        headers.insert(CSRF_HEADER, HeaderValue::from_static("header-token"));
         LoginRequest::new(
             Method::POST,
             Uri::from_static("/home/menu/hide/5/"),
@@ -164,11 +259,21 @@ mod tests {
     fn workflow_requests_are_ajax_and_not_form_posts() {
         let opened = request("__wflow__=true&__ajax__=true&__metablock__=3");
         assert!(is_ajax(&opened));
+        assert!(is_workflow(&opened));
         assert!(!is_form_post(&opened));
-        assert_eq!(metablock(&opened), 3);
         let submitted = request("__form__=1&__dialog__=1&__wflow__=true&__ajax__=true");
         assert!(is_form_post(&submitted));
         assert!(!is_form_post(&request("__form__=1&__hisec__=1")));
         assert!(is_quicksand(&request("__quicksand__=1")));
+        assert!(is_workflow(&request("__quicksand__=1")));
+        assert!(!is_workflow(&request("__form__=1")));
+    }
+
+    #[test]
+    fn empty_csrf_parameters_read_the_header() {
+        assert_eq!(csrf_token(&request("__csrf__=body-token")), "body-token");
+        assert_eq!(csrf_token(&request("__csrf__=")), "header-token");
+        assert_eq!(csrf_token(&request("__csrf__=0")), "header-token");
+        assert_eq!(csrf_token(&request("order=1")), "header-token");
     }
 }

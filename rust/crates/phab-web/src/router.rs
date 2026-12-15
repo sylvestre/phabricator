@@ -340,7 +340,7 @@ fn harbormaster_edit_routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/harbormaster/step/new/{plan}/{class}/",
-            routing::any(|| async { crate::fallback_response("creating a build step") }),
+            routing::get(harbormaster::step_create::<S>).post(harbormaster::step_create::<S>),
         )
         .route(
             "/harbormaster/step/edit/{id}/",

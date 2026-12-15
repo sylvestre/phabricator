@@ -948,7 +948,8 @@ pub(crate) struct Dialog {
     pub(crate) flush: bool,
     /// `setObjectList()`: the children hold an object list.
     pub(crate) object_list: bool,
-    /// `setIsStandalone()`: the dialog of an Ajax answer.
+    /// `setIsStandalone()`, which `willSendResponse()` calls on the
+    /// dialogs it answers to workflow requests.
     pub(crate) standalone: bool,
     /// `setClass()`.
     pub(crate) class: Option<&'static str>,

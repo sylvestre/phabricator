@@ -156,8 +156,9 @@ async fn dialog<S: WebState>(
         if is_portal {
             return Err(PageError::Fallback("a workflow request"));
         }
-        let resources = navigation_resources(workflow::resources(request), engine, items);
-        return workflow::dialog(state, viewer, headers, resources, &phui_dialog());
+        let resources = workflow::resources(state, viewer, request).await?;
+        let resources = navigation_resources(resources, engine, items);
+        return workflow::dialog_in(state, viewer, request, resources, &phui_dialog());
     }
     if style == Style::Phabricator && !is_portal {
         let resources = navigation_resources(Resources::new(0), engine, items);
@@ -242,23 +243,25 @@ pub(super) fn navigation_resources(
 
 /// The answer to a post which wrote: a redirect to `done`, as JSON to
 /// Ajax requests.
-fn written<S: WebState>(
+async fn written<S: WebState>(
     state: &S,
+    viewer: &WebUser,
     (engine, items, request): (&Engine, &[MenuItem], LoginRequest),
     done: &str,
 ) -> Result<Response, PageError> {
     if workflow::is_ajax(&request) {
-        let headers = request.headers().clone();
-        let resources = navigation_resources(workflow::resources(&request), engine, items);
-        return workflow::redirect(state, &headers, &resources, done);
+        let resources = workflow::resources(state, viewer, &request).await?;
+        let resources = navigation_resources(resources, engine, items);
+        return workflow::redirect_in(state, &request, &resources, Some(done));
     }
     Ok(request.redirect(state.config(), done))
 }
 
 /// What a dialog route accepts as its post (`isFormPost()`): Quicksand,
 /// and Ajax posts on portals, are left to PHP; a post with an invalid
-/// CSRF token is PHP's exception page.
-fn form_post<S: WebState>(
+/// CSRF token is PHP's exception page. What the answer of an Ajax post
+/// needs is checked before the route writes.
+async fn form_post<S: WebState>(
     state: &S,
     viewer: &WebUser,
     engine: &Engine,
@@ -273,6 +276,9 @@ fn form_post<S: WebState>(
         return Err(PageError::Fallback("a workflow request"));
     }
     workflow::validate_csrf(state, viewer, request)?;
+    if workflow::is_ajax(request) {
+        workflow::resources(state, viewer, request).await?;
+    }
     Ok(true)
 }
 
@@ -327,7 +333,7 @@ async fn hide<S: WebState>(
             ),
         )
     };
-    if !form_post(state, viewer, &engine, &request)? {
+    if !form_post(state, viewer, &engine, &request).await? {
         return dialog(state, viewer, (&engine, &items, &request), content, done).await;
     }
     require_writes(state)?;
@@ -337,7 +343,7 @@ async fn hide<S: WebState>(
         // Only stored items have no builtin key.
         (None, None) => return Err(PageError::NotFound),
     }
-    written(state, (&engine, &items, request), &done)
+    written(state, viewer, (&engine, &items, request), &done).await
 }
 
 /// `(int)` of a string: its leading digits.
@@ -418,7 +424,7 @@ async fn make_default<S: WebState>(
         );
         return dialog(state, viewer, (&engine, &items, &request), already, done).await;
     }
-    if !form_post(state, viewer, &engine, &request)? {
+    if !form_post(state, viewer, &engine, &request).await? {
         let content = (
             "Make Default",
             "Set this item as the default for this menu? Users arriving on this page will be \
@@ -429,7 +435,7 @@ async fn make_default<S: WebState>(
     }
     require_writes(state)?;
     adjust_default(state, viewer, &engine, &item.identifier()).await?;
-    written(state, (&engine, &items, request), &done)
+    written(state, viewer, (&engine, &items, request), &done).await
 }
 
 /// The items in the order `order` asks (`array_select_keys($items,
@@ -485,6 +491,9 @@ async fn reorder_items<S: WebState>(
         return Err(PageError::Fallback("a workflow request"));
     }
     workflow::validate_csrf(state, viewer, &request)?;
+    if workflow::is_ajax(&request) {
+        workflow::resources(state, viewer, &request).await?;
+    }
     require_writes(state)?;
     let order = request
         .str("order")
@@ -498,9 +507,11 @@ async fn reorder_items<S: WebState>(
     let combined = engine.load_items(state, Mode::Combined).await?;
     written(
         state,
+        viewer,
         (&engine, &combined, request),
         &engine.configure_uri(Some(mode)),
     )
+    .await
 }
 
 /// The request parts the write routes read.

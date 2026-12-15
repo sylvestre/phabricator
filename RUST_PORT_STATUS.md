@@ -4105,6 +4105,215 @@ Still left to PHP:
 - Step 5 of the plan (posted comments in `/file/thread/`, `/transactions/showolder/` for other
   objects) wasn't started.
 
+## 2026-12-18 (Diffusion and edit engines): commit inline comments, the repository form, form subtypes, installing dashboards
+
+PHP-only write routes, ported in that order, each step committed once its tests, page
+comparisons and write corpora showed no difference:
+
+- **Commit inline comments** (`diffusion/inline_edit.rs`): `/diffusion/inline/edit/<PHID>/`,
+  the Ajax editor of PHP's commit pages (`DiffusionInlineCommentController`), every operation
+  with PHP's `AphrontAjaxResponse` byte for byte: `new`, `edit`, `save`, `cancel`, `delete`,
+  `undelete`, `refdelete`, `draft`, `done`, and `hide`/`show` without IDs; the
+  `audit_transaction_comment` drafts, versioned drafts and the commit's "has draft" edge as PHP
+  writes them. Left to PHP: `hide`/`show` with IDs (PHP fails), replies, the `refdelete`
+  confirmation, comments whose context PHP's cache holds, comments the viewer may not edit,
+  invalid CSRF tokens.
+- **The repository edit form, Basics page** (`diffusion/repository_form.rs`):
+  `/diffusion/edit/<id>/` and `/diffusion/edit/<id>/page/basics/` (`DiffusionRepositoryEditEngine`):
+  name, callsign, short name, description and tags; the Phabricator style is PHP's page byte for
+  byte, the modern style a template; the post runs the Rust `diffusion.repository.edit` editor
+  (`apply_form()`, with the description's `remarkup.control` metadata). Left to PHP: creating
+  repositories, the other pages (Limits, Policies, Branches, Text Encoding, Extensions, Symbols,
+  Staging Area: the editor doesn't write their transactions; nginx sends them to PHP), changes
+  to tags, description metadata (uploads), edits without effect and PHP's validation errors.
+- **Form subtypes** (`edit_engines/forms.rs`): `/transactions/editengine/projects.project/subtype/<key>/`,
+  the dialog (Phabricator style, byte for byte) and its post, which saves the form with its
+  `editengine.config.subtype` transaction; other engines answer 404 as PHP. Left to PHP:
+  configured `projects.subtypes`, invalid subtypes (PHP's uncaught validation exception), the
+  dialog in the modern style.
+- **Installing dashboards** (`dashboards/install.rs`, `phab_app_dashboard::menu::install()`):
+  the posts of `/dashboard/install/<id>/<workflow>/[<mode>/]` (home and favorites, personal or
+  global; projects and portals, confirmed): a new `dashboard` menu item without transactions
+  and its publish task, as `installDashboard()`. Left to PHP: every dialog (they don't write).
+
+Not ported, with the reason in `PORT_INVENTORY.md`: the form preview
+(`/transactions/editengine/<engine>/view/<key>/`) and field defaults (`defaults/<key>/`), which
+build every field of an engine; `/dashboard/panel/install/`, which creates a query panel (the
+Rust dashboard editor doesn't create panels); the `/{repo}[/*]` catch-all redirects (not
+started).
+
+New scenarios: `parity/web-writes/diffusion-inlines.json` (39) and `-alice.json` (8),
+`diffusion-repository-form.json` (22) and `-alice.json` (2), `editengine-subtype.json` (8) and
+`-alice.json` (1), `dashboard-install.json` (18) and `-alice.json` (8); page comparison entries in
+`ADMIN_PAGES` (repository form pages, the subtype dialog). `web-write-parity.py` replaces PHIDs
+made up by an answer (not in the snapshot) with `PHID-NEW-n`. `SECURITY_REVIEW.md`: "Ajouts du
+18 décembre".
+
+On one copy of the development database (`parity-copy.sh`, prefix `fab50`; `parity-all.sh` and
+`--snapshots tables` aren't in this tree, so the scripts' defaults), same / left to PHP /
+different:
+
+| corpus | before | after |
+|---|---|---|
+| `web-writes/diffusion-inlines` | (new) | 27 / 12 / 0 |
+| `web-writes/diffusion-inlines-alice` | (new) | 8 / 0 / 0 |
+| `web-writes/diffusion-repository-form` | (new) | 8 / 14 / 0 |
+| `web-writes/diffusion-repository-form-alice` | (new) | 0 / 2 / 0 |
+| `web-writes/editengine-subtype` | (new) | 3 / 5 / 0 |
+| `web-writes/editengine-subtype-alice` | (new) | 0 / 1 / 0 |
+| `web-writes/dashboard-install` | (new) | 11 / 7 / 0 |
+| `web-writes/dashboard-install-alice` | (new) | 4 / 4 / 0 |
+
+Totals, every file rerun, a verdict for every scenario: `parity/web-writes/` 467 / 256 / 0
+(723) before, 526 / 303 / 0 (829) after; of the existing files, `conduit-tokens` and
+`conduit-tokens-alice` went from 3 / 2 to 2 / 3: the handshake falls back while PHP hasn't
+cached `/conduit/login/`'s instructions, which a fresh copy hasn't (as documented on
+2026-12-17). `parity/writes/` 827 / 106 / 0 (933) before and after (all 54 files). Workspace
+tests with MySQL: 1981 passed; `cargo +nightly fmt --check` and `cargo clippy --workspace
+--all-targets --all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok.
+
+## 2026-12-19 (Harbormaster and search)
+
+The routes of Harbormaster and Search which `PORT_INVENTORY.md` listed as partial, not routed or
+not ported, taken by how much Mozilla uses them, each step committed once its tests and
+comparisons showed no difference:
+
+- **The header's search** (`POST /search/` with `search:primary`, `system/search.rs`,
+  `saved_query_store.rs`): what every search typed in the main menu posts. Rust makes the jumps it
+  already made on `GET` (`f`, `d`, `r`, `a`, `D123` to a revision the viewer sees), or saves the
+  fulltext query as `PhabricatorSearchController` does: the template of the viewer's scope (all
+  documents, open documents, the current application's documents for Differential, Diffusion,
+  People and Projects, or a saved query of the fulltext engine, whose creation date the copy keeps
+  as Lisk does), plus the query; the key is `digestForIndex()` of the engine and the PHP
+  serialization of the parameters, the JSON `phutil_json_encode()`'s; a repeated search keeps the
+  row (PHP ignores the duplicate key; the failed insert moves the counter on both sides). Then the
+  redirect to `/search/query/<key>/#R`, whose results PHP shows. `D<n>` of a revision which doesn't
+  exist is a search, as in PHP. Left to PHP before anything is written: queries which might be
+  jumps Rust doesn't make (object names and monograms of other types, commit hashes, `@user`,
+  `#project`, PHIDs, `p`, `u`, and `p`, `r`, `s`, `u` followed by a space, URIs), revisions whose
+  handle has no URI, the search page's own posts (no `search:primary`), saved queries of other
+  engines as scope, posts without a scope, text which isn't UTF-8, and invalid CSRF tokens: PHP
+  saves the query without checking one (unguarded write), which is in `SECURITY_REVIEW.md`.
+- **Saved queries of builds and of the fulltext search**: `HarbormasterBuildSearchEngine` (its five
+  builtin queries) and `PhabricatorSearchApplicationSearchEngine` (whose saved queries are the
+  header's scopes) join the engines whose queries `/search/edit/`, `/search/delete/`,
+  `/search/default/` and `/search/order/` save, rename, delete, pin, order and disable in Rust.
+- **Creating a build step** (`/harbormaster/step/new/<plan>/<class>/`,
+  `create_step_from_web()`): the post of the creation form, through the step editor with a web
+  content source: the create, description, dependency (an empty list), name and setting
+  transactions, every old value null, settings left empty dropped as PHP drops transactions
+  without effect, the row with PHP's defaults (sequence 0, no automatic key, the details the
+  transactions set) and the publish task. Implementations which don't exist or which only
+  applications create (Arcanist lint and unit) are PHP's 404. Left to PHP: the creation form
+  itself, new steps with dependencies, required settings left empty (the form's error), plans the
+  viewer can't edit. `/harbormaster/step/new/` and `/harbormaster/step/add/` (the list of
+  implementations, a Rust page) are routed.
+- **Project hovercards** (`hovercard.rs`): the cards of projects the viewer sees,
+  `PhabricatorProjectCardView` byte for byte (the display name, the icon's tag, the status, the
+  "All Users" view policy's link, the profile image). Other view policies, Spaces, icons PHP
+  doesn't know and builtin images PHP hasn't created go to PHP.
+- `ajax-compare.py` read `PHAB_COMPARE_RUST`, which the copies of `parity-copy.sh` set to the
+  Rust container's name, as the URL of the service: on a copy every request failed and was reported
+  left to PHP. It now takes `http://phab-rust:8080` unless the variable is a URL.
+
+New and extended scenarios: `parity/web-writes/search-primary-alice.json` (30),
+`parity/web-writes/saved-queries-harbormaster.json` and `-alice` (18 each),
+`parity/web-writes/harbormaster-edit-forms.json` (11 new, the old "create a build step (left to
+PHP)" now written by Rust), `saved-query-order.json` and `-alice` (the fulltext engine's order, now
+Rust's), `parity/ajax/hovercards.json` (5 new: 3 same and 2 left to PHP as alice and as admin; the
+old project card, left to PHP before, now the same).
+
+Still left to PHP, by design or for later:
+
+- The results of fulltext searches (`/search/query/<key>/`, Ferret's query and ranking over every
+  document type) and the object selector's queries (`/search/source/` with a query), which need
+  the Ferret query compiler; the search page's form posts.
+- Creating build plans (the edit engine's create: policies, tags, subscribers, the create
+  transaction and the index task), running a plan on a buildable, and the creation form of steps.
+- Hovercards of commits, repositories and Harbormaster objects; project cards with other view
+  policies.
+
+Verified on the copies `fab80`, `fab81` and `fab82` (dump of the shared stack of 2026-12-14):
+
+- `parity-all.sh fab80 fab81 fab82` over every corpus (136): `parity/writes/` 838 / 107 / 0
+  (945 scenarios, verdicts == scenarios), `parity/web-writes/` 604 / 352 / 0 (956 scenarios,
+  verdicts == scenarios).
+- `ajax-compare.py` on `parity/ajax/hovercards.json`: alice 9 / 5 / 0, admin 10 / 4 / 0.
+- `cargo test -p phab-web -p phab-app-harbormaster` with MySQL, clippy `-D warnings` (the
+  workspace but `phab-auth`, whose test module before `index_user()` in `register.rs` clippy
+  rejects since the people step before this one), `fmt`, `test-nginx-routing.sh` (358 ok).
+
+## 2026-12-19 (coordinator): the merged tree verified on copies
+
+- Every corpus over the merge of the 2026-12-17 tooling, the 2026-12-18 shadow differences, people and auth, and Diffusion and edit engines (4b1b38ce0f + the Diffusion status section), on three tmpfs copies with `parity-all.sh` and `--snapshots tables`:
+  - `parity/writes/`: 838 same / 107 left to PHP / 0 DIFFERENT (945 scenarios, verdicts == scenarios);
+  - `parity/web-writes/`: 540 / 339 / 0 (879 scenarios, verdicts == scenarios).
+- The Conduit shadow replay over every `parity/*.json` (2026-12-18, shadow differences) shows all 76 shadowed methods without a difference, with alice's and admin's tokens. No method moved out of shadow mode: that waits for the user's decision.
+- Harbormaster and search (2026-12-19) merged after this run, on its own copies 838 / 107 / 0 and 604 / 352 / 0; the next combined run covers it.
+- `ajax-compare.py` reached no Rust service on parity copies before 8a28856142 (`PHAB_COMPARE_RUST` holds a container name there), so the Ajax corpora run on copies before that commit counted their scenarios as left to PHP rather than comparing them.
+
+## 2026-12-19 (Herald, settings, flags, spaces)
+
+Routes of Herald, Settings, Flags and Spaces which were partial, picked by what Mozilla users
+reach first, each step committed once its tests, page comparisons and write corpora showed no
+difference:
+
+- **Workflow dialogs** (`workflow.rs`, new): the JX.Workflow answers PHP's `willSendResponse()`
+  makes, byte for byte: a dialog becomes `{"dialog": html}` (standalone, `Dialog.standalone`), a
+  redirect `{"redirect": uri|null, "close": null}`, in PHP's `for (;;);` envelope with the
+  metadata block of `__metablock__`. `check_post()` makes every check (POST, no `__hisec__`,
+  `__form__` when a form is expected, Ajax, the CSRF token of the body or of
+  `X-Phabricator-Csrf`, the Celerity map, the base URI) before anything is written. Used by the
+  curtain's actions: the flag dialog and its post (`/flag/edit/<PHID>/`), removing a flag
+  (`/flag/delete/<id>/`, a link which posts without a form), disabling and enabling a Herald
+  rule (`/herald/disable/<id>/<action>/`) and archiving and activating a space
+  (`/spaces/{archive,activate}/<id>/`). Left to PHP: Quicksand, hisec, other users' flags,
+  edits without effect.
+- **The Herald rule editor in the Phabricator style** (`herald/rule_form.rs`, new): PHP's page of
+  `/herald/edit/[<id>/]` for global and personal rules, byte for byte: the `herald-rule-editor`
+  configuration (conditions and actions with their values; tokenizer values as PHP's wire tokens;
+  the rules a rule may depend on), and the static field and action catalog of every adapter and
+  rule type, generated from PHP (`scripts/generate-catalogs.php herald` →
+  `catalog/herald.json`). Served for a GET, a post without `save` and the posts PHP answers with
+  its form errors (one error, or the list; the name's "Required"). Before, the Phabricator style
+  sent the editor to PHP. Left to PHP: unknown adapters, fields or actions, object rules,
+  Quicksand, Ajax and print requests, and the rule names the editor can't decide (as before).
+- **Two settings panels in the Phabricator style** (`settings/lists.rs`, `people_logs.rs`):
+  "Temporary Tokens" (`tokens`: readable types, expiries or "Expired", revoke buttons for the
+  revocable tokens, "Revoke All") and "Activity Logs" (`activity`: `PhabricatorUserLogView` of
+  the entries the viewer took or which affected them, `Chrome::time()` for
+  `phabricator_time()`, the single page's pager); more than a page of entries goes to PHP. The
+  modern style has no page for them (421). nginx routes both panels to Rust.
+
+Not ported: the SSH keys panel (whether PHP offers to generate a key depends on `ssh-keygen` in
+its container), the external accounts and password panels (left to PHP as before), Herald
+transcripts beyond what was already served.
+
+Scenarios: `parity/web-writes/flags-alice.json` 7 → 14 (the workflow dialog, its post, removing
+from the curtain, other users' flags and Quicksand left to PHP), `herald-rules.json` 14 → 21
+(workflow disable and enable, the editor's form errors, a post without `save`, a personal rule
+with a bad regexp), `spaces.json` 11 → 15 (workflow archive and activate); `web-write-parity.py`
+drops a field whose value is `null` (workflow links post no `__form__`). Page comparisons:
+`HERALD_EDIT_PAGES` (admin) and `HERALD_EDIT_ALICE_PAGES` (alice) in `page-compare.py`, the
+`tokens` and `activity` panels in `settings_pages()`; on a copy, every Herald editor page Rust
+serves and every settings panel (with live, expired, unknown-type and escaped tokens) is the same
+as PHP's. `SECURITY_REVIEW.md`: "Ajouts du 19 décembre".
+
+`parity-all.sh fab80 fab81 fab82` over every corpus: `parity/writes/` 838 / 107 / 0 (945
+scenarios), `parity/web-writes/` 556 / 341 / 0 (897 scenarios), a verdict for every scenario;
+`flags-alice` 10 / 4 / 0, `herald-rules` 18 / 3 / 0, `spaces` 7 / 8 / 0. `phab-web` tests with
+MySQL: 563 passed; `cargo +nightly fmt --check` and `cargo clippy --workspace --all-targets
+--all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok. No route changed status, so
+the totals of `PORT_INVENTORY.md` are unchanged.
+
+## 2026-12-19 (coordinator): every Ajax corpus rerun on a copy
+
+- Every `parity/ajax/*.json` with `ajax-compare.py` (after 8a28856142), one file at a time, on a tmpfs copy of the dev database at f75a684543 with `scripts/seed-dev-dashboards.php` run first (the dashboard corpora need `{dashboard:1}` and `{portal:1}`):
+  - admin: 2176 same / 113 left to PHP / 2 DIFFERENT (2291 scenarios, verdicts == scenarios);
+  - alice: 2185 / 106 / 0 (2291).
+- The 2 DIFFERENT are `remarkup-previews.json`'s "remarkuppreview: a navigation sequence" and "navigation sequences and icons" as admin; rerun alone on the same copy both are the same (a first-request effect on a fresh copy).
+- Herald, settings, flags and spaces (2026-12-19) merged after this run, on its own copies 838 / 107 / 0 and 556 / 341 / 0.
+
 ## 2026-12-19 (profile menus)
 
 The writes of `PhabricatorProfileMenuEngine` on the home menu, the favorites and the project
@@ -4155,3 +4364,18 @@ a 421 before, is now Rust's (same): 16/5, `menu-items-alice` 5/2, `menu-item-for
 0 DIFFERENT of 945 (`herald-actions`' known race, "Herald subscribes dave with a comment on D50",
 same on its rerun, 48/0/0); `parity/web-writes/` 594 same, 346 left to PHP, 0 DIFFERENT of 940;
 verdicts == scenarios. `test-nginx-routing.sh`: 355 ok (no route changed).
+
+Merged with the integration branch (Herald, settings, flags, spaces; Harbormaster and search):
+the two `workflow.rs` are one module. Both batches share `csrf_token()` (`__csrf__`, or the
+`X-Phabricator-Csrf` header when it is empty as PHP's `empty()` reads it, `"0"` included),
+`validate_csrf()`/`has_valid_csrf()`, and `resources()`, which checks before any write what the
+answer needs (not Quicksand, `__ajax__`, an English viewer with the default postprocessor, a
+numeric `__metablock__`, the Celerity map, the base URI); `dialog()`/`redirect()` answer with the
+dialog's resources, `dialog_in()`/`redirect_in()` with the controller's (the menus' navigation).
+The menus' Ajax posts now make these checks before writing. `web-write-parity.py` keeps both
+null-field dropping and `omit`/`csrf_header`. On fresh copies, `parity-all.sh fab90 fab91 fab92`:
+`parity/writes/` 838 / 107 / 0 (945), `parity/web-writes/` 674 / 361 / 0 (1035), verdicts ==
+scenarios, no rerun needed; both batches' corpora unchanged (`menu-workflows` 37 / 8 / 0,
+`-alice` 13 / 3 / 0, `menu-items` 16 / 5 / 0, `flags-alice` 10 / 4 / 0, `herald-rules`
+18 / 3 / 0, `spaces` 7 / 8 / 0). `phab-web`: 570 tests pass; workspace clippy -D warnings and
+fmt clean; `test-nginx-routing.sh` 360 ok.

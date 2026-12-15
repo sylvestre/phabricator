@@ -2,8 +2,10 @@
 //! "Flagged" query of `PhabricatorFlagSearchEngine`, loaded as `flag.query`
 //! loads them, also at `/flag/view/<view>/`; and the dialogs which edit
 //! (`/flag/edit/<phid>/`) and remove (`/flag/delete/<id>/`) a flag, which
-//! write as `flag.edit` and `flag.delete` do. Saved queries, filters
-//! (types, colors, grouping) and more than a page of flags go to PHP.
+//! write as `flag.edit` and `flag.delete` do, also when the curtain's
+//! actions open them as workflows ([`crate::workflow`]). Saved queries,
+//! filters (types, colors, grouping) and more than a page of flags go to
+//! PHP.
 
 use std::sync::Arc;
 
@@ -26,7 +28,7 @@ use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
 use crate::viewer::WebUser;
-use crate::{time, web_edit};
+use crate::{time, web_edit, workflow};
 
 /// `PhabricatorFlagsApplication`.
 const APPLICATION: &str = "PhabricatorFlagsApplication";
@@ -260,8 +262,9 @@ fn posted_color(value: Option<&str>) -> Result<i64, PageError> {
 
 /// `GET|POST /flag/edit/{phid}/` (`PhabricatorFlagEditController`): the
 /// dialog, and its post (`isDialogFormPost()`), saved as `flag.edit`
-/// saves flags. Workflow requests, objects whose handles aren't ported,
-/// colors which aren't numbers and posts without a note go to PHP.
+/// saves flags, as a page or a workflow's Ajax answer. Objects whose
+/// handles aren't ported, colors which aren't numbers and posts without a
+/// note go to PHP.
 #[expect(clippy::too_many_arguments, reason = "the request's extractors")]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
@@ -282,16 +285,18 @@ pub(crate) async fn edit<S: WebState>(
         ));
     };
     let scope = Scope::new(state, &viewer);
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let is_workflow = workflow::is_workflow(&request);
     let handle = handles::load(&scope.request(), std::slice::from_ref(&object))
         .await
         .map_err(method_error)?
         .remove(&object)
         // `isComplete()`: hidden and unknown objects.
-        .ok_or(PageError::NotFound)?;
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.exists("__ajax__") || request.exists("__wflow__") {
-        return Err(PageError::Fallback("a workflow request"));
-    }
+        .ok_or(if is_workflow {
+            PageError::Fallback("a workflow request about an object the viewer can't see")
+        } else {
+            PageError::NotFound
+        })?;
     let mut flags = load_flags(
         state.database(),
         "objectPHID = ? AND ownerPHID = ?",
@@ -303,26 +308,24 @@ pub(crate) async fn edit<S: WebState>(
     }
     let existing = flags.pop();
     if request.is_post() && request.exists("__dialog__") {
-        web_edit::check_form_post(state, &viewer, &request)?;
-        if state.config().is_read_only() {
-            return Err(PageError::Fallback("writes on a read-only install"));
+        if is_workflow {
+            workflow::check_post(state, &viewer, &request, true).await?;
+        } else {
+            web_edit::check_form_post(state, &viewer, &request)?;
         }
-        let color = posted_color(request.str("color"))?;
-        let note = request
-            .str("note")
-            .ok_or(PageError::Fallback("posts without a note"))?;
-        let mut params = serde_json::Map::new();
-        params.insert("objectPHID".to_owned(), json!(object.as_str()));
-        params.insert("color".to_owned(), json!(color));
-        params.insert("note".to_owned(), json!(note));
-        phab_app_flag::edit::FlagEdit
-            .execute(&scope.request_with(params))
-            .await
-            .map_err(method_error)?;
+        save(state, &scope, &request, &object).await?;
         // AphrontReloadResponse.
+        if is_workflow {
+            return workflow::redirect(state, &viewer, &request, None).await;
+        }
         return Ok(request.redirect(state.config(), "/flag/"));
     }
     let is_new = existing.is_none();
+    if is_workflow {
+        let (color, note) = existing.map_or((4, String::new()), |flag| (flag.color, flag.note));
+        let dialog = edit_dialog(&viewer, (type_name, is_new, handle.uri), (color, note));
+        return workflow::dialog(state, &viewer, &request, &dialog).await;
+    }
     if style == Style::Phabricator {
         if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
             return Err(PageError::Fallback(reason));
@@ -365,6 +368,31 @@ pub(crate) async fn edit<S: WebState>(
     .into_response())
 }
 
+/// Saves the flag the dialog posts, as `flag.edit` does.
+async fn save<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    request: &LoginRequest,
+    object: &Phid,
+) -> Result<(), PageError> {
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let color = posted_color(request.str("color"))?;
+    let note = request
+        .str("note")
+        .ok_or(PageError::Fallback("posts without a note"))?;
+    let mut params = serde_json::Map::new();
+    params.insert("objectPHID".to_owned(), json!(object.as_str()));
+    params.insert("color".to_owned(), json!(color));
+    params.insert("note".to_owned(), json!(note));
+    phab_app_flag::edit::FlagEdit
+        .execute(&scope.request_with(params))
+        .await
+        .map_err(method_error)?;
+    Ok(())
+}
+
 /// `PhabricatorFlagsApplication`, as the chrome of its dialogs' pages,
 /// whose titles name no application.
 const FLAGS_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
@@ -376,17 +404,39 @@ const FLAGS_DIALOG: crate::phui::page::Application = crate::phui::page::Applicat
     help: &[],
 };
 
-/// The edit dialog in the Phabricator style, as a page: the intro of a new
-/// flag, the color radio buttons and the note.
+/// The edit dialog in the Phabricator style, as a page.
 async fn phabricator_dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
+    object: (&str, bool, String),
+    fields: (i64, String),
+) -> Result<Response, PageError> {
+    let dialog = edit_dialog(viewer, object, fields);
+    let crumbs = vec![crate::phui::views::Crumb {
+        name: "Flags".to_owned(),
+        href: Some("/flag/".to_owned()),
+        icon: Some(FLAGS_DIALOG.icon.to_owned()),
+    }];
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        headers,
+        &dialog,
+        (&FLAGS_DIALOG, crumbs),
+    )
+    .await
+}
+
+/// The edit dialog in the Phabricator style: the intro of a new flag, the
+/// color radio buttons and the note.
+fn edit_dialog(
+    viewer: &WebUser,
     (type_name, is_new, cancel_uri): (&str, bool, String),
     (color, note): (i64, String),
-) -> Result<Response, PageError> {
+) -> crate::phui::views::Dialog {
     use crate::phui::form::{self, Control};
-    use crate::phui::views::{Crumb, Dialog, LazyHtml};
+    use crate::phui::views::{Dialog, LazyHtml};
     let mut controls = Vec::new();
     if is_new {
         controls.push(Control::Html(format!(
@@ -418,7 +468,7 @@ async fn phabricator_dialog<S: WebState>(
         sigil: None,
     });
     let user_name = viewer.user.user_name.clone();
-    let dialog = Dialog {
+    Dialog {
         title: format!("Flag {type_name}"),
         children: Some(LazyHtml(Arc::new(move |resources| {
             resources.require("phabricator-flag-css");
@@ -428,26 +478,14 @@ async fn phabricator_dialog<S: WebState>(
         cancel_uri,
         cancel_text: "Cancel".to_owned(),
         ..Dialog::default()
-    };
-    let crumbs = vec![Crumb {
-        name: "Flags".to_owned(),
-        href: Some("/flag/".to_owned()),
-        icon: Some(FLAGS_DIALOG.icon.to_owned()),
-    }];
-    crate::revision_edit_page::application_dialog_page(
-        state,
-        viewer,
-        headers,
-        &dialog,
-        (&FLAGS_DIALOG, crumbs),
-    )
-    .await
+    }
 }
 
 /// `GET|POST /flag/delete/{id}/` (`PhabricatorFlagDeleteController`):
 /// PHP deletes the flag on any request with a valid CSRF token, as its
-/// workflow posts; Rust asks first, then deletes as `flag.delete` does.
-/// Flags of other users (PHP's 400) and workflow requests go to PHP.
+/// workflow posts; Rust asks first, then deletes as `flag.delete` does,
+/// and deletes at once on the workflow's post. Flags of other users (PHP's
+/// 400) and workflow requests which aren't posts go to PHP.
 pub(crate) async fn delete<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -471,8 +509,14 @@ pub(crate) async fn delete<S: WebState>(
         return Err(PageError::Fallback("flags of other users"));
     }
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let is_workflow = workflow::is_workflow(&request);
     if request.is_post() {
-        web_edit::check_form_post(state, &viewer, &request)?;
+        if is_workflow {
+            // The curtain's link posts no form, its token in a header.
+            workflow::check_post(state, &viewer, &request, false).await?;
+        } else {
+            web_edit::check_form_post(state, &viewer, &request)?;
+        }
         if state.config().is_read_only() {
             return Err(PageError::Fallback("writes on a read-only install"));
         }
@@ -483,9 +527,13 @@ pub(crate) async fn delete<S: WebState>(
             .execute(&scope.request_with(params))
             .await
             .map_err(method_error)?;
+        // AphrontReloadResponse.
+        if is_workflow {
+            return workflow::redirect(state, &viewer, &request, None).await;
+        }
         return Ok(request.redirect(state.config(), "/flag/"));
     }
-    if request.exists("__csrf__") || request.exists("__ajax__") {
+    if request.exists("__csrf__") || is_workflow {
         return Err(PageError::Fallback("a workflow request"));
     }
     let title = "Remove Flag".to_owned();

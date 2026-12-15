@@ -8,6 +8,10 @@
 //! (`hasAutomaticCapability()`). Remote addresses follow
 //! `getRemoteAddressForViewer()`.
 //!
+//! The "Activity Logs" settings panel (`PhabricatorActivitySettingsPanel`)
+//! shows the viewer's own entries with `PhabricatorUserLogView`, in the
+//! Phabricator style ([`RelatedLogs`]).
+//!
 //! Left to PHP: saved queries and search parameters, lists longer than a
 //! page, log entries the viewer can't see (PHP explains its policy) and
 //! handles of objects other than users.
@@ -26,6 +30,10 @@ use phab_policy::application;
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::{self, Handle, Scope};
+use crate::page_handles::PageHandles;
+use crate::phui::Resources;
+use crate::phui::layout::Table as TableView;
+use crate::phui::page::Chrome;
 use crate::response::Page;
 use crate::state::WebState;
 use crate::system::{self, Body, Link, PageBuilder, Property, Section, SystemPage, Table};
@@ -243,6 +251,101 @@ async fn logs_page<S: WebState>(
             empty: "No data available.".to_owned(),
         })))
         .build(state, viewer, uri))
+}
+
+/// `AphrontCursorPagerView`'s default page size.
+const PANEL_PAGE_SIZE: usize = 100;
+
+/// The entries of the "Activity Logs" settings panel: those the viewer
+/// took or which affected them (`withRelatedPHIDs()`), newest first, with
+/// their handles.
+pub(crate) struct RelatedLogs {
+    logs: Vec<Log>,
+    handles: PageHandles,
+}
+
+impl RelatedLogs {
+    /// `PhabricatorPeopleLogQuery` with `executeWithCursorPager()`: more
+    /// than a page goes to PHP. Every entry is visible: the viewer took it
+    /// or it affected them.
+    pub(crate) async fn load<S: WebState>(state: &S, viewer: &WebUser) -> Result<Self, PageError> {
+        let database = state.database();
+        let sql = format!(
+            "SELECT {COLUMNS} FROM {} WHERE actorPHID IN (?) OR userPHID IN (?) \
+             ORDER BY id DESC LIMIT ?",
+            database.table("user", "user_log")
+        );
+        let phid = viewer.user.phid.as_str();
+        let logs = phab_db::sqlx::query(&sql)
+            .bind(phid)
+            .bind(phid)
+            .bind(u64::try_from(PANEL_PAGE_SIZE + 1).unwrap_or(u64::MAX))
+            .fetch_all(database.pool())
+            .await
+            .map_err(DbError::from)?
+            .iter()
+            .map(|row| Log::from_row(row).map_err(PageError::from))
+            .collect::<Result<Vec<_>, _>>()?;
+        if logs.len() > PANEL_PAGE_SIZE {
+            return Err(PageError::Fallback("more than a page of activity logs"));
+        }
+        let phids: Vec<Phid> = logs.iter().flat_map(Log::phids).collect();
+        let handles = PageHandles::load(state, viewer, &phids).await?;
+        Ok(Self { logs, handles })
+    }
+
+    /// `PhabricatorUserLogView::render()` without a search URI: the
+    /// addresses as text.
+    pub(crate) fn table(
+        &self,
+        resources: &mut Resources,
+        chrome: &Chrome,
+        viewer: &WebUser,
+    ) -> Result<String, PageError> {
+        let mut rows = Vec::with_capacity(self.logs.len());
+        for log in &self.logs {
+            let session: String = log
+                .session
+                .as_deref()
+                .unwrap_or("")
+                .chars()
+                .take(6)
+                .collect();
+            let mut link = |phid: Option<&str>| -> Result<Option<String>, PageError> {
+                phid.filter(|phid| !phid.is_empty())
+                    .map(|phid| self.handles.link(resources, &Phid::new(phid), false))
+                    .transpose()
+            };
+            let actor = link(log.actor_phid.as_deref())?;
+            let user = link(Some(&log.user_phid))?;
+            rows.push(vec![
+                Some(log.id.to_string()),
+                Some(format!(
+                    "<a href=\"/people/logs/{}/\">{}</a>",
+                    log.id,
+                    escape(type_name(&log.action))
+                )),
+                actor,
+                user,
+                log.remote_address_for(viewer).map(escape),
+                Some(escape(&session)),
+                Some(escape(&chrome.date(log.date_created))),
+                Some(escape(&chrome.time(log.date_created))),
+            ]);
+        }
+        let table = TableView {
+            headers: [
+                "ID", "Action", "Actor", "User", "IP", "Session", "Date", "Time",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            column_classes: vec!["", "wide", "", "", "", "n", "", "right"],
+            rows,
+            zebra: true,
+            ..TableView::default()
+        };
+        Ok(table.render(resources))
+    }
 }
 
 /// `GET /people/logs/{id}/`: one entry, for the users who may see it.

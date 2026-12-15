@@ -361,8 +361,9 @@ async fn has_configured_forms<S: WebState>(state: &S) -> Result<bool, PageError>
 
 /// The checks of a post of the form: a form post with a valid CSRF
 /// token. Workflow posts (the form as PHP's dialog) are answered with
-/// JSON, but on portals.
-fn check_post<S: WebState>(
+/// JSON, but on portals; what their answer needs is checked before the
+/// form writes.
+async fn check_post<S: WebState>(
     state: &S,
     viewer: &WebUser,
     engine: &Engine,
@@ -376,7 +377,11 @@ fn check_post<S: WebState>(
     {
         return Err(PageError::Fallback("a workflow request"));
     }
-    workflow::validate_csrf(state, viewer, request)
+    workflow::validate_csrf(state, viewer, request)?;
+    if workflow::is_ajax(request) {
+        workflow::resources(state, viewer, request).await?;
+    }
+    Ok(())
 }
 
 /// The form of `item` (`buildEditResponse()`): the page on GET, the
@@ -443,7 +448,7 @@ async fn respond<S: WebState>(
         })
         .into_response());
     }
-    check_post(state, viewer, engine, &request)?;
+    check_post(state, viewer, engine, &request).await?;
     if !request.bool("editEngine") {
         // PHP shows the form again.
         return Err(PageError::Fallback("posts which aren't edit form posts"));
@@ -481,9 +486,9 @@ async fn respond<S: WebState>(
     );
     if workflow::is_ajax(&request) {
         let items = engine.load_items(state, Mode::Combined).await?;
-        let resources = navigation_resources(workflow::resources(&request), engine, &items);
-        let headers = request.headers().clone();
-        let response = workflow::redirect(state, &headers, &resources, &done)?;
+        let resources = workflow::resources(state, viewer, &request).await?;
+        let resources = navigation_resources(resources, engine, &items);
+        let response = workflow::redirect_in(state, &request, &resources, Some(&done))?;
         return Ok(request.finish(response));
     }
     Ok(request.redirect(state.config(), &done))

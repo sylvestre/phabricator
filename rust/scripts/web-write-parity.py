@@ -15,13 +15,14 @@ the stack and copy it from the browser). A scenario posts one form:
      "sql": ["INSERT INTO phabricator_draft.draft_versioneddraft ..."]}
 
 `fields` are the form's fields; a list or an object is sent JSON-encoded
-(as `editengine.actions` is). `__form__` and a `__csrf__` token are added
-unless the scenario gives its own or names them in `omit`. With
-`"csrf_header": true`, the token goes in the `X-Phabricator-Csrf` header
-too, as `JX.Request` sends it: a workflow request (`JX.Workflow`) is a
-scenario with `"__wflow__": "true", "__ajax__": "true",
-"__metablock__": "1"` in its fields, without `__form__` and `__csrf__`
-when it opens a dialog or reorders, with them when it submits one. The token comes from the `__csrf__`
+(as `editengine.actions` is), a null drops the field. `__form__` and a
+`__csrf__` token are added unless the scenario gives its own, drops them
+or names them in `omit`. With `"csrf_header": true`, the token goes in
+the `X-Phabricator-Csrf` header too, as `JX.Request` sends it: a workflow
+request (`JX.Workflow`) is a scenario with `"__wflow__": "true",
+"__ajax__": "true", "__metablock__": "1"` in its fields, without
+`__form__` and `__csrf__` when it opens a dialog or reorders, with them
+when it submits one. The token comes from the `__csrf__`
 input of `--csrf-page`, fetched from PHP before the first snapshot. `{D3}`
 in a path, a field or a field's name is the PHID of revision D3, `{@alice}`
 the PHID of user alice. A scenario with `files` (a field name mapped to
@@ -241,6 +242,11 @@ def form_body(scenario, token):
     for key in scenario.get("omit", []):
         fields.pop(key, None)
     for key, value in scenario.get("fields", {}).items():
+        if value is None:
+            # A field the request doesn't have, like the `__form__` of the
+            # workflow requests links make.
+            fields.pop(key, None)
+            continue
         if not isinstance(value, str):
             value = json.dumps(value)
         fields[expand(key)] = expand(value)

@@ -244,12 +244,21 @@ async fn hovercards_are_php_answers() {
         (
             vec![
                 ("__ajax__", "1"),
+                ("cards", r#"[{"objectPHID":"PHID-CMIT-x"}]"#),
+            ],
+            "hovercards of other objects",
+        ),
+        // A project card: PHP would create the file of its builtin image
+        // first.
+        (
+            vec![
+                ("__ajax__", "1"),
                 (
                     "cards",
                     r#"[{"objectPHID":"PHID-PROJ-fw4ppopw3mj73juscyek"}]"#,
                 ),
             ],
-            "hovercards of other objects",
+            "a builtin image PHP would create",
         ),
         (
             vec![
