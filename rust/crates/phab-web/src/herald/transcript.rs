@@ -1233,12 +1233,19 @@ async fn phabricator<S: WebState>(
     let handles = match &transcript.object {
         None => None,
         Some(object) => {
-            if object.content_type != REVISIONS {
+            // Other adapters' transcripts only when no rule ran: their
+            // fields and transactions aren't ported.
+            let generic = transcript.rules.is_empty()
+                && transcript.conditions.is_empty()
+                && transcript.applied.is_empty()
+                && object.fields.is_empty()
+                && view != "xactions";
+            if object.content_type != REVISIONS && !generic {
                 return Err(PageError::Fallback("a transcript of an adapter not ported"));
             }
-            let usable = viewer
-                .can_see_applications(state, &["PhabricatorDifferentialApplication"])
-                .await?;
+            let application = super::search::adapter_application(&object.content_type)
+                .ok_or(PageError::Fallback("a transcript of an adapter not ported"))?;
+            let usable = viewer.can_see_applications(state, &[application]).await?;
             if usable.first() != Some(&true) {
                 return Err(PageError::Fallback(
                     "a transcript of an adapter the viewer can't use",

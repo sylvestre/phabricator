@@ -4975,7 +4975,67 @@ async fn herald_transcript_views_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    other_adapter_transcripts(&test_db).await;
     test_db.drop_databases().await;
+}
+
+/// Another adapter's transcript where no rule ran renders; its
+/// transactions, and its rules once one ran, are PHP's.
+async fn other_adapter_transcripts(test_db: &TestDatabase) {
+    let project_object = |fields: phab_db::phpser::Value| {
+        use phab_db::phpser::{Value as Php, protected};
+        hex::encode(phab_db::phpser::serialize(&Php::Object {
+            class: "HeraldObjectTranscript".to_owned(),
+            properties: vec![
+                (protected("phid"), Php::str("PHID-DREV-one")),
+                (
+                    protected("type"),
+                    Php::str("PhabricatorProjectHeraldAdapter"),
+                ),
+                (protected("name"), Php::str("One")),
+                (protected("fields"), fields),
+                (
+                    protected("appliedTransactionPHIDs"),
+                    Php::list([Php::str("PHID-XACT-PROJ-1")]),
+                ),
+            ],
+        }))
+    };
+    let empty = hex::encode(phab_db::phpser::serialize(
+        &phab_db::phpser::Value::list([]),
+    ));
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_herald`.herald_transcript (id, phid, time, host, duration, \
+               objectPHID, dryRun, objectTranscript, ruleTranscripts, conditionTranscripts, \
+               applyTranscripts, garbageCollected) VALUES \
+             (5, 'PHID-HLXS-5', {NOW}, 'web1', 0.001, 'PHID-DREV-one', 0, UNHEX('{none}'), \
+               UNHEX('{empty}'), UNHEX('{empty}'), UNHEX('{empty}'), 0), \
+             (6, 'PHID-HLXS-6', {NOW}, 'web1', 0.001, 'PHID-DREV-one', 0, UNHEX('{some}'), \
+               UNHEX('{empty}'), UNHEX('{empty}'), UNHEX('{empty}'), 0)",
+            none = project_object(phab_db::phpser::Value::list([])),
+            some = project_object(phab_db::phpser::Value::Array(vec![(
+                phab_db::phpser::Key::from("name"),
+                phab_db::phpser::Value::str("One"),
+            )])),
+        ))
+        .await;
+    for path in ["/herald/transcript/5/", "/herald/transcript/5/fields/"] {
+        assert_page_contains(
+            test_db,
+            path,
+            &["aria-hidden=\"true\"></span>Herald Transcript 5</span>"],
+        )
+        .await;
+    }
+    for path in ["/herald/transcript/5/xactions/", "/herald/transcript/6/"] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "a transcript of an adapter not ported",
+            "{path}"
+        );
+    }
 }
 
 #[tokio::test]

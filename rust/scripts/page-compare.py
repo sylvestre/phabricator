@@ -244,7 +244,11 @@ TRANSCRIPT_LIST_PAGES = ["/herald/transcript/", "/herald/transcript/query/all/"]
     # and transactions (their titles) views; 139's titles name a parent
     # revision: PHP's.
     f"/herald/transcript/{id}/{view}" for id in (723, 600, 300, 170, 135, 139)
-    for view in ("", "fields/", "xactions/")]
+    for view in ("", "fields/", "xactions/")] + [
+    # Transcripts of a project (209), a Herald rule (178) and a commit
+    # (167) where no rule ran; their transactions are PHP's.
+    f"/herald/transcript/{id}/{view}" for id in (209, 178, 167)
+    for view in ("", "fields/", "profile/", "xactions/")]
 
 # The edit forms of projects and the dialogs of the project controllers
 # (joining, leaving, watching, silencing, archiving, locking, adding and
