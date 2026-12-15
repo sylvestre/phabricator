@@ -26,6 +26,7 @@ use phab_db::{Database, DbError, rows};
 use serde_json::Value;
 
 use super::daemons::{APPLICATION, daemon_status, navigation};
+use super::search_lists::DAEMONS;
 use super::{
     Body, Link, PageBuilder, Property, Section, SystemPage, Table, no_query, relative_time,
     thousands,
@@ -34,9 +35,15 @@ use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope, method_error};
 use crate::login::request::LoginRequest;
+use crate::phui::page::{self, Chrome};
+use crate::phui::views::{
+    Crumb, Header, ListItem, ObjectBox, Tag, property_list, two_column_footer,
+};
+use crate::phui::{Resources, TagView};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::time;
 use crate::viewer::WebUser;
 
@@ -206,15 +213,141 @@ fn argv_text(argv: &str) -> Result<String, PageError> {
     }
 }
 
+/// `PhabricatorDaemonController::buildSideNavView()`, as the application
+/// menu of the Phabricator style.
+pub(super) fn application_menu() -> Vec<ListItem> {
+    vec![
+        ListItem::label("Daemons"),
+        ListItem::link("Console", "/daemon/"),
+        ListItem::link("All Daemons", "/daemon/log/"),
+        ListItem::label("Bulk Jobs"),
+        ListItem::link("Manage Bulk Jobs", "/daemon/bulk/"),
+    ]
+}
+
+/// The crumbs of a daemon page in the Phabricator style: the
+/// application's, then `last`.
+pub(super) fn crumbs(last: String) -> Vec<Crumb> {
+    vec![
+        Crumb {
+            name: DAEMONS.name.to_owned(),
+            href: Some("/daemon/".to_owned()),
+            icon: Some(DAEMONS.icon.to_owned()),
+        },
+        Crumb {
+            name: last,
+            href: None,
+            icon: None,
+        },
+    ]
+}
+
+/// The icon and color of a daemon's status, on its page.
+fn status_look(status: &str) -> Option<(&'static str, &'static str)> {
+    Some(match status {
+        "unknown" => ("fa-warning", "orange"),
+        "run" => ("fa-rocket", "green"),
+        "dead" => ("fa-times", "red"),
+        "wait" => ("fa-clock-o", "blue"),
+        "exiting" => ("fa-check", "yellow"),
+        "exit" => ("fa-check", "bluegrey"),
+        _ => return None,
+    })
+}
+
+/// `PhabricatorDaemonLogViewController` in the Phabricator style.
+async fn phabricator_log_view<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    log: &DaemonLog,
+) -> Result<Response, PageError> {
+    let (name, details) = status_details(&log.status);
+    let (icon, color) =
+        status_look(&log.status).ok_or(PageError::Fallback("a daemon of an unknown status"))?;
+    let argv = argv_text(&log.argv)?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let now = state.now();
+    let mut resources = Resources::new(0);
+    let properties = vec![
+        ("Status Details", escape(&details)),
+        ("Daemon Class", escape(&log.class)),
+        ("Host", escape(&log.host)),
+        ("PID", log.pid.to_string()),
+        ("Running as", escape(&log.running_as)),
+        ("Started", escape(&chrome.datetime(log.date_created))),
+        (
+            "Seen",
+            escape(&format!(
+                "{} ago ({})",
+                relative_time(now - log.date_modified),
+                chrome.datetime(log.date_modified)
+            )),
+        ),
+        (
+            "Argv",
+            format!(
+                "<textarea style=\"width: 100%; height: 12em;\">{}</textarea>",
+                escape(&argv)
+            ),
+        ),
+        (
+            "View Full Logs",
+            format!("<tt>phabricator/ $ ./bin/phd log --id {}</tt>", log.id),
+        ),
+    ];
+    let mut details_box = ObjectBox::new();
+    details_box.header = Some(Header::new("Daemon Details"));
+    details_box.background = Some("phui-box-blue-property".to_owned());
+    details_box.children =
+        // `addPropertyList()`, in its own view.
+        Box::new(move |resources: &mut Resources| {
+            crate::phui::div("phui-property-list-view ", &property_list(resources, &properties))
+        });
+    let footer = details_box.render(&mut resources);
+    let header = Header {
+        icon: Some("fa-pied-piper-alt".to_owned()),
+        status: Some(Tag {
+            name: name.to_owned(),
+            icon: Some(icon.to_owned()),
+            color: Some(color.to_owned()),
+            view: TagView::default(),
+            ..Tag::default()
+        }),
+        ..Header::new(log.class.clone())
+    }
+    .render(&mut resources);
+    let body = two_column_footer(&mut resources, &header, &footer);
+    let page = page::Page {
+        title: "Daemon Log".to_owned(),
+        application: &DAEMONS,
+        crumb_actions: Vec::new(),
+        crumbs: crumbs(format!("Daemon {}", log.id)),
+        crumbs_border: true,
+        nav: None,
+        application_menu: application_menu(),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(state.config(), headers, now, html))
+}
+
 /// `GET /daemon/log/<id>/`.
 pub(crate) async fn log_view<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<String>,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
     let state = state.as_ref();
     super::require_admin(state, &viewer, APPLICATION).await?;
+    if style == Style::Phabricator
+        && let Some(reason) = page::unsupported_request(uri.query())
+    {
+        return Err(PageError::Fallback(reason));
+    }
     no_query(&uri)?;
     let id = super::parse_id(&id)?;
     let log = load_logs(state.database(), &format!("WHERE id = {id}"), 1)
@@ -224,6 +357,9 @@ pub(crate) async fn log_view<S: WebState>(
     let now = state.now();
     if log.is_stale(now) {
         return Err(PageError::Fallback("daemon statuses PHP updates"));
+    }
+    if style == Style::Phabricator {
+        return phabricator_log_view(state, &viewer, &headers, &log).await;
     }
     let (tag, details) = status_details(&log.status);
     let properties = vec![
@@ -261,7 +397,7 @@ pub(crate) async fn log_view<S: WebState>(
     if !tag.is_empty() {
         page = page.tag(tag);
     }
-    Ok(page.build(state, &viewer, &uri))
+    Ok(page.build(state, &viewer, &uri).into_response())
 }
 
 /// A `worker_bulkjob` row.

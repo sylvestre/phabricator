@@ -14,7 +14,6 @@ use axum::http::{HeaderMap, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web::has_named_queries;
 use phab_core::Phid;
-use phab_db::sqlx::Row as _;
 use phab_db::sqlx::mysql::MySqlRow;
 use phab_db::{Database, DbError, rows};
 
@@ -142,18 +141,58 @@ struct Completed {
     queue_time: i64,
 }
 
+/// What the console shows.
+struct Console {
+    /// The completed task classes: their name, count, average duration
+    /// and average queue time.
+    completed: Vec<(String, i64, i64, i64)>,
+    /// The tasks which failed in the window, if any.
+    failures: usize,
+    /// The approximate queue utilization, as PHP formats it.
+    utilization: Option<String>,
+    daemons: Vec<Daemon>,
+    /// Whether PHP would save the status of a daemon it downgrades.
+    stale: bool,
+    /// The queued task classes, with their count.
+    queued: Vec<(String, i64)>,
+    leased: Vec<Task>,
+    upcoming: Vec<Task>,
+    triggers: Vec<Trigger>,
+}
+
+/// An upcoming trigger: its ID, clock, action, last and next events.
+type Trigger = (i64, String, String, Option<i64>, Option<i64>);
+
 /// `GET /daemon/`.
-#[allow(clippy::too_many_lines)]
 pub(crate) async fn console<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
     let state = state.as_ref();
     super::require_admin(state, &viewer, APPLICATION).await?;
+    if style == Style::Phabricator
+        && let Some(reason) = crate::phui::page::unsupported_request(uri.query())
+    {
+        return Err(PageError::Fallback(reason));
+    }
     no_query(&uri)?;
-    let database = state.database();
     let now = state.now();
+    let console = load_console(state.database(), now).await?;
+    if style == Style::Phabricator {
+        if console.stale {
+            return Err(PageError::Fallback("daemon statuses PHP updates"));
+        }
+        return phabricator_console(state, &viewer, &headers, &console).await;
+    }
+    Ok(modern_console(state, &viewer, &uri, &console, now).into_response())
+}
+
+/// The console's data, without saving the statuses PHP downgrades.
+#[allow(clippy::too_many_lines)]
+async fn load_console(database: &Database, now: i64) -> Result<Console, PageError> {
     let window_start = now - 15 * 60;
     let lease_overhead = 0.250;
 
@@ -203,15 +242,17 @@ pub(crate) async fn console<S: WebState>(
     }
     // `isort($completed_info, 'n')`: ascending count, stable.
     completed.sort_by_key(|(_, info)| info.count);
-    let mut rows = Vec::new();
-    for (class, info) in &completed {
-        rows.push(vec![
-            escape(class),
-            thousands(info.count),
-            format!("{} us", thousands(info.duration / info.count)),
-            format!("{} s", thousands(info.queue_time / info.count)),
-        ]);
-    }
+    let completed = completed
+        .into_iter()
+        .map(|(class, info)| {
+            (
+                class,
+                info.count,
+                info.duration / info.count,
+                info.queue_time / info.count,
+            )
+        })
+        .collect();
     let failed = active_tasks(
         database,
         &format!("failureTime > {window_start}"),
@@ -227,83 +268,41 @@ pub(crate) async fn console<S: WebState>(
             "SELECT MIN(failureTime) AS first FROM {} WHERE failureTime > ?",
             database.table("worker", "worker_activetask")
         );
-        let first: Option<i64> = phab_db::sqlx::query(&sql)
-            .bind(window_start)
-            .fetch_one(database.pool())
-            .await
-            .map_err(DbError::from)?
-            .try_get("first")
-            .map_err(DbError::from)?;
+        // `failureTime` is unsigned: decoded as `rows` does.
+        let first = rows::opt_int(
+            &phab_db::sqlx::query(&sql)
+                .bind(window_start)
+                .fetch_one(database.pool())
+                .await
+                .map_err(DbError::from)?,
+            "first",
+        )?;
         if let Some(first) = first {
             usage_start = usage_start.min(first);
         }
-        rows.push(vec![
-            "<em>Temporary Failures</em>".to_owned(),
-            failed.len().to_string(),
-            String::new(),
-            String::new(),
-        ]);
     }
 
-    let daemons = alive_daemons(database, now).await?;
+    let (daemons, stale) = alive_daemons(database, now).await?;
     let taskmasters = daemons
         .iter()
         .filter(|daemon| daemon.class == "PhabricatorTaskmasterDaemon")
         .count();
-    if taskmasters > 0 && usage_total > 0.0 {
+    let utilization = (taskmasters > 0 && usage_total > 0.0).then(|| {
         #[allow(clippy::cast_precision_loss)]
         let available = taskmasters as f64 * (now - usage_start).max(15) as f64;
-        rows.push(vec![
-            "<em>Queue Utilization (Approximate)</em>".to_owned(),
-            format!("{:.1}%", 100.0 * usage_total / available),
-            String::new(),
-            String::new(),
-        ]);
-    }
-    let completed_table = Table {
-        headers: vec!["Class", "Count", "Average Duration", "Average Queue Time"],
-        rows,
-        empty: "No tasks have completed in the last 15 minutes.".to_owned(),
-    };
-
-    let daemon_table = Table {
-        headers: vec!["ID", "Host", "PPID", "Daemon", "Status", "Launched"],
-        rows: daemons
-            .iter()
-            .map(|daemon| {
-                let (icon, label) = daemon_status(&daemon.status);
-                vec![
-                    daemon.id.to_string(),
-                    escape(&daemon.host),
-                    daemon.pid.to_string(),
-                    format!(
-                        "<a href=\"/daemon/log/{}/\">{}</a>",
-                        daemon.id,
-                        escape(&daemon.class)
-                    ),
-                    format!("<span class=\"fa {icon}\" aria-hidden=\"true\"></span> {label}"),
-                    escape(&time::format_utc(daemon.date_created)),
-                ]
-            })
-            .collect(),
-        empty: "No data available".to_owned(),
-    };
+        format!("{:.1}%", 100.0 * usage_total / available)
+    });
 
     let sql = format!(
         "SELECT taskClass, COUNT(*) AS n FROM {} GROUP BY taskClass ORDER BY n DESC",
         database.table("worker", "worker_activetask")
     );
-    let queued: Vec<Vec<String>> = phab_db::sqlx::query(&sql)
+    let queued = phab_db::sqlx::query(&sql)
         .fetch_all(database.pool())
         .await
         .map_err(DbError::from)?
         .iter()
-        .map(|row| {
-            Ok(vec![
-                escape(&rows::text(row, "taskClass")?),
-                thousands(rows::int(row, "n")?),
-            ])
-        })
+        .map(|row| Ok((rows::text(row, "taskClass")?, rows::int(row, "n")?)))
         .collect::<Result<_, DbError>>()?;
 
     let leased = active_tasks(
@@ -337,28 +336,123 @@ pub(crate) async fn console<S: WebState>(
         database.table("worker", "worker_trigger"),
         database.table("worker", "worker_triggerevent"),
     );
-    let triggers: Vec<Vec<String>> = phab_db::sqlx::query(&sql)
+    let triggers = phab_db::sqlx::query(&sql)
         .fetch_all(database.pool())
         .await
         .map_err(DbError::from)?
         .iter()
         .map(|row| {
-            let date = |epoch: Option<i64>| {
-                epoch
-                    .filter(|epoch| *epoch != 0)
-                    .map_or_else(String::new, |epoch| escape(&time::format_utc(epoch)))
-            };
-            Ok(vec![
-                rows::int(row, "id")?.to_string(),
-                escape(&rows::text(row, "clockClass")?),
-                escape(&rows::text(row, "actionClass")?),
+            let date = |epoch: Option<i64>| epoch.filter(|epoch| *epoch != 0);
+            Ok((
+                rows::int(row, "id")?,
+                rows::text(row, "clockClass")?,
+                rows::text(row, "actionClass")?,
                 date(rows::opt_int(row, "lastEventEpoch")?),
                 date(rows::opt_int(row, "nextEventEpoch")?),
-            ])
+            ))
         })
         .collect::<Result<_, DbError>>()?;
+    Ok(Console {
+        completed,
+        failures: failed.len(),
+        utilization,
+        daemons,
+        stale,
+        queued,
+        leased,
+        upcoming,
+        triggers,
+    })
+}
 
-    Ok(PageBuilder::new("Console")
+/// The console in the modern style.
+#[allow(clippy::too_many_lines)]
+fn modern_console<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    uri: &Uri,
+    console: &Console,
+    now: i64,
+) -> Page<SystemPage> {
+    let mut rows = Vec::new();
+    for (class, count, duration, queue_time) in &console.completed {
+        rows.push(vec![
+            escape(class),
+            thousands(*count),
+            format!("{} us", thousands(*duration)),
+            format!("{} s", thousands(*queue_time)),
+        ]);
+    }
+    if console.failures > 0 {
+        rows.push(vec![
+            "<em>Temporary Failures</em>".to_owned(),
+            console.failures.to_string(),
+            String::new(),
+            String::new(),
+        ]);
+    }
+    if let Some(utilization) = &console.utilization {
+        rows.push(vec![
+            "<em>Queue Utilization (Approximate)</em>".to_owned(),
+            utilization.clone(),
+            String::new(),
+            String::new(),
+        ]);
+    }
+    let daemons = &console.daemons;
+    let completed_table = Table {
+        headers: vec!["Class", "Count", "Average Duration", "Average Queue Time"],
+        rows,
+        empty: "No tasks have completed in the last 15 minutes.".to_owned(),
+    };
+
+    let daemon_table = Table {
+        headers: vec!["ID", "Host", "PPID", "Daemon", "Status", "Launched"],
+        rows: daemons
+            .iter()
+            .map(|daemon| {
+                let (icon, label) = daemon_status(&daemon.status);
+                vec![
+                    daemon.id.to_string(),
+                    escape(&daemon.host),
+                    daemon.pid.to_string(),
+                    format!(
+                        "<a href=\"/daemon/log/{}/\">{}</a>",
+                        daemon.id,
+                        escape(&daemon.class)
+                    ),
+                    format!("<span class=\"fa {icon}\" aria-hidden=\"true\"></span> {label}"),
+                    escape(&time::format_utc(daemon.date_created)),
+                ]
+            })
+            .collect(),
+        empty: "No data available".to_owned(),
+    };
+    let queued = console
+        .queued
+        .iter()
+        .map(|(class, count)| vec![escape(class), thousands(*count)])
+        .collect();
+    let leased = &console.leased;
+    let upcoming = &console.upcoming;
+    let date = |epoch: Option<i64>| {
+        epoch.map_or_else(String::new, |epoch| escape(&time::format_utc(epoch)))
+    };
+    let triggers = console
+        .triggers
+        .iter()
+        .map(|(id, clock, action, last, next)| {
+            vec![
+                id.to_string(),
+                escape(clock),
+                escape(action),
+                date(*last),
+                date(*next),
+            ]
+        })
+        .collect();
+
+    PageBuilder::new("Console")
         .icon("fa-pied-piper-alt")
         .nav(navigation("console"))
         .section(Section::new(
@@ -376,11 +470,11 @@ pub(crate) async fn console<S: WebState>(
         ))
         .section(Section::new(
             "Leased Tasks",
-            Body::Table(tasks_table(&leased, now, "No tasks are leased by workers.")),
+            Body::Table(tasks_table(leased, now, "No tasks are leased by workers.")),
         ))
         .section(Section::new(
             "Next In Queue",
-            Body::Table(tasks_table(&upcoming, now, "Task queue is empty.")),
+            Body::Table(tasks_table(upcoming, now, "Task queue is empty.")),
         ))
         .section(Section::new(
             "Upcoming Triggers",
@@ -390,7 +484,237 @@ pub(crate) async fn console<S: WebState>(
                 empty: "There are no upcoming event triggers.".to_owned(),
             }),
         ))
-        .build(state, &viewer, &uri))
+        .build(state, viewer, uri)
+}
+
+/// `PhabricatorDaemonLogListView`'s icon, label and tooltip of a status.
+fn daemon_status_tip(status: &str) -> (&'static str, &'static str, &'static str) {
+    match status {
+        "run" => ("fa-rocket green", "Running", "This daemon is running."),
+        "dead" => (
+            "fa-warning red",
+            "Dead",
+            "This daemon has been lost or exited uncleanly, and is presumed dead.",
+        ),
+        "exiting" => ("fa-check", "Shutting Down", "This daemon is shutting down."),
+        "exit" => ("fa-check grey", "Exited", "This daemon exited cleanly."),
+        "wait" => (
+            "fa-clock-o blue",
+            "Waiting",
+            "This daemon encountered an error recently and is waiting a moment to restart.",
+        ),
+        _ => (
+            "fa-warning orange",
+            "Unknown",
+            "This daemon has not reported its status recently. It may have exited uncleanly.",
+        ),
+    }
+}
+
+/// `PhabricatorDaemonTasksTableView` in the Phabricator style.
+fn phabricator_tasks_table(tasks: &[Task], now: i64, no_data: &str) -> crate::phui::layout::Table {
+    let rows = tasks
+        .iter()
+        .map(|task| {
+            vec![
+                Some(task.id.to_string()),
+                Some(escape(&task.class)),
+                task.lease_owner.as_deref().map(escape),
+                Some(
+                    task.lease_expires
+                        .filter(|expires| *expires != 0)
+                        .map_or_else(|| "-".to_owned(), |expires| relative_time(expires - now)),
+                ),
+                Some(task.priority.to_string()),
+                Some(task.failure_count.to_string()),
+                Some(format!(
+                    "<a href=\"/daemon/task/{}/\" class=\"button small button-grey\">View Task</a>",
+                    task.id
+                )),
+            ]
+        })
+        .collect();
+    crate::phui::layout::Table {
+        headers: [
+            "ID", "Class", "Owner", "Expires", "Priority", "Failures", "",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        column_classes: vec!["n", "wide", "", "", "n", "n", "action"],
+        rows,
+        zebra: true,
+        no_data: Some(no_data.to_owned()),
+        ..crate::phui::layout::Table::default()
+    }
+}
+
+/// `PhabricatorDaemonConsoleController` in the Phabricator style.
+#[allow(clippy::too_many_lines)]
+async fn phabricator_console<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    console: &Console,
+) -> Result<Response, PageError> {
+    use crate::phui::Resources;
+    use crate::phui::layout::Table as PhuiTable;
+    use crate::phui::page::{self, Chrome, SideNav};
+    use crate::phui::views::{Header, Icon, ObjectBox};
+
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let now = state.now();
+    let mut resources = Resources::new(0);
+    // The crumbs are the navigation's first child, rendered before the rest.
+    let crumbs = crate::phui::views::crumbs(
+        &mut resources,
+        &[],
+        &super::daemon_logs::crumbs("Console".to_owned()),
+        false,
+    );
+    let strings = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+
+    let mut rows: Vec<Vec<Option<String>>> = console
+        .completed
+        .iter()
+        .map(|(class, count, duration, queue_time)| {
+            vec![
+                Some(escape(class)),
+                Some(thousands(*count)),
+                Some(format!("{} us", thousands(*duration))),
+                Some(format!("{} s", thousands(*queue_time))),
+            ]
+        })
+        .collect();
+    if console.failures > 0 {
+        rows.push(vec![
+            Some("<em>Temporary Failures</em>".to_owned()),
+            Some(console.failures.to_string()),
+            None,
+            None,
+        ]);
+    }
+    if let Some(utilization) = &console.utilization {
+        rows.push(vec![
+            Some("<em>Queue Utilization (Approximate)</em>".to_owned()),
+            Some(escape(utilization)),
+            None,
+            None,
+        ]);
+    }
+    let completed = PhuiTable {
+        headers: strings(&["Class", "Count", "Average Duration", "Average Queue Time"]),
+        column_classes: vec!["wide", "n", "n", "n"],
+        rows,
+        zebra: true,
+        no_data: Some("No tasks have completed in the last 15 minutes.".to_owned()),
+        ..PhuiTable::default()
+    };
+
+    let mut daemon_rows = Vec::new();
+    for daemon in &console.daemons {
+        let (icon, label, tip) = daemon_status_tip(&daemon.status);
+        let icon = Icon::new(icon).render(&mut resources);
+        daemon_rows.push(vec![
+            Some(daemon.id.to_string()),
+            Some(escape(&daemon.host)),
+            Some(daemon.pid.to_string()),
+            Some(format!(
+                "<a href=\"/daemon/log/{}/\">{}</a>",
+                daemon.id,
+                escape(&daemon.class)
+            )),
+            // `phutil_tag()` with Javelin's attribute names, as PHP writes them.
+            Some(format!(
+                "<span sigil=\"has-tooltip\" meta=\"{}\">{icon} {label}</span>",
+                escape(tip)
+            )),
+            Some(escape(&chrome.datetime(daemon.date_created))),
+        ]);
+    }
+    let daemons = PhuiTable {
+        headers: strings(&["ID", "Host", "PPID", "Daemon", "Status", "Launched"]),
+        column_classes: vec!["", "", "", "pri", "wide", "right date"],
+        rows: daemon_rows,
+        zebra: true,
+        ..PhuiTable::default()
+    };
+
+    let queued = PhuiTable {
+        headers: strings(&["Class", "Count"]),
+        column_classes: vec!["wide", "n"],
+        rows: console
+            .queued
+            .iter()
+            .map(|(class, count)| vec![Some(escape(class)), Some(thousands(*count))])
+            .collect(),
+        zebra: true,
+        no_data: Some("Task queue is empty.".to_owned()),
+        ..PhuiTable::default()
+    };
+    let leased = phabricator_tasks_table(&console.leased, now, "No tasks are leased by workers.");
+    let upcoming = phabricator_tasks_table(&console.upcoming, now, "Task queue is empty.");
+    let date = |epoch: &Option<i64>| epoch.map(|epoch| escape(&chrome.datetime(epoch)));
+    let triggers = PhuiTable {
+        headers: strings(&["ID", "Clock", "Action", "Last", "Next"]),
+        column_classes: vec!["", "", "wide", "date", "date"],
+        rows: console
+            .triggers
+            .iter()
+            .map(|(id, clock, action, last, next)| {
+                vec![
+                    Some(id.to_string()),
+                    Some(escape(clock)),
+                    Some(escape(action)),
+                    date(last),
+                    date(next),
+                ]
+            })
+            .collect(),
+        zebra: true,
+        no_data: Some("There are no upcoming event triggers.".to_owned()),
+        ..PhuiTable::default()
+    };
+
+    let mut body = crumbs;
+    for (title, table) in [
+        ("Recently Completed Tasks (Last 15m)", completed),
+        ("Active Daemons", daemons),
+        ("Queued Tasks", queued),
+        ("Leased Tasks", leased),
+        ("Next In Queue", upcoming),
+        ("Upcoming Triggers", triggers),
+    ] {
+        let mut object_box = ObjectBox::new();
+        object_box.header = Some(Header::new(title));
+        object_box.collapsed = true;
+        object_box.children = Box::new(move |resources: &mut Resources| table.render(resources));
+        body.push_str(&object_box.render(&mut resources));
+    }
+
+    let mut items = super::daemon_logs::application_menu();
+    items[1]
+        .view
+        .classes
+        .push("phui-list-item-selected".to_owned());
+    let mut page = page::Page {
+        title: "Console".to_owned(),
+        application: &super::search_lists::DAEMONS,
+        crumb_actions: Vec::new(),
+        crumbs: Vec::new(),
+        crumbs_border: false,
+        nav: Some(SideNav {
+            items: items.clone(),
+            profile_menu: false,
+        }),
+        application_menu: items,
+        classes: Vec::new(),
+    };
+    // The navigation is the page's content, which holds the crumbs.
+    let body = Chrome::side_nav(&mut resources, &page, &body);
+    page.nav = None;
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(state.config(), headers, now, html))
 }
 
 /// A `daemon_log` row.
@@ -404,14 +728,16 @@ struct Daemon {
 }
 
 /// `PhabricatorDaemonLogQuery` with `STATUS_ALIVE`: the status downgraded
-/// for daemons not heard from (`willFilterPage()`), without saving it.
-async fn alive_daemons(database: &Database, now: i64) -> Result<Vec<Daemon>, DbError> {
+/// for daemons not heard from (`willFilterPage()`), without saving it,
+/// and whether PHP would save one.
+async fn alive_daemons(database: &Database, now: i64) -> Result<(Vec<Daemon>, bool), DbError> {
     let sql = format!(
         "SELECT id, daemon, host, pid, status, dateCreated, dateModified FROM {} \
          WHERE status IN ('unknown', 'run', 'wait', 'exiting') ORDER BY id DESC",
         database.table("daemon", "daemon_log")
     );
     let mut daemons = Vec::new();
+    let mut stale = false;
     for row in phab_db::sqlx::query(&sql)
         .fetch_all(database.pool())
         .await?
@@ -421,8 +747,10 @@ async fn alive_daemons(database: &Database, now: i64) -> Result<Vec<Daemon>, DbE
         let running = matches!(status.as_str(), "run" | "wait" | "exiting");
         if running && seen + 3 * HEARTBEAT < now {
             "unknown".clone_into(&mut status);
+            stale = true;
         }
         if status == "unknown" && seen + 30 * HEARTBEAT < now {
+            stale = true;
             continue;
         }
         daemons.push(Daemon {
@@ -434,7 +762,7 @@ async fn alive_daemons(database: &Database, now: i64) -> Result<Vec<Daemon>, DbE
             date_created: rows::int(&row, "dateCreated")?,
         });
     }
-    Ok(daemons)
+    Ok((daemons, stale))
 }
 
 /// `PhabricatorDaemonLogListView`'s icon and label of a status.
@@ -489,10 +817,16 @@ pub(crate) async fn task<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<String>,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
     let state = state.as_ref();
     super::require_admin(state, &viewer, APPLICATION).await?;
+    let phabricator = style == Style::Phabricator;
+    if phabricator && let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
+        return Err(PageError::Fallback(reason));
+    }
     no_query(&uri)?;
     let id = super::parse_id(&id)?;
     let database = state.database();
@@ -515,6 +849,17 @@ pub(crate) async fn task<S: WebState>(
             .transpose()?;
     }
     let Some(task) = task else {
+        if phabricator {
+            let title = "Task Does Not Exist".to_owned();
+            return phabricator_task(
+                state,
+                &viewer,
+                &headers,
+                (title, format!("Task {id} Missing")),
+                None,
+            )
+            .await;
+        }
         return Ok(PageBuilder::new(format!("Task {id} Missing"))
             .title("Task Does Not Exist")
             .icon("fa-sort")
@@ -522,7 +867,8 @@ pub(crate) async fn task<S: WebState>(
                 "No Such Task",
                 Body::Notice("This task may have recently been garbage collected.".to_owned()),
             ))
-            .build(state, &viewer, &uri));
+            .build(state, &viewer, &uri)
+            .into_response());
     };
     if displays_data_of_its_own(&task.class) {
         return Err(PageError::Fallback("the data of a task class not ported"));
@@ -538,8 +884,26 @@ pub(crate) async fn task<S: WebState>(
         .await?;
         let handle = harbormaster::handle(&handles, object);
         // `isComplete()`: the object exists and the viewer can see it.
-        if handle.uri.is_some() {
-            properties.push(Property::html("Object", handle.link_html()));
+        if let Some(uri) = &handle.uri {
+            let link = if phabricator {
+                if object.phid_type() == phab_core::PhidType::USER {
+                    return Err(PageError::Fallback("a task about a user"));
+                }
+                // `renderLink()`: the full name.
+                let class = if handle.closed {
+                    "phui-handle handle-status-closed"
+                } else {
+                    "phui-handle"
+                };
+                format!(
+                    "<a href=\"{}\" class=\"{class}\">{}</a>",
+                    escape(uri),
+                    escape(&handle.full_name)
+                )
+            } else {
+                handle.link_html()
+            };
+            properties.push(Property::html("Object", link));
         }
     }
     let status = match task.archived {
@@ -624,14 +988,118 @@ pub(crate) async fn task<S: WebState>(
     retries.push(Property::text("Retries After", &retries_after));
 
     let title = format!("Task {}", task.id);
-    Ok(
-        PageBuilder::new(format!("Task {}: {}", task.id, task.class))
-            .title(title.clone())
-            .icon("fa-sort")
-            .section(Section::new(title, Body::Properties(properties)))
-            .section(Section::new("Retries", Body::Properties(retries)))
-            .build(state, &viewer, &uri),
+    let heading = format!("Task {}: {}", task.id, task.class);
+    if phabricator {
+        return phabricator_task(
+            state,
+            &viewer,
+            &headers,
+            (title, heading),
+            Some([properties, retries]),
+        )
+        .await;
+    }
+    Ok(PageBuilder::new(heading)
+        .title(title.clone())
+        .icon("fa-sort")
+        .section(Section::new(title, Body::Properties(properties)))
+        .section(Section::new("Retries", Body::Properties(retries)))
+        .build(state, &viewer, &uri)
+        .into_response())
+}
+
+/// `PhabricatorWorkerTaskDetailController` in the Phabricator style: the
+/// task's properties and its retries, under its title and heading, or
+/// `None` for a task which doesn't exist.
+async fn phabricator_task<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (title, heading): (String, String),
+    boxes: Option<[Vec<Property>; 2]>,
+) -> Result<Response, PageError> {
+    use crate::phui::Resources;
+    use crate::phui::page::Chrome;
+    use crate::phui::views::{Header, ObjectBox, info_view, property_list_view_html};
+
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let Some([properties, retries]) = boxes else {
+        let footer = info_view(
+            &mut resources,
+            "nodata",
+            Some("No Such Task"),
+            "<p>This task may have recently been garbage collected.</p>",
+        );
+        return phabricator_task_page(
+            state,
+            headers,
+            &chrome,
+            (resources, title, heading),
+            &footer,
+        );
+    };
+    let mut footer = String::new();
+    for (name, list) in [(title.clone(), properties), ("Retries".to_owned(), retries)] {
+        let list: Vec<(String, String)> = list
+            .into_iter()
+            .map(|property| (escape(&property.label), property.value_html))
+            .collect();
+        let mut object_box = ObjectBox::new();
+        object_box.header = Some(Header::new(name));
+        object_box.background = Some("phui-box-blue-property".to_owned());
+        object_box.children = Box::new(move |resources: &mut Resources| {
+            // `addPropertyList()`, in its own view.
+            crate::phui::div(
+                "phui-property-list-view ",
+                &property_list_view_html(resources, &list, false),
+            )
+        });
+        footer.push_str(&object_box.render(&mut resources));
+    }
+    phabricator_task_page(
+        state,
+        headers,
+        &chrome,
+        (resources, title, heading),
+        &footer,
     )
+}
+
+/// The page of [`phabricator_task()`], around its `footer`.
+fn phabricator_task_page<S: WebState>(
+    state: &S,
+    headers: &HeaderMap,
+    chrome: &crate::phui::page::Chrome,
+    (mut resources, title, heading): (crate::phui::Resources, String, String),
+    footer: &str,
+) -> Result<Response, PageError> {
+    use crate::phui::page;
+    use crate::phui::views::{Header, two_column_footer};
+
+    let header = Header {
+        icon: Some("fa-sort".to_owned()),
+        ..Header::new(heading)
+    }
+    .render(&mut resources);
+    let body = two_column_footer(&mut resources, &header, footer);
+    let page = page::Page {
+        title: title.clone(),
+        application: &super::search_lists::DAEMONS,
+        crumb_actions: Vec::new(),
+        crumbs: super::daemon_logs::crumbs(title),
+        crumbs_border: true,
+        nav: None,
+        application_menu: super::daemon_logs::application_menu(),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 /// `worker_taskdata.data`, decoded.
