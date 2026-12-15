@@ -111,7 +111,7 @@ impl AiChangeBox {
 
 /// A stored text, `None` when empty (`strlen($text ?? '')`); other types
 /// are left to PHP.
-fn text(change: &AiChange, key: &str) -> Result<Option<String>, PageError> {
+pub(crate) fn text(change: &AiChange, key: &str) -> Result<Option<String>, PageError> {
     match change.get(key) {
         None => Ok(None),
         Some(Value::String(text)) if text.is_empty() => Ok(None),
@@ -121,7 +121,7 @@ fn text(change: &AiChange, key: &str) -> Result<Option<String>, PageError> {
 }
 
 /// A stored diff ID, as PHP prints it.
-fn diff_id(change: &AiChange, key: &str) -> Result<Option<i64>, PageError> {
+pub(crate) fn diff_id(change: &AiChange, key: &str) -> Result<Option<i64>, PageError> {
     match change.get(key) {
         None => Ok(None),
         Some(Value::Number(number)) if number.is_i64() => Ok(number.as_i64()),
@@ -130,7 +130,7 @@ fn diff_id(change: &AiChange, key: &str) -> Result<Option<i64>, PageError> {
 }
 
 /// `renderConfidence()`'s colour of a confidence.
-fn confidence_color(confidence: &str) -> &'static str {
+pub(crate) fn confidence_color(confidence: &str) -> &'static str {
     match confidence.to_lowercase().as_str() {
         "high" => "green",
         "medium" => "orange",

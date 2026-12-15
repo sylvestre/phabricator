@@ -172,7 +172,7 @@ pub(crate) async fn show<S: WebState>(
 }
 
 /// `PhabricatorSystemApplication`, as the chrome of its dialogs' pages.
-const SYSTEM_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
+pub(super) const SYSTEM_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
     class: APPLICATION,
     name: "",
     icon: "fa-puzzle-piece",

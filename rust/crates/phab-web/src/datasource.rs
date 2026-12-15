@@ -30,14 +30,18 @@ use axum::body::{Body, Bytes};
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::Response;
+use md5::{Digest as _, Md5};
+use phab_app_differential::repository;
 use phab_app_project::{Project, typeahead as projects};
 use phab_auth::User;
+use phab_conduit::Method as _;
 use phab_core::Phid;
 use serde_json::{Value, json};
 
 use crate::error::PageError;
 use crate::php_headers::{self, Options};
 use crate::state::WebState;
+use crate::system::catalog;
 use crate::viewer::WebUser;
 
 /// `$limit` of the controller; it asks for one more.
@@ -61,6 +65,17 @@ const APPLICATIONS: [&str; 4] = [
     "PhabricatorProjectApplication",
     "PhabricatorDifferentialApplication",
     "PhabricatorMetaMTAApplication",
+];
+
+const SEARCH: &str = "PhabricatorSearchDatasource";
+
+/// The applications whose view policy gates the sources of the header's
+/// search (`getUsableDatasources()` queries them with
+/// `PhabricatorApplicationQuery`, installed or not).
+const SEARCH_CLASSES: [&str; 3] = [
+    "PhabricatorSearchApplication",
+    "PhabricatorDiffusionApplication",
+    "PhabricatorApplicationsApplication",
 ];
 
 /// `PHASE_PREFIX` and `PHASE_CONTENT`.
@@ -92,7 +107,17 @@ enum Transform {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Source {
-    People,
+    /// Users; `browse` is `setIsBrowse()`, which adds each user's handle
+    /// (icon, image) and type.
+    People { browse: bool },
+    /// `DiffusionRepositoryDatasource`.
+    Repositories,
+    /// `DiffusionSymbolDatasource`.
+    Symbols,
+    /// `PhabricatorApplicationDatasource`.
+    Applications,
+    /// `PhabricatorTypeaheadMonogramDatasource`: the object a name names.
+    Monogram,
     /// `PhabricatorViewerDatasource`: `viewer()`.
     Viewer,
     Projects {
@@ -114,7 +139,10 @@ impl Source {
     /// `getDatasourceApplicationClass()`.
     fn application(&self) -> Option<&'static str> {
         match self {
-            Self::People | Self::Viewer => Some("PhabricatorPeopleApplication"),
+            Self::People { .. } | Self::Viewer => Some("PhabricatorPeopleApplication"),
+            Self::Repositories | Self::Symbols => Some("PhabricatorDiffusionApplication"),
+            Self::Applications => Some("PhabricatorApplicationsApplication"),
+            Self::Monogram => None,
             Self::Projects { .. } => Some("PhabricatorProjectApplication"),
             Self::Composite { application, .. } => *application,
         }
@@ -129,7 +157,25 @@ impl Source {
     }
 
     fn people() -> Self {
-        Self::People
+        Self::People { browse: false }
+    }
+
+    /// `PhabricatorSearchDatasource`: the quick search sources
+    /// (`getAllQuickSearchDatasources()`, in the order of the extensions'
+    /// classes), browsing.
+    fn search() -> Self {
+        Self::Composite {
+            transform: Transform::None,
+            application: Some("PhabricatorSearchApplication"),
+            children: vec![
+                Self::Repositories,
+                Self::Symbols,
+                Self::Applications,
+                Self::Monogram,
+                Self::People { browse: true },
+                Self::projects(),
+            ],
+        }
     }
 
     fn members() -> Self {
@@ -162,6 +208,7 @@ impl Source {
                 children: vec![Self::people(), Self::projects(), Self::blocking()],
             },
             BLOCKING => Self::blocking(),
+            SEARCH => Self::search(),
             MAILABLE => Self::Composite {
                 transform: Transform::None,
                 application: Some("PhabricatorMetaMTAApplication"),
@@ -209,6 +256,8 @@ struct Item {
     /// The icon of the PHID type, used when `icon` is empty.
     default_icon: Option<&'static str>,
     closed: Option<&'static str>,
+    /// `setImageSprite()`.
+    image_sprite: Option<String>,
     color: Option<String>,
     token_type: Option<&'static str>,
     autocomplete: Option<String>,
@@ -242,7 +291,7 @@ impl Item {
             self.priority_type.map_or(Value::Null, |kind| json!(kind)),
             icon,
             self.closed.map_or(Value::Null, |closed| json!(closed)),
-            Value::Null,
+            text(&self.image_sprite),
             text(&self.color),
             self.token_type.map_or(Value::Null, |kind| json!(kind)),
             if self.unique { json!(1) } else { Value::Null },
@@ -257,9 +306,8 @@ impl Item {
     }
 }
 
-/// `phutil_utf8_strtolower()` (`mb_convert_case(MB_CASE_LOWER)`) of text
-/// Rust lowercases as PHP does: the pages refuse others first (see
-/// [`check_case`]).
+/// `phutil_utf8_strtolower()` (`mb_strtolower()`) of text Rust lowercases
+/// as PHP does: the pages refuse others first (see [`check_case`]).
 fn lowercase(text: &str) -> String {
     if text.is_ascii() {
         text.to_ascii_lowercase()
@@ -268,23 +316,27 @@ fn lowercase(text: &str) -> String {
     }
 }
 
-/// Uppercase letters whose lowercase mapping is a single letter, the same
-/// in every Unicode version PHP's and Rust's tables follow, and without
-/// context (unlike the final sigma): Latin-1, Latin Extended-A and B, and
-/// Cyrillic.
-fn has_stable_lowercase(character: char) -> bool {
-    matches!(character, '\u{c0}'..='\u{24f}' | '\u{400}'..='\u{4ff}')
-        && character != '\u{130}'
-        && character.to_lowercase().count() == 1
+/// Whether `mb_strtolower()` of PHP 8.4 (Unicode 16) and Rust's
+/// `to_lowercase()` agree on `character`: ASCII, and the Latin, Greek and
+/// Cyrillic blocks, whose mappings are stable (checked against PHP's for
+/// every character of these blocks), but the capital sigma, whose final
+/// form depends on what follows it, and the dotted capital I, whose
+/// lowercase is two characters. Elsewhere, characters lowercasing to
+/// themselves.
+fn lowercases_like_php(character: char) -> bool {
+    if character.is_ascii() {
+        return true;
+    }
+    let known = matches!(character, '\u{c0}'..='\u{24f}' | '\u{370}'..='\u{3ff}' | '\u{400}'..='\u{52f}')
+        && !matches!(character, '\u{3a3}' | '\u{130}');
+    known || character.to_lowercase().eq(std::iter::once(character))
 }
 
-/// Whether `mb_strtolower()` and [`lowercase`] agree on `text`.
+/// Whether `mb_strtolower()` and [`lowercase()`] agree on `text`.
 fn check_case(text: &str) -> Result<(), PageError> {
-    if text.chars().any(|character| {
-        !character.is_ascii() && character.is_uppercase() && !has_stable_lowercase(character)
-    }) {
+    if !text.chars().all(lowercases_like_php) {
         return Err(PageError::Fallback(
-            "a typeahead name with uppercase beyond ASCII",
+            "a typeahead name whose lowercase Rust might not write as PHP",
         ));
     }
     Ok(())
@@ -346,7 +398,11 @@ impl<S: WebState> Run<'_, S> {
     ) -> Result<Vec<Item>, PageError> {
         let Source::Composite { children, .. } = source else {
             return match source {
-                Source::People => self.people(phase, limit).await,
+                Source::People { browse } => self.people(phase, limit, *browse).await,
+                Source::Repositories => self.repositories(limit).await,
+                Source::Symbols => self.symbols().await,
+                Source::Applications => self.applications_source().await,
+                Source::Monogram => self.monogram().await,
                 Source::Viewer => Ok(self.viewer_function()),
                 Source::Projects {
                     for_policy,
@@ -368,19 +424,23 @@ impl<S: WebState> Run<'_, S> {
             // Each child is a fresh clone: its own prefix is only set in
             // the prefix phase.
             let child_prefix = (phase == Phase::Prefix).then(|| self.prefix_query());
-            let total = (limit * 3).div_ceil(2) + 1;
-            let found =
-                Box::pin(self.load(child, phase, limit, total, child_prefix.as_deref())).await?;
-            let loaded = found.len();
-            let found = filter_phase(phase, did_load(child, found), prefix);
-            // PHP queries again for more when the filter thinned a full
-            // page.
-            if loaded >= total && found.len() < total {
-                return Err(PageError::Fallback(
-                    "a full page of typeahead results thinned",
-                ));
+            // 150% of what the phase needs, doubling the overfetch until
+            // enough results of the phase survive or the source has no
+            // more.
+            let mut factor = 3;
+            loop {
+                let total = (limit * factor).div_ceil(2) + 1;
+                let found =
+                    Box::pin(self.load(child, phase, limit, total, child_prefix.as_deref()))
+                        .await?;
+                let unfiltered = found.len();
+                let found = filter_phase(phase, did_load(child, found), prefix);
+                if unfiltered < total || found.len() >= total {
+                    results.extend(found);
+                    break;
+                }
+                factor *= 2;
             }
-            results.extend(found);
         }
         // `msort()` is stable.
         results.sort_by_cached_key(Item::sort_key);
@@ -407,7 +467,12 @@ impl<S: WebState> Run<'_, S> {
     }
 
     /// `PhabricatorPeopleDatasource::loadResults()`.
-    async fn people(&self, phase: Phase, limit: usize) -> Result<Vec<Item>, PageError> {
+    async fn people(
+        &self,
+        phase: Phase,
+        limit: usize,
+        browse: bool,
+    ) -> Result<Vec<Item>, PageError> {
         let database = self.state.database();
         let limit = u32::try_from(limit).unwrap_or(u32::MAX);
         let users = match phase {
@@ -431,7 +496,297 @@ impl<S: WebState> Run<'_, S> {
             Some(true) => return Err(PageError::Fallback("a user who is away")),
             None => return Err(PageError::Fallback("availability from calendar events")),
         }
-        users.iter().map(user_item).collect()
+        let mut items = Vec::new();
+        for user in &users {
+            let mut item = user_item(user)?;
+            if browse {
+                self.browse_user(user, &mut item).await?;
+            }
+            items.push(item);
+        }
+        Ok(items)
+    }
+
+    /// What browsing adds to a user's result: its handle's icon and image,
+    /// and its type.
+    async fn browse_user(&self, user: &User, item: &mut Item) -> Result<(), PageError> {
+        let database = self.state.database();
+        // `PhabricatorPeopleUserPHIDType::loadHandles()`.
+        let icon = if user.is_mailing_list {
+            Some("fa-envelope-o")
+        } else {
+            phab_app_people::profile::load_profile(database, &user.phid)
+                .await?
+                .icon_class()
+        };
+        item.icon = icon.map(|icon| json!(icon));
+        let image = phab_app_people::profile_image::cached_uri(database, self.state.config(), user)
+            .await?
+            .ok_or(PageError::Fallback("profile images PHP must cache"))?;
+        item.image_uri = Some(image);
+        item.display_type = Some(json!(if user.is_admin {
+            "Administrator"
+        } else {
+            "User"
+        }));
+        Ok(())
+    }
+
+    /// `DiffusionRepositoryDatasource::loadResults()`: the repositories
+    /// whose name, callsign or short name start with the query, by name.
+    async fn repositories(&self, limit: usize) -> Result<Vec<Item>, PageError> {
+        let state = self.state;
+        let database = state.database();
+        let raw = self.raw.as_deref().unwrap_or("");
+        let mut conditions = Vec::new();
+        let mut values = Vec::new();
+        if !raw.is_empty() {
+            // `withDatasourceQuery()`: "rP" matches the callsigns starting
+            // with "P".
+            let query = raw.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\0' | '\x0B'));
+            let callsign = query.strip_prefix('r').unwrap_or(query);
+            conditions.push("(r.name LIKE ? OR r.callsign LIKE ? OR r.repositorySlug LIKE ?)");
+            for value in [query, callsign, query] {
+                values.push(format!("{}%", phab_db::like_escape(value)));
+            }
+        }
+        let sql = format!(
+            "SELECT r.phid FROM {} r {} ORDER BY r.name ASC, r.id DESC",
+            database.table("repository", "repository"),
+            if conditions.is_empty() {
+                String::new()
+            } else {
+                format!("WHERE {}", conditions.join(" AND "))
+            },
+        );
+        let phids: Vec<Phid> = phab_db::bind_all(phab_db::sqlx::query(&sql), values.iter())
+            .fetch_all(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?
+            .iter()
+            .map(|row| phab_db::rows::text(row, "phid").map(Phid::new))
+            .collect::<Result<_, _>>()?;
+        let loaded = repository::load(database, &phids).await?;
+        let visible = repository::visible(
+            database,
+            state.config(),
+            &self.viewer.user.viewer(),
+            loaded,
+            state.now(),
+        )
+        .await
+        .map_err(|error| PageError::Internal(Box::new(error)))?;
+        // The query's order (PHP pages through the policy filter).
+        let mut items = Vec::new();
+        for phid in &phids {
+            if items.len() >= limit {
+                break;
+            }
+            let Some(repository) = visible.iter().find(|repository| repository.phid == *phid)
+            else {
+                continue;
+            };
+            let monogram = repository.monogram();
+            let mut parts = vec![repository.name.clone()];
+            parts.extend(repository.slug.clone());
+            parts.extend(repository.callsign.clone());
+            parts.push(format!("R{}", repository.id));
+            if let Some(callsign) = &repository.callsign {
+                parts.push(format!("r{callsign}"));
+            }
+            let item = Item {
+                name: parts.join("\n"),
+                display_name: Some(format!("{monogram} {}", repository.name)),
+                uri: Some(repository.uri()),
+                phid: repository.phid.as_str().to_owned(),
+                priority_string: Some(monogram),
+                priority_type: Some("repo"),
+                image_sprite: Some(format!("{SPRITE} {REPOSITORY_ICON}")),
+                display_type: Some(json!("Repository")),
+                default_icon: Some(REPOSITORY_ICON),
+                closed: (!repository.is_tracked()).then_some("Inactive"),
+                ..Item::default()
+            };
+            check_case(&item.name)?;
+            items.push(item);
+        }
+        Ok(items)
+    }
+
+    /// `DiffusionSymbolDatasource::loadResults()`: the first 15 symbols
+    /// starting with the query, of repositories the viewer can see.
+    async fn symbols(&self) -> Result<Vec<Item>, PageError> {
+        let Some(raw) = self.raw.as_deref().filter(|raw| !raw.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        if !phab_core::php::is_truthy_str(raw) {
+            // `DiffusionSymbolQuery` throws without a truthy prefix.
+            return Err(PageError::Fallback("a symbol prefix PHP refuses"));
+        }
+        let state = self.state;
+        let database = state.database();
+        let sql = format!(
+            "SELECT repositoryPHID, symbolName, symbolType, symbolLanguage, pathID, lineNumber \
+             FROM {} WHERE (symbolName LIKE ?) ORDER BY symbolName ASC LIMIT 15",
+            database.table("repository", "repository_symbol"),
+        );
+        let symbols = phab_db::sqlx::query(&sql)
+            .bind(format!("{}%", phab_db::like_escape(raw)))
+            .fetch_all(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?;
+        if symbols.is_empty() {
+            return Ok(Vec::new());
+        }
+        let text = |row, column| phab_db::rows::text(row, column);
+        let mut path_ids = Vec::new();
+        let mut repository_phids = Vec::new();
+        for symbol in &symbols {
+            path_ids.push(phab_db::rows::int(symbol, "pathID")?);
+            repository_phids.push(Phid::new(text(symbol, "repositoryPHID")?));
+        }
+        repository_phids.sort();
+        repository_phids.dedup();
+        let sql = format!(
+            "SELECT id, path FROM {} WHERE id IN ({})",
+            database.table("repository", "repository_path"),
+            phab_db::placeholders(path_ids.len()),
+        );
+        let path_rows = phab_db::bind_all(phab_db::sqlx::query(&sql), path_ids.iter())
+            .fetch_all(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?;
+        let paths: HashMap<i64, String> = path_rows
+            .iter()
+            .map(|row| Ok((phab_db::rows::int(row, "id")?, text(row, "path")?)))
+            .collect::<Result<_, phab_db::DbError>>()?;
+        let loaded = repository::load(database, &repository_phids).await?;
+        let visible = repository::visible(
+            database,
+            state.config(),
+            &self.viewer.user.viewer(),
+            loaded,
+            state.now(),
+        )
+        .await
+        .map_err(|error| PageError::Internal(Box::new(error)))?;
+        let mut items = Vec::new();
+        for (symbol, path_id) in symbols.iter().zip(path_ids) {
+            let phid = text(symbol, "repositoryPHID")?;
+            let Some(repository) = visible.iter().find(|found| found.phid.as_str() == phid) else {
+                continue;
+            };
+            let line = phab_db::rows::int(symbol, "lineNumber")?.to_string();
+            let uri = phab_app_diffusion::find_symbols::symbol_path(
+                repository,
+                paths.get(&path_id).map(String::as_str),
+                &line,
+            );
+            let name = text(symbol, "symbolName")?;
+            let display_type = format!(
+                "{} {} ({})",
+                text(symbol, "symbolLanguage")?.to_ascii_uppercase(),
+                ucwords(&text(symbol, "symbolType")?),
+                repository.name
+            );
+            let item = Item {
+                phid: hex::encode(Md5::digest(uri.as_bytes())),
+                name: name.clone(),
+                uri: Some(uri),
+                display_name: Some(name),
+                display_type: Some(json!(display_type)),
+                priority_type: Some("symb"),
+                image_sprite: Some(format!("{SPRITE} fa-code lightgreytext")),
+                ..Item::default()
+            };
+            check_case(&item.name)?;
+            items.push(item);
+        }
+        Ok(items)
+    }
+
+    /// `PhabricatorApplicationDatasource::loadResults()`: the applications
+    /// with a typeahead URI the viewer has, matching every token.
+    async fn applications_source(&self) -> Result<Vec<Item>, PageError> {
+        let state = self.state;
+        let policies = phab_policy::ApplicationPolicies::from_config(state.config());
+        let candidates: Vec<(&catalog::Application, String)> = catalog::applications()
+            .iter()
+            .filter(|application| policies.is_installed(&application.class))
+            .filter_map(|application| {
+                typeahead_uri(application).map(|uri| (application, uri.to_owned()))
+            })
+            .collect();
+        let classes: Vec<&str> = candidates
+            .iter()
+            .map(|(application, _)| application.class.as_str())
+            .collect();
+        let visible = self.viewer.can_view_applications(state, &classes).await?;
+        let mut items = Vec::new();
+        for ((application, uri), visible) in candidates.into_iter().zip(visible) {
+            // `isClassInstalledForViewer()`.
+            if application.can_uninstall && !visible {
+                continue;
+            }
+            let short = application.short_description.clone();
+            let icon = application.icon.as_deref().unwrap_or("fa-puzzle-piece");
+            let item = Item {
+                name: format!("{} {}", application.name, short.as_deref().unwrap_or("")),
+                uri: Some(uri),
+                phid: application.phid(),
+                priority_string: Some(application.name.clone()),
+                display_name: Some(application.name.clone()),
+                display_type: short.map(|short| json!(short)),
+                priority_type: Some("apps"),
+                image_sprite: Some(format!("{SPRITE} {icon}")),
+                icon: Some(json!(icon)),
+                default_icon: Some("fa-globe"),
+                ..Item::default()
+            };
+            check_case(&item.name)?;
+            items.push(item);
+        }
+        Ok(self.filter_against_tokens(items))
+    }
+
+    /// `filterResultsAgainstTokens()`: the results whose name has, for
+    /// each token of the query, a token starting with it.
+    fn filter_against_tokens(&self, items: Vec<Item>) -> Vec<Item> {
+        let tokens = tokenize(self.raw.as_deref().unwrap_or(""));
+        if tokens.is_empty() {
+            return items;
+        }
+        items
+            .into_iter()
+            .filter(|item| {
+                let names = tokenize(&item.name);
+                tokens
+                    .iter()
+                    .all(|token| names.iter().any(|name| name.starts_with(token.as_str())))
+            })
+            .collect()
+    }
+
+    /// `PhabricatorTypeaheadMonogramDatasource::loadResults()`: the object
+    /// the query names (`PhabricatorObjectQuery::withNames()`), for the
+    /// names Rust resolves; names of other objects go to PHP.
+    async fn monogram(&self) -> Result<Vec<Item>, PageError> {
+        let raw = self.raw.as_deref().unwrap_or("");
+        let Some((phid, handle)) = named_object(self.state, self.viewer, raw).await? else {
+            return Ok(Vec::new());
+        };
+        let phid_type = phid.phid_type();
+        let item = Item {
+            name: handle.full_name.clone(),
+            display_type: phab_app_phid::handles::type_name(phid_type).map(|name| json!(name)),
+            uri: Some(handle.uri.clone()),
+            phid: phid.as_str().to_owned(),
+            priority_type: Some("jump"),
+            default_icon: type_icon(phid_type),
+            ..Item::default()
+        };
+        check_case(&item.name)?;
+        Ok(vec![item])
     }
 
     /// `PhabricatorProjectDatasource::loadResults()`.
@@ -519,6 +874,249 @@ impl<S: WebState> Run<'_, S> {
         }
         Ok(items)
     }
+}
+
+/// The sprite of the search results' images.
+const SPRITE: &str = "phabricator-search-icon phui-font-fa phui-icon-view";
+
+/// `PhabricatorRepositoryRepositoryPHIDType::getTypeIcon()`.
+const REPOSITORY_ICON: &str = "fa-code";
+
+/// `getTypeIcon()` of the PHID types whose handles Rust loads: the
+/// type's own, or its application's.
+fn type_icon(phid_type: phab_core::PhidType) -> Option<&'static str> {
+    use phab_core::PhidType;
+    match phid_type {
+        PhidType::USER => Some("fa-user bluegrey"),
+        PhidType::PROJECT => Some("fa-briefcase bluegrey"),
+        PhidType::REPOSITORY => Some(REPOSITORY_ICON),
+        PhidType::REVISION | PhidType::DIFF => Some("fa-cog"),
+        _ => None,
+    }
+}
+
+/// `getTypeaheadURI()` of an application: its base URI when it is
+/// launchable, and the overrides of Mail and Dashboards.
+fn typeahead_uri(application: &catalog::Application) -> Option<&str> {
+    match application.class.as_str() {
+        "PhabricatorMetaMTAApplication" => Some("/mail/"),
+        "PhabricatorDashboardApplication" => Some("/dashboard/console/"),
+        _ if application.launchable => application.base_uri.as_deref(),
+        _ => None,
+    }
+}
+
+/// PHP's `ucwords()`: the first letter of each word in uppercase.
+fn ucwords(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut start = true;
+    for character in text.chars() {
+        out.push(if start {
+            character.to_ascii_uppercase()
+        } else {
+            character
+        });
+        start = matches!(character, ' ' | '\t' | '\r' | '\n' | '\x0C' | '\x0B');
+    }
+    out
+}
+
+/// How `PhabricatorObjectQuery::withNames()` reads a name: the first PHID
+/// type whose `canLoadNamedObject()` takes it.
+#[derive(Debug, PartialEq, Eq)]
+enum ObjectName {
+    /// No type takes it.
+    Nothing,
+    /// A repository (`rCALLSIGN`, `R123`).
+    Repository,
+    /// What `phid.lookup` resolves: PHIDs, revisions, `@user`, plain
+    /// hashtags.
+    Lookup,
+}
+
+impl ObjectName {
+    fn classify(name: &str) -> Result<Self, PageError> {
+        if name.is_empty() {
+            // Read as a PHID, of no type.
+            return Ok(Self::Nothing);
+        }
+        if name.contains('\n') {
+            return Err(PageError::Fallback("object names with newlines"));
+        }
+        if name.starts_with("PHID-") {
+            return if phab_app_phid::handles::is_supported(&Phid::new(name.to_owned())) {
+                Ok(Self::Lookup)
+            } else {
+                Err(PageError::Fallback("PHIDs of other objects"))
+            };
+        }
+        // Every pattern starts with an ASCII character.
+        let Some(rest) = name.get(1..) else {
+            return Ok(Self::Nothing);
+        };
+        let first = name.as_bytes()[0];
+        let digits = !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit());
+        // `X[1-9]\d*`.
+        let id = digits && !rest.starts_with('0');
+        // `X\d*[1-9]\d*`.
+        let padded_id = digits && rest.bytes().any(|byte| byte != b'0');
+        let revision = matches!(first, b'D' | b'd') && id;
+        let user = first == b'@' && !rest.is_empty();
+        let project = first == b'#'
+            && !rest.is_empty()
+            && !rest
+                .bytes()
+                .any(|byte| byte.is_ascii_whitespace() || matches!(byte, b'\x0B' | b',' | b'#'));
+        let repository = (first == b'r'
+            && !rest.is_empty()
+            && rest.bytes().all(|byte| byte.is_ascii_uppercase()))
+            || (first == b'R' && id);
+        // Spaces, events, buildables, Herald rules, files, panels and
+        // commits.
+        let others = (matches!(first, b'S' | b's' | b'E' | b'e') && id)
+            || (matches!(first, b'B' | b'b' | b'H' | b'h' | b'W' | b'w') && padded_id)
+            || (first == b'F' && padded_id)
+            || is_commit_name(name);
+        let matched = [revision, user, project, repository, others]
+            .iter()
+            .filter(|matched| **matched)
+            .count();
+        if matched > 1 || others {
+            return Err(PageError::Fallback("names of objects Rust doesn't look up"));
+        }
+        if repository {
+            return Ok(Self::Repository);
+        }
+        if project && plain_hashtag(rest).is_none() {
+            return Err(PageError::Fallback("hashtags Rust doesn't normalize"));
+        }
+        if revision || user || project {
+            return Ok(Self::Lookup);
+        }
+        Ok(Self::Nothing)
+    }
+}
+
+/// The object `name` names (`PhabricatorObjectQuery::withNames()` of one
+/// name) and its handle, if the viewer can see it. Names Rust doesn't
+/// look up are [`PageError::Fallback`].
+async fn named_object<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    raw: &str,
+) -> Result<Option<(Phid, phab_app_phid::handles::Handle)>, PageError> {
+    let scope = crate::harbormaster::Scope::new(state, viewer);
+    let phid = match ObjectName::classify(raw)? {
+        ObjectName::Nothing => return Ok(None),
+        ObjectName::Repository => {
+            let found = repository::load_by_identifiers(
+                state.database(),
+                std::slice::from_ref(&raw.to_owned()),
+            )
+            .await?;
+            let loaded: Vec<_> = found.into_values().collect();
+            repository::visible(
+                state.database(),
+                state.config(),
+                &viewer.user.viewer(),
+                loaded,
+                state.now(),
+            )
+            .await
+            .map_err(|error| PageError::Internal(Box::new(error)))?
+            .into_iter()
+            .next()
+            .map(|repository| repository.phid)
+        }
+        ObjectName::Lookup => {
+            let mut params = serde_json::Map::new();
+            params.insert("names".to_owned(), json!([raw]));
+            let found = phab_app_phid::methods::PhidLookup
+                .execute(&scope.request_with(params))
+                .await
+                .map_err(crate::harbormaster::method_error)?;
+            found
+                .get(raw)
+                .and_then(|handle| handle.get("phid"))
+                .and_then(Value::as_str)
+                .map(|phid| Phid::new(phid.to_owned()))
+        }
+    };
+    let Some(phid) = phid else {
+        return Ok(None);
+    };
+    let mut handles = phab_app_phid::handles::load(&scope.request(), std::slice::from_ref(&phid))
+        .await
+        .map_err(crate::harbormaster::method_error)?;
+    Ok(handles.remove(&phid).map(|handle| (phid, handle)))
+}
+
+/// `PhabricatorMonogramDatasourceEngineExtension::newJumpURI()` past its
+/// `f` and `d`: the URI of the object `query` names, if the viewer can
+/// see it. Names Rust doesn't look up are [`PageError::Fallback`].
+pub(crate) async fn object_jump<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: &str,
+) -> Result<Option<String>, PageError> {
+    Ok(named_object(state, viewer, query)
+        .await?
+        .map(|(_, handle)| handle.uri))
+}
+
+/// `getCommitObjectNamePattern()`: `rXYZ123`, `rXYZ:abc...`, `R12:abc...`
+/// or a bare hash of 7 to 40 characters.
+fn is_commit_name(name: &str) -> bool {
+    let hex = |text: &str, min: usize| {
+        (min..=40).contains(&text.len())
+            && text
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    if hex(name, 7) {
+        return true;
+    }
+    let rest = if let Some(rest) = name.strip_prefix('r') {
+        let callsign = rest.bytes().take_while(u8::is_ascii_uppercase).count();
+        if callsign == 0 {
+            return false;
+        }
+        let rest = &rest[callsign..];
+        rest.strip_prefix(':').unwrap_or(rest)
+    } else if let Some(rest) = name.strip_prefix('R') {
+        let id = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if id == 0 {
+            return false;
+        }
+        match rest[id..].strip_prefix(':') {
+            Some(rest) => rest,
+            None => return false,
+        }
+    } else {
+        return false;
+    };
+    let numeric = !rest.is_empty()
+        && rest.bytes().all(|byte| byte.is_ascii_digit())
+        && !rest.starts_with('0');
+    numeric || hex(rest, 12)
+}
+
+/// A hashtag `PhabricatorSlug::normalizeProjectSlug()` keeps as it is,
+/// once lowercased: letters, digits and single inner `-` or `_`.
+fn plain_hashtag(hashtag: &str) -> Option<String> {
+    let slug = hashtag.to_lowercase();
+    let separator = |c: char| c == '-' || c == '_';
+    let plain = !slug.is_empty()
+        && slug
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || separator(c))
+        && !slug.starts_with(separator)
+        && !slug.ends_with(separator)
+        && !slug.contains("--")
+        && !slug.contains("__")
+        && !slug.contains("-_")
+        && !slug.contains("_-");
+    plain.then_some(slug)
 }
 
 /// `needImages()` of projects the viewer sees: a visible custom image, or
@@ -720,11 +1318,18 @@ pub(crate) async fn class<S: WebState>(
 
     let classes = APPLICATIONS;
     let visible = viewer.can_see_applications(&*state, &classes).await?;
+    let mut applications: HashMap<&'static str, bool> = classes.into_iter().zip(visible).collect();
+    if class == SEARCH {
+        let viewable = viewer
+            .can_view_applications(&*state, &SEARCH_CLASSES)
+            .await?;
+        applications.extend(SEARCH_CLASSES.into_iter().zip(viewable));
+    }
     let run = Run {
         state: state.as_ref(),
         viewer: &viewer,
         raw,
-        applications: classes.into_iter().zip(visible).collect(),
+        applications,
     };
 
     // `PhabricatorTypeaheadRuntimeCompositeDatasource`: one source, with
@@ -836,6 +1441,73 @@ mod tests {
                 "prefix"
             ])
         );
+    }
+
+    #[test]
+    fn names_are_lowercased_like_php() {
+        assert_eq!(lowercase("Émile ÆØ Жук"), "émile æø жук");
+        assert!(check_case("Émile Łukasz Иван").is_ok());
+        assert!(check_case("ΣΑΣ").is_err());
+        // Lowercase text of other scripts is kept.
+        assert!(check_case("日本").is_ok());
+        assert!(check_case("Ａ").is_err());
+    }
+
+    #[test]
+    fn words_are_capitalized_like_ucwords() {
+        assert_eq!(ucwords("class method\tfoo"), "Class Method\tFoo");
+        assert_eq!(ucwords("function"), "Function");
+    }
+
+    #[test]
+    fn object_names_are_read_like_php() {
+        let classify = |name: &str| ObjectName::classify(name).ok();
+        assert_eq!(classify(""), Some(ObjectName::Nothing));
+        assert_eq!(classify("alice"), Some(ObjectName::Nothing));
+        assert_eq!(classify("álv"), Some(ObjectName::Nothing));
+        assert_eq!(classify("Á"), Some(ObjectName::Nothing));
+        assert_eq!(classify("D12"), Some(ObjectName::Lookup));
+        assert_eq!(classify("d12"), Some(ObjectName::Lookup));
+        assert_eq!(classify("D012"), Some(ObjectName::Nothing));
+        assert_eq!(classify("@alice"), Some(ObjectName::Lookup));
+        assert_eq!(classify("@"), Some(ObjectName::Nothing));
+        assert_eq!(classify("#"), Some(ObjectName::Nothing));
+        assert_eq!(classify("#a b"), Some(ObjectName::Nothing));
+        assert_eq!(classify("#team"), Some(ObjectName::Lookup));
+        assert_eq!(classify("#Ünïcode"), None);
+        assert_eq!(classify("R2"), Some(ObjectName::Repository));
+        assert_eq!(classify("rVCT"), Some(ObjectName::Repository));
+        assert_eq!(classify("rvct"), Some(ObjectName::Nothing));
+        assert_eq!(classify("PHID-USER-abc"), Some(ObjectName::Lookup));
+        for other in [
+            "PHID-FILE-abc",
+            "H1",
+            "h01",
+            "B2",
+            "F3",
+            "W4",
+            "S5",
+            "E6",
+            "deadbeef",
+        ] {
+            assert_eq!(classify(other), None, "{other}");
+        }
+        // Both a revision and a commit hash.
+        assert_eq!(classify("d1234567"), None);
+        assert_eq!(classify("F0"), Some(ObjectName::Nothing));
+    }
+
+    #[test]
+    fn commit_names_are_recognized() {
+        assert!(is_commit_name("rVCT123"));
+        assert!(is_commit_name("rVCT:123"));
+        assert!(is_commit_name("R2:123"));
+        assert!(is_commit_name("R2:abcdef012345"));
+        assert!(is_commit_name("abcdef0"));
+        assert!(!is_commit_name("abcdef"));
+        assert!(!is_commit_name("R2"));
+        assert!(!is_commit_name("rVCT0"));
+        assert!(!is_commit_name("R2:abcdef"));
     }
 
     #[test]

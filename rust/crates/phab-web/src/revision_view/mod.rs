@@ -37,18 +37,20 @@
 //! strings, draft inline comments of the viewer when files would be hidden,
 //! repositories other than Git or
 //! with symbol languages or sources, diffs of another repository, other
-//! open revisions affecting the same files, base commits Diffusion knows,
+//! open revisions affecting the same files,
 //! reviewers who can't see the revision, stacks with revisions the viewer
 //! can't see or cycles ([`stack`]), drafts and revisions not
-//! broadcasting, diffs with buildables, large diffs,
-//! moved and copied files, generated files, Mozilla's AI change box and
+//! broadcasting, drafts with builds, diffs with buildables, large diffs,
+//! moved and copied files, generated files, Mozilla's AI change box with a
+//! comparison button or an approver who isn't a user ([`ai_box`]),
 //! uplift requests, flags, referenced files, subscribers other than users,
-//! revisions with commits (`DifferentialCommitsField`), drafts
+//! commits the viewer can't see, drafts
 //! of comments with actions or attachments, the paths panel shown,
 //! policies other than global and custom ones, and what [`timeline`]
 //! leaves.
 
 pub(crate) mod adjust;
+mod ai_box;
 mod comment;
 pub(crate) mod contents;
 mod stack;
@@ -98,6 +100,9 @@ pub(crate) struct DiffRow {
     pub(crate) branch: Option<String>,
     pub(crate) bookmark: Option<String>,
     pub(crate) repository_phid: Option<String>,
+    /// The URI of the base commit when Diffusion knows it and the viewer
+    /// sees it (`commitsForLinks`).
+    pub(crate) base_uri: Option<String>,
 }
 
 /// The diffs of a revision, oldest first (`DifferentialDiffQuery` then
@@ -132,6 +137,7 @@ async fn load_diffs<S: WebState>(state: &S, revision: i64) -> Result<Vec<DiffRow
                 branch: rows::opt_text(row, "branch")?,
                 bookmark: rows::opt_text(row, "bookmark")?,
                 repository_phid: rows::opt_text(row, "repositoryPHID")?,
+                base_uri: None,
             })
         })
         .collect::<Result<_, DbError>>()
@@ -443,6 +449,10 @@ pub(crate) struct Handles {
     pub(crate) users: HashMap<Phid, UserFacts>,
     /// Projects: icon and color.
     pub(crate) projects: HashMap<Phid, (String, String)>,
+    /// The pictures of the actors who aren't users (repository
+    /// identities: `celerity_get_resource_uri('/rsrc/image/avatar.png')`),
+    /// with the link.
+    pub(crate) actor_images: HashMap<Phid, (String, String)>,
     /// `bugzilla.url`, which the Bugzilla field's links start with.
     pub(crate) bugzilla: Option<String>,
 }
@@ -618,6 +628,8 @@ pub(crate) async fn load_handles<S: WebState>(
             PhidType::APPLICATION => {
                 let (name, uri) = match phid.as_str() {
                     "PHID-APPS-PhabricatorHeraldApplication" => ("Herald", "/herald/"),
+                    // Closings by commit without identities.
+                    "PHID-APPS-PhabricatorDiffusionApplication" => ("Diffusion", "/diffusion/"),
                     "PHID-APPS-PhabricatorHarbormasterApplication" => {
                         ("Harbormaster", "/harbormaster/")
                     }
@@ -719,10 +731,94 @@ pub(crate) async fn load_handles<S: WebState>(
             );
         }
     }
+    // `PhabricatorRepositoryCommitPHIDType`: the full name (with the hash
+    // an unreachable commit was rewritten to), closed when unreachable.
+    let commit_phids: Vec<Phid> = phids
+        .iter()
+        .filter(|phid| phid.phid_type() == PhidType::COMMIT)
+        .cloned()
+        .collect();
+    if !commit_phids.is_empty() {
+        let commits = phab_app_differential::commit::load_visible_by_phids(
+            database,
+            config,
+            &viewer.user.viewer(),
+            &commit_phids,
+            state.now(),
+        )
+        .await
+        .map_err(internal)?;
+        let rewritten =
+            phab_app_differential::commit::rewritten_to(database, commits.values()).await?;
+        for (phid, commit) in commits {
+            let (_, full_name) = commit.handle_names(rewritten.get(&phid).map(String::as_str));
+            links.insert(
+                phid.clone(),
+                Handle {
+                    phid,
+                    name: full_name,
+                    uri: commit.uri(),
+                    closed: commit.is_unreachable,
+                    is_user: false,
+                },
+            );
+        }
+    }
+    // `PhabricatorRepositoryIdentityPHIDType`: the raw name, which the
+    // closings by commit of authors without an account name.
+    let identities: Vec<&Phid> = phids
+        .iter()
+        .filter(|phid| phid.phid_type() == PhidType::new(*b"RIDT"))
+        .collect();
+    let mut actor_images = HashMap::new();
+    if !identities.is_empty() {
+        let map =
+            crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
+        let avatar = map
+            .uri_for_name("rsrc/image/avatar.png")
+            .ok_or(PageError::Fallback(
+                "resources missing from the Celerity map",
+            ))?;
+        let avatar = config.cdn_uri(&avatar).map_err(internal)?;
+        let sql = format!(
+            "SELECT id, phid, identityNameRaw, identityNameEncoding FROM {} WHERE phid IN ({})",
+            database.table("repository", "repository_identity"),
+            phab_db::placeholders(identities.len())
+        );
+        let found = phab_db::bind_all(
+            phab_db::sqlx::query(&sql),
+            identities.iter().map(|phid| phid.as_str()),
+        )
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+        for row in &found {
+            // `getUTF8StringFromStorage()` converts other encodings.
+            if rows::opt_text(row, "identityNameEncoding")?
+                .is_some_and(|encoding| encoding != "utf8")
+            {
+                continue;
+            }
+            let phid = Phid::new(rows::text(row, "phid")?);
+            let uri = format!("/diffusion/identity/view/{}/", rows::int(row, "id")?);
+            actor_images.insert(phid.clone(), (avatar.clone(), uri.clone()));
+            links.insert(
+                phid.clone(),
+                Handle {
+                    phid,
+                    name: rows::text(row, "identityNameRaw")?,
+                    uri,
+                    closed: false,
+                    is_user: false,
+                },
+            );
+        }
+    }
     Ok(Handles {
         links,
         users,
         projects,
+        actor_images,
         bugzilla: config.nonempty_string("bugzilla.url").map(str::to_owned),
     })
 }
@@ -878,23 +974,35 @@ pub(crate) async fn render<S: WebState>(
         None => None,
     };
     // `commitsForLinks`: a base revision Diffusion knows links to its
-    // commit (the query finds full hashes, and the history looks them up by
-    // the base as written).
-    for diff in &diffs {
-        if let Some(base) = diff
-            .base_revision
-            .as_deref()
-            .filter(|base| base.len() == 40)
-            && exists(
-                state,
-                "repository",
-                "repository_commit",
-                "commitIdentifier = ?",
-                &[base],
-            )
-            .await?
-        {
-            return Err(PageError::Fallback("base revisions Diffusion knows"));
+    // commit (`withIdentifiers()` of the bases, keyed by the commits'
+    // identifiers, which the history looks up by the base as written).
+    let mut bases: Vec<String> = diffs
+        .iter()
+        .filter_map(|diff| diff.base_revision.clone())
+        .filter(|base| !base.is_empty())
+        .collect();
+    bases.sort();
+    bases.dedup();
+    let mut diffs = diffs;
+    if !bases.is_empty() {
+        let known: HashMap<String, String> = phab_app_differential::commit::load_visible_matching(
+            database,
+            config,
+            &user.viewer(),
+            &bases,
+            state.now(),
+        )
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .map(|commit| (commit.identifier.clone(), commit.uri()))
+        .collect();
+        for diff in &mut diffs {
+            diff.base_uri = diff
+                .base_revision
+                .as_ref()
+                .and_then(|base| known.get(base))
+                .cloned();
         }
     }
     // `loadHarbormasterData()` of the diffs shown: their builds, and the
@@ -914,7 +1022,6 @@ pub(crate) async fn render<S: WebState>(
     // `loadHistoryDiffStatus()`: diffs whose builds failed unit tests show
     // failures in the history.
     let broken = broken_diffs(state, &diffs).await?;
-    let mut diffs = diffs;
     for diff in &mut diffs {
         if broken.contains(&diff.phid) {
             diff.unit_status = 3;
@@ -973,14 +1080,11 @@ pub(crate) async fn render<S: WebState>(
         return Err(PageError::Fallback("uplift requests"));
     }
     let bug_id: i64 = custom.get(&bug_index).map_or(0, |value| int_cast(value));
+    // Mozilla's AI change: its box (`DifferentialAIChangeView`) and the
+    // "Approve AI Change" comment action.
     let ai_change = crate::ai_change::load(database, &revision).await?;
-    if crate::ai_change::approvable_diff(&ai_change, &revision, user).is_some()
-        || crate::ai_change::render_box(state, viewer, &revision, &ai_change)
-            .await?
-            .is_some()
-    {
-        return Err(PageError::Fallback("Mozilla's AI change box"));
-    }
+    let ai_change_diff = crate::ai_change::approvable_diff(&ai_change, &revision, user);
+    let ai_box = ai_box::load(state, viewer, &revision, &ai_change).await?;
     if exists(
         state,
         "file",
@@ -1101,19 +1205,15 @@ pub(crate) async fn render<S: WebState>(
         None,
     )
     .await?;
-    // `DifferentialCommitsField`: the commits' handles render with the
-    // field list, before the page.
-    if !edges::load_destination_phids(
+    // `DifferentialCommitsField`: the commits (`getCommitPHIDs()`, as the
+    // edges list them).
+    let commits = edges::load_destination_phids(
         database,
         std::slice::from_ref(&revision.phid),
         &[edges::REVISION_HAS_COMMIT],
         None,
     )
-    .await?
-    .is_empty()
-    {
-        return Err(PageError::Fallback("revisions with commits"));
-    }
+    .await?;
     // `buildTransactions()`: the left diff is the one compared with.
     let left = vs_diff.as_ref().unwrap_or(&target);
     let timeline = timeline::load(state, viewer, &revision, (left, &target), &comparison).await?;
@@ -1175,7 +1275,9 @@ pub(crate) async fn render<S: WebState>(
         .map(|reviewer| reviewer.phid.clone())
         .collect();
     phids.extend(subscribers.iter().cloned());
+    phids.extend(commits.iter().cloned());
     phids.extend(projects.iter().cloned());
+    phids.extend(ai_box.iter().flat_map(ai_box::AiBox::handles).cloned());
     phids.push(author_phid.clone());
     phids.push(user.phid.clone());
     phids.extend(timeline.handles());
@@ -1234,6 +1336,17 @@ pub(crate) async fn render<S: WebState>(
         "Authored by <strong>{author}</strong> on {}.",
         escape(&chrome.datetime(details.date_created))
     );
+    // `buildDetails()`: the field list's values render now, the commits'
+    // links (`renderHandleList()`) among them.
+    let commit_links = if commits.is_empty() {
+        None
+    } else {
+        let mut links = Vec::new();
+        for commit in &commits {
+            links.push(handles.hovercard(&mut resources, commit, None)?);
+        }
+        Some(links.join("<br />"))
+    };
     // `buildCurtain()`: the action list's ID.
     let action_list_id = resources.unique_id();
     // The stack's graph (`newGraphTable()`), with its height.
@@ -1298,8 +1411,18 @@ pub(crate) async fn render<S: WebState>(
             true,
         );
 
-        // The main column.
+        // The main column: the security warnings, then the AI change's
+        // box, which renders now.
         let mut main = moz_warnings.clone().unwrap_or_default();
+        if let Some(ai_box) = &ai_box {
+            match ai_box::render(resources, &handles, ai_box) {
+                Ok(html) => main.push_str(&html),
+                Err(error) => {
+                    failure = Some(error);
+                    return String::new();
+                }
+            }
+        }
         // `buildRevisionWarnings()`, rendered with the main column.
         if let Some(warning) = header_warning {
             main.push_str(&layout::info_view_icon(
@@ -1320,6 +1443,7 @@ pub(crate) async fn render<S: WebState>(
                 summary: summary.clone(),
                 test_plan: test_plan.clone(),
                 authority: &authority,
+                commits: commit_links.clone(),
             },
         ) {
             Ok(html) => main.push_str(&html),
@@ -1486,6 +1610,7 @@ pub(crate) async fn render<S: WebState>(
                 chunk_threshold: storage.chunk_threshold(),
                 broadcast,
                 secure_member,
+                ai_change_diff,
             },
         ) {
             Ok(html) => footer.push_str(&html),
@@ -1616,6 +1741,8 @@ struct DetailFacts<'a> {
     test_plan: Option<String>,
     /// The reviewers the viewer has authority over, highlighted.
     authority: &'a [Phid],
+    /// The commits' links (`DifferentialCommitsField`).
+    commits: Option<String>,
 }
 
 /// `DifferentialReviewersView`: the reviewers' links render first, then
@@ -1713,6 +1840,7 @@ fn details_box(
     let bug_id = facts.bug_id;
     let bugzilla = facts.bugzilla.to_owned();
     let target = facts.target.clone();
+    let commits = facts.commits.clone();
     let mut details = ObjectBox::new();
     details.header = Some(Header::new("Details"));
     details.background = Some("phui-box-blue-property".to_owned());
@@ -1733,6 +1861,9 @@ fn details_box(
                     "Group Reviewers",
                     reviewers_view(resources, handles, &projects, &target, authority)?,
                 ));
+            }
+            if let Some(commits) = commits {
+                properties.push(("Commits", commits));
             }
             let bug = if bug_id == 0 {
                 "Not provided".to_owned()

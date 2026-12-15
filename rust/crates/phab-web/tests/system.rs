@@ -72,6 +72,7 @@ async fn setup() -> Option<TestDatabase> {
         "application",
         "conduit",
         "herald",
+        "cache",
     ])
     .await?;
     test_db
@@ -413,8 +414,28 @@ async fn spaces_mail_help_and_search(test_db: &TestDatabase) {
     assert!(keys.contains("<h2>Global Shortcuts</h2>"));
 
     let response = get(test_db, "/search/?query=f", ALICE).await;
-    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(response.headers()[header::LOCATION], "/feed/");
+    let response = send(
+        test_db,
+        base_config(),
+        Request::get("/search/?query=%40ROOT"),
+        ALICE,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "http://phabricator.test/p/root/"
+    );
+    let response = send(
+        test_db,
+        base_config(),
+        Request::get("/search/?query=%40nobody"),
+        ALICE,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "a fulltext search");
     let response = get(test_db, "/search/?query=D5", ALICE).await;
     assert_eq!(fallback_reason(&response), "a fulltext search");
     let response = get(test_db, "/search/", ALICE).await;
@@ -725,6 +746,43 @@ async fn small_system_pages(test_db: &TestDatabase) {
     assert_eq!(fallback_reason(&response), "an array parameter");
     let response = get(test_db, "/services/encoding/", ALICE).await;
     assert_eq!(fallback_reason(&response), "the chooser dialog");
+}
+
+/// The choosers' dialogs, to PHP's workflow.
+async fn chooser_dialogs(test_db: &TestDatabase) {
+    let workflow = |path: &'static str| {
+        send(
+            test_db,
+            base_config(),
+            Request::get(path).header(header::HOST, "phabricator.test"),
+            ALICE,
+        )
+    };
+    let response = workflow(
+        "/services/viewas/?__wflow__=true&__ajax__=true&options=source,+void&engine=source",
+    )
+    .await;
+    let status = response.status();
+    let body = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body["for (;;);".len()..]).unwrap();
+    let dialog = answer["payload"]["dialog"].as_str().unwrap();
+    assert!(
+        dialog.contains(
+            "<option value=\"\">(Use Default)</option><option selected=\"selected\" \
+             value=\"source\">View as Source</option></select>"
+        ),
+        "{dialog}"
+    );
+    let response = workflow("/services/highlight/?__wflow__=true&__ajax__=true").await;
+    let body = text(response).await;
+    assert!(body.contains("Choose Highlighting"), "{body}");
+    assert!(body.contains("Brainf*ck"), "{body}");
+    let response = workflow("/services/encoding/?__wflow__=true&__ajax__=true").await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the encodings of PHP's mbstring, which Rust doesn't list"
+    );
 }
 
 async fn robots_favicon_and_typeahead_help(test_db: &TestDatabase) {
@@ -1114,6 +1172,7 @@ async fn system_pages() {
     the_home_page_and_its_menu(&test_db).await;
     activity_logs(&test_db).await;
     small_system_pages(&test_db).await;
+    chooser_dialogs(&test_db).await;
     robots_favicon_and_typeahead_help(&test_db).await;
     daemon_logs_and_bulk_jobs(&test_db).await;
     conduit_logs_and_mail_lists(&test_db).await;

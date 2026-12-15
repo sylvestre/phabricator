@@ -23,9 +23,9 @@
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Uri};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Response};
 use phab_core::{Phid, PhidType};
 use phab_db::{DbError, rows};
 use serde_json::{Map, Value, json};
@@ -95,13 +95,17 @@ async fn revision_jump<S: WebState>(
     })
 }
 
-/// `GET /search/`.
+/// `GET /search/`: its jumps, as PHP's `AphrontRedirectResponse`.
 pub(crate) async fn search<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
-    RawQuery(raw): RawQuery,
-) -> Result<Redirect, PageError> {
+    uri: Uri,
+    headers: HeaderMap,
+) -> Result<Response, PageError> {
     viewer.require_application(&*state, APPLICATION).await?;
+    let raw = uri.query().map(str::to_owned);
+    let request = LoginRequest::new(Method::GET, uri, headers, &Bytes::new());
+    let config = state.config();
     let mut query = None;
     for (name, value) in form_urlencoded::parse(raw.unwrap_or_default().as_bytes()) {
         match name.as_ref() {
@@ -113,14 +117,40 @@ pub(crate) async fn search<S: WebState>(
         .filter(|query| !query.is_empty())
         .ok_or(PageError::Fallback("the search page"))?;
     if let Some(uri) = application_jump(&query) {
-        return Ok(Redirect::to(uri));
+        return Ok(request.redirect(config, uri));
     }
     if let Some(id) = revision_id(&query)
         && let RevisionJump::To(uri) = revision_jump(state.as_ref(), &viewer, id).await?
     {
-        return Ok(Redirect::to(&uri));
+        return Ok(request.redirect(config, &uri));
+    }
+    if is_object_name(&query)
+        && let Some(uri) = crate::datasource::object_jump(state.as_ref(), &viewer, &query).await?
+    {
+        return Ok(request.redirect(config, &uri));
     }
     Err(PageError::Fallback("a fulltext search"))
+}
+
+/// Whether only `PhabricatorMonogramDatasourceEngineExtension` might jump
+/// for `query`, to the object it names, and Rust looks the name up:
+/// `@user`, `#project`, `rCALLSIGN` and `R12`. No other extension's rule
+/// matches these (they don't start with `p`, `r`, `s` or `u` and a space,
+/// and aren't URIs).
+fn is_object_name(query: &str) -> bool {
+    let bytes = query.as_bytes();
+    if bytes.iter().any(|byte| *byte < 0x20 || *byte == 0x7f)
+        || query.contains("://")
+        || query.starts_with("//")
+    {
+        return false;
+    }
+    match bytes {
+        [b'@' | b'#', rest @ ..] => !rest.is_empty(),
+        [b'r', rest @ ..] => !rest.is_empty() && rest.iter().all(u8::is_ascii_uppercase),
+        [b'R', b'1'..=b'9', rest @ ..] => rest.iter().all(u8::is_ascii_digit),
+        _ => false,
+    }
 }
 
 /// `PhabricatorSearchApplicationSearchEngine`.
@@ -337,6 +367,11 @@ pub(crate) async fn search_post<S: WebState>(
                         "monograms of objects Rust doesn't jump to",
                     ));
                 }
+            }
+        } else if is_object_name(&query) {
+            let jump = crate::datasource::object_jump(state, &viewer, &query).await?;
+            if let Some(uri) = jump {
+                return Ok(form.redirect(state.config(), &uri));
             }
         } else if might_jump(&query) {
             return Err(PageError::Fallback("searches which might be jumps"));
@@ -687,6 +722,16 @@ mod tests {
         assert_eq!(revision_id("d3"), Some(3));
         assert_eq!(revision_id("D0"), None);
         assert_eq!(revision_id("D1a"), None);
+    }
+
+    #[test]
+    fn object_names() {
+        for query in ["@alice", "#tag", "rABC", "R12", "@", "#"] {
+            assert_eq!(is_object_name(query), query.len() > 1, "{query}");
+        }
+        for query in ["rABC1", "R0", "R1a", "r", "@a\tb", "@x://y", "D12", "p foo"] {
+            assert!(!is_object_name(query), "{query}");
+        }
     }
 
     #[test]

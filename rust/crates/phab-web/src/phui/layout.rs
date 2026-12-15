@@ -53,6 +53,23 @@ pub(crate) fn info_view_icon_flush(
     body: Option<&str>,
     flush: bool,
 ) -> String {
+    info_view_icon_view(
+        resources,
+        (severity, flush),
+        title,
+        body,
+        &TagView::default(),
+    )
+}
+
+/// [`info_view_icon_flush()`] with the view's own classes (`addClass()`).
+pub(crate) fn info_view_icon_view(
+    resources: &mut Resources,
+    (severity, flush): (&str, bool),
+    title: Option<&str>,
+    body: Option<&str>,
+    view: &TagView,
+) -> String {
     let icon = match severity {
         "error" => Some("fa-exclamation-circle"),
         "warning" => Some("fa-exclamation-triangle"),
@@ -68,7 +85,7 @@ pub(crate) fn info_view_icon_flush(
     if icon.is_some() {
         class.push_str(" phui-info-has-icon");
     }
-    TagView::default().render_lazy(
+    view.render_lazy(
         resources,
         "div",
         Attrs::new()

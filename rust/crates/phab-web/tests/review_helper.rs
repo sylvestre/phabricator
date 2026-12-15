@@ -325,14 +325,30 @@ async fn reviews_are_requested_like_php() {
     let response = get(
         &test_db,
         &ok,
-        "/reviewhelper/request/1/?__ajax__=1",
+        "/reviewhelper/request/9/?__ajax__=1",
         "alice",
     )
     .await;
-    assert_eq!(fallback(&response), Some("a workflow request"));
+    assert_eq!(
+        fallback(&response),
+        Some("workflow requests PHP answers with an error")
+    );
     let response = get(&test_db, &ok, "/reviewhelper/request/9/", "alice").await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(taken(&recorded), []);
+
+    // PHP's workflow asks once and gets the dialog as JSON.
+    let response = get(
+        &test_db,
+        &ok,
+        "/reviewhelper/request/1/?__ajax__=1&__wflow__=true",
+        "alice",
+    )
+    .await;
+    let body = text(response).await;
+    assert!(body.starts_with("for (;;);"), "{body}");
+    assert!(body.contains("Queued"), "{body}");
+    assert_eq!(taken(&recorded).len(), 1);
 
     // The service's refusal, a list, and no service.
     let refused = format!("{base}/status/422/");

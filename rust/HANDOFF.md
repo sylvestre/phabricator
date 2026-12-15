@@ -1,0 +1,75 @@
+# Fabrique: where the port stands (handoff, 2026-12-15)
+
+Written when the work moved to another machine. This page covers the state of the branch, the unfinished work and how to resume. `RUST_PORT_STATUS.md` (root) has the full history; `rust/PORT_INVENTORY.md` has the per-route status.
+
+## Branch and tags
+
+- `rust-port` on the `sylvestre` fork is the integration tip. Push only to `sylvestre`.
+- Every merged step has an annotated tag `fabrique-YYYYMMDD.N`. The last is `fabrique-20261215.20`: the revision page (commits, landed transactions, Mozilla's AI box, removed comments) and the diff page's moves.
+- The commit after that tag makes the parity scripts dump with `--default-character-set=utf8mb4`. It has not been through a full parity run yet (see below).
+
+## Verified state
+
+- **Last full parity run** at `c7b75556e8`, on three fresh copies:
+  - `writes/`: 846 same / 107 left to PHP / 0 DIFFERENT (953 scenarios)
+  - `web-writes/`: 1043 / 433 / 0 (1476 scenarios)
+- **Merged since that run** (tags .16–.20): Projects/transactions/home/settings, Herald/Conduit console/small apps, Files/Diffusion/dashboards, auth/login/search/mail, revision page.
+  - Each agent's own full run on its branch had 0 DIFFERENT.
+  - Each merge passed `test-nginx-routing.sh` (0 non-ok) and workspace clippy `-D warnings`.
+  - A full run of the merged tree was started and interrupted. **Run it first on the new machine.**
+- **Dev stack** was rebuilt at `c7b75556e8`. Every Conduit method is served by Rust (empty `PHAB_SHADOW_METHODS`). `phab-replay` gave alice 976 ok / 112 answered 421 / 0 different, admin 988 / 100 / 0.
+  - Production keeps its own shadow list (DEPLOY.md). Don't change production without the user.
+- **Inventory**:
+  - Web routes: 70 Rust / 242 partial / 4 ported, not routed / 56 not ported (372).
+  - Conduit: 41 Rust / 76 shadowed in production / 1 ported, not routed / 2 not ported (120).
+
+## Unfinished work (WIP branches on the fork, unverified)
+
+Three agents were stopped mid-work. Their committed steps plus a final "WIP (unverified)" commit of their uncommitted changes are pushed. Each needs its checks finished before merging into `rust-port`.
+
+| Branch | Based on | State |
+|---|---|---|
+| `wip/webhooks-daemons-spaces` | `afb006777e` | 4 real commits: Herald webhook pages, daemon console/daemon/task pages, space create/edit forms (GET), subscriber dialogs as JX.Workflow. The WIP commit has doc and page-compare changes. Its full parity run was interrupted. Needs a merge of `rust-port`, `parity-all`, and a `RUST_PORT_STATUS.md` section. |
+| `wip/mail-auth-admin` | `5d7913eced` | Only the WIP commit: mail pages (`system/mail_page.rs`), auth admin page tests, phui changes. Not built or tested. |
+| `wip/conduit-write-fallbacks` | `5153c06fc3` | Only the WIP commit: fewer 421s in Conduit writes (dashboard, Differential inlines, Diffusion repository/URI edits, Harbormaster plans, projects, Review Helper), corpora extended. Not verified. The goal is fewer than 107 writes "left to PHP" with 0 DIFFERENT. |
+
+## Next steps
+
+1. Full parity run of `rust-port`'s tip. This also checks the utf8mb4 dump change.
+2. Finish and merge the three WIP branches. Merge `rust-port` into each first, because the docs conflict and the code may too.
+3. Rebuild the dev stack at the new tip and run `phab-replay` as alice and admin.
+4. Remaining areas:
+   - drafts with builds (`loadImpactfulBuilds()`);
+   - auth admin and mail;
+   - the many "partial" routes' fallbacks (the 433 web-write and 107 write scenarios left to PHP).
+   - `/config/` is skipped (to be replaced by a CLI).
+   - MFA, passwords, OAuth, one-time tokens and `conduit.connect`/`getcertificate` stay in PHP by rule.
+
+## Open items for the user
+
+- **D9115 on the shared dev DB.** The comment row `differential_transaction_comment` id 38 lost its emoji in an old 3-byte `mysqldump`; the remarkup cache still has it. A one-row fix was proposed (run with `mysql --default-character-set=utf8mb4`) and not applied:
+  `UPDATE phabricator_differential.differential_transaction_comment SET content = CONCAT(LEFT(content, CHAR_LENGTH(content)-1), CONVERT(0xF09F998F USING utf8mb4)) WHERE phid='PHID-XCMT-tb5zizhiqvfxru3jy7nt' AND content LIKE '%completely ?'`
+- **Security questions** for the review team, not the user, are in `rust/SECURITY_REVIEW.md`, in the "Ajouts du …" sections. The latest:
+  - empowering a user without MFA when the viewer has no factor;
+  - saved-query writes' CSRF;
+  - typeahead and jump visibility;
+  - the file attach dialog routed to Rust;
+  - removed comments' edit policy.
+- Review Helper's successful-answer path is only covered by Rust tests with a fake service (`reviewhelper.url` must be https).
+
+## How the work was run
+
+- One integration worktree. Agents worked in their own git worktrees, each on a disjoint area, up to three at a time.
+- Each agent made its own tmpfs copies of the dev stack with `rust/scripts/parity-copy.sh create fabNN --dump …`, and its own tmpfs test MySQL with 8 GB (3 GB crashed). The shared `phab-rust-test-mysql` is slow (thousands of leaked `phabtest*` schemas); don't scan its `information_schema`.
+- Builds: `export RUSTC_WRAPPER=sccache CARGO_INCREMENTAL=0 SCCACHE_CACHE_SIZE=40G CARGO_BUILD_JOBS=4`.
+- Before each push: `bash rust/scripts/test-nginx-routing.sh | grep -vc '^ok '` prints 0, and `cargo clippy -q --workspace --all-targets -- -D warnings` is clean.
+- Full run: `rust/scripts/parity-copy.sh dump /tmp/parity-dumps/X.sql`, create three copies from it, then `rust/scripts/parity-all.sh fabA fabB fabC`. Verdicts must equal scenarios.
+  - Known PHP races: `writes/herald-actions`, and `writes/create-alice` (`races` note). Rerun a single DIFFERENT once.
+  - Run nothing else on the copies during a run.
+  - Ajax corpora: `ajax-compare.py` per file. `dashboard-panels` needs `seed-dev-dashboards.php` on the copy.
+- Inventory conflicts: keep both sides' rows, then recount with
+  `grep -oP '^\| \`/.*?\` \| \`[^\`]*\`(?: \(.*?\))? \| \K(Rust|partial|ported, not routed|not ported)(?= \|)' rust/PORT_INVENTORY.md | sort | uniq -c`
+  and fix the "| Web routes |" totals line.
+- Dev stack rebuild, from the dev checkout:
+  `TS_NAME=phab-rust-1 TS_TAILNET=tail153c3.ts.net docker compose -f docker-compose.yml -f rust/docker-compose.rust.yml -f rust/docker-compose.tailscale.yml up -d --build phab-rust`
+  then `docker exec phabricator-phabricator.test-1 nginx -s reload`.

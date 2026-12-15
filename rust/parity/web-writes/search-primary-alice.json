@@ -232,7 +232,7 @@
   }
  },
  {
-  "name": "web: alice jumps to a user (left to PHP)",
+  "name": "web: alice jumps to a user",
   "path": "/search/",
   "fields": {
    "search:primary": "true",
@@ -240,6 +240,110 @@
    "search:application": "",
    "query": "@bob"
   }
+ },
+ {
+  "name": "web: alice jumps to a user, in capitals",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "@BOB"
+  }
+ },
+ {
+  "name": "web: alice searches a user who doesn't exist (a fulltext search)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "@nobody-here"
+  }
+ },
+ {
+  "name": "web: alice jumps to a project",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "#android-reviewers"
+  }
+ },
+ {
+  "name": "web: alice searches a hashtag no project has (a fulltext search)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "#parity-no-such-tag"
+  }
+ },
+ {
+  "name": "web: alice jumps to rVCT",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "rVCT"
+  }
+ },
+ {
+  "name": "web: alice jumps to R2",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "R2"
+  }
+ },
+ {
+  "name": "web: alice searches R99, which doesn't exist (a fulltext search)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "R99"
+  }
+ },
+ {
+  "name": "web: alice searches rNOPE, which doesn't exist (a fulltext search)",
+  "path": "/search/",
+  "fields": {
+   "search:primary": "true",
+   "search:scope": "all",
+   "search:application": "",
+   "query": "rNOPE"
+  }
+ },
+ {
+  "name": "web: alice jumps to a user from the search URI (GET)",
+  "path": "/search/?query=%40bob",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice jumps to R2 from the search URI (GET)",
+  "path": "/search/?query=R2",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice jumps to the feed from the search URI (GET)",
+  "path": "/search/?query=f",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice jumps to D1 from the search URI (GET)",
+  "path": "/search/?query=D1",
+  "method": "GET",
+  "fields": {}
  },
  {
   "name": "web: alice jumps to a profile (left to PHP)",

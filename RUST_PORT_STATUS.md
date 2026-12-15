@@ -5147,3 +5147,110 @@ DIFFERENT (953, verdicts == scenarios), `parity/web-writes/` 1058 / 434 / 0 (149
 scenarios). `cargo test -p phab-web` with MySQL (611 passed), workspace clippy `-D warnings`,
 `cargo +nightly fmt --check`, `test-nginx-routing.sh` (416 ok). PORT_INVENTORY totals: web routes
 69 Rust / 243 partial / 4 ported, not routed / 56 not ported (372); Conduit unchanged.
+
+## 2026-12-22 (auth, login, search and mail)
+
+The Search, Services and Review Helper routes `PORT_INVENTORY.md` listed as partial, the most used
+first, each step committed once its tests and comparisons showed no difference:
+
+- **Saved queries' forms and dialogs in PHP's markup** (`saved_query_pages.rs`, `saved_queries.rs`):
+  the Save Query and Edit Saved Query pages in the Phabricator style, and the dialogs deleting,
+  disabling, enabling and pinning queries, as pages and as PHP's JSON to `JX.Workflow`, with PHP's
+  redirect JSON after their posts. Workflow posts without `__dialog__` and PHP's errors to workflow
+  requests go to PHP.
+- **The header search's typeahead** (`PhabricatorSearchDatasource`, `datasource.rs`, routed in
+  nginx): repositories, symbols, applications, the object a name names, users (with their handles)
+  and projects, as PHP's composite browses them, overfetch of composite children included. Names
+  are lowercased as `mb_strtolower()` for the Latin, Greek and Cyrillic blocks (checked against PHP
+  8.4's); other scripts, profile images PHP hasn't cached and names of objects Rust doesn't look up
+  go to PHP. `find_symbols::symbol_path()` is shared with Diffusion (small, additive).
+- **Review Helper's dialogs in PHP's markup** (`review_helper.rs`): the answer, the errors and the
+  closed revision's warning, as JSON to `JX.Workflow` and as dialog pages. Fix: in the Phabricator
+  style, Rust asked the service and then fell back to PHP, which asked again; everything that can
+  fall back is now checked before the request. Policy exceptions and PHP's 404 to workflow requests
+  go to PHP.
+- **The highlighting and document engine choosers** (`system/services.rs`): their dialogs as JSON
+  to `JX.Workflow` and as pages. The encoding chooser lists PHP's `mb_list_encodings()`, which
+  depends on PHP's build, so it stays with PHP, as does a configured `pygments.dropdown-choices`.
+- **The search's jumps to named objects** (`system/search.rs`, `datasource::object_jump()`):
+  `@user`, `#project`, `rCALLSIGN` and `R12` jump to the object when the viewer can see it, and
+  otherwise run a fulltext search, as PHP does. This works from the header's post and from
+  `GET /search/?query=`. `GET` jumps now return PHP's 302 to the absolute URI (they returned a
+  relative 303 before).
+
+Left to PHP, recorded in `SECURITY_REVIEW.md`: everything that verifies MFA, hashes passwords,
+exchanges OAuth tokens or spends one-time tokens (MFA enrollment and challenges, `/login/email/`,
+`/auth/password/`, account link and refresh), the admin pages for auth providers, MFA providers
+and auth messages, SSH keys (no hosting), and the Phabricator-style Mail pages.
+
+New corpora: `parity/web-writes/saved-query-pages.json` (22: 21 same, 1 left to PHP),
+`saved-query-pages-alice.json` (15: 13 / 2), `services-dialogs.json` (15: 13 / 2),
+`services-dialogs-alice.json` (9 / 0), `parity/ajax/search-typeahead.json` (44: 40 / 4, as alice
+and admin). Extended: `review-helper-alice.json` (15: 12 / 3), `search-primary-alice.json` (42:
+34 / 8), `parity/ajax/system-services.json` (6 / 1).
+
+Verified on fresh copies `fab30`, `fab31`, `fab32` (dump of the shared stack of 2026-12-15):
+`parity-all.sh` over every corpus (165): `parity/writes/` 846 same / 107 left to PHP / 0 DIFFERENT
+(953, verdicts == scenarios), `parity/web-writes/` 1122 / 438 / 0 (1560, verdicts == scenarios).
+`cargo test -p phab-web -p phab-app-diffusion` with MySQL (all passed), workspace clippy
+`-D warnings`, `cargo +nightly fmt --check`, `test-nginx-routing.sh` (all ok). PORT_INVENTORY
+totals are unchanged (the routes stay partial): web routes 69 Rust / 242 partial / 5 ported, not
+routed / 56 not ported; Conduit 41 / 76 / – / 1 / 2.
+
+## 2026-12-22 (revision page: commits, AI box and remaining cases)
+
+The revision page cases which still went to PHP, in PHP's markup for the Phabricator style:
+
+- **Landed revisions** (`revision_view/mod.rs`, `timeline.rs`): the "Commits" property
+  (`DifferentialCommitsField`, the commits' handles rendered before the curtain as PHP's eager
+  `renderHandleList()`, so the metadata IDs follow), and the transactions of landed revisions:
+  "Closed by commit ... (authored by ..., committed by ...)" from the commit's identities, with the
+  "Explain Why" link when the transaction keeps the commit message's match data
+  (`revisionMatchData`), "... closed this revision." when the viewer
+  can't see the commit, the automatic update ("This revision was automatically updated to reflect
+  the committed changes."), "not accepted when it landed" and "landed with ongoing or failed
+  builds" (strength 400, pink), commit and mention edges, and inline comments marked done or not
+  done (with PHP's translation quirks; the author's own done comments don't count). Identities
+  (`RIDT`) and Diffusion render as PHP's handles, with the default avatar for non-users. D7 and
+  the 19 `workers/update-after-commit` scenarios' pages are the same.
+- **Mozilla's AI change box** on D3–D6 (`revision_view/ai_box.rs`, new): `DifferentialAIChangeView`
+  in its info view, with the confidence tag, the details and the approval; its style comes from
+  moz-extensions' Celerity map, which `celerity.rs` now reads as a second source (rendered after
+  Phabricator's, as `CelerityStaticResourceResponse` groups them). The comment form gets "Approve AI
+  Change" and its checkbox. Boxes with a comparison button (`baseDiffID`) and approvers who aren't
+  users go to PHP.
+- **D54**: the history's base commit links to Diffusion when the viewer can see the commit.
+- **Removed comments**: "This comment was removed by ..." with the trash icon and no actions; the
+  transaction's edit policy, which the removal sets to the remover, is accepted only there.
+  Removed or deleted inline comments, which only hand-made requests make, go to PHP.
+- **Diff 9** (`/differential/diff/9/`): files moved or copied within their directory show their
+  old name under the new one in the table of contents (`newTreeVector()` pairs the file names; the
+  edit string is a single substitution). Other moves, copy sources and multicopies, and moves on
+  the revision page (whose comparisons match changesets across diffs), go to PHP.
+
+Left to PHP: drafts with builds (no draft has a buildable in the corpus; it needs
+`loadImpactfulBuilds()` with the build plans' "Hold Drafts" behavior and the builds' handles). A
+draft can't have the reviewers' warning: `DifferentialReviewersField` only warns on revisions
+needing review, so "several revision warnings" never happens for drafts.
+
+**D9115**: the row is wrong, not the cache. `differential_transaction_comment` 38
+(`PHID-XCMT-tb5zizhiqvfxru3jy7nt`) ends with `?` (0x3F) on the shared dev DB and on every copy;
+`cache_markupcache` 236 (`XCMT:PHID-XCMT-tb5zizhiqvfxru3jy7nt@22@...`), written by PHP at import
+time (2026-12-02 15:16), holds 🙏 (`F0 9F 99 8F`). The import wrote the emoji; a later dump and
+restore lost it: MySQL 5.7's `mysqldump` writes `SET NAMES utf8` (3 bytes) by default, and
+4-byte characters become `?`. No comment row in the dev DB holds a 4-byte character any more.
+Fix, not applied here: `--default-character-set=utf8mb4` on the `mysqldump` calls of
+`write-parity.py` (`dump()`, `dump_tables()`) and `parity-copy.sh dump`; then, on the shared DB,
+with `mysql --default-character-set=utf8mb4`:
+`UPDATE phabricator_differential.differential_transaction_comment SET content =
+CONCAT(LEFT(content, CHAR_LENGTH(content) - 1), CONVERT(0xF09F998F USING utf8mb4)) WHERE phid =
+'PHID-XCMT-tb5zizhiqvfxru3jy7nt' AND content LIKE '%completely ?'`. On a copy this makes D9115
+the same for alice and admin.
+
+`page-compare.py --style phabricator` on a copy, over D1–D7, D50–D54, D9101, D9104, D9112–D9161
+and `/differential/diff/9/`: alice 64 same, admin 64 same, every page served by Rust; the only
+DIFFERENT page is D9115 for both (the row above). `parity-all.sh fab20 fab21 fab22`:
+`parity/writes/` 846 / 107 / 0 (953 scenarios, verdicts == scenarios), `parity/web-writes/`
+1043 / 433 / 0 (1476 scenarios, verdicts == scenarios). `phab-web`, `phab-server` and `phab-db`
+tests with MySQL pass; `cargo +nightly fmt` and `cargo clippy --workspace --all-targets
+--all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok.
