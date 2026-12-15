@@ -159,11 +159,22 @@ answer PHP's workflow requests (`JX.Workflow`) with PHP's JSON
 (`project_edit_page::answer()`, through `workflow.rs`). Description and
 policy changes, the edit form of subprojects, parents and archived
 projects, other pictures and creating subprojects and milestones go to PHP.
-So do the edit forms of panels and portals (`/dashboard/panel/edit/N/`,
-`/portal/edit/N/`: the name) and archiving panels and dashboards
+So do the edit forms of panels and portals (`/dashboard/panel/edit/N/`:
+the name, a text panel's text and the policies Rust sets; `/portal/edit/N/`:
+the name), the create forms of dashboards and of text and tab panels
+(`/dashboard/edit/`, `/dashboard/panel/edit/?panelType=`, on a dashboard
+with `contextPHID`), query panels installed from a search
+(`/dashboard/panel/install/<engine>/<query>/`: the dialog's post, the
+dialog stays PHP's) and archiving panels and dashboards
 (`/dashboard/panel/archive/N/`, `/dashboard/archive/N/`), through the
 Rust dashboard editor with a web content source
-(`crates/phab-web/src/dashboards/edit.rs`); they aren't routed yet.
+(`crates/phab-web/src/dashboards/edit.rs`,
+`phab_app_dashboard::edit::{create, install_query_panel}`). The dialogs
+of the dashboard controllers answer JX.Workflow as PHP does
+(`dashboards/dialogs.rs`, through `workflow.rs`), and so do the portal
+menus (`profile_menu/`). Scenarios: `parity/web-writes/dashboard-create.json`,
+`dashboard-panel-install.json` (and `-alice.json`) and
+`dashboard-workflows.json`.
 So does the edit form of Git commits (`/diffusion/commit/edit/N/`:
 auditors, tags and subscribers), through the Rust `diffusion.commit.edit`
 editor with a web content source (`crates/phab-web/src/diffusion/commit_edit.rs`);

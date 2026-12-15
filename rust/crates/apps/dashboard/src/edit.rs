@@ -66,8 +66,8 @@ pub enum Change {
     PanelArchived(bool),
     /// Sets the status of a dashboard: `active` or `archived`.
     DashboardStatus(&'static str),
-    /// The fields of the dashboard edit form which Rust writes: the name,
-    /// the icon and the layout mode, each a transaction when it changes.
+    /// The fields of the dashboard edit form: the name, the icon, the
+    /// layout mode and the policies, each a transaction when it changes.
     Dashboard {
         /// `dashboard:name`.
         name: String,
@@ -75,6 +75,18 @@ pub enum Change {
         icon: String,
         /// `dashboard:layoutmode`.
         layout: String,
+        /// `core:view-policy` and `core:edit-policy`.
+        policies: Policies,
+    },
+    /// The fields of the panel edit form: the name, a text panel's text
+    /// and the policies, each a transaction when it changes.
+    Panel {
+        /// `dashpanel:name`.
+        name: String,
+        /// `text.text`, for text panels.
+        text: Option<String>,
+        /// `core:view-policy` and `core:edit-policy`.
+        policies: Policies,
     },
     /// Sets the panels of a dashboard (`panels`): the list of panel
     /// specifications `PhabricatorDashboardPanelRefList::toDictionary()`
@@ -83,6 +95,102 @@ pub enum Change {
     /// Sets the tabs of a tab panel (`tabs.tabs`), encoded as PHP encodes
     /// the array.
     PanelTabs(Value),
+}
+
+/// The view and edit policies a form posts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Policies {
+    /// `policy.view`.
+    pub view: String,
+    /// `policy.edit`.
+    pub edit: String,
+}
+
+/// Whether Rust sets `policy` from a form: all users, the actor alone,
+/// or the administrators when the actor is one. The actor keeps seeing
+/// and editing the object with any of them, which PHP's validation
+/// checks; other policies (projects, custom policies, public) are left
+/// to PHP.
+pub fn is_settable_policy(policy: &str, actor: &phab_policy::Viewer) -> bool {
+    policy == "users"
+        || (policy == "admin" && actor.is_admin)
+        || actor
+            .phid
+            .as_ref()
+            .is_some_and(|phid| phid.as_str() == policy)
+}
+
+/// The policies a form changes which Rust doesn't set.
+fn check_policies(
+    request: &ApiRequest<'_>,
+    object: &Edited,
+    policies: &Policies,
+) -> Result<(), MethodError> {
+    let changed = [
+        (object.view_policy.as_str(), policies.view.as_str()),
+        (object.edit_policy.as_str(), policies.edit.as_str()),
+    ];
+    for (old, new) in changed {
+        if old != new && !is_settable_policy(new, &request.viewer) {
+            return Err(unsupported("policies Rust doesn't set"));
+        }
+    }
+    Ok(())
+}
+
+/// The policy transactions of a form, from `object`'s policies.
+fn policy_transactions(
+    kind: &Kind,
+    object: &Edited,
+    policies: Policies,
+) -> Vec<(Planned, &'static str, ColumnValue)> {
+    vec![
+        (
+            Planned::new(
+                kind.phid_type,
+                "core:view-policy",
+                (json!(object.view_policy), json!(policies.view)),
+            ),
+            "viewPolicy",
+            ColumnValue::Text(policies.view),
+        ),
+        (
+            Planned::new(
+                kind.phid_type,
+                "core:edit-policy",
+                (json!(object.edit_policy), json!(policies.edit)),
+            ),
+            "editPolicy",
+            ColumnValue::Text(policies.edit),
+        ),
+    ]
+}
+
+/// `text.text`'s metadata: the remarkup control's, which the forms post
+/// empty (`{}`, an empty array once PHP decodes it).
+fn remarkup_metadata(planned: &mut Planned) {
+    planned
+        .metadata
+        .insert("remarkup.control".to_owned(), json!([]));
+}
+
+/// Whether `text` is remarkup without references: PHP's editor records
+/// the objects and users a text mentions and the files it embeds (edges,
+/// attachments), which Rust doesn't, so texts which might have any (an
+/// `@`, `{`, `#`, `/`, or a letter followed by a digit, as monograms
+/// are) are left to PHP.
+pub fn is_plain_remarkup(text: &str) -> bool {
+    let mut previous: Option<char> = None;
+    for character in text.chars() {
+        if matches!(character, '@' | '{' | '#' | '/') {
+            return false;
+        }
+        if character.is_ascii_digit() && previous.is_some_and(char::is_alphabetic) {
+            return false;
+        }
+        previous = Some(character);
+    }
+    true
 }
 
 /// What differs between panels, portals and dashboards.
@@ -341,6 +449,7 @@ fn check_panel_list(config: &Value, panels: &Value) -> Result<(), MethodError> {
 
 /// The transactions of `change` on `object`, each with the column it sets
 /// and its value, in the order of PHP's fields.
+#[expect(clippy::too_many_lines, reason = "one arm per change, in PHP's order")]
 fn plan(
     kind: &Kind,
     object: &Edited,
@@ -376,7 +485,12 @@ fn plan(
             );
             one(planned, "status", ColumnValue::Text(status.to_owned()))
         }
-        Change::Dashboard { name, icon, layout } if kind.phid_type == DASHBOARD => {
+        Change::Dashboard {
+            name,
+            icon,
+            layout,
+            policies,
+        } if kind.phid_type == DASHBOARD => {
             let errors = name_errors(kind, &name);
             if !errors.is_empty() {
                 return Err(edit::validation_error(&errors));
@@ -389,7 +503,7 @@ fn plan(
                 return Err(unsupported("unknown layout modes"));
             }
             let old_icon = object.icon.clone().unwrap_or_default();
-            Ok(vec![
+            Ok([
                 (
                     Planned::new(
                         kind.phid_type,
@@ -417,7 +531,51 @@ fn plan(
                     kind.serialized,
                     with_key(object, "layoutMode", json!(layout))?,
                 ),
-            ])
+            ]
+            .into_iter()
+            .chain(policy_transactions(kind, object, policies))
+            .collect())
+        }
+        Change::Panel {
+            name,
+            text,
+            policies,
+        } if kind.phid_type == PANEL => {
+            let errors = name_errors(kind, &name);
+            if !errors.is_empty() {
+                return Err(edit::validation_error(&errors));
+            }
+            let mut planned = vec![(
+                Planned::new(
+                    kind.phid_type,
+                    "dashpanel:name",
+                    (json!(object.name), json!(name)),
+                ),
+                "name",
+                ColumnValue::Text(name),
+            )];
+            if let Some(text) = text {
+                if !is_plain_remarkup(&text) {
+                    return Err(unsupported("texts with references"));
+                }
+                let old = raw_map(&object.serialized)?
+                    .get("text")
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                let mut xaction = Planned::new(
+                    kind.phid_type,
+                    "text.text",
+                    (php::round_trip(&old), json!(text)),
+                );
+                remarkup_metadata(&mut xaction);
+                planned.push((
+                    xaction,
+                    kind.serialized,
+                    with_key(object, "text", json!(text))?,
+                ));
+            }
+            planned.extend(policy_transactions(kind, object, policies));
+            Ok(planned)
         }
         Change::DashboardPanels(panels) if kind.phid_type == DASHBOARD => {
             check_panel_list(&object.serialized, &panels)?;
@@ -508,10 +666,430 @@ pub async fn apply(
     edit::require_writes(request)?;
     let actor = edit::actor(request)?;
     let object = load(request, kind, identifier).await?;
-    if let Change::DashboardPanels(panels) = &change {
-        check_added_panels(request, &object, panels).await?;
+    match &change {
+        Change::DashboardPanels(panels) => check_added_panels(request, &object, panels).await?,
+        Change::Dashboard { policies, .. } | Change::Panel { policies, .. } => {
+            check_policies(request, &object, policies)?;
+        }
+        _ => {}
     }
     write(request, (kind, object), change, (actor, source)).await
+}
+
+/// Whether `panels` would be written as the dashboard `identifier`'s
+/// panel list by [`apply()`], but for the panels it adds (which must be
+/// panels the actor sees): a check before a write which a panel list
+/// follows, like a new panel's.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`] for what [`apply()`] leaves to PHP.
+pub async fn check_panels(
+    request: &ApiRequest<'_>,
+    identifier: Identifier,
+    panels: &Value,
+) -> Result<(), MethodError> {
+    let object = load(request, &DASHBOARDS, identifier).await?;
+    check_panel_list(&object.serialized, panels)?;
+    raw_map(&object.serialized)?;
+    Ok(())
+}
+
+/// What a new panel holds, by type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NewPanelType {
+    /// A text panel and its text (`text.text`).
+    Text(String),
+    /// A tab panel, without tabs.
+    Tabs,
+}
+
+impl NewPanelType {
+    /// `getPanelTypeKey()`.
+    fn key(&self) -> &'static str {
+        match self {
+            Self::Text(_) => "text",
+            Self::Tabs => "tabs",
+        }
+    }
+}
+
+/// An object the create forms of the edit engines make.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NewObject {
+    /// `PhabricatorDashboard::initializeNewDashboard()` and the dashboard
+    /// edit form's fields.
+    Dashboard {
+        /// `dashboard:name`.
+        name: String,
+        /// `dashboard:icon`.
+        icon: String,
+        /// `dashboard:layoutmode`.
+        layout: String,
+        /// `core:view-policy` and `core:edit-policy`.
+        policies: Policies,
+    },
+    /// `PhabricatorDashboardPanel::initializeNewPanel()` of a type and the
+    /// panel edit form's fields.
+    Panel {
+        /// `dashpanel:name`.
+        name: String,
+        /// The panel type, and its fields.
+        panel_type: NewPanelType,
+        /// `core:view-policy` and `core:edit-policy`.
+        policies: Policies,
+    },
+}
+
+/// A creation transaction: `core.default` when the field's value is the
+/// one the form started with, then `core.create`, as the edit engine and
+/// the editor set them.
+fn created(mut planned: Planned, is_default: bool) -> Planned {
+    if is_default {
+        planned
+            .metadata
+            .insert("core.default".to_owned(), json!(true));
+    }
+    planned
+        .metadata
+        .insert("core.create".to_owned(), json!(true));
+    planned
+}
+
+/// Creates `new` as `PhabricatorEditEngine::buildEditResponse()` does on
+/// a create form's post: the object's row, its `core:create` transaction
+/// and the transactions of the fields with an effect (each marked
+/// `core.create`, and `core.default` when the field kept the form's
+/// initial value), saved by the object's editor with the content source
+/// `source`, and the publish task. Returns the new object's ID and PHID.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`], before anything is written, for what is
+/// left to PHP (policies Rust doesn't set, texts with references, unknown
+/// layout modes), and PHP's validation errors.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the transactions of each object type, in order"
+)]
+pub async fn create(
+    request: &ApiRequest<'_>,
+    new: NewObject,
+    source: &'static str,
+) -> Result<(i64, Phid), MethodError> {
+    edit::require_writes(request)?;
+    let actor = edit::actor(request)?;
+    let most_open = if request.context.config.allow_public() {
+        "public"
+    } else {
+        "users"
+    };
+    let (kind, name, policies) = match &new {
+        NewObject::Dashboard { name, policies, .. } => (&DASHBOARDS, name, policies),
+        NewObject::Panel { name, policies, .. } => (&PANELS, name, policies),
+    };
+    let errors = name_errors(kind, name);
+    if !errors.is_empty() {
+        return Err(edit::validation_error(&errors));
+    }
+    for policy in [&policies.view, &policies.edit] {
+        if !is_settable_policy(policy, &request.viewer) {
+            return Err(unsupported("policies Rust doesn't set"));
+        }
+    }
+    let policy_transactions = |phid_type| {
+        [
+            created(
+                Planned::new(
+                    phid_type,
+                    "core:view-policy",
+                    (Value::Null, json!(policies.view)),
+                ),
+                policies.view == most_open,
+            ),
+            created(
+                Planned::new(
+                    phid_type,
+                    "core:edit-policy",
+                    (Value::Null, json!(policies.edit)),
+                ),
+                policies.edit == actor,
+            ),
+        ]
+    };
+    let create = |phid_type| {
+        created(
+            Planned::new(phid_type, "core:create", (Value::Null, Value::Null)),
+            false,
+        )
+    };
+    let named = |phid_type, name_type| {
+        created(
+            Planned::new(phid_type, name_type, (json!(""), json!(name))),
+            false,
+        )
+    };
+
+    let database = &request.context.database;
+    let phid = Phid::generate(kind.phid_type, None);
+    let now = request.now;
+    let table = database.table("dashboard", kind.table);
+    let insert_sql = match &new {
+        NewObject::Dashboard { .. } => format!(
+            "INSERT INTO {table} (phid, name, layoutConfig, viewPolicy, editPolicy, \
+             dateCreated, dateModified, status, authorPHID, icon) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)"
+        ),
+        NewObject::Panel { .. } => format!(
+            "INSERT INTO {table} (phid, name, panelType, viewPolicy, editPolicy, \
+             isArchived, properties, dateCreated, dateModified, authorPHID) \
+             VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)"
+        ),
+    };
+    let (transactions, insert) = match &new {
+        NewObject::Dashboard { icon, layout, .. } => {
+            if !LAYOUT_MODES.contains(&layout.as_str()) {
+                return Err(unsupported("unknown layout modes"));
+            }
+            let mut transactions = vec![create(DASHBOARD), named(DASHBOARD, "dashboard:name")];
+            // `initializeNewDashboard()`'s icon: the same icon has no
+            // effect.
+            if icon != "fa-dashboard" {
+                transactions.push(created(
+                    Planned::new(
+                        DASHBOARD,
+                        "dashboard:icon",
+                        (json!("fa-dashboard"), json!(icon)),
+                    ),
+                    false,
+                ));
+            }
+            transactions.push(created(
+                Planned::new(
+                    DASHBOARD,
+                    "dashboard:layoutmode",
+                    (Value::Null, json!(layout)),
+                ),
+                false,
+            ));
+            transactions.extend(policy_transactions(DASHBOARD));
+            let layout_config = php::json_encode(&json!({ "layoutMode": layout }));
+            let insert = phab_db::sqlx::query(&insert_sql)
+                .bind(phid.as_str().to_owned())
+                .bind(name.clone())
+                .bind(layout_config)
+                .bind(policies.view.clone())
+                .bind(policies.edit.clone())
+                .bind(now)
+                .bind(now)
+                .bind(actor.clone())
+                .bind(icon.clone());
+            (transactions, insert)
+        }
+        NewObject::Panel { panel_type, .. } => {
+            let mut transactions = vec![create(PANEL), named(PANEL, "dashpanel:name")];
+            let properties = match panel_type {
+                NewPanelType::Text(text) => {
+                    if !is_plain_remarkup(text) {
+                        return Err(unsupported("texts with references"));
+                    }
+                    let mut xaction = Planned::new(PANEL, "text.text", (Value::Null, json!(text)));
+                    remarkup_metadata(&mut xaction);
+                    // The form starts with an empty text.
+                    transactions.push(created(xaction, text.is_empty()));
+                    json!({ "text": text })
+                }
+                NewPanelType::Tabs => json!([]),
+            };
+            transactions.extend(policy_transactions(PANEL));
+            let insert = phab_db::sqlx::query(&insert_sql)
+                .bind(phid.as_str().to_owned())
+                .bind(name.clone())
+                .bind(panel_type.key())
+                .bind(policies.view.clone())
+                .bind(policies.edit.clone())
+                .bind(php::json_encode(&properties))
+                .bind(now)
+                .bind(now)
+                .bind(actor.clone());
+            (transactions, insert)
+        }
+    };
+
+    let mut publication = Publication::new(
+        database,
+        actor.clone(),
+        phid.as_str().to_owned(),
+        transactions,
+    )
+    .await?;
+    publication.content_source = source;
+    publication.is_new_object = true;
+    let mut transaction = database.pool().begin().await?;
+    let inserted = insert.execute(&mut *transaction).await?;
+    let id = i64::try_from(inserted.last_insert_id()).map_err(MethodError::internal)?;
+    let transactions = database.table("dashboard", kind.transactions);
+    publication
+        .write_transactions(&mut transaction, &transactions, now)
+        .await?;
+    publication
+        .schedule(&mut transaction, database, now)
+        .await?;
+    transaction.commit().await?;
+    Ok((id, phid))
+}
+
+/// The classes of `PhabricatorApplicationSearchEngine::getAllEngines()`
+/// (every concrete search engine of `src/` and `moz-extensions/src/`),
+/// which `query.application` takes.
+const SEARCH_ENGINES: [&str; 51] = [
+    "AlmanacBindingSearchEngine",
+    "AlmanacDeviceSearchEngine",
+    "AlmanacInterfaceSearchEngine",
+    "AlmanacNamespaceSearchEngine",
+    "AlmanacNetworkSearchEngine",
+    "AlmanacServiceSearchEngine",
+    "DifferentialChangesetSearchEngine",
+    "DifferentialDiffSearchEngine",
+    "DifferentialRevisionSearchEngine",
+    "DiffusionInternalCommitSearchEngine",
+    "DiffusionRepositoryIdentitySearchEngine",
+    "DiffusionSyncLogSearchEngine",
+    "HarbormasterArtifactSearchEngine",
+    "HarbormasterBuildableSearchEngine",
+    "HarbormasterBuildLogSearchEngine",
+    "HarbormasterBuildPlanSearchEngine",
+    "HarbormasterBuildSearchEngine",
+    "HarbormasterBuildStepSearchEngine",
+    "HarbormasterBuildTargetSearchEngine",
+    "HeraldRuleSearchEngine",
+    "HeraldTranscriptSearchEngine",
+    "HeraldWebhookSearchEngine",
+    "PhabricatorAppSearchEngine",
+    "PhabricatorAuthInviteSearchEngine",
+    "PhabricatorAuthSSHKeySearchEngine",
+    "PhabricatorCalendarEventSearchEngine",
+    "PhabricatorCalendarExportSearchEngine",
+    "PhabricatorCalendarImportLogSearchEngine",
+    "PhabricatorCalendarImportSearchEngine",
+    "PhabricatorCommitSearchEngine",
+    "PhabricatorConduitLogSearchEngine",
+    "PhabricatorConduitSearchEngine",
+    "PhabricatorDashboardPanelSearchEngine",
+    "PhabricatorDashboardPortalSearchEngine",
+    "PhabricatorDashboardSearchEngine",
+    "PhabricatorEditEngineConfigurationSearchEngine",
+    "PhabricatorEditEngineSearchEngine",
+    "PhabricatorFeedSearchEngine",
+    "PhabricatorFeedTransactionSearchEngine",
+    "PhabricatorFileSearchEngine",
+    "PhabricatorFlagSearchEngine",
+    "PhabricatorMetaMTAMailSearchEngine",
+    "PhabricatorNotificationSearchEngine",
+    "PhabricatorPeopleLogSearchEngine",
+    "PhabricatorPeopleSearchEngine",
+    "PhabricatorProjectSearchEngine",
+    "PhabricatorRepositorySearchEngine",
+    "PhabricatorSearchApplicationSearchEngine",
+    "PhabricatorSpacesNamespaceSearchEngine",
+    "PhabricatorUserPreferencesSearchEngine",
+    "PhabricatorWorkerBulkJobSearchEngine",
+];
+
+/// Creates a query panel and adds it to the first column of a dashboard
+/// as `PhabricatorDashboardQueryPanelInstallController` does: a panel of
+/// `initializeNewPanel()` (the most open view policy, editable by the
+/// actor) with its `query.application`, `search.query` and
+/// `dashpanel:name` transactions, then the dashboard's `panels`
+/// transaction (`newPanelRef()` with the key `panel_key`), each with its
+/// editor and the content source `source`. Everything is checked before
+/// the panel is written. Returns the panel's ID.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`], before anything is written, for what is
+/// left to PHP: unknown search engines, an empty query (a transaction
+/// without effect, which PHP's editor refuses), dashboards the actor
+/// can't see or edit, and what [`apply()`] leaves to PHP; PHP's
+/// validation errors.
+pub async fn install_query_panel(
+    request: &ApiRequest<'_>,
+    (engine, query, name): (&str, &str, &str),
+    (dashboard, panels): (&Phid, &(dyn Fn(&str) -> Value + Sync)),
+    source: &'static str,
+) -> Result<i64, MethodError> {
+    edit::require_writes(request)?;
+    let actor = edit::actor(request)?;
+    if !SEARCH_ENGINES.contains(&engine) {
+        return Err(unsupported("unknown search engines"));
+    }
+    if query.is_empty() {
+        return Err(unsupported("query panels without a query"));
+    }
+    let errors = name_errors(&PANELS, name);
+    if !errors.is_empty() {
+        return Err(edit::validation_error(&errors));
+    }
+    let target = Identifier::Phid(dashboard.as_str().to_owned());
+    check_panels(request, target.clone(), &panels("PHID-DSHP-new")).await?;
+
+    let database = &request.context.database;
+    let phid = Phid::generate(PANEL, None);
+    let transactions = vec![
+        Planned::new(PANEL, "query.application", (Value::Null, json!(engine))),
+        Planned::new(PANEL, "search.query", (Value::Null, json!(query))),
+        Planned::new(PANEL, "dashpanel:name", (json!(""), json!(name))),
+    ];
+    let view_policy = if request.context.config.allow_public() {
+        "public"
+    } else {
+        "users"
+    };
+    let mut publication = Publication::new(
+        database,
+        actor.clone(),
+        phid.as_str().to_owned(),
+        transactions,
+    )
+    .await?;
+    publication.content_source = source;
+    publication.is_new_object = true;
+    let now = request.now;
+    let table = database.table("dashboard", PANELS.table);
+    let mut transaction = database.pool().begin().await?;
+    let inserted = phab_db::sqlx::query(&format!(
+        "INSERT INTO {table} (phid, name, panelType, viewPolicy, editPolicy, isArchived, \
+         properties, dateCreated, dateModified, authorPHID) \
+         VALUES (?, ?, 'query', ?, ?, 0, ?, ?, ?, ?)"
+    ))
+    .bind(phid.as_str())
+    .bind(name)
+    .bind(view_policy)
+    .bind(&actor)
+    .bind(php::json_encode(&json!({ "class": engine, "key": query })))
+    .bind(now)
+    .bind(now)
+    .bind(&actor)
+    .execute(&mut *transaction)
+    .await?;
+    let id = i64::try_from(inserted.last_insert_id()).map_err(MethodError::internal)?;
+    let transactions = database.table("dashboard", PANELS.transactions);
+    publication
+        .write_transactions(&mut transaction, &transactions, now)
+        .await?;
+    publication
+        .schedule(&mut transaction, database, now)
+        .await?;
+    transaction.commit().await?;
+    apply(
+        request,
+        Target::Dashboard,
+        target,
+        Change::DashboardPanels(panels(phid.as_str())),
+        source,
+    )
+    .await?;
+    Ok(id)
 }
 
 /// Writes `change` on `object`: its transactions with an effect, as

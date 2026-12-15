@@ -178,14 +178,14 @@ pub(super) async fn posted_panel<S: WebState>(
 
 /// A panel placed on the dashboard, with its column.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Placed {
-    panel_phid: String,
-    panel_key: String,
-    column_key: &'static str,
+pub(super) struct Placed {
+    pub(super) panel_phid: String,
+    pub(super) panel_key: String,
+    pub(super) column_key: &'static str,
 }
 
 /// `getPanelRefs()`, in the order of the configuration.
-fn panel_refs(dashboard: &Dashboard) -> Vec<Placed> {
+pub(super) fn panel_refs(dashboard: &Dashboard) -> Vec<Placed> {
     let columns = dashboard.columns();
     let mut placed: Vec<Placed> = Vec::new();
     // Refs are kept in the order of the configuration, not of the columns.
@@ -226,7 +226,7 @@ fn panel_refs(dashboard: &Dashboard) -> Vec<Placed> {
 }
 
 /// `toDictionary()`.
-fn to_dictionary(refs: &[Placed]) -> Value {
+pub(super) fn to_dictionary(refs: &[Placed]) -> Value {
     Value::Array(
         refs.iter()
             .map(|placed| {

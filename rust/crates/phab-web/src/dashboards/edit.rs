@@ -2,25 +2,32 @@
 //! the edit forms of panels (`/dashboard/panel/edit/<id>/`,
 //! `PhabricatorDashboardPanelEditEngine`), portals
 //! (`/portal/edit/<id>/`, `PhabricatorDashboardPortalEditEngine`) and
-//! dashboards (`/dashboard/edit/<id>/`, `PhabricatorDashboardEditEngine`:
-//! the name, icon and layout mode, with the policies and tags unchanged), and
-//! archiving or activating panels (`/dashboard/panel/archive/<id>/`) and
-//! dashboards (`/dashboard/archive/<id>/`). They run the Rust dashboard
-//! editor ([`phab_app_dashboard::edit`]) with a web content source; their
-//! GET pages are the forms and dialogs PHP shows.
+//! dashboards (`/dashboard/edit/<id>/`, `PhabricatorDashboardEditEngine`),
+//! the create forms of dashboards (`/dashboard/edit/`) and of text and tab
+//! panels (`/dashboard/panel/edit/?panelType=`, on a dashboard with
+//! `contextPHID`), query panels installed from a search
+//! (`/dashboard/panel/install/<engine>/<query>/`), and archiving or
+//! activating panels (`/dashboard/panel/archive/<id>/`) and dashboards
+//! (`/dashboard/archive/<id>/`, which answer JX.Workflow as PHP does).
+//! They run the Rust dashboard editor ([`phab_app_dashboard::edit`]) with
+//! a web content source; their GET pages are the forms and dialogs PHP
+//! shows.
 //!
 //! The edit forms post PHP's fields (`name`, a text panel's `text`,
 //! `policy.view`, `policy.edit`, a portal's `projectPHIDs` with their
 //! `.initial` values), so the replay of a post Rust leaves to PHP is PHP's
-//! own form post. Rust writes the name; PHP's other transactions have no
-//! effect when their values didn't change, and are dropped as
+//! own form post. Rust writes the name, a dashboard's icon and layout, a
+//! panel's text and the policies Rust sets (all users, administrators for
+//! an administrator, the actor); PHP's other transactions have no effect
+//! when their values didn't change, and are dropped as
 //! `setContinueOnNoEffect()` does. Left to PHP (`421`, before writing):
-//! changes to the text, the policies or the tags, a missing field, forms
-//! opened from a dashboard or a tab panel (`?contextPHID=`) and the forms
-//! of new panels and portals, query panels and panel types not ported,
-//! workflow (Ajax) requests, invalid CSRF tokens, objects the viewer can't
-//! edit, and every edit the editor leaves to PHP, which includes the
-//! validation errors PHP shows on the form and edits without effect.
+//! other policies, texts with references, a portal's policies, tag
+//! changes, a missing field, edit forms with parameters, configured create
+//! forms, new portals, query panel forms and the panel type chooser, the
+//! dialog adding query panels and its errors, invalid CSRF tokens, objects
+//! the viewer can't edit, and every edit the editor leaves to PHP, which
+//! includes the validation errors PHP shows on the form and edits without
+//! effect.
 
 use std::sync::Arc;
 
@@ -30,7 +37,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Router, routing};
-use phab_app_dashboard::edit::{self, Change, Target};
+use phab_app_dashboard::edit::{self, Change, NewObject, NewPanelType, Policies, Target};
 use phab_app_dashboard::storage::{self, Dashboard, Panel, Policied};
 use phab_conduit::MethodError;
 use phab_conduit::edit::Identifier;
@@ -301,27 +308,55 @@ fn field(request: &LoginRequest, key: &str) -> Result<String, PageError> {
         .ok_or(PageError::Fallback("form posts without every field"))
 }
 
-/// The common checks of an edit form post: the post itself, the policies
-/// (which Rust doesn't change) and the posted name, the only change Rust
-/// writes; the editor leaves an unchanged name to PHP.
+/// The common checks of an edit form post (the post itself and PHP's
+/// `editEngine` marker) and its name and policies.
+fn posted_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<(String, Policies), PageError> {
+    web_edit::check_form_post(state, viewer, request)?;
+    if !request.bool("editEngine") {
+        // PHP shows the form again.
+        return Err(PageError::Fallback("posts which aren't edit form posts"));
+    }
+    let name = field(request, "name")?;
+    let policies = Policies {
+        view: field(request, "policy.view")?,
+        edit: field(request, "policy.edit")?,
+    };
+    Ok((name, policies))
+}
+
+/// [`posted_form()`] of a form whose policies Rust doesn't change.
 fn posted_name<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: &LoginRequest,
     (view_policy, edit_policy): (&str, &str),
 ) -> Result<String, PageError> {
-    web_edit::check_form_post(state, viewer, request)?;
-    if !request.bool("editEngine") {
-        // PHP shows the form again.
-        return Err(PageError::Fallback("posts which aren't edit form posts"));
-    }
-    let posted = field(request, "name")?;
-    if field(request, "policy.view")? != view_policy
-        || field(request, "policy.edit")? != edit_policy
-    {
+    let (name, policies) = posted_form(state, viewer, request)?;
+    if policies.view != view_policy || policies.edit != edit_policy {
         return Err(PageError::Fallback("policy changes"));
     }
-    Ok(posted)
+    Ok(name)
+}
+
+/// Whether forms of `engine` are configured in the database
+/// (`search_editengineconfiguration`): PHP would build its form from
+/// them.
+async fn has_configured_forms<S: WebState>(state: &S, engine: &str) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT id FROM {} WHERE engineKey = ? LIMIT 1",
+        database.table("search", "search_editengineconfiguration")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(engine)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some())
 }
 
 /// The saved form's redirect (`newEditResponse()`).
@@ -385,14 +420,17 @@ pub(crate) async fn panel_edit<S: WebState>(
         })
         .into_response());
     }
-    let policies = (panel.view_policy.as_str(), panel.edit_policy.as_str());
-    let name = posted_name(state, &viewer, &request, policies)?;
-    if let Some(text) = &text
-        && field(&request, "text")? != *text
-    {
-        return Err(PageError::Fallback("text changes"));
-    }
-    apply(state, &viewer, (Target::Panel, id), Change::Name(name)).await?;
+    let (name, policies) = posted_form(state, &viewer, &request)?;
+    let text = match text {
+        Some(_) => Some(field(&request, "text")?),
+        None => None,
+    };
+    let change = Change::Panel {
+        name,
+        text,
+        policies,
+    };
+    apply(state, &viewer, (Target::Panel, id), change).await?;
     Ok(done(
         state,
         request,
@@ -543,11 +581,7 @@ pub(crate) async fn dashboard_edit<S: WebState>(
         })
         .into_response());
     }
-    let policies = (
-        dashboard.view_policy.as_str(),
-        dashboard.edit_policy.as_str(),
-    );
-    let name = posted_name(state, &viewer, &request, policies)?;
+    let (name, policies) = posted_form(state, &viewer, &request)?;
     if !same_tags(&request, &tags) {
         return Err(PageError::Fallback("tag changes"));
     }
@@ -560,9 +594,350 @@ pub(crate) async fn dashboard_edit<S: WebState>(
         name,
         icon,
         layout: field(&request, "layout")?,
+        policies,
     };
     apply(state, &viewer, (Target::Dashboard, id), change).await?;
     Ok(done(state, request, "dashboard", &view))
+}
+
+/// `PhabricatorPolicies::getMostOpenPolicy()`, the view policy new
+/// objects start with.
+fn most_open_policy<S: WebState>(state: &S) -> &'static str {
+    if state.config().allow_public() {
+        "public"
+    } else {
+        "users"
+    }
+}
+
+/// The policies new dashboards and panels start with: the most open
+/// view policy, editable by their author.
+fn default_policies<S: WebState>(state: &S, viewer: &WebUser) -> Policies {
+    Policies {
+        view: most_open_policy(state).to_owned(),
+        edit: viewer.user.phid.to_string(),
+    }
+}
+
+/// Creates `new` as the viewer, from a web form.
+async fn create_object<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    new: NewObject,
+) -> Result<(i64, Phid), PageError> {
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let context = web_edit::context(state);
+    let request = web_edit::request(state, &context, viewer, Map::new());
+    edit::create(&request, new, WEB_SOURCE)
+        .await
+        .map_err(method_error)
+}
+
+/// The parameters of the request's query, which must all be in `known`:
+/// PHP reads others (`template`...) which Rust doesn't.
+fn check_query(uri: &Uri, known: &[&str]) -> Result<(), PageError> {
+    let query = uri.query().unwrap_or_default();
+    if form_urlencoded::parse(query.as_bytes()).any(|(key, _)| !known.contains(&key.as_ref())) {
+        return Err(PageError::Fallback("edit forms with parameters"));
+    }
+    Ok(())
+}
+
+/// `GET|POST /dashboard/edit/`: the create form of
+/// `PhabricatorDashboardEditEngine`, with PHP's default form (configured
+/// forms go to PHP). The new dashboard has the posted name, icon, layout
+/// mode and policies, and no tags.
+pub(crate) async fn dashboard_create<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer.require_application(state, APPLICATION).await?;
+    check_query(&uri, &[])?;
+    if has_configured_forms(state, "dashboard").await? {
+        return Err(PageError::Fallback("configured dashboard forms"));
+    }
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if !request.is_post() {
+        let defaults = default_policies(state, &viewer);
+        let title = "Create Dashboard".to_owned();
+        let values = vec![
+            ("policy.view", "Visible To", defaults.view),
+            ("policy.edit", "Editable By", defaults.edit),
+        ];
+        return Ok(Page(EditPage {
+            shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
+            title,
+            action: "/dashboard/edit/".to_owned(),
+            name: String::new(),
+            text: None,
+            icons: choices(&ICONS, Some("fa-dashboard")),
+            layouts: choices(&LAYOUTS, Some("layout-mode-full")),
+            policies: project_edit::policy_controls(state, &viewer, None, values).await?,
+            tags: Some(self::tags(state, &viewer, &[]).await?),
+            cancel: "/dashboard/".to_owned(),
+        })
+        .into_response());
+    }
+    let (name, policies) = posted_form(state, &viewer, &request)?;
+    if !same_tags(&request, &[]) {
+        return Err(PageError::Fallback("tag changes"));
+    }
+    let icon = field(&request, "icon")?;
+    if !ICONS.iter().any(|(known, _)| *known == icon) {
+        return Err(PageError::Fallback("icons not in the icon set"));
+    }
+    let new = NewObject::Dashboard {
+        name,
+        icon,
+        layout: field(&request, "layout")?,
+        policies,
+    };
+    let (id, _) = create_object(state, &viewer, new).await?;
+    Ok(done(
+        state,
+        request,
+        "dashboard",
+        &format!("/dashboard/view/{id}/"),
+    ))
+}
+
+/// The dashboard a new panel goes on (`contextPHID`), which the viewer
+/// sees and edits, and the column it goes in (`columnKey`, or the first).
+async fn panel_context<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<Option<(Dashboard, &'static str)>, PageError> {
+    let Some(phid) = request.nonempty_str("contextPHID") else {
+        return Ok(None);
+    };
+    let phid = Phid::new(phid);
+    if phid.phid_type() != storage::DASHBOARD {
+        return Err(PageError::Fallback("contexts which aren't dashboards"));
+    }
+    let found = storage::load_dashboards(state.database(), std::slice::from_ref(&phid)).await?;
+    let Some((dashboard, true)) = visible(state, viewer, found).await? else {
+        // PHP's 404.
+        return Err(PageError::Fallback("contexts the viewer can't edit"));
+    };
+    let columns: Vec<&'static str> = dashboard
+        .columns()
+        .iter()
+        .map(|column| column.key)
+        .collect();
+    let column = match request.str("columnKey") {
+        None => columns.first().copied(),
+        Some(key) => columns.iter().copied().find(|column| *column == key),
+    }
+    .ok_or(PageError::Fallback("columns the dashboard doesn't have"))?;
+    Ok(Some((dashboard, column)))
+}
+
+/// `GET|POST /dashboard/panel/edit/`: the create form of
+/// `PhabricatorDashboardPanelEditEngine` for text and tab panels
+/// (`panelType`), on a dashboard when the form comes from one
+/// (`contextPHID`, `columnKey`: `didApplyTransactions()` adds the panel to
+/// it, with the dashboard editor). Query panels, the type chooser and
+/// panels made in other contexts go to PHP.
+pub(crate) async fn panel_create<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer.require_application(state, APPLICATION).await?;
+    check_query(&uri, &["panelType", "contextPHID", "columnKey"])?;
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let is_text = match request.str("panelType") {
+        Some("text") => true,
+        Some("tabs") => false,
+        Some("query") => return Err(PageError::Fallback("the form of query panels")),
+        _ => return Err(PageError::Fallback("the panel type chooser")),
+    };
+    let context = panel_context(state, &viewer, &request).await?;
+    let done_uri = context.as_ref().map(|(dashboard, _)| dashboard.uri());
+    if !request.is_post() {
+        let defaults = default_policies(state, &viewer);
+        let title = "Create Dashboard Panel".to_owned();
+        let values = vec![
+            ("policy.view", "Visible To", defaults.view),
+            ("policy.edit", "Editable By", defaults.edit),
+        ];
+        return Ok(Page(EditPage {
+            shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
+            title,
+            action: current(&uri).to_owned(),
+            name: String::new(),
+            text: is_text.then(String::new),
+            icons: Vec::new(),
+            layouts: Vec::new(),
+            policies: project_edit::policy_controls(state, &viewer, None, values).await?,
+            tags: None,
+            cancel: done_uri.unwrap_or_else(|| "/dashboard/panel/".to_owned()),
+        })
+        .into_response());
+    }
+    let (name, policies) = posted_form(state, &viewer, &request)?;
+    let panel_type = if is_text {
+        NewPanelType::Text(field(&request, "text")?)
+    } else {
+        NewPanelType::Tabs
+    };
+    // The dashboard's new panel list, checked before the panel is
+    // created: nothing may be left to PHP once it is.
+    let panel_key = phab_core::random::random_characters(8);
+    let with_panel = |panel_phid: &str| {
+        context.as_ref().map(|(dashboard, column)| {
+            let mut refs = super::adjust::panel_refs(dashboard);
+            refs.push(super::adjust::Placed {
+                panel_phid: panel_phid.to_owned(),
+                panel_key: panel_key.clone(),
+                column_key: column,
+            });
+            super::adjust::to_dictionary(&refs)
+        })
+    };
+    if let (Some((dashboard, _)), Some(panels)) = (&context, with_panel("PHID-DSHP-new")) {
+        let api_context = web_edit::context(state);
+        let api_request = web_edit::request(state, &api_context, &viewer, Map::new());
+        edit::check_panels(&api_request, Identifier::Id(dashboard.id), &panels)
+            .await
+            .map_err(method_error)?;
+    }
+    let new = NewObject::Panel {
+        name,
+        panel_type,
+        policies,
+    };
+    let (id, phid) = create_object(state, &viewer, new).await?;
+    if let (Some((dashboard, _)), Some(panels)) = (&context, with_panel(phid.as_str())) {
+        let change = Change::DashboardPanels(panels);
+        apply(state, &viewer, (Target::Dashboard, dashboard.id), change).await?;
+    }
+    let done_uri = done_uri.unwrap_or_else(|| format!("/W{id}"));
+    Ok(done(state, request, "dashboard.panel", &done_uri))
+}
+
+/// `POST /dashboard/panel/install/{engineKey}/[{queryKey}/]`
+/// (`PhabricatorDashboardQueryPanelInstallController`): the post of the
+/// "Add Panel to Dashboard" dialog creates a query panel of the search
+/// engine (`engine`, else the URI's) and query (`query`, else the URI's)
+/// and adds it to the first column of the dashboard posted
+/// (`head(dashboardPHIDs)`). The dialog itself (its tokenizer), its
+/// errors (no name, no dashboard, one the viewer can't see or edit),
+/// unknown engines and empty queries go to PHP.
+async fn panel_install<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (engine_key, query_key): (&str, Option<&str>),
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    viewer.require_application(state, APPLICATION).await?;
+    if !dialogs::is_form_post(state, viewer, request).await? {
+        return Err(PageError::Fallback("the dialog adding query panels"));
+    }
+    let engine = request
+        .nonempty_str("engine")
+        .unwrap_or(engine_key)
+        .to_owned();
+    let query = request
+        .nonempty_str("query")
+        .or(query_key)
+        .unwrap_or_default()
+        .to_owned();
+    let name = request
+        .str("name")
+        .filter(|name| phab_core::php::is_truthy_str(name))
+        .ok_or(PageError::Fallback("query panels without a name"))?
+        .to_owned();
+    let phid = request
+        .array("dashboardPHIDs")
+        .into_iter()
+        .map(|(_, value)| value)
+        .next()
+        .filter(|phid| phab_core::php::is_truthy_str(phid))
+        .ok_or(PageError::Fallback("query panels without a dashboard"))?;
+    let phid = Phid::new(&phid);
+    let found = storage::load_dashboards(state.database(), std::slice::from_ref(&phid)).await?;
+    let Some((dashboard, true)) = visible(state, viewer, found).await? else {
+        return Err(PageError::Fallback("dashboards the viewer can't edit"));
+    };
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    // `newPanelRef()`: a random key, in the first column.
+    let panel_key = phab_core::random::random_characters(8);
+    let column_key = dashboard
+        .columns()
+        .first()
+        .map(|column| column.key)
+        .ok_or(PageError::Fallback("dashboards without columns"))?;
+    let with_panel = |panel_phid: &str| {
+        let mut refs = super::adjust::panel_refs(&dashboard);
+        refs.push(super::adjust::Placed {
+            panel_phid: panel_phid.to_owned(),
+            panel_key: panel_key.clone(),
+            column_key,
+        });
+        super::adjust::to_dictionary(&refs)
+    };
+    let context = web_edit::context(state);
+    let api_request = web_edit::request(state, &context, viewer, Map::new());
+    edit::install_query_panel(
+        &api_request,
+        (&engine, &query, &name),
+        (&phid, &with_panel),
+        WEB_SOURCE,
+    )
+    .await
+    .map_err(method_error)?;
+    dialogs::redirect(state, viewer, request, &dashboard.uri()).await
+}
+
+/// `/dashboard/panel/install/{engineKey}/`.
+pub(crate) async fn panel_install_engine<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(engine_key): Path<String>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = panel_install(state.as_ref(), &viewer, (&engine_key, None), &request).await;
+    crate::project_edit_page::workflow_result(&request, result)
+}
+
+/// `/dashboard/panel/install/{engineKey}/{queryKey}/`.
+pub(crate) async fn panel_install_query<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path((engine_key, query_key)): Path<(String, String)>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = panel_install(
+        state.as_ref(),
+        &viewer,
+        (&engine_key, Some(&query_key)),
+        &request,
+    )
+    .await;
+    crate::project_edit_page::workflow_result(&request, result)
 }
 
 /// The object an archive action changes: PHP's query requires
@@ -729,7 +1104,19 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/dashboard/edit/",
-            routing::any(|| async { crate::fallback_response("new dashboards") }),
+            routing::get(dashboard_create::<S>).post(dashboard_create::<S>),
+        )
+        .route(
+            "/dashboard/panel/edit/",
+            routing::get(panel_create::<S>).post(panel_create::<S>),
+        )
+        .route(
+            "/dashboard/panel/install/{engine}/",
+            routing::get(panel_install_engine::<S>).post(panel_install_engine::<S>),
+        )
+        .route(
+            "/dashboard/panel/install/{engine}/{query}/",
+            routing::get(panel_install_query::<S>).post(panel_install_query::<S>),
         )
         // The panels of PHP's pages: the Phabricator style renders them.
         .route(
