@@ -44,10 +44,8 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 use crate::{actions, project_edit, revision_edit, web_edit};
 
-/// `PhabricatorCookies::COOKIE_SUBMIT`.
-const SUBMIT_COOKIE: &str = "phfrm";
-/// `getEditEngineSubmitKey()`.
-const SUBMIT_KEY: &str = "edit-engine/repository.identity";
+/// The edit engine (`ENGINECONST`), for the submit cookie.
+const ENGINE_KEY: &str = "repository.identity";
 /// The field's key.
 const FIELD: &str = "manuallySetUserPHID";
 
@@ -248,7 +246,7 @@ pub(crate) async fn edit<S: WebState>(
         .map_err(project_edit::method_error)?;
     // `newEditResponse()`.
     let mut request = request;
-    request.set_temporary_cookie(state.config(), SUBMIT_COOKIE, SUBMIT_KEY, state.now());
+    request.set_submit_cookie(state.config(), ENGINE_KEY, state.now());
     Ok(request.redirect(state.config(), &format!("/diffusion/identity/view/{id}/")))
 }
 

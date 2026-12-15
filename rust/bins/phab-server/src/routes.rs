@@ -88,7 +88,13 @@ pub fn now() -> i64 {
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/status", routing::get(status))
-        .route("/api/{method}", routing::any(conduit))
+        .route(
+            "/api/{method}",
+            // `buildRequest()` clears the submit cookie of Conduit calls too.
+            routing::any(conduit).layer(axum::middleware::from_fn(
+                phab_web::cookies::ephemeral::<AppState>,
+            )),
+        )
         .merge(phab_web::router::<AppState>())
         // The web pages' error pages load the chrome with it.
         .layer(axum::Extension(Arc::clone(&state)))

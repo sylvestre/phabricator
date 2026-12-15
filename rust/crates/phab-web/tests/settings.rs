@@ -105,6 +105,8 @@ async fn send(
     });
     phab_web::router::<State>()
         .layer(axum::middleware::map_request(modern_style))
+        // As `phab-server` gives it, for the error pages and the cookies.
+        .layer(axum::Extension(Arc::clone(&state)))
         .with_state(state)
         .oneshot(request.body(body).unwrap())
         .await
@@ -540,19 +542,110 @@ async fn saving_a_panel_creates_the_preferences() {
         )]
     );
 
-    // The next page says the changes were saved, and forgets it.
-    let response = get(
+    // The next page says the changes were saved, and forgets it
+    // (`updateEphemeralCookies()`).
+    let response = send(
         &test_db,
-        "/settings/user/alice/page/datetime/",
-        &format!("{ALICE}; phfrm=edit-engine%2Fsettings.settings"),
+        Config::default(),
+        Request::get("/settings/user/alice/page/datetime/")
+            .header(
+                header::COOKIE,
+                format!("{ALICE}; phfrm=edit-engine%2Fsettings.settings"),
+            )
+            .header(header::HOST, "phabricator.test"),
+        Body::empty(),
     )
     .await;
+    assert_eq!(
+        response.headers()[header::SET_COOKIE],
+        "phfrm=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; path=/; \
+         domain=phabricator.test; HttpOnly"
+    );
     let page = text(response).await;
     assert!(page.contains("Changes saved."), "{page}");
     assert!(page.contains(r#"<option value="Europe/Paris" selected>Europe/Paris</option>"#));
     assert!(page.contains(r#"<option value="H:i" selected>24 Hour, 14:34</option>"#));
     let page = text(get(&test_db, "/settings/user/alice/page/datetime/", ALICE).await).await;
     assert!(!page.contains("Changes saved."));
+    test_db.drop_databases().await;
+}
+
+/// `updateEphemeralCookies()` clears the submit cookie before the
+/// controller runs: a form saved with it sends the clearing first, then
+/// its own submit cookie, as PHP's `setcookie()` calls do.
+#[tokio::test]
+async fn the_submit_cookie_is_cleared_before_the_next_one() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let path = "/settings/user/alice/page/datetime/";
+    let page = text(get(&test_db, path, ALICE).await).await;
+    let body = form_urlencoded::Serializer::new(String::new())
+        .append_pair("__csrf__", &csrf_token(&page))
+        .extend_pairs([
+            ("__form__", "1"),
+            ("editEngine", "true"),
+            ("timezone", "Europe/Paris"),
+        ])
+        .finish();
+    let response = send(
+        &test_db,
+        Config::default(),
+        Request::post(path)
+            .header(
+                header::COOKIE,
+                format!("{ALICE}; phfrm=edit-engine%2Fdashboard"),
+            )
+            .header(header::HOST, "phabricator.test")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded"),
+        Body::from(body),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let cookies: Vec<_> = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().unwrap())
+        .collect();
+    assert_eq!(
+        cookies,
+        [
+            "phfrm=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; path=/; \
+             domain=phabricator.test; HttpOnly",
+            "phfrm=edit-engine%2Fsettings.settings; path=/; domain=phabricator.test; HttpOnly",
+        ]
+    );
+
+    // Without a host to set cookies on, PHP fails the request: PHP
+    // answers it, and nothing is written.
+    let response = get(&test_db, path, &format!("{ALICE}; phfrm=x")).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(
+        response.headers()[FALLBACK_HEADER],
+        "a submit cookie on a host without cookies"
+    );
+
+    // Neither does Rust with a cookie prefix, which renames every cookie.
+    let mut config = Config::default();
+    config.push_layer(
+        "test",
+        json!({"phabricator.cookie-prefix": "phab"})
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
+    let response = send(
+        &test_db,
+        config,
+        Request::get(path).header(header::COOKIE, ALICE),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(
+        response.headers()[FALLBACK_HEADER],
+        "phabricator.cookie-prefix"
+    );
     test_db.drop_databases().await;
 }
 

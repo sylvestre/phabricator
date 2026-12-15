@@ -396,6 +396,9 @@ async fn tags_and_subscribers<S: WebState>(
     Ok((tags, subscribers))
 }
 
+/// `HarbormasterBuildPlanEditEngine::ENGINECONST`, for the submit cookie.
+const PLAN_ENGINE: &str = "harbormaster.buildplan";
+
 /// `GET|POST /harbormaster/plan/edit/{id}/` (`HarbormasterPlanEditController`,
 /// the `HarbormasterBuildPlanEditEngine` form): the name, saved through
 /// the plan editor. The behaviors aren't fields of the web form; policy,
@@ -454,6 +457,9 @@ pub(crate) async fn plan_edit<S: WebState>(
         return Err(PageError::Fallback("values with carriage returns"));
     }
     edit_plan(state, &viewer, id, PlanChange::Name(name)).await?;
+    // `newEditResponse()`.
+    let mut form = form;
+    form.set_submit_cookie(state.config(), PLAN_ENGINE, state.now());
     Ok(form.redirect(state.config(), &format!("/harbormaster/plan/{id}/")))
 }
 

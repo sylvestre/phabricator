@@ -43,10 +43,13 @@ the HMAC digest of a text, such as a one-time login key's hash), and `"method":
 "GET"` makes a GET request, its `fields` in the query string, without
 `__form__` and `__csrf__` unless the scenario gives them. With
 `csrf_page`, the CSRF token comes from that page fetched from PHP with the
-scenario's cookies (the token of an anonymous session). The `Set-Cookie`
-headers of the answers of such scenarios are compared too, the values each run makes up
-(new anonymous sessions, client IDs, sessions, the times in `next_uri`,
-expiry dates) normalized.
+scenario's cookies (the token of an anonymous session).
+
+The `Set-Cookie` headers of every answer are compared, in their order,
+the values each run makes up (new anonymous sessions, client IDs,
+sessions, the times in `next_uri`, expiry dates) normalized: the submit
+cookie of edit forms (`phfrm`), the cookies of the login pages. Rust gets
+the `Host` header PHP sees behind nginx, on which cookies are set.
 
 For each scenario, the script posts the form to the first side, records
 the rows added and removed and the answer (its status, `Location` and
@@ -416,8 +419,8 @@ def normalize_location(location):
 
 
 def set_cookies(headers, known):
-    """The answer's `Set-Cookie` headers, normalized and sorted. A value
-    is made up when the request didn't send it (`known`)."""
+    """The answer's `Set-Cookie` headers, normalized, in their order. A
+    value is made up when the request didn't send it (`known`)."""
     found = []
     for line in headers:
         if not line.lower().startswith("set-cookie:"):
@@ -431,7 +434,7 @@ def set_cookies(headers, known):
         if pattern and pattern.match(value) and value not in known:
             value = "<random>"
         found.append(f"{name}={value};{attributes}")
-    return tuple(sorted(found))
+    return tuple(found)
 
 
 def sent_cookie_values(cookies):
@@ -527,10 +530,8 @@ def post(side, scenario, phsid, token):
                             cookies),
                 True, set_cookies(lines, known))
     if side == "rust":
-        if "cookies" in scenario:
-            # The host PHP sees behind nginx, on which the login pages set
-            # their cookies.
-            extra = extra + [f"Host: {WP.STACK.split('://', 1)[1].rstrip('/')}"]
+        # The host PHP sees behind nginx, on which cookies are set.
+        extra = extra + [f"Host: {WP.STACK.split('://', 1)[1].rstrip('/')}"]
         request = json.dumps({"url": f"{RUST_URL}{path}", "cookies": cookies,
                               "method": method,
                               "body": base64.b64encode(body).decode(),
@@ -633,11 +634,7 @@ def main():
                     (answer_a, added_a, removed_a) = results[0]
                     (answer_b, added_b, removed_b) = results[1]
                     pages_same = same_pages(answer_a, answer_b)
-                    # Only the scenarios which send their own cookies (the
-                    # login pages) compare `Set-Cookie`: the others don't
-                    # yet (PHP's edit forms set `phfrm`, Rust doesn't).
-                    cookies_same = ("cookies" not in scenario
-                                    or answer_a[4] == answer_b[4])
+                    cookies_same = answer_a[4] == answer_b[4]
                     same = (added_a == added_b and removed_a == removed_b
                             and answer_a[:2] == answer_b[:2] and pages_same
                             and cookies_same)

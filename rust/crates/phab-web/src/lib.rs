@@ -17,6 +17,7 @@ mod changeset_inlines;
 mod changeset_parse;
 mod changeset_view;
 mod comment_edit;
+pub mod cookies;
 mod dashboards;
 mod datasource;
 mod diff_create;

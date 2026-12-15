@@ -11,13 +11,12 @@ use phab_core::php;
 use serde_json::{Map, Value};
 
 use super::{Content, PanelRequest, html};
+use crate::cookies;
 use crate::error::PageError;
 use crate::state::WebState;
 
-/// `PhabricatorCookies::COOKIE_SUBMIT`, which says the last form saved.
-const SUBMIT_COOKIE: &str = "phfrm";
-/// `getEditEngineSubmitKey()` of `PhabricatorSettingsEditEngine`.
-const SUBMIT_KEY: &str = "edit-engine/settings.settings";
+/// `PhabricatorSettingsEditEngine::ENGINECONST`, for the submit cookie.
+const ENGINE_KEY: &str = "settings.settings";
 
 /// An option of a select.
 pub(crate) struct OptionView {
@@ -148,18 +147,13 @@ fn submitted<S: WebState>(panel: &PanelRequest<'_, S>, key: &str) -> Value {
 }
 
 async fn render<S: WebState>(
-    mut panel: PanelRequest<'_, S>,
+    panel: PanelRequest<'_, S>,
     settings: &[&'static Setting],
     (preferences, global): (&Preferences, Option<&Map<String, Value>>),
 ) -> Result<Response, PageError> {
-    // `updateEphemeralCookies()`: the cookie is read once, then cleared.
-    let saved = panel.request.cookie(SUBMIT_COOKIE) == Some(SUBMIT_KEY);
-    if panel.request.nonempty_cookie(SUBMIT_COOKIE).is_some()
-        && panel.request.cookie_domain(panel.state.config()).is_some()
-    {
-        let (config, now) = (panel.state.config(), panel.state.now());
-        panel.request.clear_cookie(config, SUBMIT_COOKIE, now);
-    }
+    // `getSubmitKey()`: the cookie `cookies::ephemeral()` clears.
+    let saved = panel.request.cookie(cookies::SUBMIT_COOKIE)
+        == Some(cookies::submit_key(ENGINE_KEY).as_str());
     let instructions: Vec<&str> = settings
         .iter()
         .map(|setting| setting.instructions.unwrap_or_default())
@@ -285,8 +279,6 @@ pub(super) async fn handle<S: WebState>(
     }
     let (config, now) = (panel.state.config(), panel.state.now());
     let uri = panel.uri();
-    panel
-        .request
-        .set_temporary_cookie(config, SUBMIT_COOKIE, SUBMIT_KEY, now);
+    panel.request.set_submit_cookie(config, ENGINE_KEY, now);
     Ok(panel.request.redirect(config, &uri))
 }

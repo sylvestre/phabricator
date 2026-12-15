@@ -19,11 +19,9 @@ use super::{APPLICATION, Content, NavGroup, PanelRequest};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::phui::form::{self, Control};
-use crate::phui::layout::Table;
+use crate::phui::layout::{Table, info_view_icon};
 use crate::phui::page::{self, Application, Chrome, Page, SideNav};
-use crate::phui::views::{
-    Button, Crumb, Header, Icon, ListItem, ObjectBox, info_view, two_column_footer,
-};
+use crate::phui::views::{Button, Crumb, Header, Icon, ListItem, ObjectBox, two_column_footer};
 use crate::phui::{A, Attrs, Resources, javelin_tag, phutil_tag};
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -154,6 +152,12 @@ fn field_control(field: &FieldView) -> Option<Control> {
     })
 }
 
+/// `newEditFormHeadContent()` after a save: a `PHUIInfoView` notice, with
+/// the icon of its severity.
+fn saved_notice(resources: &mut Resources) -> String {
+    info_view_icon(resources, "notice", None, Some("Changes saved."))
+}
+
 /// The edit engine's form of a panel: the head content (the "Changes
 /// saved." notice), the box with the form (posted to the request's path,
 /// `action`), then the editor's tables.
@@ -179,7 +183,7 @@ fn edit_form(
     }
     let mut footer = String::new();
     if form.saved {
-        footer.push_str(&info_view(resources, "notice", None, "Changes saved."));
+        footer.push_str(&saved_notice(resources));
     }
     let mut controls = Vec::new();
     for field in &form.fields {

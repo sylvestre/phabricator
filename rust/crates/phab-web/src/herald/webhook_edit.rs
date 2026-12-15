@@ -187,10 +187,13 @@ pub(crate) async fn edit<S: WebState>(
     )
     .await
     .map_err(method_error)?;
-    Ok(request.redirect(
-        state.config(),
-        &format!("/herald/webhook/view/{}/", hook.id),
-    ))
+    Ok(done(state, request, hook.id))
+}
+
+/// `newEditResponse()`: the webhook's page, with the submit cookie.
+fn done<S: WebState>(state: &S, mut request: LoginRequest, id: i64) -> Response {
+    request.set_submit_cookie(state.config(), "herald.webhook", state.now());
+    request.redirect(state.config(), &format!("/herald/webhook/view/{id}/"))
 }
 
 /// Saves the webhook with its new name, URI and status (Lisk saves every

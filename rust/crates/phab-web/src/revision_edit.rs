@@ -75,10 +75,8 @@ use crate::viewer::WebUser;
 use crate::web_edit::{self, FormAction};
 use crate::{actions, diff_page};
 
-/// `PhabricatorCookies::COOKIE_SUBMIT`.
-const SUBMIT_COOKIE: &str = "phfrm";
-/// `getEditEngineSubmitKey()`.
-const SUBMIT_KEY: &str = "edit-engine/differential.revision";
+/// The edit engine (`ENGINECONST`), for the submit cookie.
+const ENGINE_KEY: &str = "differential.revision";
 /// The Bugzilla bug ID's field key, which is its input's name.
 const BUG_ID: &str = "differential:bugzilla-bug-id";
 /// The uplift request's field key.
@@ -776,7 +774,7 @@ async fn respond<S: WebState>(
     .await?;
     // `newEditResponse()`.
     let mut request = request;
-    request.set_temporary_cookie(state.config(), SUBMIT_COOKIE, SUBMIT_KEY, state.now());
+    request.set_submit_cookie(state.config(), ENGINE_KEY, state.now());
     Ok(request.redirect(state.config(), &format!("/D{}", revision.id)))
 }
 
