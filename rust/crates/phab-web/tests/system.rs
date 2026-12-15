@@ -414,8 +414,28 @@ async fn spaces_mail_help_and_search(test_db: &TestDatabase) {
     assert!(keys.contains("<h2>Global Shortcuts</h2>"));
 
     let response = get(test_db, "/search/?query=f", ALICE).await;
-    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(response.headers()[header::LOCATION], "/feed/");
+    let response = send(
+        test_db,
+        base_config(),
+        Request::get("/search/?query=%40ROOT"),
+        ALICE,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "http://phabricator.test/p/root/"
+    );
+    let response = send(
+        test_db,
+        base_config(),
+        Request::get("/search/?query=%40nobody"),
+        ALICE,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "a fulltext search");
     let response = get(test_db, "/search/?query=D5", ALICE).await;
     assert_eq!(fallback_reason(&response), "a fulltext search");
     let response = get(test_db, "/search/", ALICE).await;

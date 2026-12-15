@@ -637,7 +637,7 @@ async fn primary_searches_save_queries() {
     for (pairs, reason) in [
         (
             &[
-                ("query", "@alice"),
+                ("query", "u alice"),
                 ("search:primary", "true"),
                 ("search:scope", "all"),
             ][..],

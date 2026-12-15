@@ -674,50 +674,7 @@ impl<S: WebState> Run<'_, S> {
     /// names Rust resolves; names of other objects go to PHP.
     async fn monogram(&self) -> Result<Vec<Item>, PageError> {
         let raw = self.raw.as_deref().unwrap_or("");
-        let scope = crate::harbormaster::Scope::new(self.state, self.viewer);
-        let phid = match ObjectName::classify(raw)? {
-            ObjectName::Nothing => return Ok(Vec::new()),
-            ObjectName::Repository => {
-                let found = repository::load_by_identifiers(
-                    self.state.database(),
-                    std::slice::from_ref(&raw.to_owned()),
-                )
-                .await?;
-                let loaded: Vec<_> = found.into_values().collect();
-                repository::visible(
-                    self.state.database(),
-                    self.state.config(),
-                    &self.viewer.user.viewer(),
-                    loaded,
-                    self.state.now(),
-                )
-                .await
-                .map_err(|error| PageError::Internal(Box::new(error)))?
-                .into_iter()
-                .next()
-                .map(|repository| repository.phid)
-            }
-            ObjectName::Lookup => {
-                let mut params = serde_json::Map::new();
-                params.insert("names".to_owned(), json!([raw]));
-                let found = phab_app_phid::methods::PhidLookup
-                    .execute(&scope.request_with(params))
-                    .await
-                    .map_err(crate::harbormaster::method_error)?;
-                found
-                    .get(raw)
-                    .and_then(|handle| handle.get("phid"))
-                    .and_then(Value::as_str)
-                    .map(|phid| Phid::new(phid.to_owned()))
-            }
-        };
-        let Some(phid) = phid else {
-            return Ok(Vec::new());
-        };
-        let handles = phab_app_phid::handles::load(&scope.request(), std::slice::from_ref(&phid))
-            .await
-            .map_err(crate::harbormaster::method_error)?;
-        let Some(handle) = handles.get(&phid) else {
+        let Some((phid, handle)) = named_object(self.state, self.viewer, raw).await? else {
             return Ok(Vec::new());
         };
         let phid_type = phid.phid_type();
@@ -940,6 +897,73 @@ impl ObjectName {
         }
         Ok(Self::Nothing)
     }
+}
+
+/// The object `name` names (`PhabricatorObjectQuery::withNames()` of one
+/// name) and its handle, if the viewer can see it. Names Rust doesn't
+/// look up are [`PageError::Fallback`].
+async fn named_object<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    raw: &str,
+) -> Result<Option<(Phid, phab_app_phid::handles::Handle)>, PageError> {
+    let scope = crate::harbormaster::Scope::new(state, viewer);
+    let phid = match ObjectName::classify(raw)? {
+        ObjectName::Nothing => return Ok(None),
+        ObjectName::Repository => {
+            let found = repository::load_by_identifiers(
+                state.database(),
+                std::slice::from_ref(&raw.to_owned()),
+            )
+            .await?;
+            let loaded: Vec<_> = found.into_values().collect();
+            repository::visible(
+                state.database(),
+                state.config(),
+                &viewer.user.viewer(),
+                loaded,
+                state.now(),
+            )
+            .await
+            .map_err(|error| PageError::Internal(Box::new(error)))?
+            .into_iter()
+            .next()
+            .map(|repository| repository.phid)
+        }
+        ObjectName::Lookup => {
+            let mut params = serde_json::Map::new();
+            params.insert("names".to_owned(), json!([raw]));
+            let found = phab_app_phid::methods::PhidLookup
+                .execute(&scope.request_with(params))
+                .await
+                .map_err(crate::harbormaster::method_error)?;
+            found
+                .get(raw)
+                .and_then(|handle| handle.get("phid"))
+                .and_then(Value::as_str)
+                .map(|phid| Phid::new(phid.to_owned()))
+        }
+    };
+    let Some(phid) = phid else {
+        return Ok(None);
+    };
+    let mut handles = phab_app_phid::handles::load(&scope.request(), std::slice::from_ref(&phid))
+        .await
+        .map_err(crate::harbormaster::method_error)?;
+    Ok(handles.remove(&phid).map(|handle| (phid, handle)))
+}
+
+/// `PhabricatorMonogramDatasourceEngineExtension::newJumpURI()` past its
+/// `f` and `d`: the URI of the object `query` names, if the viewer can
+/// see it. Names Rust doesn't look up are [`PageError::Fallback`].
+pub(crate) async fn object_jump<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: &str,
+) -> Result<Option<String>, PageError> {
+    Ok(named_object(state, viewer, query)
+        .await?
+        .map(|(_, handle)| handle.uri))
 }
 
 /// `getCommitObjectNamePattern()`: `rXYZ123`, `rXYZ:abc...`, `R12:abc...`
