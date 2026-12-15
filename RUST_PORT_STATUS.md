@@ -4710,6 +4710,170 @@ passed; `cargo +nightly fmt --check` and workspace clippy `-D warnings` clean.
 (953 scenarios), `parity/web-writes/` 758 / 388 / 0 (1146), verdicts == scenarios, no rerun
 needed.
 
+## 2026-12-21 (coordinator): the merged tree verified on copies
+
+- Every corpus over 85aee2c233 (transactions and edit engines, dashboards and portals, the revision page's stacks, commits, builds and deleted comments merged since the last combined run), on three tmpfs copies with `parity-all.sh`:
+  - `parity/writes/`: 846 same / 107 left to PHP / 0 DIFFERENT (953 scenarios, verdicts == scenarios);
+  - `parity/web-writes/`: 848 / 409 / 0 (1257 scenarios, verdicts == scenarios).
+
+## 2026-12-21 (auth and login)
+
+The `/auth/...`, `/login/...`, `/logout/` and `/emailverify/...` routes Mozilla users reach, in
+PHP's markup for the Phabricator style; every session, token, cookie and redirect written as PHP
+writes it, and what Rust can't reproduce exactly left to PHP (421) before anything is written:
+
+- **Logged-out chrome** (`phui/page.rs`, `Chrome::logged_out()`): the brand alone, no search, no
+  timezone or HTTPS checks; `policy.allow-public`, read-only hosts, translations and global
+  rendering settings go to PHP. `phui::views::Dialog` gets footers and dialogs without a cancel
+  button.
+- **Login page** (`/login/`, `/auth/start/`, `/auth/loggedout/`; `login/start.rs`,
+  `login/phabricator.rs`): PHP's page byte for byte, the BMO button form (OAuth state, `form-action`
+  CSP through `php_headers::add_form_action()`) and the administrators' password dialog. Fixed:
+  the authorize URI's scope is always `user:read` (`PhutilBMOAuthAdapter::getScope()`); Rust took
+  a `scope` parameter of the request. Logged-in visitors go home as in PHP.
+- **BMO callback** (`/auth/login/<pkey>/`, `login/provider.rs`): in the Phabricator style, the
+  chrome is loaded before the code is spent, and the errors after it are PHP's `renderErrorPage()`
+  (an error `PHUIInfoView` with its icon). BMO's own failures (code refused, profile failing) go to
+  PHP, which shows its exception page. The fake BMO (`docker/fake-bmo/server.py`) answers
+  `/oauth/access_token` and `/api/user/profile`.
+- **End of the login** (`/auth/validate/`, `/auth/finish/`, `login/finish.rs`): the cookie check's
+  failure pages in PHP's markup; the partial session made full and the `next_uri` redirect (local
+  URIs only).
+- **Logout** (`/logout/`, `login/logout.rs`), served without `PHAB_RUST_LOGIN`: the dialog as a
+  page and as the account menu's workflow dialog, the post (`logout` log row, session deleted,
+  cookie cleared, PHP's Ajax redirect in a workflow).
+- **One-time login links** (`/login/once/...`, `login/once.rs`, new): the dialogs of logged-out
+  visitors (invalid or spent links, bots and mailing lists, the confirmation), as
+  `willSendResponse()` makes pages of them (`logged_out_dialog_page()`); the post which logs in
+  stays PHP's.
+- **Email verification** (`/emailverify/<code>/`, `login/email_verify.rs`, new; served without
+  `PHAB_RUST_LOGIN`): the dialog page and the post verifying the address
+  (`phab_auth::email::verify()`, `email-verify` log row) for users whose account is email verified;
+  unverified accounts (PHP saves the user), logged-out, unapproved and disabled visitors go to PHP.
+- nginx routes the login page, the BMO callback, `/auth/validate/`, `/auth/finish/`,
+  `/login/once/...`, `/logout/` and `/emailverify/...` to Rust (with the `phab_ui` cookie); the
+  routes creating sessions still answer 421 without `PHAB_RUST_LOGIN=1`. Parity copies run with
+  `PHAB_RUST_LOGIN=1` (`parity-copy.sh deploy` recreates the container).
+- `web-write-parity.py`: scenarios with their own cookies (`"cookies"`, `{phsid:alice}`), `GET`
+  requests, a CSRF page per scenario, `Set-Cookie` headers compared (random values normalized),
+  `{oauth_state:<phcid>}`, `{session_key:<token>}` and `{weak_digest:<text>}` placeholders, and
+  normalizations of session keys, log rows' session digests, external accounts' secrets and
+  registration keys.
+
+Left to PHP: the must-verify roadblock (only with `auth.require-email-verification` or
+`auth.email-domains`, unset at Mozilla), `/login/email/`, MFA enrollment and the Phabricator
+style's MFA prompt (no factor providers on the dev stack), the admin pages of auth providers, MFA
+providers and auth messages (the guidance engine and the Auth navigation aren't ported),
+registration and account linking routes (not in nginx), invites, SSH keys, passwords.
+
+New corpora: `parity/web-writes/login-pages.json` (19), `login-bmo.json` (16), `login-finish.json`
+(13), `login-once.json` (16), `logout-alice.json` (9), `emailverify-alice.json` (12): 64 same, 21
+left to PHP, 0 DIFFERENT. `SECURITY_REVIEW.md`: "Ajouts du 21 décembre", four open questions.
+
+`Set-Cookie` headers are compared for the scenarios which send their own cookies only: compared
+everywhere, they showed that PHP's edit forms set the `phfrm` cookie (the last form used,
+`edit-engine/search.profilemenu` in `menu-workflows.json`) and Rust's don't — a difference left
+for the owners of those forms.
+
+`parity-all.sh fab50 fab51 fab52`: `parity/writes/` 846 / 107 / 0 (953 scenarios, verdicts ==
+scenarios), `parity/web-writes/` 836 / 410 / 0 (1246, verdicts == scenarios; `menu-workflows`
+rerun alone after the cookie comparison was limited, 37 / 8 / 0). `phab-web` and `phab-auth` tests
+with MySQL pass; `cargo +nightly fmt --check` and `cargo clippy --workspace --all-targets -- -D
+warnings` clean; `test-nginx-routing.sh` all ok. Totals of `PORT_INVENTORY.md`: web routes
+partial 231 → 240, ported, not routed 13 → 6, not ported 59 → 57.
+
+## 2026-12-21 (fulltext search)
+
+The results of fulltext searches and the fulltext `query` constraint of the shadowed searches:
+
+- **Query compiler and stemmer** (`phab_app_search::compiler`, `text::stem_token()`): a port of
+  `PhutilSearchQueryCompiler::newTokens()` (1024-byte limit, quotes, `-`/`~`/`=`/`+` operators,
+  `title:`-style functions which stick, absent and present fields, the syntax errors with PHP's
+  messages) and of `stemToken()`. `tests/oracle/compiler.php` runs PHP's own code on a word list
+  (American English and French, 463,023 lines: `stems.tsv.gz`) and on 4,082 hand-written and random
+  queries with and without functions (`compiler.json`: tokens or error, field keys, terms, stems,
+  term and substring ngrams); `tests/compiler.rs` matches them.
+- **Ferret constraint** (`phab_app_search::fulltext`): `buildFerretJoinClause()`,
+  `buildFerretWhereClause()` and the rank of `buildFerretSelectClause()` on the document table alone
+  (ngram joins without the common ngrams, field joins, `LIKE` conditions on the raw, term and normal
+  corpora, all values bound); `ranked()` reads each document's `_ft_rank` and `epochModified`,
+  `object_condition()` / `search_condition()` turn the constraint into `phid IN (SELECT ...)`.
+- **Results pages** (`/search/query/<key>/`, `phab-web/src/system/fulltext.rs`, Phabricator style):
+  `all`, `open` and saved queries of `PhabricatorSearchApplicationSearchEngine`, as
+  `PhabricatorFerretFulltextStorageEngine::executeSearch()` (each type's query with the omnipotent
+  viewer, in PHP's class order, ordered by relevance or by ID without tokens, merged by type
+  relevance and rank) and `PhabricatorSearchDocumentQuery` (the viewer's handles of users,
+  revisions, projects, repositories, commits, dashboards, panels and portals, pages until full,
+  overheating at ten times the page); the "Searched For" tags (tooltips, rendered before the page),
+  the matches in bold (`preg_quote()`, PCRE2 with `u`/`i`), the form filled with the saved query,
+  "Save Query", the offset pager. nginx routes `^/search/query/[^/]+/$`
+  (`test-nginx-routing.sh`: all 399 ok).
+- **`query` constraint** of `user.search`, `project.search`, `differential.revision.search` and
+  `diffusion.repository.search` (still shadowed): the subquery added to each query's conditions;
+  20–30 fulltext scenarios added to `parity/people.json`, `projects.json`, `differential.json`,
+  `diffusion.json`; `shadow-replay.py` as admin and alice: 0 differed.
+
+Left to PHP: queries PHP's compiler rejects (its error page and Conduit error), the `relevance`
+order of the Conduit searches, saved queries with authors, owners, subscribers or tags, calendar
+events among the results, installs with spaces, named or pinned queries, the modern style,
+`query/advanced/`, `/search/?query=` (which saves a query), the web list pages' saved queries with
+a fulltext query, and an overheated filter.
+
+`page-compare.py --style phabricator` on 118 results pages (49 saved queries, each with
+`?offset=100`, and the builtin queries; restricted revisions and projects among the matches) as
+admin, alice, bob, emilio and gsvelto: 112 same, 6 PHP's (compiler errors), 0 DIFFERENT; the
+default page list as alice: 744 same, 10 PHP's, 4 DIFFERENT, all D9115 (an emoji in a comment,
+Differential's, not touched here). `parity-all.sh fab90 fab91 fab92` on fresh copies:
+`parity/writes/` 846 same, 107 left to PHP, 0 DIFFERENT (953); `parity/web-writes/` 848 / 409 / 0
+(1257); verdicts == scenarios. Tests of `phab-app-search`, `phab-web` (new `tests/fulltext.rs`),
+`phab-app-people`, `-project`, `-differential`, `-diffusion` with MySQL pass; workspace clippy
+`-D warnings` and `cargo +nightly fmt` clean. PORT_INVENTORY totals unchanged (`/search/` was
+already partial).
+
+## 2026-12-21 (coordinator): every Conduit method served by Rust on the dev stack
+
+- With the user's go-ahead, the dev stack runs with an empty `PHAB_SHADOW_METHODS` (0a3062f459): the 76 methods which were shadowed, whose shadow replay showed no difference with alice's and admin's tokens (2026-12-18), are now answered by Rust there; a 421 still hands a call to PHP through nginx. Production keeps its list (`DEPLOY.md`) in shadow mode until its real traffic has been watched.
+- The dev stack was rebuilt at 0a3062f459 (it ran d307a5ce80 before), so every page and write merged since is served there too; the login routes stay with PHP (no `PHAB_RUST_LOGIN`). `test-nginx-routing.sh`: all ok.
+- `phab-replay http://phabricator.test http://<phab-rust>:8080 parity/*.json` on the dev stack (PHP with `X-Phab-Skip-Rust`, Rust directly):
+  - alice: 976 same, 112 answered 421 by Rust (left to PHP), 0 different;
+  - admin: 988 same, 100 answered 421, 0 different.
+
+## 2026-12-22 (cookies)
+
+`Set-Cookie` headers compared on every answer, and Rust's cookies made PHP's:
+
+- **Harnesses**: `web-write-parity.py` compares the `Set-Cookie` headers of every scenario, in
+  their order (no longer sorted), random values normalized as for the login corpora, and sends
+  Rust the `Host` PHP sees behind nginx (without it, Rust had no domain to set cookies on and
+  dropped them silently). `ajax-compare.py` (Rust asked with `curl`, no redirect followed) and
+  `page-compare.py --style phabricator` compare them too.
+- **Differences found** (all corpora on fresh copies, cookies compared everywhere): 3 DIFFERENT,
+  each an edit-engine form whose Rust post didn't set PHP's submit cookie
+  (`phfrm=edit-engine/<engine>`, `newEditResponse()`): build plans (`harbormaster.buildplan`,
+  `harbormaster-edit-forms`), Herald webhooks (`herald.webhook`, `herald-webhook-forms`) and
+  repository URIs (`diffusion.uri`, `diffusion-admin`). `menu-workflows` no longer differed (its
+  menu item forms set `phfrm` since 2026-12-21). No `phcid`, `phsid`, `next_uri` or other
+  difference outside the login corpora, which already matched; the Ajax answers (2245 same, 119
+  left to PHP) and the Phabricator-style pages (750 same; the 4 D9115 pages differ by the copy
+  data's emoji, as before) set no cookie on either side.
+- **Shared code** (`crates/phab-web/src/cookies.rs`): the `Set-Cookie` line of PHP's
+  `setcookie()`, `getCookieDomainURI()` and the submit cookie, used by `LoginRequest`
+  (`set_submit_cookie(engine)`, replacing the twelve per-page `SUBMIT_COOKIE` constants), and
+  `cookies::ephemeral()`, a middleware on every page and `/api/` doing
+  `updateEphemeralCookies()`: a request sending a non-empty `phfrm` gets it cleared, first of the
+  answer's cookies, as PHP does before any controller (the settings form no longer clears it
+  itself). Left to PHP (421): such a request on a host PHP sets no cookies on (PHP fails it), and
+  every request when `phabricator.cookie-prefix` is set (Rust reads and sets unprefixed names).
+- **Found by the new corpus** `parity/web-writes/submit-cookie-alice.json` (10 scenarios: pages,
+  a 404 and posts sent with a `phfrm`): the Phabricator-style settings page after a save drew the
+  "Changes saved." notice without the icon of PHP's `PHUIInfoView` notice.
+
+`SECURITY_REVIEW.md`: "Ajouts du 22 décembre" (cookie flags). `parity-all.sh fab50 fab51 fab52`:
+`parity/writes/` 846 / 107 / 0 (953 scenarios, verdicts == scenarios), `parity/web-writes/` 923 /
+429 / 0 (1352, verdicts == scenarios). `phab-web` and `phab-server` tests with MySQL pass;
+`cargo +nightly fmt --check` and `cargo clippy --workspace --all-targets --all-features -- -D
+warnings` clean; `test-nginx-routing.sh` all ok.
+
 ## 2026-12-22 (Differential diffs, changesets and lists)
 
 What the revision page's neighbours still left to PHP, now Rust's in the Phabricator style, byte
@@ -4759,7 +4923,7 @@ data. `ajax-compare.py` over every `parity/ajax/*changesets*.json` as alice and 
 difference. Tests of `phab-web` (583) and `phab-app-differential` (229) with MySQL;
 `cargo +nightly fmt --check` and workspace clippy `-D warnings` clean; `test-nginx-routing.sh`
 397 ok. No route changes its status: the totals of `PORT_INVENTORY.md` are unchanged.
-`SECURITY_REVIEW.md`: "Ajouts du 22 décembre".
+`SECURITY_REVIEW.md`: "Ajouts du 22 décembre" (Differential).
 
 `parity-all.sh fab70 fab71 fab72` (every corpus): `parity/writes/` 845 / 107 / 1 (953
 scenarios; the DIFFERENT is the known `herald-actions` race, rerun alone: 48 / 0 / 0),

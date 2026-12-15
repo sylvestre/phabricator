@@ -45,6 +45,18 @@ fn login_routes<S: WebState>() -> Router<Arc<S>> {
             routing::any(login::confirm_link::<S>),
         )
         .route("/logout/", routing::any(login::logout::<S>))
+        .route(
+            "/login/once/{type}/{id}/{key}/",
+            routing::any(login::once::<S>),
+        )
+        .route(
+            "/login/once/{type}/{id}/{key}/{email}/",
+            routing::any(login::once_with_email::<S>),
+        )
+        .route(
+            "/emailverify/{code}/",
+            routing::any(login::email_verify::<S>),
+        )
 }
 
 /// Profiles, projects, the feed and notifications.
@@ -896,6 +908,8 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .method_not_allowed_fallback(not_ported)
         .layer(axum::middleware::from_fn(crate::error_pages::render::<S>))
         .layer(axum::middleware::from_fn(style::resolve))
+        // Outermost, as `buildRequest()` runs before any controller.
+        .layer(axum::middleware::from_fn(crate::cookies::ephemeral::<S>))
 }
 
 async fn not_ported() -> axum::response::Response {

@@ -483,6 +483,9 @@ pub(crate) async fn edit_uri<S: WebState>(
             ],
         });
         run_editor(state, viewer, params, Editor::Uri).await?;
+        // `newEditResponse()`.
+        let mut request = request;
+        request.set_submit_cookie(state.config(), "diffusion.uri", state.now());
         return Ok(request.redirect(state.config(), &view));
     }
     let title = format!("Edit Repository URI {id}");

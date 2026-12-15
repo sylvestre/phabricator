@@ -51,9 +51,6 @@ use crate::{harbormaster, system, web_edit, workflow};
 
 /// `PhabricatorEditEngineConfigurationEditEngine::ENGINECONST`.
 const CONFIG_ENGINE: &str = "transactions.editengine.config";
-/// `PhabricatorCookies::COOKIE_SUBMIT`.
-const SUBMIT_COOKIE: &str = "phfrm";
-
 /// The request parts the routes read.
 type Parts = (Method, Uri, HeaderMap, Bytes);
 
@@ -1371,12 +1368,7 @@ async fn edit_post<S: WebState>(
     }
     let id = apply(state, viewer, form, (&changes, create)).await?;
     let mut request = request;
-    request.set_temporary_cookie(
-        state.config(),
-        SUBMIT_COOKIE,
-        &format!("edit-engine/{CONFIG_ENGINE}"),
-        state.now(),
-    );
+    request.set_submit_cookie(state.config(), CONFIG_ENGINE, state.now());
     Ok(request.redirect(state.config(), &view_uri(engine, &id.to_string())))
 }
 

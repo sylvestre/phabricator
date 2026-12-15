@@ -1,0 +1,78 @@
+[
+  {
+    "name": "web: alice's editor link page after saving it (the submit cookie is read and cleared)",
+    "method": "GET",
+    "path": "/settings/user/alice/page/editor/",
+    "fields": {},
+    "cookies": "phsid={phsid}; phfrm=edit-engine%2Fsettings.settings"
+  },
+  {
+    "name": "web: alice's editor link page with another form's submit cookie (cleared)",
+    "method": "GET",
+    "path": "/settings/user/alice/page/editor/",
+    "fields": {},
+    "cookies": "phsid={phsid}; phfrm=edit-engine%2Fdashboard"
+  },
+  {
+    "name": "web: alice's editor link page with a deleted submit cookie (nothing to clear)",
+    "method": "GET",
+    "path": "/settings/user/alice/page/editor/",
+    "fields": {},
+    "cookies": "phsid={phsid}; phfrm=deleted"
+  },
+  {
+    "name": "web: alice's editor link page with an empty submit cookie (nothing to clear)",
+    "method": "GET",
+    "path": "/settings/user/alice/page/editor/",
+    "fields": {},
+    "cookies": "phsid={phsid}; phfrm="
+  },
+  {
+    "name": "web: D1 with a submit cookie (cleared)",
+    "method": "GET",
+    "path": "/D1",
+    "fields": {},
+    "cookies": "phsid={phsid}; phfrm=edit-engine%2Fdashboard"
+  },
+  {
+    "name": "web: the home page with a submit cookie (cleared)",
+    "method": "GET",
+    "path": "/",
+    "fields": {},
+    "cookies": "phsid={phsid}; phfrm=edit-engine%2Fdashboard"
+  },
+  {
+    "name": "web: a page which doesn't exist with a submit cookie (cleared on the 404)",
+    "method": "GET",
+    "path": "/D999999",
+    "fields": {},
+    "cookies": "phsid={phsid}; phfrm=edit-engine%2Fdashboard"
+  },
+  {
+    "name": "web: alice saves her editor link with a submit cookie (cleared, then set again)",
+    "path": "/settings/user/alice/page/editor/",
+    "fields": {
+      "editEngine": "true",
+      "editor": "vscode://file/%f:%l"
+    },
+    "cookies": "phsid={phsid}; phfrm=edit-engine%2Fsettings.settings"
+  },
+  {
+    "name": "web: alice adjusts a setting with a submit cookie (cleared)",
+    "path": "/settings/adjust/",
+    "fields": {
+      "__ajax__": "1",
+      "key": "time.offset.ignore",
+      "value": "-60"
+    },
+    "cookies": "phsid={phsid}; phfrm=edit-engine%2Fdashboard"
+  },
+  {
+    "name": "web: alice ignores the time zone conflict with a submit cookie (cleared)",
+    "path": "/settings/timezone/-60/",
+    "fields": {
+      "timezone": "ignore"
+    },
+    "cookies": "phsid={phsid}; phfrm=edit-engine%2Fdashboard"
+  }
+]

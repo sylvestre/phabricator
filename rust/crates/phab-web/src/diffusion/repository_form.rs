@@ -63,10 +63,8 @@ use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{project_edit, revision_edit, revision_edit_page, web_edit};
 
-/// `PhabricatorCookies::COOKIE_SUBMIT`.
-const SUBMIT_COOKIE: &str = "phfrm";
-/// `getEditEngineSubmitKey()`.
-const SUBMIT_KEY: &str = "edit-engine/diffusion.repository";
+/// The edit engine (`ENGINECONST`), for the submit cookie.
+const ENGINE_KEY: &str = "diffusion.repository";
 /// The first of the engine's pages.
 const BASICS: &str = "basics";
 
@@ -320,7 +318,7 @@ async fn respond<S: WebState>(
         .map_err(project_edit::method_error)?;
     // `newEditResponse()`.
     let mut request = request;
-    request.set_temporary_cookie(state.config(), SUBMIT_COOKIE, SUBMIT_KEY, state.now());
+    request.set_submit_cookie(state.config(), ENGINE_KEY, state.now());
     Ok(request.redirect(state.config(), &panel))
 }
 

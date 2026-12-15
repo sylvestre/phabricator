@@ -1,0 +1,1290 @@
+//! The results of fulltext searches (`/search/query/<key>/`,
+//! `PhabricatorApplicationSearchController` with
+//! `PhabricatorSearchApplicationSearchEngine`), in the Phabricator style.
+//!
+//! [`execute_search()`] is `PhabricatorFerretFulltextStorageEngine::executeSearch()`:
+//! for each document type, in PHP's order, the type's query with the
+//! omnipotent viewer, the Ferret constraint of the query
+//! ([`phab_app_search::fulltext`]) and the `relevance` order; then the
+//! results of every type ordered by the type's relevance and each
+//! document's rank. [`document_query()`] is `PhabricatorSearchDocumentQuery`:
+//! pages of those PHIDs, kept when the viewer's handle of the object is
+//! complete and not filtered by its policy, as many as the offset pager
+//! asks for. The page then lists them as `PhabricatorSearchResultView`
+//! renders them, with the terms of the query in bold.
+//!
+//! Ported types: revisions, users, projects, repositories and commits,
+//! whose queries with an empty saved query add no constraint but the
+//! spaces of projects and repositories (`spacePHID IS NULL`, without
+//! spaces) and the repository of commits. The other types (calendar
+//! events, dashboards, panels, portals) are searched in their Ferret
+//! tables first: a match among them goes to PHP.
+//!
+//! Left to PHP (`421`): queries PHP's compiler rejects (the page shows
+//! the error), queries with authors, owners, subscribers or tags, spaces,
+//! damaged project graphs, results of types Rust can't name (commits'
+//! handles), profile images PHP must create, overheated queries and query
+//! strings other than `offset`.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, Uri};
+use axum::response::Response;
+use phab_app_dashboard::storage as dashboards;
+use phab_app_phid::handles::Handle;
+use phab_app_search::compiler::{Operator, Token};
+use phab_app_search::ferret::Engine;
+use phab_app_search::fulltext::{self, Constraint, DocumentFilter, Ranked};
+use phab_core::{Phid, PhidType};
+use phab_db::{DbError, rows};
+
+use crate::diff_html::escape;
+use crate::error::PageError;
+use crate::harbormaster::{self, Scope};
+use crate::phui::form::{Control, Token as FormToken};
+use crate::phui::page::Application;
+use crate::phui::views::{Attribute, Button, Icon, ObjectItem, ObjectList, Tag};
+use crate::phui::{Attrs, Resources, div, phutil_tag};
+use crate::search_form::SavedQuery;
+use crate::search_page::{self, Engine as SearchEngine};
+use crate::state::WebState;
+use crate::style::Style;
+use crate::viewer::WebUser;
+
+/// `PhabricatorSearchApplicationSearchEngine`.
+const ENGINE_CLASS: &str = "PhabricatorSearchApplicationSearchEngine";
+
+/// `PhabricatorSearchApplication`, as its pages' chrome shows it.
+const SEARCH: Application = Application {
+    class: super::search::APPLICATION,
+    name: "Search",
+    icon: "fa-search",
+    glyph: "",
+    searchable: false,
+    help: &[],
+};
+
+/// The engine's pages.
+const ENGINE: SearchEngine = SearchEngine {
+    class: ENGINE_CLASS,
+    base: "/search/",
+    application_uri: "/search/",
+    parent_crumbs: &[],
+    application: &SEARCH,
+    builtins: crate::search_engines::FULLTEXT,
+    can_export: false,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
+    application_crumb: None,
+    more_navigation: &[],
+};
+
+/// The saved query parameters the page reads.
+const PARAMETERS: &[&str] = &[
+    "query",
+    "statuses",
+    "types",
+    "authorPHIDs",
+    "ownerPHIDs",
+    "subscriberPHIDs",
+    "projectPHIDs",
+    "withUnowned",
+    "limit",
+];
+
+/// How a document type's query is ported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Revision,
+    User,
+    Project,
+    Repository,
+    Commit,
+    Dashboard,
+    Panel,
+    Portal,
+    /// A type whose query isn't ported: any match goes to PHP.
+    Other,
+}
+
+/// A class implementing `PhabricatorFerretInterface`.
+#[derive(Debug, Clone, Copy)]
+struct DocumentType {
+    /// The PHID type, the key of the `types` parameter.
+    phid_type: &'static str,
+    /// `getTypeName()` and `getTypeIcon()`, for the "Document Types"
+    /// tokens.
+    name: &'static str,
+    icon: &'static str,
+    engine: Engine,
+    /// The object's table, in the engine's database.
+    table: &'static str,
+    /// `getObjectTypeRelevance()`.
+    relevance: i64,
+    kind: Kind,
+}
+
+const fn document_type(
+    (phid_type, name, icon): (&'static str, &'static str, &'static str),
+    (database, application, scope): (&'static str, &'static str, &'static str),
+    table: &'static str,
+    kind: Kind,
+) -> DocumentType {
+    DocumentType {
+        phid_type,
+        name,
+        icon,
+        engine: Engine {
+            database,
+            application,
+            scope,
+        },
+        table,
+        relevance: if matches!(kind, Kind::User) {
+            500
+        } else {
+            1000
+        },
+        kind,
+    }
+}
+
+/// The classes of `PhutilClassMapQuery`, in its order (by class name):
+/// `DifferentialRevision`, `PhabricatorCalendarEvent`,
+/// `PhabricatorDashboard`, `PhabricatorDashboardPanel`,
+/// `PhabricatorDashboardPortal`, `PhabricatorProject`,
+/// `PhabricatorRepository`, `PhabricatorRepositoryCommit`,
+/// `PhabricatorUser`.
+const TYPES: &[DocumentType] = &[
+    document_type(
+        ("DREV", "Differential Revision", "fa-cog"),
+        ("differential", "differential", "revision"),
+        "differential_revision",
+        Kind::Revision,
+    ),
+    document_type(
+        ("CEVT", "Event", "fa-calendar"),
+        ("calendar", "calendar", "event"),
+        "calendar_event",
+        Kind::Other,
+    ),
+    document_type(
+        ("DSHB", "Dashboard", "fa-dashboard"),
+        ("dashboard", "dashboard", "dashboard"),
+        "dashboard",
+        Kind::Dashboard,
+    ),
+    document_type(
+        ("DSHP", "Panel", "fa-dashboard"),
+        ("dashboard", "dashboard", "panel"),
+        "dashboard_panel",
+        Kind::Panel,
+    ),
+    document_type(
+        ("PRTL", "Portal", "fa-dashboard"),
+        ("dashboard", "dashboard", "portal"),
+        "dashboard_portal",
+        Kind::Portal,
+    ),
+    document_type(
+        ("PROJ", "Project", "fa-briefcase bluegrey"),
+        ("project", "project", "project"),
+        "project",
+        Kind::Project,
+    ),
+    document_type(
+        ("REPO", "Repository", "fa-code"),
+        ("repository", "repository", "repository"),
+        "repository",
+        Kind::Repository,
+    ),
+    document_type(
+        ("CMIT", "Diffusion Commit", "fa-code"),
+        ("repository", "repository", "commit"),
+        "repository_commit",
+        Kind::Commit,
+    ),
+    document_type(
+        ("USER", "User", "fa-user bluegrey"),
+        ("user", "user", "user"),
+        "user",
+        Kind::User,
+    ),
+];
+
+fn db_error(error: phab_db::sqlx::Error) -> PageError {
+    PageError::from(DbError::from(error))
+}
+
+/// What the page runs: the compiled query and the saved query's other
+/// constraints.
+struct Search {
+    /// `None` without a query, which lists every document.
+    constraint: Option<Constraint>,
+    filter: DocumentFilter,
+    /// The `types` parameter, in its order.
+    types: Vec<String>,
+}
+
+impl Search {
+    /// The search of a saved query; PHP's compiler errors and constraints
+    /// Rust doesn't run are fallbacks.
+    fn from_saved(saved: &SavedQuery) -> Result<Self, PageError> {
+        saved.only(PARAMETERS)?;
+        for key in [
+            "authorPHIDs",
+            "ownerPHIDs",
+            "subscriberPHIDs",
+            "projectPHIDs",
+        ] {
+            if !saved.list(key)?.is_empty() {
+                return Err(PageError::Fallback(
+                    "fulltext searches by author, owner, subscriber or tag",
+                ));
+            }
+        }
+        if saved.three_state("withUnowned")?.unwrap_or(false) {
+            return Err(PageError::Fallback(
+                "fulltext searches of unowned documents",
+            ));
+        }
+        let constraint = match Constraint::compile(&saved.text("query")?) {
+            Ok(constraint) => constraint,
+            Err(fulltext::Error::Syntax(_)) => {
+                return Err(PageError::Fallback("a query PHP's compiler rejects"));
+            }
+            Err(fulltext::Error::Unsupported(_)) => {
+                return Err(PageError::Fallback("a query with text Rust can't fold"));
+            }
+            Err(fulltext::Error::Db(error)) => return Err(error.into()),
+        };
+        let mut statuses = saved.list("statuses")?;
+        statuses.sort();
+        statuses.dedup();
+        let is_closed = match statuses.as_slice() {
+            [status] => Some(status != "open"),
+            _ => None,
+        };
+        Ok(Self {
+            constraint,
+            filter: DocumentFilter {
+                is_closed,
+                ..DocumentFilter::default()
+            },
+            types: saved.list("types")?,
+        })
+    }
+
+    /// The types to search, in PHP's order (`array_select_keys()` follows
+    /// the `types` parameter's).
+    fn document_types(&self) -> Vec<DocumentType> {
+        if self.types.is_empty() {
+            return TYPES.to_vec();
+        }
+        let mut selected: Vec<DocumentType> = Vec::new();
+        for key in &self.types {
+            if let Some(found) = TYPES.iter().find(|found| found.phid_type == key)
+                && !selected
+                    .iter()
+                    .any(|known| known.phid_type == found.phid_type)
+            {
+                selected.push(*found);
+            }
+        }
+        selected
+    }
+}
+
+/// A result of a type's query: its PHID, relevance and the type's.
+#[derive(Debug, Clone)]
+struct TypeResult {
+    phid: String,
+    rank: i64,
+    type_relevance: i64,
+}
+
+/// Whether any space exists, which changes the space constraint.
+async fn spaces_exist<S: WebState>(state: &S) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} LIMIT 1",
+        database.table("spaces", "spaces_namespace")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(db_error)?
+        .is_some())
+}
+
+/// The objects of `found` the type's query returns with the omnipotent
+/// viewer, ordered as the `relevance` order orders them
+/// (`_ft_rank DESC, _ft_epochModified DESC, id DESC`); without tokens, the
+/// order's columns which require them are dropped (`id DESC`).
+async fn type_results<S: WebState>(
+    state: &S,
+    document_type: &DocumentType,
+    found: Vec<Ranked>,
+    has_spaces: bool,
+    has_tokens: bool,
+) -> Result<Vec<TypeResult>, PageError> {
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    if document_type.kind == Kind::Other {
+        return Err(PageError::Fallback("fulltext results of types not ported"));
+    }
+    let database = state.database();
+    let table = database.table(document_type.engine.database, document_type.table);
+    let mut conditions = vec![format!(
+        "o.phid IN ({})",
+        phab_db::placeholders(found.len())
+    )];
+    let mut columns = "o.id, o.phid".to_owned();
+    match document_type.kind {
+        Kind::Project | Kind::Repository => {
+            // `withSpaceIsArchived(false)`: without spaces, the default
+            // space only.
+            if has_spaces {
+                return Err(PageError::Fallback("fulltext searches with spaces"));
+            }
+            conditions.push("o.spacePHID IS NULL".to_owned());
+            if document_type.kind == Kind::Project {
+                columns.push_str(", o.projectPath, o.projectDepth");
+            }
+        }
+        // `willFilterPage()`: the commit's repository must load.
+        Kind::Commit => conditions.push(format!(
+            "o.repositoryID IN (SELECT id FROM {})",
+            database.table("repository", "repository")
+        )),
+        Kind::Revision
+        | Kind::User
+        | Kind::Dashboard
+        | Kind::Panel
+        | Kind::Portal
+        | Kind::Other => {}
+    }
+    let sql = format!(
+        "SELECT {columns} FROM {table} o WHERE {}",
+        conditions.join(" AND ")
+    );
+    let rows = phab_db::bind_all(
+        phab_db::sqlx::query(&sql),
+        found.iter().map(|found| found.phid.as_str()),
+    )
+    .fetch_all(database.pool())
+    .await
+    .map_err(db_error)?;
+    let mut ids: HashMap<String, i64> = HashMap::new();
+    let mut paths: Vec<(String, i64)> = Vec::new();
+    for row in &rows {
+        ids.insert(rows::text(row, "phid")?, rows::int(row, "id")?);
+        if document_type.kind == Kind::Project {
+            paths.push((
+                rows::text(row, "projectPath")?,
+                rows::int(row, "projectDepth")?,
+            ));
+        }
+    }
+    if paths.iter().any(|(_, depth)| *depth > 0) {
+        check_project_graph(state, &paths).await?;
+    }
+    let mut results: Vec<(Ranked, i64)> = found
+        .into_iter()
+        .filter_map(|found| ids.get(&found.phid).map(|id| (found.clone(), *id)))
+        .collect();
+    if has_tokens {
+        results.sort_by(|(a, a_id), (b, b_id)| {
+            (b.rank, b.modified, *b_id).cmp(&(a.rank, a.modified, *a_id))
+        });
+    } else {
+        results.sort_by(|(_, a_id), (_, b_id)| b_id.cmp(a_id));
+    }
+    Ok(results
+        .into_iter()
+        .map(|(found, _)| TypeResult {
+            phid: found.phid,
+            rank: found.rank,
+            type_relevance: document_type.relevance,
+        })
+        .collect())
+}
+
+/// `PhabricatorProjectQuery::willFilterPage()` rejects projects whose
+/// ancestors don't all load (a damaged graph): Rust leaves them to PHP.
+async fn check_project_graph<S: WebState>(
+    state: &S,
+    paths: &[(String, i64)],
+) -> Result<(), PageError> {
+    // `getAncestorProjectPaths()`: the path's prefixes, 4 bytes a level.
+    let mut ancestors: Vec<String> = Vec::new();
+    for (path, depth) in paths {
+        for level in 0..usize::try_from(*depth).unwrap_or_default() {
+            match path.get(..(level + 1) * 4) {
+                Some(prefix) => ancestors.push(prefix.to_owned()),
+                None => return Err(PageError::Fallback("a damaged project graph")),
+            }
+        }
+    }
+    ancestors.sort();
+    ancestors.dedup();
+    let database = state.database();
+    let sql = format!(
+        "SELECT projectPath FROM {} WHERE projectPath IN ({})",
+        database.table("project", "project"),
+        phab_db::placeholders(ancestors.len())
+    );
+    let rows = phab_db::bind_all(phab_db::sqlx::query(&sql), ancestors.iter())
+        .fetch_all(database.pool())
+        .await
+        .map_err(db_error)?;
+    let present: HashSet<String> = rows
+        .iter()
+        .map(|row| rows::text(row, "projectPath"))
+        .collect::<Result<_, _>>()?;
+    if ancestors.iter().any(|path| !present.contains(path)) {
+        return Err(PageError::Fallback("a damaged project graph"));
+    }
+    Ok(())
+}
+
+/// `PhabricatorFerretFulltextStorageEngine::executeSearch()`: the PHIDs
+/// of results `offset` to `offset + limit`, with the omnipotent viewer.
+async fn execute_search<S: WebState>(
+    state: &S,
+    search: &Search,
+    offset: usize,
+    limit: usize,
+) -> Result<Vec<String>, PageError> {
+    let database = state.database();
+    let has_spaces = spaces_exist(state).await?;
+    let mut list: Vec<TypeResult> = Vec::new();
+    for document_type in search.document_types() {
+        let sql = fulltext::build(
+            database,
+            document_type.engine,
+            search.constraint.as_ref(),
+            Some(&search.filter),
+        )
+        .await
+        .map_err(fulltext_error)?;
+        let Some(sql) = sql else {
+            // `PhabricatorEmptyQueryException`.
+            continue;
+        };
+        let found = fulltext::ranked(database, &sql)
+            .await
+            .map_err(fulltext_error)?;
+        let mut results = type_results(
+            state,
+            &document_type,
+            found,
+            has_spaces,
+            search.constraint.is_some(),
+        )
+        .await?;
+        // `setLimit($offset + $limit)`.
+        results.truncate(offset + limit);
+        list.extend(results);
+    }
+    // `msortv()` of the metadata: the type's relevance, then the rank,
+    // stable.
+    list.sort_by_key(|result| (result.type_relevance, -result.rank));
+    Ok(list
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|result| result.phid)
+        .collect())
+}
+
+fn fulltext_error(error: fulltext::Error) -> PageError {
+    match error {
+        fulltext::Error::Syntax(_) => PageError::Fallback("a query PHP's compiler rejects"),
+        fulltext::Error::Unsupported(_) => PageError::Fallback("a query Rust can't compile"),
+        fulltext::Error::Db(error) => error.into(),
+    }
+}
+
+/// A result the viewer sees, as `PhabricatorSearchResultView` renders it.
+#[derive(Debug, Clone)]
+struct Item {
+    type_name: &'static str,
+    full_name: String,
+    uri: String,
+    image_uri: Option<String>,
+    closed: bool,
+}
+
+/// The handles of `phids` the viewer sees, complete (`isComplete()`) and
+/// not filtered by their policy, with their image.
+async fn visible_items<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phids: &[String],
+) -> Result<HashMap<String, Item>, PageError> {
+    let phids: Vec<Phid> = phids.iter().map(|phid| Phid::new(phid.as_str())).collect();
+    let (supported, others): (Vec<Phid>, Vec<Phid>) = phids
+        .into_iter()
+        .partition(phab_app_phid::handles::is_supported);
+    let scope = Scope::new(state, viewer);
+    let mut handles = phab_app_phid::handles::load(&scope.request(), &supported)
+        .await
+        .map_err(harbormaster::method_error)?;
+    let mut type_names: HashMap<Phid, &'static str> = HashMap::new();
+    for (phid, handle, type_name) in other_handles(state, viewer, &others).await? {
+        type_names.insert(phid.clone(), type_name);
+        handles.insert(phid, handle);
+    }
+
+    let database = state.database();
+    let mut images: HashMap<Phid, String> = HashMap::new();
+    let users: Vec<Phid> = handles
+        .keys()
+        .filter(|phid| phid.phid_type() == PhidType::USER)
+        .cloned()
+        .collect();
+    for user in phab_auth::user::load_users_by_phid(database, &users).await? {
+        let image = phab_app_people::profile_image::cached_uri(database, state.config(), &user)
+            .await?
+            .ok_or(PageError::Fallback("profile images PHP must cache"))?;
+        images.insert(user.phid.clone(), image);
+    }
+    let projects: Vec<Phid> = handles
+        .keys()
+        .filter(|phid| phid.phid_type() == PhidType::PROJECT)
+        .cloned()
+        .collect();
+    let projects = phab_app_project::storage::load_by_phid(database, &projects).await?;
+    images.extend(crate::datasource::project_images(state, viewer, &projects).await?);
+
+    let mut items = HashMap::new();
+    for (phid, handle) in handles {
+        let type_name = type_names
+            .get(&phid)
+            .copied()
+            .or_else(|| phab_app_phid::handles::type_name(phid.phid_type()))
+            .unwrap_or("Document");
+        items.insert(
+            phid.to_string(),
+            Item {
+                type_name,
+                full_name: handle.full_name,
+                uri: handle.uri,
+                image_uri: images.get(&phid).cloned(),
+                closed: handle.closed,
+            },
+        );
+    }
+    Ok(items)
+}
+
+/// The handles of commits, dashboards, panels and portals the viewer
+/// sees, with their type's name (`loadHandles()` of their PHID types).
+async fn other_handles<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phids: &[Phid],
+) -> Result<Vec<(Phid, Handle, &'static str)>, PageError> {
+    let of_type = |phid_type: &str| -> Vec<Phid> {
+        phids
+            .iter()
+            .filter(|phid| phid.phid_type().as_str() == phid_type)
+            .cloned()
+            .collect()
+    };
+    if phids
+        .iter()
+        .any(|phid| !matches!(phid.phid_type().as_str(), "CMIT" | "DSHB" | "DSHP" | "PRTL"))
+    {
+        return Err(PageError::Fallback("fulltext results Rust can't name"));
+    }
+    let database = state.database();
+    let config = state.config();
+    let policy_viewer = viewer.user.viewer();
+    let now = state.now();
+    let mut handles = Vec::new();
+
+    let commits = phab_app_differential::commit::load_visible_by_phids(
+        database,
+        config,
+        &policy_viewer,
+        &of_type("CMIT"),
+        now,
+    )
+    .await
+    .map_err(harbormaster::internal)?;
+    let rewritten = phab_app_differential::commit::rewritten_to(database, commits.values()).await?;
+    for (phid, commit) in &commits {
+        let (name, full_name) = commit.handle_names(rewritten.get(phid).map(String::as_str));
+        handles.push((
+            phid.clone(),
+            Handle {
+                phid: phid.clone(),
+                uri: commit.uri(),
+                name,
+                full_name,
+                closed: commit.is_unreachable,
+            },
+            "Diffusion Commit",
+        ));
+    }
+
+    let found = dashboards::load_dashboards(database, &of_type("DSHB")).await?;
+    for dashboard in dashboards::visible(database, config, &policy_viewer, found, now)
+        .await
+        .map_err(harbormaster::internal)?
+    {
+        handles.push((
+            dashboard.phid.clone(),
+            Handle {
+                phid: dashboard.phid.clone(),
+                uri: format!("/dashboard/view/{}/", dashboard.id),
+                name: dashboard.name.clone(),
+                full_name: dashboard.name.clone(),
+                closed: false,
+            },
+            "Dashboard",
+        ));
+    }
+    let found = dashboards::load_panels(database, &of_type("DSHP")).await?;
+    for panel in dashboards::visible(database, config, &policy_viewer, found, now)
+        .await
+        .map_err(harbormaster::internal)?
+    {
+        handles.push((
+            panel.phid.clone(),
+            Handle {
+                phid: panel.phid.clone(),
+                uri: format!("/{}", panel.monogram()),
+                name: panel.name.clone(),
+                full_name: format!("{} {}", panel.monogram(), panel.name),
+                closed: panel.is_archived,
+            },
+            "Panel",
+        ));
+    }
+    let found = dashboards::load_portals(database, &of_type("PRTL")).await?;
+    for portal in dashboards::visible(database, config, &policy_viewer, found, now)
+        .await
+        .map_err(harbormaster::internal)?
+    {
+        handles.push((
+            portal.phid.clone(),
+            Handle {
+                phid: portal.phid.clone(),
+                uri: portal.uri(),
+                name: portal.name.clone(),
+                full_name: portal.name.clone(),
+                closed: false,
+            },
+            "Portal",
+        ));
+    }
+    Ok(handles)
+}
+
+/// `PhabricatorSearchDocumentQuery` with an offset pager: the visible
+/// results from `offset`, `limit` at most.
+async fn document_query<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    search: &Search,
+    offset: usize,
+    limit: usize,
+) -> Result<Vec<Item>, PageError> {
+    let need = offset + limit;
+    let overheat_limit = need * 10;
+    let mut unfiltered_offset = 0;
+    let mut total_seen = 0;
+    let mut count = 0;
+    let mut results = Vec::new();
+    loop {
+        let raw_limit = (need - count).min(1024);
+        let phids = execute_search(state, search, unfiltered_offset, raw_limit).await?;
+        unfiltered_offset += phids.len();
+        total_seen += phids.len();
+        let mut visible = visible_items(state, viewer, &phids).await?;
+        for phid in &phids {
+            let Some(item) = visible.remove(phid) else {
+                continue;
+            };
+            count += 1;
+            if count > offset {
+                results.push(item);
+            }
+            if count >= need {
+                return Ok(results);
+            }
+        }
+        if phids.len() < raw_limit {
+            return Ok(results);
+        }
+        if total_seen >= overheat_limit {
+            return Err(PageError::Fallback("an overheated fulltext search"));
+        }
+    }
+}
+
+/// `preg_quote()`, without a delimiter.
+fn preg_quote(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '.' | '\\' | '+' | '*' | '?' | '[' | '^' | ']' | '$' | '(' | ')' | '{' | '}' | '='
+            | '!' | '<' | '>' | '|' | ':' | '-' | '#' | '/' => {
+                quoted.push('\\');
+                quoted.push(character);
+            }
+            '\0' => quoted.push_str("\\000"),
+            _ => quoted.push(character),
+        }
+    }
+    quoted
+}
+
+/// `phutil_utf8_is_combining_character()`.
+fn is_combining(character: char) -> bool {
+    matches!(
+        u32::from(character),
+        0x0300..=0x036f | 0x1dc0..=0x1dff | 0x20d0..=0x20ff | 0xfe20..=0xfe2f
+    )
+}
+
+/// `PhabricatorSearchResultView::emboldenQuery()`: the title as HTML, with
+/// the words of the query in bold.
+fn embolden(title: &str, tokens: &[Token]) -> Result<String, PageError> {
+    if tokens.is_empty() || tokens.len() > 16 || title.is_empty() || title.len() > 2048 {
+        return Ok(escape(title));
+    }
+    let mut patterns = Vec::new();
+    for token in tokens {
+        let value = preg_quote(token.value_str());
+        match token.operator {
+            Operator::Substring | Operator::Exact => patterns.push(format!("({value})")),
+            Operator::And => patterns.push(format!("(?<=\\W|^)({value})(?=\\W|\\z)")),
+            // Nothing else, particularly "not".
+            Operator::Not | Operator::Absent | Operator::Present => {}
+        }
+    }
+    // The longest match at each byte offset.
+    let mut matches: HashMap<usize, usize> = HashMap::new();
+    for pattern in patterns {
+        let regex = pcre2::bytes::RegexBuilder::new()
+            .utf(true)
+            .ucp(true)
+            .caseless(true)
+            .build(&pattern)
+            .map_err(|_| PageError::Fallback("a query PCRE doesn't compile"))?;
+        for captures in regex.captures_iter(title.as_bytes()) {
+            let captures = captures.map_err(|_| PageError::Fallback("a title PCRE can't match"))?;
+            if let Some(found) = captures.get(1) {
+                let longest = matches.entry(found.start()).or_insert(0);
+                *longest = (*longest).max(found.end() - found.start());
+            }
+        }
+    }
+    if title.chars().next().is_some_and(is_combining) {
+        return Err(PageError::Fallback(
+            "a title starting with a combining mark",
+        ));
+    }
+    // One display glyph at a time: a glyph starting where a match starts
+    // turns the highlighting on for the match's length.
+    let mut parts: Vec<(String, bool)> = Vec::new();
+    let mut highlight: i64 = 0;
+    let mut glyph = String::new();
+    let mut glyph_start = 0;
+    let mut glyphs: Vec<(usize, String)> = Vec::new();
+    for (index, character) in title.char_indices() {
+        if !glyph.is_empty() && (character.len_utf8() == 1 || !is_combining(character)) {
+            glyphs.push((glyph_start, std::mem::take(&mut glyph)));
+        }
+        if glyph.is_empty() {
+            glyph_start = index;
+        }
+        glyph.push(character);
+    }
+    glyphs.push((glyph_start, glyph));
+    for (offset, glyph) in glyphs {
+        if let Some(length) = matches.get(&offset) {
+            highlight = i64::try_from(*length).unwrap_or(i64::MAX);
+        }
+        let highlighted = highlight > 0;
+        if highlighted {
+            highlight -= i64::try_from(glyph.len()).unwrap_or(i64::MAX);
+        }
+        match parts.last_mut() {
+            Some((text, last)) if *last == highlighted => text.push_str(&glyph),
+            _ => parts.push((glyph, highlighted)),
+        }
+    }
+    Ok(parts
+        .into_iter()
+        .map(|(text, highlighted)| {
+            if highlighted {
+                phutil_tag("strong", &Attrs::new(), Some(&escape(&text)))
+            } else {
+                escape(&text)
+            }
+        })
+        .collect())
+}
+
+/// `PhabricatorFulltextToken::newTag()`.
+fn token_tag(token: &Token) -> Tag {
+    let mut name = token.value_str().to_owned();
+    if let Some(function) = &token.function {
+        name = format!("{function}: {name}");
+    }
+    let (color, tip, icon) = match token.operator {
+        Operator::Not => ("red", None, Some("fa-minus")),
+        Operator::Substring => ("violet", Some("Substring Search"), None),
+        Operator::Exact => ("green", Some("Exact Search"), None),
+        Operator::Present => {
+            name = format!(
+                "Field Present: {}",
+                token.function.as_deref().unwrap_or_default()
+            );
+            ("green", None, None)
+        }
+        Operator::Absent => {
+            name = format!(
+                "Field Absent: {}",
+                token.function.as_deref().unwrap_or_default()
+            );
+            ("red", None, None)
+        }
+        Operator::And => ("blue", None, None),
+    };
+    let mut tag = Tag {
+        name,
+        color: Some(color.to_owned()),
+        icon: icon.map(str::to_owned),
+        ..Tag::default()
+    };
+    if let Some(tip) = tip {
+        tag.view.sigils.push("has-tooltip".to_owned());
+        tag.view.metadata = Some(serde_json::json!({ "tip": tip }));
+    }
+    tag
+}
+
+/// The form of `buildSearchForm()`, filled with the saved query.
+fn controls(saved: &SavedQuery, key: &str, save: bool) -> Result<Vec<Control>, PageError> {
+    let statuses = saved.list("statuses")?;
+    let type_tokens = saved
+        .list("types")?
+        .into_iter()
+        .map(|phid_type| {
+            let found = TYPES
+                .iter()
+                .find(|found| found.phid_type == phid_type)
+                .ok_or(PageError::Fallback("a document type PHP doesn't index"))?;
+            Ok(FormToken {
+                key: phid_type,
+                value: found.name.to_owned(),
+                icon: Some(found.icon.to_owned()),
+                color: None,
+                kind: "",
+            })
+        })
+        .collect::<Result<Vec<_>, PageError>>()?;
+    let mut controls = vec![
+        Control::Html(phutil_tag(
+            "input",
+            &Attrs::new()
+                .with("type", "hidden")
+                .with("name", "jump")
+                .with("value", "no"),
+            None,
+        )),
+        Control::Text {
+            label: "Query".to_owned(),
+            name: "query".to_owned(),
+            // `getParameter('query')`: null without one, no `value`.
+            value: match saved.parameters.get("query") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(_) => Some(saved.text("query")?),
+            },
+            placeholder: None,
+        },
+        Control::Checkboxes {
+            label: "Document Status".to_owned(),
+            name: "statuses[]".to_owned(),
+            boxes: [("open", "Open"), ("clos", "Closed")]
+                .into_iter()
+                .map(|(value, label)| {
+                    (
+                        value.to_owned(),
+                        crate::phui::form::CheckboxLabel::Text(label.to_owned()),
+                        statuses.iter().any(|status| status == value),
+                    )
+                })
+                .collect(),
+        },
+        Control::Tokenizer {
+            label: "Document Types".to_owned(),
+            name: "types".to_owned(),
+            datasource: "PhabricatorSearchDocumentTypeDatasource".to_owned(),
+            placeholder: "Select a document type...".to_owned(),
+            tokens: type_tokens,
+        },
+    ];
+    controls.extend(people_tokenizers());
+    controls.push(if save {
+        Control::SubmitButton {
+            value: "Search".to_owned(),
+            button: Box::new(Button {
+                text: Some("Save Query".to_owned()),
+                icon: Some(Icon::new("fa-bookmark")),
+                color: Some("grey"),
+                ..Button::link(format!("/search/edit/key/{key}/"))
+            }),
+        }
+    } else {
+        Control::Submit {
+            value: "Search".to_owned(),
+        }
+    });
+    Ok(controls)
+}
+
+/// The empty tokenizers of the people and projects constraints (a saved
+/// query with values goes to PHP).
+fn people_tokenizers() -> impl Iterator<Item = Control> {
+    [
+        (
+            "Authors",
+            "authorPHIDs",
+            "PhabricatorPeopleUserFunctionDatasource",
+            "Type a username or function...",
+        ),
+        (
+            "Owners",
+            "ownerPHIDs",
+            "PhabricatorPeopleOwnerDatasource",
+            "Type a username or function...",
+        ),
+        (
+            "Subscribers",
+            "subscriberPHIDs",
+            "PhabricatorMetaMTAMailableFunctionDatasource",
+            "Type a username, project, mailing list, package, or function...",
+        ),
+        (
+            "Tags",
+            "projectPHIDs",
+            "PhabricatorProjectDatasource",
+            "Type a project name...",
+        ),
+    ]
+    .into_iter()
+    .map(
+        |(label, name, datasource, placeholder)| Control::Tokenizer {
+            label: label.to_owned(),
+            name: name.to_owned(),
+            datasource: datasource.to_owned(),
+            placeholder: placeholder.to_owned(),
+            tokens: Vec::new(),
+        },
+    )
+}
+
+/// The `offset` of a query string, the only parameter the page reads.
+fn offset(query: Option<&str>) -> Result<usize, PageError> {
+    let Some(query) = query.filter(|query| !query.is_empty()) else {
+        return Ok(0);
+    };
+    let mut offset = None;
+    for (name, value) in form_urlencoded::parse(query.as_bytes()) {
+        match name.as_ref() {
+            "offset" if offset.is_none() => offset = Some(value.into_owned()),
+            _ => return Err(PageError::Fallback("a search query string")),
+        }
+    }
+    let offset = offset.unwrap_or_default();
+    // `getInt()`, of the digits PHP accepts as is.
+    if offset.is_empty() || !offset.bytes().all(|byte| byte.is_ascii_digit()) || offset.len() > 9 {
+        return Err(PageError::Fallback("an unusual search offset"));
+    }
+    offset
+        .parse()
+        .map_err(|_| PageError::Fallback("an unusual search offset"))
+}
+
+/// `PHUIPagerView::render()`'s links: label, URI and whether it is the
+/// current page.
+fn pager_links(
+    path: &str,
+    offset: usize,
+    page_size: usize,
+    has_more: bool,
+) -> Vec<(String, String, bool)> {
+    let page = offset / page_size;
+    let count = offset + page_size + usize::from(has_more);
+    let last = count.div_ceil(page_size).saturating_sub(1);
+    let near = 2;
+    let page_i = i64::try_from(page).unwrap_or_default();
+    let last_i = i64::try_from(last).unwrap_or_default();
+    let mut min = page_i - near;
+    let mut max = page_i + near;
+    if max - min > last_i {
+        max = min + last_i;
+        if max == min {
+            return Vec::new();
+        }
+    }
+    if min < 0 {
+        max -= min;
+        min = 0;
+    }
+    if max > last_i {
+        min -= max - last_i;
+        max = last_i;
+    }
+    let uri = |index: i64| {
+        if index == 0 {
+            path.to_owned()
+        } else {
+            format!(
+                "{path}?offset={}",
+                index * i64::try_from(page_size).unwrap_or_default()
+            )
+        }
+    };
+    let mut links = Vec::new();
+    if min > 0 {
+        links.push(("First".to_owned(), uri(0), false));
+    }
+    if page_i > 0 {
+        links.push(("Prev".to_owned(), uri(page_i - 1), false));
+    }
+    for index in min..=max {
+        links.push(((index + 1).to_string(), uri(index), index == page_i));
+    }
+    if page_i < last_i && last_i > 0 {
+        links.push(("Next".to_owned(), uri(page_i + 1), false));
+    }
+    if max < last_i - 1 {
+        links.push(("Last".to_owned(), uri(last_i), false));
+    }
+    links
+}
+
+/// `GET /search/query/<key>/`.
+pub(crate) async fn query<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
+    Path(key): Path<String>,
+    RawQuery(raw): RawQuery,
+    uri: Uri,
+) -> Result<Response, PageError> {
+    if style != Style::Phabricator {
+        return Err(PageError::Fallback("fulltext results in the modern style"));
+    }
+    if key == "advanced" {
+        return Err(PageError::Fallback("the fulltext search form"));
+    }
+    render(
+        state.as_ref(),
+        &viewer,
+        &headers,
+        uri.path(),
+        &key,
+        raw.as_deref(),
+    )
+    .await
+}
+
+/// `renderResultList()`: the results and the rendered "Searched For"
+/// tags, which `pht()` renders before the page.
+fn result_list(
+    items: &[Item],
+    tokens: &[Token],
+    resources: &mut Resources,
+) -> Result<(ObjectList, Option<String>), PageError> {
+    let mut list_items = Vec::new();
+    for item in items {
+        resources.require("phabricator-search-results-css");
+        let mut object = ObjectItem {
+            header: item.full_name.clone(),
+            header_html: Some(embolden(&item.full_name, tokens)?),
+            href: Some(item.uri.clone()),
+            image_uri: item.image_uri.clone(),
+            ..ObjectItem::default()
+        };
+        object
+            .attributes
+            .push(Attribute::Html(escape(item.type_name)));
+        if item.closed {
+            object.disabled = true;
+            object.attributes.push(Attribute::Html("Closed".to_owned()));
+        }
+        list_items.push(object);
+    }
+    let mut tags = Vec::new();
+    if !tokens.is_empty() {
+        resources.require("phabricator-search-results-css");
+        for token in tokens {
+            let tag = token_tag(token);
+            if !tag.view.sigils.is_empty() {
+                resources.init_behavior("phabricator-tooltips");
+            }
+            tags.push(tag);
+        }
+    }
+    let tags_html: Option<String> =
+        (!tags.is_empty()).then(|| tags.iter().map(|tag| tag.render(resources)).collect());
+    let list = ObjectList {
+        items: list_items,
+        no_data: Some("No results found for this query.".to_owned()),
+        ..ObjectList::default()
+    };
+    Ok((list, tags_html))
+}
+
+/// The results page of the query `key`, a builtin or a saved query.
+async fn render<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    key: &str,
+    raw: Option<&str>,
+) -> Result<Response, PageError> {
+    let offset = offset(raw)?;
+    viewer
+        .require_application(state, ENGINE.application.class)
+        .await?;
+    if phab_app_harbormaster::web::has_named_queries(
+        state.database(),
+        &viewer.user.phid,
+        ENGINE_CLASS,
+    )
+    .await?
+        || ENGINE.has_pinned_queries(state, viewer).await?
+    {
+        return Err(PageError::Fallback("saved search queries"));
+    }
+    let (saved, builtin) = match ENGINE.builtin(Some(key)) {
+        Some((builtin_key, title)) => {
+            let mut saved = SavedQuery::empty();
+            builtin_key.clone_into(&mut saved.key);
+            if builtin_key == "open" {
+                saved
+                    .parameters
+                    .insert("statuses".to_owned(), serde_json::json!(["open"]));
+            }
+            (saved, Some(title))
+        }
+        None => (
+            SavedQuery::load(state, viewer, ENGINE_CLASS, key).await?,
+            None,
+        ),
+    };
+    let search = Search::from_saved(&saved)?;
+    let page_size = saved.page_size();
+    let mut items = document_query(state, viewer, &search, offset, page_size + 1).await?;
+    let has_more = items.len() > page_size;
+    items.truncate(page_size);
+    let tokens: Vec<Token> = search
+        .constraint
+        .as_ref()
+        .map(|constraint| constraint.tokens().to_vec())
+        .unwrap_or_default();
+
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    // `renderResultList()`, before the page renders.
+    let mut resources = Resources::new(0);
+    let (list, tags_html) = result_list(&items, &tokens, &mut resources)?;
+    let pager = (offset > 0 || has_more).then(|| pager_links(path, offset, page_size, has_more));
+
+    let query = search_page::Query {
+        key: builtin.map_or("", |_| ENGINE.builtin(Some(key)).map_or("", |(key, _)| key)),
+        title: builtin.unwrap_or("Advanced Search"),
+        controls: controls(&saved, key, builtin.is_none())?,
+        crumb_actions: Vec::new(),
+        result_actions: Vec::new(),
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| {
+            let mut html = String::new();
+            if let Some(rendered) = &tags_html {
+                html.push_str(&div(
+                    "phui-fulltext-tokens",
+                    &format!("Searched For: {rendered}"),
+                ));
+            }
+            html.push_str(&list.render(resources));
+            html
+        }),
+    };
+    search_page::render_saved(
+        state,
+        viewer,
+        headers,
+        path,
+        &ENGINE,
+        &frame,
+        resources,
+        query,
+        search_page::Saved {
+            key: (builtin.is_none()).then(|| key.to_owned()),
+            offset_pager: pager,
+            ..search_page::Saved::default()
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use phab_app_search::compiler;
+
+    use super::*;
+
+    #[test]
+    fn quotes_like_preg_quote() {
+        assert_eq!(preg_quote("a.b-c#d/e:f"), "a\\.b\\-c\\#d\\/e\\:f");
+    }
+
+    #[test]
+    fn emboldens_words_of_the_query() {
+        let tokens = compiler::new_tokens("test ~ash", true).unwrap();
+        assert_eq!(
+            embolden("Conduit Test User & crashes", &tokens).unwrap(),
+            "Conduit <strong>Test</strong> User &amp; cr<strong>ash</strong>es"
+        );
+        let tokens = compiler::new_tokens("-test", true).unwrap();
+        assert_eq!(embolden("a test", &tokens).unwrap(), "a test");
+    }
+
+    #[test]
+    fn pages_like_the_offset_pager() {
+        let labels = |links: Vec<(String, String, bool)>| {
+            links
+                .into_iter()
+                .map(|(label, uri, current)| format!("{label}:{uri}:{current}"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            labels(pager_links("/s/", 0, 100, true)),
+            [
+                "1:/s/:true",
+                "2:/s/?offset=100:false",
+                "Next:/s/?offset=100:false"
+            ]
+        );
+        assert_eq!(
+            labels(pager_links("/s/", 100, 100, false)),
+            ["Prev:/s/:false", "1:/s/:false", "2:/s/?offset=100:true"]
+        );
+    }
+}

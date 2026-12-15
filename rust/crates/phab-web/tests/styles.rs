@@ -211,6 +211,36 @@ async fn get_configured(
         .unwrap()
 }
 
+/// [`get()`] with the `Host` of the base URI, on which cookies are set.
+async fn get_with_host(test_db: &TestDatabase, path: &str, cookie: &str) -> Response {
+    let mut config = Config::default();
+    config.push_layer(
+        "test",
+        serde_json::Map::from_iter([
+            ("phabricator.base-uri".to_owned(), serde_json::json!(BASE)),
+            (
+                "security.alternate-file-domain".to_owned(),
+                serde_json::json!(BASE),
+            ),
+            ("phabricator.timezone".to_owned(), serde_json::json!("UTC")),
+        ]),
+    );
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    let request = Request::get(path)
+        .header(header::COOKIE, cookie)
+        .header(header::HOST, "phab-rust-1.tail153c3.ts.net");
+    phab_web::router::<State>()
+        .layer(axum::Extension(Arc::clone(&state)))
+        .with_state(state)
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
 async fn text(response: Response) -> String {
     let bytes = body::to_bytes(response.into_body(), usize::MAX)
         .await
@@ -2501,6 +2531,40 @@ async fn settings_pages_php_draws_differently_go_to_php() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // The page after a saved form (the submit cookie): PHP's notice, with
+    // its icon, and the cookie cleared.
+    let response = get(
+        &test_db,
+        "/settings/user/alice/page/editor/",
+        Some(&format!("{ALICE}; phfrm=edit-engine%2Fsettings.settings")),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a submit cookie on a host without cookies"
+    );
+    let response = get_with_host(
+        &test_db,
+        "/settings/user/alice/page/editor/",
+        &format!("{ALICE}; phfrm=edit-engine%2Fsettings.settings"),
+    )
+    .await;
+    assert_eq!(
+        response.headers()[header::SET_COOKIE],
+        "phfrm=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; path=/; \
+         domain=phab-rust-1.tail153c3.ts.net; HttpOnly"
+    );
+    let page = text(response).await;
+    assert!(
+        page.contains(
+            "<div class=\"phui-info-view phui-info-severity-notice grouped \
+             phui-info-has-icon \"><div class=\"phui-info-view-icon\"><span \
+             class=\"visual-only phui-icon-view phui-font-fa fa-info-circle phui-info-icon\" \
+             data-meta=\"0_0\" aria-hidden=\"true\"></span></div><div \
+             class=\"phui-info-view-body\">Changes saved.</div></div>"
+        ),
+        "{page}"
+    );
     // An editor pattern which no longer validates: whether PHP warns
     // depends on its settings cache.
     test_db

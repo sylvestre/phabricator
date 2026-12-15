@@ -25,12 +25,13 @@ use crate::hovercard::Handle;
 use crate::phui::form::{Control, Token};
 use crate::phui::page::{Chrome, DIFFERENTIAL};
 use crate::phui::views::{
-    Attribute, CrumbAction, DeferredPiece, Icon, ListItem, ObjectBox, ObjectItem, ObjectList,
+    Attribute, Button, CrumbAction, DeferredPiece, Icon, ListItem, ObjectBox, ObjectItem,
+    ObjectList,
 };
 use crate::phui::{Attrs, Resources, javelin_tag_lazy, phutil_tag};
 use crate::queue;
 use crate::revision_queries::RevisionQuery;
-use crate::search_page::{self, Engine, Mode};
+use crate::search_page::{self, Engine, Saved};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -662,7 +663,7 @@ pub(crate) async fn render<S: WebState>(
         state,
         viewer,
         headers,
-        (path, key, title, Mode::Builtin),
+        (path, key, title, Saved::default()),
         controls,
         results,
     )
@@ -703,7 +704,15 @@ async fn render_saved<S: WebState>(
         state,
         viewer,
         headers,
-        (path, key, "Advanced Search", Mode::Saved),
+        (
+            path,
+            "advanced",
+            "Advanced Search",
+            Saved {
+                key: Some(key.to_owned()),
+                ..Saved::default()
+            },
+        ),
         filled,
         Results::List(revisions),
     )
@@ -773,11 +782,14 @@ async fn saved_controls<S: WebState>(
                     options,
                 }
             }
-            Control::Submit { value } if save_button => Control::SubmitLink {
+            Control::Submit { value } if save_button => Control::SubmitButton {
                 value,
-                text: "Save Query".to_owned(),
-                icon: "fa-bookmark",
-                href: format!("/search/edit/key/{}/", saved.key),
+                button: Box::new(Button {
+                    text: Some("Save Query".to_owned()),
+                    icon: Some(Icon::new("fa-bookmark")),
+                    color: Some("grey"),
+                    ..Button::link(format!("/search/edit/key/{}/", saved.key))
+                }),
             },
             other => other,
         });
@@ -819,7 +831,15 @@ async fn render_advanced<S: WebState>(
         state,
         viewer,
         headers,
-        (path, "advanced", "Advanced Search", Mode::Advanced),
+        (
+            path,
+            "advanced",
+            "Advanced Search",
+            Saved {
+                advanced: true,
+                ..Saved::default()
+            },
+        ),
         controls,
         Results::List(Vec::new()),
     )
@@ -831,7 +851,7 @@ async fn render_results<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
-    (path, key, title, mode): (&str, &str, &str, Mode),
+    (path, key, title, saved): (&str, &'static str, &'static str, Saved),
     controls: Vec<Control>,
     results: Results,
 ) -> Result<Response, PageError> {
@@ -853,7 +873,7 @@ async fn render_results<S: WebState>(
     let mut list_items = None;
     // The advanced search runs no query: it renders no results.
     if let Results::List(revisions) = &results
-        && mode != Mode::Advanced
+        && !saved.advanced
     {
         list_items = Some(build_items(&mut resources, chrome, revisions, &facts));
     }
@@ -903,14 +923,8 @@ async fn render_results<S: WebState>(
         pager: None,
         results: children,
     };
-    search_page::render_query(
-        state,
-        viewer,
-        headers,
-        (path, &ENGINE, &frame),
-        resources,
-        query,
-        mode,
+    search_page::render_saved(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query, saved,
     )
 }
 

@@ -43,7 +43,8 @@ pub struct Engine {
 }
 
 impl Engine {
-    fn table(self, database: &Database, suffix: &str) -> String {
+    /// The table `<application>_<scope>_<suffix>`.
+    pub fn table(self, database: &Database, suffix: &str) -> String {
         database.table(
             self.database,
             &format!("{}_{}_{suffix}", self.application, self.scope),

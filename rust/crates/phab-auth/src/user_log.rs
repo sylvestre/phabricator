@@ -47,6 +47,8 @@ pub enum LogType {
     RemoveEmail,
     /// `PhabricatorPrimaryEmailUserLogType`.
     PrimaryEmail,
+    /// `PhabricatorVerifyEmailUserLogType`.
+    VerifyEmail,
 }
 
 impl LogType {
@@ -64,6 +66,7 @@ impl LogType {
             Self::AddEmail => "email-add",
             Self::RemoveEmail => "email-remove",
             Self::PrimaryEmail => "email-primary",
+            Self::VerifyEmail => "email-verify",
         }
     }
 }

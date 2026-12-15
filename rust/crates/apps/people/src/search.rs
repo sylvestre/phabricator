@@ -1,11 +1,11 @@
 //! `user.search`: `PhabricatorPeopleSearchEngine` through
 //! `buildConduitResponse()`.
 //!
-//! Ported: every constraint but the fulltext `query`, the `newest` and
-//! `oldest` orders, paging, the fields and the `external-accounts`
-//! attachment (moz-extensions). Left to PHP: `query`, the `relevance`
-//! order, saved queries and the `availability` attachment, which needs
-//! the calendar.
+//! Ported: every constraint, the fulltext `query` with
+//! `phab_app_search::fulltext`, the `newest` and `oldest` orders, paging,
+//! the fields and the `external-accounts` attachment (moz-extensions).
+//! Left to PHP: the `relevance` order, saved queries and the
+//! `availability` attachment, which needs the calendar.
 
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -58,6 +58,10 @@ struct Filters {
     created: (Option<i64>, Option<i64>),
     ids: Option<Vec<i64>>,
     phids: Option<Vec<String>>,
+    /// `query`, not empty.
+    query: Option<String>,
+    /// The condition of `query` on the Ferret index, once built.
+    fulltext: Option<(String, Vec<Value>)>,
 }
 
 impl Filters {
@@ -80,6 +84,9 @@ impl Filters {
         }
         for (column, flag) in &self.flags {
             clauses.condition(format!("{column} = ?"), [json!(i64::from(*flag))]);
+        }
+        if let Some((sql, binds)) = &self.fulltext {
+            clauses.condition(sql.clone(), binds.iter().cloned());
         }
         if let Some(name) = &self.name_like {
             let pattern = json!(format!("%{}%", phab_db::like_escape(name)));
@@ -119,10 +126,8 @@ impl Filters {
         if let Some((key, value)) = constraints.get(&["createdEnd"]) {
             filters.created.1 = Some(search::epoch(key, value, strict)?);
         }
-        if let Some((key, value)) = constraints.get(&["query"])
-            && !search::string(key, value)?.is_empty()
-        {
-            return Err(MethodError::Unsupported("fulltext user search"));
+        if let Some((key, value)) = constraints.get(&["query"]) {
+            filters.query = Some(search::string(key, value)?).filter(|query| !query.is_empty());
         }
         if let Some((key, value)) = constraints.get(&["ids"]) {
             filters.ids = Some(search::int_list(key, value, strict)?);
@@ -412,6 +417,15 @@ impl Method for UserSearch {
             search::check_query_key(request)?;
             let constraints = Constraints::parse(request.value("constraints"), VALID_CONSTRAINTS)?;
             let mut filters = Filters::parse(&constraints, request.strictly_typed)?;
+            if let Some(query) = &filters.query {
+                filters.fulltext = phab_app_search::fulltext::search_condition(
+                    &request.context.database,
+                    phab_app_search::object::Kind::User.ferret(),
+                    query,
+                    "phid",
+                )
+                .await?;
+            }
             let requested =
                 search::requested_attachments(request.value("attachments"), ATTACHMENTS)?;
             if requested.contains(&"availability") {
@@ -519,10 +533,13 @@ mod tests {
                 ..Filters::default()
             })
         );
-        assert!(matches!(
+        assert_eq!(
             parse(&json!({"query": "alice"}), true),
-            Err(MethodError::Unsupported(_))
-        ));
+            Ok(Filters {
+                query: Some("alice".to_owned()),
+                ..Filters::default()
+            })
+        );
         assert_eq!(parse(&json!({"query": ""}), true), Ok(Filters::default()));
         assert_eq!(
             parse(&json!({"isAdmin": 1}), true),

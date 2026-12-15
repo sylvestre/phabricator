@@ -45,6 +45,10 @@ output in as the expected value:
   Differential transactions (`titles.expected`).
 - `crates/phab-diff/tests/data/pipeline.php`: hunk parsing and realignment
   (`pipeline_expected.json`).
+- `crates/apps/search/tests/oracle/compiler.php`: the fulltext query
+  compiler and the stemmer, on a word list (`stems.tsv.gz`, 463,023 words)
+  and on hand-written and random queries (`compiler.json`, 4,082 queries,
+  with and without functions).
 
 Each script says in its header how to regenerate the output. Regenerate it
 when the PHP side changes, and say so in the commit.
@@ -122,6 +126,17 @@ rust/scripts/parity-copy.sh destroy fab30
   about 2 GB of memory; two or three at once are enough.
 - A copy lives as long as its database container: if it stops (a reboot),
   destroy the copy and create it again.
+- A copy's Rust service runs with `PHAB_RUST_LOGIN=1` (the login corpora,
+  `parity/web-writes/login-*.json`, need it), and its fake-bmo answers the
+  OAuth token exchange and profile of the BMO login (`code=alice`, `bob`,
+  `qaadmin`, `newcomer`, `noid`, `refused`, `broken`;
+  `docker/fake-bmo/server.py`). `deploy` recreates the Rust container, so a
+  change of its environment applies. The login corpora send their own
+  cookies (`"cookies"`) and make `GET` requests (`"method": "GET"`); see
+  the header of `web-write-parity.py`. The `Set-Cookie` headers of every
+  scenario are compared, in their order (the submit cookie `phfrm` of edit
+  forms, its clearing by `updateEphemeralCookies()`, the login cookies), as
+  `ajax-compare.py` and `page-compare.py --style phabricator` compare them.
 - `parity-all.sh` runs every `parity/writes/*.json` and
   `parity/web-writes/*.json` (admin's token or session, alice's for the
   `-alice` files; `--only <regex>` for some), each copy taking the next
