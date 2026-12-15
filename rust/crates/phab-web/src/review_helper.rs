@@ -8,11 +8,14 @@
 //! (`ReviewHelperRequestConduitAPIMethod`, [`ReviewHelperRequest`]), the
 //! same request without the dialog. None writes a row.
 //!
-//! The request's answer is a dialog, a Rust page here; PHP's pages open it
-//! as a workflow (Ajax), which stays with PHP. The feedback is an Ajax
-//! call, answered byte for byte. Everything Rust leaves to PHP is decided
-//! before a request goes out, so the service is never asked twice: the
-//! workflow requests, a `phabricator.timezone` other than UTC (the request
+//! The request's answer is a dialog: PHP's JSON to the workflow requests
+//! (`JX.Workflow`) of PHP's revision pages, PHP's page of the dialog in the
+//! Phabricator style, a Rust page in the modern style. The feedback is an
+//! Ajax call, answered byte for byte. Everything Rust leaves to PHP is
+//! decided before a request goes out, so the service is never asked twice
+//! (the dialog's page is rendered once before, so that the chrome can't
+//! send it to PHP afterwards): Quicksand and other workflow requests
+//! [`crate::workflow`] leaves to PHP, a `phabricator.timezone` other than UTC (the request
 //! carries the revision's creation date in PHP's zone), an unusual
 //! `reviewhelper.url`, `.timeout` or `.repository-phids`, a revision
 //! without diffs, comments the viewer can't load, feedback without a CSRF
@@ -35,14 +38,29 @@ use serde_json::{Value, json};
 
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::phui::Resources;
+use crate::phui::page::Application;
+use crate::phui::views::{Crumb, Dialog, LazyHtml};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
-use crate::{datasource, web_edit};
+use crate::{datasource, web_edit, workflow};
 
 /// `PhabricatorReviewHelperApplication`.
 const APPLICATION: &str = "PhabricatorReviewHelperApplication";
+
+/// Review Helper as the chrome of its dialogs' pages, whose titles name no
+/// application.
+const REVIEW_HELPER_DIALOG: Application = Application {
+    class: APPLICATION,
+    name: "",
+    icon: "fa-magic",
+    glyph: "",
+    searchable: false,
+    help: &[],
+};
 
 /// `PhabricatorPolicies::POLICY_PUBLIC` and `POLICY_USER`.
 const OPEN_POLICIES: [&str; 2] = ["public", "users"];
@@ -433,6 +451,10 @@ fn closed_status_name(status: &str) -> Option<&'static str> {
 }
 
 /// `GET|POST /reviewhelper/request/<id>/`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's steps in PHP's order, with the answers of both styles"
+)]
 pub(crate) async fn request<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -452,21 +474,34 @@ pub(crate) async fn request<S: WebState>(
         .parse()
         .map_err(|_| PageError::Fallback("unusual revision IDs"))?;
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.exists("__ajax__") || request.exists("__wflow__") {
-        return Err(PageError::Fallback("a workflow request"));
-    }
+    let is_workflow = workflow::is_workflow(&request);
+    let php_markup = is_workflow || Style::from_headers(request.headers()) == Style::Phabricator;
     let database = state.database();
+    let loaded = storage::load_revisions_by_id(database, &[id]).await?;
+    let exists = !loaded.is_empty();
     let revision = storage::visible_revisions(
         database,
         state.config(),
         &viewer.user.viewer(),
-        storage::load_revisions_by_id(database, &[id]).await?,
+        loaded,
         state.now(),
     )
     .await
     .map_err(internal)?
-    .pop()
-    .ok_or(PageError::NotFound)?;
+    .pop();
+    let Some(revision) = revision else {
+        if exists {
+            // `executeOne()`'s policy exception.
+            return Err(PageError::Fallback("policy exceptions"));
+        }
+        if is_workflow {
+            // PHP's 404 to a workflow request.
+            return Err(PageError::Fallback(
+                "workflow requests PHP answers with an error",
+            ));
+        }
+        return Err(PageError::NotFound);
+    };
     let revision_uri = format!("/D{}", revision.id);
     let current = uri
         .path_and_query()
@@ -485,20 +520,33 @@ pub(crate) async fn request<S: WebState>(
         .into_response()
     };
 
-    let is_form_post = request.is_post() && request.exists("__form__");
-    if is_form_post {
-        // isFormPost() fails on an invalid token.
-        web_edit::check_form_post(state, &viewer, &request)?;
-    }
+    let is_form_post = if is_workflow {
+        // A workflow form post, checked with everything its answer needs.
+        let posted = workflow::is_form_post(&request);
+        if posted {
+            workflow::check_post(state, &viewer, &request, true).await?;
+        }
+        posted
+    } else {
+        let posted = request.is_post() && request.exists("__form__");
+        if posted {
+            // isFormPost() fails on an invalid token.
+            web_edit::check_form_post(state, &viewer, &request)?;
+        }
+        posted
+    };
     if let Some(name) = closed_status_name(&revision.status)
         && !is_form_post
     {
+        let title = format!("Revision is {name}");
+        let text: &'static str = "This revision is closed. Requesting a review for a closed revision may not \
+                    be what you intended.";
+        if php_markup {
+            let php_dialog = closed_dialog(&request, &revision_uri, title, text);
+            return answer(state, &viewer, &request, &php_dialog).await;
+        }
         return Ok(dialog(
-            Some((
-                format!("Revision is {name}"),
-                "This revision is closed. Requesting a review for a closed revision may not \
-                 be what you intended.",
-            )),
+            Some((format!("Revision is {name}"), text)),
             Some("Are you sure you want to proceed?".to_owned()),
             Vec::new(),
             Some(uri.path().to_owned()),
@@ -506,6 +554,23 @@ pub(crate) async fn request<S: WebState>(
         ));
     }
 
+    if php_markup {
+        // What the answer needs, before the service is asked.
+        if is_workflow {
+            workflow::resources(state, &viewer, &request).await?;
+        } else {
+            let placeholder = php_dialog(&request, &revision_uri, "Okay");
+            crate::revision_edit_page::application_dialog_html(
+                state,
+                &viewer,
+                request.headers(),
+                (Resources::new(0), &placeholder),
+                (&REVIEW_HELPER_DIALOG, review_helper_crumbs()),
+                None,
+            )
+            .await?;
+        }
+    }
     let outcome = request_review(state, &viewer.user, &revision)
         .await?
         .map(|data| match data.get("message") {
@@ -513,13 +578,96 @@ pub(crate) async fn request<S: WebState>(
             None => String::new(),
         })
         .map_err(Refusal::into_message);
+    if let Err(error) = &outcome {
+        tracing::warn!(revision_id = id, error, "Review Helper request failed");
+    }
+    if php_markup {
+        let base = php_dialog(&request, &revision_uri, "Okay");
+        let php_dialog = match outcome {
+            Ok(message) => Dialog {
+                paragraphs: vec![crate::diff_html::escape(&message)],
+                ..base
+            },
+            Err(error) => Dialog {
+                errors: vec![error],
+                ..base
+            },
+        };
+        return answer(state, &viewer, &request, &php_dialog).await;
+    }
     Ok(match outcome {
         Ok(message) => dialog(None, Some(message), Vec::new(), None, "Okay"),
-        Err(error) => {
-            tracing::warn!(revision_id = id, error, "Review Helper request failed");
-            dialog(None, None, vec![error], None, "Okay")
-        }
+        Err(error) => dialog(None, None, vec![error], None, "Okay"),
     })
+}
+
+/// The dialog asking whether to request a review of a closed revision:
+/// the warning, then the question.
+fn closed_dialog(
+    request: &LoginRequest,
+    revision_uri: &str,
+    title: String,
+    text: &'static str,
+) -> Dialog {
+    let children = LazyHtml(Arc::new(move |resources: &mut Resources| {
+        let warning = crate::phui::layout::info_view_icon(
+            resources,
+            "warning",
+            Some(&title),
+            Some(&crate::diff_html::escape(text)),
+        );
+        format!(
+            "{warning}<p class=\"aphront-dialog-view-paragraph\">Are you sure you want to \
+             proceed?</p>"
+        )
+    }));
+    Dialog {
+        children: Some(children),
+        submit: Some("Request Review".to_owned()),
+        ..php_dialog(request, revision_uri, "Cancel")
+    }
+}
+
+/// `buildApplicationCrumbs()` of the request controller: the application.
+fn review_helper_crumbs() -> Vec<Crumb> {
+    vec![Crumb {
+        name: "Review Helper".to_owned(),
+        href: Some("/reviewhelper/".to_owned()),
+        icon: Some("fa-magic".to_owned()),
+    }]
+}
+
+/// `newDialog()` titled "Review Helper", with its cancel button back to
+/// the revision.
+fn php_dialog(request: &LoginRequest, revision_uri: &str, cancel_text: &str) -> Dialog {
+    Dialog {
+        title: "Review Helper".to_owned(),
+        submit_uri: Some(request.uri.path().to_owned()),
+        cancel_uri: revision_uri.to_owned(),
+        cancel_text: cancel_text.to_owned(),
+        ..Dialog::default()
+    }
+}
+
+/// The dialog in PHP's markup: the standalone dialog's JSON to a workflow
+/// request, its page otherwise.
+async fn answer<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    dialog: &Dialog,
+) -> Result<Response, PageError> {
+    if workflow::is_workflow(request) {
+        return workflow::dialog(state, viewer, request, dialog).await;
+    }
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        request.headers(),
+        dialog,
+        (&REVIEW_HELPER_DIALOG, review_helper_crumbs()),
+    )
+    .await
 }
 
 /// An `AphrontAjaxResponse` with an error, or with a payload.
