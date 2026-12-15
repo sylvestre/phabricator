@@ -4471,3 +4471,46 @@ New corpora: `web-writes/project-workflows-alice.json` (29: 24 same, 5 left to P
 0 DIFFERENT (948); `parity/web-writes/` 753 / 385 / 0 (1138); verdicts == scenarios, no rerun
 needed. Tests of `phab-app-project`, `phab-web` and `phab-server` with MySQL: 600 passed;
 `cargo +nightly fmt --check` and workspace clippy `-D warnings` clean.
+
+## 2026-12-20 (dashboards and portals)
+
+The Dashboards and Portals routes which were partial or not ported:
+
+- **Portal menus** (`/portal/view/N/{hide|default|reorder|edit|new|builtin}/...`) answer
+  `JX.Workflow` as the home, favorites and project menus do (PHP's dialog and redirect JSON,
+  drag-and-drop reorders), and their dialogs are PHP's pages in the Phabricator style under the
+  "Portals" and portal crumbs (`profile_menu/writes.rs`, `forms.rs`).
+- **Dialogs of the dashboard controllers** (`dashboards/dialogs.rs`, on `workflow.rs`): archiving
+  dashboards and panels, removing a dashboard's panel, the tab operations (remove, move, rename, the
+  notices) answer workflow requests with PHP's JSON; a move link with a valid header token writes at
+  once (`hasCSRF()`); the add dialogs' posts are answered with JSON (their tokenizer dialogs stay
+  PHP's); posts which aren't form posts show the dialog.
+- **Creating dashboards and text and tab panels** (`/dashboard/edit/`,
+  `/dashboard/panel/edit/?panelType=text|tabs`, on a dashboard with `contextPHID` and `columnKey`,
+  else its first column): `phab_app_dashboard::edit::create()` writes the row, `core:create`, then
+  each field with an effect (`core.create`, `core.default` for the form's defaults), the publish
+  task; the panel is then placed as `didApplyTransactions()` does. Panel texts without references
+  and the policies Rust sets (all users, administrators for administrators, the actor) are now
+  written on existing dashboards and panels too.
+- **Query panels installed from a search** (`/dashboard/panel/install/<engine>/[<query>/]`): the
+  dialog's post creates the panel (`query.application`, `search.query`, `dashpanel:name`, no
+  `core:create`, as the controller applies them) and adds it to the dashboard's first column
+  (`install_query_panel()`); the engine must be one of PHP's search engines.
+
+Left to PHP: other policies (public, projects, custom), texts with references, tags, configured
+forms and query parameters, query panel forms and the panel type chooser, new portals, the install
+dialog (its tokenizer) and its errors, the add dialogs, invalid CSRF tokens, Quicksand, workflow
+requests ending in a 404 or a policy exception. nginx routes `/dashboard/(panel/)?edit/` and
+`/dashboard/panel/install/...` (`test-nginx-routing.sh`: all ok).
+
+New corpora: `web-writes/dashboard-workflows.json` (40: 33 same, 7 left to PHP),
+`dashboard-create.json` (24: 14 / 10), `dashboard-panel-install.json` (14: 6 / 8) and `-alice`
+(2: 1 / 1); 16 portal scenarios in `menu-workflows.json` (61: 52 / 9). Scenarios of
+`dashboards.json` and `dashboard-edits.json` which Rust now writes were renamed.
+
+`parity-all.sh fab90 fab91 fab92`: `parity/writes/` 842 same, 106 left to PHP, 0 DIFFERENT (948);
+`parity/web-writes/` 829 / 405 / 0 (1234); verdicts == scenarios, no rerun needed.
+`ajax-compare.py` on `parity/ajax/dashboard-panels.json` (seeded copy, alice): 11 same, 1 left to
+PHP, 0 DIFFERENT. Tests of `phab-app-dashboard` and `phab-web` with MySQL pass; workspace clippy
+`-D warnings` and `cargo +nightly fmt --check` clean. PORT_INVENTORY: web routes 65 / 235 partial /
+14 / 58 not ported (panel install now partial).
