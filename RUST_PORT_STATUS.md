@@ -4829,3 +4829,57 @@ Differential's, not touched here). `parity-all.sh fab90 fab91 fab92` on fresh co
 `phab-app-people`, `-project`, `-differential`, `-diffusion` with MySQL pass; workspace clippy
 `-D warnings` and `cargo +nightly fmt` clean. PORT_INVENTORY totals unchanged (`/search/` was
 already partial).
+
+## 2026-12-22 (People and Harbormaster)
+
+The People and Harbormaster routes `PORT_INVENTORY.md` listed as partial or not routed, the most
+used first, each step committed once its tests and comparisons showed no difference:
+
+- **People's administration dialogs in PHP's markup** (`people_admin.rs`, through `workflow.rs`):
+  disabling and enabling, disapproving, approving, making and removing administrators, renaming,
+  deleting (the dialog only) and the welcome mail (its refusals and, new, its form: the three
+  remarkup instructions and the custom message's `PhabricatorRemarkupControl`). The "Manage"
+  page's curtain opens them with `JX.Workflow`: Rust answers the standalone dialog as PHP's JSON,
+  and the dialog's post with PHP's redirect JSON; without a workflow, in the Phabricator style,
+  PHP's page of the dialog under the People crumb (`setShortTitle()` as the last crumb). The
+  dialogs keep PHP's children in order (`appendParagraph()`, `appendChild()`, `appendCommand()`,
+  the rename form's layout view, the empty paragraph of PHP's `null` instruction) and show
+  validation errors (`setValidationException()`, now in the shared `phui::views::Dialog`, with
+  `short_title`). Posts which aren't form posts show the dialog, as `isFormPost()` does.
+  `/people/empower/` is routed in nginx (ported, not routed before); viewers with MFA factors, high
+  security sessions and `__hisec__` posts go to PHP. PHP's errors to workflow requests (404, 403,
+  policy exceptions), the remarkup message of the rename refusal and a configured default welcome
+  message go to PHP.
+- **Harbormaster's dialogs in PHP's markup** (`harbormaster/dialogs.rs`): disabling and enabling
+  plans, deleting steps, the commands of a build (and PHP's dialog explaining a command the build
+  can't take, which the modern style leaves to PHP) and of a buildable's builds, under
+  `buildApplicationCrumbs()` ("Harbormaster", then "Build Plans" in the plan controllers). The
+  buildable's dialog renders its table of builds before anything else, as the controller does: the
+  icons' metadata come first in the dialog and even in the redirect's JSON after a post.
+- **Profiles** (`people_profile.rs`): bots and mailing lists (their header tags; administrators
+  may edit their picture, `CAN_EDIT`; no welcome mail on the "Manage" page), blurbs
+  (`PhabricatorUserBlurbField`'s block after the properties, `phui::views::property_list_with_text`,
+  a `PHUIRemarkupView` from PHP's markup cache) on the profile and the "Manage" page, and the
+  "Approve User" action of unapproved users. `page-compare.py --style phabricator` on a copy, with
+  a bot, a mailing list, an unapproved and a disabled user and two blurbs set by hand (then
+  restored): `/p/`, `/people/manage/`, `/people/revisions/` and `/people/commits/` the same as
+  admin and alice; unapproved and disabled users' profiles still go to PHP (handles PHP marks as
+  unreachable).
+
+New corpora: `parity/web-writes/people-workflows.json` (41: 37 same, 4 left to PHP),
+`people-workflows-alice.json` (7: 5 / 2), `harbormaster-workflows.json` (25: 24 / 1);
+`people-admin.json` 27 / 14 (17 / 24 on 2026-12-18), its refusals now Rust's dialogs.
+`SECURITY_REVIEW.md`: Ajouts du 22 décembre (who may disable, empower, approve; the CSRF of
+workflow posts; the routing of `/people/empower/`) and an open question on empowering without
+MFA.
+
+Still left to PHP: invitations and user creation (`/people/invite/`, `/people/create/`,
+`/people/new/`), the profile picture form (GD), the behavior and run dialogs of plans in PHP's
+markup, running a plan on a buildable, creating plans and the creation form of steps.
+
+Verified on fresh copies `fab90`, `fab91`, `fab92` (dump of the shared stack of 2026-12-15):
+`parity-all.sh` over every corpus (157): `parity/writes/` 846 same / 107 left to PHP / 0
+DIFFERENT (953, verdicts == scenarios), `parity/web-writes/` 997 / 418 / 0 (1415, verdicts ==
+scenarios). `cargo test -p phab-web -p phab-app-people -p phab-app-harbormaster` with MySQL (646
+passed), workspace clippy `-D warnings`, `cargo +nightly fmt --check`, `test-nginx-routing.sh` (414
+ok). PORT_INVENTORY totals: web routes 69 Rust / 242 partial / 5 ported, not routed / 56 not ported.
