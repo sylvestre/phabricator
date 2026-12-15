@@ -953,8 +953,11 @@ pub(crate) struct Dialog {
     pub(crate) standalone: bool,
     /// `setClass()`.
     pub(crate) class: Option<&'static str>,
+    /// `addCancelButton()`: no cancel button when it is empty.
     pub(crate) cancel_uri: String,
     pub(crate) cancel_text: String,
+    /// `addFooter()`: HTML, in the tail after the buttons.
+    pub(crate) footers: Vec<String>,
 }
 
 impl Dialog {
@@ -994,17 +997,21 @@ impl Dialog {
                 Some(&escape(text)),
             )
         });
-        let cancel = javelin_tag(
-            resources,
-            "a",
-            Attrs::new()
-                .with("href", &self.cancel_uri)
-                .with("class", "button button-grey")
-                .with("name", "__cancel__")
-                .with("sigil", "jx-workflow-button")
-                .with("meta", A::Meta(json!([]))),
-            Some(&escape(&self.cancel_text)),
-        );
+        let cancel = if self.cancel_uri.is_empty() {
+            String::new()
+        } else {
+            javelin_tag(
+                resources,
+                "a",
+                Attrs::new()
+                    .with("href", &self.cancel_uri)
+                    .with("class", "button button-grey")
+                    .with("name", "__cancel__")
+                    .with("sigil", "jx-workflow-button")
+                    .with("meta", A::Meta(json!([]))),
+                Some(&escape(&self.cancel_text)),
+            )
+        };
         let mut hidden = phutil_tag(
             "input",
             &Attrs::new()
@@ -1049,10 +1056,19 @@ impl Dialog {
                 "aphront-dialog-body grouped",
                 &format!("{paragraphs}{children}")
             ),
-            div(
-                "aphront-dialog-tail grouped",
-                &format!("{}{cancel}", submit.unwrap_or_default())
-            )
+            {
+                let footer = if self.footers.is_empty() {
+                    String::new()
+                } else {
+                    div("aphront-dialog-foot", &self.footers.concat())
+                };
+                let buttons = format!("{}{cancel}", submit.unwrap_or_default());
+                if buttons.is_empty() && footer.is_empty() {
+                    String::new()
+                } else {
+                    div("aphront-dialog-tail grouped", &format!("{buttons}{footer}"))
+                }
+            }
         );
         super::page::form(
             resources,

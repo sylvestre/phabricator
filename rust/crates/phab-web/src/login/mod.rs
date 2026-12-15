@@ -3,7 +3,10 @@
 //! (`/auth/validate/`, `/auth/finish/` with its TOTP prompt), registration
 //! of BMO accounts (`/auth/register/<key>/`), linking and refreshing BMO
 //! accounts (`/auth/link/`, `/auth/refresh/`, `/auth/confirmlink/`) and
-//! logout.
+//! the dialogs of one-time login links (`/login/once/`). Logout and email
+//! verification (`/emailverify/`) create no session: they are served
+//! whether Rust login is on or not. In the Phabricator style the pages
+//! are PHP's markup ([`phabricator`]).
 //!
 //! Sessions, cookies and log rows are written exactly as PHP writes them, so
 //! a user logged in by one stack is logged in on both. Every step which
@@ -15,10 +18,13 @@
 //! code is spent. Once the code is spent it can't be replayed, so later
 //! failures are answered here.
 
+mod email_verify;
 mod finish;
 mod link;
 mod logout;
+mod once;
 mod page;
+pub(crate) mod phabricator;
 mod provider;
 mod register;
 pub(crate) mod request;
@@ -32,9 +38,11 @@ use phab_auth::session::{self, SESSION_COOKIE, SessionDigest, SessionType, Sessi
 use phab_auth::{Outcome, Writes};
 use phab_core::{Config, php};
 
+pub use email_verify::email_verify;
 pub use finish::{finish, validate};
 pub use link::{confirm as confirm_link, link, refresh};
 pub use logout::logout;
+pub use once::{once, once_with_email};
 pub use provider::login as provider_login;
 pub use register::register;
 pub use start::{logged_out, start};
@@ -94,9 +102,16 @@ enum Visitor {
 /// A login page request with what every one of them checks first.
 struct Context<'a, S> {
     state: &'a S,
-    settings: &'a LoginSettings,
+    /// The login settings; `None` on the pages which create no session
+    /// (logout, email verification), which Rust serves without
+    /// `PHAB_RUST_LOGIN`.
+    settings: Option<&'a LoginSettings>,
     request: LoginRequest,
     visitor: Visitor,
+    /// In the Phabricator style, the chrome and CSRF token of the pages a
+    /// login answers after it wrote (errors once the OAuth code is
+    /// spent), loaded before anything is written.
+    phabricator: Option<Box<(crate::phui::page::Chrome, String)>>,
 }
 
 impl<'a, S: WebState> Context<'a, S> {
@@ -113,6 +128,21 @@ impl<'a, S: WebState> Context<'a, S> {
         let settings = state
             .login()
             .ok_or(PageError::Fallback("Rust login is off"))?;
+        let mut context = Self::without_login(state, method, uri, headers, body).await?;
+        context.settings = Some(settings);
+        Ok(context)
+    }
+
+    /// [`Self::new()`] for the pages which log nobody in, served whether
+    /// Rust login is on or not.
+    async fn without_login(
+        state: &'a S,
+        method: Method,
+        uri: Uri,
+        headers: HeaderMap,
+        body: &Bytes,
+    ) -> Result<Self, PageError> {
+        let settings = None;
         let config = state.config();
         if config.is_read_only() {
             return Err(PageError::Fallback("the install is read-only"));
@@ -151,11 +181,26 @@ impl<'a, S: WebState> Context<'a, S> {
             settings,
             request,
             visitor,
+            phabricator: None,
         })
     }
 
     fn config(&self) -> &'a Config {
         self.state.config()
+    }
+
+    /// The login settings of the pages [`Self::new()`] opened.
+    fn settings(&self) -> Result<&'a LoginSettings, PageError> {
+        self.settings
+            .ok_or(PageError::Fallback("Rust login is off"))
+    }
+
+    /// The host name the activity log records.
+    fn hostname(&self) -> &'a str {
+        match self.settings {
+            Some(settings) => &settings.hostname,
+            None => self.state.hostname().unwrap_or_default(),
+        }
     }
 
     /// The anonymous session cookie `PhabricatorController` sets when the

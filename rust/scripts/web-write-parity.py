@@ -34,6 +34,20 @@ CSRF token in the `X-Phabricator-Csrf` header. The optional `sql`
 statements run on both sides before the post, and are undone with the
 rest.
 
+The login pages are visited by logged-out visitors and set cookies: a
+scenario with `cookies` sends that `Cookie` header instead of the session
+(`{phsid}` in it is the session of the command line, `{phsid:alice}` and
+`{phsid:admin}` the copy's sessions of alice and admin, `{oauth_state:<phcid>}`
+in a field the OAuth state of a client ID cookie, `{weak_digest:<text>}`
+the HMAC digest of a text, such as a one-time login key's hash), and `"method":
+"GET"` makes a GET request, its `fields` in the query string, without
+`__form__` and `__csrf__` unless the scenario gives them. With
+`csrf_page`, the CSRF token comes from that page fetched from PHP with the
+scenario's cookies (the token of an anonymous session). The `Set-Cookie`
+headers of the answers are compared too, the values each run makes up
+(new anonymous sessions, client IDs, sessions, the times in `next_uri`,
+expiry dates) normalized.
+
 For each scenario, the script posts the form to the first side, records
 the rows added and removed and the answer (its status, `Location` and
 page), restores the databases as they were (`--snapshots`, as in
@@ -113,9 +127,25 @@ LOG_AGENT = re.compile(r'(\\"user_agent\\":)(?:null|\\".*?\\")(?=[,}])')
 LOG_ADDRESS = re.compile(r"(,\d+,\d+,)'[^']*'(,(?:'[^']*'|NULL)\);?$)")
 
 
+# The digest of a new session's token (`sessionKey`, and the `session` of
+# its log rows): 64 hexadecimal characters, made up by each login.
+SESSION_DIGEST = re.compile(r"'[0-9a-f]{64}'")
+LOG_SESSION = re.compile(r"'[0-9a-f]{64}'(\);?)$")
+
+
+# The digest of a new registration key on an external account, and the
+# account secret of a new account.
+REGISTRATION_KEY = re.compile(r'(registrationKey\\*":\\*")[0-9a-f]{40}')
+ACCOUNT_SECRET = re.compile(r"^(\(\d+,_binary '[^']*',[^,]*,'[^']*','[^']*',)'[a-z0-9]{32}'")
+
+
 def settings_values(table, values):
     """Normalizes what a run of the settings actions makes up."""
+    if table == "phabricator_user.user_externalaccount":
+        values = ACCOUNT_SECRET.sub(r"\1'<account secret>'", values)
+        return REGISTRATION_KEY.sub(r"\1<registration key>", values)
     if table == "phabricator_user.phabricator_session":
+        values = SESSION_DIGEST.sub("'<session key>'", values)
         return SESSION_EXPIRES.sub(r"\1<expires>", values)
     if table == "phabricator_conduit.conduit_token":
         return TOKEN_SECRET.sub(r"'\1-<secret>'", values)
@@ -133,6 +163,7 @@ def settings_values(table, values):
     if table == "phabricator_user.user_log":
         values = LOG_HOST.sub(r"\1<host>", values)
         values = LOG_AGENT.sub(r"\1<agent>", values)
+        values = LOG_SESSION.sub(r"'<session>'\1", values)
         return LOG_ADDRESS.sub(r"\1'<address>'\2", values)
     return values
 
@@ -166,9 +197,9 @@ USER = re.compile(r"\{@([A-Za-z0-9_.-]+)\}")
 POST = r"""
 $in = json_decode(stream_get_contents(STDIN), true);
 $context = stream_context_create(array('http' => array(
-  'method' => 'POST',
+  'method' => $in['method'],
   'header' => 'Content-Type: '.$in['type']."\r\n".
-    'Cookie: phsid='.$in['phsid']."\r\n".
+    'Cookie: '.$in['cookies']."\r\n".
     implode('', array_map(function ($h) { return $h."\r\n"; },
       $in['headers'])),
   'content' => base64_decode($in['body']),
@@ -237,15 +268,47 @@ def file_phid(match):
     return out
 
 
+# `{oauth_state:<phcid>}`: the OAuth state of the login buttons for that
+# client ID cookie (`getAuthCSRFCode()`, with the copy's HMAC key).
+OAUTH_STATE_OF = re.compile(r"\{oauth_state:([a-z0-9]+)\}")
+# `{weak_digest:<text>}`: `PhabricatorHash::weakDigest()` of the text, the
+# hash of a one-time login key (`<key>:<account secret>[:<code>]`).
+WEAK_DIGEST_OF = re.compile(r"\{weak_digest:([A-Za-z0-9:]+)\}")
+
+
+def oauth_state_of(match):
+    return WP.sh(["docker", "exec", WP.PHP, "php", "-r",
+                  'require_once "/app/phabricator/scripts/init/init-script.php";'
+                  f' echo PhabricatorHash::weakDigest("{match.group(1)}");']
+                 ).decode().strip()
+
+
+# `{session_key:<token>}`: the `sessionKey` of a session cookie
+# (`newSessionDigest()`, with the copy's `session.digest` key), for the
+# sessions a scenario's `sql` makes.
+SESSION_KEY_OF = re.compile(r"\{session_key:([A-Za-z0-9]+)\}")
+
+
+def session_key_of(match):
+    return WP.sh(["docker", "exec", WP.PHP, "php", "-r",
+                  'require_once "/app/phabricator/scripts/init/init-script.php";'
+                  " echo PhabricatorAuthSession::newSessionDigest("
+                  f'new PhutilOpaqueEnvelope("{match.group(1)}"));']
+                 ).decode().strip()
+
+
 def expand(text):
+    text = OAUTH_STATE_OF.sub(oauth_state_of, text)
+    text = WEAK_DIGEST_OF.sub(oauth_state_of, text)
+    text = SESSION_KEY_OF.sub(session_key_of, text)
     text = FILE_OBJECT.sub(file_phid, DASHBOARD_OBJECT.sub(dashboard_object_phid, text))
     return USER.sub(user_phid, REVISION.sub(revision_phid, text))
 
 
-def csrf_token(phsid, page):
+def csrf_token(phsid, page, cookies=None):
     out = WP.sh(["curl", "-s", "-H", "X-Phab-Skip-Rust: 1", "-x", WP.PROXY,
-                 "-b", f"phsid={phsid}", f"{WP.STACK}{page}"]).decode(
-                     "utf-8", "replace")
+                 "-H", f"Cookie: {cookies or 'phsid=' + phsid}",
+                 f"{WP.STACK}{page}"]).decode("utf-8", "replace")
     found = CSRF.search(out)
     if not found:
         raise SystemExit(f"no CSRF token on {page}: is the session valid?")
@@ -254,6 +317,18 @@ def csrf_token(phsid, page):
 
 # The boundary of the multipart posts.
 BOUNDARY = "----parity0boundary0e5f"
+
+
+def cookie_header(scenario, phsid):
+    """The `Cookie` header of the scenario's request."""
+    cookies = scenario.get("cookies")
+    if cookies is None:
+        return f"phsid={phsid}"
+    cookies = cookies.replace("{phsid}", phsid)
+    for name in ("alice", "admin"):
+        value = os.environ.get(f"PARITY_{name.upper()}_PHSID", "")
+        cookies = cookies.replace("{phsid:%s}" % name, value)
+    return cookies
 
 
 def form_body(scenario, token):
@@ -268,7 +343,8 @@ def form_body(scenario, token):
         return (raw["type"], base64.b64decode(raw["data_base64"]),
                 "?" + urllib.parse.urlencode(fields),
                 [f"X-Phabricator-Csrf: {token}"])
-    fields = {"__form__": "1", "__csrf__": token}
+    fields = ({} if scenario.get("method") == "GET"
+              else {"__form__": "1", "__csrf__": token})
     for key in scenario.get("omit", []):
         fields.pop(key, None)
     for key, value in scenario.get("fields", {}).items():
@@ -281,6 +357,10 @@ def form_body(scenario, token):
             value = json.dumps(value)
         fields[expand(key)] = expand(value)
     files = scenario.get("files")
+    if scenario.get("method") == "GET":
+        query = urllib.parse.urlencode(fields)
+        return ("application/x-www-form-urlencoded", b"",
+                "?" + query if query else "", [])
     if not files:
         return ("application/x-www-form-urlencoded",
                 urllib.parse.urlencode(fields).encode(), "", [])
@@ -310,8 +390,53 @@ def answer(headers):
         if line.upper().startswith("HTTP/"):
             status = int(line.split()[1])
         elif line.lower().startswith("location:"):
-            location = line.split(":", 1)[1].strip()
+            location = normalize_location(line.split(":", 1)[1].strip())
     return status, location
+
+
+# What the login pages make up: new sessions (anonymous `A/...` or a
+# user's, 40 characters), client IDs (16), the time `next_uri` was set,
+# expiry dates, and the OAuth state and one-time keys in Locations.
+COOKIE_DATE = re.compile(r"expires=[^;]+")
+RANDOM_COOKIES = {
+    "phsid": re.compile(r"^(?:A%2F)?[a-z2-7]{40}$"),
+    "phcid": re.compile(r"^[a-z2-7]{16}$"),
+    "phreg": re.compile(r"^[a-z2-7]{32}$"),
+}
+NEXT_URI_TIME = re.compile(r"^next_uri=\d+%2C")
+LOCATION_KEY = re.compile(r"([?&](?:key|state)=)[A-Za-z0-9]+")
+# The account secret of a new external account, in the registration and
+# link confirmation URIs.
+LOCATION_ACCOUNT_KEY = re.compile(r"(/auth/(?:register|confirmlink)/)[a-z2-7]{32}/")
+
+
+def normalize_location(location):
+    location = LOCATION_ACCOUNT_KEY.sub(r"\1<account key>/", location)
+    return LOCATION_KEY.sub(r"\1<random>", location)
+
+
+def set_cookies(headers, known):
+    """The answer's `Set-Cookie` headers, normalized and sorted. A value
+    is made up when the request didn't send it (`known`)."""
+    found = []
+    for line in headers:
+        if not line.lower().startswith("set-cookie:"):
+            continue
+        cookie = line.split(":", 1)[1].strip()
+        cookie = COOKIE_DATE.sub("expires=<date>", cookie)
+        cookie = NEXT_URI_TIME.sub("next_uri=<now>%2C", cookie)
+        name, _, rest = cookie.partition("=")
+        value, _, attributes = rest.partition(";")
+        pattern = RANDOM_COOKIES.get(name)
+        if pattern and pattern.match(value) and value not in known:
+            value = "<random>"
+        found.append(f"{name}={value};{attributes}")
+    return tuple(sorted(found))
+
+
+def sent_cookie_values(cookies):
+    return {pair.split("=", 1)[1].strip() for pair in cookies.split(";")
+            if "=" in pair}
 
 
 # The brand of the main menu (Fabrique's on Rust's pages) and the CSRF
@@ -372,29 +497,42 @@ def extra_headers(scenario, token):
 
 
 def post(side, scenario, phsid, token):
-    """The status, the Location and the page of the answer, and whether
-    it is in the Phabricator style."""
+    """The status, the Location, the page of the answer, whether it is in
+    the Phabricator style, and the cookies it sets."""
     content_type, body, query, extra = form_body(scenario, token)
     extra += [line for line in extra_headers(scenario, token)
               if line not in extra]
     path = expand(scenario["path"]) + query
+    cookies = cookie_header(scenario, phsid)
+    known = sent_cookie_values(cookies)
+    method = scenario.get("method", "POST")
     if side == "php":
         command = ["curl", "-s", "-D", "-",
                    "-H", "X-Phab-Skip-Rust: 1", "-x", WP.PROXY,
-                   "-b", f"phsid={phsid}",
-                   "-H", f"Content-Type: {content_type}"]
-        for header in extra:
-            command += ["-H", header]
-        out = WP.sh(command + ["--data-binary", "@-", f"{WP.STACK}{path}"],
-                    stdin=body)
+                   "-H", f"Cookie: {cookies}"]
+        if method == "GET":
+            out = WP.sh(command + extra_args(extra) + [f"{WP.STACK}{path}"])
+        else:
+            command += ["-H", f"Content-Type: {content_type}"]
+            out = WP.sh(command + extra_args(extra)
+                        + ["--data-binary", "@-", f"{WP.STACK}{path}"],
+                        stdin=body)
         head, _, page_body = out.partition(b"\r\n\r\n")
         while page_body.startswith(b"HTTP/"):
             head, _, page_body = page_body.partition(b"\r\n\r\n")
-        status, location = answer(head.decode("latin-1").splitlines())
-        return (status, location, page(page_body.decode("utf-8", "replace")),
-                True)
+        lines = head.decode("latin-1").splitlines()
+        status, location = answer(lines)
+        return (status, location,
+                oauth_state(page(page_body.decode("utf-8", "replace")),
+                            cookies),
+                True, set_cookies(lines, known))
     if side == "rust":
-        request = json.dumps({"url": f"{RUST_URL}{path}", "phsid": phsid,
+        if "cookies" in scenario:
+            # The host PHP sees behind nginx, on which the login pages set
+            # their cookies.
+            extra = extra + [f"Host: {WP.STACK.split('://', 1)[1].rstrip('/')}"]
+        request = json.dumps({"url": f"{RUST_URL}{path}", "cookies": cookies,
+                              "method": method,
                               "body": base64.b64encode(body).decode(),
                               "type": content_type, "headers": extra})
         out = WP.sh(["docker", "exec", "-i", CLIENT, "php", "-r", POST],
@@ -406,9 +544,27 @@ def post(side, scenario, phsid, token):
             # Rust leaves the form to PHP, and wrote nothing.
             WP.fallback_reason("\n".join(headers))
             return None
-        return (status, location, page(answered["body"]),
-                phabricator_style(headers))
+        return (status, location, oauth_state(page(answered["body"]), cookies),
+                phabricator_style(headers), set_cookies(headers, known))
     raise ValueError(side)
+
+
+# The OAuth state of the login buttons: a digest of the client ID cookie,
+# made up when the request has none.
+OAUTH_STATE = re.compile(r'(name="state" value=")[0-9a-f]{40}(")')
+
+
+def oauth_state(body, cookies):
+    if "phcid=" in cookies:
+        return body
+    return OAUTH_STATE.sub(r"\1<state>\2", body)
+
+
+def extra_args(extra):
+    args = []
+    for header in extra:
+        args += ["-H", header]
+    return args
 
 
 def same_pages(answer_a, answer_b):
@@ -462,8 +618,13 @@ def main():
         for path in args.files:
             with open(path) as scenarios:
                 for scenario in json.load(scenarios):
-                    results = [run_side(side, scenario, args.phsid, token,
-                                        state)
+                    scenario_token = token
+                    if scenario.get("csrf_page"):
+                        scenario_token = csrf_token(
+                            args.phsid, scenario["csrf_page"],
+                            cookie_header(scenario, args.phsid))
+                    results = [run_side(side, scenario, args.phsid,
+                                        scenario_token, state)
                                for side in sides]
                     if None in results:
                         print(f"left to PHP: {scenario['name']} "
@@ -472,8 +633,10 @@ def main():
                     (answer_a, added_a, removed_a) = results[0]
                     (answer_b, added_b, removed_b) = results[1]
                     pages_same = same_pages(answer_a, answer_b)
+                    cookies_same = answer_a[4] == answer_b[4]
                     same = (added_a == added_b and removed_a == removed_b
-                            and answer_a[:2] == answer_b[:2] and pages_same)
+                            and answer_a[:2] == answer_b[:2] and pages_same
+                            and cookies_same)
                     status = "same" if same else "DIFFERENT"
                     print(f"{status}: {scenario['name']} "
                           f"({len(added_a)} rows added, "
@@ -488,6 +651,9 @@ def main():
                               f"{page_a[max(at - 80, 0):at + 120]!r}")
                         print(f"    {sides[1]} page: "
                               f"{page_b[max(at - 80, 0):at + 120]!r}")
+                    if not cookies_same:
+                        print(f"    {sides[0]} cookies: {answer_a[4]}")
+                        print(f"    {sides[1]} cookies: {answer_b[4]}")
                     if args.show:
                         WP.show("added", added_a)
                         WP.show("removed", removed_a)

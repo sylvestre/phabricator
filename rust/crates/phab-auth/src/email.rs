@@ -131,6 +131,94 @@ pub async fn load(
     found.as_ref().map(user_email).transpose()
 }
 
+/// `loadOneWhere('userPHID = %s AND verificationCode = %s')` of
+/// `PhabricatorEmailVerificationController`: the user's address the code
+/// verifies (compared as MySQL compares them, as PHP's query does).
+pub async fn load_by_code(
+    database: &Database,
+    user: &Phid,
+    code: &str,
+) -> Result<Option<UserEmail>, AuthError> {
+    let sql = format!(
+        "SELECT {COLUMNS} FROM {} WHERE userPHID = ? AND verificationCode = ? LIMIT 1",
+        database.table("user", "user_email")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(user.as_str())
+        .bind(code)
+        .fetch_optional(database.pool())
+        .await?;
+    found.as_ref().map(user_email).transpose()
+}
+
+/// `PhabricatorUserEditor::verifyEmail()` for a user whose account is
+/// email verified already (PHP saves the user otherwise, when the address
+/// is the primary one): the address marked verified and the
+/// `email-verify` log row, if it wasn't verified. `Unsupported`, with
+/// nothing written, where PHP throws or would save the user.
+pub async fn verify(
+    database: &Database,
+    actor: Actor<'_>,
+    user: &Phid,
+    email: &UserEmail,
+    info: &RequestInfo,
+    now: i64,
+) -> Result<Outcome<()>, AuthError> {
+    let mut transaction = database.pool().begin().await?;
+    lock_user(&mut transaction, database, user).await?;
+    // `$user->reload()`.
+    let sql = format!(
+        "SELECT isEmailVerified FROM {} WHERE phid = ?",
+        database.table("user", "user")
+    );
+    let Some(row) = phab_db::sqlx::query(&sql)
+        .bind(user.as_str())
+        .fetch_optional(&mut *transaction)
+        .await?
+    else {
+        return Ok(Outcome::Unsupported("a user deleted meanwhile"));
+    };
+    if !rows::flag(&row, "isEmailVerified")? {
+        return Ok(Outcome::Unsupported(
+            "an account which isn't email verified",
+        ));
+    }
+    let Some((email, email_owner)) = reload(&mut transaction, database, email).await? else {
+        return Ok(Outcome::Unsupported("an address deleted meanwhile"));
+    };
+    if email_owner != *user {
+        return Ok(Outcome::Unsupported("an address of another user"));
+    }
+    if !email.is_verified {
+        // `PhabricatorUserEmail::save()` makes up a code if there is none.
+        let code = match &email.code {
+            Some(code) => code.0.clone(),
+            None => random::random_characters(CODE_LENGTH),
+        };
+        let sql = format!(
+            "UPDATE {} SET isVerified = 1, verificationCode = ?, dateModified = ? WHERE id = ?",
+            database.table("user", "user_email")
+        );
+        phab_db::sqlx::query(&sql)
+            .bind(code)
+            .bind(now)
+            .bind(email.id)
+            .execute(&mut *transaction)
+            .await?;
+        user_log::insert_on(
+            &mut transaction,
+            database,
+            log_entry(actor, user, LogType::VerifyEmail),
+            (&Value::Null, &json!(email.address)),
+            info,
+            now,
+        )
+        .await?;
+    }
+    transaction.commit().await?;
+    Ok(Outcome::Done(()))
+}
+
 /// Whether an address belongs to any account (the unique key PHP's
 /// insert would hit).
 pub async fn address_exists(database: &Database, address: &str) -> Result<bool, AuthError> {

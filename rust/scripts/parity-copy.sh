@@ -23,7 +23,8 @@
 #   `<prefix>_repo`);
 # - `<prefix>-rust`: the Rust service built from this worktree (`cargo build
 #   --release`, through sccache; `--no-build` uses the last build), as uid
-#   10001, from `/tmp/parity-<prefix>/bin`;
+#   10001, from `/tmp/parity-<prefix>/bin`, with Rust login on
+#   (`PHAB_RUST_LOGIN=1`, so the login corpora compare Rust's);
 # - `<prefix>-nginx` with this worktree's `rust/nginx`, `<prefix>-fake-http`
 #   and `<prefix>-fake-bmo`, and `<prefix>-proxy`, the tinyproxy the scripts
 #   reach the stack through, on 127.0.0.1:<port> (1100 + the prefix's
@@ -244,16 +245,7 @@ create() {
     --network-alias fake-bmo --network-alias bmo.test \
     -v "$RUST/docker/fake-bmo:/srv/fake-bmo:ro" \
     python:3.12-alpine python -u /srv/fake-bmo/server.py >/dev/null
-  docker run -d --name "$p-rust" --network "$net" --network-alias phab-rust --user 10001 \
-    -v "${p}_app:/app:ro" -v "${p}_repo:/var/repo:ro" -v "$dir/bin:/opt/fab:ro" \
-    -e PHAB_CONFIG_DIR=/app/phabricator/conf/local -e RUST_LOG=info \
-    -e "PHAB_SHADOW_METHODS=$(shadow_methods)" \
-    -e PHAB_PHP_URL=http://phabricator.test -e 'PHAB_MIME_COMMAND=file --brief --mime' \
-    -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e 'GIT_CONFIG_VALUE_0=*' \
-    -e PHAB_SEARCHFOX_TREES=mozilla-central=mozilla-central \
-    -e PHAB_LISTEN=0.0.0.0:8080 -e 'PHAB_DIFF_COMMAND=busybox diff' \
-    -e PHAB_PYGMENTS_COMMAND=/usr/local/bin/pygmentize \
-    phabricator-phab-rust /opt/fab/phab-server >/dev/null
+  run_rust "$p"
   docker run -d --name "$p-nginx" --network "$net" --network-alias phabricator.test \
     -v "${p}_app:/app" -v "$RUST/nginx:/app/nginx/rust:ro" \
     -v "$TOP/docker/phabricator/site.conf:/etc/nginx/conf.d/default.conf:ro" \
@@ -268,14 +260,29 @@ create() {
   write_env "$p"
 }
 
+run_rust() {
+  local p=$1 dir=/tmp/parity-$1 net=${1}_net
+  docker run -d --name "$p-rust" --network "$net" --network-alias phab-rust --user 10001 \
+    -v "${p}_app:/app:ro" -v "${p}_repo:/var/repo:ro" -v "$dir/bin:/opt/fab:ro" \
+    -e PHAB_CONFIG_DIR=/app/phabricator/conf/local -e RUST_LOG=info \
+    -e "PHAB_SHADOW_METHODS=$(shadow_methods)" \
+    -e PHAB_PHP_URL=http://phabricator.test -e 'PHAB_MIME_COMMAND=file --brief --mime' \
+    -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e 'GIT_CONFIG_VALUE_0=*' \
+    -e PHAB_SEARCHFOX_TREES=mozilla-central=mozilla-central \
+    -e PHAB_LISTEN=0.0.0.0:8080 -e 'PHAB_DIFF_COMMAND=busybox diff' \
+    -e PHAB_PYGMENTS_COMMAND=/usr/local/bin/pygmentize -e PHAB_RUST_LOGIN=1 \
+    phabricator-phab-rust /opt/fab/phab-server >/dev/null
+}
+
 deploy() {
   local p=$1 build=1
   [ "${2-}" = --no-build ] && build=0
   [ -f "/tmp/parity-$p/port" ] || die "no copy $p"
   [ $build = 0 ] || build
-  docker stop "$p-rust" >/dev/null
+  docker rm -f "$p-rust" >/dev/null
   install_binaries "/tmp/parity-$p"
-  docker start "$p-rust" >/dev/null
+  # A new container, so changes of its environment apply too.
+  run_rust "$p"
   wait_for "the Rust service" docker exec "$p-nginx" wget -qO /dev/null \
     http://phab-rust:8080/status
   log "deployed $(cd "$RUST" && git rev-parse --short HEAD) to $p"

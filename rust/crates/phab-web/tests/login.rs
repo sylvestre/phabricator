@@ -419,13 +419,15 @@ async fn every_login_route_goes_to_php_when_rust_login_is_off() {
         "/auth/refresh/1/",
         "/auth/confirmlink/secret-1001/",
         "/auth/register/secret-1001/",
-        "/logout/",
+        "/login/once/welcome/1/key/",
     ] {
         assert_fallback(&get(&app, path, "phcid=cid").await, "Rust login is off");
     }
+    // Logging out creates no session: Rust serves it all the same, and
+    // leaves posts with a bad CSRF token to PHP.
     assert_fallback(
         &post(&app, "/logout/", "phsid=alice-token", &[("__form__", "1")]).await,
-        "Rust login is off",
+        "an invalid CSRF token",
     );
     assert_eq!(bugzilla.token_requests.load(Ordering::SeqCst), 0);
     test_db.drop_databases().await;
@@ -477,11 +479,10 @@ async fn the_login_page_sets_the_client_cookies() {
     );
     assert_eq!(cookie_value(&response, "phsid").as_deref(), Some("deleted"));
 
-    // Logged-in visitors and requests from another host are PHP's.
-    assert_fallback(
-        &get(&app, "/auth/start/", "phsid=alice-token").await,
-        "logged in",
-    );
+    // Logged-in visitors go home; requests from another host are PHP's.
+    let response = get(&app, "/auth/start/", "phsid=alice-token").await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(location(&response), "https://phab.example/");
     let request = Request::get("/auth/start/")
         .header(header::HOST, "evil.example")
         .header("x-forwarded-proto", "https")

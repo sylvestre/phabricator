@@ -122,6 +122,14 @@ rust/scripts/parity-copy.sh destroy fab30
   about 2 GB of memory; two or three at once are enough.
 - A copy lives as long as its database container: if it stops (a reboot),
   destroy the copy and create it again.
+- A copy's Rust service runs with `PHAB_RUST_LOGIN=1` (the login corpora,
+  `parity/web-writes/login-*.json`, need it), and its fake-bmo answers the
+  OAuth token exchange and profile of the BMO login (`code=alice`, `bob`,
+  `qaadmin`, `newcomer`, `noid`, `refused`, `broken`;
+  `docker/fake-bmo/server.py`). `deploy` recreates the Rust container, so a
+  change of its environment applies. The login corpora send their own
+  cookies (`"cookies"`) and make `GET` requests (`"method": "GET"`); see
+  the header of `web-write-parity.py`.
 - `parity-all.sh` runs every `parity/writes/*.json` and
   `parity/web-writes/*.json` (admin's token or session, alice's for the
   `-alice` files; `--only <regex>` for some), each copy taking the next
