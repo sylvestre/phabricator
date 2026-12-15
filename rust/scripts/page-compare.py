@@ -602,6 +602,28 @@ SMALL_APP_PAGES = [
     "/applications/view/PhabricatorFilesApplication/",
 ]
 
+# Herald's webhooks (2026-12-22, `seed-dev-webhooks.py` on a copy: the
+# development data has none): their pages with the recent requests (one
+# highlighted) and timelines, a webhook which doesn't exist, the test and
+# key dialogs as pages and the edit forms (policy exceptions for alice);
+# `/herald/webhook/view/1/` is among `PROFILE_PAGES`.
+WEBHOOK_PAGES = [f"/herald/webhook/view/{id}/" for id in (2, 3, 99)] + [
+    "/herald/webhook/view/1/request/4/", "/herald/webhook/view/2/request/6/"] + [
+    f"/herald/webhook/{page}/{id}/" for page in ("test", "key/view", "key/cycle", "edit")
+    for id in (1, 2, 3)]
+
+# The forms creating a space (2026-12-22; the development data has none:
+# the default space's form) and its edit form without a space; only
+# administrators may create spaces.
+SPACE_EDIT_PAGES = ["/spaces/create/", "/spaces/edit/"]
+
+# The daemons' pages (2026-12-22), for administrators: the console (its
+# counts and lease times move with the daemons of the stack), a daemon
+# and tasks: about a revision, a diff, a mail (no object) and one which
+# doesn't exist.
+DAEMON_PAGES = ["/daemon/", "/daemon/log/2900/", "/daemon/task/4346/",
+                "/daemon/task/4250/", "/daemon/task/4629/", "/daemon/task/99999/"]
+
 # The Herald rule editor: global rules (only administrators may edit
 # them), new rules of each type, a rule depending on another (left to PHP).
 HERALD_EDIT_PAGES = [f"/herald/edit/{rule}/" for rule in (
@@ -616,7 +638,7 @@ HERALD_EDIT_ALICE_PAGES = [
     "/herald/edit/?content_type=differential&rule_type=personal"]
 
 # Pages only administrators have: the people lists' approval queue.
-ADMIN_PAGES = HERALD_EDIT_PAGES + ["/people/query/approval/"] + [
+ADMIN_PAGES = HERALD_EDIT_PAGES + DAEMON_PAGES + ["/people/query/approval/"] + [
     # The repository edit form (only administrators edit the stack's
     # repositories): its default page and Basics, a repository with a
     # callsign and short name, and a page Rust leaves to PHP.
@@ -694,7 +716,8 @@ PHABRICATOR_PAGES = [
      + SURVEY_PAGES
      + LATER_SURVEY_PAGES
      + HERALD_EDIT_ALICE_PAGES
-     + SMALL_APP_PAGES)
+     + SMALL_APP_PAGES
+     + WEBHOOK_PAGES + SPACE_EDIT_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.

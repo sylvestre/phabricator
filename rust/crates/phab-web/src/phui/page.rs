@@ -1888,6 +1888,13 @@ impl Chrome {
         ))
     }
 
+    /// An `AphrontSideNavFilterView` a controller renders as the page's
+    /// content (`appendChild($nav)`), before the page around it: `page`'s
+    /// navigation, around its crumbs and `body`.
+    pub(crate) fn side_nav(resources: &mut Resources, page: &Page, body: &str) -> String {
+        Self::page_body(resources, page, body, "")
+    }
+
     /// `renderPageBodyContent()`: the navigation with the crumbs and the
     /// content, or the crumbs and the content.
     fn page_body(resources: &mut Resources, page: &Page, body: &str, footer: &str) -> String {

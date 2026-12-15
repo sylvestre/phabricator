@@ -157,6 +157,30 @@ pub(crate) async fn dialog<S: WebState>(
     dialog_in(state, viewer, request, resources, dialog)
 }
 
+/// [`dialog()`] of a dialog whose title is HTML (`title_html`, a
+/// `PhutilSafeHTML`), or text without one.
+pub(crate) async fn dialog_titled<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    dialog: &Dialog,
+    title_html: Option<&str>,
+) -> Result<Response, PageError> {
+    let Some(title_html) = title_html else {
+        return self::dialog(state, viewer, request, dialog).await;
+    };
+    let mut resources = resources(state, viewer, request).await?;
+    let dialog = Dialog {
+        title: crate::revision_edit_page::TITLE_HTML.to_owned(),
+        standalone: true,
+        ..dialog.clone()
+    };
+    let html = dialog
+        .render(&mut resources, &viewer.csrf_token)
+        .replace(crate::revision_edit_page::TITLE_HTML, title_html);
+    answer(state, request, &resources, json!({ "dialog": html }))
+}
+
 /// [`dialog()`] with the resources the controller required
 /// ([`resources()`]).
 pub(crate) fn dialog_in<S: WebState>(

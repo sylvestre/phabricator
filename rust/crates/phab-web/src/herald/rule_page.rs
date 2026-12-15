@@ -221,7 +221,7 @@ fn description(
 }
 
 /// A piece of a transaction's title, rendered when PHP renders it.
-enum Piece {
+pub(super) enum Piece {
     /// HTML.
     Html(String),
     /// A handle's hovercard link.
@@ -304,10 +304,11 @@ fn title(transaction: &Transaction, object: &Phid) -> Result<Vec<Piece>, PageErr
     })
 }
 
-/// A transaction of the timeline with its title.
-struct Shown<'a> {
-    transaction: &'a Transaction,
-    pieces: Vec<Piece>,
+/// A transaction of the timeline with its title and icon.
+pub(super) struct Shown<'a> {
+    pub(super) transaction: &'a Transaction,
+    pub(super) icon: &'static str,
+    pub(super) pieces: Vec<Piece>,
 }
 
 /// `groupDisplayTransactions()` of the shown transactions: by author and
@@ -342,6 +343,21 @@ async fn load_timeline<'a, S: WebState>(
     object: &Phid,
     transactions: &'a [Transaction],
 ) -> Result<Vec<Vec<Shown<'a>>>, PageError> {
+    load_titled_timeline(state, scope, transactions, should_hide, |transaction| {
+        Ok(("fa-pencil", title(transaction, object)?))
+    })
+    .await
+}
+
+/// The transactions the viewer can see, oldest first, with the titles and
+/// icons of `title`, but those `hide` hides, in display groups.
+pub(super) async fn load_titled_timeline<'a, S: WebState>(
+    state: &S,
+    scope: &Scope,
+    transactions: &'a [Transaction],
+    hide: fn(&Transaction) -> bool,
+    title: impl Fn(&Transaction) -> Result<(&'static str, Vec<Piece>), PageError>,
+) -> Result<Vec<Vec<Shown<'a>>>, PageError> {
     let subjects: Vec<_> = transactions.iter().map(Transaction::subject).collect();
     let visible = phab_app_differential::storage::visible_subjects(
         state.database(),
@@ -358,12 +374,12 @@ async fn load_timeline<'a, S: WebState>(
         .filter_map(|(transaction, visible)| visible.then_some(transaction))
         .collect();
     if visible.len() > TRANSACTION_PAGE {
-        return Err(PageError::Fallback("a long Herald rule timeline"));
+        return Err(PageError::Fallback("a long timeline"));
     }
     let mut shown = Vec::new();
     for transaction in visible {
         if transaction.comment_phid.is_some() {
-            return Err(PageError::Fallback("a comment on a Herald rule"));
+            return Err(PageError::Fallback("a comment in a timeline"));
         }
         if ["core.silent", "core.mfa", "core.lock-override"]
             .iter()
@@ -379,12 +395,14 @@ async fn load_timeline<'a, S: WebState>(
         if timeline::source_name(&transaction.content_source).is_none() {
             return Err(PageError::Fallback("unusual content sources"));
         }
-        if should_hide(transaction) {
+        if hide(transaction) {
             continue;
         }
+        let (icon, pieces) = title(transaction)?;
         shown.push(Shown {
             transaction,
-            pieces: title(transaction, object)?,
+            icon,
+            pieces,
         });
     }
     Ok(group(shown))
@@ -411,7 +429,7 @@ fn render_title(
 }
 
 /// The profile images of the authors of `groups`, by PHID.
-async fn author_images<S: WebState>(
+pub(super) async fn author_images<S: WebState>(
     state: &S,
     authors: &[Phid],
 ) -> Result<HashMap<Phid, (String, String)>, PageError> {
@@ -427,7 +445,7 @@ async fn author_images<S: WebState>(
 }
 
 /// `buildEvents()`: the titles, group by group.
-fn build_events(
+pub(super) fn build_events(
     resources: &mut Resources,
     handles: &PageHandles,
     groups: &[Vec<Shown<'_>>],
@@ -439,7 +457,7 @@ fn build_events(
         for item in group {
             titles.push(Title {
                 html: render_title(resources, handles, &item.pieces)?,
-                icon: "fa-pencil",
+                icon: item.icon,
                 color: None,
             });
         }
@@ -899,6 +917,7 @@ mod tests {
             .into_iter()
             .map(|transaction| Shown {
                 transaction,
+                icon: "fa-pencil",
                 pieces: Vec::new(),
             })
             .collect();

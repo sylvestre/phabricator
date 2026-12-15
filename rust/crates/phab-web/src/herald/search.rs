@@ -279,43 +279,12 @@ pub(crate) async fn render<S: WebState>(
     let mut resources = Resources::new(0);
     let mut items = Vec::new();
     for rule in &page.rules {
-        let mut item = ObjectItem {
-            object_name: Some(rule.monogram()),
-            header: rule.name.clone(),
-            href: Some(format!("/{}", rule.monogram())),
-            ..ObjectItem::default()
-        };
-        match rule.rule_type.as_str() {
-            "personal" => {
-                item.icons
-                    .push(("fa-user".to_owned(), "Personal Rule".to_owned()));
-                let link = handles
-                    .get(&rule.author_phid)
-                    .map(|handle| crate::hovercard::handle_link(&mut resources, handle, false))
-                    .unwrap_or_default();
-                item.bylines.push(format!("Authored by {link}"));
-            }
-            "object" => item
-                .icons
-                .push(("fa-briefcase".to_owned(), "Object Rule".to_owned())),
-            _ => item
-                .icons
-                .push(("fa-globe".to_owned(), "Global Rule".to_owned())),
-        }
-        if rule.is_disabled {
-            item.disabled = true;
-            item.icons
-                .push(("fa-lock grey".to_owned(), "Disabled".to_owned()));
-        } else if !page.has_valid_author(rule) {
-            item.disabled = true;
-            item.icons
-                .push(("fa-user grey".to_owned(), "Author Not Active".to_owned()));
-        }
-        item.attributes.push(Attribute::Html(escape(&format!(
-            "Affects: {}",
-            adapter_name(&rule.content_type).unwrap_or_default()
-        ))));
-        items.push(item);
+        items.push(rule_item(
+            &mut resources,
+            rule,
+            &handles,
+            page.has_valid_author(rule),
+        ));
     }
     let query = search_page::Query {
         key,
@@ -345,6 +314,53 @@ pub(crate) async fn render<S: WebState>(
     search_page::render(
         state, viewer, headers, path, &ENGINE, &frame, resources, query,
     )
+}
+
+/// A rule of `HeraldRuleListView::newObjectList()`: its type, author,
+/// status and adapter; `handles` has the authors of personal rules.
+pub(super) fn rule_item(
+    resources: &mut Resources,
+    rule: &phab_app_herald::web::RuleRow,
+    handles: &std::collections::HashMap<Phid, crate::hovercard::Handle>,
+    valid_author: bool,
+) -> ObjectItem {
+    let mut item = ObjectItem {
+        object_name: Some(rule.monogram()),
+        header: rule.name.clone(),
+        href: Some(format!("/{}", rule.monogram())),
+        ..ObjectItem::default()
+    };
+    match rule.rule_type.as_str() {
+        "personal" => {
+            item.icons
+                .push(("fa-user".to_owned(), "Personal Rule".to_owned()));
+            let link = handles
+                .get(&rule.author_phid)
+                .map(|handle| crate::hovercard::handle_link(resources, handle, false))
+                .unwrap_or_default();
+            item.bylines.push(format!("Authored by {link}"));
+        }
+        "object" => item
+            .icons
+            .push(("fa-briefcase".to_owned(), "Object Rule".to_owned())),
+        _ => item
+            .icons
+            .push(("fa-globe".to_owned(), "Global Rule".to_owned())),
+    }
+    if rule.is_disabled {
+        item.disabled = true;
+        item.icons
+            .push(("fa-lock grey".to_owned(), "Disabled".to_owned()));
+    } else if !valid_author {
+        item.disabled = true;
+        item.icons
+            .push(("fa-user grey".to_owned(), "Author Not Active".to_owned()));
+    }
+    item.attributes.push(Attribute::Html(escape(&format!(
+        "Affects: {}",
+        adapter_name(&rule.content_type).unwrap_or_default()
+    ))));
+    item
 }
 
 /// `PhabricatorObjectHandle::renderLink()`: the full name, struck when the

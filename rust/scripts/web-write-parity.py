@@ -455,6 +455,9 @@ CSRF_TOKEN = re.compile(r"B@[a-z0-9]+")
 # its text area (`/conduit/token/`).
 SHOWN_TOKEN = re.compile(r'(value=")cli-[a-z2-7]{28}(")'
                          r'|(data-sigil="select-on-click">\n)[a-z2-7]{40}(<)')
+# A webhook's HMAC key in the read-only text input of its key dialog, on a
+# page or in a workflow's JSON: "cycle" makes a random one on each side.
+SHOWN_WEBHOOK_KEY = re.compile(r'(text\\?" value=\\?")[a-z2-7]{32}(\\?" id=)')
 
 
 # The PHIDs which were in the databases before the scenarios ran (set by
@@ -485,6 +488,7 @@ def page(body):
         lambda found: "".join(part or "" for part in (
             found.group(1), found.group(3), "TOKEN", found.group(2),
             found.group(4))), body)
+    body = SHOWN_WEBHOOK_KEY.sub(r"\1KEY\2", body)
     return BRAND.sub("BRAND", CSRF_TOKEN.sub("CSRF", body), count=1)
 
 

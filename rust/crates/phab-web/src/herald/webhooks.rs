@@ -64,6 +64,15 @@ pub(super) async fn visible<S: WebState>(
     viewer: &WebUser,
     rows: Vec<WebhookRow>,
 ) -> Result<Vec<WebhookRow>, PageError> {
+    visible_to(state, &viewer.user.viewer(), rows).await
+}
+
+/// The webhooks of `rows` a policy viewer can see.
+pub(super) async fn visible_to<S: WebState>(
+    state: &S,
+    as_viewer: &phab_policy::Viewer,
+    rows: Vec<WebhookRow>,
+) -> Result<Vec<WebhookRow>, PageError> {
     let subjects: Vec<PolicySubject> = rows
         .iter()
         .map(|row| {
@@ -72,11 +81,10 @@ pub(super) async fn visible<S: WebState>(
         })
         .collect();
     let refs: Vec<&PolicySubject> = subjects.iter().collect();
-    let as_viewer = viewer.user.viewer();
     let facts = phab_policy::loader::load_facts(
         state.database(),
         state.config(),
-        &as_viewer,
+        as_viewer,
         &refs,
         &NoExtendedObjects,
         state.now(),
@@ -84,7 +92,7 @@ pub(super) async fn visible<S: WebState>(
     .await
     .map_err(internal)?;
     let passed =
-        phab_policy::filter(&as_viewer, &refs, &[Capability::VIEW], &facts).map_err(internal)?;
+        phab_policy::filter(as_viewer, &refs, &[Capability::VIEW], &facts).map_err(internal)?;
     Ok(rows
         .into_iter()
         .zip(passed)

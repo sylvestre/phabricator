@@ -20,12 +20,16 @@ use phab_policy::{Capability, ObjectKind, PolicySubject};
 
 use super::APPLICATION;
 use super::rule::visible_rules;
+use super::search::HERALD_DIALOG;
 use crate::error::PageError;
 use crate::harbormaster::{self, Action, Scope, internal};
 use crate::login::request::LoginRequest;
+use crate::phui::form::{self, Control};
+use crate::phui::views::{Crumb, Dialog, LazyHtml};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{project_edit, web_edit};
 
@@ -166,14 +170,32 @@ fn curtain(id: i64, can_edit: bool) -> Vec<Action> {
     .collect()
 }
 
+/// The webhook's own handle (`HeraldWebhookPHIDType`), which its test
+/// requests name.
+pub(super) fn own_handle(hook: &Webhook) -> harbormaster::Handle {
+    harbormaster::Handle {
+        name: hook.name.clone(),
+        full_name: format!("Webhook {} {}", hook.id, hook.name),
+        uri: Some(format!("/herald/webhook/view/{}/", hook.id)),
+        closed: hook.status == "disabled",
+    }
+}
+
 /// `GET /herald/webhook/view/{id}/`.
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(id): Path<String>,
     uri: Uri,
-) -> Result<Page<WebhookPage>, PageError> {
-    show(state.as_ref(), viewer, &id, None, &uri).await
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return phabricator(state.as_ref(), &viewer, &headers, &id, None, &uri).await;
+    }
+    Ok(show(state.as_ref(), viewer, &id, None, &uri)
+        .await?
+        .into_response())
 }
 
 /// `GET /herald/webhook/view/{id}/request/{requestID}/`: the same, with
@@ -181,11 +203,50 @@ pub(crate) async fn view<S: WebState>(
 pub(crate) async fn view_request<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path((id, request_id)): Path<(String, String)>,
     uri: Uri,
-) -> Result<Page<WebhookPage>, PageError> {
+) -> Result<Response, PageError> {
+    // PHP compares the highlighted ID loosely (`[^/]+`), so only the IDs
+    // nginx routes are shown.
     let request_id = parse_id(&request_id)?;
-    show(state.as_ref(), viewer, &id, Some(request_id), &uri).await
+    if style == Style::Phabricator {
+        return phabricator(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            &id,
+            Some(request_id),
+            &uri,
+        )
+        .await;
+    }
+    Ok(show(state.as_ref(), viewer, &id, Some(request_id), &uri)
+        .await?
+        .into_response())
+}
+
+/// The page in the Phabricator style ([`super::webhook_page`]).
+async fn phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: &str,
+    highlight: Option<i64>,
+    uri: &Uri,
+) -> Result<Response, PageError> {
+    let hook = load_hook(state, viewer, id, false).await?;
+    let can_edit = has_capability(state, viewer, &hook, Capability::EDIT).await?;
+    super::webhook_page::render(
+        state,
+        viewer,
+        headers,
+        (&hook, can_edit),
+        highlight,
+        uri.query(),
+    )
+    .await
 }
 
 async fn show<S: WebState>(
@@ -229,8 +290,10 @@ async fn show<S: WebState>(
     let objects: Vec<Phid> = requests
         .iter()
         .map(|request| request.object_phid.clone())
+        .filter(|object| *object != hook.phid)
         .collect();
-    let handles = super::load_handles(state, &scope, &objects).await?;
+    let mut handles = super::load_handles(state, &scope, &objects).await?;
+    handles.insert(hook.phid.clone(), own_handle(&hook));
     let requests = requests
         .into_iter()
         .map(|request| {
@@ -291,6 +354,69 @@ async fn show<S: WebState>(
     }))
 }
 
+/// The crumbs of the webhook controllers (`HeraldWebhookController`),
+/// before a dialog's title.
+fn webhook_crumbs() -> Vec<Crumb> {
+    vec![
+        Crumb {
+            name: "Herald".to_owned(),
+            href: Some("/herald/".to_owned()),
+            icon: Some(HERALD_DIALOG.icon.to_owned()),
+        },
+        Crumb {
+            name: "Webhooks".to_owned(),
+            href: Some("/herald/webhook/".to_owned()),
+            icon: None,
+        },
+    ]
+}
+
+/// The webhook the viewer may edit, in the Phabricator style: PHP's
+/// policy exception when they can't.
+pub(super) async fn load_editable<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: &str,
+) -> Result<Webhook, PageError> {
+    let hook = load_hook(state, viewer, id, false).await?;
+    if !has_capability(state, viewer, &hook, Capability::EDIT).await? {
+        return Err(crate::error_pages::edit_rejection(
+            state,
+            viewer,
+            (&hook.name, &hook.edit_policy),
+            &[],
+            crate::error_pages::Controller::new(&HERALD_DIALOG, "/herald/")
+                .with_crumb("Webhooks", Some("/herald/webhook/")),
+        )
+        .await);
+    }
+    Ok(hook)
+}
+
+/// A dialog of the webhook controllers in the Phabricator style: PHP's
+/// JSON to a workflow request, else its page under the webhook crumbs.
+async fn phabricator_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    dialog: &Dialog,
+) -> Result<Response, PageError> {
+    if crate::workflow::is_workflow(request) {
+        return crate::workflow::dialog(state, viewer, request, dialog).await;
+    }
+    if request.uri.query().is_some() {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        request.headers(),
+        dialog,
+        (&HERALD_DIALOG, webhook_crumbs()),
+    )
+    .await
+}
+
 /// `GET|POST /herald/webhook/test/{id}/`: the dialog asking for an
 /// object, and the post queueing the request. Objects other than
 /// revisions (`D123`) are left to PHP.
@@ -304,45 +430,102 @@ pub(crate) async fn test<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
-    let hook = load_hook(state, &viewer, &id, true).await?;
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    let view = format!("/herald/webhook/view/{}/", hook.id);
-    if !request.is_post() {
-        let paragraphs = vec![
-            "Optionally, choose an object to generate test data for (like D123 or T234). The 10 \
-             most recent transactions for the object will be submitted to the webhook."
-                .to_owned(),
-        ];
-        return Ok(project_edit::dialog_page(
-            state,
-            &viewer,
-            &uri,
-            ("New Test Request", paragraphs, Some("Test Webhook")),
-            vec![("object", String::new())],
-            view,
-        )
-        .into_response());
-    }
-    web_edit::check_form_post(state, &viewer, &request)?;
-    if state.config().is_read_only() {
-        return Err(PageError::Fallback("writes on a read-only install"));
-    }
-    let name = request.str("object").unwrap_or_default();
-    let database = state.database();
-    let (object, transactions) = if name.is_empty() {
-        let transactions = webhook::transaction_phids(database, &hook.phid, 10).await?;
-        (hook.phid.to_string(), transactions)
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = answer_test(state, &viewer, &request, &id).await;
+    crate::project_edit_page::workflow_result(&request, result)
+}
+
+/// The instructions of the test dialog, as `PHUIRemarkupView` renders
+/// them.
+const TEST_INSTRUCTIONS: &str = "<div class=\"phabricator-remarkup\"><p>Optionally, choose an \
+     object to generate test data for (like <tt class=\"remarkup-monospaced\">D123</tt> or <tt \
+     class=\"remarkup-monospaced\">T234</tt>).</p>\n\n<p>The 10 most recent transactions for the \
+     object will be submitted to the webhook.</p></div>";
+
+/// [`test()`], errors not yet turned into PHP's workflow answers.
+async fn answer_test<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    id: &str,
+) -> Result<Response, PageError> {
+    let workflow = crate::workflow::is_workflow(request);
+    let phabricator = workflow || Style::from_headers(request.headers()) == Style::Phabricator;
+    let hook = if phabricator {
+        load_editable(state, viewer, id).await?
     } else {
-        return Err(PageError::Fallback("test requests about other objects"));
+        load_hook(state, viewer, id, true).await?
     };
-    let request_id = webhook::queue_test_request(
-        database,
-        &hook.phid,
-        (&object, viewer.user.phid.as_str(), &transactions),
-        state.now(),
+    let view = format!("/herald/webhook/view/{}/", hook.id);
+    // `isFormPost()`: other posts show the dialog.
+    let is_form_post = if workflow {
+        crate::project_edit_page::is_form_post(state, viewer, request).await?
+    } else if request.is_post() {
+        web_edit::check_form_post(state, viewer, request)?;
+        true
+    } else {
+        false
+    };
+    if is_form_post {
+        if state.config().is_read_only() {
+            return Err(PageError::Fallback("writes on a read-only install"));
+        }
+        let name = request.str("object").unwrap_or_default();
+        if !name.is_empty() {
+            return Err(PageError::Fallback("test requests about other objects"));
+        }
+        let database = state.database();
+        let transactions = webhook::transaction_phids(database, &hook.phid, 10).await?;
+        let request_id = webhook::queue_test_request(
+            database,
+            &hook.phid,
+            (hook.phid.as_str(), viewer.user.phid.as_str(), &transactions),
+            state.now(),
+        )
+        .await?;
+        let next = format!("{view}request/{request_id}/");
+        return crate::project_edit_page::redirect(state, viewer, request, &next).await;
+    }
+    if phabricator {
+        let user_name = viewer.user.user_name.clone();
+        let dialog = Dialog {
+            title: "New Test Request".to_owned(),
+            submit_uri: Some(request.uri.path().to_owned()),
+            paragraphs: vec![TEST_INSTRUCTIONS.to_owned()],
+            children: Some(LazyHtml(Arc::new(move |resources| {
+                form::layout_view(
+                    resources,
+                    &user_name,
+                    &[Control::Text {
+                        label: "Object".to_owned(),
+                        name: "object".to_owned(),
+                        value: None,
+                        placeholder: None,
+                    }],
+                )
+            }))),
+            submit: Some("Test Webhook".to_owned()),
+            width_form: true,
+            cancel_uri: view,
+            cancel_text: "Cancel".to_owned(),
+            ..Dialog::default()
+        };
+        return phabricator_dialog(state, viewer, request, &dialog).await;
+    }
+    let paragraphs = vec![
+        "Optionally, choose an object to generate test data for (like D123 or T234). The 10 most \
+         recent transactions for the object will be submitted to the webhook."
+            .to_owned(),
+    ];
+    Ok(project_edit::dialog_page(
+        state,
+        viewer,
+        &request.uri,
+        ("New Test Request", paragraphs, Some("Test Webhook")),
+        vec![("object", String::new())],
+        view,
     )
-    .await?;
-    Ok(request.redirect(state.config(), &format!("{view}request/{request_id}/")))
+    .into_response())
 }
 
 #[derive(Template)]
@@ -368,15 +551,84 @@ pub(crate) async fn key<S: WebState>(
         return Err(PageError::NotFound);
     }
     let state = state.as_ref();
-    let mut hook = load_hook(state, &viewer, &id, true).await?;
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = answer_key(state, &viewer, &request, &id, action == "cycle").await;
+    crate::project_edit_page::workflow_result(&request, result)
+}
+
+/// The dialog showing the key.
+fn key_dialog(viewer: &WebUser, hook: &Webhook, path: String, view: String) -> Dialog {
+    let user_name = viewer.user.user_name.clone();
+    let key = hook.hmac_key.clone();
+    Dialog {
+        title: "Webhook HMAC Key".to_owned(),
+        submit_uri: Some(path),
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            form::layout_view(
+                resources,
+                &user_name,
+                &[Control::Text {
+                    label: "HMAC Key".to_owned(),
+                    name: String::new(),
+                    value: Some(key.clone()),
+                    placeholder: None,
+                }],
+            )
+        }))),
+        cancel_uri: view,
+        cancel_text: "Done".to_owned(),
+        ..Dialog::default()
+    }
+}
+
+/// [`key()`], errors not yet turned into PHP's workflow answers.
+async fn answer_key<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    id: &str,
+    cycle: bool,
+) -> Result<Response, PageError> {
+    let workflow = crate::workflow::is_workflow(request);
+    let phabricator = workflow || Style::from_headers(request.headers()) == Style::Phabricator;
+    let mut hook = if phabricator {
+        load_editable(state, viewer, id).await?
+    } else {
+        load_hook(state, viewer, id, true).await?
+    };
     let view = format!("/herald/webhook/view/{}/", hook.id);
-    if action == "cycle" {
-        if !request.is_post() {
+    let path = request.uri.path().to_owned();
+    if cycle {
+        let is_form_post = if workflow {
+            crate::project_edit_page::is_form_post(state, viewer, request).await?
+        } else if request.is_post() {
+            web_edit::check_form_post(state, viewer, request)?;
+            true
+        } else {
+            false
+        };
+        if !is_form_post {
+            if phabricator {
+                let dialog = Dialog {
+                    title: "Regenerate HMAC Key".to_owned(),
+                    submit_uri: Some(path),
+                    paragraphs: vec![
+                        "Regenerate the HMAC key used to sign requests made by this webhook?"
+                            .to_owned(),
+                        "Requests which are currently authenticated with the old key may fail."
+                            .to_owned(),
+                    ],
+                    submit: Some("Regnerate Key".to_owned()),
+                    cancel_uri: view,
+                    cancel_text: "Cancel".to_owned(),
+                    ..Dialog::default()
+                };
+                return phabricator_dialog(state, viewer, request, &dialog).await;
+            }
             return Ok(project_edit::dialog(
                 state,
-                &viewer,
-                &uri,
+                viewer,
+                &request.uri,
                 (
                     "Regenerate HMAC Key",
                     vec![
@@ -389,14 +641,32 @@ pub(crate) async fn key<S: WebState>(
                 view,
             ));
         }
-        web_edit::check_form_post(state, &viewer, &request)?;
         if state.config().is_read_only() {
             return Err(PageError::Fallback("writes on a read-only install"));
         }
         hook.hmac_key = webhook::regenerate_key(state.database(), hook.id, state.now()).await?;
     }
+    if phabricator {
+        let dialog = key_dialog(viewer, &hook, path, view);
+        // The page after a regeneration was written: it can't go to PHP.
+        if cycle && !workflow && request.uri.query().is_some() {
+            return crate::revision_edit_page::application_dialog_page(
+                state,
+                viewer,
+                request.headers(),
+                &dialog,
+                (&HERALD_DIALOG, webhook_crumbs()),
+            )
+            .await;
+        }
+        return phabricator_dialog(state, viewer, request, &dialog).await;
+    }
+    let current = request
+        .uri
+        .path_and_query()
+        .map_or("/", |path| path.as_str());
     Ok(Page(KeyPage {
-        shell: Shell::for_user(state.config(), &viewer, "Webhook HMAC Key", current(&uri)),
+        shell: Shell::for_user(state.config(), viewer, "Webhook HMAC Key", current),
         key: hook.hmac_key,
         done: view,
     })

@@ -20,6 +20,7 @@ mod search;
 mod test_console;
 mod transcript;
 mod webhook_edit;
+mod webhook_page;
 mod webhook_search;
 mod webhook_view;
 mod webhooks;
@@ -283,17 +284,48 @@ fn phids_of(values: &[String]) -> Vec<Phid> {
 }
 
 /// The handles the pages show: those of `harbormaster::load_handles()`,
-/// and Herald rules (`HeraldRulePHIDType`).
+/// Herald rules (`HeraldRulePHIDType`) and webhooks
+/// (`HeraldWebhookPHIDType`).
 pub(crate) async fn load_handles<S: WebState>(
     state: &S,
     scope: &Scope,
     phids: &[Phid],
 ) -> Result<HashMap<Phid, Handle>, PageError> {
-    let (rules, others): (Vec<Phid>, Vec<Phid>) = phids
+    let (hooks, phids): (Vec<Phid>, Vec<Phid>) = phids
         .iter()
         .cloned()
+        .partition(|phid| phid.as_str().get(5..9) == Some("HWBH"));
+    let (rules, others): (Vec<Phid>, Vec<Phid>) = phids
+        .into_iter()
         .partition(|phid| phid.as_str().get(5..9) == Some("HRUL"));
     let mut handles = harbormaster::load_handles(state, scope, &others).await?;
+    if !hooks.is_empty() {
+        let found = herald::webhooks_by_phid(state.database(), &hooks).await?;
+        let visible = webhooks::visible_to(state, &scope.viewer(), found.clone()).await?;
+        for phid in hooks {
+            let handle = if let Some(hook) = visible.iter().find(|hook| hook.phid == phid) {
+                Handle {
+                    name: hook.name.clone(),
+                    full_name: format!("Webhook {} {}", hook.id, hook.name),
+                    uri: Some(format!("/herald/webhook/view/{}/", hook.id)),
+                    closed: hook.status == "disabled",
+                }
+            } else {
+                let name = if found.iter().any(|hook| hook.phid == phid) {
+                    "Restricted Webhook"
+                } else {
+                    "Unknown Object (Webhook)"
+                };
+                Handle {
+                    name: name.to_owned(),
+                    full_name: name.to_owned(),
+                    uri: None,
+                    closed: false,
+                }
+            };
+            handles.insert(phid, handle);
+        }
+    }
     if rules.is_empty() {
         return Ok(handles);
     }

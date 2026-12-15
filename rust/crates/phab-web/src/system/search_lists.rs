@@ -22,7 +22,7 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 
 /// `PhabricatorSpacesApplication`.
-const SPACES: Application = Application {
+pub(super) const SPACES: Application = Application {
     class: super::spaces::APPLICATION,
     name: "Spaces",
     icon: "fa-th-large",
@@ -35,7 +35,7 @@ const SPACES: Application = Application {
 };
 
 /// `PhabricatorDaemonsApplication`.
-const DAEMONS: Application = Application {
+pub(super) const DAEMONS: Application = Application {
     class: "PhabricatorDaemonsApplication",
     name: "Daemons",
     icon: "fa-pied-piper-alt",

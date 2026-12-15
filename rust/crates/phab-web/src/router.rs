@@ -842,11 +842,11 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .merge(flag_routes::<S>())
         .route(
             "/subscriptions/transaction/{kind}/{phid}/",
-            routing::get(subscriptions::transaction::<S>),
+            routing::get(subscriptions::transaction::<S>).post(subscriptions::transaction::<S>),
         )
         .route(
             "/subscriptions/list/{phid}/",
-            routing::get(subscriptions::list::<S>),
+            routing::get(subscriptions::list::<S>).post(subscriptions::list::<S>),
         )
         .merge(transaction_routes::<S>())
         .merge(harbormaster_routes::<S>())

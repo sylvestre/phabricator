@@ -242,7 +242,7 @@ pub(crate) async fn application_dialog_page<S: WebState>(
 }
 
 /// What stands for a dialog's HTML title until the page renders.
-const TITLE_HTML: &str = "PHAB-RUST-DIALOG-TITLE-HTML";
+pub(crate) const TITLE_HTML: &str = "PHAB-RUST-DIALOG-TITLE-HTML";
 
 /// [`application_dialog_page()`] of a dialog whose title is HTML (a
 /// `PhutilSafeHTML`, which PHP renders as it is in the page's `<title>`,

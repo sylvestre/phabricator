@@ -40,14 +40,21 @@ use phab_db::editor::WEB_SOURCE;
 use phab_policy::Capability;
 use serde_json::{Value, json};
 
+use super::search_lists::SPACES;
 use super::spaces::{APPLICATION, Space, allowed, load};
 use crate::error::PageError;
 use crate::harbormaster::method_error;
 use crate::login::request::LoginRequest;
+use crate::phui::Resources;
+use crate::phui::form::Control;
+use crate::phui::page::{self, Chrome};
+use crate::phui::views::{Crumb, Header, ObjectBox};
+use crate::policy_control::Policies;
 use crate::project_edit::{self, PolicyField};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// `PhabricatorSpacesNamespacePHIDType::TYPECONST`.
@@ -220,6 +227,178 @@ pub(crate) struct EditPage {
     policies: Vec<PolicyField>,
 }
 
+/// What the form shows: the space it edits (none for a new one), whether
+/// it creates the default space, and the policies.
+struct FormValues<'a> {
+    space: Option<&'a Space>,
+    make_default: bool,
+    view_policy: &'a str,
+    edit_policy: &'a str,
+}
+
+/// `NOTE: You are creating the **default space**...`, as
+/// `appendRemarkupInstructions()` renders it.
+const DEFAULT_SPACE_NOTE: &str = "<div class=\"remarkup-note\"><span class=\"remarkup-note-word\">NOTE:</span> You are creating \
+     the <strong>default space</strong>. All existing objects will be put into this space. You \
+     must create a default space before you can create other spaces.</div>";
+
+/// The policy groups of a policy control.
+type PolicyGroups = Vec<(&'static str, Vec<crate::phui::form::PolicyChoice>)>;
+
+/// The controls of the space form: its fields, then its buttons (the
+/// submit button's text, the cancel URI) and the policies' edit URI.
+fn form_controls(
+    values: &FormValues<'_>,
+    [view_groups, edit_groups]: [PolicyGroups; 2],
+    chunk_threshold: Option<i64>,
+    (button, cancel, policy_context): (&str, &str, &str),
+) -> Vec<Control> {
+    let mut controls = Vec::new();
+    if values.make_default {
+        controls.push(Control::Instructions(DEFAULT_SPACE_NOTE.to_owned()));
+    }
+    controls.push(Control::EditText {
+        label: "Name".to_owned(),
+        name: "name".to_owned(),
+        value: values.space.map(|space| space.name.clone()),
+        required: true,
+        caption: None,
+    });
+    controls.push(Control::Remarkup {
+        label: "Description".to_owned(),
+        name: "description".to_owned(),
+        value: values
+            .space
+            .map(|space| space.description.clone())
+            .unwrap_or_default(),
+        required: false,
+        chunk_threshold,
+    });
+    for (label, name, value, capability, groups) in [
+        (
+            "Visible To",
+            "viewPolicy",
+            values.view_policy,
+            "view",
+            view_groups,
+        ),
+        (
+            "Editable By",
+            "editPolicy",
+            values.edit_policy,
+            "edit",
+            edit_groups,
+        ),
+    ] {
+        controls.push(Control::Policy {
+            label: label.to_owned(),
+            name: name.to_owned(),
+            value: value.to_owned(),
+            capability: capability.to_owned(),
+            groups,
+            edit_uri: policy_context.to_owned(),
+        });
+    }
+    controls.push(Control::SubmitCancel {
+        value: button.to_owned(),
+        cancel_uri: cancel.to_owned(),
+    });
+    controls
+}
+
+/// The form of `PhabricatorSpacesEditController` in the Phabricator style,
+/// as PHP renders it for a GET: the box titled after the page, without a
+/// page header, under the Spaces crumb (and the space's).
+async fn render_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    values: &FormValues<'_>,
+) -> Result<Response, PageError> {
+    if request.uri.query().is_some() {
+        return Err(PageError::Fallback("forms with query parameters"));
+    }
+    let headers = request.headers();
+    let policies = Policies::load(
+        state,
+        viewer,
+        &[values.view_policy, values.edit_policy],
+        &[],
+    )
+    .await?;
+    let view_groups = policies.groups("view", values.view_policy)?;
+    let chunk_threshold = phab_app_files::storage::Engines::from_config(state.config())
+        .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
+        .chunk_threshold();
+    let edit_groups = policies.groups("edit", values.edit_policy)?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let (title, button, cancel, policy_context) = match values.space {
+        Some(space) => (
+            "Edit Space",
+            "Save Changes",
+            format!("/S{}", space.id),
+            format!("/policy/edit/object/{}/", space.phid),
+        ),
+        None => (
+            "Create Space",
+            "Create Space",
+            "/spaces/".to_owned(),
+            "/policy/edit/type/SPCE/".to_owned(),
+        ),
+    };
+    let controls = form_controls(
+        values,
+        [view_groups, edit_groups],
+        chunk_threshold,
+        (button, &cancel, &policy_context),
+    );
+    let mut form_box = ObjectBox::new();
+    form_box.header = Some(Header::new(title));
+    form_box.background = Some("phui-box-white-config".to_owned());
+    let user_name = viewer.user.user_name.clone();
+    let csrf = viewer.csrf_token.clone();
+    form_box.children = Box::new(move |resources: &mut Resources| {
+        crate::phui::form::form_view_with(resources, &csrf, &user_name, None, &[], &controls)
+    });
+    let footer = form_box.render(&mut resources);
+    let body = crate::phui::views::two_column_without_header(&mut resources, &footer);
+    let mut crumbs = vec![Crumb {
+        name: SPACES.name.to_owned(),
+        href: Some("/spaces/".to_owned()),
+        icon: Some(SPACES.icon.to_owned()),
+    }];
+    if let Some(space) = values.space {
+        crumbs.push(Crumb {
+            name: format!("S{}", space.id),
+            href: Some(cancel),
+            icon: None,
+        });
+    }
+    crumbs.push(Crumb {
+        name: title.to_owned(),
+        href: None,
+        icon: None,
+    });
+    let page = page::Page {
+        title: title.to_owned(),
+        application: &SPACES,
+        crumb_actions: Vec::new(),
+        crumbs,
+        crumbs_border: true,
+        nav: None,
+        application_menu: Vec::new(),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
 /// `GET|POST /spaces/edit/<id>/`.
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
@@ -237,6 +416,20 @@ pub(crate) async fn edit<S: WebState>(
     }
     let (request, is_form_post) =
         form_request(state, &viewer, (method, uri.clone(), headers, body))?;
+    if !is_form_post && Style::from_headers(request.headers()) == Style::Phabricator {
+        return render_phabricator(
+            state,
+            &viewer,
+            &request,
+            &FormValues {
+                space: Some(&space),
+                make_default: false,
+                view_policy: &space.view_policy,
+                edit_policy: &space.edit_policy,
+            },
+        )
+        .await;
+    }
     if !is_form_post {
         let policies = project_edit::policy_controls(
             state,
@@ -522,6 +715,20 @@ pub(crate) async fn create<S: WebState>(
                 .custom_policy(APPLICATION, Capability(capability), default)
                 .to_owned()
         };
+        if Style::from_headers(request.headers()) == Style::Phabricator {
+            return render_phabricator(
+                state,
+                &viewer,
+                &request,
+                &FormValues {
+                    space: None,
+                    make_default,
+                    view_policy: &default(DEFAULT_VIEW),
+                    edit_policy: &default(DEFAULT_EDIT),
+                },
+            )
+            .await;
+        }
         let policies = project_edit::policy_controls(
             state,
             &viewer,
