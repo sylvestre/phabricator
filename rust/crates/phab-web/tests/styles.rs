@@ -3136,13 +3136,33 @@ async fn repository_management_panels_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    for (path, reason) in [
-        ("/diffusion/1/manage/", "a management panel not ported"),
-        ("/diffusion/1/manage/uris/", "a management panel not ported"),
-    ] {
-        let response = get(&test_db, path, Some(ALICE)).await;
-        assert_eq!(fallback_reason(&response), reason, "{path}");
-    }
+    // Basics: the state, the properties and the working copy's status as
+    // status lists; its action list has no ID, so no header menu.
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/manage/",
+        &[
+            "<title>Basics \u{b7} R1</title>",
+            r#"<span class="phui-header-header">State</span>"#,
+            r#"<table class="phui-status-list-view "><tr class=" "><td class="phui-status-item-target"><span class="visual-only phui-icon-view phui-font-fa fa-times red" data-meta="0_0" aria-hidden="true"></span>Not Active</td>"#,
+            "Activate this repository to begin or resume import.",
+            r#"<span class="phui-header-header">Working Copy Status</span>"#,
+            "Diffusion%20User%20Guide%3A%20Repository%20Updates",
+            r#"class="phabricator-action-view phabricator-action-view-type-divider""#,
+            r#"<ul class="phabricator-action-list-view ">"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/manage/history/",
+        &[
+            "<title>History \u{b7} R1</title>",
+            r#"<h3 class="aural-only">Event Timeline</h3>"#,
+            r#"<div class="phui-side-column"></div>"#,
+        ],
+    )
+    .await;
     test_db.drop_databases().await;
 }
 
