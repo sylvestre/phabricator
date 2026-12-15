@@ -1,12 +1,12 @@
 //! `project.search`: `PhabricatorProjectSearchEngine` through
 //! `buildConduitResponse()`.
 //!
-//! Ported: every constraint but the fulltext `query`, with plain PHIDs for
-//! members and watchers (usernames and functions go to PHP), the `name`
-//! (default), `newest` and `oldest` orders, paging, the fields with the
-//! description, the slug map and the `members`, `watchers` and
-//! `ancestors` attachments. Left to PHP: `query`, `relevance`, saved
-//! queries.
+//! Ported: every constraint, with plain PHIDs for members and watchers
+//! (usernames and functions go to PHP) and the fulltext `query`
+//! (`phab_app_search::fulltext`), the `name` (default), `newest` and
+//! `oldest` orders, paging, the fields with the description, the slug map
+//! and the `members`, `watchers` and `ancestors` attachments. Left to
+//! PHP: `relevance`, saved queries.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -112,6 +112,8 @@ pub(crate) struct Filters {
     pub(crate) ancestors: Option<Vec<String>>,
     pub(crate) ids: Option<Vec<i64>>,
     pub(crate) phids: Option<Vec<String>>,
+    /// `query`, not empty: the Ferret engine's constraint.
+    pub(crate) query: Option<String>,
     /// `withNames()`: exact names (`project.query`).
     pub(crate) names: Option<Vec<String>>,
     /// `withStatus()`: the stored statuses (`project.query`).
@@ -175,10 +177,8 @@ impl Filters {
         filters.colors = string_list("colors", true)?.and_then(nonempty);
         filters.parents = string_list("parents", false)?.and_then(nonempty);
         filters.ancestors = string_list("ancestors", false)?.and_then(nonempty);
-        if let Some((key, value)) = constraints.get(&["query"])
-            && !search::string(key, value)?.is_empty()
-        {
-            return Err(MethodError::Unsupported("fulltext project search"));
+        if let Some((key, value)) = constraints.get(&["query"]) {
+            filters.query = Some(search::string(key, value)?).filter(|query| !query.is_empty());
         }
         if let Some((key, value)) = constraints.get(&["ids"]) {
             filters.ids = Some(search::int_list(key, value, strict)?);
@@ -413,6 +413,17 @@ impl PolicyAwareQuery for Projects<'_> {
         } else {
             self.add_joins(&mut clauses);
             self.add_conditions(&mut clauses);
+            if let Some(query) = &self.filters.query
+                && let Some((sql, binds)) = phab_app_search::fulltext::search_condition(
+                    &self.request.context.database,
+                    phab_app_search::object::Kind::Project.ferret(),
+                    query,
+                    "p.phid",
+                )
+                .await?
+            {
+                clauses.condition(sql, binds);
+            }
         }
         let (column, descending) = self.order.column();
         let descending = descending == (direction == Direction::Forward);

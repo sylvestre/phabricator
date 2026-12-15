@@ -22,5 +22,14 @@
   {"name": "diffusion.repository.search: unknown cursor", "method": "diffusion.repository.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"after": "99"}},
   {"name": "diffusion.repository.search: unknown constraint", "method": "diffusion.repository.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"slugs": ["x"]}}},
   {"name": "diffusion.repository.search: uris (PHP)", "method": "diffusion.repository.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"uris": ["https://hg.mozilla.org/x"]}}},
-  {"name": "diffusion.repository.search: metrics (PHP)", "method": "diffusion.repository.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"attachments": {"metrics": true}}}
+  {"name": "diffusion.repository.search: metrics (PHP)", "method": "diffusion.repository.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"attachments": {"metrics": true}}},
+  {"name": "diffusion.repository.search: fulltext 'mozilla'", "method": "diffusion.repository.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "mozilla"}}},
+  {"name": "diffusion.repository.search: fulltext 'test'", "method": "diffusion.repository.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "test"}}},
+  {"name": "diffusion.repository.search: fulltext '-test'", "method": "diffusion.repository.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "-test"}}},
+  {"name": "diffusion.repository.search: fulltext '~rep'", "method": "diffusion.repository.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "~rep"}}},
+  {"name": "diffusion.repository.search: fulltext 'title:test'", "method": "diffusion.repository.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "title:test"}}},
+  {"name": "diffusion.repository.search: fulltext 'zzznomatch'", "method": "diffusion.repository.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "zzznomatch"}}},
+  {"name": "diffusion.repository.search: fulltext ''", "method": "diffusion.repository.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": ""}}},
+  {"name": "diffusion.repository.search: fulltext, name order", "method": "diffusion.repository.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "test"}, "order": "name"}},
+  {"name": "diffusion.repository.search: fulltext, relevance (PHP)", "method": "diffusion.repository.search", "token": "$PHAB_REPLAY_TOKEN", "params": {"constraints": {"query": "test"}, "order": "relevance"}}
 ]

@@ -1719,6 +1719,7 @@ dependencies = [
  "phab-app-herald",
  "phab-app-people",
  "phab-app-project",
+ "phab-app-search",
  "phab-auth",
  "phab-conduit",
  "phab-core",
@@ -1749,6 +1750,7 @@ dependencies = [
  "phab-app-files",
  "phab-app-herald",
  "phab-app-project",
+ "phab-app-search",
  "phab-auth",
  "phab-conduit",
  "phab-core",
@@ -1881,6 +1883,7 @@ name = "phab-app-people"
 version = "0.1.0"
 dependencies = [
  "form_urlencoded",
+ "phab-app-search",
  "phab-auth",
  "phab-conduit",
  "phab-core",
@@ -1924,6 +1927,7 @@ version = "0.1.0"
 dependencies = [
  "form_urlencoded",
  "phab-app-herald",
+ "phab-app-search",
  "phab-conduit",
  "phab-core",
  "phab-db",

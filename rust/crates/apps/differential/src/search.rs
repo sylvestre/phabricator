@@ -6,9 +6,9 @@
 //! `projects` and date constraints (with plain values, not usernames nor
 //! functions like `viewer()`; projects without subprojects or
 //! milestones), the builtin orders but `relevance`, paging, every field
-//! (Mozilla's `aiChange` too) and every attachment. `query`,
-//! `affectedPaths`, order vectors and saved queries are left to PHP
-//! (`MethodError::Unsupported`).
+//! (Mozilla's `aiChange` too), every attachment and the fulltext `query`
+//! (`phab_app_search::fulltext`). `affectedPaths`, order vectors and saved
+//! queries are left to PHP (`MethodError::Unsupported`).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -77,6 +77,8 @@ pub(crate) struct Constraints {
     pub(crate) subscribers: Option<Vec<String>>,
     /// The projects extension: tagged with each of them.
     pub(crate) projects: Option<Vec<String>>,
+    /// `query`, not empty: the Ferret engine's constraint.
+    pub(crate) query: Option<String>,
 }
 
 impl Constraints {
@@ -162,6 +164,10 @@ impl Constraints {
                 "createdEnd" => constraints.created.1 = Some(epoch(&key, value)?),
                 "modifiedStart" => constraints.modified.0 = Some(epoch(&key, value)?),
                 "modifiedEnd" => constraints.modified.1 = Some(epoch(&key, value)?),
+                "query" => {
+                    constraints.query = Some(phab_conduit::search::string(&key, value)?)
+                        .filter(|query| !query.is_empty());
+                }
                 _ => {
                     return Err(MethodError::Unsupported(
                         "a revision search constraint not ported",
@@ -812,6 +818,18 @@ impl PolicyAwareQuery for Revisions<'_> {
             binds.extend(ids.iter().map(|id| json!(id)));
         }
         constraints.add_conditions(database, &mut conditions, &mut binds);
+        if let Some(query) = &constraints.query
+            && let Some((sql, values)) = phab_app_search::fulltext::search_condition(
+                database,
+                phab_app_search::object::Kind::Revision.ferret(),
+                query,
+                "phid",
+            )
+            .await?
+        {
+            conditions.push(sql);
+            binds.extend(values);
+        }
         // Paging backwards reverses the order and the comparisons.
         let descending = self.order.descending() == (direction == Direction::Forward);
         let (comparison, order) = if descending {
