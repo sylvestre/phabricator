@@ -10,13 +10,20 @@ Written when the work moved to another machine. This page covers the state of th
 
 ## Verified state
 
+- **Full parity run of the merged tree on cebu, 2026-12-15**: binary at `10e60b5cb3`, scripts at `452f5f7366`. Fresh copies `fab20`–`fab22` from a dump of pulau's dev database. 41 min.
+  - `writes/`: 846 same / 107 left to PHP / 0 DIFFERENT (953 scenarios, verdicts == scenarios)
+  - `web-writes/`: 1136 / 440 / 0 (1576 scenarios, verdicts == scenarios)
+  - This checks tags .16–.20 together and the utf8mb4 dump change. The first attempt had DIFFERENT scenarios in 7 corpora, where PHP and Rust named different hosts in resource URLs (`parity-copy.sh`'s hardcoded tailscale URI, fixed in `452f5f7366`).
+
+Earlier state, from the old machine:
+
 - **Last full parity run** at `c7b75556e8`, on three fresh copies:
   - `writes/`: 846 same / 107 left to PHP / 0 DIFFERENT (953 scenarios)
   - `web-writes/`: 1043 / 433 / 0 (1476 scenarios)
 - **Merged since that run** (tags .16–.20): Projects/transactions/home/settings, Herald/Conduit console/small apps, Files/Diffusion/dashboards, auth/login/search/mail, revision page.
   - Each agent's own full run on its branch had 0 DIFFERENT.
   - Each merge passed `test-nginx-routing.sh` (0 non-ok) and workspace clippy `-D warnings`.
-  - A full run of the merged tree was started and interrupted. **Run it first on the new machine.**
+  - A full run of the merged tree was started and interrupted there (done on cebu, above).
 - **Dev stack** was rebuilt at `c7b75556e8`. Every Conduit method is served by Rust (empty `PHAB_SHADOW_METHODS`). `phab-replay` gave alice 976 ok / 112 answered 421 / 0 different, admin 988 / 100 / 0.
   - Production keeps its own shadow list (DEPLOY.md). Don't change production without the user.
 - **Inventory**:
@@ -35,7 +42,7 @@ Three agents were stopped mid-work. Their committed steps plus a final "WIP (unv
 
 ## Next steps
 
-1. Full parity run of `rust-port`'s tip. This also checks the utf8mb4 dump change.
+1. ~~Full parity run of `rust-port`'s tip~~: done on cebu, 0 DIFFERENT (above).
 2. Finish and merge the three WIP branches. Merge `rust-port` into each first, because the docs conflict and the code may too.
 3. Rebuild the dev stack at the new tip and run `phab-replay` as alice and admin.
 4. Remaining areas:
