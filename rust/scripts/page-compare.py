@@ -586,9 +586,10 @@ HERALD_EDIT_PAGES = [f"/herald/edit/{rule}/" for rule in (
     "/herald/edit/?content_type=differential&rule_type=global",
     "/herald/edit/?content_type=differential&rule_type=personal"]
 
-# alice's personal rules, a new one, and a global rule she may not edit.
+# alice's personal rules and a new one (the global rule she may not edit,
+# `/herald/edit/3/`, is among the policy exceptions).
 HERALD_EDIT_ALICE_PAGES = [
-    "/herald/edit/19/", "/herald/edit/28/", "/herald/edit/3/",
+    "/herald/edit/19/", "/herald/edit/28/",
     "/herald/edit/?content_type=differential&rule_type=personal"]
 
 # Pages only administrators have: the people lists' approval queue.
@@ -727,7 +728,10 @@ VIEWER_PAGES = {
     + LATER_SURVEY_PAGES,
     # An administrator: the menu counts the open setup issues, and pages
     # check the protocol.
-    "admin": PHABRICATOR_PAGES + settings_pages("admin") + ADMIN_PAGES,
+    # The rule editors alice's list already holds (policy exceptions for
+    # her) are compared once.
+    "admin": PHABRICATOR_PAGES + settings_pages("admin")
+    + [page for page in ADMIN_PAGES if page not in PHABRICATOR_PAGES],
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,
