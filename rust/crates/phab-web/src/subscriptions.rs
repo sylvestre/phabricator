@@ -9,8 +9,9 @@
 use std::sync::Arc;
 
 use askama::Template;
+use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, Uri};
+use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_differential::storage;
 use phab_core::Phid;
@@ -19,6 +20,7 @@ use serde_json::Value;
 
 use crate::error::PageError;
 use crate::harbormaster::{Handle, Scope, handle, link_html, load_handles};
+use crate::login::request::LoginRequest;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
@@ -89,7 +91,7 @@ pub(crate) async fn error_dialog_page<S: WebState>(
 async fn phabricator_list<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &HeaderMap,
+    request: &LoginRequest,
     (object_uri, title_html): (String, Option<String>),
     subscribers: &[Phid],
 ) -> Result<Response, PageError> {
@@ -144,6 +146,16 @@ async fn phabricator_list<S: WebState>(
         cancel_text: "Close".to_owned(),
         ..Dialog::default()
     };
+    if crate::workflow::is_workflow(request) {
+        return crate::workflow::dialog_titled(
+            state,
+            viewer,
+            request,
+            &dialog,
+            title_html.as_deref(),
+        )
+        .await;
+    }
     // The application has no URI: its crumb is a `span`.
     let crumbs = vec![Crumb {
         name: "Subscriptions".to_owned(),
@@ -153,7 +165,7 @@ async fn phabricator_list<S: WebState>(
     crate::revision_edit_page::application_dialog_page_titled(
         state,
         viewer,
-        headers,
+        request.headers(),
         &dialog,
         (&SUBSCRIPTIONS_DIALOG, crumbs),
         title_html.as_deref(),
@@ -161,16 +173,62 @@ async fn phabricator_list<S: WebState>(
     .await
 }
 
-/// `GET /subscriptions/list/<phid>/`.
+/// The refusals of a workflow request, whose dialogs PHP draws (`421`).
+fn workflow_refusals(
+    method: &Method,
+    result: Result<Response, PageError>,
+) -> Result<Response, PageError> {
+    match result {
+        Err(error) if *method == Method::POST && !matches!(error, PageError::Fallback(_)) => {
+            Err(PageError::Fallback("refusals of workflow requests"))
+        }
+        result => result,
+    }
+}
+
+/// `GET /subscriptions/list/<phid>/`, and the workflow requests of the
+/// dialog (Ajax posts, in either style).
 pub(crate) async fn list<S: WebState>(
+    state: State<Arc<S>>,
+    viewer: WebUser,
+    phid: Path<String>,
+    query: RawQuery,
+    style: crate::style::Style,
+    (method, headers, uri): (Method, HeaderMap, Uri),
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let result = list_page(
+        state,
+        viewer,
+        phid,
+        query,
+        style,
+        (method.clone(), headers, uri),
+        body,
+    )
+    .await;
+    workflow_refusals(&method, result)
+}
+
+async fn list_page<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(phid): Path<String>,
     RawQuery(query): RawQuery,
     style: crate::style::Style,
-    headers: HeaderMap,
-    uri: Uri,
+    (method, headers, uri): (Method, HeaderMap, Uri),
+    body: Bytes,
 ) -> Result<Response, PageError> {
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let workflow = request.is_post();
+    if workflow && !crate::workflow::is_workflow(&request) {
+        return Err(PageError::Fallback("posts which aren't workflow requests"));
+    }
+    let style = if workflow {
+        crate::style::Style::Phabricator
+    } else {
+        style
+    };
     if style == crate::style::Style::Phabricator {
         if let Some(reason) = crate::phui::page::unsupported_request(query.as_deref()) {
             return Err(PageError::Fallback(reason));
@@ -215,7 +273,7 @@ pub(crate) async fn list<S: WebState>(
         return phabricator_list(
             state.as_ref(),
             &viewer,
-            &headers,
+            &request,
             (format!("/D{}", revision.id), None),
             &subscribers,
         )
@@ -301,17 +359,45 @@ fn phid_values(value: &Value) -> Option<Vec<String>> {
 /// `GET /subscriptions/transaction/{add|rem}/<phid>/`: the subscribers a
 /// revision transaction added or removed.
 pub(crate) async fn transaction<S: WebState>(
+    state: State<Arc<S>>,
+    viewer: WebUser,
+    style: crate::style::Style,
+    path: Path<(String, String)>,
+    (method, uri, headers): (Method, Uri, HeaderMap),
+    query: RawQuery,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let result = transaction_page(
+        state,
+        viewer,
+        style,
+        path,
+        (method.clone(), uri, headers),
+        query,
+        body,
+    )
+    .await;
+    workflow_refusals(&method, result)
+}
+
+async fn transaction_page<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     style: crate::style::Style,
     Path((kind, phid)): Path<(String, String)>,
-    (uri, headers): (Uri, HeaderMap),
+    (method, uri, headers): (Method, Uri, HeaderMap),
     RawQuery(query): RawQuery,
+    body: Bytes,
 ) -> Result<Response, PageError> {
     if crate::transactions::is_ajax(query.as_deref()) {
         return Err(PageError::Fallback("the subscribers dialog"));
     }
-    let is_phabricator = style == crate::style::Style::Phabricator;
+    let request = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
+    let workflow = request.is_post();
+    if workflow && !crate::workflow::is_workflow(&request) {
+        return Err(PageError::Fallback("posts which aren't workflow requests"));
+    }
+    let is_phabricator = workflow || style == crate::style::Style::Phabricator;
     if is_phabricator {
         if let Some(reason) = crate::phui::page::unsupported_request(query.as_deref()) {
             return Err(PageError::Fallback(reason));
@@ -367,7 +453,7 @@ pub(crate) async fn transaction<S: WebState>(
         return phabricator_list(
             state.as_ref(),
             &viewer,
-            &headers,
+            &request,
             (
                 format!("/D{}", revision.id),
                 Some(format!(
