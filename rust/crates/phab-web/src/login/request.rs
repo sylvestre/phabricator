@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use phab_auth::user_log::RequestInfo;
 use phab_core::Config;
 
-use crate::time;
+use crate::cookies;
 
 /// `setCookie()`: cookies which "do not expire for a long time".
 const LONG_COOKIE_LIFETIME: i64 = 60 * 60 * 24 * 365 * 5;
@@ -192,29 +192,14 @@ impl LoginRequest {
         self.cookie(name).filter(|value| !value.is_empty())
     }
 
-    /// A header as text.
     /// The request's headers.
     pub fn headers(&self) -> &HeaderMap {
         &self.headers
     }
 
+    /// A header as text.
     pub fn header(&self, name: header::HeaderName) -> Option<&str> {
         self.headers.get(name).and_then(|value| value.to_str().ok())
-    }
-
-    /// `isHTTPS()`: nginx says how the client reached it.
-    fn is_https(&self) -> bool {
-        self.headers
-            .get("x-forwarded-proto")
-            .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"https"))
-    }
-
-    /// `getHost()`: the domain of the `Host` header, parsed like a URI so
-    /// that `real.example:x@evil.example` gives `evil.example`.
-    fn host(&self) -> Option<String> {
-        let host = self.header(header::HOST)?;
-        let parsed = reqwest::Url::parse(&format!("http://{host}")).ok()?;
-        parsed.host_str().map(str::to_owned)
     }
 
     /// `PhabricatorEnv::getRemoteAddress()`: PHP sees nginx's peer, which
@@ -238,24 +223,7 @@ impl LoginRequest {
     /// `getCookieDomainURI()`: the domain cookies are set on and whether
     /// they are secure, or `None` when PHP refuses to set cookies.
     pub fn cookie_domain(&self, config: &Config) -> Option<(String, bool)> {
-        if config.truthy("security.require-https") && !self.is_https() {
-            return None;
-        }
-        let host = self.host()?;
-        let Some(base_uri) = config.nonempty_string("phabricator.base-uri") else {
-            return Some((host, false));
-        };
-        let alternates = config
-            .value("phabricator.allowed-uris")
-            .and_then(serde_json::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(serde_json::Value::as_str);
-        std::iter::once(base_uri)
-            .chain(alternates)
-            .filter_map(|uri| reqwest::Url::parse(uri).ok())
-            .find(|uri| uri.host_str() == Some(host.as_str()))
-            .map(|uri| (host, uri.scheme() == "https"))
+        cookies::cookie_domain(&self.headers, config)
     }
 
     fn push_cookie(
@@ -270,30 +238,12 @@ impl LoginRequest {
             // Handlers check `cookie_domain()` before writing anything.
             return;
         };
-        let mut line = if value.is_empty() {
-            // PHP's `setcookie()` deletes a cookie set to "".
-            format!(
-                "{name}=deleted; expires={}; Max-Age=0",
-                time::format_cookie_expiry(1)
-            )
-        } else {
-            match expires {
-                Some(expires) => format!(
-                    "{name}={}; expires={}; Max-Age={}",
-                    rawurlencode(value),
-                    time::format_cookie_expiry(expires),
-                    (expires - now).max(0)
-                ),
-                None => format!("{name}={}", rawurlencode(value)),
-            }
-        };
-        line.push_str("; path=/; domain=");
-        line.push_str(&domain);
-        if secure {
-            line.push_str("; secure");
-        }
-        line.push_str("; HttpOnly");
-        self.set_cookies.push(line);
+        self.set_cookies.push(cookies::set_cookie_line(
+            (name, value),
+            expires,
+            now,
+            (&domain, secure),
+        ));
         if value.is_empty() {
             self.cookies.remove(name);
         } else {
@@ -309,6 +259,13 @@ impl LoginRequest {
     /// `setTemporaryCookie()`: a cookie for the browser session.
     pub fn set_temporary_cookie(&mut self, config: &Config, name: &str, value: &str, now: i64) {
         self.push_cookie(config, name, value, None, now);
+    }
+
+    /// `newEditResponse()`'s submit cookie: the key of the edit engine
+    /// whose form was saved, for the next request.
+    pub fn set_submit_cookie(&mut self, config: &Config, engine_key: &str, now: i64) {
+        let key = cookies::submit_key(engine_key);
+        self.set_temporary_cookie(config, cookies::SUBMIT_COOKIE, &key, now);
     }
 
     /// `clearCookie()`.

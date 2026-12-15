@@ -57,9 +57,6 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 use crate::web_edit;
 
-/// `PhabricatorCookies::COOKIE_SUBMIT`.
-const SUBMIT_COOKIE: &str = "phfrm";
-
 /// The tags of a portal or a dashboard, which the Rust form posts
 /// unchanged.
 pub(crate) struct Tags {
@@ -361,12 +358,7 @@ async fn has_configured_forms<S: WebState>(state: &S, engine: &str) -> Result<bo
 
 /// The saved form's redirect (`newEditResponse()`).
 fn done<S: WebState>(state: &S, mut request: LoginRequest, engine: &str, uri: &str) -> Response {
-    request.set_temporary_cookie(
-        state.config(),
-        SUBMIT_COOKIE,
-        &format!("edit-engine/{engine}"),
-        state.now(),
-    );
+    request.set_submit_cookie(state.config(), engine, state.now());
     request.redirect(state.config(), uri)
 }
 

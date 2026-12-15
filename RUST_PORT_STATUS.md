@@ -4837,3 +4837,39 @@ already partial).
 - `phab-replay http://phabricator.test http://<phab-rust>:8080 parity/*.json` on the dev stack (PHP with `X-Phab-Skip-Rust`, Rust directly):
   - alice: 976 same, 112 answered 421 by Rust (left to PHP), 0 different;
   - admin: 988 same, 100 answered 421, 0 different.
+
+## 2026-12-22 (cookies)
+
+`Set-Cookie` headers compared on every answer, and Rust's cookies made PHP's:
+
+- **Harnesses**: `web-write-parity.py` compares the `Set-Cookie` headers of every scenario, in
+  their order (no longer sorted), random values normalized as for the login corpora, and sends
+  Rust the `Host` PHP sees behind nginx (without it, Rust had no domain to set cookies on and
+  dropped them silently). `ajax-compare.py` (Rust asked with `curl`, no redirect followed) and
+  `page-compare.py --style phabricator` compare them too.
+- **Differences found** (all corpora on fresh copies, cookies compared everywhere): 3 DIFFERENT,
+  each an edit-engine form whose Rust post didn't set PHP's submit cookie
+  (`phfrm=edit-engine/<engine>`, `newEditResponse()`): build plans (`harbormaster.buildplan`,
+  `harbormaster-edit-forms`), Herald webhooks (`herald.webhook`, `herald-webhook-forms`) and
+  repository URIs (`diffusion.uri`, `diffusion-admin`). `menu-workflows` no longer differed (its
+  menu item forms set `phfrm` since 2026-12-21). No `phcid`, `phsid`, `next_uri` or other
+  difference outside the login corpora, which already matched; the Ajax answers (2245 same, 119
+  left to PHP) and the Phabricator-style pages (750 same; the 4 D9115 pages differ by the copy
+  data's emoji, as before) set no cookie on either side.
+- **Shared code** (`crates/phab-web/src/cookies.rs`): the `Set-Cookie` line of PHP's
+  `setcookie()`, `getCookieDomainURI()` and the submit cookie, used by `LoginRequest`
+  (`set_submit_cookie(engine)`, replacing the twelve per-page `SUBMIT_COOKIE` constants), and
+  `cookies::ephemeral()`, a middleware on every page and `/api/` doing
+  `updateEphemeralCookies()`: a request sending a non-empty `phfrm` gets it cleared, first of the
+  answer's cookies, as PHP does before any controller (the settings form no longer clears it
+  itself). Left to PHP (421): such a request on a host PHP sets no cookies on (PHP fails it), and
+  every request when `phabricator.cookie-prefix` is set (Rust reads and sets unprefixed names).
+- **Found by the new corpus** `parity/web-writes/submit-cookie-alice.json` (10 scenarios: pages,
+  a 404 and posts sent with a `phfrm`): the Phabricator-style settings page after a save drew the
+  "Changes saved." notice without the icon of PHP's `PHUIInfoView` notice.
+
+`SECURITY_REVIEW.md`: "Ajouts du 22 décembre" (cookie flags). `parity-all.sh fab50 fab51 fab52`:
+`parity/writes/` 846 / 107 / 0 (953 scenarios, verdicts == scenarios), `parity/web-writes/` 923 /
+429 / 0 (1352, verdicts == scenarios). `phab-web` and `phab-server` tests with MySQL pass;
+`cargo +nightly fmt --check` and `cargo clippy --workspace --all-targets --all-features -- -D
+warnings` clean; `test-nginx-routing.sh` all ok.

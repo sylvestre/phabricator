@@ -905,6 +905,8 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .method_not_allowed_fallback(not_ported)
         .layer(axum::middleware::from_fn(crate::error_pages::render::<S>))
         .layer(axum::middleware::from_fn(style::resolve))
+        // Outermost, as `buildRequest()` runs before any controller.
+        .layer(axum::middleware::from_fn(crate::cookies::ephemeral::<S>))
 }
 
 async fn not_ported() -> axum::response::Response {

@@ -39,9 +39,6 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 use crate::web_edit;
 
-/// `PhabricatorCookies::COOKIE_SUBMIT`.
-const SUBMIT_COOKIE: &str = "phfrm";
-
 #[derive(Template)]
 #[template(path = "file_edit.html")]
 pub(crate) struct EditPage {
@@ -202,11 +199,6 @@ pub(crate) async fn edit<S: WebState>(
     apply(state, &viewer, &file, &changes).await?;
     // `newEditResponse()`: the file's page, with the submit cookie.
     let mut request = request;
-    request.set_temporary_cookie(
-        state.config(),
-        SUBMIT_COOKIE,
-        "edit-engine/files.file",
-        state.now(),
-    );
+    request.set_submit_cookie(state.config(), "files.file", state.now());
     Ok(request.redirect(state.config(), &monogram))
 }

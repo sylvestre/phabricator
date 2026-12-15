@@ -49,10 +49,8 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 use crate::{actions, project_edit, web_edit};
 
-/// `PhabricatorCookies::COOKIE_SUBMIT`.
-const SUBMIT_COOKIE: &str = "phfrm";
-/// `getEditEngineSubmitKey()`.
-const SUBMIT_KEY: &str = "edit-engine/diffusion.commit";
+/// The edit engine (`ENGINECONST`), for the submit cookie.
+const ENGINE_KEY: &str = "diffusion.commit";
 
 /// The tokenizers of the form: their key, the Conduit edit type of their
 /// transactions, their label and whether they take only projects.
@@ -340,7 +338,7 @@ pub(crate) async fn edit<S: WebState>(
     apply(state, &viewer, id, transactions).await?;
     // `newEditResponse()`.
     let mut request = request;
-    request.set_temporary_cookie(state.config(), SUBMIT_COOKIE, SUBMIT_KEY, state.now());
+    request.set_submit_cookie(state.config(), ENGINE_KEY, state.now());
     Ok(request.redirect(state.config(), &commit.uri()))
 }
 

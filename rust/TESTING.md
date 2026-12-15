@@ -133,7 +133,10 @@ rust/scripts/parity-copy.sh destroy fab30
   `docker/fake-bmo/server.py`). `deploy` recreates the Rust container, so a
   change of its environment applies. The login corpora send their own
   cookies (`"cookies"`) and make `GET` requests (`"method": "GET"`); see
-  the header of `web-write-parity.py`.
+  the header of `web-write-parity.py`. The `Set-Cookie` headers of every
+  scenario are compared, in their order (the submit cookie `phfrm` of edit
+  forms, its clearing by `updateEphemeralCookies()`, the login cookies), as
+  `ajax-compare.py` and `page-compare.py --style phabricator` compare them.
 - `parity-all.sh` runs every `parity/writes/*.json` and
   `parity/web-writes/*.json` (admin's token or session, alice's for the
   `-alice` files; `--only <regex>` for some), each copy taking the next

@@ -48,9 +48,6 @@ use crate::{project_edit_page, web_edit};
 
 /// The description's custom field key, which is its input's name.
 const DESCRIPTION: &str = "std:project:internal:description";
-/// `PhabricatorCookies::COOKIE_SUBMIT`.
-const SUBMIT_COOKIE: &str = "phfrm";
-
 /// A confirmation dialog, as PHP renders `newDialog()` without a
 /// workflow: a page with the form.
 #[derive(Template)]
@@ -860,12 +857,7 @@ pub(crate) async fn edit<S: WebState>(
     apply(state, &viewer, project, changes).await?;
     // `newEditResponse()`.
     let mut request = request;
-    request.set_temporary_cookie(
-        state.config(),
-        SUBMIT_COOKIE,
-        "edit-engine/projects.project",
-        state.now(),
-    );
+    request.set_submit_cookie(state.config(), "projects.project", state.now());
     Ok(request.redirect(state.config(), &format!("/project/manage/{id}/")))
 }
 

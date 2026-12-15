@@ -52,9 +52,6 @@ use crate::{harbormaster, project_edit, workflow};
 
 /// `PhabricatorProfileMenuEditEngine::ENGINECONST`.
 const ENGINE_KEY: &str = "search.profilemenu";
-/// `PhabricatorCookies::COOKIE_SUBMIT`.
-const SUBMIT_COOKIE: &str = "phfrm";
-
 /// `PhabricatorProfileMenuItemIconSet`: keys and labels.
 const ICONS: [(&str, &str); 9] = [
     ("link", "Link"),
@@ -475,12 +472,7 @@ async fn respond<S: WebState>(
     .await
     .map_err(project_edit::method_error)?;
     let mut request = request;
-    request.set_temporary_cookie(
-        state.config(),
-        SUBMIT_COOKIE,
-        &format!("edit-engine/{ENGINE_KEY}"),
-        state.now(),
-    );
+    request.set_submit_cookie(state.config(), ENGINE_KEY, state.now());
     if workflow::is_ajax(&request) {
         let items = engine.load_items(state, Mode::Combined).await?;
         let resources = workflow::resources(state, viewer, &request).await?;
