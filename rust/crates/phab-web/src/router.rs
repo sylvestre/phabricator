@@ -492,7 +492,7 @@ fn file_routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/file/ui/curtain/list/{phid}/",
-            crate::system::read_only(files::curtain_list::<S>),
+            routing::get(files::curtain_list::<S>).post(files::curtain_list::<S>),
         )
         .route(
             "/file/ui/curtain/attach/{object}/{file}/",

@@ -44,6 +44,46 @@ async fn uris<S: WebState>(state: &S, context: &Context) -> Result<Vec<AttachedU
         .map_err(method_error)
 }
 
+/// A row of the URIs panel: the icons and labels of the URI's status, I/O
+/// and display, its display URI and its page.
+#[derive(Clone)]
+pub(crate) struct UriRow {
+    pub(crate) status_icon: String,
+    pub(crate) display_uri: String,
+    pub(crate) view_uri: String,
+    pub(crate) io_icon: String,
+    pub(crate) io_label: String,
+    pub(crate) display_icon: String,
+    pub(crate) display_label: String,
+}
+
+/// The rows of the URIs panel, in `getURIs()`'s order.
+pub(crate) async fn attached<S: WebState>(
+    state: &S,
+    context: &Context,
+) -> Result<Vec<UriRow>, PageError> {
+    let mut rows = Vec::new();
+    for uri in uris(state, context).await? {
+        let (display_uri, _) = display_uri(&uri)?;
+        let (io_icon, io_color, io_label, _) = io_spec(uri.effective_io());
+        let (display_icon, display_color, display_label, _) = display_spec(uri.effective_display());
+        rows.push(UriRow {
+            status_icon: if uri.disabled {
+                "fa-times grey".to_owned()
+            } else {
+                "fa-check green".to_owned()
+            },
+            display_uri: display_uri.clone(),
+            view_uri: format!("{}uri/view/{}/", context.repository.uri(), uri.id),
+            io_icon: format!("{io_icon} {io_color}"),
+            io_label: io_label.to_owned(),
+            display_icon: format!("{display_icon} {display_color}"),
+            display_label: display_label.to_owned(),
+        });
+    }
+    Ok(rows)
+}
+
 /// `getDisplayURI()`.
 fn display_uri(uri: &AttachedUri) -> Result<&(String, String), PageError> {
     uri.display_uri

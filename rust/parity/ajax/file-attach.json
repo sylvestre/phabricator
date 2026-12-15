@@ -1,0 +1,13 @@
+[
+  {"name": "the attach dialog of a file D1 references (seed-dev-file-edits.py)", "path": "/file/ui/curtain/attach/{D1}/{file:145}/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "1"}},
+  {"name": "the attach dialog of a file D1 references, in metadata block 4", "path": "/file/ui/curtain/attach/{D1}/{file:145}/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "4"}},
+  {"name": "the attach dialog's confirmation of a file D1 references (writes nothing)", "path": "/file/ui/curtain/attach/{D1}/{file:145}/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "1", "__form__": "1", "__dialog__": "1", "__csrf__": "{csrf}"}},
+  {"name": "the attach dialog of a file attached to D1 (seed-dev-file-edits.py)", "path": "/file/ui/curtain/attach/{D1}/{file:146}/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "1"}},
+  {"name": "the attach dialog of a file and a revision it isn't attached to (404, left to PHP)", "path": "/file/ui/curtain/attach/{D2}/{file:146}/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "1"}},
+  {"name": "the attach dialog of an object which doesn't exist (left to PHP)", "path": "/file/ui/curtain/attach/PHID-DREV-doesnotexistxxxxxxxx/{file:145}/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "1"}},
+  {"name": "the attach dialog of a file D1 references, posted with a bad CSRF token (left to PHP)", "path": "/file/ui/curtain/attach/{D1}/{file:145}/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "1", "__form__": "1", "__dialog__": "1", "__csrf__": "nope"}},
+  {"name": "the referenced files of D1 (workflow)", "path": "/file/ui/curtain/list/{D1}/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "1"}},
+  {"name": "the referenced files of D1, in metadata block 2 (workflow)", "path": "/file/ui/curtain/list/{D1}/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "2"}},
+  {"name": "the referenced files of D2, none (workflow)", "path": "/file/ui/curtain/list/{D2}/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "1"}},
+  {"name": "the referenced files of an object which doesn't exist (workflow, left to PHP)", "path": "/file/ui/curtain/list/PHID-DREV-doesnotexistxxxxxxxx/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "1"}}
+]

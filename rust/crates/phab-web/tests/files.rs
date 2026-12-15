@@ -780,15 +780,15 @@ async fn curtain_dialogs(test_db: &TestDatabase) {
         .await,
         "objects of a type Rust doesn't load"
     );
-    assert_eq!(
-        fallback(
-            test_db,
-            "/file/ui/curtain/list/PHID-USER-alice/?__ajax__=1",
-            &[("cookie", ALICE)]
-        )
-        .await,
-        "a workflow request"
-    );
+    // PHP's workflow answers it, posts in the modern style go to PHP.
+    let response = post_form(
+        test_db,
+        "/file/ui/curtain/list/PHID-USER-alice/",
+        ALICE,
+        &[("x", "1")],
+    )
+    .await;
+    assert_eq!(header_value(&response, FALLBACK_HEADER), Some("a form"));
 
     let dialog = page(
         test_db,

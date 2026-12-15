@@ -11,13 +11,14 @@
 //!
 //! The dialogs post PHP's fields (`target`, `after`, `move`, `name`,
 //! `contextPHID` and the add dialog's `panelPHID[]`). The tab menus open
-//! them with `JX.Workflow`: the dialogs (removing, moving, renaming, the
+//! them with `JX.Workflow`: the dialogs (adding, with PHP's panel
+//! tokenizer, removing, moving, renaming, the
 //! notices of tabs not found and impossible moves) and the posts are
 //! answered with PHP's JSON ([`super::dialogs`]), a move link with a valid
 //! token writing at once (`hasCSRF()`), and the dialogs are PHP's pages in
 //! the Phabricator style. Left to PHP (`421`, before writing): panels the
 //! viewer can see but not edit, contexts which are neither dashboards nor
-//! panels, the add dialog itself in PHP's markup (its tokenizer), the
+//! panels, the
 //! rename dialog in the modern style, workflow requests which end in a
 //! 404, invalid CSRF tokens, Quicksand requests, the add dialog's errors,
 //! operations without their target or on tabs which aren't maps,
@@ -36,7 +37,7 @@ use phab_app_dashboard::storage::{self, DASHBOARD, PANEL, Panel};
 use phab_core::Phid;
 use serde_json::{Map, Value, json};
 
-use super::adjust::{Chooser, choose_dialog, has_valid_csrf, posted_panel};
+use super::adjust::{Chooser, choose_dialog, has_valid_csrf, panel_chooser, posted_panel};
 use super::edit::{apply, visible};
 use super::{dialogs, parse_id};
 use crate::error::PageError;
@@ -526,8 +527,10 @@ async fn tabs_as<S: WebState>(
                 return Err(PageError::Fallback("workflow posts with Rust's own input"));
             }
             if typed || !dialogs::is_form_post(state, viewer, request).await? {
+                if dialogs::is_php_markup(request) && !typed {
+                    return add_dialog(state, viewer, request, (context, after), cancel).await;
+                }
                 if dialogs::is_php_markup(request) {
-                    // PHP's dialog, with its tokenizer.
                     return Err(PageError::Fallback("the dialog choosing a panel"));
                 }
                 hidden.push(("after", after.unwrap_or_default().to_owned()));
@@ -576,6 +579,33 @@ async fn tabs_as<S: WebState>(
     };
     apply(state, viewer, (Target::Panel, id), write(new_config)).await?;
     dialogs::redirect(state, viewer, request, &cancel).await
+}
+
+/// PHP's dialog adding a tab: the panel tokenizer, `contextPHID` and
+/// `after` hidden.
+async fn add_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    (context, after): (Option<&str>, Option<&str>),
+    cancel: String,
+) -> Result<Response, PageError> {
+    let mut hidden = context_input(context);
+    hidden.push(("after", after.map(str::to_owned)));
+    let dialog = Dialog {
+        hidden: hidden
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect(),
+        width_form: true,
+        children: Some(panel_chooser(viewer, "panelPHID", None)),
+        submit: Some("Add Panel".to_owned()),
+        ..dialogs::new_dialog(request, "Choose Dashboard Panel", cancel)
+    };
+    dialogs::answer(state, viewer, request, &dialog, || {
+        crate::fallback_response("the dialog choosing a panel")
+    })
+    .await
 }
 
 /// PHP's routes of the tab operations.

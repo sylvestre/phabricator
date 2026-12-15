@@ -273,6 +273,8 @@ pub(crate) enum Control {
     /// HTML appended to the form as it is (`appendChild()`), which takes
     /// no ID.
     Html(String),
+    /// A control marked "Required" (`setError(true)`).
+    Required(Box<Self>),
 }
 
 /// The label of a checkbox, which renders with its row.
@@ -326,6 +328,7 @@ impl CheckboxLabel {
 impl Control {
     fn label(&self) -> Option<&str> {
         match self {
+            Self::Required(inner) => inner.label(),
             Self::Text { label, .. }
             | Self::EditText { label, .. }
             | Self::EditTokenizer { label, .. }
@@ -357,6 +360,7 @@ impl Control {
 
     fn custom_class(&self) -> &'static str {
         match self {
+            Self::Required(inner) => inner.custom_class(),
             Self::Text { .. } | Self::EditText { .. } => "aphront-form-control-text",
             Self::Tokenizer { .. } | Self::EditTokenizer { .. } => "aphront-form-control-tokenizer",
             Self::Remarkup { .. } | Self::TextArea { .. } => "aphront-form-control-textarea",
@@ -386,7 +390,9 @@ impl Control {
     fn required(&self) -> bool {
         matches!(
             self,
-            Self::EditText { required: true, .. } | Self::Remarkup { required: true, .. }
+            Self::EditText { required: true, .. }
+                | Self::Remarkup { required: true, .. }
+                | Self::Required(_)
         )
     }
 
@@ -394,6 +400,7 @@ impl Control {
     fn caption(&self) -> Option<&str> {
         match self {
             Self::EditText { caption, .. } => caption.as_deref(),
+            Self::Required(inner) => inner.caption(),
             _ => None,
         }
     }
@@ -404,6 +411,7 @@ impl Control {
     )]
     fn input(&self, resources: &mut Resources, id: &str, user_name: &str) -> String {
         match self {
+            Self::Required(inner) => inner.input(resources, id, user_name),
             Self::File { name, .. } => phutil_tag(
                 "input",
                 &Attrs::new().with("type", "file").with("name", name),

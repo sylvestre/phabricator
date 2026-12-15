@@ -3165,13 +3165,33 @@ async fn repository_management_panels_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    for (path, reason) in [
-        ("/diffusion/1/manage/", "a management panel not ported"),
-        ("/diffusion/1/manage/uris/", "a management panel not ported"),
-    ] {
-        let response = get(&test_db, path, Some(ALICE)).await;
-        assert_eq!(fallback_reason(&response), reason, "{path}");
-    }
+    // Basics: the state, the properties and the working copy's status as
+    // status lists; its action list has no ID, so no header menu.
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/manage/",
+        &[
+            "<title>Basics \u{b7} R1</title>",
+            r#"<span class="phui-header-header">State</span>"#,
+            r#"<table class="phui-status-list-view "><tr class=" "><td class="phui-status-item-target"><span class="visual-only phui-icon-view phui-font-fa fa-times red" data-meta="0_0" aria-hidden="true"></span>Not Active</td>"#,
+            "Activate this repository to begin or resume import.",
+            r#"<span class="phui-header-header">Working Copy Status</span>"#,
+            "Diffusion%20User%20Guide%3A%20Repository%20Updates",
+            r#"class="phabricator-action-view phabricator-action-view-type-divider""#,
+            r#"<ul class="phabricator-action-list-view ">"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/manage/history/",
+        &[
+            "<title>History \u{b7} R1</title>",
+            r#"<h3 class="aural-only">Event Timeline</h3>"#,
+            r#"<div class="phui-side-column"></div>"#,
+        ],
+    )
+    .await;
     test_db.drop_databases().await;
 }
 
@@ -4179,6 +4199,151 @@ async fn referenced_files_render_in_the_phabricator_style() {
         Some(ALICE),
     )
     .await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+    test_db.drop_databases().await;
+}
+
+/// The dialogs of the Files application in PHP's workflow and as pages:
+/// "Referenced Files", attaching a referenced file, deleting a file.
+#[tokio::test]
+async fn file_dialogs_answer_workflow_requests() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_files(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
+               attachmentMode, dateCreated, dateModified) VALUES \
+             ('PHID-DREV-one', 'PHID-FILE-text', NULL, 'reference', 2, 2)",
+        )
+        .await;
+    let workflow = "__wflow__=true&__ajax__=true&__metablock__=2";
+    let response = get(
+        &test_db,
+        &format!("/file/ui/curtain/list/PHID-DREV-one/?{workflow}"),
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = text(response).await;
+    assert!(
+        answer.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":"),
+        "{answer}"
+    );
+    assert!(answer.contains("F5: attached.bin"), "{answer}");
+
+    let attach = "/file/ui/curtain/attach/PHID-DREV-one/PHID-FILE-text/";
+    assert_page_contains(
+        &test_db,
+        attach,
+        &[
+            "<title>Attach File</title>",
+            "<div class=\"aphront-dialog-view-paragraph\"><div class=\"phabricator-remarkup\">",
+            "This file is referenced by this object, but not formally attached to it.",
+            "<p class=\"aphront-dialog-view-paragraph\">Do you want to attach the file <strong>",
+            ">Attach File</button>",
+            r#"<span class="phui-crumb-name"> Files</span>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, &format!("{attach}?{workflow}"), Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = text(response).await;
+    assert!(
+        answer.contains("Do you want to attach the file"),
+        "{answer}"
+    );
+    assert_page_contains(
+        &test_db,
+        "/file/ui/curtain/attach/PHID-DREV-one/PHID-FILE-attached/",
+        &["is already attached to the object"],
+    )
+    .await;
+    let response = get(&test_db, &format!("{attach}?x=1"), Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query parameters");
+
+    // Alice's own file.
+    assert_page_contains(
+        &test_db,
+        "/file/delete/6/",
+        &[
+            "<title>Really delete file?</title>",
+            "<p>Permanently delete &quot;alice.bin&quot;? This action can not be undone.</p>",
+            ">Delete</button>",
+            r#"<a href="/F6" class="button button-grey" name="__cancel__""#,
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        &format!("/file/delete/6/?{workflow}"),
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = text(response).await;
+    assert!(
+        answer.contains("Permanently delete &quot;alice.bin&quot;?"),
+        "{answer}"
+    );
+    // Not hers: PHP's policy exception, which PHP answers to workflows.
+    let response = get(
+        &test_db,
+        &format!("/file/delete/5/?{workflow}"),
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "workflow requests PHP answers with an error"
+    );
+    test_db.drop_databases().await;
+}
+
+/// The edit form of a file and the upload form, as PHP's pages.
+#[tokio::test]
+async fn file_forms_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_files(&test_db).await;
+    // Alice's own file, which she edits.
+    assert_page_contains(
+        &test_db,
+        "/file/edit/6/",
+        &[
+            "<title>\u{21ea} Edit File: alice.bin</title>",
+            r#"<span class="phui-header-header">Edit File: alice.bin</span>"#,
+            r#"<div class="phui-button-text">Configure Form</div>"#,
+            r#"<form class="" action="/file/edit/6/" method="POST">"#,
+            r#"<input type="hidden" name="editEngine" value="true" />"#,
+            r#"<input type="text" name="name" value="alice.bin" id="UQ0_6" />"#,
+            r#"<input type="text" name="alt" id="UQ0_7" />"#,
+            r#"<input type="hidden" id="UQ0_10" name="policy.view" value="users" />"#,
+            r#"<input name="subscriberPHIDs" class="jx-tokenizer-input""#,
+            r#"<span class="phui-crumb-name"> Edit</span>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/file/edit/6/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "edit forms with parameters");
+    assert_page_contains(
+        &test_db,
+        "/file/upload/",
+        &[
+            "<title>\u{21ea} Upload File</title>",
+            r#"<form class="" method="POST" enctype="multipart/form-data">"#,
+            r#"<label class="aphront-form-label" for="UQ0_1">File<span class="aphront-form-error aphront-form-required">Required</span></label>"#,
+            r#"<input type="text" name="name" id="UQ0_2" />"#,
+            r#"name="viewPolicy" value="users" />"#,
+            r#"id="UQ0_0" style="display: none"><div class="aphront-form-input"><br /><br /><strong>Drag and Drop:</strong>"#,
+            r#"<div id="phabricator-global-drag-and-drop-upload-instructions" class="phabricator-global-upload-instructions" style="display: none;">"#,
+            r#"<a href="/file/upload/" class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Upload</span> </a>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/file/upload/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;
 }
@@ -6533,6 +6698,32 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
             "<title>Panel \u{b7} Tabs</title>",
             r#"<span class="phui-crumb-name"> Standalone View</span>"#,
             r#"<div data-sigil="dashboard-tab-panel-container" data-meta="0_2"><ul class="phui-list-view phui-list-navbar phui-list-navbar-horizontal ">"#,
+        ],
+    )
+    .await;
+    // The dialogs choosing a panel: for a column of the dashboard, and
+    // for a tab of the tab panel.
+    assert_page_contains(
+        &test_db,
+        "/dashboard/adjust/add/?contextPHID=PHID-DSHB-team&columnKey=right",
+        &[
+            "<title>Add Panel</title>",
+            r#"<input type="hidden" name="panelKey" data-sigil="aphront-dialog-application-input" />"#,
+            r#"<div class="aphront-form-instructions"><div class="phabricator-remarkup"><p>Choose a panel to add to this dashboard:</p></div></div>"#,
+            r#"<label class="aphront-form-label" for="UQ0_0">Panel<span class="aphront-form-error aphront-form-required">Required</span></label><span class="aphront-form-error aphront-form-required">Required</span>"#,
+            r#"<input name="panelPHIDs" class="jx-tokenizer-input""#,
+            "&quot;limit&quot;:1",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/dashboard/panel/tabs/5/add/?after=0",
+        &[
+            "<title>Choose Dashboard Panel</title>",
+            r#"<input type="hidden" name="after" value="0" data-sigil="aphront-dialog-application-input" />"#,
+            r#"<label class="aphront-form-label" for="UQ0_0">Panel</label><div class="aphront-form-input">"#,
+            r#"<input name="panelPHID" class="jx-tokenizer-input""#,
         ],
     )
     .await;
