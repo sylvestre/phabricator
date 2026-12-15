@@ -4170,4 +4170,50 @@ Totals, every file rerun, a verdict for every scenario: `parity/web-writes/` 467
 cached `/conduit/login/`'s instructions, which a fresh copy hasn't (as documented on
 2026-12-17). `parity/writes/` 827 / 106 / 0 (933) before and after (all 54 files). Workspace
 tests with MySQL: 1981 passed; `cargo +nightly fmt --check` and `cargo clippy --workspace
---all-targets --all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok.
+--all-targets --all-features -- -D warnings` clean; 
+
+## 2026-12-19 (Diffusion): the repository catch-all, the repository form's other pages, revisions of commits, the history of a path
+
+Each step was checked with its tests, page comparisons and write corpora (no difference):
+
+- **The `/{repo}[/*]` catch-all** (`diffusion/default.rs`, `DiffusionRepositoryDefaultController`):
+  every `/source/<short>…` and `/diffusion/<callsign or id>…` URI none of PHP's Diffusion routes
+  match (the routes of the repository submap replayed by `is_catch_all()`, and by a negative
+  lookahead in `rust-web.conf` so nginx sends only those to Rust) redirects to the repository's
+  page after `loadDiffusionContext()` (404, policies, the canonical redirect first), byte for
+  byte, Git's `info/refs` included when the HTTP clone handler isn't reached. Left to PHP: posts,
+  Ajax requests (`__…__` parameters: PHP answers JSON), and paths nginx would normalize for PHP
+  (`%`, `//`, dot segments, control bytes).
+- **The repository form's Limits, Branches, Staging Area and Text Encoding pages**
+  (`diffusion/repository_form.rs`, `repository_edit.rs`): `/diffusion/edit/<id>/page/<page>/`
+  in the Phabricator style (PHP's page byte for byte) and their posts, through the Rust editor's
+  new transactions `limit.copy`, `repo:default-branch`, `fetch-refs`, `repo:permanent-refs`,
+  `repo:track-only`, `repo:staging-uri`, `repo:encoding` (also new `diffusion.repository.edit`
+  types). Left to PHP: the modern style of these pages, the Policies, Extensions and Symbols
+  pages, ref rules with `regexp(…)`/integer keys, unknown encodings, staging URIs with
+  credentials or other schemes, values posted as arrays, edits without effect and PHP's
+  validation errors.
+- **Revisions of commits**: the "Differential Revision" property of the commit page and the
+  "Revisions" map of history and comparison items (`commit_list::revision_items()`), for the
+  revisions the viewer sees. Left to PHP: commits with several revisions or a revision the
+  viewer can't see (commit page).
+- **The history of a path** (`history_page.rs`): the path's links as header and no graph, as
+  `DiffusionHistoryController` for a path.
+
+New scenarios: `parity/web-writes/diffusion-repository-form-pages.json` (37) and `-alice.json`
+(2); page comparison entries `CATCH_ALL_PAGES`, the form pages in `ADMIN_PAGES`, path histories
+in `IMPORTED_DIFFUSION_PAGES` (all "same" on `fab50`, R2 imported for the latter, as alice, bob
+and emilio for revisions). `SECURITY_REVIEW.md`: "Ajouts du 19 décembre".
+
+`parity-all.sh fab50 fab51 fab52`, same / left to PHP / different:
+
+| corpus | before | after |
+|---|---|---|
+| `web-writes/diffusion-repository-form-pages` | (new) | 20 / 17 / 0 |
+| `web-writes/diffusion-repository-form-pages-alice` | (new) | 0 / 2 / 0 |
+| `web-writes/diffusion-repository-form` | 8 / 14 / 0 | 9 / 13 / 0 (Limits now in Rust) |
+
+Totals, a verdict for every scenario: `parity/writes/` 839 / 106 / 0 (945);
+`parity/web-writes/` 561 / 357 / 0 (918). Tests of `phab-web`, `phab-app-diffusion` and
+`phab-server` with MySQL: 675 passed; `cargo +nightly fmt --check` and clippy `-D warnings` clean;
+
