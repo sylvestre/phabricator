@@ -347,7 +347,7 @@ async fn show_confirm<S: WebState>(
         .ok_or(PageError::Fallback("an unsaved account"))?;
     let workflow_key = format!("account.link({})", account_phid.as_str());
     let now = state.now();
-    let info = context.request.info(&context.settings.hostname);
+    let info = context.request.info(context.hostname());
     let request = &context.request;
     let field = |name: &str| request.str(name).map(str::to_owned);
     let hisec = HisecRequest {

@@ -17,12 +17,23 @@ who aren't administrators. The answers are fixed, whoever asks:
 
     without an X-Bugzilla-API-Key header      401
 
+The BMO login's OAuth exchange and profile, for the login corpora
+(`parity/web-writes/login-bmo.json`): the authorization code names the
+account, whatever the client.
+
+    POST /oauth/access_token   code=<code>: 200 {"access_token":
+                               "fake-token-<code>", "token_type": "Bearer"};
+                               code "refused": 400 {"error":
+                               "invalid_grant"}
+    GET /api/user/profile      Authorization: Bearer fake-token-<code>:
+                               the profile of PROFILES[<code>] (a code
+                               "broken" answers 500, an unknown one 401)
+
 Everything else is 404, so the other callers of `bugzilla.url` on the stack
 fail as they did when bmo.test didn't resolve, the same way in PHP and in
 Rust: the bug summaries of `feed.for_email.*` (`BugStore`,
-`/rest/bug/{id}`, shown as "(failed to fetch bug name)") and the BMO login
-(`/oauth/access_token`, `/api/user/profile`). Bug links, the remarkup rule
-and the checks of the URL itself ("http://bmo.test" in
+`/rest/bug/{id}`, shown as "(failed to fetch bug name)"). Bug links, the
+remarkup rule and the checks of the URL itself ("http://bmo.test" in
 `EmailAPIAuthorization` and `RiskAnalyzerEventListener`) make no request.
 
 Each request is logged on stderr, without the API key. FAKE_BMO_PORT
@@ -33,6 +44,7 @@ import json
 import os
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
 
 CHECK_BUG = re.compile(r"^/rest/phabbugz/check_bug/(\d+)/(\d+)$")
 
@@ -46,6 +58,23 @@ def check_bug(bug):
     if bug == 1005:
         return 500, {"error": True, "message": "Internal Error"}
     return 404, {"error": True, "code": 101, "message": f"Bug #{bug} does not exist."}
+
+
+# The BMO profiles of the authorization codes: alice and bob have linked
+# accounts on the development stack (BMO IDs 11 and 12), "qaadmin" an
+# account nobody claimed (ID 1), "newcomer" none; "noid" has no ID.
+PROFILES = {
+    "alice": {"id": 11, "login": "alice@bmo.test", "nick": "alice",
+              "name": "Alice Liddell", "mfa": True},
+    "bob": {"id": 12, "login": "bob@bmo.test", "nick": "bob",
+            "name": "Bob Builder", "mfa": False},
+    "qaadmin": {"id": 1, "login": "admin@mozilla.bugs", "nick": "QAAdmin",
+                "name": "QA Admin", "mfa": True},
+    "newcomer": {"id": 7001, "login": "newcomer@bmo.test", "nick": "newcomer",
+                 "name": "New Comer", "mfa": True},
+    "noid": {"login": "noid@bmo.test", "nick": "noid", "name": "No ID"},
+}
+TOKEN_PREFIX = "fake-token-"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -62,6 +91,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path == "/api/user/profile":
+            self.profile()
+            return
         match = CHECK_BUG.match(path)
         if not match:
             self.answer(404, {"error": True, "message": "Not found."})
@@ -73,7 +105,31 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/oauth/access_token":
+            self.access_token()
+            return
         self.answer(404, {"error": True, "message": "Not found."})
+
+    def access_token(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        fields = parse_qs(self.rfile.read(length).decode())
+        code = (fields.get("code") or [""])[0]
+        if code == "refused" or not code:
+            self.answer(400, {"error": "invalid_grant"})
+            return
+        self.answer(200, {"access_token": TOKEN_PREFIX + code,
+                          "token_type": "Bearer"})
+
+    def profile(self):
+        authorization = self.headers.get("Authorization") or ""
+        code = authorization.removeprefix("Bearer ").removeprefix(TOKEN_PREFIX)
+        if code == "broken":
+            self.answer(500, {"error": True, "message": "Internal Error"})
+        elif code in PROFILES:
+            self.answer(200, PROFILES[code])
+        else:
+            self.answer(401, {"error": True, "code": 410, "message": "Log in."})
 
 
 if __name__ == "__main__":

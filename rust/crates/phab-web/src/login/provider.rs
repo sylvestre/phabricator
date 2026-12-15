@@ -23,6 +23,7 @@ use super::{
 };
 use crate::error::PageError;
 use crate::state::WebState;
+use crate::style::Style;
 
 /// Length of the registration key (`setAccountKeyAndContinue()`).
 const REGISTRATION_KEY_LENGTH: usize = 32;
@@ -98,6 +99,19 @@ async fn handle<S: WebState>(
     let Some(provider) = provider::enabled_by_key(&providers, provider_key).cloned() else {
         return Err(PageError::Fallback("an unknown or disabled provider"));
     };
+    if Style::from_headers(context.request.headers()) == Style::Phabricator {
+        // Rust draws PHP's markup for the logged-out visitors' pages only.
+        if viewer.is_some() {
+            return Err(PageError::Fallback(
+                "linking accounts in the Phabricator style",
+            ));
+        }
+        if provider.kind == ProviderKind::Password {
+            return Err(PageError::Fallback(
+                "password logins in the Phabricator style",
+            ));
+        }
+    }
     let keys = context.session_digest().await?;
     match (provider.kind, viewer) {
         (ProviderKind::Bmo, viewer) => bmo_login(&mut context, &provider, &keys, viewer).await,
@@ -135,17 +149,29 @@ async fn bmo_login<S: WebState>(
         return Err(PageError::Fallback("no OAuth code"));
     };
     context.issue_anonymous_session();
+    if Style::from_headers(context.request.headers()) == Style::Phabricator {
+        // The error pages once the code is spent can't go to PHP: what
+        // they need is loaded now.
+        let csrf_token = context.csrf_token().await?;
+        let chrome = crate::phui::page::Chrome::logged_out(
+            context.state,
+            context.request.headers(),
+            csrf_token.clone(),
+        )
+        .await?;
+        context.phabricator = Some(Box::new((chrome, csrf_token)));
+    }
 
     let now = context.state.now();
-    let settings = context.settings;
+    let settings = context.settings()?;
     let client = &settings.client;
     let grant = match oauth::exchange_code(client, &app, &code, now).await {
         Ok(grant) => grant,
-        Err(error) => return Ok(exception(context, "exchanging the OAuth code", &error)),
+        Err(error) => return exception(context, "exchanging the OAuth code", &error),
     };
     let account = match oauth::load_account(client, &app.bugzilla_url, &grant.access_token).await {
         Ok(account) => account,
-        Err(error) => return Ok(exception(context, "loading the BMO account", &error)),
+        Err(error) => return exception(context, "loading the BMO account", &error),
     };
     let Some(identifier) = account.id() else {
         let page = provider_error(
@@ -159,11 +185,11 @@ async fn bmo_login<S: WebState>(
     let Ok(mut external) =
         external_account::for_identifiers(database, provider, &[identifier]).await?
     else {
-        return Ok(exception(
+        return exception(
             context,
             "loading the external account",
             &"the account identifiers map to more than one account",
-        ));
+        );
     };
     external.profile = AccountProfile {
         username: account.username(),
@@ -335,7 +361,7 @@ pub(super) async fn login_user<S: WebState>(
 ) -> Result<Response, PageError> {
     let config = context.config();
     let now = context.state.now();
-    let info = context.request.info(&context.settings.hostname);
+    let info = context.request.info(context.hostname());
     // Disabled users log in, and are stopped by every page afterwards.
     let issued = session::establish_session(
         context.state.database(),
@@ -382,25 +408,63 @@ pub(super) fn take_request<S>(context: &mut Context<'_, S>) -> super::request::L
     )
 }
 
-/// An error page (`200`, as PHP's) with the cookies set so far.
-fn finish_page<S>(context: &mut Context<'_, S>, page: &LoginPage) -> Response {
+/// An error page (`200`, as PHP's) with the cookies set so far: PHP's
+/// markup (`renderErrorPage()`) in the Phabricator style, with what was
+/// loaded before the code was spent.
+pub(super) fn finish_page<S: WebState>(context: &mut Context<'_, S>, page: &LoginPage) -> Response {
+    if let Some(loaded) = context.phabricator.take() {
+        let (chrome, _) = *loaded;
+        let messages: Vec<String> = match &page.message_html {
+            Some(html) => vec![html.clone()],
+            None => page
+                .errors
+                .iter()
+                .map(|error| crate::diff_html::escape(error))
+                .collect(),
+        };
+        let config = context.state.config();
+        let request = take_request(context);
+        return match super::phabricator::error_page(
+            &chrome,
+            config,
+            request.headers(),
+            &page.heading,
+            &messages,
+        ) {
+            Ok(html) => {
+                let response = crate::phui::page::html_response(
+                    config,
+                    request.headers(),
+                    context.state.now(),
+                    html,
+                );
+                request.finish(response)
+            }
+            Err(error) => request.finish(axum::response::IntoResponse::into_response(error)),
+        };
+    }
     take_request(context).finish(page.render(StatusCode::OK))
 }
 
-/// What PHP does when the exchange throws: an exception page. The OAuth
-/// code is spent, so PHP can't answer instead.
-fn exception<S>(
+/// What PHP does when the exchange throws: an exception page. Nothing is
+/// written yet, so PHP answers in the Phabricator style: its replay
+/// spends the code again, and BMO's refusal is PHP's own exception page.
+/// The modern style shows a page of its own.
+fn exception<S: WebState>(
     context: &mut Context<'_, S>,
     what: &str,
     error: &dyn std::fmt::Display,
-) -> Response {
+) -> Result<Response, PageError> {
     tracing::error!(%error, what, "BMO login failed");
+    if context.phabricator.is_some() {
+        return Err(PageError::Fallback("an exception during the BMO login"));
+    }
     let page = LoginPage::error(
         "Unhandled Exception",
         "Logging in with BMO failed. Try again; if this keeps happening, contact an \
          administrator.",
     );
-    take_request(context).finish(page.render(StatusCode::INTERNAL_SERVER_ERROR))
+    Ok(take_request(context).finish(page.render(StatusCode::INTERNAL_SERVER_ERROR)))
 }
 
 /// `PhabricatorUser::loadOneWithEmailAddress()` after a username lookup.

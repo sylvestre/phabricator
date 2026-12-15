@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 41 | 76 | – | 1 | 2 | 120 |
-| Web routes | 69 | – | 232 | 13 | 58 | 372 |
+| Web routes | 69 | – | 241 | 6 | 56 | 372 |
 
 All 2 methods not ported write.
 
@@ -277,13 +277,13 @@ Error pages (2026-12-11): on every route Rust serves, PHP's 404 page (`Aphront40
 | `/auth/config/edit/[{id}/]` | `PhabricatorAuthEditController` | not ported | write (form or action) |
 | `/auth/config/{enable\|disable}/{id}/` | `PhabricatorAuthDisableController` | not ported | write (form or action) |
 | `/auth/config/view/{id}/` | `PhabricatorAuthProviderViewController` | not ported | admin: auth provider |
-| `/auth/login/{pkey}/[{extra}/]` | `PhabricatorAuthLoginController` | ported, not routed | W7 web login, off by default (`PHAB_RUST_LOGIN=1`); also links and refreshes BMO accounts of logged-in users; security review pending |
-| `/auth/loggedout/` | `PhabricatorAuthStartController` | ported, not routed | W7 web login, off by default (`PHAB_RUST_LOGIN=1`); security review pending |
+| `/auth/login/{pkey}/[{extra}/]` | `PhabricatorAuthLoginController` | partial | W7, Rust login (`PHAB_RUST_LOGIN=1`; without it Rust answers 421): the BMO callback (2026-12-21, routed for `/auth/login/<pkey>/`): sessions, cookies, external accounts and log rows as PHP's; in the Phabricator style PHP's error pages once the code is spent (`renderErrorPage()`), `parity/web-writes/login-bmo.json`. Before the code is spent, PHP: OAuth errors, no `phcid`, a wrong state, invites, password logins and linking in the Phabricator style; BMO's own failures (PHP's exception page) and URIs with extra data; security review pending |
+| `/auth/loggedout/` | `PhabricatorAuthStartController` | partial | W7, Rust login (`PHAB_RUST_LOGIN=1`; without it Rust answers 421); the login page, as `/auth/start/` (2026-12-21); security review pending |
 | `/auth/invite/{code}/` | `PhabricatorAuthInviteController` | not ported | invites (unused with BMO login) |
 | `/auth/register/[{akey}/]` | `PhabricatorAuthRegisterController` | ported, not routed | W7, `PHAB_RUST_LOGIN=1`: BMO accounts with an account key, approval mail included; PHP keeps addresses to verify by mail, `auth.email-domains`, invites, event listeners, `phabricator.production-uri`, taken addresses and `/auth/register/` without a key; security review pending |
-| `/auth/start/` | `PhabricatorAuthStartController` | ported, not routed | W7 web login, off by default (`PHAB_RUST_LOGIN=1`); security review pending |
-| `/auth/validate/` | `PhabricatorAuthValidateController` | ported, not routed | W7 web login, off by default (`PHAB_RUST_LOGIN=1`); security review pending |
-| `/auth/finish/` | `PhabricatorAuthFinishController` | ported, not routed | W7 web login, off by default (`PHAB_RUST_LOGIN=1`); TOTP prompt (`auth_challenge`, `auth.factor` rate limit, `jump_to_hisec`); other factor types stay PHP; security review pending |
+| `/auth/start/` | `PhabricatorAuthStartController` | partial | W7, Rust login (`PHAB_RUST_LOGIN=1`; without it Rust answers 421). Phabricator style (2026-12-21, `login/start.rs`, `login/phabricator.rs`): PHP's page byte for byte with the logged-out chrome (`Chrome::logged_out()`), the BMO button (OAuth state, `form-action` CSP) and the administrators' password dialog, `parity/web-writes/login-pages.json`; logged-in visitors go home. Custom `auth.login` messages, `code`, posts, `policy.allow-public`, translations and global rendering settings go to PHP; security review pending |
+| `/auth/validate/` | `PhabricatorAuthValidateController` | partial | W7, Rust login (`PHAB_RUST_LOGIN=1`; without it Rust answers 421) (2026-12-21): the cookie check and its failure pages in the Phabricator style (visitors with a session, partial, go to PHP), `parity/web-writes/login-finish.json`; security review pending |
+| `/auth/finish/` | `PhabricatorAuthFinishController` | partial | W7, Rust login (`PHAB_RUST_LOGIN=1`; without it Rust answers 421) (2026-12-21): the partial session made full and the `next_uri` redirect, `parity/web-writes/login-finish.json`; the TOTP prompt in the modern style only (the Phabricator style's prompt and other factor types stay PHP), disabled users go to PHP; security review pending |
 | `/auth/unlink/{id}/` | `PhabricatorAuthUnlinkController` | partial | the viewer's own accounts (`settings/auth_actions.rs`): the refusals (permanent links, the last account usable for login), the dialog post which deletes the account, other requests (a `GET` too) which unlink it after the high security token; both end the viewer's other sessions. Other users' accounts, the high security prompt, workflow requests and the Phabricator style's dialogs 421 |
 | `/auth/{link\|refresh}/{id}/` | `PhabricatorAuthLinkController` | ported, not routed | W7, `PHAB_RUST_LOGIN=1`: BMO only; security review pending |
 | `/auth/confirmlink/{akey}/` | `PhabricatorAuthConfirmLinkController` | ported, not routed | W7, `PHAB_RUST_LOGIN=1`: BMO only, with the TOTP prompt of `requireHighSecurityToken()`; security review pending |
@@ -307,13 +307,13 @@ Error pages (2026-12-11): on every route Rust serves, PHP's 404 page (`Aphront40
 | `/auth/message/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorAuthMessageListController` | not ported | admin: auth messages |
 | `/auth/message/edit/[{id}/][{editAction}/]` | `PhabricatorAuthMessageEditController` | not ported | write (form or action) |
 | `/auth/message/{id}/` | `PhabricatorAuthMessageViewController` | not ported | admin: auth message |
-| `/login/` | `PhabricatorAuthStartController` | ported, not routed | W7 web login, off by default (`PHAB_RUST_LOGIN=1`); security review pending |
+| `/login/` | `PhabricatorAuthStartController` | partial | W7, Rust login (`PHAB_RUST_LOGIN=1`; without it Rust answers 421); as `/auth/start/` (2026-12-21); security review pending |
 | `/login/email/` | `PhabricatorEmailLoginController` | not ported | write: sends a login link |
-| `/login/once/{type}/{id}/{key}/[{emailID}/]` | `PhabricatorAuthOneTimeLoginController` | not ported | write: one-time login links |
+| `/login/once/{type}/{id}/{key}/[{emailID}/]` | `PhabricatorAuthOneTimeLoginController` | partial | W7, Rust login (`PHAB_RUST_LOGIN=1`; without it Rust answers 421) (2026-12-21, `login/once.rs`): the dialogs of logged-out visitors in the Phabricator style (invalid or spent links, accounts which can't log in on the web, the confirmation), which write nothing, `parity/web-writes/login-once.json`. The post which logs in, logged-in visitors, unknown users and addresses (404) and the modern style go to PHP |
 | `/login/refresh/` | `PhabricatorRefreshCSRFController` | Rust | 2026-12-17 (`system/status.rs`): a fresh CSRF token as PHP's `AphrontAjaxResponse`, byte for byte (logged-out viewers go to PHP's login). `parity/ajax/csrf-refresh.json` |
 | `/login/mustverify/` | `PhabricatorMustVerifyEmailController` | not ported | roadblock page (sends mail) |
-| `/emailverify/{code}/` | `PhabricatorEmailVerificationController` | not ported | write: verifies an address |
-| `/logout/` | `PhabricatorLogoutController` | ported, not routed | W7 web login, off by default (`PHAB_RUST_LOGIN=1`); security review pending |
+| `/emailverify/{code}/` | `PhabricatorEmailVerificationController` | partial | 2026-12-21 (`login/email_verify.rs`, served without `PHAB_RUST_LOGIN`): the dialog page and its post, which verifies the address (`email-verify` log row), in the Phabricator style for users whose account is email verified, `parity/web-writes/emailverify-alice.json`. Unverified accounts (PHP saves the user), logged-out, unapproved or disabled visitors, workflow requests and the modern style go to PHP |
+| `/logout/` | `PhabricatorLogoutController` | partial | 2026-12-21 (`login/logout.rs`, served without `PHAB_RUST_LOGIN`): the dialog (a page, or the account menu's workflow dialog) and the post (`logout` log row, session deleted, cookie cleared), `parity/web-writes/logout-alice.json`. Invalid CSRF tokens, installs without providers, Quicksand and the workflow answers to visitors who aren't full users go to PHP; security review pending |
 
 ### Celerity (`PhabricatorCelerityApplication`)
 

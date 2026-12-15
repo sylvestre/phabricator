@@ -80,6 +80,35 @@ pub(crate) fn content_security_policy(config: &Config) -> Option<String> {
     ))
 }
 
+/// `addContentSecurityPolicyURI('form-action', $uri)`: the response's
+/// policy lets forms post to `uri`'s origin (`newContentSecurityPolicySource()`),
+/// as the login buttons' GET forms to the providers need. `false` when the
+/// source is one PHP refuses (it throws).
+pub(crate) fn add_form_action(headers: &mut HeaderMap, uri: &str) -> bool {
+    let source = origin(uri);
+    if source.contains([' ', ';', '\'']) {
+        return false;
+    }
+    let Some(policy) = headers
+        .get(header::CONTENT_SECURITY_POLICY)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return true;
+    };
+    let policy = policy.replacen(
+        "form-action 'self';",
+        &format!("form-action 'self' {source};"),
+        1,
+    );
+    match HeaderValue::from_str(&policy) {
+        Ok(value) => {
+            headers.insert(header::CONTENT_SECURITY_POLICY, value);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// `AphrontResponse::getHeaders()` of a response which can't be framed:
 /// `X-Frame-Options`, HSTS over HTTPS, the CSP and `Referrer-Policy`.
 pub(crate) fn base_headers(headers: &mut HeaderMap, config: &Config, request: &HeaderMap) {
@@ -216,5 +245,25 @@ mod tests {
              frame-src 'self'; frame-ancestors 'none'; object-src 'none'; form-action 'self'; \
              base-uri 'none'"
         );
+    }
+
+    #[test]
+    fn form_actions_add_the_origin_once() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'self'; form-action 'self'; base-uri 'none'"),
+        );
+        assert!(add_form_action(
+            &mut headers,
+            "http://bmo.test/oauth/authorize?client_id=x"
+        ));
+        assert_eq!(
+            headers[header::CONTENT_SECURITY_POLICY],
+            "default-src 'self'; form-action 'self' http://bmo.test; base-uri 'none'"
+        );
+        // A source which would break the header is refused.
+        assert!(!add_form_action(&mut headers, "http://a b;c/"));
+        assert!(!add_form_action(&mut headers, "http://evil'/"));
     }
 }

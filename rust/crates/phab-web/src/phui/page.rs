@@ -96,6 +96,9 @@ pub(crate) struct Chrome {
     /// Whether the viewer's primary address is unverified, which the menu
     /// shows with a link to their addresses.
     unverified: bool,
+    /// A logged-out viewer (`!isLoggedIn()`), whose main menu has only the
+    /// brand on the pages of `PhabricatorAuthController`s.
+    anonymous: bool,
     /// Whether the install is in read-only mode (`cluster.read-only`).
     read_only: bool,
     /// 76, 120 and 152 pixel icons, the 64 pixel favicon and the one
@@ -561,6 +564,7 @@ impl Chrome {
             admin: user.is_admin,
             server_https: crate::php_headers::is_https(headers),
             unverified: !user.is_email_verified,
+            anonymous: false,
             read_only,
             favicons: favicons(state).await?,
             favorites,
@@ -581,6 +585,126 @@ impl Chrome {
             footer,
             map: celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?,
         })
+    }
+}
+
+impl Chrome {
+    /// The chrome of a logged-out viewer on the pages of
+    /// `PhabricatorAuthController`s (login, logout, one-time login): the
+    /// main menu has only the brand (`PhabricatorAuthMainMenuBarExtension`
+    /// shows no "Log In" button on them, and auth controllers have no
+    /// application menu), the page no time zone detection. `csrf_token` is
+    /// the visitor's (`attachAlternateCSRFString()` of the anonymous
+    /// session). Installs where logged-out viewers see more
+    /// (`policy.allow-public`: the search menu) go to PHP.
+    pub(crate) async fn logged_out<S: WebState>(
+        state: &S,
+        headers: &HeaderMap,
+        csrf_token: String,
+    ) -> Result<Self, PageError> {
+        let config = state.config();
+        if config.truthy("policy.allow-public") {
+            return Err(PageError::Fallback(
+                "the logged-out chrome of public installs",
+            ));
+        }
+        if config.is_read_only()
+            && config
+                .value("cluster.databases")
+                .is_some_and(phab_core::php::is_truthy)
+        {
+            return Err(PageError::Fallback("read-only cluster databases"));
+        }
+        if headers.contains_key("x-phabricator-via") {
+            return Err(PageError::Fallback("proxied requests"));
+        }
+        if config
+            .value("phabricator.developer-mode")
+            .is_some_and(phab_core::php::is_truthy)
+            || config
+                .value("translation.override")
+                .is_some_and(phab_core::php::is_truthy)
+        {
+            return Err(PageError::Fallback(
+                "developer mode and translation overrides",
+            ));
+        }
+        // A logged-out viewer has the global settings only.
+        let global = phab_app_settings::preferences::load_global(state.database())
+            .await
+            .map_err(internal)?;
+        let none = phab_app_settings::preferences::Preferences::default();
+        let setting = |key| crate::hovercard::setting(&none, global.as_ref(), key);
+        if setting("translation").is_some_and(|value| value != "en_US") {
+            return Err(PageError::Fallback("viewers with another language"));
+        }
+        if setting("resource-postprocessor").is_some_and(|value| value != "default") {
+            return Err(PageError::Fallback("viewers with another postprocessor"));
+        }
+        if setting("monospaced").is_some() || setting("titles").is_some() {
+            return Err(PageError::Fallback("unusual global settings"));
+        }
+        let zone = jiff::tz::TimeZone::get(&phab_app_settings::setting::default_timezone(config))
+            .map_err(|_| PageError::Fallback("unusual time zones"))?;
+        let brand_image = config
+            .cdn_uri(&crate::assets::uri(crate::assets::BRAND))
+            .map_err(internal)?;
+        let theme = match config.value("ui.header-color") {
+            None => "blindigo".to_owned(),
+            Some(Value::String(color)) => color.clone(),
+            Some(_) => return Err(PageError::Fallback("unusual themes")),
+        };
+        let motd =
+            crate::shell::Motd::from_config(config).map(|motd| (motd.title, motd.message_html));
+        Ok(Self {
+            user_name: String::new(),
+            real_name: String::new(),
+            user_id: 0,
+            csrf_token,
+            profile_image: String::new(),
+            notifications: None,
+            setup_issues: None,
+            admin: false,
+            server_https: crate::php_headers::is_https(headers),
+            unverified: false,
+            anonymous: true,
+            read_only: config.is_read_only(),
+            favicons: favicons(state).await?,
+            favorites: None,
+            time_zone_offset: 0,
+            ignore_offset: Value::Null,
+            hisec: false,
+            search_scope: "all".to_owned(),
+            monospaced: None,
+            title_glyphs: true,
+            zone,
+            time_24h: false,
+            date_format: "Y-m-d",
+            week_start: Value::from(0),
+            now: state.now(),
+            theme,
+            brand_image,
+            motd,
+            footer: footer(config)?,
+            map: celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?,
+        })
+    }
+
+    /// The brand alone, the main menu of [`Self::logged_out()`].
+    fn logged_out_menu(&self, resources: &mut Resources) -> String {
+        resources.require("phabricator-main-menu-view");
+        let header_id = resources.unique_id();
+        let logo = self.logo(resources);
+        phutil_tag(
+            "div",
+            &Attrs::new()
+                .with(
+                    "class",
+                    "phabricator-main-menu phabricator-main-menu-background",
+                )
+                .with("id", header_id),
+            Some(&logo),
+        )
     }
 }
 
@@ -1278,6 +1402,45 @@ impl Chrome {
         actions
     }
 
+    /// `renderPhabricatorLogo()`, with Fabrique's logo and name.
+    fn logo(&self, resources: &mut Resources) -> String {
+        phutil_tag(
+            "a",
+            &Attrs::new()
+                .with("class", "phabricator-main-menu-brand")
+                .with("href", "/"),
+            Some(&format!(
+                "{}{}{}",
+                javelin_tag(
+                    resources,
+                    "span",
+                    Attrs::new().with("aural", true),
+                    Some("Home")
+                ),
+                // PHP's markup for a custom logo, with Fabrique's.
+                phutil_tag(
+                    "span",
+                    &Attrs::new()
+                        .with("class", "phabricator-main-menu-eye")
+                        .with(
+                            "style",
+                            format!(
+                                "background-size: 40px auto; background-image: url({});",
+                                self.brand_image
+                            )
+                        )
+                        .with("title", crate::assets::BRAND_NAME),
+                    Some("")
+                ),
+                phutil_tag(
+                    "span",
+                    &Attrs::new().with("class", "phabricator-wordmark"),
+                    Some(crate::assets::BRAND_NAME)
+                ),
+            )),
+        )
+    }
+
     /// `PhabricatorMainMenuView::render()`.
     #[expect(
         clippy::too_many_lines,
@@ -1431,41 +1594,7 @@ impl Chrome {
 
         // The rendering, in the order of the tag's content.
         let app_button = app_button.map(|button| button.render(resources));
-        let logo = phutil_tag(
-            "a",
-            &Attrs::new()
-                .with("class", "phabricator-main-menu-brand")
-                .with("href", "/"),
-            Some(&format!(
-                "{}{}{}",
-                javelin_tag(
-                    resources,
-                    "span",
-                    Attrs::new().with("aural", true),
-                    Some("Home")
-                ),
-                // PHP's markup for a custom logo, with Fabrique's.
-                phutil_tag(
-                    "span",
-                    &Attrs::new()
-                        .with("class", "phabricator-main-menu-eye")
-                        .with(
-                            "style",
-                            format!(
-                                "background-size: 40px auto; background-image: url({});",
-                                self.brand_image
-                            )
-                        )
-                        .with("title", crate::assets::BRAND_NAME),
-                    Some("")
-                ),
-                phutil_tag(
-                    "span",
-                    &Attrs::new().with("class", "phabricator-wordmark"),
-                    Some(crate::assets::BRAND_NAME)
-                ),
-            )),
-        );
+        let logo = self.logo(resources);
         let search = self.search_view(resources, application, &search_id);
         let search_item = ListItem {
             kind: "type-link",
@@ -1541,7 +1670,8 @@ impl Chrome {
         // Mozilla's message of the day renders with the page's frame.
         resources.require("mozilla-motd-css");
         resources.init_behavior("workflow");
-        resources.init_behavior_with(
+        if !self.anonymous {
+            resources.init_behavior_with(
             "detect-timezone",
             json!({
                 "offset": self.time_zone_offset,
@@ -1551,13 +1681,13 @@ impl Chrome {
                 "ignore": self.ignore_offset,
             }),
         );
-        if self.admin {
-            let (server, client) = if self.server_https {
-                ("HTTPS", "HTTP")
-            } else {
-                ("HTTP", "HTTPS")
-            };
-            resources.init_behavior_with(
+            if self.admin {
+                let (server, client) = if self.server_https {
+                    ("HTTPS", "HTTP")
+                } else {
+                    ("HTTP", "HTTPS")
+                };
+                resources.init_behavior_with(
                 "setup-check-https",
                 json!({
                     "server_https": self.server_https,
@@ -1568,6 +1698,7 @@ impl Chrome {
                     ),
                 }),
             );
+            }
         }
         resources.init_behavior("lightbox-attachments");
         resources.init_behavior("aphront-form-disable-on-submit");
@@ -1601,7 +1732,11 @@ impl Chrome {
                 }),
             );
         }
-        let menu = self.main_menu(resources, page.application, &page.application_menu);
+        let menu = if self.anonymous {
+            self.logged_out_menu(resources)
+        } else {
+            self.main_menu(resources, page.application, &page.application_menu)
+        };
 
         // `getHead()`.
         let map = std::sync::Arc::clone(&self.map);

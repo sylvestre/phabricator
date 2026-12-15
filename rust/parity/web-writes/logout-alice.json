@@ -1,0 +1,11 @@
+[
+  {"name": "web: alice logs out (the dialog's form post)", "path": "/logout/", "fields": {"__dialog__": "1"}, "cookies": "phsid={phsid}"},
+  {"name": "web: alice logs out from the workflow dialog (Ajax redirect)", "path": "/logout/", "csrf_header": true, "fields": {"__dialog__": "1", "__wflow__": "true", "__ajax__": "true", "__metablock__": "1"}, "cookies": "phsid={phsid}"},
+  {"name": "web: alice opens the logout dialog from the account menu (workflow)", "path": "/logout/", "csrf_header": true, "fields": {"__form__": null, "__csrf__": null, "__wflow__": "true", "__ajax__": "true", "__metablock__": "4"}, "cookies": "phsid={phsid}"},
+  {"name": "web: alice's logout dialog page", "path": "/logout/", "method": "GET", "cookies": "phsid={phsid}"},
+  {"name": "web: a post without __form__ shows the dialog page", "path": "/logout/", "fields": {"__form__": null}, "cookies": "phsid={phsid}"},
+  {"name": "web: a logout with a bad CSRF token is PHP's (left to PHP)", "path": "/logout/", "fields": {"__csrf__": "B@bad00000000000000000000"}, "cookies": "phsid={phsid}"},
+  {"name": "web: a logged-out visitor's logout post clears the cookie", "path": "/logout/", "cookies": "phsid=A%2Fparitylogoutanon0000000000000000000000", "csrf_page": "/auth/start/", "fields": {"__dialog__": "1"}},
+  {"name": "web: a logged-out visitor's logout page goes home", "path": "/logout/", "method": "GET", "cookies": "phsid=A%2Fparitylogoutanon0000000000000000000000"},
+  {"name": "web: a new visitor gets an anonymous session and goes home", "path": "/logout/", "method": "GET", "cookies": ""}
+]

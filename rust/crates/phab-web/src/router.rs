@@ -45,6 +45,18 @@ fn login_routes<S: WebState>() -> Router<Arc<S>> {
             routing::any(login::confirm_link::<S>),
         )
         .route("/logout/", routing::any(login::logout::<S>))
+        .route(
+            "/login/once/{type}/{id}/{key}/",
+            routing::any(login::once::<S>),
+        )
+        .route(
+            "/login/once/{type}/{id}/{key}/{email}/",
+            routing::any(login::once_with_email::<S>),
+        )
+        .route(
+            "/emailverify/{code}/",
+            routing::any(login::email_verify::<S>),
+        )
 }
 
 /// Profiles, projects, the feed and notifications.

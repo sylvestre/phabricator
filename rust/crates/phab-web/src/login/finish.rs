@@ -19,6 +19,7 @@ use super::request::is_valid_local_uri;
 use super::{Context, HISEC_COOKIE, NEXT_URI_COOKIE, USERNAME_COOKIE, Visitor, respond};
 use crate::error::PageError;
 use crate::state::WebState;
+use crate::style::Style;
 
 /// `/auth/validate/?expect=<username>`.
 pub async fn validate<S: WebState>(
@@ -83,6 +84,21 @@ async fn show_validate<S: WebState>(
     }
     let mut page = LoginPage::new("Login Failure");
     page.errors = failures;
+    if Style::from_headers(context.request.headers()) == Style::Phabricator {
+        // PHP's chrome of a partial session isn't ported.
+        if matches!(context.visitor, Visitor::LoggedIn { .. }) {
+            return Err(PageError::Fallback("a login failure with a session"));
+        }
+        let csrf_token = context.csrf_token().await?;
+        let chrome = crate::phui::page::Chrome::logged_out(
+            context.state,
+            context.request.headers(),
+            csrf_token.clone(),
+        )
+        .await?;
+        context.phabricator = Some(Box::new((chrome, csrf_token)));
+        return Ok(super::provider::finish_page(&mut context, &page));
+    }
     Ok(context.request.finish(page.render(StatusCode::OK)))
 }
 
@@ -134,7 +150,7 @@ async fn show_finish<S: WebState>(
         .cookie(HISEC_COOKIE)
         .is_some_and(phab_core::php::is_truthy_str);
     let now = state.now();
-    let info = context.request.info(&context.settings.hostname);
+    let info = context.request.info(context.hostname());
     let request = &context.request;
     let field = |name: &str| request.str(name).map(str::to_owned);
     let hisec = HisecRequest {
@@ -153,6 +169,15 @@ async fn show_finish<S: WebState>(
     };
     let outcome = match planned {
         Planned::Token => HighSecurity::Token,
+        // The prompt is Rust's own page, not PHP's markup: in the
+        // Phabricator style, PHP prompts (before anything is written).
+        Planned::Challenge(_)
+            if Style::from_headers(context.request.headers()) == Style::Phabricator =>
+        {
+            return Err(PageError::Fallback(
+                "the multi-factor prompt in the Phabricator style",
+            ));
+        }
         Planned::Challenge(plan) => mfa::execute(state.database(), *plan, now, &info).await?,
     };
     if let HighSecurity::Prompt { factors, answered } = outcome {

@@ -10,15 +10,17 @@ use axum::response::Response;
 use phab_auth::oauth;
 use phab_auth::provider::{self, ProviderConfig, ProviderKind};
 use phab_auth::session::{self, SESSION_COOKIE, SessionKind};
-use phab_core::{php, random};
+use phab_core::{Config, php, random};
 use phab_policy::Viewer;
 
 use super::page::{LoginButton, LoginPage, PasswordForm};
+use super::request::LoginRequest;
 use super::{
     CLIENT_ID_COOKIE, Context, INVITE_COOKIE, NEXT_URI_COOKIE, USERNAME_COOKIE, Visitor, respond,
 };
 use crate::error::PageError;
 use crate::state::WebState;
+use crate::style::Style;
 
 /// `PhabricatorAuthLoginMessageType::MESSAGEKEY`.
 const LOGIN_MESSAGE: &str = "auth.login";
@@ -58,6 +60,28 @@ fn next_uri_cookie_time(cookie: &str) -> i64 {
     }
 }
 
+/// The `next_uri` cookie of a `next` parameter (unless one was set within
+/// the grace period) and the client ID cookie, if there is none; returns
+/// the client ID.
+fn set_login_cookies(request: &mut LoginRequest, config: &Config, now: i64) -> String {
+    if let Some(next) = request.nonempty_str("next").map(str::to_owned) {
+        let set_at = request
+            .nonempty_cookie(NEXT_URI_COOKIE)
+            .map_or(0, next_uri_cookie_time);
+        if set_at <= now - NEXT_URI_GRACE {
+            request.set_temporary_cookie(config, NEXT_URI_COOKIE, &format!("{now},{next}"), now);
+        }
+    }
+    if request.nonempty_cookie(CLIENT_ID_COOKIE).is_none() {
+        let client_id = random::random_characters(CLIENT_ID_LENGTH);
+        request.set_temporary_cookie(config, CLIENT_ID_COOKIE, &client_id, now);
+    }
+    request
+        .nonempty_cookie(CLIENT_ID_COOKIE)
+        .unwrap_or_default()
+        .to_owned()
+}
+
 async fn show<S: WebState>(
     state: &S,
     method: Method,
@@ -68,8 +92,19 @@ async fn show<S: WebState>(
 ) -> Result<Response, PageError> {
     let mut context = Context::new(state, method, uri, headers, body).await?;
     context.refuse_restricted_parameters()?;
-    if matches!(context.visitor, Visitor::LoggedIn { .. }) {
-        return Err(PageError::Fallback("logged in"));
+    if let Visitor::LoggedIn { found } = &context.visitor {
+        // `willBeginExecution()` sends partial sessions, disabled users and
+        // users who must enroll in MFA elsewhere first; the others go home.
+        if found.session.is_partial
+            || found.user.is_disabled
+            || context
+                .config()
+                .truthy("security.require-multi-factor-auth")
+        {
+            return Err(PageError::Fallback("a visitor PHP sends elsewhere first"));
+        }
+        let config = context.config();
+        return Ok(context.request.redirect(config, "/"));
     }
     let request = &context.request;
     if request.is_post() {
@@ -121,31 +156,7 @@ async fn show<S: WebState>(
         return Ok(context.request.redirect(config, &target));
     }
 
-    if let Some(next) = context.request.nonempty_str("next").map(str::to_owned) {
-        let set_at = context
-            .request
-            .nonempty_cookie(NEXT_URI_COOKIE)
-            .map_or(0, next_uri_cookie_time);
-        if set_at <= now - NEXT_URI_GRACE {
-            context.request.set_temporary_cookie(
-                config,
-                NEXT_URI_COOKIE,
-                &format!("{now},{next}"),
-                now,
-            );
-        }
-    }
-    if context.request.nonempty_cookie(CLIENT_ID_COOKIE).is_none() {
-        let client_id = random::random_characters(CLIENT_ID_LENGTH);
-        context
-            .request
-            .set_temporary_cookie(config, CLIENT_ID_COOKIE, &client_id, now);
-    }
-    let client_id = context
-        .request
-        .nonempty_cookie(CLIENT_ID_COOKIE)
-        .unwrap_or_default()
-        .to_owned();
+    let client_id = set_login_cookies(&mut context.request, config, now);
     let client_state = oauth::client_state(config, &client_id)?;
 
     // `tryAutoLogin()`.
@@ -159,7 +170,11 @@ async fn show<S: WebState>(
         return Ok(context.request.redirect_external(&target));
     }
 
-    let page = render(&context, &providers, &client_state).await?;
+    let page = if Style::from_headers(context.request.headers()) == Style::Phabricator {
+        render_phabricator(&context, &providers, &client_state).await?
+    } else {
+        render(&context, &providers, &client_state).await?
+    };
     Ok(context.request.finish(page))
 }
 
@@ -184,12 +199,10 @@ async fn render<S: WebState>(
             .await?,
         );
     }
-    let scope = context
-        .request
-        .str("scope")
-        .filter(|scope| php::is_truthy_str(scope))
-        .unwrap_or(oauth::SCOPE)
-        .to_owned();
+    // `renderLoginForm()` passes the request's `scope` to the adapter,
+    // but `PhutilBMOAuthAdapter::getScope()` ignores it: always
+    // `user:read`.
+    let scope = oauth::SCOPE;
     for provider in providers {
         match provider.kind {
             ProviderKind::Password => {
@@ -215,13 +228,104 @@ async fn render<S: WebState>(
                         "Log In"
                     },
                     provider: provider.kind.name(),
-                    href: app.authenticate_uri(&scope, client_state),
+                    href: app.authenticate_uri(scope, client_state),
                 });
             }
         }
     }
     page.email_login = page.password.is_none();
     Ok(page.render(StatusCode::OK))
+}
+
+/// The login page in the Phabricator style: PHP's markup, the password
+/// dialog and the provider buttons (`PhabricatorAuthStartController`).
+/// A custom login message (remarkup) is PHP's.
+async fn render_phabricator<S: WebState>(
+    context: &Context<'_, S>,
+    providers: &[ProviderConfig],
+    client_state: &str,
+) -> Result<Response, PageError> {
+    use super::phabricator::{self as phab, LoggedOutPage, LoginButtonForm, PasswordDialog};
+
+    let state = context.state;
+    let config = context.config();
+    if phab_auth::user::load_message_text(state.database(), LOGIN_MESSAGE)
+        .await?
+        .is_some()
+    {
+        return Err(PageError::Fallback("a custom login message"));
+    }
+    // `renderLoginForm()` passes the request's `scope` to the adapter,
+    // but `PhutilBMOAuthAdapter::getScope()` ignores it: always
+    // `user:read`.
+    let scope = oauth::SCOPE;
+    let mut password = None;
+    let mut buttons = Vec::new();
+    let mut form_actions = Vec::new();
+    for provider in providers {
+        match provider.kind {
+            ProviderKind::Password => {
+                let username = context
+                    .request
+                    .nonempty_str("username")
+                    .or_else(|| context.request.nonempty_cookie(USERNAME_COOKIE))
+                    .unwrap_or_default()
+                    .to_owned();
+                password = Some(PasswordDialog {
+                    submit_uri: provider.kind.login_uri(),
+                    username,
+                    allows_registration: provider.allows_registration(),
+                });
+            }
+            ProviderKind::Bmo => {
+                let app = super::provider::bmo_app(config, provider)?;
+                let uri = app.authenticate_uri(scope, client_state);
+                let (action, query) = uri.split_once('?').unwrap_or((uri.as_str(), ""));
+                form_actions.push(action.to_owned());
+                buttons.push(LoginButtonForm {
+                    label: if provider.allows_registration() {
+                        "Log In or Register"
+                    } else {
+                        "Log In"
+                    },
+                    provider_name: provider.kind.name(),
+                    action: action.to_owned(),
+                    params: form_urlencoded::parse(query.as_bytes())
+                        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+                        .collect(),
+                });
+            }
+        }
+    }
+    let csrf_token = context.csrf_token().await?;
+    let mut crumbs = phab::crumbs();
+    crumbs.push(crate::phui::views::Crumb {
+        name: "Login".to_owned(),
+        href: None,
+        icon: None,
+    });
+    let token = csrf_token.clone();
+    let html = phab::logged_out_page(
+        state,
+        context.request.headers(),
+        csrf_token,
+        LoggedOutPage {
+            title: "Login".to_owned(),
+            application: &phab::AUTH,
+            crumbs,
+            crumbs_border: true,
+        },
+        |resources| phab::login_body(resources, &token, password.as_ref(), &buttons),
+    )
+    .await?;
+    let mut response =
+        crate::phui::page::html_response(config, context.request.headers(), state.now(), html);
+    for action in &form_actions {
+        if !crate::php_headers::add_form_action(response.headers_mut(), action) {
+            return Err(PageError::Fallback("an unsafe form action"));
+        }
+    }
+    Ok(response)
 }
 
 #[cfg(test)]
