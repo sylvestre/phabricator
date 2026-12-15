@@ -4984,3 +4984,52 @@ DIFFERENT (953, verdicts == scenarios), `parity/web-writes/` 997 / 418 / 0 (1415
 scenarios). `cargo test -p phab-web -p phab-app-people -p phab-app-harbormaster` with MySQL (646
 passed), workspace clippy `-D warnings`, `cargo +nightly fmt --check`, `test-nginx-routing.sh` (414
 ok). PORT_INVENTORY totals: web routes 69 Rust / 242 partial / 5 ported, not routed / 56 not ported.
+
+## 2026-12-22 (auth, login, search and mail)
+
+The Search, Services and Review Helper routes `PORT_INVENTORY.md` listed as partial, the most used
+first, each step committed once its tests and comparisons showed no difference:
+
+- **Saved queries' forms and dialogs in PHP's markup** (`saved_query_pages.rs`, `saved_queries.rs`):
+  the Save Query and Edit Saved Query pages in the Phabricator style, and the dialogs deleting,
+  disabling, enabling and pinning queries, as pages and as PHP's JSON to `JX.Workflow`, with PHP's
+  redirect JSON after their posts. Workflow posts without `__dialog__` and PHP's errors to workflow
+  requests go to PHP.
+- **The header search's typeahead** (`PhabricatorSearchDatasource`, `datasource.rs`, routed in
+  nginx): repositories, symbols, applications, the object a name names, users (with their handles)
+  and projects, as PHP's composite browses them, overfetch of composite children included. Names
+  are lowercased as `mb_strtolower()` for the Latin, Greek and Cyrillic blocks (checked against PHP
+  8.4's); other scripts, profile images PHP hasn't cached and names of objects Rust doesn't look up
+  go to PHP. `find_symbols::symbol_path()` is shared with Diffusion (small, additive).
+- **Review Helper's dialogs in PHP's markup** (`review_helper.rs`): the answer, the errors and the
+  closed revision's warning, as JSON to `JX.Workflow` and as dialog pages. Fix: in the Phabricator
+  style, Rust asked the service and then fell back to PHP, which asked again; everything that can
+  fall back is now checked before the request. Policy exceptions and PHP's 404 to workflow requests
+  go to PHP.
+- **The highlighting and document engine choosers** (`system/services.rs`): their dialogs as JSON
+  to `JX.Workflow` and as pages. The encoding chooser lists PHP's `mb_list_encodings()`, which
+  depends on PHP's build, so it stays with PHP, as does a configured `pygments.dropdown-choices`.
+- **The search's jumps to named objects** (`system/search.rs`, `datasource::object_jump()`):
+  `@user`, `#project`, `rCALLSIGN` and `R12` jump to the object when the viewer can see it, and
+  otherwise run a fulltext search, as PHP does. This works from the header's post and from
+  `GET /search/?query=`. `GET` jumps now return PHP's 302 to the absolute URI (they returned a
+  relative 303 before).
+
+Left to PHP, recorded in `SECURITY_REVIEW.md`: everything that verifies MFA, hashes passwords,
+exchanges OAuth tokens or spends one-time tokens (MFA enrollment and challenges, `/login/email/`,
+`/auth/password/`, account link and refresh), the admin pages for auth providers, MFA providers
+and auth messages, SSH keys (no hosting), and the Phabricator-style Mail pages.
+
+New corpora: `parity/web-writes/saved-query-pages.json` (22: 21 same, 1 left to PHP),
+`saved-query-pages-alice.json` (15: 13 / 2), `services-dialogs.json` (15: 13 / 2),
+`services-dialogs-alice.json` (9 / 0), `parity/ajax/search-typeahead.json` (44: 40 / 4, as alice
+and admin). Extended: `review-helper-alice.json` (15: 12 / 3), `search-primary-alice.json` (42:
+34 / 8), `parity/ajax/system-services.json` (6 / 1).
+
+Verified on fresh copies `fab30`, `fab31`, `fab32` (dump of the shared stack of 2026-12-15):
+`parity-all.sh` over every corpus (165): `parity/writes/` 846 same / 107 left to PHP / 0 DIFFERENT
+(953, verdicts == scenarios), `parity/web-writes/` 1122 / 438 / 0 (1560, verdicts == scenarios).
+`cargo test -p phab-web -p phab-app-diffusion` with MySQL (all passed), workspace clippy
+`-D warnings`, `cargo +nightly fmt --check`, `test-nginx-routing.sh` (all ok). PORT_INVENTORY
+totals are unchanged (the routes stay partial): web routes 69 Rust / 242 partial / 5 ported, not
+routed / 56 not ported; Conduit 41 / 76 / – / 1 / 2.
