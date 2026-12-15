@@ -5254,3 +5254,31 @@ DIFFERENT page is D9115 for both (the row above). `parity-all.sh fab20 fab21 fab
 1043 / 433 / 0 (1476 scenarios, verdicts == scenarios). `phab-web`, `phab-server` and `phab-db`
 tests with MySQL pass; `cargo +nightly fmt` and `cargo clippy --workspace --all-targets
 --all-features -- -D warnings` clean; `test-nginx-routing.sh` all ok.
+
+## 2026-12-15 (webhooks, daemons, spaces and subscribers; finished on cebu)
+
+The branch `wip/webhooks-daemons-spaces`, stopped mid-work on the old machine, finished and verified on cebu:
+
+- **Herald's webhooks** in PHP's markup (`herald/webhook_page.rs`, `webhook_view.rs`, `webhook_edit.rs`):
+  the webhook page (details, the rules calling it, the collapsed recent requests with the request's
+  row highlighted, its timeline and curtain), its edit form and policy exception, and the test and
+  key dialogs as pages and `JX.Workflow` dialogs. The test request about the webhook itself is
+  queued as PHP does (the `herald_webhookrequest` row and its `HeraldWebhookWorker` task), with no
+  HTTP request from Rust. The key is regenerated only on a form post. Webhook handles (`HWBH`) in
+  Herald's pages follow each webhook's view policy. `seed-dev-webhooks.py` makes webhooks on a copy
+  for `page-compare.py`; `web-write-parity.py` masks the shown HMAC key.
+- **The daemons' console, a daemon and a task** (`system/daemons.rs`, `daemon_logs.rs`) in PHP's
+  markup. A daemon PHP would downgrade and save, and tasks about users, go to PHP. The console no
+  longer fails on `MIN(failureTime)` (unsigned).
+- **Space create and edit forms** for a `GET` (`system/spaces_edit.rs`): the default space's note,
+  the application's default policies and their controls.
+- **Subscribers dialogs** of a revision and of a transaction answer `JX.Workflow` (PHP's JSON; the
+  transaction's HTML title through `workflow::dialog_titled`). Other posts and refused workflow
+  requests go to PHP.
+
+Verification on cebu (copies `fab20`–`fab22` from a dump of pulau's dev database, branch merged
+with `rust-port` at `6d8820f97c`): `parity-all.sh`: `parity/writes/` 846 / 107 / 0 (953
+scenarios, verdicts == scenarios), `parity/web-writes/` 1142 / 443 / 0 (1585 scenarios, verdicts
+== scenarios); `herald-webhooks` 8 / 3 / 0, `subscriptions` 8 / 2 / 0. Workspace tests with MySQL
+(`PHAB_TEST_REQUIRE_MYSQL=1`) pass; `cargo +nightly fmt --check` and `cargo clippy --workspace
+--all-targets --all-features -- -D warnings` clean; `test-nginx-routing.sh` 424 ok, 0 non-ok.
