@@ -33,15 +33,27 @@ fn truthy(value: Option<&String>) -> Option<&str> {
         .filter(|text| php::is_truthy_str(text))
 }
 
-/// `PhabricatorRepositorySymbol::getURI()` of a symbol in `repository`:
-/// `DiffusionRequest::generateURI()` of its browse page on the default
-/// branch, as a production URI.
+/// The production URI of a symbol in `repository`: [`symbol_path()`],
+/// absolute.
 fn symbol_uri(
     request: &ApiRequest<'_>,
     repository: &Repository,
     path: Option<&str>,
     line: &str,
 ) -> Result<String, MethodError> {
+    let path = symbol_path(repository, path, line);
+    let config = &request.context.config;
+    let base = match config.nonempty_string("phabricator.production-uri") {
+        Some(uri) => uri,
+        None => config.base_uri().map_err(MethodError::internal)?,
+    };
+    Ok(format!("{}{path}", base.trim_end_matches('/')))
+}
+
+/// `PhabricatorRepositorySymbol::getURI()` of a symbol in `repository`, as
+/// the path `DiffusionRequest::generateURI()` makes (the typeahead of
+/// symbols shows it as it is).
+pub fn symbol_path(repository: &Repository, path: Option<&str>, line: &str) -> String {
     let mut blob = String::new();
     if let Some(path) = path.filter(|path| !path.is_empty()) {
         let path = path
@@ -53,13 +65,7 @@ fn symbol_uri(
     if let Some(branch) = repository.default_branch() {
         blob = format!("{}/{blob}", raw_encode(&raw_encode(&branch)));
     }
-    let path = format!("{}browse/{blob}${}", repository.uri(), escape_uri(line));
-    let config = &request.context.config;
-    let base = match config.nonempty_string("phabricator.production-uri") {
-        Some(uri) => uri,
-        None => config.base_uri().map_err(MethodError::internal)?,
-    };
-    Ok(format!("{}{path}", base.trim_end_matches('/')))
+    format!("{}browse/{blob}${}", repository.uri(), escape_uri(line))
 }
 
 /// `rawurlencode()`.

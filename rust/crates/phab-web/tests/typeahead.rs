@@ -59,7 +59,14 @@ fn session_key(token: &str) -> String {
 
 async fn setup() -> Option<TestDatabase> {
     let test_db = TestDatabase::create(&[
-        "user", "auth", "project", "policy", "spaces", "file", "calendar",
+        "user",
+        "auth",
+        "project",
+        "policy",
+        "spaces",
+        "file",
+        "calendar",
+        "repository",
     ])
     .await?;
     let briefcase =
@@ -261,8 +268,59 @@ async fn typeahead() {
         "a typeahead function"
     );
     assert_eq!(
-        fallback(&test_db, "PhabricatorSearchDatasource", "__ajax__=1").await,
+        fallback(&test_db, "PhabricatorApplicationDatasource", "__ajax__=1").await,
         "a datasource not ported"
+    );
+
+    // The header's search: applications (with their sprites), and the
+    // projects of a token, which no user, repository or symbol matches.
+    let applications = payload(
+        &test_db,
+        "PhabricatorSearchDatasource",
+        "q=diff&raw=diff&__ajax__=true",
+    )
+    .await;
+    assert_eq!(
+        applications,
+        "[[\"Differential Pre-Commit Review\",\"\\/differential\\/\",\
+         \"PHID-APPS-PhabricatorDifferentialApplication\",\"Differential\",\"Differential\",\
+         \"Pre-Commit Review\",null,\"apps\",\"fa-cog\",null,\
+         \"phabricator-search-icon phui-font-fa phui-icon-view fa-cog\",null,null,null,null,\
+         \"prefix\"],\
+         [\"Diffusion Host and Browse Repositories\",\"\\/diffusion\\/\",\
+         \"PHID-APPS-PhabricatorDiffusionApplication\",\"Diffusion\",\"Diffusion\",\
+         \"Host and Browse Repositories\",null,\"apps\",\"fa-code\",null,\
+         \"phabricator-search-icon phui-font-fa phui-icon-view fa-code\",null,null,null,null,\
+         \"prefix\"]]"
+    );
+    let projects = payload(
+        &test_db,
+        "PhabricatorSearchDatasource",
+        "q=beta&raw=beta&__ajax__=true",
+    )
+    .await;
+    assert!(
+        projects.starts_with("[[\"Beta Alpha\\nbeta\""),
+        "{projects}"
+    );
+    // Users browse with the profile image PHP caches.
+    assert_eq!(
+        fallback(
+            &test_db,
+            "PhabricatorSearchDatasource",
+            "q=al&raw=al&__ajax__=true"
+        )
+        .await,
+        "profile images PHP must cache"
+    );
+    assert_eq!(
+        fallback(
+            &test_db,
+            "PhabricatorSearchDatasource",
+            "q=H12&raw=H12&__ajax__=true"
+        )
+        .await,
+        "names of objects Rust doesn't look up"
     );
     assert_eq!(
         fallback(

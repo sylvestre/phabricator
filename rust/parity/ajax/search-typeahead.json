@@ -1,0 +1,442 @@
+[
+ {
+  "name": "the header search typeahead: 'al', users, an application and content matches",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "al",
+   "raw": "al",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'a', a single letter: every source, the overfetch",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "a",
+   "raw": "a",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'e', a single letter",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "e",
+   "raw": "e",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'D1', a revision by monogram",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "D1",
+   "raw": "D1",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'd1', a revision by lowercase monogram",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "d1",
+   "raw": "d1",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'D99999', an unknown revision",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "D99999",
+   "raw": "D99999",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'r', a single letter: users, projects, repositories",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "r",
+   "raw": "r",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'R2', a repository by ID",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "R2",
+   "raw": "R2",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'rVCT', a repository by callsign",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "rVCT",
+   "raw": "rVCT",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'rFAB', a repository by callsign",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "rFAB",
+   "raw": "rFAB",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'rV', callsigns starting with V",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "rV",
+   "raw": "rV",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'Parity', repositories and symbols",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "Parity",
+   "raw": "Parity",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'parityR', a symbol",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "parityR",
+   "raw": "parityR",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'parity', symbols are case sensitive",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "parity",
+   "raw": "parity",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'diff', applications",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "diff",
+   "raw": "diff",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'Pre-Commit', the tokens of an application's description",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "Pre-Commit",
+   "raw": "Pre-Commit",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'mail', the typeahead URI of Mail",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "mail",
+   "raw": "mail",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'dash', the typeahead URI of Dashboards",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "dash",
+   "raw": "dash",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: '@alice', a user by name",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "@alice",
+   "raw": "@alice",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: '@nobody', an unknown user",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "@nobody",
+   "raw": "@nobody",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: '@', a lone at sign",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "@",
+   "raw": "@",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: '#android', a hashtag which isn't one",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "#android",
+   "raw": "#android",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: '#android-reviewers', a project by hashtag",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "#android-reviewers",
+   "raw": "#android-reviewers",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: '#', a lone hash",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "#",
+   "raw": "#",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'PHID-USER-smtgbo5evsea6efnaz7m', a user's PHID",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "PHID-USER-smtgbo5evsea6efnaz7m",
+   "raw": "PHID-USER-smtgbo5evsea6efnaz7m",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'PHID-DREV-edjtusnk22iepdwjfktk', a revision's PHID",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "raw": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'vct', a repository by short name",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "vct",
+   "raw": "vct",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'fabrique', a repository by name",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "fabrique",
+   "raw": "fabrique",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'alice liddell', two tokens",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "alice liddell",
+   "raw": "alice liddell",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'zzzzq', nothing",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "zzzzq",
+   "raw": "zzzzq",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'x', few results",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "x",
+   "raw": "x",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'H1', a Herald rule (left to PHP)",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "H1",
+   "raw": "H1",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'deadbeef', a commit hash (left to PHP)",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "deadbeef",
+   "raw": "deadbeef",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: '1890001', digits read as a commit hash (left to PHP)",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "1890001",
+   "raw": "1890001",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'PHID-FILE-aaaaaaaaaaaaaaaaaaaa', the PHID of a file (left to PHP)",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "PHID-FILE-aaaaaaaaaaaaaaaaaaaa",
+   "raw": "PHID-FILE-aaaaaaaaaaaaaaaaaaaa",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'emilio', a name with an accented capital (Álvarez)",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "emilio",
+   "raw": "emilio",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'Á', an accented capital",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "Á",
+   "raw": "Á",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'álv', a token with an accent",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "álv",
+   "raw": "álv",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'fr', Frédéric",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "fr",
+   "raw": "fr",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the header search typeahead: 'z', Zübeyr, Zühlcke",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "q": "z",
+   "raw": "z",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the typeahead of PhabricatorPeopleDatasource: 'e' (names with accented capitals)",
+  "path": "/typeahead/class/PhabricatorPeopleDatasource/",
+  "fields": {
+   "q": "e",
+   "raw": "e",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the typeahead of PhabricatorPeopleDatasource: 'em' (names with accented capitals)",
+  "path": "/typeahead/class/PhabricatorPeopleDatasource/",
+  "fields": {
+   "q": "em",
+   "raw": "em",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the typeahead of PhabricatorProjectDatasource: 'a' (names with accented capitals)",
+  "path": "/typeahead/class/PhabricatorProjectDatasource/",
+  "fields": {
+   "q": "a",
+   "raw": "a",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the typeahead of DifferentialReviewerDatasource: 'e' (names with accented capitals)",
+  "path": "/typeahead/class/DifferentialReviewerDatasource/",
+  "fields": {
+   "q": "e",
+   "raw": "e",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ }
+]
