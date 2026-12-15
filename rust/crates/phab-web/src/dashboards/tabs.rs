@@ -10,12 +10,19 @@
 //! (moving a tab after itself drops it, the first tab can't move).
 //!
 //! The dialogs post PHP's fields (`target`, `after`, `move`, `name`,
-//! `contextPHID` and the add dialog's `panelPHID[]`). Left to PHP (`421`,
-//! before writing): panels the viewer can see but not edit, contexts which
-//! are neither dashboards nor panels, workflow (Ajax) requests, invalid
-//! CSRF tokens, the add dialog's errors, operations without their target
-//! or on tabs which aren't maps, configurations with negative keys, and
-//! every edit the editor leaves to PHP (edits without effect...).
+//! `contextPHID` and the add dialog's `panelPHID[]`). The tab menus open
+//! them with `JX.Workflow`: the dialogs (removing, moving, renaming, the
+//! notices of tabs not found and impossible moves) and the posts are
+//! answered with PHP's JSON ([`super::dialogs`]), a move link with a valid
+//! token writing at once (`hasCSRF()`), and the dialogs are PHP's pages in
+//! the Phabricator style. Left to PHP (`421`, before writing): panels the
+//! viewer can see but not edit, contexts which are neither dashboards nor
+//! panels, the add dialog itself in PHP's markup (its tokenizer), the
+//! rename dialog in the modern style, workflow requests which end in a
+//! 404, invalid CSRF tokens, Quicksand requests, the add dialog's errors,
+//! operations without their target or on tabs which aren't maps,
+//! configurations with negative keys, and every edit the editor leaves to
+//! PHP (edits without effect...).
 
 use std::sync::Arc;
 
@@ -31,12 +38,14 @@ use serde_json::{Map, Value, json};
 
 use super::adjust::{Chooser, choose_dialog, has_valid_csrf, posted_panel};
 use super::edit::{apply, visible};
-use super::parse_id;
+use super::{dialogs, parse_id};
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::phui::form::Control;
+use crate::phui::views::{Dialog, LazyHtml};
 use crate::state::WebState;
 use crate::viewer::WebUser;
-use crate::{project_edit, web_edit};
+use crate::{project_edit, workflow};
 
 /// A key of a PHP array.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,23 +257,67 @@ async fn context_uri<S: WebState>(
     }
 }
 
-/// A dialog without a submit button.
-fn notice<S: WebState>(
+/// A dialog of `newDialog()` without a submit button.
+async fn notice<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    uri: &Uri,
+    request: &LoginRequest,
     (title, paragraph): (&'static str, String),
     cancel: String,
-) -> Response {
-    project_edit::dialog_page(
-        state,
-        viewer,
-        uri,
-        (title, vec![paragraph], None),
-        Vec::new(),
-        cancel,
-    )
-    .into_response()
+) -> Result<Response, PageError> {
+    let dialog = Dialog {
+        paragraphs: vec![dialogs::paragraph(&paragraph)],
+        ..dialogs::new_dialog(request, title, cancel.clone())
+    };
+    dialogs::answer(state, viewer, request, &dialog, || {
+        project_edit::dialog_page(
+            state,
+            viewer,
+            &request.uri,
+            (title, vec![paragraph], None),
+            Vec::new(),
+            cancel,
+        )
+        .into_response()
+    })
+    .await
+}
+
+/// A dialog of `newEditDialog()` (`WIDTH_FORM`, the context's hidden
+/// input first) with `hidden` inputs, a paragraph and a submit button.
+async fn edit_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    (title, paragraph, submit): (&'static str, &'static str, &'static str),
+    (hidden, cancel): (Vec<(&'static str, Option<String>)>, String),
+) -> Result<Response, PageError> {
+    let dialog = Dialog {
+        width_form: true,
+        hidden: hidden
+            .iter()
+            .map(|(name, value)| dialogs::hidden(name, value.as_deref()))
+            .collect(),
+        paragraphs: vec![dialogs::paragraph(paragraph)],
+        submit: Some(submit.to_owned()),
+        ..dialogs::new_dialog(request, title, cancel.clone())
+    };
+    dialogs::answer(state, viewer, request, &dialog, || {
+        let hidden = hidden
+            .into_iter()
+            .map(|(name, value)| (name, value.unwrap_or_default()))
+            .collect();
+        project_edit::dialog_page(
+            state,
+            viewer,
+            &request.uri,
+            (title, vec![paragraph.to_owned()], Some(submit)),
+            hidden,
+            cancel,
+        )
+        .into_response()
+    })
+    .await
 }
 
 /// The dialog of a tab `after` or `target` names which isn't there.
@@ -298,65 +351,121 @@ fn missing_tab(
     None
 }
 
+/// What an operation ends with: the new configuration, or the answer
+/// shown instead.
+type Outcome = Result<PhpArray, Response>;
+
 /// `handleMoveOperation()`: the new configuration, or the dialog shown
 /// instead.
-fn move_operation<S: WebState>(
+async fn move_operation<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    (request, uri, mut hidden, cancel): (&LoginRequest, &Uri, Vec<(&'static str, String)>, String),
+    (request, context, cancel): (&LoginRequest, Option<&str>, String),
     (config, target, after): (&PhpArray, Option<&str>, Option<&str>),
-) -> Result<Result<PhpArray, Response>, PageError> {
+) -> Result<Outcome, PageError> {
     let is_next = request.str("move") == Some("next");
-    let impossible = |paragraph: &str| {
-        Ok(Err(notice(
-            state,
-            viewer,
-            uri,
-            ("Impossible!", paragraph.to_owned()),
-            cancel.clone(),
-        )))
-    };
     let last = config.last().map(|(key, _)| key.text()).unwrap_or_default();
     let first = config
         .first()
         .map(|(key, _)| key.text())
         .unwrap_or_default();
-    if target == after {
-        return impossible("You can not move a tab relative to itself.");
+    let impossible = if target == after {
+        Some("You can not move a tab relative to itself.")
     } else if is_next && target == Some(last.as_str()) {
-        return impossible(
-            "This is already the last tab. It can not move any farther to the right.",
-        );
+        Some("This is already the last tab. It can not move any farther to the right.")
     } else if target == Some(first.as_str()) {
-        return impossible(
-            "This is already the first tab. It can not move any farther to the left.",
-        );
+        Some("This is already the first tab. It can not move any farther to the left.")
+    } else {
+        None
+    };
+    if let Some(paragraph) = impossible {
+        let shown = ("Impossible!", paragraph.to_owned());
+        return Ok(Err(notice(state, viewer, request, shown, cancel).await?));
     }
     let target = target.ok_or(PageError::Fallback("moves without a target"))?;
-    // `hasCSRF()`.
+    // `hasCSRF()`: a workflow link carries the token in its header.
     if !has_valid_csrf(state, viewer, request)? {
         let prompt = if is_next {
             "Move this tab to the right?"
         } else {
             "Move this tab to the left?"
         };
-        hidden.push(("target", target.to_owned()));
-        hidden.push(("after", after.unwrap_or_default().to_owned()));
-        hidden.push(("move", request.str("move").unwrap_or_default().to_owned()));
-        return Ok(Err(project_edit::dialog_page(
+        let mut hidden = context_input(context);
+        hidden.push(("target", Some(target.to_owned())));
+        hidden.push(("after", after.map(str::to_owned)));
+        hidden.push(("move", request.str("move").map(str::to_owned)));
+        let shown = ("Move Tab", prompt, "Move Tab");
+        return Ok(Err(edit_dialog(
             state,
             viewer,
-            uri,
-            ("Move Tab", vec![prompt.to_owned()], Some("Move Tab")),
-            hidden,
-            cancel,
+            request,
+            shown,
+            (hidden, cancel),
         )
-        .into_response()));
+        .await?));
     }
-    if request.exists("__ajax__") || request.exists("__wflow__") {
-        return Err(PageError::Fallback("a workflow request"));
+    if workflow::is_workflow(request) {
+        // What the answer needs, before writing.
+        workflow::resources(state, viewer, request).await?;
     }
     Ok(Ok(move_tab(config, target, after, is_next)))
+}
+
+/// `newEditDialog()`'s hidden input of the context object.
+fn context_input(context: Option<&str>) -> Vec<(&'static str, Option<String>)> {
+    context
+        .map(|context| ("contextPHID", Some(context.to_owned())))
+        .into_iter()
+        .collect()
+}
+
+/// `handleRenameOperation()`'s dialog: the tab's name in a text control.
+async fn rename_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    (config, target, context, cancel): (&PhpArray, &str, Option<&str>, String),
+) -> Result<Response, PageError> {
+    if !dialogs::is_php_markup(request) {
+        // The modern style has no such dialog.
+        return Err(PageError::Fallback("the rename dialog"));
+    }
+    // `idx($spec, 'name')`.
+    let name = match get(config, &Key::of(target)) {
+        Some(Value::Object(spec)) => match spec.get("name") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(name)) => Some(name.clone()),
+            Some(_) => return Err(PageError::Fallback("tab names which aren't strings")),
+        },
+        Some(Value::Array(list)) if list.is_empty() => None,
+        _ => return Err(PageError::Fallback("tabs which aren't maps")),
+    };
+    let mut hidden = context_input(context);
+    hidden.push(("target", Some(target.to_owned())));
+    let user_name = viewer.user.user_name.clone();
+    let control = Control::Text {
+        label: "Tab Name".to_owned(),
+        name: "name".to_owned(),
+        value: name,
+        placeholder: None,
+    };
+    let dialog = Dialog {
+        width_form: true,
+        hidden: hidden
+            .iter()
+            .map(|(name, value)| dialogs::hidden(name, value.as_deref()))
+            .collect(),
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            crate::phui::form::layout_view(resources, &user_name, std::slice::from_ref(&control))
+        }))),
+        submit: Some("Rename Tab".to_owned()),
+        ..dialogs::new_dialog(request, "Rename Panel", cancel)
+    };
+    // Only PHP's markup gets here.
+    dialogs::answer(state, viewer, request, &dialog, || {
+        crate::fallback_response("the rename dialog")
+    })
+    .await
 }
 
 /// `GET|POST /dashboard/panel/tabs/{id}/{op}/`.
@@ -369,13 +478,24 @@ pub(crate) async fn tabs<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
-    let id = parse_id(&id)?;
-    if !matches!(op.as_str(), "add" | "move" | "remove" | "rename") {
+    let request = LoginRequest::new(method, uri, headers, &body);
+    let result = tabs_as(state.as_ref(), &viewer, (&id, &op), &request).await;
+    crate::project_edit_page::workflow_result(&request, result)
+}
+
+/// [`tabs()`] once the request is read.
+async fn tabs_as<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (id, op): (&str, &str),
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    let id = parse_id(id)?;
+    if !matches!(op, "add" | "move" | "remove" | "rename") {
         return Err(PageError::NotFound);
     }
     let panels = storage::load_panels_by_ids(state.database(), &[id]).await?;
-    let panel = match visible(state, &viewer, panels).await? {
+    let panel = match visible(state, viewer, panels).await? {
         Some((panel, true)) => panel,
         Some((_, false)) => return Err(PageError::Fallback("panels the viewer can't edit")),
         None => return Err(PageError::NotFound),
@@ -383,27 +503,33 @@ pub(crate) async fn tabs<S: WebState>(
     if panel.panel_type != "tabs" {
         return Err(PageError::NotFound);
     }
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let optional = |name: &str| request.str(name).filter(|value| !value.is_empty());
     let (after, target) = (optional("after"), optional("target"));
     let config = configuration(&panel);
     let mut cancel = format!("/{}", panel.monogram());
     if let Some(missing) = missing_tab(&config, after, target) {
-        return Ok(notice(state, &viewer, &uri, missing, cancel));
+        return notice(state, viewer, request, missing, cancel).await;
     }
+    let context = optional("contextPHID");
     let mut hidden = Vec::new();
-    if let Some(context) = optional("contextPHID") {
-        cancel = context_uri(state, &viewer, context).await?;
+    if let Some(context) = context {
+        cancel = context_uri(state, viewer, context).await?;
         hidden.push(("contextPHID", context.to_owned()));
     }
     let write = |config: PhpArray| Change::PanelTabs(encode(&config));
-    let new_config = match op.as_str() {
+    let new_config = match op {
         "add" => {
-            if !request.is_post()
-                || request
-                    .str("rust.panel")
-                    .is_some_and(|typed| !typed.trim().is_empty())
-            {
+            let typed = request
+                .str("rust.panel")
+                .is_some_and(|typed| !typed.trim().is_empty());
+            if typed && workflow::is_workflow(request) {
+                return Err(PageError::Fallback("workflow posts with Rust's own input"));
+            }
+            if typed || !dialogs::is_form_post(state, viewer, request).await? {
+                if dialogs::is_php_markup(request) {
+                    // PHP's dialog, with its tokenizer.
+                    return Err(PageError::Fallback("the dialog choosing a panel"));
+                }
                 hidden.push(("after", after.unwrap_or_default().to_owned()));
                 let chooser = Chooser {
                     title: "Choose Dashboard Panel",
@@ -411,10 +537,9 @@ pub(crate) async fn tabs<S: WebState>(
                     field: "panelPHID",
                     submit: "Add Panel",
                 };
-                return choose_dialog(state, &viewer, (&request, chooser), hidden, cancel).await;
+                return choose_dialog(state, viewer, (request, chooser), hidden, cancel).await;
             }
-            web_edit::check_form_post(state, &viewer, &request)?;
-            let added = posted_panel(state, &viewer, &request, "panelPHID").await?;
+            let added = posted_panel(state, viewer, request, "panelPHID").await?;
             // `getID()` of a loaded panel: Lisk gives a string.
             let tab = json!({"name": null, "panelID": added.id.to_string()});
             let key = phab_core::random::random_characters(12);
@@ -422,47 +547,35 @@ pub(crate) async fn tabs<S: WebState>(
         }
         "remove" => {
             let target = target.ok_or(PageError::Fallback("removals without a target"))?;
-            if !request.is_post() {
-                hidden.push(("target", target.to_owned()));
-                return Ok(project_edit::dialog_page(
-                    state,
-                    &viewer,
-                    &uri,
-                    (
-                        "Remove tab?",
-                        vec!["Really remove this tab?".to_owned()],
-                        Some("Remove Tab"),
-                    ),
-                    hidden,
-                    cancel,
-                )
-                .into_response());
+            if !dialogs::is_form_post(state, viewer, request).await? {
+                let mut hidden = context_input(context);
+                hidden.push(("target", Some(target.to_owned())));
+                let shown = ("Remove tab?", "Really remove this tab?", "Remove Tab");
+                return edit_dialog(state, viewer, request, shown, (hidden, cancel)).await;
             }
-            web_edit::check_form_post(state, &viewer, &request)?;
             remove_tab(&config, target)
         }
         "rename" => {
             let target = target.ok_or(PageError::Fallback("renames without a target"))?;
-            if !request.is_post() {
-                // PHP's dialog, whose form posts here.
-                return Err(PageError::Fallback("the rename dialog"));
+            if !dialogs::is_form_post(state, viewer, request).await? {
+                let dialog = (&config, target, context, cancel);
+                return rename_dialog(state, viewer, request, dialog).await;
             }
-            web_edit::check_form_post(state, &viewer, &request)?;
             let name = request
                 .str("name")
                 .ok_or(PageError::Fallback("renames without a name"))?;
             rename_tab(&config, target, name)?
         }
         _ => {
-            let page = (&request, &uri, hidden, cancel.clone());
-            match move_operation(state, &viewer, page, (&config, target, after))? {
+            let page = (request, context, cancel.clone());
+            match move_operation(state, viewer, page, (&config, target, after)).await? {
                 Ok(config) => config,
                 Err(dialog) => return Ok(dialog),
             }
         }
     };
-    apply(state, &viewer, (Target::Panel, id), write(new_config)).await?;
-    Ok(request.redirect(state.config(), &cancel))
+    apply(state, viewer, (Target::Panel, id), write(new_config)).await?;
+    dialogs::redirect(state, viewer, request, &cancel).await
 }
 
 /// PHP's routes of the tab operations.

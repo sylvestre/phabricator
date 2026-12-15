@@ -13,9 +13,8 @@
 //! of other requests in the Phabricator style PHP's page.
 //!
 //! Left to PHP (`421`, before writing): posts without a valid CSRF token,
-//! Quicksand requests, read-only installs, menus with items of types not
-//! ported, and the workflow requests and Phabricator-style dialogs of
-//! portals.
+//! Quicksand requests, read-only installs, and menus with items of types
+//! not ported.
 
 use std::sync::Arc;
 
@@ -128,7 +127,7 @@ async fn apply<S: WebState>(
 /// Nothing is written before it. Ajax (workflow) requests get PHP's
 /// standalone dialog as JSON, other requests in the Phabricator style
 /// PHP's page with the controller's crumbs, and the modern style its own
-/// dialog. Portals' dialogs in the Phabricator style stay PHP's.
+/// dialog.
 async fn dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -139,7 +138,6 @@ async fn dialog<S: WebState>(
     let uri = request.uri.clone();
     let headers = request.headers();
     let style = Style::from_headers(headers);
-    let is_portal = matches!(engine.owner, Owner::Portal(_));
     if workflow::is_quicksand(request) {
         return Err(PageError::Fallback("Quicksand requests"));
     }
@@ -153,14 +151,11 @@ async fn dialog<S: WebState>(
         )
     };
     if workflow::is_ajax(request) {
-        if is_portal {
-            return Err(PageError::Fallback("a workflow request"));
-        }
         let resources = workflow::resources(state, viewer, request).await?;
         let resources = navigation_resources(resources, engine, items);
         return workflow::dialog_in(state, viewer, request, resources, &phui_dialog());
     }
-    if style == Style::Phabricator && !is_portal {
+    if style == Style::Phabricator {
         let resources = navigation_resources(Resources::new(0), engine, items);
         return controller_dialog_page(state, viewer, headers, (engine, resources), &phui_dialog())
             .await;
@@ -211,7 +206,23 @@ async fn controller_dialog_page<S: WebState>(
             &FAVORITES_DIALOG,
             vec![crumb(&FAVORITES_APPLICATION, "/favorites/")],
         ),
-        Owner::Portal(_) => return Err(PageError::Fallback("the dialogs of portals")),
+        // `PhabricatorDashboardPortalController`'s "Portals" crumb, then
+        // the portal's (`PhabricatorDashboardPortalViewController`).
+        Owner::Portal(portal) => (
+            &crate::dashboards::phabricator::DASHBOARDS_DIALOG,
+            vec![
+                Crumb {
+                    name: "Portals".to_owned(),
+                    href: Some("/portal/".to_owned()),
+                    icon: Some("fa-compass".to_owned()),
+                },
+                Crumb {
+                    name: portal.name.clone(),
+                    href: Some(portal.uri()),
+                    icon: None,
+                },
+            ],
+        ),
     };
     crate::revision_edit_page::application_dialog_page_in(
         state,
@@ -257,22 +268,19 @@ async fn written<S: WebState>(
     Ok(request.redirect(state.config(), done))
 }
 
-/// What a dialog route accepts as its post (`isFormPost()`): Quicksand,
-/// and Ajax posts on portals, are left to PHP; a post with an invalid
+/// What a dialog route accepts as its post (`isFormPost()`): Quicksand
+/// posts are left to PHP; a post with an invalid
 /// CSRF token is PHP's exception page. What the answer of an Ajax post
 /// needs is checked before the route writes.
 async fn form_post<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    engine: &Engine,
     request: &LoginRequest,
 ) -> Result<bool, PageError> {
     if !workflow::is_form_post(request) {
         return Ok(false);
     }
-    if workflow::is_quicksand(request)
-        || (workflow::is_ajax(request) && matches!(engine.owner, Owner::Portal(_)))
-    {
+    if workflow::is_quicksand(request) {
         return Err(PageError::Fallback("a workflow request"));
     }
     workflow::validate_csrf(state, viewer, request)?;
@@ -333,7 +341,7 @@ async fn hide<S: WebState>(
             ),
         )
     };
-    if !form_post(state, viewer, &engine, &request).await? {
+    if !form_post(state, viewer, &request).await? {
         return dialog(state, viewer, (&engine, &items, &request), content, done).await;
     }
     require_writes(state)?;
@@ -424,7 +432,7 @@ async fn make_default<S: WebState>(
         );
         return dialog(state, viewer, (&engine, &items, &request), already, done).await;
     }
-    if !form_post(state, viewer, &engine, &request).await? {
+    if !form_post(state, viewer, &request).await? {
         let content = (
             "Make Default",
             "Set this item as the default for this menu? Users arriving on this page will be \
@@ -485,9 +493,7 @@ async fn reorder_items<S: WebState>(
     if !request.is_post() {
         return Err(PageError::Fallback("reorder requests which aren't posts"));
     }
-    if workflow::is_quicksand(&request)
-        || (workflow::is_ajax(&request) && matches!(engine.owner, Owner::Portal(_)))
-    {
+    if workflow::is_quicksand(&request) {
         return Err(PageError::Fallback("a workflow request"));
     }
     workflow::validate_csrf(state, viewer, &request)?;

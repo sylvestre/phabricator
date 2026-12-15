@@ -11,10 +11,11 @@
 
 mod adjust;
 mod dashboard;
+mod dialogs;
 mod edit;
 mod install;
 mod lists;
-mod phabricator;
+pub(crate) mod phabricator;
 mod phui_pages;
 mod phui_panels;
 mod portals;

@@ -291,8 +291,8 @@ async fn panels_and_portals_are_edited_from_the_web() {
 
     // Left to PHP: other changes, no change, missing fields, bad names.
     for (changes, reason) in [
-        (vec![("text", "Bye")], "text changes"),
-        (vec![("policy.edit", "admin")], "policy changes"),
+        (vec![("text", "Hi @bob")], "texts with references"),
+        (vec![("policy.edit", "admin")], "policies Rust doesn't set"),
         (vec![], "edits without effect"),
         (vec![("name", "")], "edits PHP refuses"),
     ] {
@@ -340,6 +340,39 @@ async fn panels_and_portals_are_edited_from_the_web() {
         [format!("Hi there {NOW}")]
     );
 
+    // The text and the policies: `text.text` (with the remarkup control
+    // metadata), then the policies.
+    let response = post(
+        &test_db,
+        "/dashboard/panel/edit/1/",
+        &panel_form(&[
+            ("name", "Hi there"),
+            ("text", "Bye"),
+            ("policy.edit", "PHID-USER-bob"),
+        ]),
+    )
+    .await;
+    assert_eq!(location(&response), "http://phabricator.test/W1");
+    assert_eq!(
+        transactions(&test_db, "dashboard_paneltransaction").await[1..],
+        [
+            format!("PHID-DSHP-1 text.text \"Hello\" \"Bye\" PHID-USER-bob {WEB_SOURCE}"),
+            format!(
+                "PHID-DSHP-1 core:edit-policy \"users\" \"PHID-USER-bob\" PHID-USER-bob \
+                 {WEB_SOURCE}"
+            ),
+        ]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', editPolicy, properties) AS line \
+             FROM `{ns}_dashboard`.dashboard_panel WHERE id = 1",
+        )
+        .await,
+        [r#"PHID-USER-bob {"text":"Bye"}"#]
+    );
+
     // Portals: the tags must be posted unchanged.
     let (status, body) = page(&test_db, "/portal/edit/1/").await;
     assert_eq!(status, StatusCode::OK);
@@ -376,7 +409,7 @@ async fn panels_and_portals_are_edited_from_the_web() {
         "SELECT objectPHID AS line FROM `{ns}_worker`.worker_activetask ORDER BY id",
     )
     .await;
-    assert_eq!(tasks, ["PHID-DSHP-1", "PHID-PRTL-1"]);
+    assert_eq!(tasks, ["PHID-DSHP-1", "PHID-DSHP-1", "PHID-PRTL-1"]);
 
     test_db.drop_databases().await;
 }
@@ -457,15 +490,64 @@ async fn panels_and_dashboards_are_archived_from_the_web() {
         ]
     );
 
-    // Posts which aren't form posts go to PHP.
+    // Posts which aren't form posts show the dialog, as PHP does.
     let request = Request::post("/dashboard/archive/1/")
         .header(header::COOKIE, BOB)
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from("x=1"))
         .unwrap();
+    let response = send(&test_db, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("Activate Dashboard"));
+
+    // Workflow requests: the dialog, then the redirect, as JSON.
+    let token = csrf_token(&test_db).await;
+    let workflow = |body: String| {
+        Request::post("/dashboard/archive/1/")
+            .header(header::COOKIE, BOB)
+            .header(header::HOST, "phabricator.test")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("X-Phabricator-Csrf", token.as_str())
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let opened = send(
+        &test_db,
+        workflow("__wflow__=true&__ajax__=true&__metablock__=2".to_owned()),
+    )
+    .await;
+    let body = axum::body::to_bytes(opened.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.starts_with("for (;;);"), "{body}");
+    assert!(
+        body.contains("This dashboard will become active again."),
+        "{body}"
+    );
+    let submitted = send(
+        &test_db,
+        workflow("__wflow__=true&__ajax__=true&__metablock__=3&__form__=1&__dialog__=1".to_owned()),
+    )
+    .await;
+    let body = axum::body::to_bytes(submitted.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(
+        body.contains(r#""redirect":"http:\/\/phabricator.test\/dashboard\/view\/1\/""#),
+        "{body}"
+    );
     assert_eq!(
-        fallback_reason(&send(&test_db, request).await),
-        "requests which aren't form posts"
+        lines(
+            &test_db,
+            "SELECT status AS line FROM `{ns}_dashboard`.dashboard ORDER BY id",
+        )
+        .await,
+        ["active", "active"]
     );
 
     test_db.drop_databases().await;
@@ -725,11 +807,20 @@ async fn menu_items_are_hidden_pinned_and_reordered_from_the_web() {
         StatusCode::NOT_FOUND
     );
 
-    // Workflow requests and gets are PHP's.
+    // PHP's drag and drop (a workflow request) gets the redirect as
+    // JSON; gets are PHP's.
     let ajax = [("__ajax__", "true"), ("order", "1")];
-    assert_eq!(
-        fallback_reason(&post(&test_db, "/portal/view/1/reorder/global/", &ajax).await),
-        "a workflow request"
+    let response = post(&test_db, "/portal/view/1/reorder/global/", &ajax).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(
+        body.contains(
+            r#""redirect":"http:\/\/phabricator.test\/portal\/view\/1\/configure\/global\/""#
+        ),
+        "{body}"
     );
     assert_eq!(
         fallback_reason(&get(&test_db, "/portal/view/1/reorder/global/").await),
@@ -1013,7 +1104,7 @@ async fn dashboards_and_tabs_are_edited_from_the_web() {
             .collect::<Vec<_>>(),
     )
     .await;
-    assert_eq!(fallback_reason(&response), "policy changes");
+    assert_eq!(fallback_reason(&response), "policies Rust doesn't set");
     let response = post(
         &test_db,
         "/dashboard/edit/1/",
@@ -1347,6 +1438,242 @@ async fn dashboards_are_installed_on_menus_from_the_web() {
         )
         .await,
         ["2"]
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn dashboards_and_panels_are_created_from_the_web() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let (status, body) = page(&test_db, "/dashboard/edit/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Create Dashboard"), "{body}");
+    assert_eq!(
+        fallback_reason(&get(&test_db, "/dashboard/edit/?template=1").await),
+        "edit forms with parameters"
+    );
+    let form = [
+        ("editEngine", "true"),
+        ("name", "New"),
+        ("icon", "fa-dashboard"),
+        ("layout", "layout-mode-full"),
+        ("policy.view", "users"),
+        ("policy.edit", "PHID-USER-bob"),
+    ];
+    let mut admin_only = form.to_vec();
+    admin_only[5] = ("policy.edit", "admin");
+    assert_eq!(
+        fallback_reason(&post(&test_db, "/dashboard/edit/", &admin_only).await),
+        "policies Rust doesn't set"
+    );
+    let response = post(&test_db, "/dashboard/edit/", &form).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/dashboard/view/3/"
+    );
+    // `core:create`, the name, the layout mode, then the policies (the
+    // defaults); the icon is the one new dashboards have.
+    let rows = lines(
+        &test_db,
+        "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, metadata) AS line \
+         FROM `{ns}_dashboard`.dashboard_transaction ORDER BY id",
+    )
+    .await;
+    assert_eq!(rows.len(), 5, "{rows:?}");
+    assert!(rows[0].starts_with("core:create null null"), "{rows:?}");
+    assert!(
+        rows[1].starts_with("dashboard:name \"\" \"New\""),
+        "{rows:?}"
+    );
+    assert!(
+        rows[2].starts_with("dashboard:layoutmode null \"layout-mode-full\""),
+        "{rows:?}"
+    );
+    assert!(rows[3].contains("\"core.default\":true"), "{rows:?}");
+    assert!(rows[4].contains("\"core.default\":true"), "{rows:?}");
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', name, layoutConfig, status, authorPHID, icon) AS line \
+             FROM `{ns}_dashboard`.dashboard WHERE id = 3",
+        )
+        .await,
+        [r#"New {"layoutMode":"layout-mode-full"} active PHID-USER-bob fa-dashboard"#]
+    );
+
+    // Panels: the type chooser and query panels go to PHP; a text panel
+    // on dashboard 3 goes in its first column.
+    assert_eq!(
+        fallback_reason(&get(&test_db, "/dashboard/panel/edit/").await),
+        "the panel type chooser"
+    );
+    assert_eq!(
+        fallback_reason(&get(&test_db, "/dashboard/panel/edit/?panelType=query").await),
+        "the form of query panels"
+    );
+    assert_eq!(
+        fallback_reason(
+            &get(
+                &test_db,
+                "/dashboard/panel/edit/?panelType=text&contextPHID=PHID-DSHP-1"
+            )
+            .await
+        ),
+        "contexts which aren't dashboards"
+    );
+    let phid = lines(
+        &test_db,
+        "SELECT phid AS line FROM `{ns}_dashboard`.dashboard WHERE id = 3",
+    )
+    .await
+    .remove(0);
+    let path = format!("/dashboard/panel/edit/?panelType=text&contextPHID={phid}");
+    assert_eq!(
+        fallback_reason(&get(&test_db, &format!("{path}&columnKey=x")).await),
+        "columns the dashboard doesn't have"
+    );
+    let (status, body) = page(&test_db, &path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Create Dashboard Panel"), "{body}");
+    let panel = [
+        ("editEngine", "true"),
+        ("name", "Notes"),
+        ("text", "Plain"),
+        ("text_metadata", "{}"),
+        ("policy.view", "users"),
+        ("policy.edit", "PHID-USER-bob"),
+    ];
+    let mut referencing = panel.to_vec();
+    referencing[2] = ("text", "See T1");
+    assert_eq!(
+        fallback_reason(&post(&test_db, &path, &referencing).await),
+        "texts with references"
+    );
+    let response = post(&test_db, &path, &panel).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/dashboard/view/3/"
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', id, name, panelType, properties) AS line \
+             FROM `{ns}_dashboard`.dashboard_panel WHERE id = 5",
+        )
+        .await,
+        [r#"5 Notes text {"text":"Plain"}"#]
+    );
+    let layout = lines(
+        &test_db,
+        "SELECT layoutConfig AS line FROM `{ns}_dashboard`.dashboard WHERE id = 3",
+    )
+    .await
+    .remove(0);
+    assert!(layout.contains("\"columnKey\":\"main\""), "{layout}");
+    let types = lines(
+        &test_db,
+        "SELECT transactionType AS line FROM `{ns}_dashboard`.dashboard_paneltransaction \
+         ORDER BY id",
+    )
+    .await;
+    assert_eq!(
+        types,
+        [
+            "core:create",
+            "dashpanel:name",
+            "text.text",
+            "core:view-policy",
+            "core:edit-policy"
+        ]
+    );
+
+    // A tab panel, on its own.
+    let response = post(
+        &test_db,
+        "/dashboard/panel/edit/?panelType=tabs",
+        &[
+            ("editEngine", "true"),
+            ("name", "Tabbed"),
+            ("policy.view", "users"),
+            ("policy.edit", "PHID-USER-bob"),
+        ],
+    )
+    .await;
+    assert_eq!(location(&response), "http://phabricator.test/W6");
+
+    // A search query installed as a query panel on dashboard 1.
+    let install = "/dashboard/panel/install/PhabricatorProjectSearchEngine/all/";
+    for (fields, reason) in [
+        (
+            vec![("name", "0"), ("dashboardPHIDs[]", "PHID-DSHB-1")],
+            "query panels without a name",
+        ),
+        (
+            vec![("name", "Projects")],
+            "query panels without a dashboard",
+        ),
+        (
+            vec![("name", "Projects"), ("dashboardPHIDs[]", "PHID-DSHB-9")],
+            "dashboards the viewer can't edit",
+        ),
+        (
+            vec![
+                ("name", "Projects"),
+                ("engine", "NoSuchSearchEngine"),
+                ("dashboardPHIDs[]", "PHID-DSHB-1"),
+            ],
+            "unknown search engines",
+        ),
+    ] {
+        let response = post(&test_db, install, &fields).await;
+        assert_eq!(fallback_reason(&response), reason, "{fields:?}");
+    }
+    assert_eq!(
+        fallback_reason(&get(&test_db, install).await),
+        "the dialog adding query panels"
+    );
+    let response = post(
+        &test_db,
+        install,
+        &[("name", "Projects"), ("dashboardPHIDs[]", "PHID-DSHB-1")],
+    )
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/dashboard/view/1/"
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', name, panelType, viewPolicy, editPolicy, properties) AS line \
+             FROM `{ns}_dashboard`.dashboard_panel WHERE id = 7",
+        )
+        .await,
+        [
+            r#"Projects query users PHID-USER-bob {"class":"PhabricatorProjectSearchEngine","key":"all"}"#
+        ]
+    );
+    let types = lines(
+        &test_db,
+        "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue) AS line \
+         FROM `{ns}_dashboard`.dashboard_paneltransaction WHERE objectPHID = \
+           (SELECT phid FROM `{ns}_dashboard`.dashboard_panel WHERE id = 7) ORDER BY id",
+    )
+    .await;
+    assert_eq!(
+        types,
+        [
+            "query.application null \"PhabricatorProjectSearchEngine\"",
+            "search.query null \"all\"",
+            "dashpanel:name \"\" \"Projects\"",
+        ]
+    );
+    assert!(
+        layout_config(&test_db)
+            .await
+            .contains("\"columnKey\":\"main\"")
     );
     test_db.drop_databases().await;
 }

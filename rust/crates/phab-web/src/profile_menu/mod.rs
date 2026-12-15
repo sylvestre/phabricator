@@ -17,13 +17,12 @@
 //!   ([`forms`]): the item forms of the simple item types.
 //!
 //! Workflow (Ajax) requests of the configure page get PHP's JSON
-//! (`crate::workflow`), on every menu but portals.
+//! (`crate::workflow`), on every menu.
 //!
 //! Left to PHP: the forms of the other item types, items of
 //! types not ported (user profile items, forms other than the default
 //! project and repository ones, installs with configured forms), the
-//! "Manage Portal" page, the item forms' dialogs and the workflow
-//! requests of portals.
+//! "Manage Portal" page and the item forms' dialogs.
 
 mod configure;
 mod forms;
