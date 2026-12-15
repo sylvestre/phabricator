@@ -115,7 +115,12 @@ async fn setup() -> Option<TestDatabase> {
              (901, 'PHID-PANL-901', 'PHID-APPS-PhabricatorHomeApplication', 'link', NULL, 1, \
                'visible', '{{\"name\":\"Mine\",\"uri\":\"/D1\"}}', 1, 1, 'PHID-USER-bob'), \
              (902, 'PHID-PANL-902', 'PHID-APPS-PhabricatorHomeApplication', 'divider', NULL, 2, \
-               'visible', '[]', 1, 1, 'PHID-USER-bob')",
+               'visible', '[]', 1, 1, 'PHID-USER-bob'), \
+             (903, 'PHID-PANL-903', 'PHID-PRTL-1', 'link', NULL, 1, 'visible', \
+               '{{\"name\":\"Docs\",\"uri\":\"/D1\"}}', 1, 1, NULL); \
+             INSERT INTO `{{ns}}_dashboard`.dashboard_portal (id, phid, name, status, \
+               viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES \
+             (1, 'PHID-PRTL-1', 'Home', 'active', 'users', 'users', '[]', 5, 5)",
             secret = ACCOUNT_SECRET,
             bob = session_key("bob-token"),
             expires = NOW + 29 * 86_400,
@@ -255,13 +260,19 @@ async fn configure_page_workflows_answer_like_php() {
         answer,
         json!({"error": null, "payload": {"redirect": done, "close": null}})
     );
-    assert_eq!(items(&test_db).await, ["902 divider 2 visible"]);
+    assert_eq!(
+        items(&test_db).await,
+        ["902 divider 2 visible", "903 link 1 visible"]
+    );
 
     // Dragging: the token in the header.
     let answer =
         ajax(open(&test_db, "/home/menu/reorder/custom/", &[("order", "902")]).await).await;
     assert_eq!(answer["payload"]["redirect"], done);
-    assert_eq!(items(&test_db).await, ["902 divider 1 visible"]);
+    assert_eq!(
+        items(&test_db).await,
+        ["902 divider 1 visible", "903 link 1 visible"]
+    );
 
     // A bad token, and Quicksand, are PHP's.
     let bad = submit(&test_db, "/home/menu/hide/902/", "nope").await;
@@ -280,6 +291,20 @@ async fn configure_page_workflows_answer_like_php() {
     // the caches PHP fills (the parity corpora compare the page itself).
     let page = send(&test_db, post("/home/menu/hide/902/", &[], None)).await;
     assert_eq!(fallback_reason(&page), "profile images PHP must cache");
+    assert_eq!(
+        items(&test_db).await,
+        ["902 divider 1 visible", "903 link 1 visible"]
+    );
+
+    // Portals answer the same way, to their global items.
+    let answer = ajax(open(&test_db, "/portal/view/1/hide/903/", &[]).await).await;
+    let dialog = answer["payload"]["dialog"].as_str().unwrap();
+    assert!(dialog.contains("Delete this menu item?"), "{dialog}");
+    let answer = ajax(submit(&test_db, "/portal/view/1/hide/903/", &token).await).await;
+    assert_eq!(
+        answer["payload"]["redirect"],
+        "http://phabricator.test/portal/view/1/configure/global/"
+    );
     assert_eq!(items(&test_db).await, ["902 divider 1 visible"]);
 
     test_db.drop_databases().await;

@@ -28,7 +28,7 @@ use crate::viewer::WebUser;
 
 /// Dashboards as the chrome of its dialogs' pages, whose titles name no
 /// application.
-pub(super) const DASHBOARDS_DIALOG: Application = Application {
+pub(crate) const DASHBOARDS_DIALOG: Application = Application {
     name: "",
     ..DASHBOARDS
 };

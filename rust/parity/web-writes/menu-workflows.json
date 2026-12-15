@@ -798,5 +798,334 @@
    "__csrf__"
   ],
   "csrf_header": true
+ },
+ {
+  "name": "web: admin opens the dialog deleting portal 901's link (workflow)",
+  "path": "/portal/view/901/hide/903/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin deletes portal 901's link (workflow)",
+  "path": "/portal/view/901/hide/903/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin opens the dialog disabling portal 901's builtin divider (workflow)",
+  "path": "/portal/view/901/hide/tail/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin disables portal 901's builtin divider (workflow, a new row)",
+  "path": "/portal/view/901/hide/tail/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin hides portal 901's \"Manage Portal\", which can't be (workflow dialog)",
+  "path": "/portal/view/901/hide/manage/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin opens the dialog pinning portal 901's second dashboard (workflow)",
+  "path": "/portal/view/901/default/902/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin pins portal 901's second dashboard (workflow)",
+  "path": "/portal/view/901/default/902/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin pins portal 901's pinned dashboard again (workflow dialog)",
+  "path": "/portal/view/901/default/901/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin pins portal 901's link, which can't be (workflow dialog)",
+  "path": "/portal/view/901/default/903/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin drags portal 901's menu items (workflow)",
+  "path": "/portal/view/901/reorder/global/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "order": "903,902,901"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin's dialog deleting portal 901's link (page)",
+  "path": "/portal/view/901/hide/903/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {},
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: admin's dialog pinning portal 901's second dashboard (page)",
+  "path": "/portal/view/901/default/902/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {},
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: admin adds a label to portal 901 (workflow)",
+  "path": "/portal/view/901/new/global/label/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "name": "Parity Label"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin changes portal 901's link (workflow)",
+  "path": "/portal/view/901/edit/903/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "name": "Docs Again",
+   "uri": "https://docs.example/again/",
+   "tooltip": "",
+   "icon": "link"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin renames portal 901's \"Manage Portal\" builtin (workflow)",
+  "path": "/portal/view/901/builtin/manage/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "editEngine": "true",
+   "name": "Settings"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: admin disables a portal item with a workflow and a bad token (left to PHP)",
+  "path": "/portal/view/901/hide/903/",
+  "sql": [
+   "DELETE FROM phabricator_search.search_profilepanelconfiguration WHERE id BETWEEN 901 AND 999",
+   "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id = 901",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id = 901",
+   "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1)",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_search.search_profilepanelconfiguration (id, phid, profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, dateCreated, dateModified, customPHID) VALUES (901, 'PHID-PANL-parity000901', 'PHID-PRTL-parity000901', 'dashboard', NULL, 1, 'default', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"\"}', 1, 1, NULL), (902, 'PHID-PANL-parity000902', 'PHID-PRTL-parity000901', 'dashboard', NULL, 2, 'visible', '{\"dashboardPHID\":\"PHID-DSHB-parity000901\",\"name\":\"Again\"}', 1, 1, NULL), (903, 'PHID-PANL-parity000903', 'PHID-PRTL-parity000901', 'link', NULL, NULL, 'visible', '{\"name\":\"Docs\",\"uri\":\"https:\\/\\/docs.example\\/\",\"icon\":\"link\"}', 1, 1, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "__csrf__": "bad"
+  }
  }
 ]

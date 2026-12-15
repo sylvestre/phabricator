@@ -725,11 +725,18 @@ async fn menu_items_are_hidden_pinned_and_reordered_from_the_web() {
         StatusCode::NOT_FOUND
     );
 
-    // Workflow requests and gets are PHP's.
+    // PHP's drag and drop (a workflow request) gets the redirect as
+    // JSON; gets are PHP's.
     let ajax = [("__ajax__", "true"), ("order", "1")];
-    assert_eq!(
-        fallback_reason(&post(&test_db, "/portal/view/1/reorder/global/", &ajax).await),
-        "a workflow request"
+    let response = post(&test_db, "/portal/view/1/reorder/global/", &ajax).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(
+        body.contains(r#""redirect":"http:\/\/phabricator.test\/portal\/view\/1\/configure\/global\/""#),
+        "{body}"
     );
     assert_eq!(
         fallback_reason(&get(&test_db, "/portal/view/1/reorder/global/").await),

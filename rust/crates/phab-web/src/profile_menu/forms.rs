@@ -17,7 +17,7 @@
 //!
 //! Left to PHP (`421`, before writing): other item types (forms, user
 //! profile items), the form's dialog, Quicksand
-//! requests and workflow requests on portals, posts
+//! requests, posts
 //! without a valid CSRF token or which aren't edit form posts, forms with
 //! parameters, read-only installs, installs with configured menu item
 //! forms, and the validation errors PHP shows on the form (a required
@@ -361,20 +361,17 @@ async fn has_configured_forms<S: WebState>(state: &S) -> Result<bool, PageError>
 
 /// The checks of a post of the form: a form post with a valid CSRF
 /// token. Workflow posts (the form as PHP's dialog) are answered with
-/// JSON, but on portals; what their answer needs is checked before the
+/// JSON; what their answer needs is checked before the
 /// form writes.
 async fn check_post<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    engine: &Engine,
     request: &LoginRequest,
 ) -> Result<(), PageError> {
     if !workflow::is_form_post(request) {
         return Err(PageError::Fallback("requests which aren't form posts"));
     }
-    if workflow::is_quicksand(request)
-        || (workflow::is_ajax(request) && matches!(engine.owner, Owner::Portal(_)))
-    {
+    if workflow::is_quicksand(request) {
         return Err(PageError::Fallback("a workflow request"));
     }
     workflow::validate_csrf(state, viewer, request)?;
@@ -448,7 +445,7 @@ async fn respond<S: WebState>(
         })
         .into_response());
     }
-    check_post(state, viewer, engine, &request).await?;
+    check_post(state, viewer, &request).await?;
     if !request.bool("editEngine") {
         // PHP shows the form again.
         return Err(PageError::Fallback("posts which aren't edit form posts"));
