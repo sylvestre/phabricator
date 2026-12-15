@@ -172,6 +172,17 @@ EOF
   cat "$dir/env.sh"
 }
 
+# The shared stack's PHP URI (`PHABRICATOR_URI` or `PHABRICATOR_CDN_URI`):
+# its entrypoint wrote them into the `local.json` the copy starts from. The
+# copy's PHP gets the same, or its entrypoint would rewrite `local.json` while
+# the Rust service reads the old one, and their pages would name two hosts
+# (`phab-rust-1.tail153c3.ts.net` with the tailscale overlay, otherwise
+# `phabricator.test`).
+shared_uri() {
+  docker inspect phabricator-phabricator-1 --format '{{range .Config.Env}}{{println .}}{{end}}' \
+    2>/dev/null | sed -n "s/^$1=//p" | grep . || echo http://phabricator.test/
+}
+
 create() {
   local p=$1; shift
   local dump_file="" port="" build=1
@@ -231,8 +242,8 @@ create() {
     -e MYSQL_PORT=3306 -e MYSQL_HOST=phabdb -e MYSQL_USER=root -e MYSQL_PASS=password \
     -e BUGZILLA_AUTOMATION_API_KEY=8G4ly8JkxbypZgh5XrdiHWExVEjPq5S3HvMBll1K \
     -e BUGZILLA_AUTOMATION_USER=phab-bot@bmo.tld \
-    -e PHABRICATOR_URI=http://phab-rust-1.tail153c3.ts.net/ \
-    -e PHABRICATOR_CDN_URI=http://phab-rust-1.tail153c3.ts.net/ \
+    -e "PHABRICATOR_URI=$(shared_uri PHABRICATOR_URI)" \
+    -e "PHABRICATOR_CDN_URI=$(shared_uri PHABRICATOR_CDN_URI)" \
     -e BUGZILLA_URL=http://bmo.test -e RISK_ANALYSIS_VERSION=v0.6.0 \
     -e REPOSITORY_LOCAL_PATH=/repo -e TMPDIR=/tmp \
     -e COMPOSER_VENDOR_DIR=/app/phabricator/externals/extensions \
