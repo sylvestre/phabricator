@@ -5046,3 +5046,14 @@ output stopped short while another ajax run shared a copy, rerun alone: 69 / 20 
 78 / 54 / 0).
 
 Commits: `75f06353da` (typeaheads, keyboard shortcuts, policy dialogs, project details, home).
+
+## 2026-12-22 (coordinator): the merged tree verified on copies, the dev stack rebuilt
+
+At `c7b75556e8` (the Differential follow-up and People/Harbormaster merged), `parity-all.sh` over the 161 corpora on three fresh copies of the dev stack:
+
+| Corpora | same | left to PHP | DIFFERENT | scenarios |
+|---|---|---|---|---|
+| `writes/` | 846 | 107 | 0 | 953 |
+| `web-writes/` | 1043 | 433 | 0 | 1476 |
+
+Verdicts == scenarios in both. The dev stack was rebuilt at the same commit (cookie fix included). Every Conduit method is still served by Rust (`shadow: null`). `phab-replay` of every read corpus gave alice 976 same / 112 answered 421 / 0 different, and admin 988 / 100 / 0, unchanged from 2026-12-21. Projects, transactions, home and settings were merged after this run.
