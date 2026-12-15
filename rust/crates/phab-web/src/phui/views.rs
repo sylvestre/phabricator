@@ -1334,8 +1334,34 @@ pub(crate) fn property_list_view(
     property_list_view_html(resources, &properties, stacked)
 }
 
+/// [`property_list()`] followed by a text part (`addTextContent()`, the
+/// blocks of custom fields), HTML rendered by `text` after the properties.
+pub(crate) fn property_list_with_text(
+    resources: &mut Resources,
+    properties: &[(&str, String)],
+    text: impl FnOnce(&mut Resources) -> String,
+) -> String {
+    let properties: Vec<(String, String)> = properties
+        .iter()
+        .map(|(key, value)| (escape(key), value.clone()))
+        .collect();
+    let container = property_container(resources, &properties, false);
+    let text = div("phui-property-list-text-content", &text(resources));
+    div("phui-property-list-section", &format!("{container}{text}"))
+}
+
 /// [`property_list_view()`] whose labels are HTML too.
 pub(crate) fn property_list_view_html(
+    resources: &mut Resources,
+    properties: &[(String, String)],
+    stacked: bool,
+) -> String {
+    let container = property_container(resources, properties, stacked);
+    div("phui-property-list-section", &container)
+}
+
+/// The property part of a `PHUIPropertyListView` (`renderPropertyPart()`).
+fn property_container(
     resources: &mut Resources,
     properties: &[(String, String)],
     stacked: bool,
@@ -1367,10 +1393,7 @@ pub(crate) fn property_list_view_html(
         },
         &list,
     );
-    div(
-        "phui-property-list-section",
-        &div("phui-property-list-container grouped", &wrap),
-    )
+    div("phui-property-list-container grouped", &wrap)
 }
 
 /// `PHUIInfoView` with one severity and children.
