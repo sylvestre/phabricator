@@ -4931,3 +4931,65 @@ scenarios; the DIFFERENT is the known `herald-actions` race, rerun alone: 48 / 0
 
 Commits: `a633ca4a92` (view state), `e813d450d5` (highlight), `bd063eabb0` (Attach, multipart),
 `955178d926` (saved queries), `cdffd3e272` (drafts, accept for others).
+
+## 2026-12-22 (Projects, transactions, home and settings)
+
+What the most used requests of projects, transactions, home, typeahead, policy and help still
+left to PHP, now Rust's, byte for byte (read-only: none of them writes):
+
+- **Typeahead** (`datasource.rs`): the subscribers of every edit form and of Herald's actions
+  (`PhabricatorMetaMTAMailableDatasource`), Herald's users or projects
+  (`PhabricatorProjectOrUserDatasource`), and the search forms' users and subscribers with the
+  results of the `viewer()` and `members()` functions (`PhabricatorPeopleUserFunctionDatasource`,
+  `PhabricatorMetaMTAMailableFunctionDatasource`, `PhabricatorProjectMembersDatasource`,
+  `PhabricatorViewerDatasource`; unique results sort first, as `getSortKey()` does). Names with
+  uppercase Latin or Cyrillic letters are lowercased as `mb_convert_case()` does (they all went
+  to PHP: the dev stack has some); other uppercase letters, typed functions (`members(...`),
+  browsing, away users and pages PHP would query again (a full page thinned by the phase filter)
+  go to PHP. New corpus `parity/ajax/typeaheads.json` (83).
+- **Keyboard shortcuts** (`system/help.rs`): the dialog `JX.KeyboardShortcut` opens with "?"
+  (a workflow post of the page's shortcuts), and in the Phabricator style the dialog as a page;
+  the vertical `PHUITabGroupView` (`phui::layout::vertical_tab_group()`: its menu renders in the
+  table before the group's tag, so its metadata comes first, unlike the horizontal one's).
+  Shortcuts which aren't JSON (PHP's 400) or of unusual types go to PHP. The route becomes
+  **Rust**. New corpus `parity/ajax/keyboard-shortcuts.json` (5).
+- **Policy dialogs** (`system/policy.rs`): projects (their special rules for viewing and
+  joining, the object section with the project's icon), and the dialog of PHP's workflow
+  requests (the policy links of the headers) for applications, revisions and projects.
+  Subprojects and milestones (the parent's extended policy), object policies, projects the
+  viewer can't see and the refusals of workflow requests go to PHP. New corpus
+  `parity/ajax/policy-dialogs.json` (22).
+- **Change details of project descriptions** (`/transactions/detail/PHID-XACT-PROJ-.../`,
+  `project_manage::description_edit()`): the `core:customfield` transactions of
+  `std:project:internal:description`, as pages and dialogs. New corpus
+  `parity/ajax/project-details.json` (5).
+- **Home** (`home_page.rs`): a pinned dashboard as the home menu's default item (personal or
+  global) renders as its item's page (`profile_menu::phabricator::item_page_with_classes()`,
+  `phabricator-home` at `/`, not at `/home/`); checked with a dashboard pinned for alice on a
+  copy (`/`, `/home/`, `/home/menu/view/901/` the same as PHP's).
+
+Still PHP's: the header search's typeahead (`PhabricatorSearchDatasource`: applications,
+repositories, symbols and monograms of every object type), the "External Accounts" settings
+panel (the BMO OAuth provider refreshes tokens as it renders), the global default settings
+(`/settings/builtin/global/`), removed comments (PHP's 400) and comments of other objects than
+revisions (the dev stack has none), and Workboards, which aren't in this tree.
+
+Checks: `ajax-compare.py` over the four new corpora as alice and admin (typeaheads 80 / 3 / 0 as
+alice; policy dialogs 18 / 4 / 0 as alice, 21 / 1 / 0 as admin; keyboard shortcuts 3 / 2 / 0;
+project details 2 / 3 / 0 as alice, the projects she can't see going to PHP) and over every
+other `parity/ajax/*.json`: no difference (`remarkup-previews` showed 2 once, 0 on its rerun:
+the known cache-order flake; `dashboard-panels` and `file-detach` need seeds the copies lack).
+`page-compare.py --style phabricator` over the help pages, the project description details,
+the project policy pages, the home pages with a pinned dashboard and the default page list: the
+same as PHP's or left to PHP, except the known D9115 emoji of the copy's data. Tests of
+`phab-web` (613) with MySQL; `cargo +nightly fmt --check` and workspace clippy `-D warnings`
+clean; `test-nginx-routing.sh` 421 ok. `PORT_INVENTORY.md`: `/help/keyboardshortcut/` becomes
+**Rust** (web routes 70 / – / 240 / 6 / 56, 372). `SECURITY_REVIEW.md`: "Ajouts du 22
+décembre" (projets, transactions, accueil et réglages).
+
+`parity-all.sh fab80 fab81 fab82` (every corpus): `parity/writes/` 845 / 108 / 0 (953
+scenarios), `parity/web-writes/` 939 / 464 / 0 (1403), verdicts == scenarios (8 corpora whose
+output stopped short while another ajax run shared a copy, rerun alone: 69 / 20 / 0 and
+78 / 54 / 0).
+
+Commits: `75f06353da` (typeaheads, keyboard shortcuts, policy dialogs, project details, home).
