@@ -4709,3 +4709,9 @@ passed; `cargo +nightly fmt --check` and workspace clippy `-D warnings` clean.
 `parity-all.sh fab70 fab71 fab72` (fresh copies, every corpus): `parity/writes/` 846 / 107 / 0
 (953 scenarios), `parity/web-writes/` 758 / 388 / 0 (1146), verdicts == scenarios, no rerun
 needed.
+
+## 2026-12-21 (coordinator): the merged tree verified on copies
+
+- Every corpus over 85aee2c233 (transactions and edit engines, dashboards and portals, the revision page's stacks, commits, builds and deleted comments merged since the last combined run), on three tmpfs copies with `parity-all.sh`:
+  - `parity/writes/`: 846 same / 107 left to PHP / 0 DIFFERENT (953 scenarios, verdicts == scenarios);
+  - `parity/web-writes/`: 848 / 409 / 0 (1257 scenarios, verdicts == scenarios).
