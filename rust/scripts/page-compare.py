@@ -22,7 +22,9 @@ so they must be PHP's page byte for byte, CSRF tokens aside; a page Rust hands
 to PHP (421) is reported as PHP's. The brand of the main menu differs by
 design (Rust's pages show Fabrique's logo and name, so users can tell which
 side drew a page): the `phabricator-main-menu-brand` link is replaced by the
-same placeholder on both sides before comparing, and only it.
+same placeholder on both sides before comparing, and only it. The
+`Set-Cookie` headers of both answers are compared too, in their order,
+their expiry dates normalized.
 
 The default list is checked as alice. `--viewer-pages <name>` compares the
 pages listed for another viewer instead (`VIEWER_PAGES`): the revision pages
@@ -765,6 +767,10 @@ def split_response(raw):
     return status, head, body.decode("utf-8", errors="replace")
 
 
+# The expiry dates of cookies, which move with the time of the answer.
+COOKIE_DATE = re.compile(r"expires=[^;]+")
+
+
 def fetch_phabricator(path, phsid, rust):
     """The page and whether Rust drew it, in the default style."""
     headers = ["-b", f"phsid={phsid}" + ("; phab_ui=rust" if rust else "")]
@@ -781,6 +787,10 @@ def fetch_phabricator(path, phsid, rust):
         location = next((line.split(":", 1)[1].strip() for line in head.split("\r\n")
                          if line.lower().startswith("location:")), None)
         body = f"Location: {location}\n{body}"
+    cookies = [COOKIE_DATE.sub("expires=<date>", line.split(":", 1)[1].strip())
+               for line in head.split("\r\n") if line.lower().startswith("set-cookie:")]
+    if cookies:
+        body = "".join(f"Set-Cookie: {cookie}\n" for cookie in cookies) + body
     return status, body, served
 
 

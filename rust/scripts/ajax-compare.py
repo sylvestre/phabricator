@@ -23,7 +23,9 @@ container). A `421` from Rust is reported `left to PHP`. These requests
 don't write. Their CSRF tokens (the forms of the lightbox's comment panel,
 `/conduit/login/`'s dialog, `/login/refresh/`'s token) are compared as
 `page-compare.py` compares them: as placeholders, since each answer salts
-its own.
+its own. The `Set-Cookie` headers of both answers are compared too, in
+their order, as `web-write-parity.py` compares them (expiry dates
+normalized).
 """
 
 import argparse
@@ -74,25 +76,40 @@ def body(scenario, phsid):
     return urllib.parse.urlencode(fields)
 
 
+def split(raw, phsid):
+    """The status, the body and the normalized `Set-Cookie` headers of
+    what `curl -D -` printed."""
+    head, _, body = raw.partition(b"\r\n\r\n")
+    while body.startswith(b"HTTP/"):
+        head, _, body = body.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").splitlines()
+    status = int(lines[0].split()[1]) if lines and " " in lines[0] else 0
+    return (status, body.decode("utf-8", "replace"),
+            WWP.set_cookies(lines, {phsid}))
+
+
 def php(path, data, phsid):
     done = subprocess.run(
-        ["curl", "-s", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
+        ["curl", "-s", "-D", "-", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
          "-b", f"phsid={phsid}", "--data", data, STACK + path],
-        capture_output=True, text=True, errors="replace")
-    return done.stdout
+        capture_output=True)
+    _, body, cookies = split(done.stdout, phsid)
+    return body, cookies
 
 
 def rust(path, data, phsid):
-    """The body, or None for a 421 (wget fails on any error status)."""
+    """The body and cookies, or None for a 421 or another error status
+    (which `wget` reported as failures before)."""
     done = subprocess.run(
-        ["docker", "exec", NGINX, "wget", "-qO-",
-         "--header", f"Cookie: phsid={phsid}; phab_ui=rust",
-         "--header", "Host: phabricator.test",
-         "--post-data", data, RUST_URL + path],
-        capture_output=True, text=True, errors="replace")
-    if done.returncode != 0:
+        ["docker", "exec", NGINX, "curl", "-s", "-D", "-",
+         "-H", f"Cookie: phsid={phsid}; phab_ui=rust",
+         "-H", "Host: phabricator.test",
+         "--data", data, RUST_URL + path],
+        capture_output=True)
+    status, body, cookies = split(done.stdout, phsid)
+    if done.returncode != 0 or not 200 <= status < 400:
         return None
-    return done.stdout
+    return body, cookies
 
 
 def main():
@@ -118,16 +135,17 @@ def main():
                     actual = rust(url, data, args.phsid)
                 if actual is None:
                     verdict = "left to PHP"
-                elif WWP.CSRF_TOKEN.sub("CSRF", actual) == WWP.CSRF_TOKEN.sub(
-                        "CSRF", expected):
+                elif (WWP.CSRF_TOKEN.sub("CSRF", actual[0])
+                      == WWP.CSRF_TOKEN.sub("CSRF", expected[0])
+                      and actual[1] == expected[1]):
                     verdict = "same"
                 else:
                     verdict = "DIFFERENT"
                 totals[verdict] += 1
                 print(f"{verdict:12} {scenario['name']}")
                 if verdict == "DIFFERENT" and args.show:
-                    print(f"    php:  {expected[:2000]}")
-                    print(f"    rust: {actual[:2000]}")
+                    print(f"    php:  {expected[1]} {expected[0][:2000]}")
+                    print(f"    rust: {actual[1]} {actual[0][:2000]}")
     print(", ".join(f"{count} {verdict}" for verdict, count in totals.items()))
     sys.exit(1 if totals["DIFFERENT"] else 0)
 
