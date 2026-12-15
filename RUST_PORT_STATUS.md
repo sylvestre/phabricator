@@ -4984,3 +4984,54 @@ DIFFERENT (953, verdicts == scenarios), `parity/web-writes/` 997 / 418 / 0 (1415
 scenarios). `cargo test -p phab-web -p phab-app-people -p phab-app-harbormaster` with MySQL (646
 passed), workspace clippy `-D warnings`, `cargo +nightly fmt --check`, `test-nginx-routing.sh` (414
 ok). PORT_INVENTORY totals: web routes 69 Rust / 242 partial / 5 ported, not routed / 56 not ported.
+
+## 2026-12-22 (Files, Diffusion, dashboards and portals)
+
+The Files, Diffusion (Git) and Dashboards routes `PORT_INVENTORY.md` listed as partial or not
+routed, the most used first, each step committed once its tests and comparisons showed no
+difference:
+
+- **Files' dialogs answer `JX.Workflow`** (`files/delete.rs`, `files/curtain.rs`): deleting a file
+  (PHP's dialog, its `appendChild()` of the escaped sentence, the post's redirect JSON; posts which
+  aren't form posts show the dialog) and "Referenced Files" in a workflow. The attach dialog
+  (`/file/ui/curtain/attach/<object>/<file>/`, ported, not routed before) is routed in nginx with
+  the opt-in: the question and its confirmation with `appendRemarkup()`'s `(WARNING)` and
+  `(IMPORTANT)` blocks, as workflow dialogs and Phabricator-style pages; the confirmed post
+  (attaching through the object's editor) goes to PHP before writing.
+- **The file edit form and the upload form in the Phabricator style** (`files/edit.rs`,
+  `files/upload.rs`): PHP's pages byte for byte (the edit engine's "Configure Form" with its
+  documentation only, the name, the alternate text, the view policy with the subscribers' object
+  policy, the subscribers' tokenizer; the upload form's file control marked Required, the view
+  policy of new files, the drag and drop instructions and the global upload target shown if
+  supported). Uploads themselves are unchanged: anything Rust doesn't write exactly (storage rows,
+  chunks) stays PHP's.
+- **Every management panel of a Git repository in the Phabricator style** (`diffusion/manage.rs`):
+  Basics (the state and the working copy's status as `PHUIStatusListView`s, "Updates OK" in the
+  viewer's zone, the description's `PHUIRemarkupView`, the panel's own action list with its
+  dividers and workflows), URIs (the observed notice, each URI's status, I/O and display) and the
+  History of repositories without transactions. The modern Basics gains PHP's "Repository Active"
+  item. `phui::views::curtain_with_list_id()`.
+- **The dialogs choosing a panel** (`dashboards/adjust.rs`, `dashboards/tabs.rs`): adding a panel to
+  a dashboard's column (the instructions, then PHP's panel tokenizer marked Required) and adding a
+  tab to a tab panel, as workflow dialogs and Phabricator-style pages; their posts were Rust's
+  already. `phui::form::Control::Required`.
+
+Corpora: `parity/web-writes/files.json` (+11 delete and attach scenarios: 24 same / 14 left to PHP),
+new `parity/ajax/file-attach.json` (11: 7 / 4), `dashboard-workflows.json` (45: 40 / 5, 5 new).
+`page-compare.py --style phabricator` as admin and alice: the attach pages, the curtain list,
+`/file/delete/`, `/file/edit/` (subscribers, no-one and object policies), `/file/upload/`, and
+`/diffusion/2/manage/{,basics,uris,history,policies,storage}` with R2 active and inactive: same.
+`SECURITY_REVIEW.md`: Ajouts du 22 décembre (Files, Diffusion, tableaux de bord), mainly the
+routing of the attach dialog.
+
+Still left to PHP: the confirmed attach post, new repositories, raw working-copy errors and the
+History of repositories with transactions, repository edits touching daemons or the working copy,
+the panel dialogs' errors, file forms with query parameters, and every write Rust doesn't
+reproduce exactly.
+
+Verified on fresh copies `fab40`, `fab41`, `fab42` (dump of the shared stack of 2026-12-15):
+`parity-all.sh` over every corpus (161): `parity/writes/` 846 same / 107 left to PHP / 0
+DIFFERENT (953, verdicts == scenarios), `parity/web-writes/` 1058 / 434 / 0 (1492, verdicts ==
+scenarios). `cargo test -p phab-web` with MySQL (611 passed), workspace clippy `-D warnings`,
+`cargo +nightly fmt --check`, `test-nginx-routing.sh` (416 ok). PORT_INVENTORY totals: web routes
+69 Rust / 243 partial / 4 ported, not routed / 56 not ported (372); Conduit unchanged.
