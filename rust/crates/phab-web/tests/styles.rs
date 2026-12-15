@@ -6612,6 +6612,32 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // The dialogs choosing a panel: for a column of the dashboard, and
+    // for a tab of the tab panel.
+    assert_page_contains(
+        &test_db,
+        "/dashboard/adjust/add/?contextPHID=PHID-DSHB-team&columnKey=right",
+        &[
+            "<title>Add Panel</title>",
+            r#"<input type="hidden" name="panelKey" data-sigil="aphront-dialog-application-input" />"#,
+            r#"<div class="aphront-form-instructions"><div class="phabricator-remarkup"><p>Choose a panel to add to this dashboard:</p></div></div>"#,
+            r#"<label class="aphront-form-label" for="UQ0_0">Panel<span class="aphront-form-error aphront-form-required">Required</span></label><span class="aphront-form-error aphront-form-required">Required</span>"#,
+            r#"<input name="panelPHIDs" class="jx-tokenizer-input""#,
+            "&quot;limit&quot;:1",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/dashboard/panel/tabs/5/add/?after=0",
+        &[
+            "<title>Choose Dashboard Panel</title>",
+            r#"<input type="hidden" name="after" value="0" data-sigil="aphront-dialog-application-input" />"#,
+            r#"<label class="aphront-form-label" for="UQ0_0">Panel</label><div class="aphront-form-input">"#,
+            r#"<input name="panelPHID" class="jx-tokenizer-input""#,
+        ],
+    )
+    .await;
     // A portal's dashboard item, its default page.
     test_db
         .execute(

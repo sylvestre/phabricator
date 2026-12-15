@@ -9,19 +9,19 @@
 //! replay of a post Rust leaves to PHP is PHP's. The move is the Ajax
 //! request of the dashboard's drag and drop: any request with a valid CSRF
 //! token (`validateCSRF()`), answered with an empty Ajax response. The
-//! arrange mode opens the dialogs with `JX.Workflow`: the remove dialog
-//! and both posts are answered with PHP's JSON ([`super::dialogs`]), and
-//! the remove dialog is PHP's page in the Phabricator style.
+//! arrange mode opens the dialogs with `JX.Workflow`: both dialogs (the
+//! add dialog with PHP's panel tokenizer, [`panel_chooser`]) and both posts
+//! are answered with PHP's JSON ([`super::dialogs`]), and the dialogs are
+//! PHP's pages in the Phabricator style.
 //!
 //! Left to PHP (`421`, before writing): dashboards the viewer can see but
-//! not edit (PHP's policy exception), the add dialog itself in PHP's
-//! markup (its tokenizer), workflow requests which end in a 404, invalid
+//! not edit (PHP's policy exception), workflow requests which end in a 404, invalid
 //! CSRF tokens, Quicksand requests, the add dialog's errors (no panel, a
 //! panel the viewer can't see), moves without a panel or a column (which
 //! PHP fails on), and every edit the editor leaves to PHP (edits without
 //! effect...).
 //!
-//! The Rust add dialog has no tokenizer: a panel monogram typed in its
+//! The modern add dialog has no tokenizer: a panel monogram typed in its
 //! `rust.panel` input shows the dialog again with that panel chosen.
 
 use std::sync::Arc;
@@ -49,6 +49,44 @@ use crate::shell::Shell;
 use crate::state::WebState;
 use crate::viewer::WebUser;
 use crate::{project_edit, workflow};
+
+/// The form of PHP's dialogs choosing a panel (`appendForm()`): the
+/// instructions (the add dialog's, which marks the tokenizer "Required"),
+/// then the tokenizer of one panel (`PhabricatorDashboardPanelDatasource`)
+/// named `field`.
+pub(super) fn panel_chooser(
+    viewer: &WebUser,
+    field: &str,
+    instructions: Option<&str>,
+) -> crate::phui::views::LazyHtml {
+    use crate::phui::form::Control;
+
+    let user_name = viewer.user.user_name.clone();
+    let tokenizer = Control::EditTokenizer {
+        label: "Panel".to_owned(),
+        name: field.to_owned(),
+        datasource: "PhabricatorDashboardPanelDatasource".to_owned(),
+        placeholder: "Type a panel name...".to_owned(),
+        tokens: Vec::new(),
+        limit: Some(1),
+        initial: Vec::new(),
+    };
+    let controls = match instructions {
+        Some(text) => vec![
+            Control::Instructions(format!("<p>{}</p>", escape(text))),
+            Control::Required(Box::new(tokenizer)),
+        ],
+        None => vec![tokenizer],
+    };
+    let remarkup = instructions.is_some();
+    crate::phui::views::LazyHtml(Arc::new(move |resources| {
+        if remarkup {
+            // `PHUIRemarkupView` of the instructions.
+            resources.require("phabricator-remarkup-css");
+        }
+        crate::phui::form::layout_view(resources, &user_name, &controls)
+    }))
+}
 
 /// The dialog choosing a panel, as a page.
 #[derive(Template)]
@@ -424,8 +462,25 @@ async fn adjust_as<S: WebState>(
                 return dialogs::redirect(state, viewer, request, &done).await;
             }
             if dialogs::is_php_markup(request) {
-                // PHP's dialog, with its tokenizer.
-                return Err(PageError::Fallback("the dialog choosing a panel"));
+                let dialog = Dialog {
+                    hidden: vec![
+                        dialogs::hidden("contextPHID", Some(dashboard.phid.as_str())),
+                        dialogs::hidden("panelKey", None),
+                        dialogs::hidden("columnKey", column_key),
+                    ],
+                    width_form: true,
+                    children: Some(panel_chooser(
+                        viewer,
+                        "panelPHIDs",
+                        Some("Choose a panel to add to this dashboard:"),
+                    )),
+                    submit: Some("Add Panel".to_owned()),
+                    ..dialogs::new_dialog(request, "Add Panel", done.clone())
+                };
+                return dialogs::answer(state, viewer, request, &dialog, || {
+                    crate::fallback_response("the dialog choosing a panel")
+                })
+                .await;
             }
             let chooser = Chooser {
                 title: "Add Panel",
