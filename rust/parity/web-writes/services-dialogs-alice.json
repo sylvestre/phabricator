@@ -1,0 +1,100 @@
+[
+ {
+  "name": "web: alice opens the highlighting chooser (workflow)",
+  "path": "/services/highlight/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice opens the highlighting chooser on Python (workflow)",
+  "path": "/services/highlight/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "highlight": "python"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice opens the highlighting chooser on an unknown language (workflow)",
+  "path": "/services/highlight/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "highlight": "<cobol>"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice opens the document engine chooser (workflow)",
+  "path": "/services/viewas/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice opens the document engine chooser with options (workflow)",
+  "path": "/services/viewas/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "options": "source,hexdump",
+   "engine": "hexdump"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice opens the highlighting chooser (GET)",
+  "path": "/services/highlight/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice opens the highlighting chooser on C++ (GET)",
+  "path": "/services/highlight/?highlight=cpp",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice opens the document engine chooser (GET)",
+  "path": "/services/viewas/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice opens the document engine chooser with options (GET)",
+  "path": "/services/viewas/?options=image,source&engine=source",
+  "method": "GET",
+  "fields": {}
+ }
+]
