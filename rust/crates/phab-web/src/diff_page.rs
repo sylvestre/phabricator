@@ -13,9 +13,10 @@
 //! In the Phabricator style, the diff page is PHP's: the properties box
 //! with the form, the table of contents and the changesets' placeholders
 //! (the revision page's, `revision_view::contents`), which load later from
-//! `/differential/changeset/`. Diffs with buildables (their coverage and
-//! builds), moved or copied files, more than 100 files and query strings
-//! but `?revisionID=` go to PHP.
+//! `/differential/changeset/`. Files moved or copied within their
+//! directory show their old name under the new one. Diffs with buildables
+//! (their coverage and builds), other moves and copies, more than 100
+//! files and query strings but `?revisionID=` go to PHP.
 
 use std::sync::Arc;
 
@@ -403,7 +404,7 @@ async fn phabricator_page<S: WebState>(
     if has_buildable(state, diff).await? {
         return Err(PageError::Fallback("diffs with buildables"));
     }
-    let changesets = contents::load_changesets(state, diff.id).await?;
+    let changesets = contents::load_changesets_with_moves(state, diff.id).await?;
     if changesets.len() > 100 {
         return Err(PageError::Fallback("large diffs"));
     }
