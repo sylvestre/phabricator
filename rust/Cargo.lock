@@ -1952,6 +1952,8 @@ dependencies = [
 name = "phab-app-search"
 version = "0.1.0"
 dependencies = [
+ "flate2",
+ "phab-conduit",
  "phab-core",
  "phab-db",
  "phab-remarkup",
@@ -2189,6 +2191,7 @@ dependencies = [
  "hex",
  "jiff",
  "md-5",
+ "pcre2",
  "phab-app-config",
  "phab-app-dashboard",
  "phab-app-differential",
@@ -2203,6 +2206,7 @@ dependencies = [
  "phab-app-phid",
  "phab-app-policy",
  "phab-app-project",
+ "phab-app-search",
  "phab-app-settings",
  "phab-auth",
  "phab-conduit",

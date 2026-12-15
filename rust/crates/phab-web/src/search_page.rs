@@ -103,6 +103,19 @@ impl Engine<'_> {
         items
     }
 
+    /// The side navigation of a saved query's page, with "Advanced
+    /// Search" selected (`selectFilter('query/<key>', 'query/advanced')`).
+    pub(crate) fn navigation_advanced(&self) -> Vec<ListItem> {
+        let mut items = self.navigation(None);
+        let advanced = format!("{}query/advanced/", self.base);
+        for item in &mut items {
+            if item.href.as_deref() == Some(advanced.as_str()) {
+                item.view.classes.push("phui-list-item-selected".to_owned());
+            }
+        }
+        items
+    }
+
     /// Whether the viewer, or everyone, pinned a query of the engine.
     pub(crate) async fn has_pinned_queries<S: WebState>(
         &self,
@@ -285,11 +298,22 @@ impl Frame {
     }
 }
 
+/// What differs on the page of a saved query (`/<app>/query/<key>/` of a
+/// `search_savedquery` row) and with an offset pager.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Saved {
+    /// The saved query's key: the page is titled by the caller ("Advanced
+    /// Search"), its form shows, and "Advanced Search" is selected.
+    pub(crate) key: Option<String>,
+    /// `PHUIPagerView`'s links, when it shows: label, URI and whether it
+    /// is the current page.
+    pub(crate) offset_pager: Option<Vec<(String, String, bool)>>,
+}
+
 /// Renders the page of `query` with `resources`, in which the engine
 /// rendered what PHP renders before the page (`renderResultList()`).
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "the request, the engine and what it rendered, in PHP's order"
 )]
 pub(crate) fn render<S: WebState>(
@@ -299,8 +323,38 @@ pub(crate) fn render<S: WebState>(
     path: &str,
     engine: &Engine<'_>,
     frame: &Frame,
+    resources: Resources,
+    query: Query<'_>,
+) -> Result<Response, PageError> {
+    render_saved(
+        state,
+        viewer,
+        headers,
+        path,
+        engine,
+        frame,
+        resources,
+        query,
+        Saved::default(),
+    )
+}
+
+/// [`render`] of a saved query or with an offset pager.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "the request, the engine and what it rendered, in PHP's order"
+)]
+pub(crate) fn render_saved<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    engine: &Engine<'_>,
+    frame: &Frame,
     mut resources: Resources,
     query: Query<'_>,
+    saved: Saved,
 ) -> Result<Response, PageError> {
     let Query {
         key,
@@ -314,6 +368,7 @@ pub(crate) fn render<S: WebState>(
         pager,
         new_user,
     } = query;
+    let query_key = saved.key.clone().unwrap_or_else(|| key.to_owned());
     // "Use Results" (`newBuiltinUseActions()`).
     let mut use_actions = Vec::new();
     if frame.can_use_dashboards && engine.can_use_in_panel && !new_user {
@@ -322,7 +377,7 @@ pub(crate) fn render<S: WebState>(
             workflow: true,
             ..Action::link(
                 "Add to Dashboard",
-                format!("/dashboard/panel/install/{}/{key}/", engine.class),
+                format!("/dashboard/panel/install/{}/{query_key}/", engine.class),
             )
         });
     }
@@ -363,8 +418,11 @@ pub(crate) fn render<S: WebState>(
         ShowHide {
             show: "Edit Query".to_owned(),
             hide: "Hide Query".to_owned(),
-            href: format!("{}query/advanced/?query={key}", engine.application_uri),
-            open: false,
+            href: format!(
+                "{}query/advanced/?query={query_key}",
+                engine.application_uri
+            ),
+            open: saved.key.is_some(),
         },
         Box::new(move |resources: &mut Resources| {
             form::form_view(resources, &csrf_token, &user_name, path, &controls)
@@ -398,6 +456,30 @@ pub(crate) fn render<S: WebState>(
                 .render(&mut resources),
             );
         }
+        let pager = crate::phui::div("phui-pager-view", &buttons);
+        body.push_str(&crate::phui::div(
+            "phui-box phui-box-grey application-search-pager",
+            &pager,
+        ));
+    }
+    if let Some(links) = saved.offset_pager {
+        // `PHUIPagerView` in a grey `PHUIBoxView`.
+        resources.require("phui-pager-css");
+        let mut buttons = String::new();
+        for (label, href, current) in links {
+            // Without an icon, `iconFirst` is unset: "icon-last"; the
+            // link's class is empty but for the current page.
+            let button = Button {
+                text: Some(label),
+                color: Some("grey"),
+                icon_last: true,
+                ..Button::link(href)
+            }
+            .class("mml")
+            .class(if current { "current" } else { "" });
+            buttons.push_str(&button.render(&mut resources));
+        }
+        resources.require("phui-box-css");
         let pager = crate::phui::div("phui-pager-view", &buttons);
         body.push_str(&crate::phui::div(
             "phui-box phui-box-grey application-search-pager",
@@ -447,7 +529,11 @@ pub(crate) fn render<S: WebState>(
         .collect(),
         crumbs_border: true,
         nav: Some(SideNav {
-            items: engine.navigation(Some(key)),
+            items: if saved.key.is_some() {
+                engine.navigation_advanced()
+            } else {
+                engine.navigation(Some(key))
+            },
             profile_menu: false,
         }),
         application_menu,

@@ -142,6 +142,11 @@ pub(crate) enum Control {
     Submit {
         value: String,
     },
+    /// `AphrontFormSubmitControl` with a button (`addButton()`).
+    SubmitButton {
+        value: String,
+        button: Box<Button>,
+    },
     /// `AphrontFormSubmitControl` with a cancel button (`addCancelButton()`).
     SubmitCancel {
         value: String,
@@ -340,6 +345,7 @@ impl Control {
             | Self::File { label, .. }
             | Self::TextArea { label, .. } => Some(label),
             Self::Submit { .. }
+            | Self::SubmitButton { .. }
             | Self::SubmitCancel { .. }
             | Self::SubmitCancelText { .. }
             | Self::Handles { .. }
@@ -369,9 +375,10 @@ impl Control {
                 "aphront-form-control-checkbox"
             }
             Self::Date { .. } => "aphront-form-control-date",
-            Self::Submit { .. } | Self::SubmitCancel { .. } | Self::SubmitCancelText { .. } => {
-                "aphront-form-control-submit"
-            }
+            Self::Submit { .. }
+            | Self::SubmitButton { .. }
+            | Self::SubmitCancel { .. }
+            | Self::SubmitCancelText { .. } => "aphront-form-control-submit",
         }
     }
 
@@ -1009,6 +1016,19 @@ impl Control {
                     .with("disabled", A::Null),
                 Some(&escape(value)),
             ),
+            Self::SubmitButton { value, button } => {
+                let submit = javelin_tag(
+                    resources,
+                    "button",
+                    Attrs::new()
+                        .with("type", "submit")
+                        .with("name", "__submit__")
+                        .with("sigil", A::Null)
+                        .with("disabled", A::Null),
+                    Some(&escape(value)),
+                );
+                format!("{submit}{}", button.render(resources))
+            }
         }
     }
 

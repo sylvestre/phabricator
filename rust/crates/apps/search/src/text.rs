@@ -37,7 +37,7 @@ pub fn lowercase(text: &str) -> Result<String, Unsupported> {
 
 /// `\s` with PHP's `u` flag (PCRE2's `UTF` and `UCP`): Unicode white
 /// space.
-fn is_unicode_space(character: char) -> Result<bool, Unsupported> {
+pub(crate) fn is_unicode_space(character: char) -> Result<bool, Unsupported> {
     if character == MONGOLIAN_VOWEL_SEPARATOR {
         return Err(Unsupported("text with U+180E"));
     }
@@ -221,6 +221,13 @@ fn apply_stemmer(token: &[u8]) -> Vec<u8> {
     stem
 }
 
+/// `PhutilSearchStemmer::stemToken()`: the stem of a lowercased token.
+pub fn stem_token(token: &str) -> Result<String, Unsupported> {
+    let lowered = lowercase(token)?;
+    String::from_utf8(apply_stemmer(lowered.as_bytes()))
+        .map_err(|_| Unsupported("a stem which is not UTF-8"))
+}
+
 /// `PhutilSearchStemmer::stemCorpus()`: the stems of the distinct words of
 /// three bytes or more, separated by spaces.
 pub fn stem_corpus(corpus: &str) -> Result<String, Unsupported> {
@@ -254,10 +261,25 @@ pub fn stem_corpus(corpus: &str) -> Result<String, Unsupported> {
 /// three-character ngrams of each word, padded with a space on each side,
 /// in the order `ksort()` leaves them.
 pub fn term_ngrams(text: &str) -> Result<Vec<String>, Unsupported> {
+    ngrams(text, true)
+}
+
+/// `PhabricatorSearchNgramEngine::getSubstringNgramsFromString()`: the
+/// same without the padding.
+pub fn substring_ngrams(text: &str) -> Result<Vec<String>, Unsupported> {
+    ngrams(text, false)
+}
+
+/// `getNgramsFromString()`.
+fn ngrams(text: &str, as_term: bool) -> Result<Vec<String>, Unsupported> {
     let lowered = lowercase(text)?;
     let mut tokens: Vec<String> = Vec::new();
     for token in split_unicode_space(lowered.trim_matches(' '))? {
-        let token = format!(" {token} ");
+        let token = if as_term {
+            format!(" {token} ")
+        } else {
+            token.to_owned()
+        };
         if !tokens.contains(&token) {
             tokens.push(token);
         }

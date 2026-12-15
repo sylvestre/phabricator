@@ -9,7 +9,9 @@
 //! only knows the `mysql` engine, which is Ferret's and stores nothing
 //! itself: the `search_document*` tables are gone.
 
+pub mod compiler;
 pub mod ferret;
+pub mod fulltext;
 pub mod index;
 pub mod object;
 mod php_sort;

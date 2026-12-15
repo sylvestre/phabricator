@@ -332,7 +332,14 @@ plan, or enables the revert plan), `cluster.search` services other than
 `mysql`, and text with an uppercase character beyond ASCII (whose case
 folding by `mb_convert_case()` Rust doesn't reproduce) or not in UTF-8.
 The Porter stemmer, term corpora and ngrams are checked against PHP's own
-code by `crates/apps/search/tests/oracle/ferret.php`.
+code by `crates/apps/search/tests/oracle/ferret.php`, and the query compiler
+(`PhutilSearchQueryCompiler`) and `stemToken()` by `compiler.php`. Fulltext
+queries (`phab_app_search::fulltext`) build the Ferret engine's joins and
+conditions on the document table alone, as a subquery on the object's PHID
+(`object_condition()`, `search_condition()` for the `query` constraint of
+`*.search` methods) or with the relevance (`ranked()`, the results pages of
+`/search/query/<key>/`); a change to PHP's `buildFerret*Clause()` methods
+must be mirrored there.
 
 `HarbormasterBuildWorker` and `HarbormasterTargetWorker` run the build
 engine (`crates/apps/harbormaster/src/engine`) for builds of diffs'

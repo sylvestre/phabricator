@@ -14,6 +14,7 @@ pub(crate) mod conduit_tokens;
 pub(crate) mod config;
 pub(crate) mod daemon_logs;
 pub(crate) mod daemons;
+pub(crate) mod fulltext;
 pub(crate) mod help;
 pub(crate) mod home;
 pub(crate) mod mail;
@@ -356,6 +357,7 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             "/search/",
             read_only(search::search::<S>).post(search::search_post::<S>),
         )
+        .route("/search/query/{key}/", read_only(fulltext::query::<S>))
         .route("/object/{name}/", read_only(object::redirect::<S>))
         .route("/readonly/{reason}/", read_only(readonly::show::<S>))
         .route("/services/encoding/", routing::any(services::encoding::<S>))

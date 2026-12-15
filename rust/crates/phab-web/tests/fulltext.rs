@@ -1,0 +1,351 @@
+//! The results of fulltext searches (`/search/query/<key>/`), in the
+//! Phabricator style, against a test database: the ranking, the policy
+//! filtering of the results and what goes to PHP.
+
+use std::sync::Arc;
+
+use axum::body::{self, Body};
+use axum::http::{Request, StatusCode, header};
+use axum::response::Response;
+use phab_app_search::ferret::{self, Document};
+use phab_app_search::object::Kind;
+use phab_core::{Config, hash};
+use phab_db::Database;
+use phab_db::testing::TestDatabase;
+use phab_web::{FALLBACK_HEADER, WebState};
+use tower::ServiceExt;
+
+const NOW: i64 = 1_700_000_000;
+const DIGEST_KEY_HEX: &str = "00112233445566778899aabbccddeeff";
+const ALICE: &str = "phsid=alice-token; phab_ui=rust";
+const BOB: &str = "phsid=bob-token; phab_ui=rust";
+/// The base URI, which the profile image cache versions depend on.
+const BASE: &str = "http://phab-rust-1.tail153c3.ts.net/";
+/// The cached profile image of a user without one, for [`BASE`].
+const IMAGE: &str = "WjGBis3NO3aU,http://phab-rust-1.tail153c3.ts.net/res/default/profile.png";
+
+struct State {
+    database: Database,
+    config: Config,
+    remarkup: phab_remarkup::Engine,
+}
+
+impl WebState for State {
+    fn database(&self) -> &Database {
+        &self.database
+    }
+
+    fn config(&self) -> &Config {
+        &self.config
+    }
+
+    fn now(&self) -> i64 {
+        NOW
+    }
+
+    fn remarkup(&self) -> &phab_remarkup::Engine {
+        &self.remarkup
+    }
+
+    fn php(&self) -> Option<&phab_web::php::PhpConduit> {
+        None
+    }
+}
+
+fn session_key(token: &str) -> String {
+    hash::hmac_sha256(token.as_bytes(), &hex::decode(DIGEST_KEY_HEX).unwrap()).unwrap()
+}
+
+/// Indexes the revision `phid` with its title, as the indexer does.
+async fn index(test_db: &TestDatabase, phid: &str, title: &str, modified: i64) {
+    let corpus = ferret::build(&[("titl".to_owned(), title.to_owned())]).unwrap();
+    let document = Document {
+        object_phid: phid.to_owned(),
+        is_closed: false,
+        epoch_created: 1,
+        epoch_modified: modified,
+        author_phid: Some("PHID-USER-alice".to_owned()),
+        owner_phid: None,
+    };
+    ferret::write(
+        test_db.database(),
+        Kind::Revision.ferret(),
+        &document,
+        &corpus,
+    )
+    .await
+    .unwrap();
+}
+
+/// The favicons PHP cached on the development stack, whose base URI the
+/// tests use: the digest of each size and its file.
+const FAVICONS: [(&str, &str); 5] = [
+    (
+        "rlz5Kl3aNWTG",
+        "aarjkklqvchw7j3fmdon/PHID-FILE-ukuptf7mu2d7ojvfle53",
+    ),
+    (
+        "4YJAagoVgHnE",
+        "65kh2v6u2hhwx7dbdljs/PHID-FILE-ngpu4n5ecsrgqt7bthn7",
+    ),
+    (
+        "HOwbjDXUTk8Z",
+        "vqrfn3sb3hrxsnm4g22h/PHID-FILE-zdqkg6q7k62kvc4favop",
+    ),
+    (
+        "wAK4LaieqDA3",
+        "q2glasthlaewivizfmzz/PHID-FILE-4t2j45ojvgpjlhvg2qvf",
+    ),
+    (
+        "oQN1m8g4aPca",
+        "ujylftwqntenhqjwru4c/PHID-FILE-4namtmkuazl6ee44a4ws",
+    ),
+];
+
+/// alice and bob, with the caches PHP fills for their pages; three
+/// revisions, one only bob sees; saved queries.
+async fn setup() -> Option<TestDatabase> {
+    let test_db = TestDatabase::create(&[
+        "user",
+        "auth",
+        "feed",
+        "differential",
+        "project",
+        "policy",
+        "spaces",
+        "repository",
+        "file",
+        "search",
+        "dashboard",
+        "calendar",
+        "application",
+        "config",
+        "cache",
+        "conduit",
+        "metamta",
+        "harbormaster",
+        "herald",
+        "worker",
+        "daemon",
+    ])
+    .await?;
+    let favicons = FAVICONS
+        .iter()
+        .map(|(digest, file)| {
+            let key = format!("phabricator:favicon(oHV60zx87RP0,{digest},8)");
+            format!(
+                "('{}', '{key}', 'raw', '{BASE}file/data/{file}/favicon', 1, NULL)",
+                hash::digest_for_index(key.as_bytes())
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user (phid, userName, realName, dateCreated, dateModified, \
+               conduitCertificate, isSystemAgent, isDisabled, isAdmin, isEmailVerified, isApproved, \
+               accountSecret, isEnrolledInMultiFactor, isMailingList, availabilityCache, \
+               availabilityCacheTTL) VALUES \
+             ('PHID-USER-alice', 'alice', 'Alice', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0, \
+               '{{\"until\":null}}', {ttl}), \
+             ('PHID-USER-bob', 'bob', 'Bob', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0, \
+               '{{\"until\":null}}', {ttl}); \
+             INSERT INTO `{{ns}}_cache`.cache_general (cacheKeyHash, cacheKey, cacheFormat, \
+               cacheData, cacheCreated, cacheExpires) VALUES {favicons}; \
+             INSERT INTO `{{ns}}_user`.user_cache (userPHID, cacheIndex, cacheKey, cacheData, \
+               cacheType) VALUES \
+             ('PHID-USER-alice', 'y_FPXujT93U3', 'user.profile.image.uri.v1', '{IMAGE}', \
+               'user.profile'), \
+             ('PHID-USER-bob', 'y_FPXujT93U3', 'user.profile.image.uri.v1', '{IMAGE}', \
+               'user.profile'), \
+             ('PHID-USER-alice', '{count_index}', 'user.notification.count.v1', '0', \
+               'user.notification.count'), \
+             ('PHID-USER-bob', '{count_index}', 'user.notification.count.v1', '0', \
+               'user.notification.count'); \
+             INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, dateModified) \
+             VALUES ('session.digest', '{DIGEST_KEY_HEX}', 1, 1), ('csrf', '6b3379', 1, 1); \
+             INSERT INTO `{{ns}}_user`.phabricator_session \
+               (userPHID, type, sessionKey, sessionStart, sessionExpires, phid, isPartial) VALUES \
+             ('PHID-USER-alice', 'web', '{alice}', 1, {expires}, 'PHID-SSSN-1', 0), \
+             ('PHID-USER-bob', 'web', '{bob}', 1, {expires}, 'PHID-SSSN-2', 0); \
+             INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (1, 'Make the tab padding configurable', 'PHID-DREV-1', 'needs-review', '', '', \
+               'PHID-USER-alice', 1, 1, '{{}}', 'k', 'users', 'users', NULL, '{{}}', 'PHID-DIFF-1'), \
+             (2, 'Secret tab work', 'PHID-DREV-2', 'needs-review', '', '', \
+               'PHID-USER-bob', 1, 1, '{{}}', 'k', 'PHID-USER-bob', 'PHID-USER-bob', NULL, '{{}}', \
+               'PHID-DIFF-2'), \
+             (3, 'Use the padding <variable>', 'PHID-DREV-3', 'published', '', '', \
+               'PHID-USER-alice', 1, 1, '{{}}', 'k', 'users', 'users', NULL, '{{}}', \
+               'PHID-DIFF-3'); \
+             INSERT INTO `{{ns}}_search`.search_savedquery (engineClassName, parameters, \
+               dateCreated, dateModified, queryKey) VALUES \
+             ('PhabricatorSearchApplicationSearchEngine', '{{\"query\":\"tab\"}}', 1, 1, 'tab000000001'), \
+             ('PhabricatorSearchApplicationSearchEngine', '{{\"query\":\"padding\"}}', 1, 1, 'pad000000001'), \
+             ('PhabricatorSearchApplicationSearchEngine', '{{\"query\":\"nothing\"}}', 1, 1, 'non000000001'), \
+             ('PhabricatorSearchApplicationSearchEngine', '{{\"query\":\"what:ever\"}}', 1, 1, 'err000000001')",
+            alice = session_key("alice-token"),
+            bob = session_key("bob-token"),
+            expires = NOW + 29 * 86_400,
+            ttl = NOW + 86_400,
+            count_index = hash::digest_for_index(b"user.notification.count.v1"),
+        ))
+        .await;
+    index(
+        &test_db,
+        "PHID-DREV-1",
+        "Make the tab padding configurable",
+        10,
+    )
+    .await;
+    index(&test_db, "PHID-DREV-2", "Secret tab work", 20).await;
+    index(&test_db, "PHID-DREV-3", "Use the padding <variable>", 30).await;
+    Some(test_db)
+}
+
+async fn get(test_db: &TestDatabase, path: &str, cookie: &str) -> Response {
+    let mut config = Config::default();
+    config.push_layer(
+        "test",
+        serde_json::Map::from_iter([
+            ("phabricator.base-uri".to_owned(), serde_json::json!(BASE)),
+            (
+                "security.alternate-file-domain".to_owned(),
+                serde_json::json!(BASE),
+            ),
+            ("phabricator.timezone".to_owned(), serde_json::json!("UTC")),
+        ]),
+    );
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    phab_web::router::<State>()
+        .with_state(state)
+        .oneshot(
+            Request::get(path)
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+/// The page at `path`, which Rust must draw.
+async fn page(test_db: &TestDatabase, path: &str, cookie: &str) -> String {
+    let response = get(test_db, path, cookie).await;
+    let status = response.status();
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|reason| reason.to_str().unwrap().to_owned());
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK, "{path}: {reason:?}");
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+async fn fallback_reason(test_db: &TestDatabase, path: &str, cookie: &str) -> String {
+    let response = get(test_db, path, cookie).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    response.headers()[FALLBACK_HEADER]
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// The titles of the results, in order.
+fn results(page: &str) -> Vec<&str> {
+    page.split("class=\"phui-oi-link\" title=\"")
+        .skip(1)
+        .map(|rest| &rest[..rest.find('"').unwrap()])
+        .collect()
+}
+
+async fn results_are_filtered_by_policy(test_db: &TestDatabase) {
+    let alice = page(test_db, "/search/query/tab000000001/", ALICE).await;
+    assert_eq!(
+        results(&alice),
+        ["D1: Make the tab padding configurable"],
+        "{alice}"
+    );
+    assert!(alice.contains("D1: Make the <strong>tab</strong> padding configurable</a>"));
+    assert!(
+        alice.contains("<title>Query: Advanced Search</title>"),
+        "{alice}"
+    );
+    assert!(alice.contains("Searched For: "));
+    assert!(!alice.contains("Secret"));
+
+    // bob sees his revision; same rank, the latest modified first.
+    let bob = page(test_db, "/search/query/tab000000001/", BOB).await;
+    assert_eq!(
+        results(&bob),
+        [
+            "D2: Secret tab work",
+            "D1: Make the tab padding configurable"
+        ]
+    );
+}
+
+async fn results_are_ranked_and_escaped(test_db: &TestDatabase) {
+    let padding = page(test_db, "/search/query/pad000000001/", ALICE).await;
+    assert_eq!(
+        results(&padding),
+        [
+            "D3: Use the padding &lt;variable&gt;",
+            "D1: Make the tab padding configurable"
+        ],
+        "{padding}"
+    );
+    assert!(padding.contains("D3: Use the <strong>padding</strong> &lt;variable&gt;</a>"));
+    // The published revision is closed.
+    assert!(padding.contains(
+        "<li class=\"phui-oi phui-oi-with-attrs phui-oi-no-bar phui-oi-disabled phui-oi-standard\""
+    ));
+    assert!(padding.contains("<span class=\"phui-oi-attribute-spacer\">·</span>Closed</li>"));
+
+    let none = page(test_db, "/search/query/non000000001/", ALICE).await;
+    assert!(none.contains("No results found for this query."), "{none}");
+    let all = page(test_db, "/search/query/all/", ALICE).await;
+    assert_eq!(results(&all).len(), 2, "{all}");
+    assert!(all.contains("<title>Query: All Documents</title>"));
+}
+
+async fn other_requests_go_to_php(test_db: &TestDatabase) {
+    assert_eq!(
+        fallback_reason(test_db, "/search/query/err000000001/", ALICE).await,
+        "a query PHP's compiler rejects"
+    );
+    assert_eq!(
+        fallback_reason(
+            test_db,
+            "/search/query/tab000000001/",
+            "phsid=alice-token; phab_ui=rust; phab_style=modern"
+        )
+        .await,
+        "fulltext results in the modern style"
+    );
+    assert_eq!(
+        fallback_reason(test_db, "/search/query/advanced/", ALICE).await,
+        "the fulltext search form"
+    );
+    let response = get(test_db, "/search/query/missing00001/", ALICE).await;
+    assert_ne!(response.status(), StatusCode::OK);
+}
+
+/// One set of databases for every check.
+#[tokio::test]
+async fn fulltext_results() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    results_are_filtered_by_policy(&test_db).await;
+    results_are_ranked_and_escaped(&test_db).await;
+    other_requests_go_to_php(&test_db).await;
+    test_db.drop_databases().await;
+}
