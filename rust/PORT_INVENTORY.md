@@ -601,8 +601,8 @@ Error pages (2026-12-11): on every route Rust serves, PHP's 404 page (`Aphront40
 
 | Route | Controller | Port | Note |
 |---|---|---|---|
-| `/mail/[query/{queryKey}/]` | `PhabricatorMetaMTAMailListController` | partial | the builtin queries (Inbox: recipient edges; Outbox: actor), filtered by PHP's mail policy (the `from` parameter and the recipients), subjects of sensitive mail redacted; mail to projects or lists, saved queries and more than a page go to PHP |
-| `/mail/detail/{id}/` | `PhabricatorMetaMTAMailViewController` | partial | message, headers, delivery and metadata for the sender and the recipients; mail to projects or lists, encryption reasons and routing rules go to PHP |
+| `/mail/[query/{queryKey}/]` | `PhabricatorMetaMTAMailListController` | partial | the builtin queries (Inbox: recipient edges; Outbox: actor), filtered by PHP's mail policy (the `from` parameter and the recipients), subjects of sensitive mail redacted; mail to projects or lists, saved queries and more than a page go to PHP. Phabricator style (2026-12-15, `system/mail_page.rs`): the same cases in PHP's markup |
+| `/mail/detail/{id}/` | `PhabricatorMetaMTAMailViewController` | partial | message, headers, delivery and metadata for the sender and the recipients; mail to projects or lists, encryption reasons and routing rules go to PHP. Phabricator style (2026-12-15, `system/mail_page.rs`): the same cases in PHP's markup |
 
 ### Notifications (`PhabricatorNotificationsApplication`)
 
