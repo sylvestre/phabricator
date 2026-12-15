@@ -4427,3 +4427,57 @@ Totals, a verdict for every scenario: `parity/writes/` 839 / 106 / 0 (945);
 `parity/web-writes/` 561 / 357 / 0 (918). Tests of `phab-web`, `phab-app-diffusion` and
 `phab-server` with MySQL: 675 passed; `cargo +nightly fmt --check` and clippy `-D warnings` clean;
 
+
+## 2026-12-20 (transactions and edit engines)
+
+The `/transactions/...` routes which were partial, picked by what Mozilla users and admins reach
+from PHP's pages: the dialogs of timelines, the older events of Herald rules, and the dialogs of
+the edit engines' form pages. Each step committed once its tests, page comparisons and corpora
+showed no difference:
+
+- **Transaction dialogs in workflow** (`transactions.rs`, `comment_edit.rs`): change details,
+  comment history, raw text, the edit and remove forms and custom policies (`old/`, `new/`)
+  answer the JX.Workflow requests of PHP's timelines with the dialog alone, through the shared
+  `workflow.rs` (`workflow::payload()` added for PHP's empty `AphrontAjaxResponse`). The edit
+  and remove posts of the dialogs save as before and answer `[]`. Refusals (404, policy
+  exceptions, 400) and workflow requests without Ajax go to PHP.
+- **Change details of Herald rules and forms** (`/transactions/detail/PHID-XACT-{HRUL,FORM}-…/`,
+  page and dialog): Herald rule edits, and forms' preamble (prose diff), field order and locks
+  (`PhutilJSON::encodeFormatted()`, then the prose diff); other form transactions and object
+  rules go to PHP. nginx routes the two PHID types.
+- **Older events of Herald rules** (`/transactions/showolder/PHID-HRUL-…/`, `timeline_ajax.rs`,
+  `herald/rule_page.rs`): the whole timeline without a cursor (`buildEvents()` without end
+  spacers, `phui::timeline::render_older()`); pages with an `after` cursor go to PHP.
+- **The dialogs of edit engines' forms** (`edit_engines/forms.rs`): `disable/`,
+  `defaultcreate/`, `defaultedit/`, `save/`, `sort/{create,edit}/`, `reorder/`, `lock/` and
+  `subtype/` answer PHP's workflow requests (the dialog; the form post checked by
+  `workflow::check_post()` before writing, then PHP's Ajax redirect) and render as pages in the
+  Phabricator style (crumbs Transactions › Edit Engines › the engine). The reorder and sort
+  dialogs list grippable object items (`ObjectItem.grippable`, `sigils`, `metadata`, added to
+  `phui::views`) for `editengine-reorder-fields` / `editengine-reorder-configs`; the lock dialog
+  has a select per lockable field. The fields of a form are `getFieldsForConfig()`
+  (`edit_engines/fields.rs`): the engine's fields for a new object from
+  `catalog/editengine.json` (`scripts/generate-catalogs.php editengine`, revisions, forms of
+  forms, Files, projects), then the form's locks, order and preamble. Configuration the catalog
+  doesn't describe (`differential.fields`, project custom fields and subtypes), unusual locks or
+  orders, Calendar, the field dialogs in the modern style and the refusals of workflow requests
+  go to PHP.
+
+Not ported: the form page (`view/`) and `defaults/`, which render every field's control; the
+pages of older events with a cursor and for objects other than revisions and Herald rules;
+`quote/` for other objects.
+
+Scenarios: `parity/ajax/transaction-dialogs.json` (new, 42), `show-older.json` 168 → 173,
+`editengine-dialogs.json` (new, 34) and `-alice.json` (new, 6);
+`parity/web-writes/differential-comment-edits-alice.json` 6 → 11, `editengine-forms.json` 25 → 34
+(the workflow posts), `editengine-subtype.json` 8 → 9. Page comparisons: the HRUL and FORM
+details in `CHANGE_DETAIL_PAGES`, the edit engine dialogs in `ADMIN_PAGES`, all the same as PHP's
+on a copy. `SECURITY_REVIEW.md`: "Ajouts du 20 décembre".
+
+`parity-all.sh fab50 fab51 fab52` over every corpus: `parity/writes/` 839 / 106 / 0 (945
+scenarios), `parity/web-writes/` 709 / 380 / 0 (1089 scenarios), a verdict for every scenario.
+`ajax-compare.py` on a copy: `transaction-dialogs` 37 / 5 / 0, `show-older` 155 / 18 / 0,
+`editengine-dialogs` 27 / 7 / 0, `editengine-dialogs-alice` 2 / 4 / 0. `phab-web` tests with MySQL: 578 passed; `cargo +nightly fmt --check` and
+`cargo clippy --workspace --all-targets --all-features -- -D warnings` clean;
+`test-nginx-routing.sh` all ok. `PORT_INVENTORY.md`: `disable/`, `defaultcreate/`,
+`defaultedit/` and `save/` become Rust (web routes 65 → 69 Rust, 233 → 229 partial).
