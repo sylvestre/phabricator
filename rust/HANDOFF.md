@@ -5,7 +5,7 @@ Written when the work moved to another machine. This page covers the state of th
 ## Branch and tags
 
 - `rust-port` on the `sylvestre` fork is the integration tip. Push only to `sylvestre`.
-- Every merged step has an annotated tag `fabrique-YYYYMMDD.N`. The last is `fabrique-20261215.23`. On cebu, `.21` merged `wip/webhooks-daemons-spaces`, `.22` merged `wip/mail-auth-admin` and `.23` merged `wip/conduit-write-fallbacks`. `.20` was the revision page (commits, landed transactions, Mozilla's AI box, removed comments) and the diff page's moves.
+- Every merged step has an annotated tag `fabrique-YYYYMMDD.N`. The last is `fabrique-20261216.1` (drafts with builds, merged from `wip/drafts-with-builds`). On cebu, `.21` merged `wip/webhooks-daemons-spaces`, `.22` merged `wip/mail-auth-admin` and `.23` merged `wip/conduit-write-fallbacks`. `.20` was the revision page (commits, landed transactions, Mozilla's AI box, removed comments) and the diff page's moves.
 - The commit after that tag makes the parity scripts dump with `--default-character-set=utf8mb4`. It has not been through a full parity run yet (see below).
 
 ## Verified state
@@ -24,7 +24,9 @@ Earlier state, from the old machine:
   - Each agent's own full run on its branch had 0 DIFFERENT.
   - Each merge passed `test-nginx-routing.sh` (0 non-ok) and workspace clippy `-D warnings`.
   - A full run of the merged tree was started and interrupted there (done on cebu, above).
-- **Dev stack** was rebuilt at `c7b75556e8`. Every Conduit method is served by Rust (empty `PHAB_SHADOW_METHODS`). `phab-replay` gave alice 976 ok / 112 answered 421 / 0 different, admin 988 / 100 / 0.
+- **Dev stack** rebuilt on cebu at `a6cc8fa61f` (tag `fabrique-20261216.1`), 2026-12-16, without the tailscale overlay. `phab-replay http://phabricator.test http://phab-rust:8080 rust/parity/*.json` (through the stack's proxy, `HTTP_PROXY=http://localhost:1090`, `PHAB_REPLAY_TOKEN` the user's API token): alice 978 ok / 110 answered 421 / 0 different, admin 990 / 98 / 0.
+- **Not yet verified on the merged tip:** a clean full parity run. The run of the tree at `.23` on cebu gave writes 902 / 91 / 1, web-writes 1141 / 444 / 0. Neither problem points at the code: the one DIFFERENT (`writes/herald-actions`, "Herald tags, subscribes and reviews D50") passed when rerun alone, and six mention scenarios went to PHP ("mentions of inactive users") because the copy `fab20` still had dave unapproved, left over from an earlier run that was killed mid-scenario. Always run on fresh copies. The machine then rebooted before the affected corpora could be rerun.
+- Previously, the dev stack was rebuilt at `c7b75556e8`. Every Conduit method is served by Rust (empty `PHAB_SHADOW_METHODS`). `phab-replay` gave alice 976 ok / 112 answered 421 / 0 different, admin 988 / 100 / 0.
   - Production keeps its own shadow list (DEPLOY.md). Don't change production without the user.
 - **Inventory**:
   - Web routes: 70 Rust / 242 partial / 4 ported, not routed / 56 not ported (372).
@@ -44,9 +46,10 @@ Three agents were stopped mid-work. On cebu, all three branches have `rust-port`
 
 1. ~~Full parity run of `rust-port`'s tip~~: done on cebu, 0 DIFFERENT (above).
 2. ~~Finish and merge the three WIP branches~~: done on cebu (tags .21–.23).
-3. Rebuild the dev stack at the new tip and run `phab-replay` as alice and admin.
+3. ~~Rebuild the dev stack at the new tip and run `phab-replay` as alice and admin~~: done on cebu at `a6cc8fa61f` (above). Still to do: a clean full parity run of the tip on fresh copies.
 4. Remaining areas:
-   - drafts with builds (`loadImpactfulBuilds()`);
+   - ~~drafts with builds (`loadImpactfulBuilds()`)~~: merged (`.1`). Left: `differential.revision.edit` updates with a diff that has buildables, and the diff page's buildables (both "diffs with buildables");
+   - the error pages of form posts and workflow requests: `wip/error-pages-forms`, in progress;
    - auth admin and mail;
    - the many "partial" routes' fallbacks (the 433 web-write and 107 write scenarios left to PHP).
    - `/config/` is skipped (to be replaced by a CLI).
