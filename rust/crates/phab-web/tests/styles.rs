@@ -1884,6 +1884,10 @@ async fn draft_warning(test_db: &TestDatabase) -> String {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture, each case of the warning"
+)]
 async fn the_revision_page_names_the_builds_holding_a_draft() {
     let Some(test_db) = setup().await else {
         return;

@@ -319,17 +319,17 @@ pub async fn impactful_builds(
     let builds: Vec<Build> = Query::new(request, clauses, Order::Newest).all().await?;
     let plan_phids: Vec<Phid> = builds.iter().map(|build| build.plan_phid.clone()).collect();
     let plans = plans_by_phid(request, &plan_phids).await?;
-    let mut held = Vec::new();
+    let mut holding = Vec::new();
     for build in builds {
         let hold = match plans.get(&build.plan_phid) {
             Some(plan) => Some(crate::plan::behavior(plan, "hold-drafts")?),
             None => None,
         };
         if crate::drafts::holds_drafts(&build.status, hold) {
-            held.push(build);
+            holding.push(build);
         }
     }
-    Ok(held)
+    Ok(holding)
 }
 
 /// The targets of these builds, newest first, of one generation if
