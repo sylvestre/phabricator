@@ -5373,3 +5373,14 @@ Branch `wip/drafts-with-builds`, on `rust-port` at `e880a51c82`.
   "While Building"), one and several builds waited for, a hidden plan, failures, a held draft.
 - Corpus: `parity/web-writes/drafts-with-builds-alice.json` (9 GET scenarios of D52, made a draft
   by its `sql`, with its build's status and plan changed).
+- **Fixed on the way: the diff's "Build Status" when a build's plan is hidden.** The corpus's
+  hidden-plan scenario differed on a copy: Rust drew the "Build Status" property of the diff
+  detail, PHP none. `HarbormasterUIEventListener` loads the buildable with `executeOne()`, so a
+  child query which rejects an object (the plan of a build, which the viewer can't see) raises a
+  policy exception, and the listener hides the property (PHI430). Rust now hides it when a
+  build's plan exists and the viewer can't see it. The "Unit Tests" box loads with `execute()`
+  and stays. This was there before the branch, on any revision.
+- Checked on cebu, a copy (`fab30`) from a dump of the dev database: `drafts-with-builds-alice`
+  9 / 0 / 0 (same / left to PHP / DIFFERENT) after the fix. Before it, the 18 Differential,
+  revision, Harbormaster and drafts corpora gave writes 47 / 6 / 0 and web-writes 155 / 68 / 1,
+  the one DIFFERENT being the hidden plan.
