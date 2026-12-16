@@ -1227,7 +1227,7 @@ pub(crate) async fn page<S: WebState>(
     let panels = panels(repository, &spaces);
     let selected = panel.unwrap_or("basics");
     let Some(current) = panels.iter().find(|(key, ..)| *key == selected) else {
-        return Err(PageError::NotFound);
+        return Err(PageError::NotFoundRequiring(super::CONTEXT_RESOURCES));
     };
     let storage = storage(state, repository).await?;
     if storage.service.is_some() {
@@ -1403,7 +1403,7 @@ pub(crate) async fn phabricator<S: WebState>(
     let panels = panels(repository, &spaces);
     let selected = panel.unwrap_or("basics");
     let Some(current) = panels.iter().find(|(key, ..)| *key == selected) else {
-        return Err(PageError::NotFound);
+        return Err(PageError::NotFoundRequiring(super::CONTEXT_RESOURCES));
     };
     if selected == "history" && has_transactions(state, repository).await? {
         return Err(PageError::Fallback("the repository's transactions"));

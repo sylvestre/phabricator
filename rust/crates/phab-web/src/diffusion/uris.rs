@@ -244,7 +244,7 @@ pub(crate) async fn view<S: WebState>(
     let uri = uris
         .iter()
         .find(|uri| uri.id == id)
-        .ok_or(PageError::NotFound)?;
+        .ok_or(PageError::NotFoundRequiring(super::CONTEXT_RESOURCES))?;
     if has_transactions(state, &uri.phid).await? {
         return Err(PageError::Fallback("URIs with transactions"));
     }
