@@ -9,8 +9,16 @@
 //! and [`render`], a middleware between the handlers and
 //! [`crate::style::resolve`], draws it. The service puts its state in the
 //! requests' extensions (`axum::Extension<Arc<S>>`) for it; without it,
-//! and for what the Phabricator style doesn't answer (forms, Ajax and
-//! Quicksand requests), the page goes to PHP as before.
+//! and for what the Phabricator style doesn't answer, the page goes to PHP
+//! as before.
+//!
+//! Page loads and form posts (`application/x-www-form-urlencoded`; with a
+//! valid CSRF token when they post `__form__`) get PHP's pages, Ajax and
+//! workflow requests too: PHP's 404 and 403 are pages whatever the request
+//! (in the metadata block the request names), and its policy exception is
+//! a dialog, which a workflow request gets as `{"dialog": ...}`. Quicksand
+//! requests, printable pages, other bodies and the policy exceptions of
+//! Ajax requests without a workflow (an Ajax error) stay with PHP.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -454,7 +462,91 @@ async fn user_full_name<S: WebState>(state: &S, phid: &str) -> Result<Option<Str
     }))
 }
 
+/// The largest form body [`render`] reads to find PHP's magic parameters
+/// (the service's own limit).
+const MAX_FORM_BYTES: usize = 32 * 1024 * 1024;
+
+/// How PHP answers the error of a request (`AphrontRequest`'s magic
+/// parameters, of the query and of a form's body).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RequestKind {
+    /// A page load, or a form post without `__ajax__`: the error's page.
+    Page,
+    /// `isAjax()` (with `__wflow__`, a `JX.Workflow` request): the 404 and
+    /// 403 pages are `AphrontHTMLResponse`s, the same pages as for a page
+    /// load, in the metadata block `__metablock__` names; a policy
+    /// exception's dialog is an `AphrontDialogResponse`, which
+    /// `willSendResponse()` turns into `{"dialog": ...}`, and which only
+    /// workflow requests get (`PhabricatorAjaxRequestExceptionHandler`
+    /// answers the others first).
+    Ajax { workflow: bool },
+}
+
+/// What [`render`] knows of a request before its handler consumes it.
+enum Read {
+    /// A page load or a form post, its parameters read.
+    Request(Box<crate::login::request::LoginRequest>),
+    /// A request whose error page the Phabricator style leaves to PHP.
+    Unsupported,
+}
+
+/// Reads the request [`render`] may draw an error page for, before its
+/// handler consumes it, and gives it back; or, when its body can't be
+/// read, why PHP answers it (nothing was written).
+async fn read_request(request: Request) -> Result<(Request, Read), &'static str> {
+    let new = |parts: &axum::http::request::Parts, body: &axum::body::Bytes| {
+        Read::Request(Box::new(crate::login::request::LoginRequest::new(
+            parts.method.clone(),
+            parts.uri.clone(),
+            parts.headers.clone(),
+            body,
+        )))
+    };
+    if matches!(*request.method(), Method::GET | Method::HEAD) {
+        let (parts, body) = request.into_parts();
+        let read = new(&parts, &axum::body::Bytes::new());
+        return Ok((Request::from_parts(parts, body), read));
+    }
+    let is_form = request
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/x-www-form-urlencoded"));
+    if *request.method() != Method::POST || !is_form {
+        return Ok((request, Read::Unsupported));
+    }
+    let (parts, body) = request.into_parts();
+    let Ok(body) = axum::body::to_bytes(body, MAX_FORM_BYTES).await else {
+        return Err("form bodies Rust can't read");
+    };
+    let read = new(&parts, &body);
+    Ok((
+        Request::from_parts(parts, axum::body::Body::from(body)),
+        read,
+    ))
+}
+
+/// The kind of a request ([`RequestKind`]), or why PHP answers it.
+fn request_kind(form: &crate::login::request::LoginRequest) -> Result<RequestKind, &'static str> {
+    if crate::workflow::is_quicksand(form) {
+        return Err("Quicksand requests");
+    }
+    if form.exists("__print__") || form.exists("__aural__") {
+        return Err("printable and aural pages");
+    }
+    if crate::workflow::is_ajax(form) {
+        return Ok(RequestKind::Ajax {
+            workflow: form.exists("__wflow__"),
+        });
+    }
+    Ok(RequestKind::Page)
+}
+
 /// Draws the error pages of the Phabricator style; see the module.
+///
+/// A form's body is read here, before the handler, for the magic
+/// parameters which decide the answer's kind ([`draw_for()`] checks its
+/// CSRF token).
 pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Response {
     let state = request.extensions().get::<Arc<S>>().cloned();
     let style = request
@@ -462,27 +554,27 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
         .get::<Style>()
         .copied()
         .unwrap_or_default();
-    let safe = matches!(*request.method(), Method::GET | Method::HEAD);
-    let supported = page::unsupported_request(request.uri().query()).is_none();
     let headers = request.headers().clone();
+    let (request, read) = match (&state, style) {
+        (Some(_), Style::Phabricator) => match read_request(request).await {
+            Ok(read) => read,
+            Err(reason) => return crate::fallback_response(reason),
+        },
+        _ => (request, Read::Unsupported),
+    };
     let response = next.run(request).await;
     let Some(error_page) = response.extensions().get::<ErrorPage>().cloned() else {
         return response;
     };
     // The modern error page, which `resolve()` hands to PHP in the
     // Phabricator style.
-    let Some(state) = state.filter(|_| style == Style::Phabricator && safe && supported) else {
+    let Some(state) = state else {
         return response;
     };
-    let drawn = match &error_page {
-        ErrorPage::NotFound(required) => {
-            no_controller_dialog(state.as_ref(), &headers, NOT_FOUND, required).await
-        }
-        ErrorPage::Forbidden => {
-            no_controller_dialog(state.as_ref(), &headers, FORBIDDEN, &[]).await
-        }
-        ErrorPage::Rejected(rejection) => rejected(state.as_ref(), &headers, rejection).await,
+    let Read::Request(request) = read else {
+        return response;
     };
+    let drawn = draw_for(state.as_ref(), &headers, &error_page, &request).await;
     match drawn {
         Ok(response) => response,
         // A page which can't be drawn goes to PHP, or fails.
@@ -492,6 +584,55 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
         Err(_) => crate::fallback_response("an error page for this viewer"),
+    }
+}
+
+/// The error page of a request, as PHP answers its kind.
+async fn draw_for<S: WebState>(
+    state: &S,
+    headers: &HeaderMap,
+    error_page: &ErrorPage,
+    request: &crate::login::request::LoginRequest,
+) -> Result<Response, PageError> {
+    let kind = request_kind(request).map_err(PageError::Fallback)?;
+    let viewer = WebUser::from_headers(state, headers).await?;
+    // `isFormPost()` and the high security prompt check the token, which
+    // the controller may ask before or after it finds nothing: a valid
+    // one makes the order moot. Without them, the controllers which
+    // check it anyway (`validateCSRF()`) do after their 404s and policy
+    // exceptions (the menus' reordering, the dashboards' moves), or answer
+    // 404 for an invalid token (the inline comments).
+    if request.exists("__form__") || request.exists("__hisec__") {
+        crate::workflow::validate_csrf(state, &viewer, request)?;
+    }
+    // `CelerityStaticResourceResponse` reads `__metablock__` whatever
+    // the request.
+    let block =
+        crate::hovercard::metadata_block(request.str("__metablock__").map(str::to_owned).as_ref())?;
+    match (error_page, kind) {
+        (ErrorPage::Rejected(rejection), RequestKind::Ajax { workflow: true }) => {
+            rejected_dialog(state, &viewer, request, rejection).await
+        }
+        (ErrorPage::Rejected(_), RequestKind::Ajax { workflow: false }) => Err(
+            PageError::Fallback("policy exceptions of Ajax requests (an Ajax error)"),
+        ),
+        _ => draw(state, headers, error_page, block).await,
+    }
+}
+
+/// The page of `error_page`, in metadata block `block`.
+async fn draw<S: WebState>(
+    state: &S,
+    headers: &HeaderMap,
+    error_page: &ErrorPage,
+    block: i64,
+) -> Result<Response, PageError> {
+    match error_page {
+        ErrorPage::NotFound(required) => {
+            no_controller_dialog(state, headers, NOT_FOUND, required, block).await
+        }
+        ErrorPage::Forbidden => no_controller_dialog(state, headers, FORBIDDEN, &[], block).await,
+        ErrorPage::Rejected(rejection) => rejected(state, headers, rejection, block).await,
     }
 }
 
@@ -531,6 +672,7 @@ async fn no_controller_dialog<S: WebState>(
     headers: &HeaderMap,
     shown: NoControllerDialog,
     required: &[&str],
+    block: i64,
 ) -> Result<Response, PageError> {
     let viewer = WebUser::from_headers(state, headers).await?;
     let config = state.config();
@@ -549,7 +691,7 @@ async fn no_controller_dialog<S: WebState>(
         ..Dialog::default()
     };
     let chrome = Chrome::load(state, &viewer, headers).await?;
-    let mut resources = Resources::new(0);
+    let mut resources = Resources::new(block);
     for name in required {
         resources.require(name);
     }
@@ -576,14 +718,50 @@ async fn rejected<S: WebState>(
     state: &S,
     headers: &HeaderMap,
     rejection: &Rejection,
+    block: i64,
 ) -> Result<Response, PageError> {
     let viewer = WebUser::from_headers(state, headers).await?;
+    let mut resources = Resources::new(block);
+    let dialog = rejection_dialog(state, &mut resources, rejection, "OK")?;
+    crate::revision_edit_page::application_dialog_page_in(
+        state,
+        &viewer,
+        headers,
+        (resources, &dialog),
+        (rejection.application, rejection.crumbs.clone()),
+        None,
+    )
+    .await
+}
+
+/// The policy exception's dialog to a workflow request: the dialog,
+/// whose button closes it, standalone in `{"dialog": ...}`
+/// (`willSendResponse()`).
+async fn rejected_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    form: &crate::login::request::LoginRequest,
+    rejection: &Rejection,
+) -> Result<Response, PageError> {
+    let mut resources = crate::workflow::resources(state, viewer, form).await?;
+    let dialog = rejection_dialog(state, &mut resources, rejection, "Close")?;
+    crate::workflow::dialog_in(state, viewer, form, resources, &dialog)
+}
+
+/// The dialog of `handleRequestThrowable()`, its cancel button labelled
+/// `cancel_text` ("Close" for Ajax requests), after the controller
+/// required its resources.
+fn rejection_dialog<S: WebState>(
+    state: &S,
+    resources: &mut Resources,
+    rejection: &Rejection,
+    cancel_text: &str,
+) -> Result<Dialog, PageError> {
     if state.config().truthy("phabricator.developer-mode") {
         return Err(PageError::Fallback(
             "policy exceptions in developer mode (their stack trace)",
         ));
     }
-    let mut resources = Resources::new(0);
     for name in rejection.required {
         resources.require(name);
     }
@@ -592,7 +770,7 @@ async fn rejected<S: WebState>(
     let mut details = rejection.details.clone();
     if let Some(view) = &rejection.rules {
         resources.require("phui-policy-section-view-css");
-        let rules = view.render(&mut resources)?;
+        let rules = view.render(resources)?;
         details[1] = format!("<div class=\"phui-policy-section-view-rules\">{rules}</div>");
     }
     let mut content = format!(
@@ -613,23 +791,43 @@ async fn rejected<S: WebState>(
             escape(capability_name),
         );
     }
-    let dialog = Dialog {
+    Ok(Dialog {
         title: rejection.title.clone(),
         children: Some(LazyHtml(Arc::new(move |_| content.clone()))),
         class: Some("aphront-access-dialog"),
         cancel_uri: "/".to_owned(),
-        cancel_text: "OK".to_owned(),
+        cancel_text: cancel_text.to_owned(),
         ..Dialog::default()
-    };
-    crate::revision_edit_page::application_dialog_page_in(
-        state,
-        &viewer,
-        headers,
-        (resources, &dialog),
-        (rejection.application, rejection.crumbs.clone()),
-        None,
-    )
-    .await
+    })
+}
+
+/// The style of a workflow request (Ajax or Quicksand, or `__wflow__`),
+/// whose errors [`workflow_result()`] sorts; `None` for other requests.
+pub(crate) fn workflow_style(request: &crate::login::request::LoginRequest) -> Option<Style> {
+    crate::workflow::is_workflow(request).then(|| Style::from_headers(request.headers()))
+}
+
+/// The answer to a workflow request which ends in an error: PHP's 404 and
+/// 403 pages and its policy exception's dialog, which [`render`] draws in
+/// the Phabricator style; PHP answers the other errors (its JSON, which
+/// Rust doesn't draw), and every error in the modern style. Other
+/// requests (`workflow` is `None`) keep their error pages.
+pub(crate) fn workflow_result(
+    workflow: Option<Style>,
+    result: Result<Response, PageError>,
+) -> Result<Response, PageError> {
+    match (result, workflow) {
+        (Err(error), Some(style)) => Err(match error {
+            PageError::Fallback(_) | PageError::Internal(_) => error,
+            PageError::NotFound | PageError::Forbidden | PageError::Rejected(_)
+                if style == Style::Phabricator =>
+            {
+                error
+            }
+            _ => PageError::Fallback("workflow requests PHP answers with an error"),
+        }),
+        (other, _) => other,
+    }
 }
 
 /// The answer of [`PageError::NotFound`] for a controller which required

@@ -168,23 +168,13 @@ pub(super) fn redirect_in<S: WebState>(
     Ok(request.redirect(state.config(), path))
 }
 
-/// The answer to a workflow request which ends in an error (a 404, a
-/// policy exception): PHP's JSON, which Rust doesn't draw, so PHP
-/// answers. Other requests keep their error pages.
+/// [`crate::error_pages::workflow_result()`], the request's style read
+/// before the request is consumed.
 pub(super) fn workflow_result(
-    is_workflow: bool,
+    workflow: Option<crate::style::Style>,
     result: Result<Response, PageError>,
 ) -> Result<Response, PageError> {
-    match result {
-        Err(error)
-            if is_workflow && !matches!(error, PageError::Fallback(_) | PageError::Internal(_)) =>
-        {
-            Err(PageError::Fallback(
-                "workflow requests PHP answers with an error",
-            ))
-        }
-        other => other,
-    }
+    crate::error_pages::workflow_result(workflow, result)
 }
 
 /// `newDialog()`: posted to the request's path, with a cancel button.

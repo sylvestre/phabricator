@@ -875,11 +875,12 @@ async fn workflow_dialogs_have_phps_answers() {
         .await,
         ["{\"pinned\":\"active\"}"]
     );
-    // PHP answers the errors of workflow requests.
+    // PHP's 404 page, which the error pages draw with the service's
+    // state (`tests/styles.rs`), and without it leave to PHP.
     let path = format!("/search/default/nope/{ENGINE}/");
     assert_eq!(
         fallback(&workflow(&test_db, &path, false).await),
-        Some("workflow requests PHP answers with an error")
+        Some("a page without its Phabricator style")
     );
     test_db.drop_databases().await;
 }

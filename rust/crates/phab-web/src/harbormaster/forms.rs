@@ -47,7 +47,7 @@ use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::viewer::WebUser;
-use crate::{web_edit, workflow};
+use crate::web_edit;
 
 fn current(uri: &Uri) -> &str {
     uri.path_and_query().map_or("/", |path| path.as_str())
@@ -182,9 +182,9 @@ pub(crate) async fn buildable_command<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let request = LoginRequest::new(method, uri, headers, &body);
-    let is_workflow = workflow::is_workflow(&request);
+    let workflow = crate::error_pages::workflow_style(&request);
     dialogs::workflow_result(
-        is_workflow,
+        workflow,
         buildable_command_dialog(state.as_ref(), &viewer, (&id, &command), request).await,
     )
 }
@@ -407,9 +407,9 @@ pub(crate) async fn plan_disable<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let request = LoginRequest::new(method, uri, headers, &body);
-    let is_workflow = workflow::is_workflow(&request);
+    let workflow = crate::error_pages::workflow_style(&request);
     dialogs::workflow_result(
-        is_workflow,
+        workflow,
         plan_disable_dialog(state.as_ref(), &viewer, &id, request).await,
     )
 }
@@ -738,9 +738,9 @@ pub(crate) async fn step_delete<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let request = LoginRequest::new(method, uri, headers, &body);
-    let is_workflow = workflow::is_workflow(&request);
+    let workflow = crate::error_pages::workflow_style(&request);
     dialogs::workflow_result(
-        is_workflow,
+        workflow,
         step_delete_dialog(state.as_ref(), &viewer, &id, request).await,
     )
 }
