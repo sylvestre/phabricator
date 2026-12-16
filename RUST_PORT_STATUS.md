@@ -5419,3 +5419,33 @@ corpora concerned and `policy-edit`, `diffusion-*` were run again: 0 DIFFERENT).
 2026-12-15 full run (`/tmp/parity-run-conduit2`, lost in a reboot; counts noted before it):
 501 / 197 / 0 over the same corpora. HTTP tests: `tests/styles.rs`
 (`error_pages_of_forms_and_workflows_render_in_the_phabricator_style`).
+
+## 2026-12-16: edits without effect and edits PHP refuses (branch `wip/edit-errors`)
+
+The clean run of `fabrique-20261216.2` left 45 scenarios to PHP for "edits without effect" (20)
+and "edits PHP refuses" (25).
+
+- **Edits without effect** are saved as PHP saves them where PHP's editor continues on no effect
+  (`setContinueOnNoEffect(true)`: the edit engine's form and Conduit edits, the relationship
+  dialogs, the spaces, Harbormaster plan and Diffusion management controllers, the dashboard
+  archive, tab and adjust controllers): the no-effect transactions are dropped, the object is
+  still saved (`dateModified`), and a publish task is queued without transactions. Now so in
+  spaces (a rename to the same name; archiving is always an effect, PHP compares `"0"` with `0`),
+  files, dashboards and portals, revision relationships (an empty selection is the current list
+  set again), commit edits (web and Conduit), stack edits of revisions (`parents.add` of a parent
+  already there), identities, build plans, repositories and repository URIs. Still left to PHP:
+  the panel archive dialog and the people rename, whose controllers don't continue on no effect
+  (PHP's answer is its unhandled exception page).
+- **PHP's form errors** in the Phabricator style (`PHUIObjectBoxView::setValidationException()`:
+  the errors after the header, each field's short message, "Required", "Invalid" or "Duplicate",
+  in its label and after it, the posted values kept, and no "Required" on a submitted form's
+  fields without error): a file without a name, a repository's invalid or taken callsign or
+  short name (Basics), a project renamed to another project's name. `phui::form::Control::Error`
+  and `ObjectBox::validation_errors` draw them; `phab_conduit::edit::validation_messages()` reads
+  the messages back from the Conduit error.
+- **Still left to PHP**, with the reason: validation errors PHP doesn't catch (an unknown
+  Harbormaster behavior option, a policy rule PHP refuses, a dashboard panel name too long on
+  install: PHP's unhandled exception page); forms Rust only draws in the modern style (repository
+  URIs, edit engine forms, menu items, the policy dialog), whose error pages can't be compared;
+  dashboards and panels created or renamed to nothing (no Phabricator rendering of their edit
+  forms yet).

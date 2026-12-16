@@ -4867,6 +4867,35 @@ async fn file_forms_render_in_the_phabricator_style() {
     .await;
     let response = get(&test_db, "/file/edit/6/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "edit forms with parameters");
+    // An empty name: PHP's form again, with the posted values, the error
+    // above the form and the field's short message; nothing written.
+    let token = alice_csrf_token(&test_db).await;
+    let fields = [
+        ("__csrf__", token.as_str()),
+        ("__form__", "1"),
+        ("editEngine", "true"),
+        ("name", ""),
+        ("alt", "An image"),
+        ("policy.view", "users"),
+    ];
+    let response = post(&test_db, "/file/edit/6/", &fields, None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for expected in [
+        r#"<div class="phui-info-view-body">Files must have a name.</div></div><form class="" action="/file/edit/6/" method="POST">"#,
+        r#"for="UQ0_6">Name<span class="aphront-form-error">Required</span></label><span class="aphront-form-error">Required</span>"#,
+        r#"<input type="text" name="name" value="" id="UQ0_6" />"#,
+        r#"<input type="text" name="alt" value="An image" id="UQ0_7" />"#,
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    let names = rows(
+        &test_db,
+        "SELECT name AS line FROM `{ns}_file`.file WHERE id = 6",
+    )
+    .await;
+    assert_eq!(names, ["alice.bin"]);
     assert_page_contains(
         &test_db,
         "/file/upload/",
@@ -5829,6 +5858,46 @@ async fn project_edit_forms_render_in_the_phabricator_style() {
         "{page}"
     );
     assert!(!page.contains(r#"selected="selected""#), "{page}");
+    // The hashtag of another project: PHP's form again, with the posted
+    // name, the error above the form and the field's short message;
+    // nothing written.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project_slug (projectPHID, slug, dateCreated, \
+               dateModified) VALUES ('PHID-PROJ-beta', 'beta_two', 3, 3)",
+        )
+        .await;
+    let token = alice_csrf_token(&test_db).await;
+    let fields = [
+        ("__csrf__", token.as_str()),
+        ("__form__", "1"),
+        ("editEngine", "true"),
+        ("name", "Beta Two"),
+        ("std:project:internal:description", ""),
+        ("icon", "project"),
+        ("color", "blue"),
+        ("slugs", "first"),
+        ("policy.view", "users"),
+        ("policy.edit", "users"),
+        ("policy.join", "users"),
+    ];
+    let response = post(&test_db, "/project/edit/1/", &fields, None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for expected in [
+        r#"<div class="phui-info-view-body">Project name generates the same hashtag (&quot;#beta_two&quot;) as another existing project. Choose a unique name.</div>"#,
+        r#">Name<span class="aphront-form-error">Invalid</span></label><span class="aphront-form-error">Invalid</span>"#,
+        r#"<input type="text" name="name" value="Beta Two" id="UQ0_"#,
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    let names = rows(
+        &test_db,
+        "SELECT name AS line FROM `{ns}_project`.project WHERE id = 1",
+    )
+    .await;
+    assert_eq!(names, ["Alpha <i>"]);
     test_db.drop_databases().await;
 }
 
@@ -8200,6 +8269,18 @@ async fn edit_engine_dialogs_of_posts_render_in_the_phabricator_style() {
         "{page}"
     );
     test_db.drop_databases().await;
+}
+
+/// The `line` column of `sql`'s rows (`{ns}`, the test's namespace).
+async fn rows(test_db: &TestDatabase, sql: &str) -> Vec<String> {
+    let sql = sql.replace("{ns}", test_db.database().namespace());
+    phab_db::sqlx::query(&sql)
+        .fetch_all(test_db.database().pool())
+        .await
+        .unwrap_or_else(|error| panic!("{sql}: {error}"))
+        .iter()
+        .map(|row| phab_db::rows::text(row, "line").expect("a line"))
+        .collect()
 }
 
 /// The tokens of `table`, as `<userPHID or objectPHID> <token>` lines.

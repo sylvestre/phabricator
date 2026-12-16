@@ -870,7 +870,14 @@ pub(crate) async fn edit<S: WebState>(
         return match phab_conduit::edit::validation_messages(&error) {
             Some(messages) if renames_only && style == Style::Phabricator => {
                 let refused = Some((posted_name.as_str(), messages));
-                crate::project_edit_page::render(state, &viewer, request.headers(), &project, refused).await
+                crate::project_edit_page::render(
+                    state,
+                    &viewer,
+                    request.headers(),
+                    &project,
+                    refused,
+                )
+                .await
             }
             _ => Err(method_error(error)),
         };

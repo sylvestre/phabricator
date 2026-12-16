@@ -289,11 +289,10 @@ async fn panels_and_portals_are_edited_from_the_web() {
         "edit forms with parameters"
     );
 
-    // Left to PHP: other changes, no change, missing fields, bad names.
+    // Left to PHP: other changes, missing fields, bad names.
     for (changes, reason) in [
         (vec![("text", "Hi @bob")], "texts with references"),
         (vec![("policy.edit", "admin")], "policies Rust doesn't set"),
-        (vec![], "edits without effect"),
         (vec![("name", "")], "edits PHP refuses"),
     ] {
         let response = post(&test_db, "/dashboard/panel/edit/1/", &panel_form(&changes)).await;
@@ -306,6 +305,9 @@ async fn panels_and_portals_are_edited_from_the_web() {
     )
     .await;
     assert_eq!(fallback_reason(&response), "form posts without every field");
+    // No change: saved all the same, without a transaction.
+    let response = post(&test_db, "/dashboard/panel/edit/1/", &panel_form(&[])).await;
+    assert_eq!(location(&response), "http://phabricator.test/W1");
     assert_eq!(
         transactions(&test_db, "dashboard_paneltransaction").await,
         Vec::<String>::new()
@@ -409,7 +411,11 @@ async fn panels_and_portals_are_edited_from_the_web() {
         "SELECT objectPHID AS line FROM `{ns}_worker`.worker_activetask ORDER BY id",
     )
     .await;
-    assert_eq!(tasks, ["PHID-DSHP-1", "PHID-DSHP-1", "PHID-PRTL-1"]);
+    // The panel saved without effect has its publish task too.
+    assert_eq!(
+        tasks,
+        ["PHID-DSHP-1", "PHID-DSHP-1", "PHID-DSHP-1", "PHID-PRTL-1"]
+    );
 
     test_db.drop_databases().await;
 }
@@ -1146,7 +1152,15 @@ async fn dashboards_and_tabs_are_edited_from_the_web() {
         &form("Team 2", "fa-home", "layout-mode-half-and-half"),
     )
     .await;
-    assert_eq!(fallback_reason(&response), "edits without effect");
+    // Without effect: saved all the same, without a transaction.
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/dashboard/view/1/"
+    );
+    assert_eq!(
+        transactions(&test_db, "dashboard_transaction").await.len(),
+        3
+    );
 
     // Adding a panel.
     let (status, body) = page(

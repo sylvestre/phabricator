@@ -967,50 +967,8 @@ async fn lines(test_db: &TestDatabase, sql: &str) -> Vec<String> {
         .collect()
 }
 
-async fn space_forms(test_db: &TestDatabase) {
-    test_db
-        .execute(
-            "INSERT INTO `{ns}_spaces`.spaces_namespace (id, phid, namespaceName, viewPolicy, \
-               editPolicy, isDefaultNamespace, dateCreated, dateModified, description, \
-               isArchived) VALUES \
-             (2, 'PHID-SPCE-2', 'Team', 'users', 'users', NULL, 1, 1, 'Ours.', 0)",
-        )
-        .await;
-    let form = page(test_db, "/spaces/edit/2/", ALICE).await;
-    assert!(form.contains("name=\"name\" value=\"Team\""), "{form}");
-    assert!(form.contains("<option value=\"users\" selected>All Users</option>"));
-    let unchanged = [
-        ("description", "Ours."),
-        ("viewPolicy", "users"),
-        ("editPolicy", "users"),
-    ];
-    let mut fields = vec![("name", "Team")];
-    fields.extend(unchanged);
-    let response = post_as_alice(test_db, "/spaces/edit/2/", &fields, None).await;
-    assert_eq!(fallback_reason(&response), "edits without effect");
-    let response = post_as_alice(
-        test_db,
-        "/spaces/edit/2/",
-        &[
-            ("name", "Team"),
-            ("description", "Theirs."),
-            ("viewPolicy", "users"),
-            ("editPolicy", "users"),
-        ],
-        None,
-    )
-    .await;
-    assert_eq!(fallback_reason(&response), "description and policy changes");
-    let mut fields = vec![("name", "")];
-    fields.extend(unchanged);
-    let response = post_as_alice(test_db, "/spaces/edit/2/", &fields, None).await;
-    assert_eq!(fallback_reason(&response), "names PHP refuses");
-
-    let mut fields = vec![("name", "Crew")];
-    fields.extend(unchanged);
-    let response = post_as_alice(test_db, "/spaces/edit/2/", &fields, None).await;
-    assert_eq!(response.status(), StatusCode::FOUND);
-    assert_eq!(response.headers()[header::LOCATION], "/S2");
+/// Alice archives the space S2, twice.
+async fn space_archives(test_db: &TestDatabase) {
     let response = post_as_alice(test_db, "/spaces/archive/2/", &[], None).await;
     assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(
@@ -1043,10 +1001,88 @@ async fn space_forms(test_db: &TestDatabase) {
              AND objectPHID = 'PHID-SPCE-2'",
         )
         .await,
-        ["2"]
+        ["3"]
     );
+    // Archiving an archived space: `"1" !== 1`, an effect for PHP.
     let response = post_as_alice(test_db, "/spaces/archive/2/", &[], None).await;
-    assert_eq!(fallback_reason(&response), "edits without effect");
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue) AS line \
+             FROM `{ns}_spaces`.spaces_namespacetransaction ORDER BY id DESC LIMIT 1",
+        )
+        .await,
+        ["spaces:archive \"1\" 1"]
+    );
+}
+
+async fn space_forms(test_db: &TestDatabase) {
+    // Past the tasks the daemon console's check inserted with their IDs,
+    // below those of `spaces_are_created()`.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_worker`.lisk_counter (counterName, counterValue) \
+             VALUES ('worker_activetask', 50) \
+             ON DUPLICATE KEY UPDATE counterValue = GREATEST(counterValue, 50)",
+        )
+        .await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_spaces`.spaces_namespace (id, phid, namespaceName, viewPolicy, \
+               editPolicy, isDefaultNamespace, dateCreated, dateModified, description, \
+               isArchived) VALUES \
+             (2, 'PHID-SPCE-2', 'Team', 'users', 'users', NULL, 1, 1, 'Ours.', 0)",
+        )
+        .await;
+    let form = page(test_db, "/spaces/edit/2/", ALICE).await;
+    assert!(form.contains("name=\"name\" value=\"Team\""), "{form}");
+    assert!(form.contains("<option value=\"users\" selected>All Users</option>"));
+    let unchanged = [
+        ("description", "Ours."),
+        ("viewPolicy", "users"),
+        ("editPolicy", "users"),
+    ];
+    let mut fields = vec![("name", "Team")];
+    fields.extend(unchanged);
+    // Without effect: the space is saved all the same, without a
+    // transaction, and its publish task queued.
+    let response = post_as_alice(test_db, "/spaces/edit/2/", &fields, None).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(response.headers()[header::LOCATION], "/S2");
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', namespaceName, dateModified) AS line \
+             FROM `{ns}_spaces`.spaces_namespace WHERE id = 2",
+        )
+        .await,
+        [format!("Team {NOW}")]
+    );
+    let response = post_as_alice(
+        test_db,
+        "/spaces/edit/2/",
+        &[
+            ("name", "Team"),
+            ("description", "Theirs."),
+            ("viewPolicy", "users"),
+            ("editPolicy", "users"),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "description and policy changes");
+    let mut fields = vec![("name", "")];
+    fields.extend(unchanged);
+    let response = post_as_alice(test_db, "/spaces/edit/2/", &fields, None).await;
+    assert_eq!(fallback_reason(&response), "names PHP refuses");
+
+    let mut fields = vec![("name", "Crew")];
+    fields.extend(unchanged);
+    let response = post_as_alice(test_db, "/spaces/edit/2/", &fields, None).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(response.headers()[header::LOCATION], "/S2");
+    space_archives(test_db).await;
     let dialog = page(test_db, "/spaces/activate/2/", ALICE).await;
     assert!(dialog.contains("Activate Space: Crew"), "{dialog}");
     let response = post_as_alice(test_db, "/spaces/archive/1/", &[], None).await;

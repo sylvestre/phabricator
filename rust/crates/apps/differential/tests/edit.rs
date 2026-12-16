@@ -1438,13 +1438,26 @@ async fn edits_parents_and_children() {
         edges_of(&test_db, "differential", 5).await,
         ["PHID-DREV-1 PHID-DREV-4 0", "PHID-DREV-3 PHID-DREV-1 0"]
     );
-    // Cycles, hidden revisions, the revision itself and edits without
-    // effect go to PHP.
+    // A parent D1 has already: the editor drops the edge transaction and
+    // saves the revision all the same, as it continues on no effect.
+    let Response::Envelope(Envelope {
+        error_code: None,
+        result,
+        ..
+    }) = edit(&context, stack("D1", "parents.add", &["PHID-DREV-4"])).await
+    else {
+        panic!("expected an answer");
+    };
+    assert_eq!(result["transactions"], json!([]), "{result}");
+    assert_eq!(
+        edges_of(&test_db, "differential", 5).await,
+        ["PHID-DREV-1 PHID-DREV-4 0", "PHID-DREV-3 PHID-DREV-1 0"]
+    );
+    // Cycles, hidden revisions and the revision itself go to PHP.
     for (object, kind, phid) in [
         ("D4", "parents.add", "PHID-DREV-1"),
         ("D1", "parents.add", "PHID-DREV-2"),
         ("D1", "parents.add", "PHID-DREV-1"),
-        ("D1", "parents.add", "PHID-DREV-4"),
     ] {
         assert!(
             matches!(

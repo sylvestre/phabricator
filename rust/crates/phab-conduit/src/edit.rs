@@ -271,11 +271,7 @@ pub fn validation_messages(error: &MethodError) -> Option<Vec<String>> {
         return None;
     };
     let rest = info.strip_prefix("Validation errors:")?;
-    let messages: Vec<String> = rest
-        .split("\n  - ")
-        .skip(1)
-        .map(str::to_owned)
-        .collect();
+    let messages: Vec<String> = rest.split("\n  - ").skip(1).map(str::to_owned).collect();
     (!messages.is_empty() && rest.starts_with("\n  - ")).then_some(messages)
 }
 
@@ -548,10 +544,7 @@ mod tests {
             validation_messages(&pager::core_error("Other.".to_owned())),
             None
         );
-        assert_eq!(
-            validation_messages(&MethodError::Unsupported("x")),
-            None
-        );
+        assert_eq!(validation_messages(&MethodError::Unsupported("x")), None);
     }
 
     #[test]

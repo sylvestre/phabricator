@@ -610,7 +610,9 @@ async fn render<S: WebState>(
 
 /// The controls of the Basics page: the repository's values, or those
 /// posted, each field marked with the short message of its transaction's
-/// first error (`getValidationExceptionShortMessage()`).
+/// first error (`getValidationExceptionShortMessage()`); a submitted
+/// form loses the "Required" of fields without an error
+/// (`PhabricatorEditField::renderControl()`).
 async fn basics_controls<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -621,6 +623,7 @@ async fn basics_controls<S: WebState>(
         .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
         .chunk_threshold();
     let tokens = revision_edit_page::tokens(state, viewer, &current).await?;
+    let submitted = posted.is_some();
     let (name, callsign, short_name, text, errors) = match posted {
         Some(posted) => (
             posted.name,
@@ -648,7 +651,7 @@ async fn basics_controls<S: WebState>(
                 label: "Name".to_owned(),
                 name: "name".to_owned(),
                 value: Some(name),
-                required: true,
+                required: !submitted,
                 caption: None,
             },
         ),

@@ -738,7 +738,7 @@ impl RepositoryEdit {
         let (transactions, edited, errors) = plan(request, &row, changes).await?;
         match errors.as_slice() {
             [] => {}
-            [error] => return Err(edit::validation_error(&[error.message.clone()])),
+            [error] => return Err(edit::validation_error(std::slice::from_ref(&error.message))),
             _ => return Err(unsupported("several validation errors")),
         }
         let mut transactions: Vec<Planned> = transactions

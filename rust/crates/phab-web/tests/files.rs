@@ -1128,10 +1128,28 @@ async fn edits(test_db: &TestDatabase) {
         ]
     };
 
+    // Without effect: the file is saved all the same (its row and a
+    // publish task), without a transaction.
     let response = post(fields("notes \"v1\".txt", "", "users")).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(
-        header_value(&response, FALLBACK_HEADER),
-        Some("edits without effect")
+        rows_of(
+            test_db,
+            "SELECT CONCAT(COUNT(*)) FROM `{ns}_file`.file_transaction \
+             WHERE objectPHID = 'PHID-FILE-1'"
+        )
+        .await,
+        ["0"]
+    );
+    assert_eq!(
+        rows_of(
+            test_db,
+            "SELECT CONCAT(COUNT(*)) FROM `{ns}_worker`.worker_activetask \
+             WHERE objectPHID = 'PHID-FILE-1' \
+             AND taskClass = 'PhabricatorApplicationTransactionPublishWorker'"
+        )
+        .await,
+        ["1"]
     );
     let response = post(fields("renamed.txt", "", "public")).await;
     assert_eq!(
@@ -1145,10 +1163,17 @@ async fn edits(test_db: &TestDatabase) {
         header_value(&response, FALLBACK_HEADER),
         Some("subscriber changes")
     );
+    // An empty name: PHP's form again with its error, which the
+    // Phabricator style draws (`tests/styles.rs`) and the modern style
+    // leaves to PHP; nothing written.
     let response = post(fields("", "", "users")).await;
     assert_eq!(
         header_value(&response, FALLBACK_HEADER),
         Some("edits PHP refuses")
+    );
+    assert_eq!(
+        rows_of(test_db, "SELECT name FROM `{ns}_file`.file WHERE id = 1").await,
+        ["notes \"v1\".txt"]
     );
 
     let response = post(fields("renamed.txt", "A note", "users")).await;

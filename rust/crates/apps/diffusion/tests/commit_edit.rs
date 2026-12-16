@@ -530,11 +530,6 @@ async fn leaves_the_rest_to_php() {
                 {"type": "accept", "value": true},
             ]),
         ),
-        // No effect.
-        (
-            json!(2),
-            json!([{"type": "auditors.remove", "value": [BOB]}]),
-        ),
         // Inline comments.
         (json!(2), json!([{"type": "inline", "value": {}}])),
     ] {
@@ -551,4 +546,39 @@ async fn leaves_the_rest_to_php() {
         .await,
         Vec::<String>::new()
     );
+}
+
+#[tokio::test]
+async fn saves_edits_without_effect() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    // Bob audits nothing: removing him has no effect. The editor drops the
+    // transaction and still saves the commit and queues the publish task.
+    let response = call(
+        &context,
+        json!(2),
+        json!([{"type": "auditors.remove", "value": [BOB]}]),
+    )
+    .await;
+    let Response::Envelope(Envelope {
+        error_code: None,
+        result,
+        ..
+    }) = response
+    else {
+        panic!("{response:?}");
+    };
+    assert_eq!(result["transactions"], json!([]), "{result}");
+    assert_eq!(
+        transactions(&test_db, "PHID-CMIT-two").await,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        audits(&test_db, "PHID-CMIT-two").await,
+        (Vec::new(), "none".to_owned())
+    );
+    let task = last_task(&test_db).await;
+    assert_eq!(task["objectPHID"], json!("PHID-CMIT-two"));
+    assert_eq!(task["xactionPHIDs"], json!([]));
 }

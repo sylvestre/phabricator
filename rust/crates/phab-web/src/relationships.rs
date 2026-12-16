@@ -324,7 +324,8 @@ async fn transaction<S: WebState>(
             .collect(),
         )
     };
-    let list = |list: Vec<String>| json!({"type": format!("{}.set", relationship.list), "value": list});
+    let list =
+        |list: Vec<String>| json!({"type": format!("{}.set", relationship.list), "value": list});
     if all.is_empty() {
         // PHP loads no object, and its edge transaction has no effect: the
         // editor drops it and saves the revision all the same, as the

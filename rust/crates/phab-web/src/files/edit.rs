@@ -289,6 +289,30 @@ struct FormValues {
     errors: Vec<String>,
 }
 
+/// The name's control, with the short message of its first error
+/// (`getShortMessage()`): "Required" for a missing name
+/// (`newRequiredError()`), "Invalid" for a long one.
+fn name_control(name: String, errors: &[String]) -> Control {
+    let control = Control::EditText {
+        label: "Name".to_owned(),
+        name: "name".to_owned(),
+        value: Some(name),
+        required: false,
+        caption: None,
+    };
+    match errors.first() {
+        Some(first) => {
+            let short = if first == editor::NAME_REQUIRED {
+                "Required"
+            } else {
+                "Invalid"
+            };
+            Control::Error(Box::new(control), short.to_owned())
+        }
+        None => control,
+    }
+}
+
 /// `GET /file/edit/<id>/` in the Phabricator style: PHP's form, in a box
 /// without a page header, under the Files, file and "Edit" crumbs. With
 /// validation errors, the box lists them above the form and the name's
@@ -320,28 +344,8 @@ async fn render_phabricator<S: WebState>(
         ..Button::link("#")
     }
     .dropdown_menu(&mut resources, &documentation_actions(id));
-    let name = Control::EditText {
-        label: "Name".to_owned(),
-        name: "name".to_owned(),
-        value: Some(name),
-        required: false,
-        caption: None,
-    };
-    // `getShortMessage()`: the first error's, "Required" for a missing
-    // name (`newRequiredError()`), "Invalid" for a long one.
-    let name = match errors.first() {
-        Some(first) => {
-            let short = if first == editor::NAME_REQUIRED {
-                "Required"
-            } else {
-                "Invalid"
-            };
-            Control::Error(Box::new(name), short.to_owned())
-        }
-        None => name,
-    };
     let controls = vec![
-        name,
+        name_control(name, &errors),
         Control::EditText {
             label: "Alt Text".to_owned(),
             name: "alt".to_owned(),

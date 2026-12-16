@@ -540,11 +540,20 @@ async fn the_edit_form_writes_what_changed() {
         ),
         (vec![("policy.edit", "admin")], "policy changes"),
         (vec![("icon", "nope")], "icons the form doesn't offer"),
-        (vec![("name", "Locked Team")], "edits PHP refuses"),
     ] {
         let response = post(&test_db, "/project/edit/1/", &edit_form(&changes)).await;
         assert_eq!(fallback_reason(&response), reason, "{changes:?}");
     }
+    // Another project's name: PHP's form again with its error, which the
+    // Phabricator style draws (`tests/styles.rs`) and the modern style
+    // leaves to PHP; nothing written.
+    let response = post(
+        &test_db,
+        "/project/edit/1/",
+        &edit_form(&[("name", "Locked Team")]),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "edits PHP refuses");
     let mut partial = edit_form(&[("name", "Build")]);
     partial.retain(|(key, _)| *key != "policy.join");
     let response = post(&test_db, "/project/edit/1/", &partial).await;

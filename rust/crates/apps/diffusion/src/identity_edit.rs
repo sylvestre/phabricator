@@ -134,8 +134,7 @@ pub async fn assign(
     } else {
         (Vec::new(), identity.manual.clone())
     };
-    let mut publication =
-        Publication::new(database, actor, identity.phid.clone(), planned).await?;
+    let mut publication = Publication::new(database, actor, identity.phid.clone(), planned).await?;
     publication.content_source = source;
     let effective = effective_user(manual.as_deref(), identity.automatic.as_deref());
     let now = request.now;

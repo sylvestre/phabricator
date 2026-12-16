@@ -701,17 +701,18 @@ fn old_recipients(target: &Target, actor: &str) -> (Vec<String>, Vec<String>) {
 
 /// The `core:subscribers` transaction of the implicit CC (`implicit`, the
 /// actor) and of the explicit subscriber edit, merged
-/// (`combineTransactions()`), and the subscribers after it.
+/// (`combineTransactions()`), and the subscribers after it; none without
+/// effect.
 fn plan_subscription(
     target: &Target,
     edit: Option<&ListEdit>,
     implicit: Option<&str>,
-) -> Result<(Planned, Vec<String>), MethodError> {
+) -> Option<(Planned, Vec<String>)> {
     let old = target.subscribers.clone();
     let new = new_list(&old, edit, implicit);
     let (added, removed) = (minus(&new, &old), minus(&old, &new));
     if added.is_empty() && removed.is_empty() {
-        return Err(unsupported(NO_EFFECT));
+        return None;
     }
     // The new edges are the newest, the last numbered first.
     let mut after: Vec<String> = added.iter().rev().cloned().collect();
@@ -721,7 +722,7 @@ fn plan_subscription(
         old,
         new,
     };
-    Ok((planned, after))
+    Some((planned, after))
 }
 
 /// The "has project" `core:edge` transaction, and the projects after it.
@@ -808,6 +809,15 @@ fn dropping_no_effect<T>(planned: Result<T, MethodError>) -> Result<Option<T>, M
     }
 }
 
+/// Whether authors may close their own commits (`audit.can-author-close-audit`).
+fn can_author_close(request: &ApiRequest<'_>) -> bool {
+    request
+        .context
+        .config
+        .value(CAN_AUTHOR_CLOSE)
+        .is_some_and(php::is_truthy)
+}
+
 /// Plans the edit of `target` by `changes`.
 async fn plan(
     request: &ApiRequest<'_>,
@@ -816,11 +826,7 @@ async fn plan(
     (actor, source): (String, &'static str),
 ) -> Result<Plan, MethodError> {
     let database = &request.context.database;
-    let can_author_close = request
-        .context
-        .config
-        .value(CAN_AUTHOR_CLOSE)
-        .is_some_and(php::is_truthy);
+    let can_author_close = can_author_close(request);
     let authority = authority(request, target, &actor).await?;
     let audit_actor = audits::Actor {
         phid: &actor,
@@ -849,11 +855,8 @@ async fn plan(
     // The implicit CC is unshifted, and the explicit subscriber edit merges
     // into it (`combineTransactions()`).
     if implicit
-        && let Some((planned, after)) = dropping_no_effect(plan_subscription(
-            target,
-            explicit_subscribers,
-            Some(actor.as_str()),
-        ))?
+        && let Some((planned, after)) =
+            plan_subscription(target, explicit_subscribers, Some(actor.as_str()))
     {
         head.push(planned);
         subscribers = after;
@@ -874,8 +877,7 @@ async fn plan(
                     return Err(unsupported("subscribers PHP doesn't know"));
                 }
                 if !implicit
-                    && let Some((planned, after)) =
-                        dropping_no_effect(plan_subscription(target, Some(edit), None))?
+                    && let Some((planned, after)) = plan_subscription(target, Some(edit), None)
                 {
                     head.push(planned);
                     subscribers = after;

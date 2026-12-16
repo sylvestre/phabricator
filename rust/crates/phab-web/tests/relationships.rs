@@ -389,7 +389,6 @@ async fn posts_rust_does_not_write_go_to_php() {
         .await;
     let hidden = "revisions the viewer can't see or which don't exist";
     for (fields, reason) in [
-        (vec![("phids", "")], "edits without effect"),
         (vec![("phids", "PHID-DREV-4")], hidden),
         (vec![("phids", "PHID-DREV-9")], hidden),
         (
@@ -482,4 +481,27 @@ async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Req
         axum::http::HeaderValue::from_static("phab_style=modern"),
     );
     request
+}
+
+#[tokio::test]
+async fn edits_without_effect_save_the_revision() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Nothing selected or unselected, then a parent D1 has already: PHP's
+    // editor drops the edge transaction and saves the revision anyway.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-DREV-1', 5, 'PHID-DREV-3', 1, 0), ('PHID-DREV-3', 6, 'PHID-DREV-1', 1, 0)",
+        )
+        .await;
+    for fields in [
+        vec![("phids", "")],
+        vec![("phids", "PHID-DREV-3"), ("initialPHIDs", "")],
+    ] {
+        let response = save(&test_db, PATH, &fields).await;
+        assert_eq!(response.status(), StatusCode::FOUND, "{fields:?}");
+    }
+    assert_eq!(edge_transactions(&test_db).await, Vec::<String>::new());
 }

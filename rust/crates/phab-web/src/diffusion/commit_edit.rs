@@ -184,7 +184,12 @@ fn transactions(current: &Lists, posted: &Lists) -> Result<Vec<Value>, PageError
         }
     }
     // An edit without effect still saves the commit and publishes the
-    // edit: the editor does so for an empty list too.
+    // edit (the editor continues on no effect): the subscribers set to
+    // themselves, a transaction the editor drops, as the form's are.
+    if transactions.is_empty() {
+        let (subscribers, _) = &current[2];
+        transactions.push(json!({"type": "subscribers.set", "value": subscribers}));
+    }
     Ok(transactions)
 }
 
@@ -372,7 +377,10 @@ mod tests {
                 json!({"type": "subscribers.remove", "value": ["PHID-USER-b"]}),
             ]
         );
-        assert!(transactions(&current, &current).is_err());
+        assert_eq!(
+            transactions(&current, &current).unwrap(),
+            vec![json!({"type": "subscribers.set", "value": ["PHID-USER-b"]})]
+        );
         let both = lists([(&["PHID-USER-c"], &["PHID-USER-a"]), (&[], &[]), (&[], &[])]);
         assert!(transactions(&current, &both).is_err());
     }

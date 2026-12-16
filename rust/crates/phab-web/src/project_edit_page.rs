@@ -282,10 +282,7 @@ pub(crate) async fn render<S: WebState>(
     // The name's errors are all `newInvalidError()`s but the missing
     // name's, which edits leave to PHP.
     let (name, errors) = match refused {
-        Some((_, errors)) => (
-            Control::Error(Box::new(name), "Invalid".to_owned()),
-            errors,
-        ),
+        Some((_, errors)) => (Control::Error(Box::new(name), "Invalid".to_owned()), errors),
         None => (name, Vec::new()),
     };
     let mut controls = vec![
