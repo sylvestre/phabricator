@@ -15,9 +15,10 @@
 //! `copyTimeLimit`, once each. Left to PHP: creating repositories, the
 //! other types (policies, projects, symbols...), empty names, repositories
 //! the viewer can't see or edit (PHP raises policy exceptions),
-//! repositories served by a cluster or without a local path, edits of
-//! the web forms without effect, the validation errors of the new types,
-//! and several validation errors at once.
+//! repositories served by a cluster or without a local path, the
+//! validation errors of the new types, and several validation errors at
+//! once. An edit without effect is saved all the same, from Conduit or
+//! the web forms.
 
 use phab_app_differential::repository;
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
@@ -285,13 +286,29 @@ enum Identity {
     Slug,
 }
 
+/// A validation error of a transaction
+/// (`PhabricatorApplicationTransactionValidationError`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldError {
+    /// The transaction type, which names the field the form marks.
+    pub kind: &'static str,
+    /// `getShortMessage()`: what the field's label shows.
+    pub short: &'static str,
+    /// `getMessage()`: what the form's box lists.
+    pub message: String,
+}
+
 /// The validation error of a new callsign or short name: invalid, or the
 /// name of another repository.
 async fn identity_error(
     database: &Database,
     id: i64,
     (identity, old, new): (Identity, Option<&String>, Option<&String>),
-) -> Result<Option<String>, MethodError> {
+) -> Result<Option<FieldError>, MethodError> {
+    let kind = match identity {
+        Identity::Callsign => "repo:callsign",
+        Identity::Slug => "repo:slug",
+    };
     let Some(new) = new.filter(|new| Some(*new) != old) else {
         return Ok(None);
     };
@@ -299,13 +316,18 @@ async fn identity_error(
         Identity::Callsign => ("callsign", callsign_error(new)),
         Identity::Slug => ("repositorySlug", slug_error(new)),
     };
-    if invalid.is_some() {
-        return Ok(invalid);
+    if let Some(message) = invalid {
+        // `newInvalidError()`.
+        return Ok(Some(FieldError {
+            kind,
+            short: "Invalid",
+            message,
+        }));
     }
     if !taken(database, (column, new), id).await? {
         return Ok(None);
     }
-    Ok(Some(match identity {
+    let message = match identity {
         Identity::Callsign => format!(
             "The selected callsign (\"{new}\") is already in use by another repository. \
              Choose a unique callsign."
@@ -313,6 +335,11 @@ async fn identity_error(
         Identity::Slug => "The selected repository short name is already in use by another \
                            repository. Choose a unique short name."
             .to_owned(),
+    };
+    Ok(Some(FieldError {
+        kind,
+        short: "Duplicate",
+        message,
     }))
 }
 
@@ -546,7 +573,7 @@ async fn plan(
     request: &ApiRequest<'_>,
     row: &Row,
     changes: Vec<Change>,
-) -> Result<(Vec<Planned>, Row, Vec<String>), MethodError> {
+) -> Result<(Vec<Planned>, Row, Vec<FieldError>), MethodError> {
     let database = &request.context.database;
     let mut edited = row.clone();
     let mut transactions = Vec::new();
@@ -607,10 +634,15 @@ async fn plan(
             }
             Change::Status(status) => {
                 if !STATUSES.contains(&status.as_str()) {
-                    errors.push(format!(
-                        "Repository status \"{status}\" is not valid. Valid statuses are: {}.",
-                        STATUSES.join(", ")
-                    ));
+                    errors.push(FieldError {
+                        kind: "repo:activate",
+                        short: "Invalid",
+                        message: format!(
+                            "Repository status \"{status}\" is not valid. Valid statuses are: \
+                             {}.",
+                            STATUSES.join(", ")
+                        ),
+                    });
                 }
                 // Both statuses are truthy strings.
                 if !status.is_empty() && status != "0" {
@@ -667,6 +699,25 @@ pub async fn apply_form(
     RepositoryEdit::run(request, source, true).await
 }
 
+/// The validation errors [`apply_form()`] would raise for the same
+/// request, which the edit form shows (`setValidationException()`): what
+/// it leaves to PHP is [`MethodError::Unsupported`], as there. Nothing is
+/// written.
+///
+/// # Errors
+///
+/// As [`apply`].
+pub async fn form_errors(request: &ApiRequest<'_>) -> Result<Vec<FieldError>, MethodError> {
+    let raw = edit::raw_transactions(request)?;
+    let Some(identifier) = edit::identifier(request)? else {
+        return Err(unsupported("creating repositories"));
+    };
+    let row = load(request, identifier).await?;
+    let changes = changes(request, &raw)?;
+    let (_, _, errors) = plan(request, &row, changes).await?;
+    Ok(errors)
+}
+
 /// `diffusion.repository.edit`.
 pub struct RepositoryEdit;
 
@@ -687,7 +738,7 @@ impl RepositoryEdit {
         let (transactions, edited, errors) = plan(request, &row, changes).await?;
         match errors.as_slice() {
             [] => {}
-            [_] => return Err(edit::validation_error(&errors)),
+            [error] => return Err(edit::validation_error(&[error.message.clone()])),
             _ => return Err(unsupported("several validation errors")),
         }
         let mut transactions: Vec<Planned> = transactions
@@ -703,12 +754,9 @@ impl RepositoryEdit {
                 }
             }
         }
-        // Conduit's editor continues on no effect
-        // (`setContinueOnNoEffect()`): it saves the repository, applies the
-        // final effects and queues the publish task anyway.
-        if transactions.is_empty() && source != CONDUIT_SOURCE {
-            return Err(unsupported("edits without effect"));
-        }
+        // Conduit's editor and the web forms' continue on no effect
+        // (`setContinueOnNoEffect()`): they save the repository, apply the
+        // final effects and queue the publish task anyway.
 
         let database = &request.context.database;
         let mut publication =

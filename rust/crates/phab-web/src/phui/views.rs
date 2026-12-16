@@ -1989,6 +1989,9 @@ pub(crate) struct ObjectBox<'a> {
     pub(crate) background: Option<String>,
     /// `setInfoView()`: a `PHUIInfoView` of a severity, with text.
     pub(crate) info: Option<(&'static str, String)>,
+    /// `setValidationException()`: the messages of its errors, in a
+    /// `PHUIInfoView` of errors after the info view.
+    pub(crate) validation_errors: Vec<String>,
     pub(crate) children: Render<'a>,
     pub(crate) object_list: Option<ObjectList>,
     /// `newTailButton()`: grey buttons after the list.
@@ -2011,6 +2014,7 @@ impl ObjectBox<'_> {
             show_hide: None,
             background: None,
             info: None,
+            validation_errors: Vec::new(),
             children: Box::new(|_| String::new()),
             object_list: None,
             tail_buttons: Vec::new(),
@@ -2052,6 +2056,7 @@ impl ObjectBox<'_> {
         let show_hide = self.show_hide;
         let anchor = self.anchor;
         let info = self.info;
+        let validation_errors = self.validation_errors;
         let children = self.children;
         let object_list = self.object_list;
         let tail_buttons = self.tail_buttons;
@@ -2134,6 +2139,9 @@ impl ObjectBox<'_> {
             }
             if let Some((severity, text)) = &info {
                 content.push_str(&info_view(resources, severity, None, &escape(text)));
+            }
+            if !validation_errors.is_empty() {
+                content.push_str(&super::layout::info_errors(resources, &validation_errors));
             }
             content.push_str(&show_hide_html);
             if open && let Some(anchor) = &anchor {

@@ -23,7 +23,8 @@
 //! 404, invalid CSRF tokens, Quicksand requests, the add dialog's errors,
 //! operations without their target or on tabs which aren't maps,
 //! configurations with negative keys, and every edit the editor leaves to
-//! PHP (edits without effect...).
+//! PHP. Edits without effect are saved all the same, as PHP's editor
+//! continues on no effect.
 
 use std::sync::Arc;
 

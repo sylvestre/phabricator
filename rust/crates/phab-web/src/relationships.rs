@@ -17,7 +17,11 @@
 //! PHP's JavaScript selector, the Rust dialog lists the related revisions
 //! as checkboxes and takes monograms in its own `rust.add` input; it posts
 //! without `__form__`, which PHP answers with the dialog again, and shows a
-//! confirmation whose post is PHP's form post.
+//! confirmation whose post is PHP's form post. An edit without effect
+//! (nothing selected or unselected, or only edges the revision has
+//! already) goes to the editor all the same, which drops it and saves and
+//! publishes the revision, as PHP's editor does when it continues on no
+//! effect.
 //!
 //! In the Phabricator style, the dialog is PHP's page
 //! (`PhabricatorObjectSelectorDialog`, a resizable dialog drawn as a `div`
@@ -28,8 +32,7 @@
 //! related commits (`revision.has-commit`, which the Rust editor doesn't
 //! write), workflow (Ajax) requests, invalid CSRF tokens, PHIDs which are
 //! not revisions the viewer can see (PHP's "Invalid Relationship" dialog
-//! or policy exception), the revision itself, edits without effect, and
-//! every edit the editor leaves to PHP, which includes dependency cycles
+//! or policy exception), the revision itself, and every edit the editor leaves to PHP, which includes dependency cycles
 //! (PHP's "Circular Dependency" dialog). The selector's results with a
 //! query, which PHP finds with the Ferret fulltext engine and by object
 //! name, are left to PHP too: without one, they are the revisions the
@@ -306,8 +309,27 @@ async fn transaction<S: WebState>(
     let added = minus(&selected, &initial);
     let removed = minus(&initial, &selected);
     let all: Vec<String> = added.iter().chain(&removed).cloned().collect();
+    let database = state.database();
+    let current = || async {
+        Ok::<Vec<String>, PageError>(
+            edges::load_destination_phids(
+                database,
+                std::slice::from_ref(&revision.phid),
+                &[relationship.edge_type],
+                None,
+            )
+            .await?
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        )
+    };
+    let list = |list: Vec<String>| json!({"type": format!("{}.set", relationship.list), "value": list});
     if all.is_empty() {
-        return Err(PageError::Fallback("edits without effect"));
+        // PHP loads no object, and its edge transaction has no effect: the
+        // editor drops it and saves the revision all the same, as the
+        // list unchanged does.
+        return Ok(list(current().await?));
     }
     if !all
         .iter()
@@ -321,7 +343,6 @@ async fn transaction<S: WebState>(
     }
     // `setRaisePolicyExceptions(true)`: PHP explains a hidden one.
     let phids: Vec<Phid> = all.iter().map(|phid| Phid::new(phid.as_str())).collect();
-    let database = state.database();
     let loaded = storage::load_revisions(database, &phids).await?;
     let visible = storage::visible_revisions(
         database,
@@ -340,22 +361,10 @@ async fn transaction<S: WebState>(
             "revisions the viewer can't see or which don't exist",
         ));
     }
-    let current: Vec<String> = edges::load_destination_phids(
-        database,
-        std::slice::from_ref(&revision.phid),
-        &[relationship.edge_type],
-        None,
-    )
-    .await?
-    .iter()
-    .map(ToString::to_string)
-    .collect();
-    let list = new_list(&current, &added, &removed);
-    if list == current {
-        // PHP still saves the revision.
-        return Err(PageError::Fallback("edits without effect"));
-    }
-    Ok(json!({"type": format!("{}.set", relationship.list), "value": list}))
+    // An edge the revision has already, or a removal of one it doesn't
+    // have, has no effect: the editor drops it and saves the revision.
+    let current = current().await?;
+    Ok(list(new_list(&current, &added, &removed)))
 }
 
 /// `GET|POST /search/rel/{relationshipKey}/{sourcePHID}/`.

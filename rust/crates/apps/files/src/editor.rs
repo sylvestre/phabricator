@@ -151,13 +151,17 @@ impl Plan {
     }
 }
 
+/// The error of an empty name (`newRequiredError()`, whose short message
+/// is "Required").
+pub const NAME_REQUIRED: &str = "Files must have a name.";
+
 /// `validateTransactions()` of `file:name`.
 fn validate_name(current: &str, names: &[&str]) -> Vec<String> {
     let mut errors = Vec::new();
     // `isEmptyTextTransaction()`: the last value, or the current one.
     let last = names.last().copied().unwrap_or(current);
     if last.is_empty() {
-        errors.push("Files must have a name.".to_owned());
+        errors.push(NAME_REQUIRED.to_owned());
     }
     for name in names {
         if name.len() > NAME_LIMIT {

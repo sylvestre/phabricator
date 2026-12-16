@@ -23,13 +23,15 @@
 //! subscribers and projects. A comment subscribes its author when nothing
 //! else does (`applyImplicitCC()`). The mail and feed state is the
 //! publisher's: none for commits the repository holds
-//! (`shouldPublishRepositoryActivity()`).
+//! (`shouldPublishRepositoryActivity()`). Transactions without effect are
+//! dropped, as the engine's editor continues on no effect: an edit with
+//! nothing left still saves the commit (its audit status from its
+//! requests, `applyFinalEffects()`) and queues the publish task.
 //!
 //! Left to PHP: other identifiers, other transactions (inline comments,
 //! policies...), comments mentioning users or objects or attaching files,
 //! comments on commits whose inline comments have a draft state, auditors
-//! with an action, several transactions of a type, transactions without
-//! effect, the errors PHP raises (an action PHP refuses, auditors who are
+//! with an action, several transactions of a type, the errors PHP raises (an action PHP refuses, auditors who are
 //! the author or unknown), packages, projects with watchers or which are
 //! subprojects or milestones, and commits of other version control
 //! systems.
@@ -794,6 +796,18 @@ async fn plan_auditors(
     Ok((planned, deleted, writes))
 }
 
+/// `filterTransactions()` of an editor which continues on no effect, as
+/// the edit engine's are (Conduit's and the edit form's): a transaction
+/// without effect is dropped, and an edit of nothing left is still saved
+/// and published.
+fn dropping_no_effect<T>(planned: Result<T, MethodError>) -> Result<Option<T>, MethodError> {
+    match planned {
+        Ok(planned) => Ok(Some(planned)),
+        Err(MethodError::Unsupported(NO_EFFECT)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Plans the edit of `target` by `changes`.
 async fn plan(
     request: &ApiRequest<'_>,
@@ -834,9 +848,13 @@ async fn plan(
 
     // The implicit CC is unshifted, and the explicit subscriber edit merges
     // into it (`combineTransactions()`).
-    if implicit {
-        let (planned, after) =
-            plan_subscription(target, explicit_subscribers, Some(actor.as_str()))?;
+    if implicit
+        && let Some((planned, after)) = dropping_no_effect(plan_subscription(
+            target,
+            explicit_subscribers,
+            Some(actor.as_str()),
+        ))?
+    {
         head.push(planned);
         subscribers = after;
     }
@@ -855,22 +873,27 @@ async fn plan(
                 if edit.operation != Operation::Remove && !all_valid(request, &edit.phids).await? {
                     return Err(unsupported("subscribers PHP doesn't know"));
                 }
-                if !implicit {
-                    let (planned, after) = plan_subscription(target, Some(edit), None)?;
+                if !implicit
+                    && let Some((planned, after)) =
+                        dropping_no_effect(plan_subscription(target, Some(edit), None))?
+                {
                     head.push(planned);
                     subscribers = after;
                 }
             }
             Change::Projects(edit) => {
-                let (planned, after) = plan_projects(request, target, edit).await?;
-                head.push(planned);
-                projects = after;
+                let planned = plan_projects(request, target, edit).await;
+                if let Some((planned, after)) = dropping_no_effect(planned)? {
+                    head.push(planned);
+                    projects = after;
+                }
             }
             Change::Auditors(edit) => {
-                let (planned, deleted, writes) =
-                    plan_auditors(request, target, edit, can_author_close).await?;
-                head.push(planned);
-                (deleted_audits, audit_writes) = (deleted, writes);
+                let planned = plan_auditors(request, target, edit, can_author_close).await;
+                if let Some((planned, deleted, writes)) = dropping_no_effect(planned)? {
+                    head.push(planned);
+                    (deleted_audits, audit_writes) = (deleted, writes);
+                }
             }
             Change::Action(action) => {
                 if !audits::is_allowed(*action, &audit_actor, &target.audits, &internal_status) {

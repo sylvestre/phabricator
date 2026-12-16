@@ -3149,8 +3149,13 @@ async fn plan_links(
     wanted: &Wanted,
     revision: &Revision,
 ) -> Result<Vec<Link>, MethodError> {
+    // Parents or children the revision has already have no effect: the
+    // editor drops them as it continues on no effect.
     let stack = match &wanted.stack {
-        Some((edge_type, edit)) => Some(stack::plan(request, revision, *edge_type, edit).await?),
+        Some((edge_type, edit)) => {
+            let planned = stack::plan(request, revision, *edge_type, edit).await;
+            drop_no_effect((request, wanted.continues), revision, planned).await?
+        }
         None => None,
     };
     // expandCustomRemarkupBlockTransactions(): the dependencies, then the
@@ -3164,7 +3169,7 @@ async fn plan_links(
         .collect::<Vec<_>>()
         .join("\n\n");
     // combineTransactions() would merge the dependencies into the parents.
-    if stack.is_some() && !dependencies::depends_on(&corpus).is_empty() {
+    if wanted.stack.is_some() && !dependencies::depends_on(&corpus).is_empty() {
         return Err(MethodError::Unsupported("parents and dependencies"));
     }
     let (dependency, mut unmentionable) = dependencies::plan(request, revision, &corpus).await?;

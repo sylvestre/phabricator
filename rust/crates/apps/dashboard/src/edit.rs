@@ -13,12 +13,14 @@
 //! tabs of a tab panel (`tabs.tabs`). As the web forms do
 //! (`setContinueOnNoEffect()`), the transactions without effect are
 //! dropped: PHP compares the values with `!==`, so the order of keys
-//! matters.
+//! matters. An edit with none left is still saved and published, but for
+//! archiving panels, whose controller doesn't continue on no effect.
 //!
 //! Ported edit types: `name`. Left to PHP: creating panels and portals,
 //! the other types (policies, projects, the fields of panel types), panels
 //! and portals the viewer can't see or edit (PHP raises policy
-//! exceptions), and edits without effect.
+//! exceptions), and panels archived or activated again (PHP raises its
+//! no-effect exception).
 
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
@@ -665,8 +667,8 @@ async fn check_added_panels(
 /// # Errors
 ///
 /// [`MethodError::Unsupported`], before anything is written, for what
-/// is left to PHP (objects the viewer can't see or edit, edits without
-/// effect), and PHP's validation errors.
+/// is left to PHP (objects the viewer can't see or edit, panels archived
+/// or activated again), and PHP's validation errors.
 pub async fn apply(
     request: &ApiRequest<'_>,
     target: Target,
@@ -1105,18 +1107,24 @@ pub async fn install_query_panel(
 }
 
 /// Writes `change` on `object`: its transactions with an effect, as
-/// `setContinueOnNoEffect()` keeps them.
+/// `setContinueOnNoEffect()` keeps them, and the object even when none
+/// is left.
 async fn write(
     request: &ApiRequest<'_>,
     (kind, object): (&Kind, Edited),
     change: Change,
     (actor, source): (String, &'static str),
 ) -> Result<Value, MethodError> {
+    // `PhabricatorDashboardPanelArchiveController`'s editor doesn't
+    // continue on no effect: PHP raises its exception.
+    let continues = !matches!(change, Change::PanelArchived(_));
     let planned: Vec<_> = plan(kind, &object, change)?
         .into_iter()
         .filter(|(planned, ..)| !identical(&planned.old, &planned.new))
         .collect();
-    if planned.is_empty() {
+    // An edit of nothing with an effect is saved all the same (the row,
+    // its `dateModified`, and the publish task, which indexes the object).
+    if planned.is_empty() && !continues {
         return Err(unsupported("edits without effect"));
     }
 

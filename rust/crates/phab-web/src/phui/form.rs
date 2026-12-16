@@ -275,6 +275,9 @@ pub(crate) enum Control {
     Html(String),
     /// A control marked "Required" (`setError(true)`).
     Required(Box<Self>),
+    /// A control with an error (`setError($message)`), like the short
+    /// message of a validation error (`setControlError()`): text.
+    Error(Box<Self>, String),
 }
 
 /// The label of a checkbox, which renders with its row.
@@ -328,7 +331,7 @@ impl CheckboxLabel {
 impl Control {
     fn label(&self) -> Option<&str> {
         match self {
-            Self::Required(inner) => inner.label(),
+            Self::Required(inner) | Self::Error(inner, _) => inner.label(),
             Self::Text { label, .. }
             | Self::EditText { label, .. }
             | Self::EditTokenizer { label, .. }
@@ -360,7 +363,7 @@ impl Control {
 
     fn custom_class(&self) -> &'static str {
         match self {
-            Self::Required(inner) => inner.custom_class(),
+            Self::Required(inner) | Self::Error(inner, _) => inner.custom_class(),
             Self::Text { .. } | Self::EditText { .. } => "aphront-form-control-text",
             Self::Tokenizer { .. } | Self::EditTokenizer { .. } => "aphront-form-control-tokenizer",
             Self::Remarkup { .. } | Self::TextArea { .. } => "aphront-form-control-textarea",
@@ -400,7 +403,7 @@ impl Control {
     fn caption(&self) -> Option<&str> {
         match self {
             Self::EditText { caption, .. } => caption.as_deref(),
-            Self::Required(inner) => inner.caption(),
+            Self::Required(inner) | Self::Error(inner, _) => inner.caption(),
             _ => None,
         }
     }
@@ -411,7 +414,7 @@ impl Control {
     )]
     fn input(&self, resources: &mut Resources, id: &str, user_name: &str) -> String {
         match self {
-            Self::Required(inner) => inner.input(resources, id, user_name),
+            Self::Required(inner) | Self::Error(inner, _) => inner.input(resources, id, user_name),
             Self::File { name, .. } => phutil_tag(
                 "input",
                 &Attrs::new().with("type", "file").with("name", name),
@@ -1055,7 +1058,13 @@ impl Control {
         let id = resources.unique_id();
         let input = div("aphront-form-input", &self.input(resources, &id, user_name));
         let mut custom_class = self.custom_class().to_owned();
-        let error = if self.required() {
+        let error = if let Self::Error(_, message) = self {
+            phutil_tag(
+                "span",
+                &Attrs::new().with("class", "aphront-form-error"),
+                Some(&escape(message)),
+            )
+        } else if self.required() {
             phutil_tag(
                 "span",
                 &Attrs::new().with("class", "aphront-form-error aphront-form-required"),

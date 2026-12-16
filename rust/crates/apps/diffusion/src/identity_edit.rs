@@ -7,11 +7,11 @@
 //! indexes the identity (`supportsSearch()`). Saving the identity
 //! (`PhabricatorRepositoryIdentity::save()`) recomputes the effective
 //! user (the assigned one, none when explicitly unassigned, else the
-//! guessed one) and the email address of its name.
+//! guessed one) and the email address of its name. An edit without
+//! effect still saves the identity and publishes an empty edit.
 //!
 //! Left to PHP: identities whose name isn't stored as UTF-8, unknown
-//! identities, edits without effect (PHP still saves the identity and
-//! publishes an empty edit) and the validation error of an assignee who
+//! identities, and the validation error of an assignee who
 //! isn't a user, which PHP shows on the form.
 
 use phab_conduit::edit::{self, Planned, Publication};
@@ -109,9 +109,9 @@ pub async fn assign(
     // `generateOldValue()`: `nonempty($manual, null)`.
     let old = identity.manual.clone().filter(|manual| php_truthy(manual));
     let new = assignee.filter(|value| !value.is_empty());
-    if old == new {
-        return Err(unsupported("edits without effect"));
-    }
+    // Without effect, the editor (which continues on no effect) drops the
+    // transaction, and still saves the identity and publishes the edit.
+    let has_effect = old != new;
     let database = &request.context.database;
     // `validateTransactions()`: `PhabricatorPeopleQuery` finds any user.
     if let Some(phid) = new.as_deref().filter(|phid| *phid != UNASSIGNED) {
@@ -128,11 +128,16 @@ pub async fn assign(
             return Err(unsupported("assignees who are not users"));
         }
     }
-    let planned = Planned::new(IDENTITY, ASSIGN, (json!(old), json!(new)));
+    let (planned, manual) = if has_effect {
+        let planned = Planned::new(IDENTITY, ASSIGN, (json!(old), json!(new)));
+        (vec![planned], new)
+    } else {
+        (Vec::new(), identity.manual.clone())
+    };
     let mut publication =
-        Publication::new(database, actor, identity.phid.clone(), vec![planned]).await?;
+        Publication::new(database, actor, identity.phid.clone(), planned).await?;
     publication.content_source = source;
-    let effective = effective_user(new.as_deref(), identity.automatic.as_deref());
+    let effective = effective_user(manual.as_deref(), identity.automatic.as_deref());
     let now = request.now;
     let mut transaction = database.pool().begin().await?;
     phab_db::sqlx::query(&format!(
@@ -140,7 +145,7 @@ pub async fn assign(
          dateModified = ? WHERE id = ?",
         database.table("repository", "repository_identity")
     ))
-    .bind(&new)
+    .bind(&manual)
     .bind(&effective)
     .bind(email_address(&identity.name))
     .bind(now)

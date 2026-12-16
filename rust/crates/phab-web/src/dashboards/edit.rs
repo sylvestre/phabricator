@@ -26,8 +26,10 @@
 //! forms, new portals, query panel forms and the panel type chooser, the
 //! dialog adding query panels and its errors, invalid CSRF tokens, objects
 //! the viewer can't edit, and every edit the editor leaves to PHP, which
-//! includes the validation errors PHP shows on the form and edits without
-//! effect.
+//! includes the validation errors PHP shows on the form (Rust has no
+//! edit form of dashboards and panels in the Phabricator style to show
+//! them on). An edit without effect is saved and published all the
+//! same.
 
 use std::sync::Arc;
 

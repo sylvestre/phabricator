@@ -6,8 +6,9 @@
 //! Ported edit types: `name` and the plan behaviors (`behavior.<key>`),
 //! once each. Left to PHP: creating plans, the other types (policies,
 //! projects, subscribers), empty names, plans the viewer can't see or
-//! edit (PHP raises policy exceptions), edits of the web pages without
-//! effect, and several validation errors at once. Unknown plans get
+//! edit (PHP raises policy exceptions), and several validation errors at
+//! once. An edit without effect is saved all the same (the plan row and
+//! the publish task), as every editor of plans continues on no effect. Unknown plans get
 //! `newObjectFromIdentifier()`'s exception.
 //!
 //! The web pages of plans apply their transactions with the same editor
@@ -247,11 +248,9 @@ async fn write(
         .into_iter()
         .filter(Planned::has_effect)
         .collect();
-    // Conduit's editor continues on no effect (`setContinueOnNoEffect()`):
-    // it saves the plan and queues the publish task anyway.
-    if transactions.is_empty() && source != CONDUIT_SOURCE {
-        return Err(unsupported("edits without effect"));
-    }
+    // Conduit's editor and the web controllers' continue on no effect
+    // (`setContinueOnNoEffect()`): they save the plan and queue the
+    // publish task anyway.
 
     let database = &request.context.database;
     let mut publication =
