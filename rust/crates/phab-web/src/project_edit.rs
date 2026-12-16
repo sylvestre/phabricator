@@ -18,7 +18,10 @@
 //! projects the viewer can't edit, installs with custom fields, subtypes,
 //! spaces or configured project forms, a subproject whose parent the
 //! viewer watches, and every edit the editor leaves to PHP, which includes
-//! the validation errors PHP shows on the form. Joining, leaving, watching
+//! the validation errors PHP shows on the form but those of a rename
+//! alone in the Phabricator style: the form again, with the posted name,
+//! its short message and the errors above the form, nothing written
+//! ([`crate::project_edit_page::render()`]). Joining, leaving, watching
 //! and unwatching answer `JX.Workflow`'s requests with PHP's JSON.
 
 use std::sync::Arc;
@@ -834,7 +837,7 @@ pub(crate) async fn edit<S: WebState>(
     }
     let project = editable(state, &viewer, id).await?;
     if method != Method::POST && style == Style::Phabricator {
-        return crate::project_edit_page::render(state, &viewer, &headers, &project).await;
+        return crate::project_edit_page::render(state, &viewer, &headers, &project, None).await;
     }
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if !request.is_post() {
@@ -852,9 +855,26 @@ pub(crate) async fn edit<S: WebState>(
         return Err(PageError::Fallback("edit forms of archived projects"));
     }
     let submitted = Submitted::from_request(&request).map_err(PageError::Fallback)?;
+    let posted_name = submitted.name.clone();
     // A post without a change saves the project all the same.
     let changes = changes(state, &project, submitted).await?;
-    apply(state, &viewer, project, changes).await?;
+    // A rename alone PHP refuses shows the form again, the other fields
+    // as the project has them (`changes()` found them unchanged).
+    let renames_only = matches!(changes.as_slice(), [Change::Name(_)]);
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let context = web_edit::context(state);
+    let api = web_edit::request(state, &context, &viewer, Map::new());
+    if let Err(error) = web::apply(&api, project.clone(), changes).await {
+        return match phab_conduit::edit::validation_messages(&error) {
+            Some(messages) if renames_only && style == Style::Phabricator => {
+                let refused = Some((posted_name.as_str(), messages));
+                crate::project_edit_page::render(state, &viewer, request.headers(), &project, refused).await
+            }
+            _ => Err(method_error(error)),
+        };
+    }
     // `newEditResponse()`.
     let mut request = request;
     request.set_submit_cookie(state.config(), "projects.project", state.now());

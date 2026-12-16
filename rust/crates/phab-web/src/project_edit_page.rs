@@ -4,7 +4,9 @@
 //! menu, then the engine's fields in its order (name, the description's
 //! custom field, icon, color, additional hashtags and the view, edit and
 //! join policies) in a box without a page header. The form posts to the
-//! edit route, which [`crate::project_edit`] serves in both styles.
+//! edit route, which [`crate::project_edit`] serves in both styles. A
+//! rename PHP refuses shows the form again (`setValidationException()`):
+//! the posted name marked "Invalid", and the errors above the form.
 //!
 //! Left to PHP (`421`), on top of what [`crate::project_edit`] refuses
 //! (milestones, subprojects, custom fields...) and the page's chrome:
@@ -181,6 +183,7 @@ pub(crate) async fn render<S: WebState>(
     viewer: &WebUser,
     headers: &HeaderMap,
     project: &Project,
+    refused: Option<(&str, Vec<String>)>,
 ) -> Result<Response, PageError> {
     let config = state.config();
     let database = state.database();
@@ -265,14 +268,28 @@ pub(crate) async fn render<S: WebState>(
             manage.as_deref(),
         ),
     );
+    let name = Control::EditText {
+        label: "Name".to_owned(),
+        name: "name".to_owned(),
+        value: Some(
+            refused
+                .as_ref()
+                .map_or_else(|| project.name.clone(), |(name, _)| (*name).to_owned()),
+        ),
+        required: true,
+        caption: None,
+    };
+    // The name's errors are all `newInvalidError()`s but the missing
+    // name's, which edits leave to PHP.
+    let (name, errors) = match refused {
+        Some((_, errors)) => (
+            Control::Error(Box::new(name), "Invalid".to_owned()),
+            errors,
+        ),
+        None => (name, Vec::new()),
+    };
     let mut controls = vec![
-        Control::EditText {
-            label: "Name".to_owned(),
-            name: "name".to_owned(),
-            value: Some(project.name.clone()),
-            required: true,
-            caption: None,
-        },
+        name,
         Control::Remarkup {
             label: "Description".to_owned(),
             name: "std:project:internal:description".to_owned(),
@@ -314,6 +331,7 @@ pub(crate) async fn render<S: WebState>(
         ..Header::new(heading.clone())
     });
     form_box.background = Some("phui-box-white-config".to_owned());
+    form_box.validation_errors = errors;
     let user_name = viewer.user.user_name.clone();
     let csrf = viewer.csrf_token.clone();
     let action = format!("/project/edit/{id}/");
