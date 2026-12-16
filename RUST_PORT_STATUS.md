@@ -5338,3 +5338,38 @@ Verification on cebu (copies `fab20`–`fab22` from a dump of pulau's dev databa
 with `rust-port` at `6232df00e4`): `parity-all.sh`: `parity/writes/` 908 / 86 / 0 (994 scenarios,
 verdicts == scenarios; before: 846 / 107 / 0 of 953), `parity/web-writes/` 1142 / 443 / 0 (1585
 scenarios, verdicts == scenarios). Workspace tests with MySQL pass.
+
+## 2026-12-16: PHP's error pages for form posts and workflow requests (branch `wip/error-pages-forms`)
+
+The biggest group of web writes left to PHP was "a page without its Phabricator style": 404, 403
+and policy answers to posts and workflow dialogs, which `error_pages.rs` only drew for page loads.
+
+- **What PHP answers**: `Aphront404Response` and `Aphront403Response` are HTML pages whatever the
+  request (post, `__ajax__`, `__wflow__`), in the metadata block `__metablock__` names
+  (`CelerityStaticResourceResponse`); a policy exception is a dialog, which
+  `PhabricatorController::willSendResponse()` turns into `{"dialog": ...}` for Ajax requests, with
+  a "Close" button. Ajax requests without `__wflow__` get `PhabricatorAjaxRequestExceptionHandler`'s
+  error instead (left to PHP), and so do Quicksand requests and printable pages.
+- **The middleware** reads the parameters of `application/x-www-form-urlencoded` bodies (up to the
+  service's 32 MiB) before the handler and draws these answers; other bodies stay with PHP. A post
+  with `__form__` (or `__hisec__`) needs a valid CSRF token, since PHP may check it
+  (`isFormPost()`) before its 404.
+- **`workflow_result()`** (projects, people, Harbormaster, saved queries, dashboards, webhooks,
+  Review Helper) now lets 404, 403 and policy exceptions through in the Phabricator style; the
+  other errors of workflow requests, and all of them in the modern style, stay with PHP.
+- **Fixes the parity run found**, as posts now get Rust's 404: the profile menus' 404s after
+  `buildResponse()` built the navigation link its resources (a project's picture CSS,
+  `PageError::NotFoundRequiring`); Diffusion's 404s after `loadDiffusionContext()` link
+  `diffusion-repository-css` (URI disable, edit and view, management panels); the policy edit page
+  of a revision the viewer can't see is PHP's policy exception (left to PHP), not a 404.
+- **Still left to PHP** in these corpora: `PageError::PolicyDenied` answers (policies Rust doesn't
+  explain, "(left to PHP: policy)"), "the dialog again" cases (the settings and Harbormaster run
+  dialogs, which have no Phabricator rendering yet), the auth dialogs, and invalid tokens.
+
+Verification on cebu, copy `fab31` from `/tmp/parity-dumps/cebu-20261216.sql`: `parity-all.sh`
+over the 35 web-write corpora which had these fallbacks: 555 same / 143 left to PHP / 0 DIFFERENT
+(698 scenarios, verdicts == scenarios; the first run gave 2 DIFFERENT, fixed above, then the
+corpora concerned and `policy-edit`, `diffusion-*` were run again: 0 DIFFERENT). Before, in the
+2026-12-15 full run (`/tmp/parity-run-conduit2`, lost in a reboot; counts noted before it):
+501 / 197 / 0 over the same corpora. HTTP tests: `tests/styles.rs`
+(`error_pages_of_forms_and_workflows_render_in_the_phabricator_style`).
