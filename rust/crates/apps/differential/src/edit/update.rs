@@ -695,12 +695,19 @@ pub(super) async fn send_buildable_message(
     kind: &str,
 ) -> Result<(), MethodError> {
     let database = &request.context.database;
+    // `initializeNewMessage()`: the omnipotent actor of the daemons' edits
+    // has no PHID, so the message is Harbormaster's.
+    let author = if matches!(plan.source, super::Source::Daemon) {
+        "PHID-APPS-PhabricatorHarbormasterApplication"
+    } else {
+        plan.actor.as_str()
+    };
     phab_db::sqlx::query(&format!(
         "INSERT INTO {} (authorPHID, receiverPHID, type, isConsumed, dateCreated, \
          dateModified) VALUES (?, ?, ?, 0, ?, ?)",
         database.table("harbormaster", "harbormaster_buildmessage")
     ))
-    .bind(plan.actor.as_str())
+    .bind(author)
     .bind(buildable)
     .bind(kind)
     .bind(request.now)
