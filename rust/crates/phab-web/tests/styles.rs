@@ -1853,6 +1853,12 @@ async fn the_revision_page_shows_the_builds_of_its_diff() {
     test_db.drop_databases().await;
 }
 
+/// Whether D2's page, as alice sees it, shows its diff's "Build Status".
+async fn build_status_shown(test_db: &TestDatabase) -> bool {
+    let page = text(get(test_db, "/D2", Some(ALICE)).await).await;
+    page.contains(r#"<dt class="phui-property-list-key">Build Status </dt>"#)
+}
+
 /// The revision warning of D2's page as alice sees it
 /// (`buildRevisionWarnings()`), the hovercards' metadata IDs left out.
 async fn draft_warning(test_db: &TestDatabase) -> String {
@@ -1990,6 +1996,9 @@ async fn the_revision_page_names_the_builds_holding_a_draft() {
             link(7, "Try")
         )
     );
+    // The diff's "Build Status" is hidden then: the listener's
+    // `executeOne()` raises a policy exception for the plan (PHI430).
+    assert!(!build_status_shown(&test_db).await);
 
     // Failures: the paused build blocks; the others are left out.
     test_db
@@ -2002,6 +2011,7 @@ async fn the_revision_page_names_the_builds_holding_a_draft() {
             .join(", "),
         ))
         .await;
+    assert!(build_status_shown(&test_db).await);
     assert_eq!(
         draft_warning(&test_db).await,
         format!(
