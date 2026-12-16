@@ -866,6 +866,29 @@ mod tests {
     }
 
     #[test]
+    fn workflow_errors_go_to_php_unless_drawn() {
+        let reason = |workflow, error| match workflow_result(workflow, Err(error)) {
+            Err(PageError::Fallback(reason)) => Some(reason),
+            Err(PageError::NotFound) => None,
+            other => panic!("{other:?}"),
+        };
+        let to_php = Some("workflow requests PHP answers with an error");
+        // PHP's 404 page, which `render` draws in the Phabricator style.
+        assert_eq!(reason(Some(Style::Phabricator), PageError::NotFound), None);
+        assert_eq!(reason(None, PageError::NotFound), None);
+        // The modern style draws no JSON; other errors are PHP's JSON.
+        assert_eq!(reason(Some(Style::Modern), PageError::NotFound), to_php);
+        assert_eq!(
+            reason(Some(Style::Phabricator), PageError::BadRequest("x")),
+            to_php
+        );
+        assert_eq!(
+            reason(Some(Style::Phabricator), PageError::Fallback("why")),
+            Some("why")
+        );
+    }
+
+    #[test]
     fn crumbs_name_the_application() {
         let controller = Controller::new(&crate::phui::page::DIFFERENTIAL_DIALOG, "/differential/")
             .with_crumb("Transcripts", Some("/herald/transcript/"));
