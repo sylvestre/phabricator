@@ -73,10 +73,7 @@ pub(super) fn is_building(status: &str) -> bool {
 
 /// `HarbormasterBuildStatus` `isComplete`.
 fn is_complete(status: &str) -> bool {
-    matches!(
-        status,
-        status::PASSED | status::FAILED | status::ABORTED | "error" | status::DEADLOCKED
-    )
+    crate::drafts::is_complete(status)
 }
 
 /// `HarbormasterBuildTarget::isComplete()`.
@@ -883,17 +880,7 @@ impl Sim {
         let mut builds = Vec::new();
         for build in &self.builds {
             if build.plan_auto_key.is_some()
-                || !matches!(
-                    build.status.as_str(),
-                    "inactive"
-                        | status::PENDING
-                        | status::BUILDING
-                        | status::FAILED
-                        | status::ABORTED
-                        | "error"
-                        | status::PAUSED
-                        | status::DEADLOCKED
-                )
+                || !crate::drafts::IMPACTFUL_STATUSES.contains(&build.status.as_str())
             {
                 continue;
             }
@@ -902,12 +889,7 @@ impl Sim {
                 .plans
                 .get(&build.plan_phid)
                 .map(|plan| behavior(plan, "hold-drafts").unwrap_or("always"));
-            let ignored = match hold {
-                Some("never") => true,
-                Some("building") => is_complete(&build.status),
-                _ => false,
-            };
-            if !ignored {
+            if crate::drafts::holds_drafts(&build.status, hold) {
                 builds.push(build);
             }
         }

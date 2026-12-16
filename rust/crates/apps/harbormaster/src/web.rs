@@ -277,6 +277,61 @@ pub async fn builds_of_buildables(
     Query::new(request, clauses, Order::Newest).all().await
 }
 
+/// `DifferentialRevision::loadImpactfulBuilds()`: the builds of the
+/// automatic buildables of `diff` which hold its revision as a draft,
+/// newest first, with the "Hold Drafts" option of their plans
+/// ([`crate::drafts`]): builds of autoplans (`withAutobuilds(false)`, with
+/// the plan joined) and other statuses are left out, and a plan the viewer
+/// can't see has the generic options.
+pub async fn impactful_builds(
+    request: &ApiRequest<'_>,
+    diff: &Phid,
+) -> Result<Vec<Build>, MethodError> {
+    let buildables =
+        buildables_of_objects(request, std::slice::from_ref(diff), Some(false)).await?;
+    if buildables.is_empty() {
+        return Ok(Vec::new());
+    }
+    let phids: Vec<Phid> = buildables
+        .into_iter()
+        .map(|buildable| buildable.phid)
+        .collect();
+    let database = &request.context.database;
+    let mut clauses = Clauses::default();
+    clauses.join(
+        format!(
+            "JOIN {} p ON b.buildPlanPHID = p.phid",
+            database.table("harbormaster", "harbormaster_buildplan")
+        ),
+        [],
+    );
+    clauses.in_list(
+        "b.buildablePHID",
+        search::strings(&storage::phid_strings(&phids)),
+    );
+    clauses.condition("p.planAutoKey IS NULL", []);
+    clauses.in_list(
+        "b.buildStatus",
+        crate::drafts::IMPACTFUL_STATUSES
+            .iter()
+            .map(|status| json!(status)),
+    );
+    let builds: Vec<Build> = Query::new(request, clauses, Order::Newest).all().await?;
+    let plan_phids: Vec<Phid> = builds.iter().map(|build| build.plan_phid.clone()).collect();
+    let plans = plans_by_phid(request, &plan_phids).await?;
+    let mut held = Vec::new();
+    for build in builds {
+        let hold = match plans.get(&build.plan_phid) {
+            Some(plan) => Some(crate::plan::behavior(plan, "hold-drafts")?),
+            None => None,
+        };
+        if crate::drafts::holds_drafts(&build.status, hold) {
+            held.push(build);
+        }
+    }
+    Ok(held)
+}
+
 /// The targets of these builds, newest first, of one generation if
 /// `generation` says so.
 pub async fn targets_of_builds(

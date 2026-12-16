@@ -418,6 +418,31 @@ pub(crate) async fn diff_checks<S: WebState>(
     Ok(checks)
 }
 
+/// The builds holding a draft revision (`loadImpactfulBuilds()` of its
+/// active diff, as the viewer sees them), split as
+/// `DifferentialDraftField` does: those which failed, and those still to
+/// pass, newest first.
+pub(crate) async fn draft_builds<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    diff: &Phid,
+) -> Result<(Vec<Phid>, Vec<Phid>), PageError> {
+    // The queries find nothing for a viewer who can't use Harbormaster.
+    if !super::can_use(state, viewer, super::APPLICATION).await? {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let scope = Scope::new(state, viewer);
+    let builds = harbormaster::impactful_builds(&scope.request(), diff)
+        .await
+        .map_err(method_error)?;
+    let (blocking, waiting): (Vec<_>, Vec<_>) = builds
+        .into_iter()
+        .partition(|build| phab_app_harbormaster::drafts::is_blocking(&build.status));
+    let phids =
+        |builds: Vec<harbormaster::Build>| builds.into_iter().map(|build| build.phid).collect();
+    Ok((phids(blocking), phids(waiting)))
+}
+
 /// What the revision page of the Phabricator style shows of a diff's
 /// automatic buildable (`loadHarbormasterData()`): the "Build Status"
 /// property of its diff detail, and its "Unit Tests" box.
