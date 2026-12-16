@@ -251,6 +251,16 @@ fn context_controller() -> crate::error_pages::Controller {
         .requiring(super::CONTEXT_RESOURCES)
 }
 
+/// The controllers of `edit/<action>/` (`DiffusionRepositoryManageController`):
+/// [`context_controller()`], whose crumbs name the repository and its
+/// management.
+fn manage_controller(repository: &repository::Repository) -> crate::error_pages::Controller {
+    let uri = repository.uri();
+    context_controller()
+        .with_crumb(&repository.display_name(), Some(&uri))
+        .with_crumb("Manage", Some(&format!("{uri}manage/")))
+}
+
 /// `GET|POST <repository>/edit/<action>/`.
 pub(crate) async fn repository<S: WebState>(
     state: &S,
@@ -265,7 +275,7 @@ pub(crate) async fn repository<S: WebState>(
     // The delete dialog only explains, and its post shows it again.
     let explaining = explaining_dialog(repository, action);
     if request.is_post() && explaining.is_none() {
-        web_edit::check_form_post_in(state, viewer, &request, context_controller)?;
+        web_edit::check_form_post_in(state, viewer, &request, || manage_controller(repository))?;
         let (params, editor) = match action {
             "activate" => {
                 let status = if repository.is_tracked() {
@@ -293,6 +303,13 @@ pub(crate) async fn repository<S: WebState>(
         run_editor(state, viewer, params, editor).await?;
         return Ok(request.redirect(state.config(), &panel));
     }
+    if action == "delete"
+        && crate::style::Style::from_headers(&post.headers) == crate::style::Style::Phabricator
+        && !crate::workflow::is_workflow(&request)
+        && crate::phui::page::unsupported_request(post.uri.query()).is_none()
+    {
+        return delete_dialog_page(state, viewer, (repository, &request), panel).await;
+    }
     let dialog = explaining.unwrap_or_else(|| confirmation(repository, action));
     let page = dialog_page(
         state,
@@ -308,6 +325,59 @@ pub(crate) async fn repository<S: WebState>(
     };
     // Nothing is written: viewers in the Phabricator style get PHP's.
     Ok(crate::style::unwritten(response))
+}
+
+/// `DiffusionRepositoryEditDeleteController`'s dialog in the Phabricator
+/// style, as the page of its controller, for a page load or a post
+/// (which shows it again): the command which destroys the repository,
+/// and the documentation's link.
+async fn delete_dialog_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (repository, request): (&repository::Repository, &LoginRequest),
+    panel: String,
+) -> Result<Response, PageError> {
+    use crate::diff_html::escape;
+    let command = format!(
+        "phabricator/ $ ./bin/remove destroy {}",
+        super::uris::readable_argument(&repository.monogram())
+    );
+    // `PhabricatorEnv::getDoclink()`.
+    let doc_uri = "https://secure.phabricator.com/diviner/find/?name=Permanently%20Destroying%20Data&type=article&jump=1";
+    let children = format!(
+        "<p class=\"aphront-dialog-view-paragraph\">To permanently destroy this repository, run \
+         this command from the command line:</p><p class=\"aphront-dialog-view-paragraph \
+         aphront-dialog-view-command\"><tt>{}</tt></p><p \
+         class=\"aphront-dialog-view-paragraph\">Repositories can not be permanently destroyed \
+         from the web interface. See <a href=\"{}\" target=\"_blank\">Permanently Destroying \
+         Data</a> in the documentation for more information.</p>",
+        escape(&command),
+        escape(doc_uri)
+    );
+    let dialog = crate::phui::views::Dialog {
+        title: "Delete Repository".to_owned(),
+        submit_uri: Some(request.uri.path().to_owned()),
+        children: Some(crate::phui::views::LazyHtml(std::sync::Arc::new(
+            move |_| children.clone(),
+        ))),
+        cancel_uri: panel,
+        cancel_text: "Close".to_owned(),
+        ..crate::phui::views::Dialog::default()
+    };
+    let controller = manage_controller(repository);
+    let mut resources = crate::phui::Resources::new(0);
+    for name in controller.required {
+        resources.require(name);
+    }
+    crate::revision_edit_page::application_dialog_page_in(
+        state,
+        viewer,
+        request.headers(),
+        (resources, &dialog),
+        (controller.application, controller.crumbs),
+        None,
+    )
+    .await
 }
 
 /// `isPublishingDisabled()`, as a boolean.

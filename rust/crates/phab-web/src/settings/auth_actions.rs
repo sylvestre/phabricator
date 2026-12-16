@@ -146,7 +146,14 @@ pub(crate) async fn revoke_token<S: WebState>(
             )
             .cancel(panel, "Cancel");
         return Ok(crate::style::unwritten(
-            dialog.render(state, &viewer, request),
+            dialog
+                .render_in(
+                    state,
+                    &viewer,
+                    request,
+                    crate::login::phabricator::auth_controller,
+                )
+                .await?,
         ));
     }
     if dialog::in_controller(
@@ -172,24 +179,34 @@ pub(crate) async fn revoke_token<S: WebState>(
         }
         return Ok(request.redirect(state.config(), &panel));
     }
-    let (title, text) = if id == "all" {
+    let (title, short, text) = if id == "all" {
         (
             "Revoke Tokens?",
+            "Revoke Tokens",
             "Really revoke all tokens? Among other temporary authorizations, this will disable \
              any outstanding password reset or account recovery links.",
         )
     } else {
         (
             "Revoke Token?",
+            "Revoke Token",
             "Really revoke this token? Any temporary authorization it enables will be disabled.",
         )
     };
     let dialog = Dialog::new(title)
+        .short_title(short)
         .paragraph(text)
         .submit("Revoke")
         .cancel(panel, "Cancel");
     Ok(crate::style::unwritten(
-        dialog.render(state, &viewer, request),
+        dialog
+            .render_in(
+                state,
+                &viewer,
+                request,
+                crate::login::phabricator::auth_controller,
+            )
+            .await?,
     ))
 }
 
@@ -287,14 +304,21 @@ pub(crate) async fn unlink<S: WebState>(
     let allows_unlink = config.kind != ProviderKind::Password && config.allow_unlink;
     if !allows_unlink {
         let dialog = Dialog::new("Permanent Account Link")
-            .paragraph(format!(
+            .child(format!(
                 "You can not unlink this account because the administrator has configured \
                  this server to make links to \"{}\" accounts permanent.",
                 config.kind.name()
             ))
             .cancel(done, "Cancel");
         return Ok(crate::style::unwritten(
-            dialog.render(state, &viewer, request),
+            dialog
+                .render_in(
+                    state,
+                    &viewer,
+                    request,
+                    crate::login::phabricator::auth_controller,
+                )
+                .await?,
         ));
     }
     // `isUsableForLogin()`: an enabled provider which allows login.
@@ -314,15 +338,24 @@ pub(crate) async fn unlink<S: WebState>(
         }
         let valid = others.iter().filter(|phid| usable(phid)).count();
         if valid < 2 {
+            // `new AphrontDialogView()`: no submit URI.
             let dialog = Dialog::new("Last Valid Account")
-                .paragraph(
+                .bare()
+                .child(
                     "You can not unlink this account because you have no other valid login \
                      accounts. If you removed it, you would be unable to log in. Add another \
                      authentication method before removing this one.",
                 )
                 .cancel(done, "Cancel");
             return Ok(crate::style::unwritten(
-                dialog.render(state, &viewer, request),
+                dialog
+                    .render_in(
+                        state,
+                        &viewer,
+                        request,
+                        crate::login::phabricator::auth_controller,
+                    )
+                    .await?,
             ));
         }
     }

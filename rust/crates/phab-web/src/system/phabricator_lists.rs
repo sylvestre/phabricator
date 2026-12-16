@@ -244,6 +244,7 @@ pub(super) const CONDUIT: Application = Application {
 /// application.
 pub(crate) const CONDUIT_DIALOG: Application = Application {
     name: "",
+    glyph: "",
     ..CONDUIT
 };
 

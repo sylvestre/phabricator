@@ -324,7 +324,7 @@ async fn revokes_temporary_tokens_like_php() {
         &[("__form__", "1"), ("__dialog__", "1"), ("__csrf__", "nope")],
     )
     .await;
-    assert_eq!(fallback_reason(&response), "an invalid CSRF token");
+    assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
     assert_eq!(expiries(&test_db).await[0], format!("1 {live}"));
 
     let response = post(&test_db, ROOT, "/auth/token/revoke/1/", &[]).await;

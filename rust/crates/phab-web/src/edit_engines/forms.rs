@@ -107,6 +107,28 @@ async fn load_form<S: WebState>(
         .await?
         .iter()
         .any(|visible| visible.identifier() == form.identifier());
+    if visible && need_edit && !can_edit && form.phid.is_none() {
+        // The builtin form, unsaved: the query's policy exception for
+        // `CAN_EDIT`, the application's edit policy
+        // (`PhabricatorEditEngineConfiguration::getPolicy()`), on an
+        // object without a PHID, whose handle is `PHID-VOID`'s.
+        let config = state.config();
+        let policy = phab_policy::ApplicationPolicies::from_config(config)
+            .policy(
+                engine.application,
+                phab_policy::Capability::EDIT,
+                config.allow_public(),
+            )
+            .to_owned();
+        return Err(crate::error_pages::edit_rejection(
+            state,
+            viewer,
+            ("Unknown Object (VOID)", &policy),
+            &[],
+            controller(engine),
+        )
+        .await);
+    }
     if !visible || (need_edit && !can_edit) {
         return Err(PageError::PolicyDenied);
     }
