@@ -1,0 +1,92 @@
+[
+ {
+  "name": "web: alice views D52, a draft whose build failed",
+  "method": "GET",
+  "path": "/D52",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET status = 'draft' WHERE id = 52"
+  ]
+ },
+ {
+  "name": "web: alice views D52, a draft whose build is still building",
+  "method": "GET",
+  "path": "/D52",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET status = 'draft' WHERE id = 52",
+   "UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'building' WHERE id = 1"
+  ]
+ },
+ {
+  "name": "web: alice views D52, a draft whose build is paused",
+  "method": "GET",
+  "path": "/D52",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET status = 'draft' WHERE id = 52",
+   "UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'paused' WHERE id = 1"
+  ]
+ },
+ {
+  "name": "web: alice views D52, a draft whose build passed",
+  "method": "GET",
+  "path": "/D52",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET status = 'draft' WHERE id = 52",
+   "UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'passed' WHERE id = 1"
+  ]
+ },
+ {
+  "name": "web: alice views D52, a draft whose failed build's plan never holds drafts",
+  "method": "GET",
+  "path": "/D52",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET status = 'draft' WHERE id = 52",
+   "UPDATE phabricator_harbormaster.harbormaster_buildplan SET properties = '{\"behavior.hold-drafts\":\"never\"}', viewPolicy = 'users' WHERE id = 1"
+  ]
+ },
+ {
+  "name": "web: alice views D52, a draft whose failed build's plan holds drafts while building",
+  "method": "GET",
+  "path": "/D52",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET status = 'draft' WHERE id = 52",
+   "UPDATE phabricator_harbormaster.harbormaster_buildplan SET properties = '{\"behavior.hold-drafts\":\"building\"}', viewPolicy = 'users' WHERE id = 1"
+  ]
+ },
+ {
+  "name": "web: alice views D52, a draft whose building build's plan holds drafts while building",
+  "method": "GET",
+  "path": "/D52",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET status = 'draft' WHERE id = 52",
+   "UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'building' WHERE id = 1",
+   "UPDATE phabricator_harbormaster.harbormaster_buildplan SET properties = '{\"behavior.hold-drafts\":\"building\"}', viewPolicy = 'users' WHERE id = 1"
+  ]
+ },
+ {
+  "name": "web: alice views D52, a draft whose build's plan alice can't see (generic options)",
+  "method": "GET",
+  "path": "/D52",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET status = 'draft' WHERE id = 52",
+   "UPDATE phabricator_harbormaster.harbormaster_buildplan SET properties = '{\"behavior.hold-drafts\":\"never\"}', viewPolicy = 'no-one' WHERE id = 1"
+  ]
+ },
+ {
+  "name": "web: alice views D52, a draft held as such",
+  "method": "GET",
+  "path": "/D52",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET status = 'draft' WHERE id = 52",
+   "UPDATE phabricator_differential.differential_revision SET properties = JSON_SET(properties, '$.\"draft.hold\"', true) WHERE id = 52"
+  ]
+ }
+]
