@@ -1337,17 +1337,21 @@ async fn forms(test_db: &TestDatabase) {
     )
     .await;
     assert_eq!(response.status(), StatusCode::FOUND);
+    // Without effect: saved all the same.
+    let response = post_as_root(
+        test_db,
+        "/harbormaster/plan/edit/1/",
+        &[
+            ("editEngine", "true"),
+            ("name", "Try builds"),
+            ("policy.view", "users"),
+            ("policy.edit", "admin"),
+            ("projectPHIDs", "PHID-PROJ-ci,PHID-PROJ-hush"),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
     for (pairs, reason) in [
-        (
-            &[
-                ("editEngine", "true"),
-                ("name", "Try builds"),
-                ("policy.view", "users"),
-                ("policy.edit", "admin"),
-                ("projectPHIDs", "PHID-PROJ-ci,PHID-PROJ-hush"),
-            ][..],
-            "edits without effect",
-        ),
         (
             &[
                 ("editEngine", "true"),

@@ -18,8 +18,8 @@
 //! not edit (PHP's policy exception), workflow requests which end in a 404, invalid
 //! CSRF tokens, Quicksand requests, the add dialog's errors (no panel, a
 //! panel the viewer can't see), moves without a panel or a column (which
-//! PHP fails on), and every edit the editor leaves to PHP (edits without
-//! effect...).
+//! PHP fails on), and every edit the editor leaves to PHP. Edits without
+//! effect are saved all the same, as PHP's editor continues on no effect.
 //!
 //! The modern add dialog has no tokenizer: a panel monogram typed in its
 //! `rust.panel` input shows the dialog again with that panel chosen.

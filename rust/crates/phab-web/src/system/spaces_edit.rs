@@ -4,14 +4,15 @@
 //! `setContinueOnNoEffect(true)` and a web content source: the space row
 //! saved with its new name or archived flag, the transactions, and the
 //! publish task (the editor sends no mail, publishes no feed story and
-//! runs no Herald rules).
+//! runs no Herald rules). An edit without effect (the name unchanged)
+//! saves the space all the same: its `dateModified`
+//! and a publish task without transactions.
 //!
 //! The edit form posts the name, the description and both policies; Rust
 //! saves renames, of spaces with global or custom policies, and leaves the
 //! rest to PHP (`421`, before writing): description changes (remarkup,
 //! with its mentions and files), policy changes and spaces with user or
-//! project policies, names PHP refuses (empty, too long), edits without
-//! effect (PHP saves the space anyway), spaces the viewer can't edit (PHP
+//! project policies, names PHP refuses (empty, too long), spaces the viewer can't edit (PHP
 //! raises a policy exception), posts with invalid CSRF tokens, workflow
 //! requests of the edit form and read-only installs. The archive and
 //! activate dialogs answer workflows too ([`crate::workflow`]).
@@ -146,6 +147,14 @@ async fn apply<S: WebState>(
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
+    let has_effect = match &change {
+        Change::Name(name) => *name != space.name,
+        // `generateOldValue()` is the column as MySQL gives it, a string,
+        // which `getTransactionHasEffect()` compares strictly (`!==`) with
+        // the controller's integer: archiving an archived space has an
+        // effect all the same.
+        Change::Archive(_) => true,
+    };
     let (kind, old, new, column, value) = match change {
         Change::Name(name) => (
             "spaces:name",
@@ -159,9 +168,6 @@ async fn apply<S: WebState>(
             // the controller's new value is an integer.
             let old = if space.is_archived { "1" } else { "0" };
             let new = i64::from(archive);
-            if space.is_archived == archive {
-                return Err(PageError::Fallback("edits without effect"));
-            }
             (
                 "spaces:archive",
                 json!(old),
@@ -171,9 +177,14 @@ async fn apply<S: WebState>(
             )
         }
     };
-    if old == new {
-        return Err(PageError::Fallback("edits without effect"));
-    }
+    // Without effect, the editor (which continues on no effect) drops the
+    // transaction and saves the space all the same: its `dateModified`,
+    // and a publish task without transactions.
+    let planned = if has_effect {
+        vec![Planned::new(SPACE, kind, (old, new))]
+    } else {
+        Vec::new()
+    };
     let database = state.database();
     let now = state.now();
     let write = async {
@@ -181,17 +192,20 @@ async fn apply<S: WebState>(
             database,
             viewer.user.phid.as_str().to_owned(),
             space.phid.as_str().to_owned(),
-            vec![Planned::new(SPACE, kind, (old, new))],
+            planned,
         )
         .await?;
         publication.content_source = WEB_SOURCE;
         let mut transaction = database.pool().begin().await?;
-        let update = format!(
-            "UPDATE {} SET {column} = ?, dateModified = ? WHERE id = ?",
-            database.table("spaces", "spaces_namespace")
-        );
+        let table = database.table("spaces", "spaces_namespace");
+        let update = if has_effect {
+            format!("UPDATE {table} SET {column} = ?, dateModified = ? WHERE id = ?")
+        } else {
+            format!("UPDATE {table} SET dateModified = ? WHERE id = ?")
+        };
         let query = phab_db::sqlx::query(&update);
         let query = match &value {
+            _ if !has_effect => query,
             Value::String(text) => query.bind(text.clone()),
             other => query.bind(other.as_i64().unwrap_or_default()),
         };

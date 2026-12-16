@@ -261,6 +261,20 @@ pub fn validation_error(errors: &[String]) -> MethodError {
     pager::core_error(message)
 }
 
+/// The messages of a [`validation_error()`], in order; `None` for other
+/// errors.
+pub fn validation_messages(error: &MethodError) -> Option<Vec<String>> {
+    let MethodError::Conduit {
+        info: Some(info), ..
+    } = error
+    else {
+        return None;
+    };
+    let rest = info.strip_prefix("Validation errors:")?;
+    let messages: Vec<String> = rest.split("\n  - ").skip(1).map(str::to_owned).collect();
+    (!messages.is_empty() && rest.starts_with("\n  - ")).then_some(messages)
+}
+
 /// The `PhabricatorPolicyException` of `rejectObject()` or
 /// `requireApplicationCapability()`, which Conduit answers with its
 /// message: `[<denied>: <object>] (<capability>) <rejection> // <details>`,
@@ -517,6 +531,20 @@ mod tests {
             validation_error(&["A.".to_owned(), "B.".to_owned()]),
             pager::core_error("Validation errors:\n  - A.\n  - B.".to_owned())
         );
+    }
+
+    #[test]
+    fn reads_validation_errors_back() {
+        let error = validation_error(&["A.".to_owned(), "B.".to_owned()]);
+        assert_eq!(
+            validation_messages(&error),
+            Some(vec!["A.".to_owned(), "B.".to_owned()])
+        );
+        assert_eq!(
+            validation_messages(&pager::core_error("Other.".to_owned())),
+            None
+        );
+        assert_eq!(validation_messages(&MethodError::Unsupported("x")), None);
     }
 
     #[test]

@@ -9,7 +9,9 @@
 //! (`PhabricatorPHIDListEditField` with `setUseEdgeTransactions()`): what
 //! the post adds to and removes from its initial value. PHP's editor
 //! drops those without effect (`setContinueOnNoEffect()`); Rust sends the
-//! editor those which change the commit, in the order of PHP's fields.
+//! editor those which change the commit, in the order of PHP's fields, and
+//! none for an edit without effect, which the editor still saves and
+//! publishes.
 //! The Rust form posts the same fields, so the replay of a post Rust leaves
 //! to PHP is PHP's own form post.
 //!
@@ -17,8 +19,7 @@
 //! systems, workflow (Ajax) requests, invalid CSRF tokens, posts which
 //! aren't edit form posts, form parameters, the comment form
 //! (`comment/`) and the other edit actions, changes to a list which both
-//! add and remove, edits without effect (PHP still saves the commit), and
-//! every edit the editor leaves to PHP (packages, projects with watchers,
+//! add and remove, and every edit the editor leaves to PHP (packages, projects with watchers,
 //! the errors PHP shows on the form...).
 //!
 //! As on the revision form, the Rust form lists the tokens as checkboxes
@@ -170,7 +171,7 @@ fn posted_lists(request: &LoginRequest) -> Lists {
 }
 
 /// The editor's transactions for the posted lists, in the order of PHP's
-/// fields, or why PHP must answer.
+/// fields (none for an edit without effect), or why PHP must answer.
 fn transactions(current: &Lists, posted: &Lists) -> Result<Vec<Value>, PageError> {
     let mut transactions = Vec::new();
     for ((_, edit_type, ..), (posted, (current, _))) in
@@ -182,9 +183,12 @@ fn transactions(current: &Lists, posted: &Lists) -> Result<Vec<Value>, PageError
             transactions.push(transaction);
         }
     }
+    // An edit without effect still saves the commit and publishes the
+    // edit (the editor continues on no effect): the subscribers set to
+    // themselves, a transaction the editor drops, as the form's are.
     if transactions.is_empty() {
-        // PHP still saves the commit and publishes the edit.
-        return Err(PageError::Fallback("edits without effect"));
+        let (subscribers, _) = &current[2];
+        transactions.push(json!({"type": "subscribers.set", "value": subscribers}));
     }
     Ok(transactions)
 }
@@ -373,7 +377,10 @@ mod tests {
                 json!({"type": "subscribers.remove", "value": ["PHID-USER-b"]}),
             ]
         );
-        assert!(transactions(&current, &current).is_err());
+        assert_eq!(
+            transactions(&current, &current).unwrap(),
+            vec![json!({"type": "subscribers.set", "value": ["PHID-USER-b"]})]
+        );
         let both = lists([(&["PHID-USER-c"], &["PHID-USER-a"]), (&[], &[]), (&[], &[])]);
         assert!(transactions(&current, &both).is_err());
     }

@@ -14,8 +14,8 @@
 //! other edit actions, the form of new identities, workflow (Ajax)
 //! requests, invalid CSRF tokens, posts which aren't edit form posts,
 //! assignees named by username (PHP resolves them) or several assignees,
-//! names in other encodings, edits without effect, and assignees who are
-//! not users (PHP's validation error).
+//! names in other encodings, and assignees who are not users (PHP's
+//! validation error). An edit without effect is saved all the same.
 //!
 //! The Rust form offers the current assignee, "Explicitly Unassigned" and
 //! none as choices, and a `rust.add.manuallySetUserPHID` input: a post with

@@ -75,6 +75,49 @@ async fn rows(test_db: &TestDatabase, sql: &str) -> Vec<String> {
         .collect()
 }
 
+/// An edit without effect is saved all the same (the editor continues on
+/// no effect): the row's `dateModified` and a publish task, without a
+/// transaction.
+async fn saves_edits_without_effect(test_db: &TestDatabase, context: &Context) {
+    let rename = |id: Value, name: Value| json!({"objectIdentifier": id, "transactions": [{"type": "name", "value": name}]});
+    test_db
+        .execute("UPDATE `{ns}_dashboard`.dashboard_portal SET dateModified = 1")
+        .await;
+    let response = call(context, "portal.edit", rename(json!(1), json!("Start"))).await;
+    let Response::Envelope(Envelope {
+        error_code: None,
+        result,
+        ..
+    }) = response
+    else {
+        panic!("{response:?}");
+    };
+    assert_eq!(result["transactions"], json!([]), "{result}");
+    assert_eq!(
+        rows(
+            test_db,
+            "SELECT CONCAT_WS(' | ', name, dateModified) AS value \
+             FROM `{ns}_dashboard`.dashboard_portal",
+        )
+        .await,
+        [format!("Start | {NOW}")]
+    );
+    assert_eq!(
+        rows(
+            test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) AS value FROM `{ns}_dashboard`.dashboard_portaltransaction",
+        )
+        .await,
+        ["1"]
+    );
+    let tasks = rows(
+        test_db,
+        "SELECT objectPHID AS value FROM `{ns}_worker`.worker_activetask ORDER BY id",
+    )
+    .await;
+    assert_eq!(tasks, ["PHID-DSHP-1", "PHID-PRTL-1", "PHID-PRTL-1"]);
+}
+
 #[tokio::test]
 async fn renames_panels_and_portals() {
     let Some((test_db, context)) = setup().await else {
@@ -152,11 +195,12 @@ async fn renames_panels_and_portals() {
             "Validation errors:\n  - Portals must have a title."
         ))
     );
-    // Left to PHP: a panel alice can't edit, edits without effect, other
-    // types, monograms and malformed PHIDs.
+    saves_edits_without_effect(&test_db, &context).await;
+
+    // Left to PHP: a panel alice can't edit, other types, monograms and
+    // malformed PHIDs.
     for (method, params) in [
         ("dashboard.panel.edit", rename(json!(2), json!("X"))),
-        ("portal.edit", rename(json!(1), json!("Start"))),
         (
             "dashboard.panel.edit",
             json!({"objectIdentifier": 1, "transactions": [{"type": "text", "value": "x"}]}),

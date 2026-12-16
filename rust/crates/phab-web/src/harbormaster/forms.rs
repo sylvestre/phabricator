@@ -19,8 +19,8 @@
 //! Left to PHP (`421`, before writing): objects the viewer can't edit
 //! (PHP raises policy exceptions), posts which aren't form posts (or
 //! dialog posts where PHP asks for one), workflow requests, invalid CSRF
-//! tokens, what the editors leave to PHP (edits without effect, behavior
-//! options PHP refuses), and running a plan on a buildable, which creates
+//! tokens, what the editors leave to PHP (behavior options PHP refuses,
+//! which end in PHP's unhandled exception page), and running a plan on a buildable, which creates
 //! a buildable and its builds.
 
 use std::sync::Arc;

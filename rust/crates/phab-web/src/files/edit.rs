@@ -15,12 +15,18 @@
 //! object policy, and the subscribers' tokenizer); query strings and what
 //! the policy control and the tokens can't describe go to PHP.
 //!
+//! An edit without effect is saved all the same (the file row and the
+//! publish task, without transactions). A name PHP refuses (empty, too
+//! long) shows the form again in the Phabricator style, as PHP's
+//! `buildEditResponse()` does: the posted values, the errors above the
+//! form and the name's short message; nothing is written.
+//!
 //! Left to PHP (`421`, before writing): changes to the view policy or the
-//! subscribers, a missing field, edits without effect (PHP still saves the
-//! file), deleted files (which PHP's form edits), the form of new files (`/file/edit/`) and edit actions, workflow
-//! (Ajax) requests, invalid CSRF tokens, files the viewer can't edit, and
-//! what the editor leaves to PHP, which includes the validation errors PHP
-//! shows on the form.
+//! subscribers, a missing field, deleted files (which PHP's form edits),
+//! the form of new files (`/file/edit/`) and edit actions, workflow
+//! (Ajax) requests, invalid CSRF tokens, files the viewer can't edit,
+//! validation errors in the modern style, and what the editor leaves to
+//! PHP.
 
 use std::sync::Arc;
 
@@ -30,12 +36,12 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_files::File;
-use phab_app_files::editor::Change;
+use phab_app_files::editor::{self, Change, EditError};
 use phab_core::Phid;
 use phab_db::edges;
 use serde_json::Value;
 
-use super::delete::{apply, load_editable};
+use super::delete::{edit_error, load_editable};
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
 use crate::login::request::LoginRequest;
@@ -138,9 +144,8 @@ fn changes(
     if old_alt != new_alt.clone().map_or(Value::Null, Value::String) {
         changes.push(Change::AltText(new_alt));
     }
-    if changes.is_empty() {
-        return Err(PageError::Fallback("edits without effect"));
-    }
+    // None for an edit without effect: the editor still saves the file
+    // and publishes the edit, as PHP's continues on no effect.
     Ok(changes)
 }
 
@@ -181,8 +186,18 @@ pub(crate) async fn edit<S: WebState>(
         if uri.query().is_some() {
             return Err(PageError::Fallback("edit forms with parameters"));
         }
-        return render_phabricator(state, &viewer, request.headers(), &file, subscriber_phids)
-            .await;
+        let alt = file
+            .custom_alt_text()
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let values = FormValues {
+            name: file.name.clone(),
+            alt,
+            initial: subscriber_phids.clone(),
+            subscribers: subscriber_phids,
+            errors: Vec::new(),
+        };
+        return render_phabricator(state, &viewer, request.headers(), &file, values).await;
     }
     if !request.is_post() {
         let title = format!("Edit File: {}", file.name);
@@ -216,7 +231,33 @@ pub(crate) async fn edit<S: WebState>(
     }
     web_edit::check_form_post(state, &viewer, &request)?;
     let changes = changes(&request, &file, &subscriber_phids)?;
-    apply(state, &viewer, &file, &changes).await?;
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let database = state.database();
+    let actor = viewer.user.phid.as_str();
+    let plan = match editor::plan(database, &file.phid, actor, &changes).await {
+        Ok(plan) => plan,
+        Err(EditError::Invalid(errors))
+            if Style::from_headers(request.headers()) == Style::Phabricator =>
+        {
+            // The form again, with the posted values and PHP's errors
+            // (`setValidationException()`); nothing is written.
+            let values = FormValues {
+                name: field(&request, "name")?.to_owned(),
+                alt: Some(field(&request, "alt")?.to_owned()),
+                // Unchanged, as [`changes()`] checked.
+                subscribers: subscriber_phids.clone(),
+                initial: subscriber_phids,
+                errors,
+            };
+            return render_phabricator(state, &viewer, request.headers(), &file, values).await;
+        }
+        Err(error) => return Err(edit_error(error)),
+    };
+    editor::write(database, &plan, state.now())
+        .await
+        .map_err(edit_error)?;
     // `newEditResponse()`: the file's page, with the submit cookie.
     let mut request = request;
     request.set_submit_cookie(state.config(), "files.file", state.now());
@@ -235,15 +276,61 @@ fn documentation_actions(id: i64) -> Vec<Action> {
         .collect()
 }
 
+/// What the form shows: the file's values, or those posted with PHP's
+/// validation errors.
+struct FormValues {
+    name: String,
+    alt: Option<String>,
+    subscribers: Vec<String>,
+    /// The subscribers' `.initial` values.
+    initial: Vec<String>,
+    /// The validation errors of the name (`file:name`, the only field
+    /// whose transaction PHP may refuse).
+    errors: Vec<String>,
+}
+
+/// The name's control, with the short message of its first error
+/// (`getShortMessage()`): "Required" for a missing name
+/// (`newRequiredError()`), "Invalid" for a long one.
+fn name_control(name: String, errors: &[String]) -> Control {
+    let control = Control::EditText {
+        label: "Name".to_owned(),
+        name: "name".to_owned(),
+        value: Some(name),
+        required: false,
+        caption: None,
+    };
+    match errors.first() {
+        Some(first) => {
+            let short = if first == editor::NAME_REQUIRED {
+                "Required"
+            } else {
+                "Invalid"
+            };
+            Control::Error(Box::new(control), short.to_owned())
+        }
+        None => control,
+    }
+}
+
 /// `GET /file/edit/<id>/` in the Phabricator style: PHP's form, in a box
-/// without a page header, under the Files, file and "Edit" crumbs.
+/// without a page header, under the Files, file and "Edit" crumbs. With
+/// validation errors, the box lists them above the form and the name's
+/// label shows its short message (`setControlError()`).
 async fn render_phabricator<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
     file: &File,
-    subscriber_phids: Vec<String>,
+    values: FormValues,
 ) -> Result<Response, PageError> {
+    let FormValues {
+        name,
+        alt,
+        subscribers: subscriber_phids,
+        initial,
+        errors,
+    } = values;
     let policies = Policies::load(state, viewer, &[file.view_policy.as_str()], &RULES).await?;
     let view_groups = policies.groups("view", &file.view_policy)?;
     let subscribers = crate::revision_edit_page::tokens(state, viewer, &subscriber_phids).await?;
@@ -257,18 +344,8 @@ async fn render_phabricator<S: WebState>(
         ..Button::link("#")
     }
     .dropdown_menu(&mut resources, &documentation_actions(id));
-    let alt = file
-        .custom_alt_text()
-        .and_then(Value::as_str)
-        .map(str::to_owned);
     let controls = vec![
-        Control::EditText {
-            label: "Name".to_owned(),
-            name: "name".to_owned(),
-            value: Some(file.name.clone()),
-            required: false,
-            caption: None,
-        },
+        name_control(name, &errors),
         Control::EditText {
             label: "Alt Text".to_owned(),
             name: "alt".to_owned(),
@@ -291,7 +368,7 @@ async fn render_phabricator<S: WebState>(
             placeholder: "Type a user, project, package, or mailing list name...".to_owned(),
             tokens: subscribers,
             limit: None,
-            initial: subscriber_phids,
+            initial,
         },
         Control::SubmitCancel {
             value: "Save Changes".to_owned(),
@@ -305,6 +382,7 @@ async fn render_phabricator<S: WebState>(
         ..Header::new(heading.clone())
     });
     form_box.background = Some("phui-box-white-config".to_owned());
+    form_box.validation_errors = errors;
     let user_name = viewer.user.user_name.clone();
     let csrf = viewer.csrf_token.clone();
     let action = format!("/file/edit/{id}/");

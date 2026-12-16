@@ -5482,3 +5482,49 @@ on the touched corpora found the 2 DIFFERENT fixed above; the rerun gave 0.
 `tests/styles.rs` (`invalid_csrf_tokens_get_php_exception_and_write_nothing`: a forged, missing or
 header token writes no row and leaves the revision's `dateModified` unchanged; a valid token goes
 through).
+
+## 2026-12-16: edits without effect and edits PHP refuses (branch `wip/edit-errors`)
+
+The clean run of `fabrique-20261216.2` left 45 scenarios to PHP for "edits without effect" (20)
+and "edits PHP refuses" (25).
+
+- **Edits without effect** are saved as PHP saves them where PHP's editor continues on no effect
+  (`setContinueOnNoEffect(true)`: the edit engine's form and Conduit edits, the relationship
+  dialogs, the spaces, Harbormaster plan and Diffusion management controllers, the dashboard
+  archive, tab and adjust controllers): the no-effect transactions are dropped, the object is
+  still saved (`dateModified`), and a publish task is queued without transactions. Now so in
+  spaces (a rename to the same name; archiving is always an effect, PHP compares `"0"` with `0`),
+  files, dashboards and portals, revision relationships (an empty selection is the current list
+  set again), commit edits (web and Conduit), stack edits of revisions (`parents.add` of a parent
+  already there), identities, build plans, repositories and repository URIs. Still left to PHP:
+  the panel archive dialog and the people rename, whose controllers don't continue on no effect
+  (PHP's answer is its unhandled exception page).
+- **PHP's form errors** in the Phabricator style (`PHUIObjectBoxView::setValidationException()`:
+  the errors after the header, each field's short message, "Required", "Invalid" or "Duplicate",
+  in its label and after it, the posted values kept, and no "Required" on a submitted form's
+  fields without error): a file without a name, a repository's invalid or taken callsign or
+  short name (Basics), a project renamed to another project's name. `phui::form::Control::Error`
+  and `ObjectBox::validation_errors` draw them; `phab_conduit::edit::validation_messages()` reads
+  the messages back from the Conduit error.
+- **Still left to PHP**, with the reason: validation errors PHP doesn't catch (an unknown
+  Harbormaster behavior option, a policy rule PHP refuses, a dashboard panel name too long on
+  install: PHP's unhandled exception page); forms Rust only draws in the modern style (repository
+  URIs, edit engine forms, menu items, the policy dialog), whose error pages can't be compared;
+  dashboards and panels created or renamed to nothing (no Phabricator rendering of their edit
+  forms yet).
+
+Verification on cebu, copies `fab51` and `fab52` from `/tmp/parity-dumps/cebu-20261216.sql`
+(commit `469f68c3f8`), the full run of every corpus: writes 910 / 84 / 0, web writes
+1227 / 367 / 0 (verdicts == scenarios), from 908 / 86 / 0 and 1205 / 389 / 0 in the clean run
+of the tip: 24 of the 45 scenarios now answered by Rust (commit-edit ×2, dashboard-edits,
+dashboards, diffusion-repository-form ×5, diffusion-repository-form-pages ×5, files ×2,
+harbormaster-forms, identity-edit, projects-alice, relationships, spaces ×3, stack), no other
+verdict changed. An earlier targeted run (`fab50`) found the 4 repository form pages
+DIFFERENT, fixed above (the "Required" of a submitted form). The 21 left: dashboard-create ×2,
+dashboard-edits, dashboards, dashboard-panel-install, diffusion-admin ×4, editengine-forms,
+harbormaster-forms, menu-item-forms ×3, menu-workflows, people-admin, people-workflows,
+policy-edit ×2, policy-edit-alice ×2, for the reasons above. Tests: `tests/styles.rs`
+(`file_forms_render_in_the_phabricator_style`,
+`project_edit_forms_render_in_the_phabricator_style`), the no-effect saves in `tests/system.rs`,
+`tests/files.rs`, `tests/diffusion.rs`, `tests/relationships.rs`, `tests/dashboard_edit.rs`,
+`tests/harbormaster.rs` and the apps' `tests/edit.rs` and `tests/commit_edit.rs`.

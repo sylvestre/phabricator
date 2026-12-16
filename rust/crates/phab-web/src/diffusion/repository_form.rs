@@ -33,9 +33,17 @@
 //! exception), workflow (Ajax) requests, invalid CSRF tokens, posts which
 //! aren't edit form posts or lack a field, description metadata other
 //! than the empty one (uploaded files), changes to the tags, and every
-//! edit the editor leaves to PHP: edits without effect, empty names, the
-//! validation errors PHP shows on the form, descriptions with mentions,
-//! references or files, repositories served by a cluster...
+//! edit the editor leaves to PHP: empty names, several validation errors,
+//! the validation errors of the pages other than Basics and of the
+//! modern style, descriptions with mentions, references or files,
+//! repositories served by a cluster...
+//!
+//! An edit without effect is saved all the same (the editor continues on
+//! no effect). A callsign or short name PHP refuses (invalid, or another
+//! repository's) shows the Basics page again in the Phabricator style, as
+//! `buildEditResponse()` does: the posted values, the error above the
+//! form, and the field's short message ("Invalid", "Duplicate") in its
+//! label; nothing is written.
 
 use std::sync::Arc;
 
@@ -45,6 +53,8 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_differential::repository::{self, Repository};
+use phab_app_diffusion::repository_edit::FieldError;
+use phab_conduit::MethodError;
 use phab_db::edges;
 use phab_db::editor::WEB_SOURCE;
 use serde_json::{Map, Value, json};
@@ -277,7 +287,7 @@ async fn respond<S: WebState>(
                 viewer,
                 &headers,
                 (&repository, &uri, &panel, page),
-                current,
+                (current, None),
             )
             .await;
         }
@@ -313,9 +323,39 @@ async fn respond<S: WebState>(
     params.insert("transactions".to_owned(), Value::Array(transactions));
     let context = web_edit::context(state);
     let api = web_edit::request(state, &context, viewer, params);
-    phab_app_diffusion::repository_edit::apply_form(&api, WEB_SOURCE)
-        .await
-        .map_err(project_edit::method_error)?;
+    match phab_app_diffusion::repository_edit::apply_form(&api, WEB_SOURCE).await {
+        Err(MethodError::Conduit { .. })
+            if page == FormPage::Basics && style == Style::Phabricator =>
+        {
+            // PHP's form again, with the posted values and its errors
+            // (`setValidationException()`); nothing is written.
+            let errors = phab_app_diffusion::repository_edit::form_errors(&api)
+                .await
+                .map_err(project_edit::method_error)?;
+            if errors.is_empty() {
+                return Err(PageError::Fallback("edits PHP refuses"));
+            }
+            let field = |key: &str| request.str(key).unwrap_or_default().to_owned();
+            let posted = Posted {
+                name: field("name"),
+                callsign: field("callsign"),
+                short_name: field("shortName"),
+                description: field("description"),
+                errors,
+            };
+            return render(
+                state,
+                viewer,
+                &headers,
+                (&repository, &uri, &panel, page),
+                (current, Some(posted)),
+            )
+            .await;
+        }
+        result => {
+            result.map_err(project_edit::method_error)?;
+        }
+    }
     // `newEditResponse()`.
     let mut request = request;
     request.set_submit_cookie(state.config(), ENGINE_KEY, state.now());
@@ -482,17 +522,31 @@ fn page_controls(repository: &Repository, page: FormPage) -> Result<Vec<Control>
     Ok(controls)
 }
 
-/// The form in the Phabricator style.
+/// The values of the Basics page PHP refused, and its errors.
+struct Posted {
+    name: String,
+    callsign: String,
+    short_name: String,
+    description: String,
+    errors: Vec<FieldError>,
+}
+
+/// The form in the Phabricator style; with `posted`, the Basics page PHP
+/// shows again after a validation error.
 async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
     (repository, uri, panel, page): (&Repository, &Uri, &str, FormPage),
-    current: Vec<String>,
+    (current, posted): (Vec<String>, Option<Posted>),
 ) -> Result<Response, PageError> {
     let config = state.config();
+    let messages: Vec<String> = posted
+        .iter()
+        .flat_map(|posted| posted.errors.iter().map(|error| error.message.clone()))
+        .collect();
     let mut controls = if page == FormPage::Basics {
-        basics_controls(state, viewer, repository, current).await?
+        basics_controls(state, viewer, repository, (current, posted)).await?
     } else {
         page_controls(repository, page)?
     };
@@ -506,6 +560,7 @@ async fn render<S: WebState>(
     let mut form_box = ObjectBox::new();
     form_box.header = Some(Header::new(heading.clone()));
     form_box.background = Some("phui-box-white-config".to_owned());
+    form_box.validation_errors = messages;
     let user_name = viewer.user.user_name.clone();
     let csrf = viewer.csrf_token.clone();
     // `buildEditForm()`: the form posts to the request's path.
@@ -553,46 +608,83 @@ async fn render<S: WebState>(
     Ok(page::html_response(config, headers, state.now(), html))
 }
 
-/// The controls of the Basics page.
+/// The controls of the Basics page: the repository's values, or those
+/// posted, each field marked with the short message of its transaction's
+/// first error (`getValidationExceptionShortMessage()`); a submitted
+/// form loses the "Required" of fields without an error
+/// (`PhabricatorEditField::renderControl()`).
 async fn basics_controls<S: WebState>(
     state: &S,
     viewer: &WebUser,
     repository: &Repository,
-    current: Vec<String>,
+    (current, posted): (Vec<String>, Option<Posted>),
 ) -> Result<Vec<Control>, PageError> {
     let chunk_threshold = phab_app_files::storage::Engines::from_config(state.config())
         .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
         .chunk_threshold();
     let tokens = revision_edit_page::tokens(state, viewer, &current).await?;
+    let submitted = posted.is_some();
+    let (name, callsign, short_name, text, errors) = match posted {
+        Some(posted) => (
+            posted.name,
+            Some(posted.callsign),
+            Some(posted.short_name),
+            posted.description,
+            posted.errors,
+        ),
+        None => (
+            repository.name.clone(),
+            repository.callsign.clone(),
+            repository.slug.clone(),
+            description(repository)?,
+            Vec::new(),
+        ),
+    };
+    let marked = |kind: &str, control: Control| match errors.iter().find(|e| e.kind == kind) {
+        Some(error) => Control::Error(Box::new(control), error.short.to_owned()),
+        None => control,
+    };
     Ok(vec![
-        Control::EditText {
-            label: "Name".to_owned(),
-            name: "name".to_owned(),
-            value: Some(repository.name.clone()),
-            required: true,
-            caption: None,
-        },
-        Control::EditText {
-            label: "Callsign".to_owned(),
-            name: "callsign".to_owned(),
-            value: repository.callsign.clone(),
-            required: false,
-            caption: None,
-        },
-        Control::EditText {
-            label: "Short Name".to_owned(),
-            name: "shortName".to_owned(),
-            value: repository.slug.clone(),
-            required: false,
-            caption: None,
-        },
-        Control::Remarkup {
-            label: "Description".to_owned(),
-            name: "description".to_owned(),
-            value: description(repository)?,
-            required: false,
-            chunk_threshold,
-        },
+        marked(
+            "repo:name",
+            Control::EditText {
+                label: "Name".to_owned(),
+                name: "name".to_owned(),
+                value: Some(name),
+                required: !submitted,
+                caption: None,
+            },
+        ),
+        marked(
+            "repo:callsign",
+            Control::EditText {
+                label: "Callsign".to_owned(),
+                name: "callsign".to_owned(),
+                value: callsign,
+                required: false,
+                caption: None,
+            },
+        ),
+        marked(
+            "repo:slug",
+            Control::EditText {
+                label: "Short Name".to_owned(),
+                name: "shortName".to_owned(),
+                value: short_name,
+                required: false,
+                caption: None,
+            },
+        ),
+        marked(
+            "repo:description",
+            Control::Remarkup {
+                label: "Description".to_owned(),
+                name: "description".to_owned(),
+                value: text,
+                required: false,
+                chunk_threshold,
+            },
+        ),
         Control::EditTokenizer {
             label: "Tags".to_owned(),
             name: TAGS.0.to_owned(),

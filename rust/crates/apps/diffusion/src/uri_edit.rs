@@ -14,10 +14,10 @@
 //! URIs of Git repositories. Left to PHP: creating URIs, the `repository`
 //! type, URIs `PhutilURI` may read differently (see
 //! [`crate::remote_uri`]), repositories served by a cluster, empty URIs,
-//! URIs and repositories the viewer can't see or edit, edits of the web
-//! pages without effect, and several validation errors at once. Conduit
-//! gets `newObjectFromIdentifier()`'s exception for unknown URIs, and its
-//! edits without effect save the URI as PHP's editor does.
+//! URIs and repositories the viewer can't see or edit, and several
+//! validation errors at once. Conduit gets `newObjectFromIdentifier()`'s
+//! exception for unknown URIs. Edits without effect save the URI as PHP's
+//! editors do (Conduit's and the web pages' continue on no effect).
 
 use phab_app_differential::repository;
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
@@ -553,12 +553,9 @@ impl UriEdit {
             .into_iter()
             .filter(Planned::has_effect)
             .collect();
-        // Conduit's editor continues on no effect
-        // (`setContinueOnNoEffect()`): it saves the URI, applies the final
-        // effects and queues the publish task anyway.
-        if transactions.is_empty() && source != CONDUIT_SOURCE {
-            return Err(unsupported("edits without effect"));
-        }
+        // Conduit's editor and the web pages' continue on no effect
+        // (`setContinueOnNoEffect()`): they save the URI, apply the final
+        // effects and queue the publish task anyway.
         let saved: Vec<UriRow> = uris
             .iter()
             .map(|uri| {

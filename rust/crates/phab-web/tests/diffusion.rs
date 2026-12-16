@@ -1621,13 +1621,25 @@ async fn edits(fixture: &Fixture) {
         .await,
         ["never diffusion.uri.display \"always\" \"never\""]
     );
-    // Without effect, the post goes to PHP.
+    // Without effect, the URI is saved all the same (the editor continues
+    // on no effect), without a transaction.
     let (status, ..) = answer(
         fixture,
         root_request("/diffusion/GIT/uri/edit/100/", Some(&fields), token),
     )
     .await;
-    check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    check_eq!(status, StatusCode::FOUND);
+    check_eq!(
+        lines(
+            fixture,
+            "SELECT CAST(COUNT(*) AS CHAR) AS line \
+             FROM `{ns}_repository`.repository_uritransaction x \
+             JOIN `{ns}_repository`.repository_uri u ON x.objectPHID = u.phid \
+             WHERE u.id = 100"
+        )
+        .await,
+        ["1"]
+    );
     let (status, ..) = answer(
         fixture,
         root_request("/diffusion/GIT/uri/edit/", None, token),
@@ -1692,6 +1704,39 @@ async fn repository_form(fixture: &Fixture) {
             "changes to a repository's tags".to_owned()
         )
     );
+    // A callsign PHP refuses: PHP's form again with its errors, which the
+    // Phabricator style draws (`tests/styles.rs` has no repository the
+    // viewer edits; the parity corpus `diffusion-repository-form` compares
+    // the page) and the modern style leaves to PHP; nothing written.
+    let lowercase = [
+        ("editEngine", "true"),
+        ("name", "Git"),
+        ("callsign", "git"),
+        ("shortName", ""),
+        ("description", "Edited"),
+        ("description_metadata", "{}"),
+    ];
+    let (status, why, _) = answer(
+        fixture,
+        root_request("/diffusion/edit/1/", Some(&lowercase), token),
+    )
+    .await;
+    check_eq!(
+        (status, why),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "edits PHP refuses".to_owned()
+        )
+    );
+    check_eq!(
+        lines(
+            fixture,
+            "SELECT CONCAT_WS(' ', callsign, details LIKE '%Edited%') AS line \
+             FROM `{ns}_repository`.repository WHERE id = 1"
+        )
+        .await,
+        ["GIT 0"]
+    );
     let response = send_with_base(
         fixture,
         root_request("/diffusion/edit/1/page/basics/", Some(&fields), token),
@@ -1720,18 +1765,22 @@ async fn repository_form(fixture: &Fixture) {
              {\"source\":\"web\",\"params\":[]}"
         ]
     );
-    // Without effect, the post goes to PHP.
+    // Without effect, the repository is saved all the same, without a
+    // transaction.
     let (status, why, _) = answer(
         fixture,
         root_request("/diffusion/edit/1/", Some(&fields), token),
     )
     .await;
+    check_eq!((status, why), (StatusCode::FOUND, String::new()));
     check_eq!(
-        (status, why),
-        (
-            StatusCode::MISDIRECTED_REQUEST,
-            "edits without effect".to_owned()
+        lines(
+            fixture,
+            "SELECT CONCAT(COUNT(*)) AS line FROM `{ns}_repository`.repository_transaction \
+             WHERE objectPHID = 'PHID-REPO-git' AND transactionType = 'repo:description'"
         )
+        .await,
+        ["1"]
     );
 }
 
@@ -1852,11 +1901,6 @@ async fn repository_form_pages(fixture: &Fixture) {
             "the validation errors of time limits",
         ),
         (
-            "/diffusion/edit/1/page/limits/",
-            vec![("copyTimeLimit", "900")],
-            "edits without effect",
-        ),
-        (
             "/diffusion/edit/1/page/encoding/",
             vec![("encoding", "nonsense")],
             "encodings Rust doesn't know",
@@ -1908,6 +1952,13 @@ async fn repository_form_pages(fixture: &Fixture) {
             (StatusCode::MISDIRECTED_REQUEST, reason.to_owned())
         );
     }
+    // The limit the repository has: saved all the same.
+    let response = post(
+        "/diffusion/edit/1/page/limits/",
+        vec![("copyTimeLimit", "900")],
+    )
+    .await;
+    check_eq!(response.status(), StatusCode::FOUND);
 }
 
 /// The commit edit form, as root.
@@ -1955,7 +2006,7 @@ async fn commit_edits(fixture: &Fixture) {
         again.contains("name=\"subscriberPHIDs[]\" value=\"PHID-USER-alice\" checked"),
         again
     );
-    // Without effect, or both adding and removing: PHP.
+    // Without effect: saved all the same.
     let (status, reason, _) = answer(
         fixture,
         root_request(
@@ -1965,13 +2016,8 @@ async fn commit_edits(fixture: &Fixture) {
         ),
     )
     .await;
-    check_eq!(
-        (status, reason),
-        (
-            StatusCode::MISDIRECTED_REQUEST,
-            "edits without effect".to_owned()
-        )
-    );
+    check_eq!((status, reason), (StatusCode::FOUND, String::new()));
+    // Both adding and removing: PHP.
     let response = send_with_base(
         fixture,
         root_request(
@@ -2068,8 +2114,21 @@ async fn identity_edits(fixture: &Fixture) {
     .await;
     check_eq!(status, StatusCode::OK);
     check!(again.contains("value=\"PHID-USER-alice\" checked>"), again);
+    // Without effect: saved all the same.
+    let (status, reason, _) = answer(
+        fixture,
+        root_request(
+            "/diffusion/identity/edit/2/",
+            Some(&[
+                ("editEngine", "true"),
+                ("manuallySetUserPHID", "unassigned()"),
+            ]),
+            token,
+        ),
+    )
+    .await;
+    check_eq!((status, reason), (StatusCode::FOUND, String::new()));
     for (value, why) in [
-        ("unassigned()", "edits without effect"),
         ("alice", "assignees named by username"),
         ("PHID-USER-nobody", "assignees who are not users"),
     ] {
@@ -2109,7 +2168,8 @@ async fn identity_edits(fixture: &Fixture) {
             .unwrap_or_default(),
         "http://phabricator.test/diffusion/identity/view/2/"
     );
-    // Identity 1 has no assignee: clearing it has no effect.
+    // Identity 1 has no assignee: clearing it has no effect, and saves it
+    // all the same.
     let response = send_with_base(
         fixture,
         root_request(
@@ -2119,7 +2179,7 @@ async fn identity_edits(fixture: &Fixture) {
         ),
     )
     .await;
-    check_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    check_eq!(response.status(), StatusCode::FOUND);
     let response = send_with_base(
         fixture,
         root_request(
