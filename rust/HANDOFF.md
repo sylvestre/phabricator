@@ -5,7 +5,7 @@ Written when the work moved to another machine. This page covers the state of th
 ## Branch and tags
 
 - `rust-port` on the `sylvestre` fork is the integration tip. Push only to `sylvestre`.
-- Every merged step has an annotated tag `fabrique-YYYYMMDD.N`. The last is `fabrique-20261216.1` (drafts with builds, merged from `wip/drafts-with-builds`). On cebu, `.21` merged `wip/webhooks-daemons-spaces`, `.22` merged `wip/mail-auth-admin` and `.23` merged `wip/conduit-write-fallbacks`. `.20` was the revision page (commits, landed transactions, Mozilla's AI box, removed comments) and the diff page's moves.
+- Every merged step has an annotated tag `fabrique-YYYYMMDD.N`. The last is `fabrique-20261216.2` (the error pages of form posts and workflow requests, merged from `wip/error-pages-forms`); `.1` was drafts with builds. On cebu, `.21` merged `wip/webhooks-daemons-spaces`, `.22` merged `wip/mail-auth-admin` and `.23` merged `wip/conduit-write-fallbacks`. `.20` was the revision page (commits, landed transactions, Mozilla's AI box, removed comments) and the diff page's moves.
 - The commit after that tag makes the parity scripts dump with `--default-character-set=utf8mb4`. It has not been through a full parity run yet (see below).
 
 ## Verified state
@@ -25,7 +25,7 @@ Earlier state, from the old machine:
   - Each merge passed `test-nginx-routing.sh` (0 non-ok) and workspace clippy `-D warnings`.
   - A full run of the merged tree was started and interrupted there (done on cebu, above).
 - **Dev stack** rebuilt on cebu at `a6cc8fa61f` (tag `fabrique-20261216.1`), 2026-12-16, without the tailscale overlay. `phab-replay http://phabricator.test http://phab-rust:8080 rust/parity/*.json` (through the stack's proxy, `HTTP_PROXY=http://localhost:1090`, `PHAB_REPLAY_TOKEN` the user's API token): alice 978 ok / 110 answered 421 / 0 different, admin 990 / 98 / 0.
-- **Not yet verified on the merged tip:** a clean full parity run. The run of the tree at `.23` on cebu gave writes 902 / 91 / 1, web-writes 1141 / 444 / 0. Neither problem points at the code: the one DIFFERENT (`writes/herald-actions`, "Herald tags, subscribes and reviews D50") passed when rerun alone, and six mention scenarios went to PHP ("mentions of inactive users") because the copy `fab20` still had dave unapproved, left over from an earlier run that was killed mid-scenario. Always run on fresh copies. The machine then rebooted before the affected corpora could be rerun.
+- **Clean full parity run of the tip** `74c6016f13` (tag `fabrique-20261216.2`) on cebu, 2026-12-16, on two fresh copies from `cebu-20261216.sql`: writes 908 / 86 / 0 (994 scenarios), web-writes 1205 / 389 / 0 (1594), verdicts == scenarios. page-compare in the Phabricator style: alice 798 same / 15 PHP / 4 DIFFERENT, admin 847 / 34 / 4; the 4 are D9115's pages (open item below). nginx routing ok, workspace tests with MySQL 205/205, fmt and clippy clean. (The earlier run of `.23` had one flaky Herald DIFFERENT and a copy reused after a killed run: always use fresh copies.)
 - Previously, the dev stack was rebuilt at `c7b75556e8`. Every Conduit method is served by Rust (empty `PHAB_SHADOW_METHODS`). `phab-replay` gave alice 976 ok / 112 answered 421 / 0 different, admin 988 / 100 / 0.
   - Production keeps its own shadow list (DEPLOY.md). Don't change production without the user.
 - **Inventory**:
@@ -46,12 +46,12 @@ Three agents were stopped mid-work. On cebu, all three branches have `rust-port`
 
 1. ~~Full parity run of `rust-port`'s tip~~: done on cebu, 0 DIFFERENT (above).
 2. ~~Finish and merge the three WIP branches~~: done on cebu (tags .21–.23).
-3. ~~Rebuild the dev stack at the new tip and run `phab-replay` as alice and admin~~: done on cebu at `a6cc8fa61f` (above). Still to do: a clean full parity run of the tip on fresh copies.
+3. ~~Rebuild the dev stack at the new tip and run `phab-replay` as alice and admin~~: done on cebu at `a6cc8fa61f` (above). Clean full run of the tip done after `.2` (above).
 4. Remaining areas:
    - ~~drafts with builds (`loadImpactfulBuilds()`)~~: merged (`.1`). Left: `differential.revision.edit` updates with a diff that has buildables, and the diff page's buildables (both "diffs with buildables");
-   - the error pages of form posts and workflow requests: `wip/error-pages-forms`, in progress;
+   - ~~the error pages of form posts and workflow requests~~: merged (`.2`; on its 35 corpora 555 / 143 / 0, from 501 / 197 / 0). Risk to watch: a handler's NotFound on a POST is now drawn by Rust, not PHP;
    - auth admin and mail;
-   - the many "partial" routes' fallbacks (the 433 web-write and 107 write scenarios left to PHP).
+   - the many "partial" routes' fallbacks (the 389 web-write and 86 write scenarios left to PHP; largest groups: edits PHP refuses, invalid CSRF tokens, edits without effect).
    - `/config/` is skipped (to be replaced by a CLI).
    - MFA, passwords, OAuth, one-time tokens and `conduit.connect`/`getcertificate` stay in PHP by rule.
 
