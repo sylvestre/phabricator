@@ -5245,8 +5245,43 @@ async fn diffs_without_revisions_render_in_the_phabricator_style() {
              VALUES (1, 'PHID-HMBB-thirty', 'PHID-DIFF-thirty', NULL, 'passed', 0, 1, 1)",
         )
         .await;
+    // A buildable whose builds' unit results have no coverage changes
+    // nothing on the page.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_harbormaster`.harbormaster_build (id, phid, buildablePHID, \
+               buildPlanPHID, buildStatus, dateCreated, dateModified, buildGeneration, \
+               planAutoKey, buildParameters, initiatorPHID) VALUES \
+             (1, 'PHID-HMBD-thirty', 'PHID-HMBB-thirty', 'PHID-HMCP-x', 'passed', 1, 1, 1, \
+               NULL, '{}', NULL); \
+             INSERT INTO `{ns}_harbormaster`.harbormaster_buildtarget (id, phid, buildPHID, \
+               buildStepPHID, className, details, variables, dateCreated, dateModified, \
+               targetStatus, name, dateStarted, dateCompleted, buildGeneration) VALUES \
+             (1, 'PHID-HMBT-thirty', 'PHID-HMBD-thirty', 'PHID-HMCS-x', \
+               'HarbormasterHTTPRequestBuildStepImplementation', '{}', '{}', 1, 1, \
+               'target/passed', 'Tests', NULL, NULL, 1); \
+             INSERT INTO `{ns}_harbormaster`.harbormaster_buildunitmessage (buildTargetPHID, \
+               engine, namespace, name, result, duration, properties, dateCreated, dateModified, \
+               nameIndex) VALUES \
+             ('PHID-HMBT-thirty', 'e', 'n', 'a test', 'pass', NULL, '{\"coverage\":[]}', 1, 1, \
+               '')",
+        )
+        .await;
     let response = get(&test_db, "/differential/diff/30/", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "diffs with buildables");
+    assert_eq!(response.status(), 200);
+    assert!(response.headers().get("x-phab-fallback").is_none());
+    // Coverage is PHP's.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_harbormaster`.harbormaster_buildunitmessage (buildTargetPHID, \
+               engine, namespace, name, result, duration, properties, dateCreated, dateModified, \
+               nameIndex) VALUES \
+             ('PHID-HMBT-thirty', 'e', 'n', 'covered', 'pass', NULL, \
+               '{\"coverage\":{\"a.txt\":\"CU\"}}', 1, 1, '')",
+        )
+        .await;
+    let response = get(&test_db, "/differential/diff/30/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "diffs with coverage");
     test_db.drop_databases().await;
 }
 
