@@ -5449,3 +5449,19 @@ and "edits PHP refuses" (25).
   URIs, edit engine forms, menu items, the policy dialog), whose error pages can't be compared;
   dashboards and panels created or renamed to nothing (no Phabricator rendering of their edit
   forms yet).
+
+Verification on cebu, copies `fab51` and `fab52` from `/tmp/parity-dumps/cebu-20261216.sql`
+(commit `469f68c3f8`), the full run of every corpus: writes 910 / 84 / 0, web writes
+1227 / 367 / 0 (verdicts == scenarios), from 908 / 86 / 0 and 1205 / 389 / 0 in the clean run
+of the tip: 24 of the 45 scenarios now answered by Rust (commit-edit ×2, dashboard-edits,
+dashboards, diffusion-repository-form ×5, diffusion-repository-form-pages ×5, files ×2,
+harbormaster-forms, identity-edit, projects-alice, relationships, spaces ×3, stack), no other
+verdict changed. An earlier targeted run (`fab50`) found the 4 repository form pages
+DIFFERENT, fixed above (the "Required" of a submitted form). The 21 left: dashboard-create ×2,
+dashboard-edits, dashboards, dashboard-panel-install, diffusion-admin ×4, editengine-forms,
+harbormaster-forms, menu-item-forms ×3, menu-workflows, people-admin, people-workflows,
+policy-edit ×2, policy-edit-alice ×2, for the reasons above. Tests: `tests/styles.rs`
+(`file_forms_render_in_the_phabricator_style`,
+`project_edit_forms_render_in_the_phabricator_style`), the no-effect saves in `tests/system.rs`,
+`tests/files.rs`, `tests/diffusion.rs`, `tests/relationships.rs`, `tests/dashboard_edit.rs`,
+`tests/harbormaster.rs` and the apps' `tests/edit.rs` and `tests/commit_edit.rs`.
