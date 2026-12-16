@@ -21,6 +21,7 @@ pub mod autotargets;
 pub mod build;
 pub mod buildable;
 mod constraints;
+pub mod drafts;
 pub mod engine;
 pub mod message;
 pub mod object_edit;

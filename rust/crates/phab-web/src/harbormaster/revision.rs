@@ -418,6 +418,68 @@ pub(crate) async fn diff_checks<S: WebState>(
     Ok(checks)
 }
 
+/// The builds holding a draft revision (`loadImpactfulBuilds()` of its
+/// active diff, as the viewer sees them), split as
+/// `DifferentialDraftField` does: those which failed, and those still to
+/// pass, newest first.
+pub(crate) async fn draft_builds<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    diff: &Phid,
+) -> Result<(Vec<Phid>, Vec<Phid>), PageError> {
+    // The queries find nothing for a viewer who can't use Harbormaster.
+    if !super::can_use(state, viewer, super::APPLICATION).await? {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let scope = Scope::new(state, viewer);
+    let builds = harbormaster::impactful_builds(&scope.request(), diff)
+        .await
+        .map_err(method_error)?;
+    let (blocking, waiting): (Vec<_>, Vec<_>) = builds
+        .into_iter()
+        .partition(|build| phab_app_harbormaster::drafts::is_blocking(&build.status));
+    let phids =
+        |builds: Vec<harbormaster::Build>| builds.into_iter().map(|build| build.phid).collect();
+    Ok((phids(blocking), phids(waiting)))
+}
+
+/// Whether a build's plan exists but the viewer can't see it (a plan
+/// which doesn't exist isn't a rejection).
+async fn has_hidden_plan<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    builds: &[harbormaster::Build],
+) -> Result<bool, PageError> {
+    let mut plan_phids: Vec<Phid> = builds.iter().map(|build| build.plan_phid.clone()).collect();
+    plan_phids.sort();
+    plan_phids.dedup();
+    if plan_phids.is_empty() {
+        return Ok(false);
+    }
+    let visible = harbormaster::plans_by_phid(&scope.request(), &plan_phids)
+        .await
+        .map_err(method_error)?;
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE phid = ? LIMIT 1",
+        database.table("harbormaster", "harbormaster_buildplan")
+    );
+    for phid in plan_phids
+        .iter()
+        .filter(|phid| !visible.contains_key(*phid))
+    {
+        let found = phab_db::sqlx::query(&sql)
+            .bind(phid.as_str())
+            .fetch_optional(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?;
+        if found.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// What the revision page of the Phabricator style shows of a diff's
 /// automatic buildable (`loadHarbormasterData()`): the "Build Status"
 /// property of its diff detail, and its "Unit Tests" box.
@@ -443,8 +505,17 @@ pub(crate) async fn diff_builds<S: WebState>(
         return Ok(DiffBuilds::default());
     };
     let target_phids: Vec<Phid> = targets.iter().map(|target| target.phid.clone()).collect();
+    // The listener's `executeOne()` raises a policy exception when one of
+    // its child queries rejects an object, as the plan of a build the
+    // viewer can't see, and the property is hidden then (PHI430). The
+    // "Unit Tests" box loads with `execute()`, which doesn't raise.
+    let build_status = if has_hidden_plan(state, &scope, &builds).await? {
+        None
+    } else {
+        Some(build_status(state, &scope, &buildable, &builds, &targets).await?)
+    };
     Ok(DiffBuilds {
-        build_status: Some(build_status(state, &scope, &buildable, &builds, &targets).await?),
+        build_status,
         unit_tests: unit_tests(
             state,
             &scope,

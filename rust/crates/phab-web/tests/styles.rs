@@ -1853,6 +1853,186 @@ async fn the_revision_page_shows_the_builds_of_its_diff() {
     test_db.drop_databases().await;
 }
 
+/// Whether D2's page, as alice sees it, shows its diff's "Build Status".
+async fn build_status_shown(test_db: &TestDatabase) -> bool {
+    let page = text(get(test_db, "/D2", Some(ALICE)).await).await;
+    page.contains(r#"<dt class="phui-property-list-key">Build Status </dt>"#)
+}
+
+/// The revision warning of D2's page as alice sees it
+/// (`buildRevisionWarnings()`), the hovercards' metadata IDs left out.
+async fn draft_warning(test_db: &TestDatabase) -> String {
+    let response = get(test_db, "/D2", Some(ALICE)).await;
+    let status = response.status();
+    let headers = response.headers().clone();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{headers:?} {page}");
+    let start = page
+        .find("This draft revision will")
+        .or_else(|| page.find("This is a draft revision that"))
+        .unwrap_or_else(|| panic!("no draft warning: {page}"));
+    let body_start = page[..start]
+        .rfind(r#"<div class="phui-info-view-body">"#)
+        .unwrap()
+        + r#"<div class="phui-info-view-body">"#.len();
+    let end = body_start + page[body_start..].find("</div>").unwrap();
+    // `data-meta="0_12"` to `data-meta="M"`.
+    let mut warning = String::new();
+    let mut rest = &page[body_start..end];
+    while let Some(at) = rest.find(r#"data-meta=""#) {
+        warning.push_str(&rest[..at]);
+        warning.push_str(r#"data-meta="M""#);
+        let tail = &rest[at + r#"data-meta=""#.len()..];
+        rest = &tail[tail.find('"').unwrap() + 1..];
+    }
+    warning.push_str(rest);
+    warning
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture, each case of the warning"
+)]
+async fn the_revision_page_names_the_builds_holding_a_draft() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET status = 'draft'; \
+             INSERT INTO `{ns}_harbormaster`.harbormaster_buildable (id, phid, buildablePHID, \
+               containerPHID, buildableStatus, isManualBuildable, dateCreated, dateModified) \
+             VALUES (1, 'PHID-HMBB-twenty', 'PHID-DIFF-twenty', 'PHID-DREV-two', 'building', 0, \
+               1, 1), \
+             (2, 'PHID-HMBB-manual', 'PHID-DIFF-twenty', 'PHID-DREV-two', 'building', 1, 1, 1); \
+             INSERT INTO `{ns}_harbormaster`.harbormaster_buildplan (id, phid, name, \
+               planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, \
+               properties) VALUES \
+             (1, 'PHID-HMCP-always', 'Try', 'active', 1, 1, NULL, 'users', 'users', '[]'), \
+             (2, 'PHID-HMCP-never', 'Lint', 'active', 1, 1, NULL, 'users', 'users', \
+               '{\"behavior.hold-drafts\":\"never\"}'), \
+             (3, 'PHID-HMCP-building', 'Docs', 'active', 1, 1, NULL, 'users', 'users', \
+               '{\"behavior.hold-drafts\":\"building\"}'), \
+             (4, 'PHID-HMCP-secret', 'Secret', 'active', 1, 1, NULL, 'no-one', 'no-one', \
+               '{\"behavior.hold-drafts\":\"never\"}'), \
+             (5, 'PHID-HMCP-auto', 'Arc Lint', 'active', 1, 1, 'arcanist.lint', 'users', \
+               'users', '[]')",
+        )
+        .await;
+    let builds = |rows: &str| {
+        format!(
+            "DELETE FROM `{{ns}}_harbormaster`.harbormaster_build; \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_build (id, phid, buildablePHID, \
+               buildPlanPHID, buildStatus, dateCreated, dateModified, buildGeneration, \
+               planAutoKey, buildParameters, initiatorPHID) VALUES {rows}"
+        )
+    };
+    let build = |id: i64, buildable: &str, plan: &str, status: &str| {
+        format!(
+            "({id}, 'PHID-HMBD-{id}', 'PHID-HMBB-{buildable}', 'PHID-HMCP-{plan}', '{status}', \
+               1, 1, 0, NULL, '{{}}', NULL)"
+        )
+    };
+    let link = |id: i64, name: &str| {
+        format!(
+            r#"<a href="/harbormaster/build/{id}/" class="phui-handle" data-sigil="hovercard" data-meta="M">Build {id}: {name}</a>"#
+        )
+    };
+    let plain = "This is a draft revision that has not yet been submitted for review.";
+
+    // Builds which don't hold the draft: passed, of an autoplan, of a
+    // manual buildable, of a plan which never holds drafts, complete of a
+    // plan which holds them while building.
+    test_db
+        .execute(&builds(
+            &[
+                build(1, "twenty", "always", "passed"),
+                build(2, "twenty", "auto", "failed"),
+                build(3, "manual", "always", "failed"),
+                build(4, "twenty", "never", "failed"),
+                build(5, "twenty", "building", "aborted"),
+            ]
+            .join(", "),
+        ))
+        .await;
+    assert_eq!(draft_warning(&test_db).await, plain);
+
+    // One build still to pass.
+    test_db
+        .execute(&builds(
+            &[
+                build(4, "twenty", "never", "building"),
+                build(6, "twenty", "building", "building"),
+            ]
+            .join(", "),
+        ))
+        .await;
+    assert_eq!(
+        draft_warning(&test_db).await,
+        format!(
+            r#"This draft revision will be sent for review once this build passes: <span class="">{}</span>."#,
+            link(6, "Docs")
+        )
+    );
+
+    // Several, newest first; a plan alice can't see has the generic
+    // options (it holds drafts) and its builds' names say "Build".
+    test_db
+        .execute(&builds(
+            &[
+                build(7, "twenty", "always", "pending"),
+                build(8, "twenty", "secret", "inactive"),
+            ]
+            .join(", "),
+        ))
+        .await;
+    assert_eq!(
+        draft_warning(&test_db).await,
+        format!(
+            r#"This draft revision will be sent for review once these builds pass: <span class="">{}, {}</span>."#,
+            link(8, "Build"),
+            link(7, "Try")
+        )
+    );
+    // The diff's "Build Status" is hidden then: the listener's
+    // `executeOne()` raises a policy exception for the plan (PHI430).
+    assert!(!build_status_shown(&test_db).await);
+
+    // Failures: the paused build blocks; the others are left out.
+    test_db
+        .execute(&builds(
+            &[
+                build(6, "twenty", "building", "paused"),
+                build(7, "twenty", "always", "pending"),
+                build(9, "twenty", "always", "error"),
+            ]
+            .join(", "),
+        ))
+        .await;
+    assert!(build_status_shown(&test_db).await);
+    assert_eq!(
+        draft_warning(&test_db).await,
+        format!(
+            r#"<ul class="phui-info-view-list"><li>This draft revision will not be submitted for review because 2 build(s) failed: <span class="">{}, {}</span>.</li><li>Fix build failures and update the revision.</li></ul>"#,
+            link(9, "Try"),
+            link(6, "Docs")
+        )
+    );
+
+    // A draft held as such says so, whatever its builds.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision \
+             SET properties = '{\"draft.hold\":true}'",
+        )
+        .await;
+    assert_eq!(draft_warning(&test_db).await, plain);
+
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn the_revision_page_shows_its_commits_and_how_it_landed() {
     let Some(test_db) = setup().await else {

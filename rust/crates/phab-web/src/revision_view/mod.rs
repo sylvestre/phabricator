@@ -40,7 +40,7 @@
 //! open revisions affecting the same files,
 //! reviewers who can't see the revision, stacks with revisions the viewer
 //! can't see or cycles ([`stack`]), drafts and revisions not
-//! broadcasting, drafts with builds, diffs with buildables, large diffs,
+//! broadcasting, drafts with many builds, diffs with buildables, large diffs,
 //! moved and copied files, generated files, Mozilla's AI change box with a
 //! comparison button or an approver who isn't a user ([`ai_box`]),
 //! uplift requests, flags, referenced files, subscribers other than users,
@@ -224,6 +224,50 @@ async fn reviewer_authority<S: WebState>(
         .filter(|reviewer| reviewer.phid == *viewer || member_of.contains(&reviewer.phid))
         .map(|reviewer| reviewer.phid.clone())
         .collect())
+}
+
+/// A warning of `buildRevisionWarnings()`, above the details.
+enum RevisionWarning {
+    Text(&'static str),
+    /// `DifferentialDraftField`'s builds which failed, or which are still
+    /// to pass.
+    Builds {
+        failed: bool,
+        phids: Vec<Phid>,
+    },
+}
+
+impl RevisionWarning {
+    /// The body of the warning's `PHUIInfoView` (`setErrors()`): one
+    /// error as it is, several in a list. The handle lists are
+    /// `renderHandleList()->setAsInline(true)`.
+    fn render(&self, resources: &mut Resources, handles: &Handles) -> Result<String, PageError> {
+        let (failed, phids) = match self {
+            Self::Text(text) => return Ok(escape(text)),
+            Self::Builds { failed, phids } => (*failed, phids),
+        };
+        let mut links = Vec::new();
+        for phid in phids {
+            links.push(handles.hovercard(resources, phid, None)?);
+        }
+        let list = format!("<span class=\"\">{}</span>", links.join(", "));
+        // `phutil_count()` separates thousands.
+        let count = phids.len();
+        if count >= 1000 {
+            return Err(PageError::Fallback("drafts with many builds"));
+        }
+        Ok(if failed {
+            format!(
+                "<ul class=\"phui-info-view-list\"><li>This draft revision will not be \
+                 submitted for review because {count} build(s) failed: {list}.</li><li>Fix \
+                 build failures and update the revision.</li></ul>"
+            )
+        } else if count == 1 {
+            format!("This draft revision will be sent for review once this build passes: {list}.")
+        } else {
+            format!("This draft revision will be sent for review once these builds pass: {list}.")
+        })
+    }
 }
 
 /// `DifferentialReviewersField::getWarningsForRevisionHeader()`: why a
@@ -647,10 +691,15 @@ pub(crate) async fn load_handles<S: WebState>(
         };
         links.insert(phid.clone(), handle);
     }
-    // Buildables, which the timeline's build results name.
+    // Buildables, which the timeline's build results name, and the builds
+    // of a draft's warning.
     let buildables: Vec<Phid> = phids
         .iter()
-        .filter(|phid| phid.phid_type() == PhidType::new(*b"HMBB") && !links.contains_key(*phid))
+        .filter(|phid| {
+            (phid.phid_type() == PhidType::new(*b"HMBB")
+                || phid.phid_type() == PhidType::new(*b"HMBD"))
+                && !links.contains_key(*phid)
+        })
         .cloned()
         .collect();
     if !buildables.is_empty() {
@@ -1041,30 +1090,40 @@ pub(crate) async fn render<S: WebState>(
     }) {
         return Err(PageError::Fallback("package reviewers"));
     }
-    let mut header_warning = reviewers_warning(state, &revision, &reviewers).await?;
+    let mut header_warning = reviewers_warning(state, &revision, &reviewers)
+        .await?
+        .map(RevisionWarning::Text);
     // `DifferentialDraftField::getWarningsForRevisionHeader()`: a draft
-    // held as such (`draft.hold`), or without builds, says so.
+    // held as such (`draft.hold`) says so; another names the builds which
+    // hold it (`loadImpactfulBuilds()`): those which failed, or else those
+    // still to pass.
     if revision.status == "draft" {
-        let held = properties
-            .get("draft.hold")
-            .is_some_and(phab_core::php::is_truthy);
-        if !held
-            && exists(
-                state,
-                "harbormaster",
-                "harbormaster_buildable",
-                "buildablePHID = ? AND isManualBuildable = 0",
-                &[active.phid.as_str()],
-            )
-            .await?
-        {
-            return Err(PageError::Fallback("drafts with builds"));
-        }
         if header_warning.is_some() {
             return Err(PageError::Fallback("several revision warnings"));
         }
-        header_warning =
-            Some("This is a draft revision that has not yet been submitted for review.");
+        let held = properties
+            .get("draft.hold")
+            .is_some_and(phab_core::php::is_truthy);
+        let (failed, waiting) = if held {
+            (Vec::new(), Vec::new())
+        } else {
+            crate::harbormaster::revision::draft_builds(state, viewer, &active.phid).await?
+        };
+        header_warning = Some(if !failed.is_empty() {
+            RevisionWarning::Builds {
+                failed: true,
+                phids: failed,
+            }
+        } else if !waiting.is_empty() {
+            RevisionWarning::Builds {
+                failed: false,
+                phids: waiting,
+            }
+        } else {
+            RevisionWarning::Text(
+                "This is a draft revision that has not yet been submitted for review.",
+            )
+        });
     }
     // `DifferentialRevisionGraph`: the "Stack" tab.
     let stack = stack::Stack::load(state, viewer, &revision.phid).await?;
@@ -1284,6 +1343,9 @@ pub(crate) async fn render<S: WebState>(
     if let Some(stack) = &stack {
         phids.extend(stack.authors());
     }
+    if let Some(RevisionWarning::Builds { phids: builds, .. }) = &header_warning {
+        phids.extend(builds.iter().cloned());
+    }
     let handles = load_handles(state, viewer, &phids).await?;
     let storage = phab_app_files::storage::Engines::from_config(config)
         .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?;
@@ -1349,6 +1411,12 @@ pub(crate) async fn render<S: WebState>(
     };
     // `buildCurtain()`: the action list's ID.
     let action_list_id = resources.unique_id();
+    // `buildRevisionWarnings()`: the warnings' texts render now, with the
+    // handle lists they name.
+    let header_warning = match &header_warning {
+        Some(warning) => Some(warning.render(&mut resources, &handles)?),
+        None => None,
+    };
     // The stack's graph (`newGraphTable()`), with its height.
     let stack_traces = stack
         .as_ref()
@@ -1424,12 +1492,12 @@ pub(crate) async fn render<S: WebState>(
             }
         }
         // `buildRevisionWarnings()`, rendered with the main column.
-        if let Some(warning) = header_warning {
+        if let Some(warning) = &header_warning {
             main.push_str(&layout::info_view_icon(
                 resources,
                 "warning",
                 None,
-                Some(&escape(warning)),
+                Some(warning),
             ));
         }
         match details_box(

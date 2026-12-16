@@ -5338,3 +5338,49 @@ Verification on cebu (copies `fab20`–`fab22` from a dump of pulau's dev databa
 with `rust-port` at `6232df00e4`): `parity-all.sh`: `parity/writes/` 908 / 86 / 0 (994 scenarios,
 verdicts == scenarios; before: 846 / 107 / 0 of 953), `parity/web-writes/` 1142 / 443 / 0 (1585
 scenarios, verdicts == scenarios). Workspace tests with MySQL pass.
+
+## 2026-12-16 (drafts with builds)
+
+Branch `wip/drafts-with-builds`, on `rust-port` at `e880a51c82`.
+
+- **The revision page names the builds holding a draft**
+  (`DifferentialDraftField::getWarningsForRevisionHeader()`), which it left to PHP ("drafts with
+  builds") whenever the draft's active diff had an automatic buildable.
+  `DifferentialRevision::loadImpactfulBuilds()` is ported as
+  `phab_app_harbormaster::web::impactful_builds()`: the active diff's automatic buildables and
+  their builds as the viewer sees them (the plan table joined for `withAutobuilds(false)`, the
+  eight statuses of the query, newest first), then the plans' "Hold Drafts" behavior: "Never"
+  drops the build, "While Building" drops it once complete, and a plan the viewer can't see has
+  the generic options (T13526). The builds are split as the field does: failed, aborted, error,
+  paused and deadlocked builds block ("will not be submitted for review because N build(s)
+  failed: ...", then "Fix build failures and update the revision.", in a list); otherwise the
+  others are waited for ("once this build passes: ...", "once these builds pass: ...", PHP's
+  English translation). The lists are `renderHandleList()->setAsInline(true)`: hovercard links to
+  the builds' handles ("Build N: <plan>", "Build N: Build" when the plan is hidden), rendered
+  when the controller builds the warnings, after the curtain's action list ID. A draft held as
+  such (`draft.hold`), or whose builds don't hold it, keeps the plain draft warning.
+- The statuses and the hold filter (`phab_app_harbormaster::drafts`) are shared with the
+  engine's `revision_buildable_status()`.
+- Left to PHP: drafts with 1,000 builds or more ("drafts with many builds": `phutil_count()`
+  separates thousands). The editor's `loadCompletedBuildableStatus()` has no caller in PHP, so
+  there is nothing to port. Not taken on: `differential.revision.edit` updates with a diff that
+  has buildables ("diffs with buildables", `edit/update.rs`: `didCommitTransaction()` sends each
+  automatic buildable a `container` message), and the diff page's buildables ("diffs with
+  buildables", `diff_page.rs`); neither is about drafts, and neither could be checked on a
+  parity copy here.
+- Test: `the_revision_page_names_the_builds_holding_a_draft` (`crates/phab-web/tests/styles.rs`):
+  builds which don't hold the draft (passed, autoplan, manual buildable, "Never", complete with
+  "While Building"), one and several builds waited for, a hidden plan, failures, a held draft.
+- Corpus: `parity/web-writes/drafts-with-builds-alice.json` (9 GET scenarios of D52, made a draft
+  by its `sql`, with its build's status and plan changed).
+- **Fixed on the way: the diff's "Build Status" when a build's plan is hidden.** The corpus's
+  hidden-plan scenario differed on a copy: Rust drew the "Build Status" property of the diff
+  detail, PHP none. `HarbormasterUIEventListener` loads the buildable with `executeOne()`, so a
+  child query which rejects an object (the plan of a build, which the viewer can't see) raises a
+  policy exception, and the listener hides the property (PHI430). Rust now hides it when a
+  build's plan exists and the viewer can't see it. The "Unit Tests" box loads with `execute()`
+  and stays. This was there before the branch, on any revision.
+- Checked on cebu, a copy (`fab30`) from a dump of the dev database: `drafts-with-builds-alice`
+  9 / 0 / 0 (same / left to PHP / DIFFERENT) after the fix. Before it, the 18 Differential,
+  revision, Harbormaster and drafts corpora gave writes 47 / 6 / 0 and web-writes 155 / 68 / 1,
+  the one DIFFERENT being the hidden plan.
