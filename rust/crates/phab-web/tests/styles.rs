@@ -8561,6 +8561,7 @@ async fn writable_rows(test_db: &TestDatabase) -> Vec<i64> {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn invalid_csrf_tokens_get_php_exception_and_write_nothing() {
     let Some(test_db) = setup().await else {
         return;

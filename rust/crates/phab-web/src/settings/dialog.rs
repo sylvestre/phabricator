@@ -52,11 +52,10 @@ impl Paragraph {
     fn phabricator_html(&self) -> String {
         let mut html = escape(&self.text);
         if let Some(strong) = &self.strong {
-            html.push_str(&format!(
-                "<strong>{}</strong>{}",
-                escape(strong),
-                escape(&self.tail)
-            ));
+            html.push_str("<strong>");
+            html.push_str(&escape(strong));
+            html.push_str("</strong>");
+            html.push_str(&escape(&self.tail));
         }
         if self.child {
             html

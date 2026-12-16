@@ -423,11 +423,12 @@ async fn every_login_route_goes_to_php_when_rust_login_is_off() {
     ] {
         assert_fallback(&get(&app, path, "phcid=cid").await, "Rust login is off");
     }
-    // Logging out creates no session: Rust serves it all the same, and
-    // leaves posts with a bad CSRF token to PHP.
+    // Logging out creates no session: Rust serves it all the same; a post
+    // with a bad CSRF token is PHP's exception (drawn by the error pages
+    // in the Phabricator style, which this router doesn't have: PHP).
     assert_fallback(
         &post(&app, "/logout/", "phsid=alice-token", &[("__form__", "1")]).await,
-        "an invalid CSRF token",
+        "invalid CSRF tokens",
     );
     assert_eq!(bugzilla.token_requests.load(Ordering::SeqCst), 0);
     test_db.drop_databases().await;
@@ -1422,7 +1423,7 @@ async fn logout_needs_a_valid_form_post() {
             &[("__form__", "1"), ("__csrf__", "B@forged000000000000000")],
         )
         .await,
-        "an invalid CSRF token",
+        "invalid CSRF tokens",
     );
     assert_fallback(
         &post(
@@ -1435,7 +1436,7 @@ async fn logout_needs_a_valid_form_post() {
             ],
         )
         .await,
-        "an invalid CSRF token",
+        "invalid CSRF tokens",
     );
     // A post which is not a form post shows the dialog again.
     let response = post(&app, "/logout/", "phsid=alice-token", &[]).await;

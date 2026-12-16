@@ -486,7 +486,7 @@ async fn sessions_are_terminated_and_leave_high_security() {
             .await
             .contains("Really terminate all sessions?")
     );
-    // A bad CSRF token is PHP's.
+    // A bad CSRF token is PHP's (the error pages draw its exception dialog).
     let response = send(
         &test_db,
         Request::post("/auth/session/terminate/all/")
@@ -495,7 +495,7 @@ async fn sessions_are_terminated_and_leave_high_security() {
         Body::from("__csrf__=nope&__form__=1&__dialog__=1"),
     )
     .await;
-    assert_eq!(fallback_reason(&response), "an invalid CSRF token");
+    assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
     let response = post(&test_db, "/auth/session/terminate/all/", ALICE, &[]).await;
     assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(sessions(&test_db).await, ["1 -", "2 -"]);
