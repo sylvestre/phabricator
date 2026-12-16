@@ -39,7 +39,7 @@ use phab_db::editor::WEB_SOURCE;
 use serde_json::Value;
 
 use super::configure::{custom_or_global, redirect};
-use super::writes::{navigation_resources, require_writes, select};
+use super::writes::{navigation_resources, not_found_loading_navigation, require_writes, select};
 use super::{Engine, MenuRef, Owner, resolve};
 use crate::error::PageError;
 use crate::login::request::{LoginRequest, is_valid_uri_for_link};
@@ -493,18 +493,21 @@ async fn new_item<S: WebState>(
     (menu, mode, menu_item_key): (MenuRef<'_>, &str, &str),
     parts: Parts,
 ) -> Result<Response, PageError> {
-    let mode = custom_or_global(mode)?;
     let engine = Engine::load(state, viewer, menu).await?;
     let modes = engine.modes();
-    if !modes.is_empty() && !modes.contains(&mode) {
-        return Err(PageError::NotFound);
-    }
+    // The edit mode and the item's type are checked once the navigation
+    // is built.
+    let mode = match custom_or_global(mode) {
+        Ok(mode) if modes.is_empty() || modes.contains(&mode) => mode,
+        Err(error) if modes.is_empty() => return Err(error),
+        _ => return Err(not_found_loading_navigation(state, &engine).await),
+    };
     // `getAllMenuItems()` and `canAddToObject()`.
     match menu_item_key {
         menu::LINK | menu::DIVIDER | menu::LABEL | menu::DASHBOARD | "project" | "application" => {}
         "editengine" => return Err(PageError::Fallback("menu item types not ported")),
         "motivator" if matches!(engine.owner, Owner::Home) => {}
-        _ => return Err(PageError::NotFound),
+        _ => return Err(not_found_loading_navigation(state, &engine).await),
     }
     // Without an edit mode, the item is global, and the viewer must edit
     // the object (`requireCapability()`), which they can't.
@@ -581,7 +584,8 @@ async fn edit_item<S: WebState>(
             if engine.modes().is_empty() {
                 return Err(PageError::Fallback("items of other menus"));
             }
-            return Err(PageError::NotFound);
+            // The edit engine's, after the navigation.
+            return Err(not_found_loading_navigation(state, &engine).await);
         }
         Err(error) => return Err(error),
     };

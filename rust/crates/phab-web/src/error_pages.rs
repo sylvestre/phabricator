@@ -819,7 +819,10 @@ pub(crate) fn workflow_result(
     match (result, workflow) {
         (Err(error), Some(style)) => Err(match error {
             PageError::Fallback(_) | PageError::Internal(_) => error,
-            PageError::NotFound | PageError::Forbidden | PageError::Rejected(_)
+            PageError::NotFound
+            | PageError::NotFoundRequiring(_)
+            | PageError::Forbidden
+            | PageError::Rejected(_)
                 if style == Style::Phabricator =>
             {
                 error
@@ -833,11 +836,7 @@ pub(crate) fn workflow_result(
 /// The answer of [`PageError::NotFound`] for a controller which required
 /// `resources` before finding nothing.
 pub(crate) fn not_found_requiring(resources: &'static [&'static str]) -> Response {
-    let mut response = PageError::NotFound.into_response();
-    response
-        .extensions_mut()
-        .insert(ErrorPage::NotFound(resources));
-    response
+    PageError::NotFoundRequiring(resources).into_response()
 }
 
 #[cfg(test)]

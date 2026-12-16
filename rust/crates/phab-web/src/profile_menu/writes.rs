@@ -91,7 +91,8 @@ pub(super) async fn select<S: WebState>(
     } else if mode.is_some_and(|mode| modes.contains(&mode)) {
         mode
     } else {
-        return Err(PageError::NotFound);
+        // After the navigation, like the checks of the actions.
+        return Err(not_found_after_navigation(&engine, &items));
     };
     Ok((engine, items, index, mode))
 }
@@ -243,13 +244,46 @@ pub(super) fn navigation_resources(
     engine: &Engine,
     items: &[MenuItem],
 ) -> Resources {
+    for name in navigation_required(engine, items) {
+        resources.require(name);
+    }
+    resources
+}
+
+/// The resources the navigation of `items` requires
+/// (`newNavigationView()`): a project's picture.
+fn navigation_required(engine: &Engine, items: &[MenuItem]) -> &'static [&'static str] {
     let has_picture = items
         .iter()
         .any(|item| item.menu_item_key == "project.picture" && !item.is_disabled());
     if matches!(engine.owner, Owner::Project(_)) && has_picture {
-        resources.require("people-picture-menu-item-css");
+        &["people-picture-menu-item-css"]
+    } else {
+        &[]
     }
-    resources
+}
+
+/// PHP's 404 once `buildResponse()` built the navigation of the menu's
+/// combined items, which required their resources.
+pub(super) fn not_found_after_navigation(engine: &Engine, items: &[MenuItem]) -> PageError {
+    match navigation_required(engine, items) {
+        [] => PageError::NotFound,
+        required => PageError::NotFoundRequiring(required),
+    }
+}
+
+/// [`not_found_after_navigation()`], loading the combined items.
+pub(super) async fn not_found_loading_navigation<S: WebState>(
+    state: &S,
+    engine: &Engine,
+) -> PageError {
+    if !matches!(engine.owner, Owner::Project(_)) {
+        return PageError::NotFound;
+    }
+    match engine.load_items(state, Mode::Combined).await {
+        Ok(items) => not_found_after_navigation(engine, &items),
+        Err(error) => error,
+    }
 }
 
 /// The answer to a post which wrote: a redirect to `done`, as JSON to
@@ -406,7 +440,7 @@ async fn make_default<S: WebState>(
 ) -> Result<Response, PageError> {
     let (engine, items, index, mode) = select(state, viewer, (menu, identifier)).await?;
     if !engine.is_pinnable() {
-        return Err(PageError::NotFound);
+        return Err(not_found_after_navigation(&engine, &items));
     }
     let item = &items[index];
     if !engine.can_edit_item(viewer, item) {
@@ -476,17 +510,18 @@ async fn reorder_items<S: WebState>(
 ) -> Result<Response, PageError> {
     // The route names the mode: "Edit Menu", which PHP selects, takes it,
     // and menus without one (projects) select nothing.
-    let mode = custom_or_global(mode)?;
+    let parsed = custom_or_global(mode);
     let engine = Engine::load(state, viewer, menu).await?;
     let modes = engine.modes();
-    if modes.is_empty() {
-        // Without an edit mode, PHP requires editing the object, which the
-        // viewer can't (or they would have the global mode).
-        return Err(PageError::PolicyDenied);
-    }
-    if !modes.contains(&mode) {
-        return Err(PageError::NotFound);
-    }
+    let mode = match parsed {
+        // Without an edit mode, PHP requires editing the object, which
+        // the viewer can't (or they would have the global mode).
+        Ok(_) if modes.is_empty() => return Err(PageError::PolicyDenied),
+        Err(error) if modes.is_empty() => return Err(error),
+        Ok(mode) if modes.contains(&mode) => mode,
+        // Checked once the navigation is built.
+        _ => return Err(not_found_loading_navigation(state, &engine).await),
+    };
     let request = LoginRequest::new(method, uri, headers, &body);
     // `validateCSRF()`: PHP's own page posts with `JX.Workflow`, the
     // token in a header.
