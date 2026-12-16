@@ -40,6 +40,14 @@ pub enum PageError {
     /// A policy exception, with what PHP's dialog explains
     /// ([`crate::error_pages`]).
     Rejected(Box<crate::error_pages::Rejection>),
+    /// `validateCSRF()` threw `AphrontMalformedRequestException` (the
+    /// request's CSRF token isn't the viewer's): PHP's "Invalid Request
+    /// (CSRF)" exception, which [`crate::error_pages::render`] draws in
+    /// the Phabricator style, as the page of the controller which raised
+    /// it (its crumbs), or, without one, only for Ajax requests. Whatever
+    /// can't be drawn goes to PHP, which checks the token again: nothing
+    /// is written either way.
+    InvalidCsrf(Option<Box<crate::error_pages::Controller>>),
     /// The request is wrong; the message says how.
     BadRequest(&'static str),
     /// What the user entered can't be saved; the message says why.
@@ -128,6 +136,14 @@ impl IntoResponse for PageError {
         let mut title = None;
         let (status, heading, message) = match self {
             Self::Fallback(reason) => return fallback_response(reason),
+            // PHP's answer, or PHP itself: never the handler's.
+            Self::InvalidCsrf(controller) => {
+                let mut response = fallback_response("invalid CSRF tokens");
+                response
+                    .extensions_mut()
+                    .insert(ErrorPage::InvalidCsrf(controller.map(std::sync::Arc::from)));
+                return response;
+            }
             Self::NotFound | Self::NotFoundRequiring(_) => {
                 error_page = Some(ErrorPage::NotFound(match self {
                     Self::NotFoundRequiring(resources) => resources,

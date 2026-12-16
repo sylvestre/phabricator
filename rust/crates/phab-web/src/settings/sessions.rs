@@ -72,7 +72,14 @@ pub(crate) async fn terminate<S: WebState>(
             .cancel(PANEL_URI, "Cancel");
         // Nothing is written: viewers in the Phabricator style get PHP's.
         return Ok(crate::style::unwritten(
-            dialog.render(state, &viewer, request),
+            dialog
+                .render_in(
+                    state,
+                    &viewer,
+                    request,
+                    crate::login::phabricator::auth_controller,
+                )
+                .await?,
         ));
     }
     if dialog::is_dialog_form_post(state, &viewer, &request)? {
@@ -85,6 +92,11 @@ pub(crate) async fn terminate<S: WebState>(
         "Terminate Sessions?"
     } else {
         "Terminate Session?"
+    })
+    .short_title(if is_all {
+        "Terminate Sessions"
+    } else {
+        "Terminate Session"
     })
     .submit("Terminate")
     .cancel(PANEL_URI, "Cancel");
@@ -103,7 +115,14 @@ pub(crate) async fn terminate<S: WebState>(
             .push(Paragraph::bold("Really terminate session ", prefix, "?"));
     }
     Ok(crate::style::unwritten(
-        dialog.render(state, &viewer, request),
+        dialog
+            .render_in(
+                state,
+                &viewer,
+                request,
+                crate::login::phabricator::auth_controller,
+            )
+            .await?,
     ))
 }
 

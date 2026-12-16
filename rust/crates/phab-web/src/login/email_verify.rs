@@ -61,7 +61,7 @@ async fn answer<S: WebState>(
     state: &S,
     viewer: &WebUser,
     code: &str,
-    is_post: bool,
+    is_post: Result<bool, PageError>,
     info: &phab_auth::user_log::RequestInfo,
 ) -> Result<(Dialog, bool), PageError> {
     let database = state.database();
@@ -85,7 +85,10 @@ async fn answer<S: WebState>(
             "Continue",
             None,
         ),
-        Some(found) if is_post => {
+        Some(found) if !matches!(is_post, Ok(false)) => {
+            // An invalid CSRF token: `PhabricatorAuthController`'s
+            // exception.
+            is_post?;
             let actor = Actor {
                 phid: &viewer.user.phid,
                 session_digest: &viewer.session.key_digest,
@@ -151,7 +154,10 @@ async fn handle<S: WebState>(
     if !viewer.user.is_email_verified {
         return Err(PageError::Fallback("an account which isn't email verified"));
     }
-    let is_post = context.is_form_post().await?;
+    // `isFormPost()`, which PHP only asks of an address to verify.
+    let is_post = context
+        .is_form_post_in(super::phabricator::auth_controller)
+        .await;
     let chrome = user_chrome(state, &viewer, context.request.headers()).await?;
     let info = context.request.info(state.hostname().unwrap_or_default());
     let (dialog, written) = answer(state, &viewer, code, is_post, &info).await?;

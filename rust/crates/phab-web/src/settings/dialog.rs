@@ -10,6 +10,7 @@ use axum::response::Response;
 use phab_auth::Outcome;
 use phab_auth::mfa::{self, FactorState, HighSecurity, HisecRequest, Mode, Planned};
 
+use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
 use crate::response;
@@ -22,6 +23,9 @@ pub(crate) struct Paragraph {
     pub(super) text: String,
     pub(super) strong: Option<String>,
     pub(super) tail: String,
+    /// `appendChild()` of the text, not `appendParagraph()`: no `<p>` in
+    /// PHP's markup.
+    pub(super) child: bool,
 }
 
 impl Paragraph {
@@ -30,6 +34,7 @@ impl Paragraph {
             text: text.into(),
             strong: None,
             tail: String::new(),
+            child: false,
         }
     }
 
@@ -38,6 +43,24 @@ impl Paragraph {
             text: text.into(),
             strong: Some(strong.into()),
             tail: tail.to_owned(),
+            child: false,
+        }
+    }
+
+    /// The paragraph's HTML, as PHP renders it: `<p>` for
+    /// `appendParagraph()`, the text alone for `appendChild()`.
+    fn phabricator_html(&self) -> String {
+        let mut html = escape(&self.text);
+        if let Some(strong) = &self.strong {
+            html.push_str("<strong>");
+            html.push_str(&escape(strong));
+            html.push_str("</strong>");
+            html.push_str(&escape(&self.tail));
+        }
+        if self.child {
+            html
+        } else {
+            format!("<p class=\"aphront-dialog-view-paragraph\">{html}</p>")
         }
     }
 }
@@ -103,6 +126,10 @@ pub(crate) struct Dialog {
     pub(super) hidden: Vec<(String, String)>,
     pub(super) submit: Option<&'static str>,
     pub(super) cancel: Option<(String, &'static str)>,
+    /// `setShortTitle()`: the crumb of PHP's page.
+    short_title: Option<&'static str>,
+    /// An `AphrontDialogView` made without `newDialog()`: no submit URI.
+    bare: bool,
 }
 
 impl Dialog {
@@ -119,7 +146,102 @@ impl Dialog {
             hidden: Vec::new(),
             submit: None,
             cancel: None,
+            short_title: None,
+            bare: false,
         }
+    }
+
+    /// `appendChild()` of a text, which PHP's markup doesn't wrap in a
+    /// paragraph.
+    pub(super) fn child(mut self, text: impl Into<String>) -> Self {
+        let mut paragraph = Paragraph::plain(text);
+        paragraph.child = true;
+        self.paragraphs.push(paragraph);
+        self
+    }
+
+    /// `setShortTitle()`.
+    pub(super) fn short_title(mut self, short_title: &'static str) -> Self {
+        self.short_title = Some(short_title);
+        self
+    }
+
+    /// A dialog made with `new AphrontDialogView()`, not `newDialog()`:
+    /// its form has no action.
+    pub(super) fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+
+    /// [`Self::render()`], in the Phabricator style as the page of
+    /// `controller` (`willSendResponse()`: its crumbs, then the dialog's
+    /// short title or title), when the dialog has what PHP's
+    /// `AphrontDialogView` shows here: paragraphs, hidden inputs and
+    /// buttons. The others keep the modern page, which goes to PHP.
+    pub(super) async fn render_in<S: WebState>(
+        self,
+        state: &S,
+        viewer: &WebUser,
+        request: LoginRequest,
+        controller: impl FnOnce() -> crate::error_pages::Controller,
+    ) -> Result<Response, PageError> {
+        let drawn = crate::style::Style::from_headers(request.headers())
+            == crate::style::Style::Phabricator
+            && self.notice.is_none()
+            && self.errors.is_empty()
+            && self.field.is_none()
+            && self.hisec.is_none()
+            && self.after.is_empty()
+            && crate::phui::page::unsupported_request(request.uri.query()).is_none();
+        if !drawn {
+            return Ok(self.render(state, viewer, request));
+        }
+        let controller = controller();
+        let children: String = self
+            .paragraphs
+            .iter()
+            .map(Paragraph::phabricator_html)
+            .collect();
+        let (cancel_uri, cancel_text) = self
+            .cancel
+            .map(|(uri, text)| (uri, text.to_owned()))
+            .unwrap_or_default();
+        let submit_uri = if self.bare {
+            None
+        } else {
+            Some(self.action.unwrap_or_else(|| request.uri.path().to_owned()))
+        };
+        let dialog = crate::phui::views::Dialog {
+            title: self.title,
+            submit_uri,
+            hidden: self
+                .hidden
+                .into_iter()
+                .map(|(name, value)| (name, Some(value)))
+                .collect(),
+            children: Some(crate::phui::views::LazyHtml(std::sync::Arc::new(
+                move |_| children.clone(),
+            ))),
+            submit: self.submit.map(str::to_owned),
+            cancel_uri,
+            cancel_text,
+            short_title: self.short_title.map(str::to_owned),
+            ..crate::phui::views::Dialog::default()
+        };
+        let mut resources = crate::phui::Resources::new(0);
+        for name in controller.required {
+            resources.require(name);
+        }
+        let response = crate::revision_edit_page::application_dialog_page_in(
+            state,
+            viewer,
+            request.headers(),
+            (resources, &dialog),
+            (controller.application, controller.crumbs),
+            None,
+        )
+        .await?;
+        Ok(request.finish(response))
     }
 
     pub(super) fn paragraph(mut self, text: impl Into<String>) -> Self {
@@ -200,17 +322,26 @@ pub(super) fn is_dialog_form_post<S: WebState>(
             .is_some_and(phab_core::php::is_truthy_str))
 }
 
-/// `validateCSRF()`.
+/// `validateCSRF()`: PHP's exception for an invalid token, whose page
+/// the callers which know their controller draw ([`in_controller()`]).
 fn require_csrf<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: &LoginRequest,
 ) -> Result<(), PageError> {
-    let token = request.str("__csrf__").unwrap_or_default();
-    if viewer.is_valid_csrf_token(token, state.now())? {
-        Ok(())
-    } else {
-        Err(PageError::Fallback("an invalid CSRF token"))
+    crate::workflow::validate_csrf(state, viewer, request)
+}
+
+/// `result`, an invalid CSRF token being the exception of `controller`.
+pub(crate) fn in_controller<T>(
+    result: Result<T, PageError>,
+    controller: impl FnOnce() -> crate::error_pages::Controller,
+) -> Result<T, PageError> {
+    match result {
+        Err(PageError::InvalidCsrf(None)) => {
+            Err(PageError::InvalidCsrf(Some(Box::new(controller()))))
+        }
+        other => other,
     }
 }
 
@@ -326,14 +457,19 @@ pub(super) async fn require_high_security<S: WebState>(
     request: LoginRequest,
     cancel_uri: &str,
 ) -> Result<Hisec, PageError> {
-    if request.is_post() {
-        require_csrf(state, viewer, &request)?;
-    }
     let now = state.now();
+    // A session in high security, or a user without factors, gets its
+    // token without the CSRF check (`newHighSecurityToken()`): the
+    // callers check it (`isFormPost()`) before writing.
     let plan = match plan_high_security(state, viewer, &request).await? {
         Planned::Token => return Ok(Hisec::Granted(request)),
         Planned::Challenge(plan) => plan,
     };
+    // PHP checks the token after issuing the challenges: left to PHP,
+    // before anything is written.
+    if request.is_post() && !crate::workflow::has_valid_csrf(state, viewer, &request)? {
+        return Err(PageError::Fallback("an invalid CSRF token"));
+    }
     require_writable(state)?;
     let info = request.info(state.hostname().unwrap_or_default());
     let (factors, answered) = match mfa::execute(state.database(), *plan, now, &info).await? {

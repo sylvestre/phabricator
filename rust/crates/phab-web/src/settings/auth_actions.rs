@@ -146,10 +146,20 @@ pub(crate) async fn revoke_token<S: WebState>(
             )
             .cancel(panel, "Cancel");
         return Ok(crate::style::unwritten(
-            dialog.render(state, &viewer, request),
+            dialog
+                .render_in(
+                    state,
+                    &viewer,
+                    request,
+                    crate::login::phabricator::auth_controller,
+                )
+                .await?,
         ));
     }
-    if dialog::is_dialog_form_post(state, &viewer, &request)? {
+    if dialog::in_controller(
+        dialog::is_dialog_form_post(state, &viewer, &request),
+        crate::login::phabricator::auth_controller,
+    )? {
         dialog::require_writable(state)?;
         // `revokeToken()`: Lisk saves every column, only the expiry
         // changed (and the properties, as PHP encodes them again).
@@ -169,24 +179,34 @@ pub(crate) async fn revoke_token<S: WebState>(
         }
         return Ok(request.redirect(state.config(), &panel));
     }
-    let (title, text) = if id == "all" {
+    let (title, short, text) = if id == "all" {
         (
             "Revoke Tokens?",
+            "Revoke Tokens",
             "Really revoke all tokens? Among other temporary authorizations, this will disable \
              any outstanding password reset or account recovery links.",
         )
     } else {
         (
             "Revoke Token?",
+            "Revoke Token",
             "Really revoke this token? Any temporary authorization it enables will be disabled.",
         )
     };
     let dialog = Dialog::new(title)
+        .short_title(short)
         .paragraph(text)
         .submit("Revoke")
         .cancel(panel, "Cancel");
     Ok(crate::style::unwritten(
-        dialog.render(state, &viewer, request),
+        dialog
+            .render_in(
+                state,
+                &viewer,
+                request,
+                crate::login::phabricator::auth_controller,
+            )
+            .await?,
     ))
 }
 
@@ -284,14 +304,21 @@ pub(crate) async fn unlink<S: WebState>(
     let allows_unlink = config.kind != ProviderKind::Password && config.allow_unlink;
     if !allows_unlink {
         let dialog = Dialog::new("Permanent Account Link")
-            .paragraph(format!(
+            .child(format!(
                 "You can not unlink this account because the administrator has configured \
                  this server to make links to \"{}\" accounts permanent.",
                 config.kind.name()
             ))
             .cancel(done, "Cancel");
         return Ok(crate::style::unwritten(
-            dialog.render(state, &viewer, request),
+            dialog
+                .render_in(
+                    state,
+                    &viewer,
+                    request,
+                    crate::login::phabricator::auth_controller,
+                )
+                .await?,
         ));
     }
     // `isUsableForLogin()`: an enabled provider which allows login.
@@ -311,15 +338,24 @@ pub(crate) async fn unlink<S: WebState>(
         }
         let valid = others.iter().filter(|phid| usable(phid)).count();
         if valid < 2 {
+            // `new AphrontDialogView()`: no submit URI.
             let dialog = Dialog::new("Last Valid Account")
-                .paragraph(
+                .bare()
+                .child(
                     "You can not unlink this account because you have no other valid login \
                      accounts. If you removed it, you would be unable to log in. Add another \
                      authentication method before removing this one.",
                 )
                 .cancel(done, "Cancel");
             return Ok(crate::style::unwritten(
-                dialog.render(state, &viewer, request),
+                dialog
+                    .render_in(
+                        state,
+                        &viewer,
+                        request,
+                        crate::login::phabricator::auth_controller,
+                    )
+                    .await?,
             ));
         }
     }
@@ -337,7 +373,10 @@ async fn unlink_account<S: WebState>(
     account: &Account,
 ) -> Result<(), PageError> {
     let database = state.database();
-    if dialog::is_dialog_form_post(state, viewer, request)? {
+    if dialog::in_controller(
+        dialog::is_dialog_form_post(state, viewer, request),
+        crate::login::phabricator::auth_controller,
+    )? {
         dialog::require_writable(state)?;
         // `$account->delete()`: the row alone.
         let sql = format!(
@@ -352,8 +391,10 @@ async fn unlink_account<S: WebState>(
     } else {
         // A post must carry a valid CSRF token (PHP throws otherwise);
         // a `GET` goes on, as in PHP.
-        if request.is_post() {
-            dialog::require_valid_csrf(state, viewer, request)?;
+        // PHP's write guard checks it after the high security prompt,
+        // which may come first: an invalid token is left to PHP.
+        if request.is_post() && !crate::workflow::has_valid_csrf(state, viewer, request)? {
+            return Err(PageError::Fallback("an invalid CSRF token"));
         }
         let workflow_key = format!("account.unlink({})", account.phid);
         dialog::require_granted_high_security_token(state, viewer, request, &workflow_key).await?;

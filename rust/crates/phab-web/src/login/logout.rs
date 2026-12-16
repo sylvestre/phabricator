@@ -93,7 +93,11 @@ async fn handle<S: WebState>(
     let config = context.config();
     let now = state.now();
 
-    if context.is_form_post().await? {
+    // An invalid CSRF token: `PhabricatorAuthController`'s exception.
+    if context
+        .is_form_post_in(super::phabricator::auth_controller)
+        .await?
+    {
         // A workflow answer needs the viewer's resources, checked before
         // anything is written.
         let resources = if ajax {

@@ -5433,3 +5433,52 @@ corpora concerned and `policy-edit`, `diffusion-*` were run again: 0 DIFFERENT).
   - the new corpus `writes/diff-buildables`, 8 / 0 / 0. The first run, before the nudge, had 4 DIFFERENT: the `build` message PHP's Herald sends;
   - `writes/update-actions` and `writes/creatediff` unchanged;
   - page-compare in the Phabricator style, as alice and admin, of unattached diffs given buildables (automatic, manual, preparing, failed with unit results without coverage): all same. With coverage: PHP's.
+
+## 2026-12-16: PHP's invalid CSRF token exception, settings dialogs (branch `wip/csrf-styles`)
+
+The 2026-12-16 full run left 29 web-write scenarios to PHP for a bad CSRF token ("invalid CSRF
+tokens", "an invalid CSRF token") and 15 for "a page without its Phabricator style".
+
+- **What PHP answers**: `AphrontRequest::validateCSRF()` throws `AphrontMalformedRequestException`.
+  `PhabricatorDefaultRequestExceptionHandler` shows it as the dialog
+  `Unhandled Exception ("AphrontMalformedRequestException")` (`aphront-exception-dialog`). For page
+  loads that dialog sits in the controller's page under its crumbs, with status 500. For workflow
+  requests it is `{"dialog": ...}` with a "Close" button to `/`. An Ajax request without
+  `__wflow__` gets `PhabricatorAjaxRequestExceptionHandler`'s error (`{"error": {"code", "info"}}`)
+  instead. The message has three lines: the explanation, "Ajax" or "Web", then "invalid" or "no"
+  token. The token is read from `__csrf__`, or from `X-Phabricator-Csrf` when the field is
+  PHP-empty.
+- **How Rust does it**: handlers return `PageError::InvalidCsrf(controller)` at the same check
+  that used to fall back, before any write. This is still a 421 with the reason "invalid CSRF
+  tokens". The `error_pages::render` middleware replaces it with PHP's answer only in the
+  Phabricator style, for an urlencoded body, outside developer mode, and only when it knows the
+  controller's crumbs (pages). Otherwise the 421 still goes to PHP. Controllers given crumbs:
+  Differential (comments, diff page, saved queries with "Create Diff"), people, files, Diffusion
+  (management crumbs for the repository pages), edit engines, profile menus, Conduit tokens, Auth
+  (settings dialogs, logout, address verification).
+- **Settings dialogs in the Phabricator style**: revoke tokens, unlink, terminate sessions, and
+  Diffusion's "Delete Repository" dialog. The builtin form of an edit engine now gives the
+  application edit policy exception ("Unknown Object (VOID)") to users who can't edit.
+- **Order kept**: the comment form loads and checks the revision first, as PHP does, so its 404
+  and policy answers come first. High security no longer checks the token before granting an
+  existing hisec session or a user without factors (PHP doesn't); each caller still checks
+  `isFormPost()` before writing. With MFA challenges a bad token still goes to PHP.
+- **Fixes the parity run found**: Conduit's dialog title had its glyph; Diffusion's activate dialog
+  lacked the repository and "Manage" crumbs (PHP's `DiffusionRepositoryManageController`).
+- **Still left to PHP**: `/conduit/login/` ×2 (PHP writes the certificate token without checking
+  the CSRF token, so matching it would mean writing with a bad token); `/search/` (PHP saves the
+  query before the check); Harbormaster's "run build plan" dialog with an error (a remarkup
+  field, not ported); the login page's stale cookie error (login territory). Also left to PHP:
+  unlinking outside the dialog, the modern style, developer mode, Quicksand, and bodies that
+  aren't urlencoded. Security notes: `rust/SECURITY_REVIEW.md` ("jetons CSRF invalides").
+
+Verification on cebu, fresh copies `fab60`–`fab62` from `/tmp/parity-dumps/cebu-20261216.sql`.
+`parity-all.sh` over all of `parity/web-writes/` gave 1244 same / 350 left to PHP / 0 DIFFERENT
+(1594 scenarios, verdicts == scenarios), up from 1205 / 389 / 0 at `fabrique-20261216.2`. The CSRF
+reasons went from 29 to 3 and "a page without its Phabricator style" from 15 to 2. An earlier run
+on the touched corpora found the 2 DIFFERENT fixed above; the rerun gave 0.
+`page-compare.py --style phabricator` on a fresh copy gave 798 same as alice and 847 as admin
+(`--viewer-pages admin`). The only DIFFERENT pages are D9115's 4, a known data issue. HTTP tests:
+`tests/styles.rs` (`invalid_csrf_tokens_get_php_exception_and_write_nothing`: a forged, missing or
+header token writes no row and leaves the revision's `dateModified` unchanged; a valid token goes
+through).

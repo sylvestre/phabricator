@@ -410,7 +410,21 @@ pub(crate) async fn post<S: WebState>(
         .require_application(state, application::DIFFERENTIAL)
         .await?;
     let form = LoginRequest::new(method, uri.clone(), headers, &body);
-    crate::web_edit::check_form_post(state, &viewer, &form)?;
+    // `DifferentialRevisionListController`'s crumbs, the search
+    // controller it delegates to raising the exception.
+    crate::web_edit::check_form_post_in(state, &viewer, &form, || {
+        crate::error_pages::Controller::new(
+            &crate::phui::page::DIFFERENTIAL_DIALOG,
+            "/differential/",
+        )
+        .with_action(crate::phui::views::CrumbAction {
+            name: "Create Diff".to_owned(),
+            href: "/differential/diff/create/".to_owned(),
+            icon: Some("fa-plus-square".to_owned()),
+            workflow: false,
+            disabled: false,
+        })
+    })?;
     let parameters = parameters_from_form(&uri, &body)?;
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));

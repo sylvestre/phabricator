@@ -123,7 +123,10 @@ async fn answer<S: WebState>(
     let file = load_editable(state, viewer, id).await?;
     // `isFormPost()`: other posts show the dialog.
     if crate::workflow::is_form_post(request) {
-        crate::project_edit_page::is_form_post(state, viewer, request).await?;
+        crate::project_edit_page::is_form_post_in(state, viewer, request, || {
+            crate::error_pages::Controller::new(&super::FILES_DIALOG, "/file/")
+        })
+        .await?;
         apply(state, viewer, &file, &[Change::Delete]).await?;
         return crate::project_edit_page::redirect(state, viewer, request, "/file/").await;
     }

@@ -24,6 +24,7 @@ pub(crate) mod mail;
 mod mail_page;
 pub(crate) mod object;
 mod phabricator_lists;
+pub(crate) use phabricator_lists::CONDUIT_DIALOG;
 pub(crate) mod policy;
 pub(crate) mod readonly;
 pub(crate) mod search;

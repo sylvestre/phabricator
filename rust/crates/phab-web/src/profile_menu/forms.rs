@@ -442,7 +442,8 @@ async fn respond<S: WebState>(
         })
         .into_response());
     }
-    check_post(state, viewer, &request).await?;
+    super::writes::in_menu_controller(state, engine, check_post(state, viewer, &request).await)
+        .await?;
     if !request.bool("editEngine") {
         // PHP shows the form again.
         return Err(PageError::Fallback("posts which aren't edit form posts"));

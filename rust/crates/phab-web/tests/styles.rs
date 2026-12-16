@@ -8561,3 +8561,171 @@ async fn project_policy_explanations_render_in_the_phabricator_style() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     test_db.drop_databases().await;
 }
+
+/// The number of rows of `table` (`<database>.<table>`, without the
+/// namespace).
+async fn row_count(test_db: &TestDatabase, table: &str) -> i64 {
+    let sql = format!(
+        "SELECT COUNT(*) AS n FROM `{}_{table}",
+        test_db.database().namespace()
+    )
+    .replacen('.', "`.", 1);
+    let row = phab_db::sqlx::query(&sql)
+        .fetch_one(test_db.database().pool())
+        .await
+        .unwrap();
+    phab_db::rows::int(&row, "n").unwrap()
+}
+
+/// Everything a forged post could write: transactions, comments, drafts,
+/// edges and the revision itself.
+async fn writable_rows(test_db: &TestDatabase) -> Vec<i64> {
+    let mut counts = Vec::new();
+    for table in [
+        "differential.differential_transaction",
+        "differential.differential_transaction_comment",
+        "differential.differential_reviewer",
+        "draft.draft_versioneddraft",
+        "project.edge",
+        "project.project_transaction",
+        "worker.worker_activetask",
+    ] {
+        counts.push(row_count(test_db, table).await);
+    }
+    counts
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn invalid_csrf_tokens_get_php_exception_and_write_nothing() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    let before = writable_rows(&test_db).await;
+    let modified = |test_db: &TestDatabase| {
+        let sql = format!(
+            "SELECT dateModified FROM `{}_differential`.differential_revision WHERE id = 1",
+            test_db.database().namespace()
+        );
+        let pool = test_db.database().pool().clone();
+        async move {
+            let row = phab_db::sqlx::query(&sql).fetch_one(&pool).await.unwrap();
+            phab_db::rows::int(&row, "dateModified").unwrap()
+        }
+    };
+    let revision_modified = modified(&test_db).await;
+    let path = "/differential/revision/edit/1/comment/";
+    let comment = [
+        ("editengine.actions", r#"[{"type":"accept","value":true}]"#),
+        ("comment", "Forged."),
+        ("comment_metadata", "{}"),
+    ];
+
+    // A forged comment: `PhabricatorDefaultRequestExceptionHandler`'s
+    // dialog (500), in the page of the revision's controller.
+    let mut forged = vec![("__form__", "1"), ("__csrf__", "B@forged")];
+    forged.extend_from_slice(&comment);
+    let response = post(&test_db, path, &forged, None).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(response.headers()["x-phab-style"], "phabricator");
+    let page = text(response).await;
+    for expected in [
+        "<title>Unhandled Exception (&quot;AphrontMalformedRequestException&quot;)</title>",
+        r#"<a href="/differential/" class="phui-crumb-view phui-crumb-has-icon">"#,
+        r#"class="aphront-dialog-view aphront-exception-dialog""#,
+        "<div class=\"exception-message\">You are trying to save some data to permanent \
+         storage, but the request your browser made included an incorrect token. Reload the \
+         page and try again. You may need to clear your cookies.\nThis was a Web request.\nThis \
+         request had an invalid CSRF token.</div>",
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    // A page load's dialog has no button.
+    assert!(!page.contains("__cancel__"), "{page}");
+
+    // Without a token (nor a header): "no CSRF token". A token in the
+    // header, when the field is empty, is the one checked, as PHP does.
+    let mut untokened = vec![("__form__", "1")];
+    untokened.extend_from_slice(&comment);
+    let page = text(post(&test_db, path, &untokened, None).await).await;
+    assert!(page.contains("This request had no CSRF token."), "{page}");
+    let page = text(post(&test_db, path, &untokened, Some("B@forged")).await).await;
+    assert!(
+        page.contains("This request had an invalid CSRF token."),
+        "{page}"
+    );
+
+    // A preview, an Ajax request without a workflow:
+    // `PhabricatorAjaxRequestExceptionHandler`'s error.
+    let mut preview = vec![
+        ("__form__", "1"),
+        ("__ajax__", "true"),
+        ("__preview__", "1"),
+        ("__csrf__", "B@forged"),
+    ];
+    preview.extend_from_slice(&comment);
+    let response = post(&test_db, path, &preview, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = text(response).await;
+    let answer: serde_json::Value =
+        serde_json::from_str(body.strip_prefix("for (;;);").expect("a shielded answer")).unwrap();
+    assert_eq!(answer["payload"], serde_json::Value::Null);
+    assert_eq!(answer["error"]["code"], "AphrontMalformedRequestException");
+    assert!(
+        answer["error"]["info"]
+            .as_str()
+            .unwrap()
+            .ends_with("\nThis was an Ajax request.\nThis request had an invalid CSRF token."),
+        "{answer}"
+    );
+
+    // A workflow request: the dialog in `{"dialog": ...}`, with a "Close"
+    // button.
+    let join = [
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "3"),
+        ("__form__", "1"),
+        ("__dialog__", "1"),
+        ("__csrf__", "B@forged"),
+    ];
+    let response = post(&test_db, "/project/update/2/join/", &join, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let dialog = ajax_dialog(response).await;
+    for expected in [
+        "aphront-dialog-view aphront-exception-dialog aphront-dialog-view-standalone",
+        "Unhandled Exception (&quot;AphrontMalformedRequestException&quot;)",
+        "This was an Ajax request.",
+        r#"name="__cancel__" data-sigil="jx-workflow-button" data-meta="3_"#,
+        ">Close</a>",
+    ] {
+        assert!(dialog.contains(expected), "{expected}\n{dialog}");
+    }
+
+    // The modern style draws none of PHP's pages: PHP answers, and checks
+    // the token again.
+    let response = post_as(
+        &test_db,
+        path,
+        ALICE_MODERN,
+        ("application/x-www-form-urlencoded", &forged),
+        None,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
+
+    // None of these wrote anything.
+    assert_eq!(writable_rows(&test_db).await, before);
+    assert_eq!(modified(&test_db).await, revision_modified);
+
+    // With a valid token, the same comment is written: the forms above
+    // were refused for their token alone.
+    let token = alice_csrf_token(&test_db).await;
+    let mut valid = vec![("__form__", "1"), ("__csrf__", token.as_str())];
+    valid.extend_from_slice(&comment[1..]);
+    valid.push(("editengine.actions", "[]"));
+    let response = post(&test_db, path, &valid, None).await;
+    assert_ne!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    test_db.drop_databases().await;
+}

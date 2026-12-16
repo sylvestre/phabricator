@@ -429,7 +429,10 @@ async fn is_form_post<S: WebState>(
     if !workflow::is_workflow(request) && !workflow::is_form_post(request) {
         return Ok(false);
     }
-    crate::project_edit_page::is_form_post(state, viewer, request).await
+    crate::project_edit_page::is_form_post_in(state, viewer, request, || {
+        crate::error_pages::Controller::new(&crate::people_search::PEOPLE_DIALOG, "/people/")
+    })
+    .await
 }
 
 /// The redirect after a write: PHP's JSON to a workflow request.

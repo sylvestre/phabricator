@@ -43,6 +43,12 @@ async fn begin<S: WebState>(
     Ok(())
 }
 
+/// The controllers of the token pages (`PhabricatorConduitController`),
+/// as their exceptions show them.
+fn conduit() -> crate::error_pages::Controller {
+    crate::error_pages::Controller::new(&crate::system::CONDUIT_DIALOG, "/conduit/")
+}
+
 /// The user a token is for, if the viewer may edit their tokens: the
 /// viewer, or a bot for an administrator (`CAN_VIEW` and `CAN_EDIT` of
 /// `PhabricatorUser`).
@@ -114,7 +120,7 @@ pub(crate) async fn generate<S: WebState>(
         Hisec::Granted(request) => request,
         Hisec::Prompt(response) => return Ok(response),
     };
-    if dialog::is_form_post(state, &viewer, &request)? {
+    if dialog::in_controller(dialog::is_form_post(state, &viewer, &request), conduit)? {
         dialog::require_writable(state)?;
         let id = conduit_token::create_standard(state.database(), &owner.phid, state.now()).await?;
         return Ok(request.redirect(state.config(), &format!("/conduit/token/edit/{id}/")));
@@ -146,7 +152,7 @@ pub(crate) async fn view<S: WebState>(
         Hisec::Granted(request) => request,
         Hisec::Prompt(response) => return Ok(response),
     };
-    if dialog::is_form_post(state, &viewer, &request)? {
+    if dialog::in_controller(dialog::is_form_post(state, &viewer, &request), conduit)? {
         // `$token->save()`, which changes nothing else.
         dialog::require_writable(state)?;
         conduit_token::touch(state.database(), &token, state.now()).await?;
@@ -239,7 +245,7 @@ async fn terminate_tokens<S: WebState>(
             .cancel(panel_uri, "Cancel");
         return Ok(dialog.render(state, viewer, request));
     }
-    if dialog::is_form_post(state, viewer, &request)? {
+    if dialog::in_controller(dialog::is_form_post(state, viewer, &request), conduit)? {
         dialog::require_writable(state)?;
         conduit_token::terminate(state.database(), &tokens, state.now()).await?;
         return Ok(request.redirect(state.config(), &panel_uri));
