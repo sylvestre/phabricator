@@ -18,7 +18,9 @@
 //!
 //! Left to PHP: diffs the actor can't see or which belong to a revision
 //! already (PHP refuses them, or drops the reattached active diff), diffs
-//! with buildables (Harbormaster is told the container changed),
+//! with buildables are ported: like `didCommitTransaction()`, each
+//! buildable which isn't manual is sent a `container` message and its
+//! `HarbormasterBuildWorker` task is queued.
 //! Subversion and Mercurial diffs, and diffs of a subdirectory of their
 //! repository (`getAffectedPaths()` reads the repository's remote URI).
 
@@ -28,7 +30,7 @@ use md5::{Digest, Md5};
 use phab_conduit::{ApiRequest, MethodError};
 use phab_core::{Phid, php};
 use phab_db::sqlx::{MySqlConnection, Row};
-use phab_db::{Database, rows};
+use phab_db::{Database, rows, worker};
 use serde_json::{Map, Value, json};
 
 use super::{Facts, Plan, PlannedVoid};
@@ -75,6 +77,10 @@ pub(super) struct Planned {
     /// The commit of an update closing the revision (`isCommitUpdate`,
     /// `commitPHIDs`).
     pub(super) commit_phid: Option<String>,
+    /// The PHIDs of the diff's buildables which aren't manual, in
+    /// `HarbormasterBuildableQuery`'s order (newest first): each is told
+    /// its container changed.
+    pub(super) buildables: Vec<String>,
 }
 
 /// The diff of a commit which isn't saved yet, as the update reads it once
@@ -297,16 +303,22 @@ fn properties(
 
 /// Whether the diff has a buildable, whose container Harbormaster is told
 /// changed (`didCommitTransaction()`).
-async fn has_buildable(database: &Database, diff: &str) -> Result<bool, MethodError> {
+/// The PHIDs of `diff`'s buildables which aren't manual, newest first
+/// (`HarbormasterBuildableQuery` with `withManualBuildables(false)`, run by
+/// the omnipotent viewer).
+async fn buildables(database: &Database, diff: &str) -> Result<Vec<String>, MethodError> {
     let sql = format!(
-        "SELECT 1 FROM {} WHERE buildablePHID = ? LIMIT 1",
+        "SELECT phid FROM {} WHERE buildablePHID = ? AND isManualBuildable = 0 ORDER BY id DESC",
         database.table("harbormaster", "harbormaster_buildable")
     );
-    Ok(phab_db::sqlx::query(&sql)
+    let rows = phab_db::sqlx::query(&sql)
         .bind(diff)
-        .fetch_optional(database.pool())
-        .await?
-        .is_some())
+        .fetch_all(database.pool())
+        .await?;
+    Ok(rows
+        .iter()
+        .map(|row| rows::text(row, "phid"))
+        .collect::<Result<_, _>>()?)
 }
 
 /// Plans the transaction once PHP's validation and capability checks
@@ -349,14 +361,14 @@ pub(super) async fn plan(
         found.source_control_path.as_deref(),
         diff.repository_phid.is_some(),
     )?;
-    if has_buildable(database, &diff.phid).await? {
-        return Err(MethodError::Unsupported("diffs with buildables"));
-    }
+    let buildables = buildables(database, &diff.phid).await?;
     let (filenames, added, removed) = changesets(database, diff.id).await?;
     let is_git = found.vcs.as_deref() == Some("git");
     let hashes = local_hashes(database, diff.id, is_git).await?;
     let read = (filenames, (added, removed), hashes);
-    apply(request, (revision, facts), diff, read, (is_new, commit)).await
+    let mut planned = apply(request, (revision, facts), diff, read, (is_new, commit)).await?;
+    planned.buildables = buildables;
+    Ok(planned)
 }
 
 /// [`plan()`] of the diff of the commit closing the revision, not saved
@@ -462,6 +474,7 @@ async fn apply(
         repository_id,
         hashes,
         commit_phid: commit.map(str::to_owned),
+        buildables: Vec::new(),
     })
 }
 
@@ -652,6 +665,63 @@ pub(super) async fn write_final(
         }
         query.execute(&mut *connection).await?;
     }
+    Ok(())
+}
+
+/// `didCommitTransaction()`'s messages to the diff's buildables
+/// (`HarbormasterBuildable::sendMessage()` with a queued update): a
+/// `container` message from the actor, then the buildable's
+/// `HarbormasterBuildWorker` task.
+pub(super) async fn write_buildable_messages(
+    request: &ApiRequest<'_>,
+    plan: &Plan,
+    planned: &Planned,
+    connection: &mut MySqlConnection,
+) -> Result<(), MethodError> {
+    for buildable in &planned.buildables {
+        send_buildable_message(request, plan, connection, buildable, "container").await?;
+    }
+    Ok(())
+}
+
+/// `HarbormasterBuildable::sendMessage()` with a queued update: a message
+/// of `kind` from the actor, then the buildable's `HarbormasterBuildWorker`
+/// task.
+pub(super) async fn send_buildable_message(
+    request: &ApiRequest<'_>,
+    plan: &Plan,
+    connection: &mut MySqlConnection,
+    buildable: &str,
+    kind: &str,
+) -> Result<(), MethodError> {
+    let database = &request.context.database;
+    // `initializeNewMessage()`: the omnipotent actor of the daemons' edits
+    // has no PHID, so the message is Harbormaster's.
+    let author = if matches!(plan.source, super::Source::Daemon) {
+        "PHID-APPS-PhabricatorHarbormasterApplication"
+    } else {
+        plan.actor.as_str()
+    };
+    phab_db::sqlx::query(&format!(
+        "INSERT INTO {} (authorPHID, receiverPHID, type, isConsumed, dateCreated, \
+         dateModified) VALUES (?, ?, ?, 0, ?, ?)",
+        database.table("harbormaster", "harbormaster_buildmessage")
+    ))
+    .bind(author)
+    .bind(buildable)
+    .bind(kind)
+    .bind(request.now)
+    .bind(request.now)
+    .execute(&mut *connection)
+    .await?;
+    let data = php::json_encode(&serde_json::json!({ "buildablePHID": buildable }));
+    let task = worker::Task {
+        class: "HarbormasterBuildWorker",
+        data: &data,
+        priority: worker::PRIORITY_DEFAULT,
+        object_phid: Some(buildable),
+    };
+    worker::schedule_task(connection, database, task, request.now).await?;
     Ok(())
 }
 

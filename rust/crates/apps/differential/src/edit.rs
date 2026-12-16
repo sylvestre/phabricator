@@ -1077,34 +1077,75 @@ impl Facts {
     }
 }
 
-/// Edits PHP's editor makes which Rust leaves to it: the message Herald's
-/// run sends to the automatic buildables of the active diff which are
-/// still preparing builds (`applyHeraldRules()`), and mail to project
+/// Edits PHP's editor makes which Rust leaves to it: mail to project
 /// watchers.
 async fn check_side_effects(
     request: &ApiRequest<'_>,
-    revision: &Revision,
+    _revision: &Revision,
     facts: &Facts,
 ) -> Result<(), MethodError> {
-    let database = &request.context.database;
-    if let Some(diff) = &revision.active_diff_phid {
-        let sql = format!(
-            "SELECT 1 FROM {} WHERE buildablePHID = ? AND isManualBuildable = 0 AND \
-             buildableStatus = 'preparing' LIMIT 1",
-            database.table("harbormaster", "harbormaster_buildable")
-        );
-        if phab_db::sqlx::query(&sql)
-            .bind(diff.as_str())
-            .fetch_optional(database.pool())
+    check_projects(&request.context.database, &facts.projects).await
+}
+
+/// The automatic buildables of `diff` still preparing builds, newest first:
+/// the ones `applyHeraldRules()` nudges.
+async fn preparing_buildables(
+    database: &Database,
+    connection: Option<&mut phab_db::sqlx::MySqlConnection>,
+    diff: &str,
+) -> Result<Vec<String>, MethodError> {
+    let sql = format!(
+        "SELECT phid FROM {} WHERE buildablePHID = ? AND isManualBuildable = 0 AND \
+         buildableStatus = 'preparing' ORDER BY id DESC",
+        database.table("harbormaster", "harbormaster_buildable")
+    );
+    let query = phab_db::sqlx::query(&sql).bind(diff);
+    let found = match connection {
+        Some(connection) => query.fetch_all(connection).await?,
+        None => query.fetch_all(database.pool()).await?,
+    };
+    Ok(found
+        .iter()
+        .map(|row| rows::text(row, "phid"))
+        .collect::<Result<_, _>>()?)
+}
+
+/// The inverse edit of a linked revision runs Herald too, which would
+/// nudge its active diff's preparing buildables: left to PHP.
+async fn check_target_buildables(
+    request: &ApiRequest<'_>,
+    revision: &Revision,
+) -> Result<(), MethodError> {
+    if let Some(diff) = &revision.active_diff_phid
+        && !preparing_buildables(&request.context.database, None, diff.as_str())
             .await?
-            .is_some()
-        {
-            return Err(MethodError::Unsupported(
-                "revisions with buildables preparing builds",
-            ));
-        }
+            .is_empty()
+    {
+        return Err(MethodError::Unsupported(
+            "linked revisions with buildables preparing builds",
+        ));
     }
-    check_projects(database, &facts.projects).await
+    Ok(())
+}
+
+/// `applyHeraldRules()`'s nudge: every automatic buildable of the active
+/// diff (once updated) still preparing builds is sent a `build` message
+/// from the actor, and its `HarbormasterBuildWorker` task is queued. No
+/// Herald rule queues builds here (`applyBuildPlans()` has none to apply).
+async fn write_buildable_nudges(
+    request: &ApiRequest<'_>,
+    plan: &Plan,
+    connection: &mut phab_db::sqlx::MySqlConnection,
+) -> Result<(), MethodError> {
+    let Some(diff) = &plan.revision.active_diff_phid else {
+        return Ok(());
+    };
+    let database = &request.context.database;
+    let buildables = preparing_buildables(database, Some(&mut *connection), diff.as_str()).await?;
+    for buildable in &buildables {
+        update::send_buildable_message(request, plan, connection, buildable, "build").await?;
+    }
+    Ok(())
 }
 
 /// Projects whose watchers would get mail, which is left to PHP.
@@ -1432,6 +1473,7 @@ async fn plan_target(
 ) -> Result<Target, MethodError> {
     let facts = Facts::load(&request.context.database, &target).await?;
     check_side_effects(request, &target, &facts).await?;
+    check_target_buildables(request, &target).await?;
     if new_review_status(&target, sticky_accept(request))
         .is_some_and(|status| status != target.status)
     {
@@ -4254,6 +4296,7 @@ async fn write(request: &ApiRequest<'_>, plan: &mut Plan) -> Result<(), MethodEr
         stack
     };
     if let Some(update) = &plan.actions.update {
+        update::write_buildable_messages(request, plan, update, connection).await?;
         update::write_view_states(request, plan, update, connection).await?;
     }
     after.extend(rest.iter().map(|(link, _)| link));
@@ -4262,6 +4305,7 @@ async fn write(request: &ApiRequest<'_>, plan: &mut Plan) -> Result<(), MethodEr
     for link in after {
         write_inverse_edits(request, plan, link, connection).await?;
     }
+    write_buildable_nudges(request, plan, connection).await?;
     for check in &plan.merge_checks {
         match check {
             MergeCheck::Stack(phid) => {

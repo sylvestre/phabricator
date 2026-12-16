@@ -874,7 +874,8 @@ async fn publishes_buildable_statuses() {
     publish(Some("passed")).await.expect("nothing");
     assert_eq!(transactions(&test_db, "PHID-DREV-1").await.len(), 1);
     // A buildable of the active diff still preparing builds gets Herald's
-    // message, which is PHP's.
+    // `build` message, from Harbormaster (the actor is omnipotent), and its
+    // worker task.
     test_db
         .execute(
             "INSERT INTO `{ns}_harbormaster`.harbormaster_buildable (id, phid, buildablePHID, \
@@ -882,7 +883,33 @@ async fn publishes_buildable_statuses() {
              VALUES (2, 'PHID-HMBB-2', 'PHID-DIFF-1', 'PHID-DREV-1', 'preparing', 1, 1, 0)",
         )
         .await;
-    assert!(publish(Some("failed")).await.is_err());
+    publish(Some("failed")).await.expect("published");
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT authorPHID, receiverPHID, type FROM \
+             `{ns}_harbormaster`.harbormaster_buildmessage"
+        )
+        .await,
+        [vec![
+            text("PHID-APPS-PhabricatorHarbormasterApplication"),
+            text("PHID-HMBB-2"),
+            text("build"),
+        ]]
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT t.taskClass, d.data FROM `{ns}_worker`.worker_activetask t JOIN \
+             `{ns}_worker`.worker_taskdata d ON d.id = t.dataID WHERE \
+             t.taskClass = 'HarbormasterBuildWorker'"
+        )
+        .await,
+        [vec![
+            text("HarbormasterBuildWorker"),
+            text(r#"{"buildablePHID":"PHID-HMBB-2"}"#),
+        ]]
+    );
     test_db.drop_databases().await;
 }
 

@@ -15,7 +15,9 @@
 //! (the revision page's, `revision_view::contents`), which load later from
 //! `/differential/changeset/`. Files moved or copied within their
 //! directory show their old name under the new one. Diffs with buildables
-//! (their coverage and builds), other moves and copies, more than 100
+//! are drawn when none of their builds' unit results has coverage (the
+//! buildable only feeds `loadCoverageMap()`, the table of contents'
+//! coverage columns). Coverage, other moves and copies, more than 100
 //! files and query strings but `?revisionID=` go to PHP.
 
 use std::sync::Arc;
@@ -341,18 +343,40 @@ pub(crate) async fn attach<S: WebState>(
 
 /// Whether the diff has a buildable, whose builds and coverage the page
 /// shows.
-async fn has_buildable<S: WebState>(state: &S, diff: &VisibleDiff) -> Result<bool, PageError> {
+/// Whether a unit result of a build of one of the diff's automatic
+/// buildables has coverage, which `loadCoverageMap()` would show. Policies
+/// are ignored: hidden builds can only make PHP's map smaller, so when no
+/// result has coverage, the viewer's map is empty too.
+async fn has_coverage<S: WebState>(state: &S, diff: &VisibleDiff) -> Result<bool, PageError> {
     let database = state.database();
     let sql = format!(
-        "SELECT 1 FROM {} WHERE buildablePHID = ? LIMIT 1",
-        database.table("harbormaster", "harbormaster_buildable")
+        "SELECT m.properties FROM {buildable} b JOIN {build} d ON d.buildablePHID = b.phid \
+         JOIN {target} t ON t.buildPHID = d.phid JOIN {unit} m ON m.buildTargetPHID = t.phid \
+         WHERE b.buildablePHID = ? AND b.isManualBuildable = 0",
+        buildable = database.table("harbormaster", "harbormaster_buildable"),
+        build = database.table("harbormaster", "harbormaster_build"),
+        target = database.table("harbormaster", "harbormaster_buildtarget"),
+        unit = database.table("harbormaster", "harbormaster_buildunitmessage"),
     );
-    Ok(phab_db::sqlx::query(&sql)
+    let found = phab_db::sqlx::query(&sql)
         .bind(diff.phid.as_str())
-        .fetch_optional(database.pool())
+        .fetch_all(database.pool())
         .await
-        .map_err(phab_db::DbError::from)?
-        .is_some())
+        .map_err(phab_db::DbError::from)?;
+    for row in &found {
+        let properties = phab_db::rows::json(row, "properties")?;
+        let empty = match properties.get("coverage") {
+            None | Some(serde_json::Value::Null) => true,
+            Some(serde_json::Value::Array(items)) => items.is_empty(),
+            Some(serde_json::Value::Object(map)) => map.is_empty(),
+            // Anything else is PHP's to read.
+            Some(_) => false,
+        };
+        if !empty {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The "Attach To" select: a new revision, or one of the viewer's
@@ -401,8 +425,8 @@ async fn phabricator_page<S: WebState>(
     {
         return Err(PageError::Fallback("query parameters"));
     }
-    if has_buildable(state, diff).await? {
-        return Err(PageError::Fallback("diffs with buildables"));
+    if has_coverage(state, diff).await? {
+        return Err(PageError::Fallback("diffs with coverage"));
     }
     let changesets = contents::load_changesets_with_moves(state, diff.id).await?;
     if changesets.len() > 100 {

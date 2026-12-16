@@ -5419,3 +5419,17 @@ corpora concerned and `policy-edit`, `diffusion-*` were run again: 0 DIFFERENT).
 2026-12-15 full run (`/tmp/parity-run-conduit2`, lost in a reboot; counts noted before it):
 501 / 197 / 0 over the same corpora. HTTP tests: `tests/styles.rs`
 (`error_pages_of_forms_and_workflows_render_in_the_phabricator_style`).
+
+## 2026-12-16 (diffs with buildables)
+
+- `differential.revision.edit` (and the web edits sharing its writer) now updates revisions with diffs that have buildables, which went to PHP before.
+  - Like `DifferentialRevisionUpdateTransaction::didCommitTransaction()`: each of the diff's buildables that isn't manual gets a `container` message from the actor, and its `HarbormasterBuildWorker` task (`{"buildablePHID":…}`) is queued, newest buildable first.
+- Herald's nudge in `applyHeraldRules()` is ported too.
+  - Every automatic buildable of the active diff (after the update) that is still `preparing` gets a `build` message and its worker task, after the inverse edits and before the merge-conflict checks.
+  - "revisions with buildables preparing builds" no longer falls back for the edited revision. It still does for linked revisions whose inverse edits would run Herald ("linked revisions with buildables preparing builds").
+- `/differential/diff/N/` with buildables is drawn by Rust when none of their builds' unit results has coverage: the buildable only feeds `loadCoverageMap()`. Coverage goes to PHP ("diffs with coverage").
+- The revision page's "diffs with buildables" fallback stays.
+- Verified on the copy `fab70`:
+  - the new corpus `writes/diff-buildables`, 8 / 0 / 0. The first run, before the nudge, had 4 DIFFERENT: the `build` message PHP's Herald sends;
+  - `writes/update-actions` and `writes/creatediff` unchanged;
+  - page-compare in the Phabricator style, as alice and admin, of unattached diffs given buildables (automatic, manual, preparing, failed with unit results without coverage): all same. With coverage: PHP's.

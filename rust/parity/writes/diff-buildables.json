@@ -1,0 +1,154 @@
+[
+  {
+    "name": "update D3 with a diff which has a buildable (Harbormaster is told its container changed)",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) VALUES ('PHID-HMBB-paritydiffbb001', 'PHID-DIFF-parityupdate0001', NULL, 'preparing', 1700000000, 1700000000, 0)"
+    ]
+  },
+  {
+    "name": "update D3 with a diff which has two buildables and a manual one (the manual one isn't told)",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) VALUES ('PHID-HMBB-paritydiffbb001', 'PHID-DIFF-parityupdate0001', NULL, 'preparing', 1700000000, 1700000000, 0)",
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) VALUES ('PHID-HMBB-paritydiffbb002', 'PHID-DIFF-parityupdate0001', NULL, 'preparing', 1700000001, 1700000001, 1)",
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) VALUES ('PHID-HMBB-paritydiffbb003', 'PHID-DIFF-parityupdate0001', NULL, 'preparing', 1700000002, 1700000002, 0)"
+    ]
+  },
+  {
+    "name": "update D3 with a diff which has only a manual buildable",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) VALUES ('PHID-HMBB-paritydiffbb001', 'PHID-DIFF-parityupdate0001', NULL, 'preparing', 1700000000, 1700000000, 1)"
+    ]
+  },
+  {
+    "name": "accept D3, then update it with a diff which has a buildable",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "accept",
+          "value": true
+        },
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) VALUES ('PHID-HMBB-paritydiffbb001', 'PHID-DIFF-parityupdate0001', NULL, 'preparing', 1700000000, 1700000000, 0)"
+    ]
+  },
+  {
+    "name": "update D3 with a diff which has a buildable, and comment",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        },
+        {
+          "type": "comment",
+          "value": "Rebased, CI is running."
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) VALUES ('PHID-HMBB-paritydiffbb001', 'PHID-DIFF-parityupdate0001', NULL, 'preparing', 1700000000, 1700000000, 0)"
+    ]
+  },
+  {
+    "name": "comment on D3 whose diff has a buildable preparing builds (Herald nudges it)",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "comment",
+          "value": "Any news from CI?"
+        }
+      ]
+    },
+    "sql": [
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) SELECT 'PHID-HMBB-paritydiffbb011', activeDiffPHID, phid, 'preparing', 1700000000, 1700000000, 0 FROM phabricator_differential.differential_revision WHERE id = 3"
+    ]
+  },
+  {
+    "name": "comment on D3 whose diff has a passed buildable and a manual one preparing (no nudge)",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "comment",
+          "value": "CI passed."
+        }
+      ]
+    },
+    "sql": [
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) SELECT 'PHID-HMBB-paritydiffbb011', activeDiffPHID, phid, 'passed', 1700000000, 1700000000, 0 FROM phabricator_differential.differential_revision WHERE id = 3",
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) SELECT 'PHID-HMBB-paritydiffbb012', activeDiffPHID, phid, 'preparing', 1700000000, 1700000000, 1 FROM phabricator_differential.differential_revision WHERE id = 3"
+    ]
+  },
+  {
+    "name": "update D3 with a diff which has a buildable, its old diff one preparing builds (only the new diff's is nudged)",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D3",
+      "transactions": [
+        {
+          "type": "update",
+          "value": "PHID-DIFF-parityupdate0001"
+        }
+      ]
+    },
+    "sql": [
+      "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+      "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) VALUES ('PHID-HMBB-paritydiffbb001', 'PHID-DIFF-parityupdate0001', NULL, 'preparing', 1700000000, 1700000000, 0)",
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) SELECT 'PHID-HMBB-paritydiffbb011', activeDiffPHID, phid, 'preparing', 1700000000, 1700000000, 0 FROM phabricator_differential.differential_revision WHERE id = 3"
+    ]
+  }
+]
