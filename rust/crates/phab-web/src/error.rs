@@ -27,6 +27,9 @@ pub enum PageError {
     Fallback(&'static str),
     /// The object or page does not exist (`Aphront404Response`).
     NotFound,
+    /// [`Self::NotFound`] once the controller required these resources,
+    /// which PHP's 404 page links.
+    NotFoundRequiring(&'static [&'static str]),
     /// The page is for administrators (`shouldRequireAdmin()`:
     /// `Aphront403Response`).
     Forbidden,
@@ -125,8 +128,11 @@ impl IntoResponse for PageError {
         let mut title = None;
         let (status, heading, message) = match self {
             Self::Fallback(reason) => return fallback_response(reason),
-            Self::NotFound => {
-                error_page = Some(ErrorPage::NotFound(&[]));
+            Self::NotFound | Self::NotFoundRequiring(_) => {
+                error_page = Some(ErrorPage::NotFound(match self {
+                    Self::NotFoundRequiring(resources) => resources,
+                    _ => &[],
+                }));
                 (
                     StatusCode::NOT_FOUND,
                     "404 Not Found",

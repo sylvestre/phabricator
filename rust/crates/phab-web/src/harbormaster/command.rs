@@ -76,11 +76,8 @@ async fn handle<S: WebState>(
     (uri, headers, body): (Uri, HeaderMap, Bytes),
 ) -> Result<Response, PageError> {
     let form = LoginRequest::new(method, uri, headers, &body);
-    let is_workflow = crate::workflow::is_workflow(&form);
-    dialogs::workflow_result(
-        is_workflow,
-        command_dialog(state, viewer, target, form).await,
-    )
+    let workflow = crate::error_pages::workflow_style(&form);
+    dialogs::workflow_result(workflow, command_dialog(state, viewer, target, form).await)
 }
 
 async fn command_dialog<S: WebState>(

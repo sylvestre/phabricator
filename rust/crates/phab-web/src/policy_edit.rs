@@ -77,7 +77,7 @@ async fn object_type<S: WebState>(
             let found = storage::load_revisions(state.database(), std::slice::from_ref(&phid))
                 .await?
                 .pop();
-            // PHP answers 404 for objects the viewer can't see.
+            // PHP answers 404 for objects which don't exist.
             let found = found.ok_or(PageError::NotFound)?;
             let visible = storage::visible_revisions(
                 state.database(),
@@ -89,7 +89,8 @@ async fn object_type<S: WebState>(
             .await
             .map_err(|error| PageError::Internal(Box::new(error)))?;
             if visible.is_empty() {
-                return Err(PageError::NotFound);
+                // `executeOne()`'s policy exception.
+                return Err(PageError::Fallback("policy exceptions"));
             }
             "DREV"
         }

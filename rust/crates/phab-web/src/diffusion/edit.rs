@@ -341,7 +341,7 @@ pub(crate) async fn disable_uri<S: WebState>(
     require_edit(state, viewer, &context).await?;
     let disabled = uri_row(state, &context, id)
         .await?
-        .ok_or(PageError::NotFound)?;
+        .ok_or(PageError::NotFoundRequiring(super::CONTEXT_RESOURCES))?;
     let view = format!("{}uri/view/{id}/", context.repository.uri());
     let uri = &post.uri;
     let request = post.request();
@@ -459,7 +459,7 @@ pub(crate) async fn edit_uri<S: WebState>(
     require_edit(state, viewer, &context).await?;
     let (uri, io, display) = uri_columns(state, &context, id)
         .await?
-        .ok_or(PageError::NotFound)?;
+        .ok_or(PageError::NotFoundRequiring(super::CONTEXT_RESOURCES))?;
     let view = format!("{}uri/view/{id}/", context.repository.uri());
     let request = post.request();
     if request.is_post() {

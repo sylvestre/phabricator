@@ -419,12 +419,15 @@ async fn error_pages_render_in_both_styles() {
         page.contains("<h1>You Shall Not Pass: Restricted Project</h1>"),
         "{page}"
     );
-    // Ajax and Quicksand requests go to PHP.
+    // Ajax requests without a workflow get PHP's Ajax error, Quicksand
+    // requests PHP's answer: both go to PHP.
     let response = get(&test_db, "/project/view/3/?__ajax__=true", Some(ALICE)).await;
     assert_eq!(
         fallback_reason(&response),
-        "a page without its Phabricator style"
+        "policy exceptions of Ajax requests (an Ajax error)"
     );
+    let response = get(&test_db, "/project/view/3/?__quicksand__=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "Quicksand requests");
 
     test_db.drop_databases().await;
 }
@@ -535,6 +538,206 @@ async fn edit_policy_exceptions_and_403_pages_render_in_the_phabricator_style() 
     ] {
         assert!(page.contains(expected), "{expected}\n{page}");
     }
+    test_db.drop_databases().await;
+}
+
+/// Alice's CSRF token (`accountSecret` "s", which its `binary(64)`
+/// column pads with NULs).
+async fn alice_csrf_token(test_db: &TestDatabase) -> String {
+    let phab_auth::Outcome::Done(key) =
+        phab_auth::csrf::load_key(test_db.database()).await.unwrap()
+    else {
+        panic!("no CSRF key");
+    };
+    let secret = phab_auth::csrf::CsrfSecret::for_session(
+        &phab_core::Phid::new(ALICE_PHID),
+        &format!("s{}", "\0".repeat(63)),
+        &session_key("alice-token"),
+    );
+    phab_auth::csrf::new_token(&secret, &key, NOW).unwrap()
+}
+
+/// Posts `pairs` to `path` as `cookie`, with the CSRF header `JX.Request`
+/// sends, in a form of `content_type`.
+async fn post_as(
+    test_db: &TestDatabase,
+    path: &str,
+    cookie: &str,
+    (content_type, pairs): (&str, &[(&str, &str)]),
+    csrf_header: Option<&str>,
+) -> Response {
+    let mut config = Config::default();
+    config.push_layer(
+        "test",
+        serde_json::Map::from_iter([
+            ("phabricator.base-uri".to_owned(), serde_json::json!(BASE)),
+            (
+                "security.alternate-file-domain".to_owned(),
+                serde_json::json!(BASE),
+            ),
+            ("phabricator.timezone".to_owned(), serde_json::json!("UTC")),
+        ]),
+    );
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish();
+    let mut request = Request::post(path)
+        .header(header::COOKIE, cookie)
+        .header(header::CONTENT_TYPE, content_type);
+    if let Some(token) = csrf_header {
+        request = request.header("X-Phabricator-Csrf", token);
+    }
+    phab_web::router::<State>()
+        .layer(axum::Extension(Arc::clone(&state)))
+        .with_state(state)
+        .oneshot(request.body(Body::from(body)).unwrap())
+        .await
+        .unwrap()
+}
+
+/// `page` without its CSRF tokens (`B@` and a salted digest), which are
+/// made afresh each time.
+fn without_csrf_tokens(page: &str) -> String {
+    let mut rest = page;
+    let mut out = String::new();
+    while let Some(start) = rest.find("B@") {
+        out.push_str(&rest[..start + 2]);
+        rest = rest[start + 2..].trim_start_matches(|c: char| c.is_ascii_alphanumeric());
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The dialog of an Ajax answer (`{"dialog": ...}`), which lists the
+/// resources it required.
+async fn ajax_dialog(response: Response) -> String {
+    let body = text(response).await;
+    let answer: serde_json::Value =
+        serde_json::from_str(body.strip_prefix("for (;;);").expect("a shielded answer")).unwrap();
+    assert!(answer["javelin_resources"].is_array(), "{answer}");
+    answer["payload"]["dialog"].as_str().unwrap().to_owned()
+}
+
+/// [`post_as()`] of a form, as alice.
+async fn post(
+    test_db: &TestDatabase,
+    path: &str,
+    pairs: &[(&str, &str)],
+    csrf_header: Option<&str>,
+) -> Response {
+    let form = "application/x-www-form-urlencoded";
+    post_as(test_db, path, ALICE, (form, pairs), csrf_header).await
+}
+
+#[tokio::test]
+async fn error_pages_of_forms_and_workflows_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_secret_project(&test_db).await;
+    let token = alice_csrf_token(&test_db).await;
+    // Alice doesn't edit the global home menu: PHP's 404, the same page
+    // for a form's post as for a page load.
+    let path = "/home/menu/hide/home.launcher/";
+    let form = [("__csrf__", token.as_str()), ("__form__", "1")];
+    let response = post(&test_db, path, &form, None).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.headers()["x-phab-style"], "phabricator");
+    let page = text(response).await;
+    let loaded = text(get(&test_db, path, Some(ALICE)).await).await;
+    assert!(page.contains("<title>404 Not Found</title>"), "{page}");
+    assert_eq!(without_csrf_tokens(&page), without_csrf_tokens(&loaded));
+
+    // A workflow request: the 404 page is HTML all the same
+    // (`Aphront404Response` isn't a dialog), its metadata in the
+    // request's block.
+    let opened = [
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "4"),
+    ];
+    let response = post(&test_db, path, &opened, Some(&token)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let page = text(response).await;
+    for expected in [
+        "<title>404 Not Found</title>",
+        r#"<input type="hidden" id="UQ4_"#,
+        r#"name="__cancel__" data-sigil="jx-workflow-button" data-meta="4_0">"#,
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    assert!(!page.contains("data-meta=\"0_"), "{page}");
+
+    // Without `__form__`, PHP checks no token before its 404.
+    let response = post(&test_db, path, &opened, None).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // What PHP may answer otherwise goes to it: a form's invalid token
+    // (PHP may check it before finding nothing), Quicksand, printable
+    // pages, unusual blocks, bodies which aren't forms.
+    let bad = [("__csrf__", "nope"), ("__form__", "1")];
+    let response = post(&test_db, path, &bad, None).await;
+    assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
+    let quicksand = [("__csrf__", token.as_str()), ("__quicksand__", "1")];
+    let response = post(&test_db, path, &quicksand, None).await;
+    assert_eq!(fallback_reason(&response), "Quicksand requests");
+    let print = [("__csrf__", token.as_str()), ("__print__", "1")];
+    let response = post(&test_db, path, &print, None).await;
+    assert_eq!(fallback_reason(&response), "printable and aural pages");
+    let block = [("__csrf__", token.as_str()), ("__metablock__", "x")];
+    let response = post(&test_db, path, &block, None).await;
+    assert_eq!(fallback_reason(&response), "unusual metadata blocks");
+    let response = post_as(&test_db, path, ALICE, ("text/plain", &form), None).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a page without its Phabricator style"
+    );
+    // The modern style keeps its page.
+    let modern = "application/x-www-form-urlencoded";
+    let response = post_as(&test_db, path, ALICE_MODERN, (modern, &form), None).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(text(response).await.contains("<h1>404 Not Found</h1>"));
+
+    // A policy exception: the dialog in its controller's page for a form's
+    // post, as for a page load.
+    let path = "/project/edit/3/";
+    let response = post(&test_db, path, &form, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    let loaded = text(get(&test_db, path, Some(ALICE)).await).await;
+    assert!(
+        page.contains("<title>You Shall Not Pass: Restricted Project</title>"),
+        "{page}"
+    );
+    assert_eq!(without_csrf_tokens(&page), without_csrf_tokens(&loaded));
+    // To a workflow request, the dialog standalone in `{"dialog": ...}`,
+    // closed by its button.
+    let response = post(&test_db, path, &opened, Some(&token)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-phab-style"], "phabricator");
+    let dialog = ajax_dialog(response).await;
+    for expected in [
+        concat!(
+            r#"<form method="POST" class="aphront-dialog-view aphront-access-dialog "#,
+            r#"aphront-dialog-view-standalone" role="dialog" data-sigil="jx-dialog">"#,
+        ),
+        r#"<div class="aphront-policy-rejection">You do not have permission to view this object.</div>"#,
+        r#"name="__cancel__" data-sigil="jx-workflow-button" data-meta="4_0">Close</a>"#,
+    ] {
+        assert!(dialog.contains(expected), "{expected}\n{dialog}");
+    }
+    // An Ajax request without a workflow gets PHP's Ajax error.
+    let ajax = [("__ajax__", "true"), ("__metablock__", "4")];
+    let response = post(&test_db, path, &ajax, Some(&token)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "policy exceptions of Ajax requests (an Ajax error)"
+    );
     test_db.drop_databases().await;
 }
 
@@ -4618,17 +4821,22 @@ async fn file_dialogs_answer_workflow_requests() {
         answer.contains("Permanently delete &quot;alice.bin&quot;?"),
         "{answer}"
     );
-    // Not hers: PHP's policy exception, which PHP answers to workflows.
+    // Not hers: PHP's policy exception, its dialog in the request's
+    // block.
     let response = get(
         &test_db,
         &format!("/file/delete/5/?{workflow}"),
         Some(ALICE),
     )
     .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "workflow requests PHP answers with an error"
-    );
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = ajax_dialog(response).await;
+    for expected in [
+        "aphront-dialog-view aphront-access-dialog aphront-dialog-view-standalone",
+        r#"data-meta="2_0">Close</a>"#,
+    ] {
+        assert!(answer.contains(expected), "{expected}\n{answer}");
+    }
     test_db.drop_databases().await;
 }
 

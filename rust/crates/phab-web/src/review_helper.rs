@@ -494,13 +494,12 @@ pub(crate) async fn request<S: WebState>(
             // `executeOne()`'s policy exception.
             return Err(PageError::Fallback("policy exceptions"));
         }
-        if is_workflow {
-            // PHP's 404 to a workflow request.
-            return Err(PageError::Fallback(
-                "workflow requests PHP answers with an error",
-            ));
-        }
-        return Err(PageError::NotFound);
+        // PHP's 404, the same page to a workflow request, which the
+        // modern style leaves to PHP.
+        return crate::error_pages::workflow_result(
+            crate::error_pages::workflow_style(&request),
+            Err(PageError::NotFound),
+        );
     };
     let revision_uri = format!("/D{}", revision.id);
     let current = uri

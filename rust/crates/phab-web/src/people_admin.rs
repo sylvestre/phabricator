@@ -526,26 +526,17 @@ async fn disable_or_disapprove<S: WebState>(
     (method, uri, headers, body): (Method, Uri, HeaderMap, Bytes),
 ) -> Result<Response, PageError> {
     let request = LoginRequest::new(method, uri, headers, &body);
-    let is_workflow = workflow::is_workflow(&request);
-    workflow_result(is_workflow, disable(state, viewer, target, request).await)
+    let workflow = crate::error_pages::workflow_style(&request);
+    workflow_result(workflow, disable(state, viewer, target, request).await)
 }
 
-/// [`crate::project_edit_page::workflow_result()`] once the request is
-/// consumed: PHP's error answers to workflow requests go to PHP.
+/// [`crate::error_pages::workflow_result()`], the request's style read
+/// before the request is consumed.
 fn workflow_result(
-    is_workflow: bool,
+    workflow: Option<crate::style::Style>,
     result: Result<Response, PageError>,
 ) -> Result<Response, PageError> {
-    match result {
-        Err(error)
-            if is_workflow && !matches!(error, PageError::Fallback(_) | PageError::Internal(_)) =>
-        {
-            Err(PageError::Fallback(
-                "workflow requests PHP answers with an error",
-            ))
-        }
-        other => other,
-    }
+    crate::error_pages::workflow_result(workflow, result)
 }
 
 /// `/people/disable/{id}/`.
@@ -632,8 +623,8 @@ async fn approve_via<S: WebState>(
     (method, uri, headers, body): (Method, Uri, HeaderMap, Bytes),
 ) -> Result<Response, PageError> {
     let request = LoginRequest::new(method, uri, headers, &body);
-    let is_workflow = workflow::is_workflow(&request);
-    workflow_result(is_workflow, approve(state, viewer, target, request).await)
+    let workflow = crate::error_pages::workflow_style(&request);
+    workflow_result(workflow, approve(state, viewer, target, request).await)
 }
 
 /// `/people/approve/{id}/`.
@@ -685,9 +676,9 @@ pub(crate) async fn empower<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let request = LoginRequest::new(method, uri, headers, &body);
-    let is_workflow = workflow::is_workflow(&request);
+    let workflow = crate::error_pages::workflow_style(&request);
     workflow_result(
-        is_workflow,
+        workflow,
         empower_user(state.as_ref(), &viewer, id, request).await,
     )
 }
@@ -752,9 +743,9 @@ pub(crate) async fn rename<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let request = LoginRequest::new(method, uri, headers, &body);
-    let is_workflow = workflow::is_workflow(&request);
+    let workflow = crate::error_pages::workflow_style(&request);
     workflow_result(
-        is_workflow,
+        workflow,
         rename_user(state.as_ref(), &viewer, id, request).await,
     )
 }
@@ -841,9 +832,9 @@ pub(crate) async fn delete<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let request = LoginRequest::new(method, uri, headers, &body);
-    let is_workflow = workflow::is_workflow(&request);
+    let workflow = crate::error_pages::workflow_style(&request);
     workflow_result(
-        is_workflow,
+        workflow,
         delete_user(state.as_ref(), &viewer, id, request).await,
     )
 }
@@ -1126,9 +1117,9 @@ pub(crate) async fn welcome<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let request = LoginRequest::new(method, uri, headers, &body);
-    let is_workflow = workflow::is_workflow(&request);
+    let workflow = crate::error_pages::workflow_style(&request);
     workflow_result(
-        is_workflow,
+        workflow,
         welcome_user(state.as_ref(), &viewer, id, request).await,
     )
 }

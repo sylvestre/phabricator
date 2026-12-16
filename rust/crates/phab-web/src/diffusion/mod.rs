@@ -49,6 +49,10 @@ mod services;
 pub(crate) mod uri;
 pub(crate) mod uris;
 
+/// The resources `loadDiffusionContext()` requires, which the 404 pages
+/// of its controllers link.
+pub(crate) const CONTEXT_RESOURCES: &[&str] = &["diffusion-repository-css"];
+
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -473,9 +477,9 @@ async fn load_repository<S: WebState>(
         .map_err(|error| Box::new(PageError::from(error).into_response()))?;
     let Some(found) = found.into_values().next() else {
         // `loadDiffusionContext()` required the repository's styles.
-        return Err(Box::new(crate::error_pages::not_found_requiring(&[
-            "diffusion-repository-css",
-        ])));
+        return Err(Box::new(crate::error_pages::not_found_requiring(
+            CONTEXT_RESOURCES,
+        )));
     };
     let visible = repository::visible(
         database,
