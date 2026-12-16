@@ -880,11 +880,26 @@ pub(crate) fn check_form_post<S: WebState>(
     if request.exists("__ajax__") || request.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));
     }
-    let token = request.str("__csrf__").unwrap_or_default();
-    if !viewer.is_valid_csrf_token(token, state.now())? {
-        return Err(PageError::Fallback("invalid CSRF tokens"));
+    // A page whose controller isn't known here: PHP's exception page.
+    crate::workflow::validate_csrf(state, viewer, request)
+}
+
+/// [`check_form_post()`] in `controller`, whose page is PHP's exception
+/// for an invalid CSRF token ([`PageError::InvalidCsrf`]). Callers check
+/// what PHP checks before `isFormPost()` (the object's 404 and policy
+/// exception) first.
+pub(crate) fn check_form_post_in<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    controller: impl FnOnce() -> crate::error_pages::Controller,
+) -> Result<(), PageError> {
+    match check_form_post(state, viewer, request) {
+        Err(PageError::InvalidCsrf(None)) => {
+            Err(PageError::InvalidCsrf(Some(Box::new(controller()))))
+        }
+        other => other,
     }
-    Ok(())
 }
 
 /// [`check_form_post()`] of a comment form's preview, an Ajax form post;
@@ -901,11 +916,8 @@ fn check_preview_post<S: WebState>(
     if !request.exists("__ajax__") || request.exists("__wflow__") {
         return Err(PageError::Fallback("previews without Ajax"));
     }
-    let token = request.str("__csrf__").unwrap_or_default();
-    if !viewer.is_valid_csrf_token(token, state.now())? {
-        return Err(PageError::Fallback("invalid CSRF tokens"));
-    }
-    Ok(())
+    // An Ajax error.
+    crate::workflow::validate_csrf(state, viewer, request)
 }
 
 /// The PHIDs a tokenizer field posts (`AphrontPHIDListHTTPParameterType`):
@@ -965,6 +977,24 @@ fn back<S: WebState>(state: &S, request: LoginRequest, id: i64) -> Response {
     request.redirect(state.config(), &format!("/D{id}"))
 }
 
+/// The check of a comment form's post (`checked`), after what PHP's edit
+/// engine checks before `isFormOrHisecPost()`: the revision, which must
+/// exist and be visible (PHP's 404 and policy exception are PHP's).
+async fn csrf_after_revision<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    checked: Result<(), PageError>,
+) -> Result<(), PageError> {
+    if let Err(PageError::InvalidCsrf(_)) = &checked {
+        let found = storage::load_revisions_by_id(state.database(), &[id])
+            .await?
+            .pop();
+        load_revision(state, viewer, found).await?;
+    }
+    checked
+}
+
 /// `POST /differential/revision/edit/{id}/comment/`: the comment form.
 pub(crate) async fn comment_form<S: WebState>(
     State(state): State<Arc<S>>,
@@ -988,7 +1018,8 @@ pub(crate) async fn comment_form<S: WebState>(
         .str("__preview__")
         .is_some_and(|value| !value.is_empty() && value != "0")
     {
-        check_preview_post(state.as_ref(), &viewer, &request)?;
+        let checked = check_preview_post(state.as_ref(), &viewer, &request);
+        csrf_after_revision(state.as_ref(), &viewer, id, checked).await?;
         let form = CommentForm::from_request(&request).map_err(PageError::Fallback)?;
         return Box::pin(preview(
             state.as_ref(),
@@ -999,7 +1030,13 @@ pub(crate) async fn comment_form<S: WebState>(
         ))
         .await;
     }
-    check_form_post(state.as_ref(), &viewer, &request)?;
+    let checked = check_form_post_in(state.as_ref(), &viewer, &request, || {
+        crate::error_pages::Controller::new(
+            &crate::phui::page::DIFFERENTIAL_DIALOG,
+            "/differential/",
+        )
+    });
+    csrf_after_revision(state.as_ref(), &viewer, id, checked).await?;
     let form = CommentForm::from_request(&request).map_err(PageError::Fallback)?;
     match comment(state.as_ref(), &viewer, id, form).await? {
         Posted::Saved => Ok(back(state.as_ref(), request, id)),

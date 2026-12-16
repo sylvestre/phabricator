@@ -536,15 +536,9 @@ pub(crate) async fn edit<S: WebState>(
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
-    // validateCSRF(): PHP answers a bad token with a 404.
-    let token = request
-        .str("__csrf__")
-        .filter(|token| php::is_truthy_str(token))
-        .or_else(|| request.header(axum::http::HeaderName::from_static("x-phabricator-csrf")))
-        .unwrap_or_default();
-    if !viewer.is_valid_csrf_token(token, state.now())? {
-        return Err(PageError::Fallback("invalid CSRF tokens"));
-    }
+    // `validateCSRF()`, which throws before its 404: the Ajax error of
+    // the editor's requests (other requests are PHP's).
+    crate::workflow::validate_csrf(state, &viewer, &request)?;
     if request.nonempty_str("replyToCommentPHID").is_some() {
         return Err(PageError::Fallback("replies to inline comments"));
     }

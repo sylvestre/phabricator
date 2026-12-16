@@ -49,6 +49,10 @@ pub(crate) enum ErrorPage {
     /// A policy exception, as `PhabricatorPolicyRequestExceptionHandler`
     /// shows it.
     Rejected(Arc<Rejection>),
+    /// `validateCSRF()`'s `AphrontMalformedRequestException`, raised by
+    /// this controller (none when the handler doesn't say: only Ajax
+    /// requests are drawn then).
+    InvalidCsrf(Option<Arc<Controller>>),
 }
 
 /// A `PhabricatorPolicyException` raised by `rejectObject()`, with what
@@ -93,11 +97,14 @@ const NO_APPLICATION: Application = Application {
 /// The controller of a policy exception: its application (as the chrome
 /// of its dialogs) and the crumbs of `buildApplicationCrumbs()`.
 #[derive(Debug, Clone)]
-pub(crate) struct Controller {
+pub struct Controller {
     pub(crate) application: &'static Application,
     pub(crate) crumbs: Vec<Crumb>,
     /// The resources it requires before loading its object.
     pub(crate) required: &'static [&'static str],
+    /// The actions of its crumbs (`addAction()`), which its pages show:
+    /// only drawn with an invalid CSRF token's exception.
+    pub(crate) crumb_actions: Vec<crate::phui::views::CrumbAction>,
 }
 
 impl Controller {
@@ -112,7 +119,14 @@ impl Controller {
                 icon: Some(application.icon.to_owned()),
             }],
             required: &[],
+            crumb_actions: Vec::new(),
         }
+    }
+
+    /// The controller, whose crumbs have the action `action`.
+    pub(crate) fn with_action(mut self, action: crate::phui::views::CrumbAction) -> Self {
+        self.crumb_actions.push(action);
+        self
     }
 
     /// The controller, which required `resources` before loading its
@@ -149,6 +163,8 @@ fn application_name(application: &Application) -> &'static str {
         "PhabricatorDiffusionApplication" => "Diffusion",
         "PhabricatorPeopleApplication" => "People",
         "PhabricatorSettingsApplication" => "Settings",
+        "PhabricatorConduitApplication" => "Conduit",
+        "PhabricatorAuthApplication" => "Auth",
         _ => application.name,
     }
 }
@@ -579,6 +595,8 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
         Ok(response) => response,
         // A page which can't be drawn goes to PHP, or fails.
         Err(PageError::Fallback(reason)) => crate::fallback_response(reason),
+        // A token PHP refuses before or after its error page: PHP's.
+        Err(PageError::InvalidCsrf(_)) => crate::fallback_response("invalid CSRF tokens"),
         Err(PageError::Internal(error)) => {
             tracing::error!(%error, "error page failed");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -596,6 +614,16 @@ async fn draw_for<S: WebState>(
 ) -> Result<Response, PageError> {
     let kind = request_kind(request).map_err(PageError::Fallback)?;
     let viewer = WebUser::from_headers(state, headers).await?;
+    if let ErrorPage::InvalidCsrf(controller) = error_page {
+        return invalid_csrf(
+            state,
+            (headers, request),
+            &viewer,
+            kind,
+            controller.as_deref(),
+        )
+        .await;
+    }
     // `isFormPost()` and the high security prompt check the token, which
     // the controller may ask before or after it finds nothing: a valid
     // one makes the order moot. Without them, the controllers which
@@ -633,7 +661,126 @@ async fn draw<S: WebState>(
         }
         ErrorPage::Forbidden => no_controller_dialog(state, headers, FORBIDDEN, &[], block).await,
         ErrorPage::Rejected(rejection) => rejected(state, headers, rejection, block).await,
+        // Drawn by `draw_for()`, which knows the request.
+        ErrorPage::InvalidCsrf(_) => Err(PageError::Fallback("invalid CSRF tokens")),
     }
+}
+
+/// The title of `PhabricatorDefaultRequestExceptionHandler`'s dialog for
+/// `validateCSRF()`'s exception.
+const INVALID_CSRF_TITLE: &str = "Unhandled Exception (\"AphrontMalformedRequestException\")";
+
+/// The message of `validateCSRF()`'s exception, outside developer mode:
+/// the explanation, whether the request was Ajax (`isAjax()`), and
+/// whether it had a token (the parameter, or else the header, as PHP
+/// reads it truthy).
+fn invalid_csrf_message(ajax: bool, had_token: bool) -> String {
+    [
+        "You are trying to save some data to permanent storage, but the request your browser \
+         made included an incorrect token. Reload the page and try again. You may need to clear \
+         your cookies.",
+        if ajax {
+            "This was an Ajax request."
+        } else {
+            "This was a Web request."
+        },
+        if had_token {
+            "This request had an invalid CSRF token."
+        } else {
+            "This request had no CSRF token."
+        },
+    ]
+    .join("\n")
+}
+
+/// The answer to a request whose CSRF token `validateCSRF()` refused
+/// (`AphrontMalformedRequestException`, unlogged):
+///
+/// - an Ajax request without a workflow gets
+///   `PhabricatorAjaxRequestExceptionHandler`'s Ajax error (the class and
+///   the message);
+/// - the others get `PhabricatorDefaultRequestExceptionHandler`'s dialog
+///   (status 500), which `willSendResponse()` turns into `{"dialog": ...}`,
+///   with a "Close" button, for a workflow request, and into the
+///   controller's page (its crumbs) for the others: without the
+///   controller, PHP answers those.
+///
+/// Developer mode adds an explanation and a stack trace: PHP's.
+async fn invalid_csrf<S: WebState>(
+    state: &S,
+    (headers, request): (&HeaderMap, &crate::login::request::LoginRequest),
+    viewer: &WebUser,
+    kind: RequestKind,
+    controller: Option<&Controller>,
+) -> Result<Response, PageError> {
+    if state.config().truthy("phabricator.developer-mode") {
+        return Err(PageError::Fallback(
+            "invalid CSRF tokens in developer mode (their stack trace)",
+        ));
+    }
+    let had_token = php::is_truthy_str(crate::workflow::csrf_token(request));
+    let required = controller.map_or(&[][..], |controller| controller.required);
+    let message = invalid_csrf_message(matches!(kind, RequestKind::Ajax { .. }), had_token);
+    if kind == (RequestKind::Ajax { workflow: false }) {
+        let mut resources = crate::workflow::resources(state, viewer, request).await?;
+        for name in required {
+            resources.require(name);
+        }
+        return crate::workflow::error_in(
+            state,
+            request,
+            &resources,
+            serde_json::json!({
+                "code": "AphrontMalformedRequestException",
+                "info": message,
+            }),
+        );
+    }
+    let content = format!(
+        "<div class=\"aphront-unhandled-exception\"><div class=\"exception-message\">{}</div></div>",
+        escape(&message)
+    );
+    let dialog = Dialog {
+        title: INVALID_CSRF_TITLE.to_owned(),
+        children: Some(LazyHtml(Arc::new(move |_| content.clone()))),
+        class: Some("aphront-exception-dialog"),
+        ..Dialog::default()
+    };
+    if kind == (RequestKind::Ajax { workflow: true }) {
+        let mut resources = crate::workflow::resources(state, viewer, request).await?;
+        for name in required {
+            resources.require(name);
+        }
+        let dialog = Dialog {
+            cancel_uri: "/".to_owned(),
+            cancel_text: "Close".to_owned(),
+            ..dialog
+        };
+        return crate::workflow::dialog_in(state, viewer, request, resources, &dialog);
+    }
+    let controller = controller.ok_or(PageError::Fallback("invalid CSRF tokens"))?;
+    let block =
+        crate::hovercard::metadata_block(request.str("__metablock__").map(str::to_owned).as_ref())?;
+    let mut resources = Resources::new(block);
+    for name in required {
+        resources.require(name);
+    }
+    let html = crate::revision_edit_page::application_dialog_html_with(
+        state,
+        viewer,
+        headers,
+        (resources, &dialog),
+        (
+            controller.application,
+            controller.crumbs.clone(),
+            &controller.crumb_actions,
+        ),
+        None,
+    )
+    .await?;
+    let mut response = page::html_response(state.config(), headers, state.now(), html);
+    *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+    Ok(response)
 }
 
 /// The dialog of an error page drawn without a controller: its status,
@@ -818,7 +965,7 @@ pub(crate) fn workflow_result(
 ) -> Result<Response, PageError> {
     match (result, workflow) {
         (Err(error), Some(style)) => Err(match error {
-            PageError::Fallback(_) | PageError::Internal(_) => error,
+            PageError::Fallback(_) | PageError::Internal(_) | PageError::InvalidCsrf(_) => error,
             PageError::NotFound
             | PageError::NotFoundRequiring(_)
             | PageError::Forbidden

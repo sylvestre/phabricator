@@ -39,6 +39,17 @@ pub(crate) fn crumbs() -> Vec<Crumb> {
     }]
 }
 
+/// An auth controller (`PhabricatorAuthController`), as its exceptions
+/// show it: Auth's crumbs.
+pub(crate) fn auth_controller() -> crate::error_pages::Controller {
+    crate::error_pages::Controller {
+        application: &AUTH_DIALOG,
+        crumbs: crumbs(),
+        required: &[],
+        crumb_actions: Vec::new(),
+    }
+}
+
 /// A dialog of an auth controller answered outside a workflow, for a
 /// logged-in viewer: the page `willSendResponse()` makes of it.
 pub(crate) async fn user_dialog_page<S: WebState>(

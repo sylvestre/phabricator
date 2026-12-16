@@ -299,8 +299,33 @@ pub(crate) async fn application_dialog_html<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
+    (resources, dialog): (Resources, &Dialog),
+    (application, crumbs): (&'static page::Application, Vec<Crumb>),
+    title_html: Option<&str>,
+) -> Result<String, PageError> {
+    application_dialog_html_with(
+        state,
+        viewer,
+        headers,
+        (resources, dialog),
+        (application, crumbs, &[]),
+        title_html,
+    )
+    .await
+}
+
+/// [`application_dialog_html()`] whose crumbs have actions
+/// (`PHUICrumbsView::addAction()`).
+pub(crate) async fn application_dialog_html_with<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
     (mut resources, dialog): (Resources, &Dialog),
-    (application, mut crumbs): (&'static page::Application, Vec<Crumb>),
+    (application, mut crumbs, actions): (
+        &'static page::Application,
+        Vec<Crumb>,
+        &[crate::phui::views::CrumbAction],
+    ),
     title_html: Option<&str>,
 ) -> Result<String, PageError> {
     let titled;
@@ -324,7 +349,7 @@ pub(crate) async fn application_dialog_html<S: WebState>(
         href: None,
         icon: None,
     });
-    let crumbs = crate::phui::views::crumbs(&mut resources, &[], &crumbs, false);
+    let crumbs = crate::phui::views::crumbs(&mut resources, actions, &crumbs, false);
     let page = page::Page {
         title: dialog.title.clone(),
         application,

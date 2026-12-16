@@ -243,6 +243,14 @@ fn confirmation(repository: &repository::Repository, action: &str) -> Dialog {
     }
 }
 
+/// The controllers of the repository's management actions, as their
+/// exceptions show them: Diffusion's crumbs, once
+/// `loadDiffusionContextForEdit()` required the repository's CSS.
+fn context_controller() -> crate::error_pages::Controller {
+    crate::error_pages::Controller::new(&super::dialogs::DIFFUSION_DIALOG, "/diffusion/")
+        .requiring(super::CONTEXT_RESOURCES)
+}
+
 /// `GET|POST <repository>/edit/<action>/`.
 pub(crate) async fn repository<S: WebState>(
     state: &S,
@@ -257,7 +265,7 @@ pub(crate) async fn repository<S: WebState>(
     // The delete dialog only explains, and its post shows it again.
     let explaining = explaining_dialog(repository, action);
     if request.is_post() && explaining.is_none() {
-        web_edit::check_form_post(state, viewer, &request)?;
+        web_edit::check_form_post_in(state, viewer, &request, context_controller)?;
         let (params, editor) = match action {
             "activate" => {
                 let status = if repository.is_tracked() {
@@ -346,7 +354,7 @@ pub(crate) async fn disable_uri<S: WebState>(
     let uri = &post.uri;
     let request = post.request();
     if request.is_post() {
-        web_edit::check_form_post(state, viewer, &request)?;
+        web_edit::check_form_post_in(state, viewer, &request, context_controller)?;
         let mut params = Map::new();
         params.insert("objectIdentifier".to_owned(), json!(id));
         params.insert(

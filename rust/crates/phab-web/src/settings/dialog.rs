@@ -200,17 +200,26 @@ pub(super) fn is_dialog_form_post<S: WebState>(
             .is_some_and(phab_core::php::is_truthy_str))
 }
 
-/// `validateCSRF()`.
+/// `validateCSRF()`: PHP's exception for an invalid token, whose page
+/// the callers which know their controller draw ([`in_controller()`]).
 fn require_csrf<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: &LoginRequest,
 ) -> Result<(), PageError> {
-    let token = request.str("__csrf__").unwrap_or_default();
-    if viewer.is_valid_csrf_token(token, state.now())? {
-        Ok(())
-    } else {
-        Err(PageError::Fallback("an invalid CSRF token"))
+    crate::workflow::validate_csrf(state, viewer, request)
+}
+
+/// `result`, an invalid CSRF token being the exception of `controller`.
+pub(crate) fn in_controller<T>(
+    result: Result<T, PageError>,
+    controller: impl FnOnce() -> crate::error_pages::Controller,
+) -> Result<T, PageError> {
+    match result {
+        Err(PageError::InvalidCsrf(None)) => {
+            Err(PageError::InvalidCsrf(Some(Box::new(controller()))))
+        }
+        other => other,
     }
 }
 
@@ -326,14 +335,19 @@ pub(super) async fn require_high_security<S: WebState>(
     request: LoginRequest,
     cancel_uri: &str,
 ) -> Result<Hisec, PageError> {
-    if request.is_post() {
-        require_csrf(state, viewer, &request)?;
-    }
     let now = state.now();
+    // A session in high security, or a user without factors, gets its
+    // token without the CSRF check (`newHighSecurityToken()`): the
+    // callers check it (`isFormPost()`) before writing.
     let plan = match plan_high_security(state, viewer, &request).await? {
         Planned::Token => return Ok(Hisec::Granted(request)),
         Planned::Challenge(plan) => plan,
     };
+    // PHP checks the token after issuing the challenges: left to PHP,
+    // before anything is written.
+    if request.is_post() && !crate::workflow::has_valid_csrf(state, viewer, &request)? {
+        return Err(PageError::Fallback("an invalid CSRF token"));
+    }
     require_writable(state)?;
     let info = request.info(state.hostname().unwrap_or_default());
     let (factors, answered) = match mfa::execute(state.database(), *plan, now, &info).await? {

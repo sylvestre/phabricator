@@ -36,7 +36,7 @@ use base64::Engine as _;
 use askama::Template;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{HeaderMap, HeaderName, Method, Uri};
+use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_files::storage::{self, Properties};
 use phab_app_files::{self as files, File, allocate, chunks};
@@ -68,15 +68,8 @@ fn check_csrf<S: WebState>(
     viewer: &WebUser,
     request: &LoginRequest,
 ) -> Result<(), PageError> {
-    let token = request
-        .nonempty_str("__csrf__")
-        .or_else(|| request.header(HeaderName::from_static("x-phabricator-csrf")))
-        .unwrap_or_default();
-    if viewer.is_valid_csrf_token(token, state.now())? {
-        Ok(())
-    } else {
-        Err(PageError::Fallback("invalid CSRF tokens"))
-    }
+    // The Ajax error of Javelin's uploads; other requests are PHP's.
+    crate::workflow::validate_csrf(state, viewer, request)
 }
 
 /// A method's error: PHP's Ajax error answer is left to PHP.

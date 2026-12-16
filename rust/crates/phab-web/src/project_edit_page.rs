@@ -117,6 +117,22 @@ pub(crate) async fn is_form_post<S: WebState>(
     Ok(true)
 }
 
+/// [`is_form_post()`] in `controller`, whose page an invalid CSRF token's
+/// exception is ([`PageError::InvalidCsrf`]).
+pub(crate) async fn is_form_post_in<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    controller: impl FnOnce() -> crate::error_pages::Controller,
+) -> Result<bool, PageError> {
+    match is_form_post(state, viewer, request).await {
+        Err(PageError::InvalidCsrf(None)) => {
+            Err(PageError::InvalidCsrf(Some(Box::new(controller()))))
+        }
+        other => other,
+    }
+}
+
 /// The `AphrontRedirectResponse` to `path` after a write: PHP's JSON to a
 /// workflow request.
 pub(crate) async fn redirect<S: WebState>(

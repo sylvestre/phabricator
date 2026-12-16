@@ -219,8 +219,9 @@ fn check_post<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: &LoginRequest,
+    engine: &Engine,
 ) -> Result<(), PageError> {
-    web_edit::check_form_post(state, viewer, request)
+    web_edit::check_form_post_in(state, viewer, request, || controller(engine))
 }
 
 /// Whether the request posts the dialog's form (`isFormPost()`), checked
@@ -231,6 +232,7 @@ async fn posts_form<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: &LoginRequest,
+    engine: &Engine,
 ) -> Result<bool, PageError> {
     if workflow::is_workflow(request) {
         if !workflow::is_form_post(request) {
@@ -242,7 +244,7 @@ async fn posts_form<S: WebState>(
     if !request.is_post() {
         return Ok(false);
     }
-    check_post(state, viewer, request)?;
+    check_post(state, viewer, request, engine)?;
     Ok(true)
 }
 
@@ -292,20 +294,10 @@ async fn dialog_resources<S: WebState>(
     Ok(Some(Resources::new(0)))
 }
 
-/// The dialog in the answer to a workflow request, or as a page under
 /// `PhabricatorEditEngineController::buildApplicationCrumbs()`, with the
 /// engine's.
-async fn send_dialog<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    request: &LoginRequest,
-    (engine, resources): (&Engine, Resources),
-    dialog: &views::Dialog,
-) -> Result<Response, PageError> {
-    if workflow::is_workflow(request) {
-        return workflow::dialog_in(state, viewer, request, resources, dialog);
-    }
-    let crumbs = vec![
+fn crumbs(engine: &Engine) -> Vec<Crumb> {
+    vec![
         Crumb {
             name: "Transactions".to_owned(),
             href: Some(String::new()),
@@ -321,7 +313,33 @@ async fn send_dialog<S: WebState>(
             href: Some(format!("/transactions/editengine/{}/", engine.key)),
             icon: None,
         },
-    ];
+    ]
+}
+
+/// The controller of the engine's pages, as its exceptions show it.
+fn controller(engine: &Engine) -> crate::error_pages::Controller {
+    crate::error_pages::Controller {
+        application: &crate::transactions::TRANSACTIONS_DIALOG,
+        crumbs: crumbs(engine),
+        required: &[],
+        crumb_actions: Vec::new(),
+    }
+}
+
+/// The dialog in the answer to a workflow request, or as a page under
+/// `PhabricatorEditEngineController::buildApplicationCrumbs()`, with the
+/// engine's.
+async fn send_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    (engine, resources): (&Engine, Resources),
+    dialog: &views::Dialog,
+) -> Result<Response, PageError> {
+    if workflow::is_workflow(request) {
+        return workflow::dialog_in(state, viewer, request, resources, dialog);
+    }
+    let crumbs = crumbs(engine);
     crate::revision_edit_page::application_dialog_page_in(
         state,
         viewer,
@@ -522,7 +540,7 @@ async fn toggle<S: WebState>(
     )?;
     let cancel = view_uri(engine, &form.identifier());
     let (set, when_set, when_unset) = toggle.flag(&form);
-    if posts_form(state, viewer, &request).await? {
+    if posts_form(state, viewer, &request, engine).await? {
         apply(state, viewer, &form, (&[toggle.change(!set)], false)).await?;
         return redirect(state, viewer, request, &cancel).await;
     }
@@ -658,7 +676,7 @@ pub(crate) async fn save<S: WebState>(
         let dialog = simple_dialog(uri.path(), (already.0, &[already.1], None), view);
         return send_dialog(state, &viewer, &request, (engine, resources), &dialog).await;
     }
-    if posts_form(state, &viewer, &request).await? {
+    if posts_form(state, &viewer, &request, engine).await? {
         let id = apply(state, &viewer, &form, (&[], false)).await?;
         return redirect(state, &viewer, request, &view_uri(engine, &id.to_string())).await;
     }
@@ -762,7 +780,7 @@ pub(crate) async fn sort<S: WebState>(
         sorted_forms(state, &viewer, engine, is_create).await,
     )?;
     let cancel = format!("/transactions/editengine/{}/", engine.key);
-    if posts_form(state, &viewer, &request).await? {
+    if posts_form(state, &viewer, &request, engine).await? {
         save_sort(state, &viewer, (&request, is_create), &forms).await?;
         return redirect(state, &viewer, request, &cancel).await;
     }
@@ -873,7 +891,7 @@ async fn field_request<S: WebState>(
         &request,
         load_form(state, viewer, (engine, key), true).await,
     )?;
-    let posts = posts_form(state, viewer, &request).await?;
+    let posts = posts_form(state, viewer, &request, engine).await?;
     Ok(FieldRequest {
         engine,
         form,
@@ -1111,7 +1129,7 @@ pub(crate) async fn subtype<S: WebState>(
     }
     // `$cancel_uri`: the key of the route, as it is.
     let cancel = format!("/transactions/editengine/{engine_key}/view/{key}/");
-    if posts_form(state, &viewer, &request).await? {
+    if posts_form(state, &viewer, &request, engine).await? {
         // `isValidSubtype()` of the builtin map.
         if request.str("subtype") != Some(DEFAULT_SUBTYPE.0) {
             return Err(PageError::Fallback("subtypes which aren't valid"));
@@ -1318,7 +1336,7 @@ async fn edit_post<S: WebState>(
     (engine, form, preamble): (&Engine, &Form, Option<String>),
     request: LoginRequest,
 ) -> Result<Response, PageError> {
-    web_edit::check_form_post(state, viewer, &request)?;
+    check_post(state, viewer, &request, engine)?;
     if !request.bool("editEngine") {
         // PHP shows the form again.
         return Err(PageError::Fallback("posts which aren't edit form posts"));

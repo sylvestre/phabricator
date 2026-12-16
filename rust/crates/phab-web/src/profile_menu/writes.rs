@@ -181,6 +181,20 @@ async fn controller_dialog_page<S: WebState>(
     (engine, resources): (&Engine, Resources),
     dialog: &PhuiDialog,
 ) -> Result<Response, PageError> {
+    let (chrome, crumbs) = chrome_and_crumbs(engine)?;
+    crate::revision_edit_page::application_dialog_page_in(
+        state,
+        viewer,
+        headers,
+        (resources, dialog),
+        (chrome, crumbs),
+        None,
+    )
+    .await
+}
+
+/// The menu controller's chrome and crumbs (`buildApplicationCrumbs()`).
+fn chrome_and_crumbs(engine: &Engine) -> Result<(&'static Application, Vec<Crumb>), PageError> {
     // The application's crumb, to its base URI.
     let crumb = |application: &Application, href: &str| Crumb {
         name: application.name.to_owned(),
@@ -225,15 +239,36 @@ async fn controller_dialog_page<S: WebState>(
             ],
         ),
     };
-    crate::revision_edit_page::application_dialog_page_in(
-        state,
-        viewer,
-        headers,
-        (resources, dialog),
-        (chrome, crumbs),
-        None,
-    )
-    .await
+    Ok((chrome, crumbs))
+}
+
+/// `result`, an invalid CSRF token being the exception of the menu's
+/// controller, once `buildResponse()` built the navigation (its
+/// resources). The crumbs Rust doesn't draw leave the page to PHP.
+pub(super) async fn in_menu_controller<S: WebState, T>(
+    state: &S,
+    engine: &Engine,
+    result: Result<T, PageError>,
+) -> Result<T, PageError> {
+    let Err(PageError::InvalidCsrf(None)) = result else {
+        return result;
+    };
+    let Ok((application, crumbs)) = chrome_and_crumbs(engine) else {
+        return Err(PageError::InvalidCsrf(None));
+    };
+    let required = if matches!(engine.owner, Owner::Project(_)) {
+        navigation_required(engine, &engine.load_items(state, Mode::Combined).await?)
+    } else {
+        &[]
+    };
+    Err(PageError::InvalidCsrf(Some(Box::new(
+        crate::error_pages::Controller {
+            application,
+            crumbs,
+            required,
+            crumb_actions: Vec::new(),
+        },
+    ))))
 }
 
 /// What building the menu's navigation (`newNavigationView()`, which
@@ -375,7 +410,7 @@ async fn hide<S: WebState>(
             ),
         )
     };
-    if !form_post(state, viewer, &request).await? {
+    if !in_menu_controller(state, &engine, form_post(state, viewer, &request).await).await? {
         return dialog(state, viewer, (&engine, &items, &request), content, done).await;
     }
     require_writes(state)?;
@@ -466,7 +501,7 @@ async fn make_default<S: WebState>(
         );
         return dialog(state, viewer, (&engine, &items, &request), already, done).await;
     }
-    if !form_post(state, viewer, &request).await? {
+    if !in_menu_controller(state, &engine, form_post(state, viewer, &request).await).await? {
         let content = (
             "Make Default",
             "Set this item as the default for this menu? Users arriving on this page will be \

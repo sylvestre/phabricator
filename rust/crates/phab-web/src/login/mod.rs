@@ -256,6 +256,23 @@ impl<'a, S: WebState> Context<'a, S> {
         Ok(true)
     }
 
+    /// [`Self::is_form_post()`] in `controller`: an invalid CSRF token of
+    /// a logged-in visitor is PHP's exception ([`PageError::InvalidCsrf`],
+    /// which [`crate::error_pages`] draws for full users); the others'
+    /// stay with PHP.
+    async fn is_form_post_in(
+        &self,
+        controller: impl FnOnce() -> crate::error_pages::Controller,
+    ) -> Result<bool, PageError> {
+        let result = self.is_form_post().await;
+        if matches!(result, Err(PageError::Fallback("an invalid CSRF token")))
+            && matches!(self.visitor, Visitor::LoggedIn { .. })
+        {
+            return Err(PageError::InvalidCsrf(Some(Box::new(controller()))));
+        }
+        result
+    }
+
     /// `validateCSRF()`: the token of the `__csrf__` field, or of the
     /// `X-Phabricator-Csrf` header when the field is `empty()`. PHP throws
     /// on a bad token, an error page which is PHP's to render.

@@ -240,6 +240,13 @@ pub(super) const CONDUIT: Application = Application {
     )],
 };
 
+/// Conduit as the chrome of its dialogs' pages, whose titles name no
+/// application.
+pub(crate) const CONDUIT_DIALOG: Application = Application {
+    name: "",
+    ..CONDUIT
+};
+
 /// `PhabricatorConduitSearchEngine`, with the call logs the controller
 /// adds to the navigation.
 pub(super) const CONDUIT_ENGINE: Engine = Engine {

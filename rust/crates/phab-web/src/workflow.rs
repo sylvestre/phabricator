@@ -58,7 +58,7 @@ pub(crate) fn is_form_post(request: &LoginRequest) -> bool {
 /// The token `validateCSRF()` checks: the `__csrf__` parameter, or else
 /// (when it is empty, as PHP's `empty()` reads it: `""` or `"0"`) the
 /// header Ajax requests carry.
-fn csrf_token(request: &LoginRequest) -> &str {
+pub(crate) fn csrf_token(request: &LoginRequest) -> &str {
     request
         .str("__csrf__")
         .filter(|token| !token.is_empty() && *token != "0")
@@ -81,15 +81,29 @@ pub(crate) fn has_valid_csrf<S: WebState>(
     viewer.is_valid_csrf_token(csrf_token(request), state.now())
 }
 
-/// [`has_valid_csrf()`], an invalid token being PHP's exception page:
-/// left to PHP.
+/// [`has_valid_csrf()`], an invalid token being PHP's exception
+/// ([`PageError::InvalidCsrf`]), which only Ajax requests get from Rust
+/// (the controller's page is PHP's): see [`validate_csrf_in()`].
 pub(crate) fn validate_csrf<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: &LoginRequest,
 ) -> Result<(), PageError> {
     if !has_valid_csrf(state, viewer, request)? {
-        return Err(PageError::Fallback("invalid CSRF tokens"));
+        return Err(PageError::InvalidCsrf(None));
+    }
+    Ok(())
+}
+
+/// [`validate_csrf()`] in `controller`, whose page PHP's exception is.
+pub(crate) fn validate_csrf_in<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    controller: impl FnOnce() -> crate::error_pages::Controller,
+) -> Result<(), PageError> {
+    if !has_valid_csrf(state, viewer, request)? {
+        return Err(PageError::InvalidCsrf(Some(Box::new(controller()))));
     }
     Ok(())
 }
@@ -251,11 +265,34 @@ fn answer<S: WebState>(
     resources: &Resources,
     payload: Value,
 ) -> Result<Response, PageError> {
+    answer_with(state, request, resources, payload, Value::Null)
+}
+
+/// An `AphrontAjaxResponse` whose error is `error` (`setError()`), without
+/// payload: `PhabricatorAjaxRequestExceptionHandler`'s answer to an Ajax
+/// request without a workflow.
+pub(crate) fn error_in<S: WebState>(
+    state: &S,
+    request: &LoginRequest,
+    resources: &Resources,
+    error: Value,
+) -> Result<Response, PageError> {
+    answer_with(state, request, resources, Value::Null, error)
+}
+
+fn answer_with<S: WebState>(
+    state: &S,
+    request: &LoginRequest,
+    resources: &Resources,
+    payload: Value,
+    error: Value,
+) -> Result<Response, PageError> {
     let map =
         crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
-    let answer = resources
+    let mut answer = resources
         .ajax_answer(&map, state.config(), "default", payload)
         .ok_or(PageError::Fallback("resources Rust can't find"))?;
+    answer.insert("error".to_owned(), error);
     let body = format!(
         "for (;;);{}",
         phab_conduit::json::encode(&Value::Object(answer))

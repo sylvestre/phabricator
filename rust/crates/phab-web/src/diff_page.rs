@@ -313,7 +313,7 @@ pub(crate) async fn attach<S: WebState>(
     if !crate::workflow::is_form_post(&request) {
         return Err(PageError::Fallback("posts which aren't form posts"));
     }
-    crate::workflow::validate_csrf(state, &viewer, &request)?;
+    crate::workflow::validate_csrf_in(state, &viewer, &request, dialog)?;
     if crate::workflow::is_ajax(&request) || crate::workflow::is_workflow(&request) {
         return Err(PageError::Fallback("workflow requests"));
     }
