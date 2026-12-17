@@ -2,7 +2,8 @@
 //! creates an item (`buildItemNewContent()`), `builtin/<item>/` saves a
 //! builtin item for the first time (`buildItemBuiltinContent()`, which
 //! sends stored builtin items to `edit/`), and `edit/<id>/` edits a stored
-//! item (`buildItemEditContent()`). The GET pages are the Rust forms; the
+//! item (`buildItemEditContent()`). The GET pages are the Rust forms
+//! (PHP's, byte for byte, in the Phabricator style: [`form_page`]); the
 //! posts write as `PhabricatorEditEngine::buildEditResponse()` makes
 //! `PhabricatorProfileMenuEditor` write ([`menu::save_form()`]): one
 //! `profilepanel.property` transaction per field of the item type
@@ -20,9 +21,12 @@
 //! requests, posts
 //! without a valid CSRF token or which aren't edit form posts, forms with
 //! parameters, read-only installs, installs with configured menu item
-//! forms, and the validation errors PHP shows on the form (a required
-//! field left empty, a link PHP doesn't take, an object the viewer can't
-//! see).
+//! forms, the Phabricator form of item types with datasource fields, and
+//! the validation errors PHP shows on the form in the modern style or in
+//! its dialog, or about objects (a dashboard, project or application left
+//! empty or which the viewer can't see). In the Phabricator style, the
+//! errors of links and labels (a name or URI left empty, a URI PHP
+//! doesn't take) show the form again, as PHP does.
 
 use std::sync::Arc;
 
@@ -40,12 +44,13 @@ use serde_json::Value;
 
 use super::configure::{custom_or_global, redirect};
 use super::writes::{navigation_resources, not_found_loading_navigation, require_writes, select};
-use super::{Engine, MenuRef, Owner, resolve};
+use super::{Engine, MenuRef, Owner, form_page, resolve};
 use crate::error::PageError;
 use crate::login::request::{LoginRequest, is_valid_uri_for_link};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::system::catalog;
 use crate::viewer::WebUser;
 use crate::{harbormaster, project_edit, workflow};
@@ -67,7 +72,7 @@ const ICONS: [(&str, &str); 9] = [
 
 /// What a field holds and how PHP reads it from the post.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     /// `PhabricatorTextEditField`: a string.
     Text,
     /// `PhabricatorIconSetEditField`: a string.
@@ -85,12 +90,12 @@ enum Kind {
 
 /// A field of an item type (`buildEditEngineFields()`).
 #[derive(Debug, Clone, Copy)]
-struct Field {
-    key: &'static str,
-    label: &'static str,
-    kind: Kind,
-    required: bool,
-    placeholder: Option<&'static str>,
+pub(super) struct Field {
+    pub(super) key: &'static str,
+    pub(super) label: &'static str,
+    pub(super) kind: Kind,
+    pub(super) required: bool,
+    pub(super) placeholder: Option<&'static str>,
 }
 
 const fn field(key: &'static str, label: &'static str, kind: Kind) -> Field {
@@ -119,12 +124,12 @@ const fn name(default: &'static str) -> Field {
 }
 
 /// The text of the divider's instructions (`PhabricatorInstructionsEditField`).
-const DIVIDER_INSTRUCTIONS: &str = "This is a visual divider which you can use to separate \
+pub(super) const DIVIDER_INSTRUCTIONS: &str = "This is a visual divider which you can use to separate \
                                     sections in the menu. It does not have any configurable \
                                     options.";
 
 /// The text of the motivator's instructions.
-const MOTIVATOR_INSTRUCTIONS: &str = "Motivate your team with inspirational quotes from great \
+pub(super) const MOTIVATOR_INSTRUCTIONS: &str = "Motivate your team with inspirational quotes from great \
                                       minds. This menu item shows a new quote every day.";
 
 /// The fields of an item type; `None` for types not ported. The
@@ -225,6 +230,17 @@ enum Target {
     Edit(String),
 }
 
+impl Target {
+    /// What the Phabricator form edits.
+    fn kept(&self) -> form_page::Kept<'_> {
+        match self {
+            Self::New => form_page::Kept::New,
+            Self::Builtin => form_page::Kept::Builtin,
+            Self::Edit(name) => form_page::Kept::Edit(name),
+        }
+    }
+}
+
 /// The value `readValueFromSubmit()` reads for a field.
 fn posted(request: &LoginRequest, field: &Field) -> Value {
     match field.kind {
@@ -305,20 +321,33 @@ async fn can_see<S: WebState>(
     })
 }
 
-/// `validateTransactions()` of the item types: what PHP refuses, it
-/// explains on the form, which is PHP's to show.
+/// One of PHP's validation errors: the field's key, its short message
+/// and the message.
+type Refusal = (&'static str, &'static str, String);
+
+/// `validateTransactions()` of the item types: what PHP refuses, which
+/// PHP explains on the form. The errors of fields which name objects are
+/// PHP's to show.
 async fn validate<S: WebState>(
     state: &S,
     viewer: &WebUser,
     item: &MenuItem,
     values: &[(Field, Value)],
-) -> Result<(), PageError> {
+) -> Result<Vec<Refusal>, PageError> {
     let refused = PageError::Fallback("edits PHP refuses");
+    let is_link = item.menu_item_key == menu::LINK;
+    let mut errors = Vec::new();
     for (field, new) in values {
         let current = item.properties.get(field.key).unwrap_or(&Value::Null);
         // `isEmptyTransaction()`.
         if field.required && !matches!(new, Value::String(text) if !text.is_empty()) {
-            return Err(refused);
+            let message = match (item.menu_item_key.as_str(), field.key) {
+                (menu::LINK, "name") => "You must choose a link name.",
+                (menu::LINK, "uri") => "You must choose a URI to link to.",
+                (menu::LABEL, "name") => "You must choose a label name.",
+                _ => return Err(refused),
+            };
+            errors.push((field.key, "Required", message.to_owned()));
         }
         let Value::String(text) = new else {
             continue;
@@ -326,18 +355,35 @@ async fn validate<S: WebState>(
         if !php::is_truthy_str(text) || new == current {
             continue;
         }
-        let valid = match (item.menu_item_key.as_str(), field.kind) {
-            (menu::LINK, _) if field.key == "uri" => is_valid_link(state, text),
-            (_, kind @ (Kind::Dashboard | Kind::Project | Kind::Application)) => {
-                can_see(state, viewer, kind, text).await?
+        if is_link && field.key == "uri" {
+            if !is_valid_link(state, text) {
+                errors.push((
+                    field.key,
+                    "Invalid",
+                    format!(
+                        "URI \"{text}\" is not a valid link URI. It should be a full, valid URI \
+                         beginning with a protocol like \"https://\"."
+                    ),
+                ));
             }
-            _ => true,
-        };
-        if !valid {
+            continue;
+        }
+        if let kind @ (Kind::Dashboard | Kind::Project | Kind::Application) = field.kind
+            && !can_see(state, viewer, kind, text).await?
+        {
             return Err(refused);
         }
     }
-    Ok(())
+    Ok(errors)
+}
+
+/// The value a field shows: `None` for null.
+fn shown(value: Option<&Value>) -> Option<String> {
+    match value {
+        Some(Value::String(value)) => Some(value.clone()),
+        Some(Value::Number(number)) => Some(number.to_string()),
+        _ => None,
+    }
 }
 
 /// Whether forms of this engine are configured in the database: PHP would
@@ -378,6 +424,114 @@ async fn check_post<S: WebState>(
     Ok(())
 }
 
+/// The modern form of `item`, which posts to its path.
+fn modern_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (item, target): (&MenuItem, &Target),
+    uri: &Uri,
+    fields: &[Field],
+    done: String,
+) -> Response {
+    let (title, submit) = match target {
+        Target::New => ("Create Menu Item".to_owned(), "Create Menu Item"),
+        Target::Builtin => ("Edit Builtin Item".to_owned(), "Save Changes"),
+        Target::Edit(name) => (format!("Edit Menu Item: {name}"), "Save Changes"),
+    };
+    let shown = fields
+        .iter()
+        .map(|field| ShownField {
+            key: field.key,
+            label: field.label,
+            value: shown_value(item, field),
+            placeholder: field.placeholder,
+            required: field.required,
+            icons: match field.kind {
+                Kind::Icon => ICONS.to_vec(),
+                Kind::Select => super::motivator::SOURCES.to_vec(),
+                _ => Vec::new(),
+            },
+            hint: match field.kind {
+                Kind::Dashboard => Some("The dashboard's PHID (PHID-DSHB-...)."),
+                Kind::Project => Some("The project's PHID (PHID-PROJ-...)."),
+                Kind::Application => Some("The application's PHID (PHID-APPS-...)."),
+                Kind::Text | Kind::Icon | Kind::Select => None,
+            },
+        })
+        .collect();
+    let current = uri.path_and_query().map_or("/", |path| path.as_str());
+    Page(ItemFormPage {
+        shell: Shell::for_user(state.config(), viewer, &title, current),
+        title,
+        action: uri.path().to_owned(),
+        instructions: match item.menu_item_key.as_str() {
+            menu::DIVIDER => Some(DIVIDER_INSTRUCTIONS),
+            "motivator" => Some(MOTIVATOR_INSTRUCTIONS),
+            _ => None,
+        },
+        fields: shown,
+        submit,
+        cancel: done,
+    })
+    .into_response()
+}
+
+/// The posted values of the fields, and PHP's errors about them.
+type Posted<'a> = (&'a [(Field, Value)], Vec<Refusal>);
+
+/// The Phabricator form of `item` ([`form_page`]): its values, or once
+/// posted, the posted values and PHP's errors.
+async fn phabricator_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (engine, item, target, mode): (&Engine, &MenuItem, &Target, Option<Mode>),
+    (request, action): (&LoginRequest, &str),
+    fields: &[Field],
+    posted: Option<Posted<'_>>,
+) -> Result<Response, PageError> {
+    let (values, errors) = match posted {
+        None if !form_page::can_show(fields) => {
+            return Err(PageError::Fallback("menu item forms with datasources"));
+        }
+        None => {
+            let values = fields
+                .iter()
+                .map(|field| match shown(item.properties.get(field.key)) {
+                    // `getLinkIcon()`.
+                    None if field.kind == Kind::Icon => Some("link".to_owned()),
+                    value => value,
+                })
+                .collect();
+            (values, None)
+        }
+        Some((values, errors)) => {
+            // The form again with the errors: PHP's in the modern style
+            // and as PHP's dialog.
+            let is_phabricator = Style::from_headers(request.headers()) == Style::Phabricator;
+            let icon_missing = values
+                .iter()
+                .any(|(field, value)| field.kind == Kind::Icon && !value.is_string());
+            if !is_phabricator
+                || workflow::is_ajax(request)
+                || !form_page::can_show(fields)
+                || icon_missing
+            {
+                return Err(PageError::Fallback("edits PHP refuses"));
+            }
+            let shown = values.iter().map(|(_, value)| shown(Some(value))).collect();
+            (shown, Some(errors))
+        }
+    };
+    let shown = form_page::Shown {
+        fields,
+        values,
+        instructions: form_page::instructions(&item.menu_item_key),
+        errors,
+    };
+    let form = (engine, mode, target.kept());
+    form_page::render(state, viewer, request.headers(), form, action, shown).await
+}
+
 /// The form of `item` (`buildEditResponse()`): the page on GET, the
 /// edit on a post, which redirects to the configuration of `mode`.
 async fn respond<S: WebState>(
@@ -400,47 +554,19 @@ async fn respond<S: WebState>(
         if uri.query().is_some_and(|query| !query.is_empty()) {
             return Err(PageError::Fallback("edit forms with parameters"));
         }
-        let (title, submit) = match &target {
-            Target::New => ("Create Menu Item".to_owned(), "Create Menu Item"),
-            Target::Builtin => ("Edit Builtin Item".to_owned(), "Save Changes"),
-            Target::Edit(name) => (format!("Edit Menu Item: {name}"), "Save Changes"),
-        };
-        let shown = fields
-            .iter()
-            .map(|field| ShownField {
-                key: field.key,
-                label: field.label,
-                value: shown_value(item, field),
-                placeholder: field.placeholder,
-                required: field.required,
-                icons: match field.kind {
-                    Kind::Icon => ICONS.to_vec(),
-                    Kind::Select => super::motivator::SOURCES.to_vec(),
-                    _ => Vec::new(),
-                },
-                hint: match field.kind {
-                    Kind::Dashboard => Some("The dashboard's PHID (PHID-DSHB-...)."),
-                    Kind::Project => Some("The project's PHID (PHID-PROJ-...)."),
-                    Kind::Application => Some("The application's PHID (PHID-APPS-...)."),
-                    Kind::Text | Kind::Icon | Kind::Select => None,
-                },
-            })
-            .collect();
-        let current = uri.path_and_query().map_or("/", |path| path.as_str());
-        return Ok(Page(ItemFormPage {
-            shell: Shell::for_user(state.config(), viewer, &title, current),
-            title,
-            action: uri.path().to_owned(),
-            instructions: match item.menu_item_key.as_str() {
-                menu::DIVIDER => Some(DIVIDER_INSTRUCTIONS),
-                "motivator" => Some(MOTIVATOR_INSTRUCTIONS),
-                _ => None,
-            },
-            fields: shown,
-            submit,
-            cancel: done,
-        })
-        .into_response());
+        if Style::from_headers(request.headers()) == Style::Phabricator {
+            let form = (engine, item, &target, mode);
+            return phabricator_form(state, viewer, form, (&request, uri.path()), &fields, None)
+                .await;
+        }
+        return Ok(modern_form(
+            state,
+            viewer,
+            (item, &target),
+            &uri,
+            &fields,
+            done,
+        ));
     }
     super::writes::in_menu_controller(state, engine, check_post(state, viewer, &request).await)
         .await?;
@@ -453,7 +579,13 @@ async fn respond<S: WebState>(
         .iter()
         .map(|field| (*field, posted(&request, field)))
         .collect();
-    validate(state, viewer, item, &values).await?;
+    let errors = validate(state, viewer, item, &values).await?;
+    if !errors.is_empty() {
+        let form = (engine, item, &target, mode);
+        let posted = Some((values.as_slice(), errors));
+        return phabricator_form(state, viewer, form, (&request, uri.path()), &fields, posted)
+            .await;
+    }
     // `core.default`: the posted value is the one the form started with
     // (`$default === getValueForTransaction()`).
     let properties: Vec<(String, Value, bool)> = values

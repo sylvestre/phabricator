@@ -7278,6 +7278,211 @@ async fn dashboard_lists_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// The edit forms of dashboards, panels and portals: PHP's pages, and the
+/// form again with PHP's validation errors (nothing written).
+#[tokio::test]
+#[expect(clippy::too_many_lines, reason = "the forms, then their errors")]
+async fn dashboard_forms_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_dashboards(&test_db).await;
+    assert_page_contains(
+        &test_db,
+        "/dashboard/edit/1/",
+        &[
+            "Edit Dashboard: Team &lt;b&gt;</title>",
+            r#"<a href="/dashboard/view/1/" class="phui-crumb-view"><span class="phui-crumb-name"> Edit Dashboard</span> </a>"#,
+            r#"<span class="phui-header-header">Edit Dashboard: Team &lt;b&gt;</span></div><div class="phui-header-col3"></div>"#,
+            r#"<form class="" action="/dashboard/edit/1/" method="POST">"#,
+            r#"<input type="hidden" name="editEngine" value="true" />"#,
+            r#"<input type="text" name="name" value="Team &lt;b&gt;""#,
+            r#"<input type="hidden" name="icon" value="fa-dashboard""#,
+            r#"<option value="layout-mode-full">One Column: 100%</option>"#,
+            r#"name="policy.edit" value="users" />"#,
+            r#"<input name="projectPHIDs" class="jx-tokenizer-input""#,
+            r#"<button type="submit" name="__submit__">Save Changes</button>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/dashboard/panel/edit/1/",
+        &[
+            "Edit Panel: Notes</title>",
+            r#"<a href="/W1" class="phui-crumb-view"><span class="phui-crumb-name"> Edit Panel</span> </a>"#,
+            "\nHello</textarea>",
+            r#"name="text_metadata" value="{}" />"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/dashboard/panel/edit/?panelType=text",
+        &[
+            "Edit Panel</title>",
+            r#"<input type="hidden" name="editEngine" value="true" /><input type="hidden" name="panelType" value="text" /><div"#,
+            r#"<button type="submit" name="__submit__">Create Panel</button>"#,
+            r"\/policy\/edit\/type\/DSHP\/",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/portal/edit/1/",
+        &[
+            "Edit Portal: Team Portal</title>",
+            r#"<a href="/portal/" class="phui-crumb-view phui-crumb-has-icon">"#,
+            r#"<a href="/portal/view/1/view/manage/" class="phui-crumb-view"><span class="phui-crumb-name"> Edit Portal</span> </a>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/dashboard/edit/1/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "edit forms with parameters");
+
+    // A rename to nothing: the form again, the posted values kept, the
+    // error above the form and "Invalid" on the name.
+    let token = alice_csrf_token(&test_db).await;
+    let fields = [
+        ("__csrf__", token.as_str()),
+        ("__form__", "1"),
+        ("editEngine", "true"),
+        ("name", ""),
+        ("icon", "fa-book"),
+        ("layout", "layout-mode-half-and-half"),
+        ("policy.view", "users"),
+        ("policy.edit", "users"),
+    ];
+    let response = post(&test_db, "/dashboard/edit/1/", &fields, None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for expected in [
+        r#"<div class="phui-info-view-body">Dashboards must have a name.</div></div><form class="" action="/dashboard/edit/1/" method="POST">"#,
+        r#">Name<span class="aphront-form-error">Invalid</span></label><span class="aphront-form-error">Invalid</span>"#,
+        r#"<input type="hidden" name="icon" value="fa-book""#,
+        r"</span> Knowledge</span>",
+        r#"<option selected="selected" value="layout-mode-half-and-half">"#,
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    let panel = [
+        ("__csrf__", token.as_str()),
+        ("__form__", "1"),
+        ("editEngine", "true"),
+        ("panelType", "text"),
+        ("name", ""),
+        ("text", "Some <i>text</i>"),
+        ("text_metadata", "{}"),
+        ("policy.view", "users"),
+        ("policy.edit", ALICE_PHID),
+    ];
+    let response = post(&test_db, "/dashboard/panel/edit/", &panel, None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for expected in [
+        r#"<div class="phui-info-view-body">Panels must have a title.</div>"#,
+        r#"<input type="hidden" name="panelType" value="text" />"#,
+        "\nSome &lt;i&gt;text&lt;/i&gt;</textarea>",
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    // Files attached to the text: PHP's form.
+    let attached = [("text_metadata", r#"{"attachedFilePHIDs":["PHID-FILE-x"]}"#)];
+    let with_files: Vec<(&str, &str)> = panel
+        .iter()
+        .filter(|(key, _)| *key != "text_metadata")
+        .chain(attached.iter())
+        .copied()
+        .collect();
+    let response = post(&test_db, "/dashboard/panel/edit/", &with_files, None).await;
+    assert_eq!(fallback_reason(&response), "remarkup metadata");
+    let names = rows(
+        &test_db,
+        "SELECT CONCAT((SELECT GROUP_CONCAT(name ORDER BY id) FROM `{ns}_dashboard`.dashboard), \
+           ' / ', (SELECT COUNT(*) FROM `{ns}_dashboard`.dashboard_panel)) AS line",
+    )
+    .await;
+    assert_eq!(names, ["Team <b>,Old / 4"]);
+    test_db.drop_databases().await;
+}
+
+/// The menu item forms of a portal, and the errors PHP shows on them.
+#[tokio::test]
+async fn menu_item_forms_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_dashboards(&test_db).await;
+    assert_page_contains(
+        &test_db,
+        "/portal/view/1/new/global/link/",
+        &[
+            "<title>Edit Menu Item</title>",
+            r#"<a href="/portal/view/1/" class="phui-crumb-view"><span class="phui-crumb-name"> Team Portal</span> </a>"#,
+            r#"<span class="phui-crumb-name"> Edit Menu Item</span> </span></div>"#,
+            r#"<form class="" action="/portal/view/1/new/global/link/" method="POST">"#,
+            r#">Name<span class="aphront-form-error aphront-form-required">Required</span></label>"#,
+            r#"<input type="hidden" name="icon" value="link""#,
+            r#"<button type="submit" name="__submit__">Create Menu Item</button>"#,
+            r#"href="/portal/view/1/configure/global/" role="button">"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/portal/view/1/new/global/divider/",
+        &[r#"<div class="aphront-form-instructions"><div class="phabricator-remarkup"><p>This is a visual divider"#],
+    )
+    .await;
+    // Dashboards are chosen with a tokenizer: PHP's form.
+    let response = get(
+        &test_db,
+        "/portal/view/1/new/global/dashboard/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "menu item forms with datasources"
+    );
+
+    // A link without a name, to a URI PHP doesn't take: both errors, the
+    // posted values, no "Required" on the other fields.
+    let token = alice_csrf_token(&test_db).await;
+    let fields = [
+        ("__csrf__", token.as_str()),
+        ("__form__", "1"),
+        ("editEngine", "true"),
+        ("name", ""),
+        ("uri", "javascript:x"),
+        ("tooltip", "<b>"),
+        ("icon", "feed"),
+    ];
+    let response = post(&test_db, "/portal/view/1/new/global/link/", &fields, None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for expected in [
+        "<li>You must choose a link name.</li>",
+        "<li>URI &quot;javascript:x&quot; is not a valid link URI.",
+        r#">Name<span class="aphront-form-error">Required</span></label>"#,
+        r#">URI<span class="aphront-form-error">Invalid</span></label>"#,
+        r#"<input type="text" name="tooltip" value="&lt;b&gt;""#,
+        r"</span> Feed</span>",
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    let items = rows(
+        &test_db,
+        "SELECT CONCAT(COUNT(*)) AS line FROM `{ns}_search`.search_profilepanelconfiguration",
+    )
+    .await;
+    assert_eq!(items, ["0"]);
+    test_db.drop_databases().await;
+}
+
 /// Dashboards in arrange mode, panels and the panel rendering engine's
 /// pages, and what they leave to PHP.
 #[tokio::test]

@@ -13,6 +13,7 @@ mod adjust;
 mod dashboard;
 mod dialogs;
 mod edit;
+mod edit_page;
 mod install;
 mod lists;
 pub(crate) mod phabricator;
