@@ -5590,3 +5590,22 @@ Branch verification (both steps): full `parity/web-writes/` run on fresh copies 
 for every scenario (1266 / 328 / 0 at `fabrique-20261216.3`: the 6 scenarios above).
 `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
 warnings` clean; `cargo test --workspace` with MySQL: 2089 passed, 0 failed.
+
+## 2026-12-17: coverage in the table of contents, linked revisions with buildables (branch `wip/revision-buildables`)
+
+What `.3` left of "diffs with buildables":
+
+- **The revision page with buildables** was already drawn by Rust (the diff's "Build Status", the "Unit Tests" box, broken diffs in the history: `harbormaster/revision.rs` `diff_builds()`). The fallback left there, "a diff with several buildables", is PHP's unhandled exception: `HarbormasterUIEventListener`'s `executeOne()` throws "Expected a single result!" (checked on a copy, D52 given a second automatic buildable). It stays with PHP.
+- **Coverage** (`loadCoverageMap()`): the revision page ("diffs with test coverage") and `/differential/diff/N/` ("diffs with coverage") now draw the table of contents' "Coverage (All)" and "Coverage (Touched)" columns (`PHUIDiffTableOfContentsItemView::renderCoverage()` and `renderModifiedCoverage()`), shown when one file has truthy coverage.
+  - The map is read as the viewer sees it: the automatic buildable, its builds, the targets of their current generation (`harbormaster::revision::coverage_map()`), then the unit results, newest first, each path's reports merged (`ArcanistUnitTestResult::mergeCoverage()`, `changeset_view::merge_coverage()`).
+  - The share is PHP's float division truncated by `%d` (29 covered of 100 shows 28%). Every changeset is visible on both pages, so the touched cell is the `differential-mcoverage-<md5(path)>` "Loading..." div, which the changeset's Ajax answer (already ported) fills in.
+  - Left to PHP: coverage values which aren't strings ("unusual coverage"), and a diff with several automatic buildables.
+- **Linked revisions with buildables preparing builds** (`check_target_buildables`, "linked revisions with buildables preparing builds"): the fallback is gone. PHP's inverse edge editors don't run Herald (`getIsInverseEdgeEditor()`, T13114), so the linked revision's buildables get no `build` message. Only the edited revision's are nudged, as before.
+- New corpus `writes/linked-buildables` (3 scenarios: a parent added, a mention, both revisions with preparing buildables). Test: `tests/styles.rs` (`diffs_without_revisions_render_in_the_phabricator_style`: the columns, then "unusual coverage").
+
+Verification on cebu, fresh copies from `/tmp/parity-dumps/cebu-20261216.sql`, binary at `72c4d91e40` (the commits after it only add the corpus, a unit test and notes):
+
+- Targeted run (`fab90`): `writes/linked-buildables` 3 / 0 / 0, `diff-buildables` 8 / 0 / 0, and `stack`, `stack-actions`, `update-actions`, `files`, `combined`, `comments`, `several` unchanged: 115 / 9 / 0 writes, 44 / 7 / 0 web writes.
+- Full run (`fab90`, `fab91`, 62 min): writes 921 / 84 / 0 (1005 scenarios), web-writes 1266 / 328 / 0 (1594), verdicts == scenarios. At `.3`: 916 / 84 / 2 (the Herald subscriber-order flake) and 1266 / 328 / 0. The 3 new scenarios are Rust's, the rest is unchanged.
+- page-compare in the Phabricator style on a fresh copy (`fab92`): alice 798 same / 15 PHP / 4 DIFFERENT, admin 847 / 34 / 4 (D9115's 4), as at `.3`. The dev data has no coverage, so these lists don't touch it. Then the same copy got seeded coverage: D52's and D53's unit results, and builds with coverage on the unattached diffs 8 and 9. The seeds cover two merged reports, `"0"`, `""`, `"NNN"`, paths not in the diff, a target of an older generation, and 29 covered out of 100. `/D52`, `/D53`, `/differential/diff/8/` and `/differential/diff/9/` are same as alice and admin, drawn by Rust. Before this branch, all four were PHP's.
+- Workspace tests with MySQL (205 test binaries ok), clippy `-D warnings`, fmt, nginx routing (0 non-ok).

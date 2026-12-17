@@ -975,7 +975,7 @@ async fn build_results<S: WebState>(
 /// `ArcanistUnitTestResult::mergeCoverage()`: the first report, with the
 /// lines another covers marked covered, and the lines past its end which
 /// a longer one has.
-fn merge_coverage(coverage: &[String]) -> Option<String> {
+pub(crate) fn merge_coverage(coverage: &[String]) -> Option<String> {
     let mut base = coverage.first()?.clone().into_bytes();
     for more in coverage {
         let more = more.as_bytes();

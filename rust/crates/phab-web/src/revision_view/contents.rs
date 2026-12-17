@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use md5::Md5;
 use phab_app_differential::repository::Repository;
 use phab_diff::{ChangeType, Changeset, FileType};
 use serde_json::{Value, json};
@@ -319,9 +320,41 @@ impl Tree {
     }
 }
 
+/// `PHUIDiffTableOfContentsItemView::renderCoverage()`: the share of the
+/// covered lines among those which could be, or "-".
+fn coverage_cell(coverage: &str) -> String {
+    let covered = coverage.bytes().filter(|byte| *byte == b'C').count();
+    let not_covered = coverage.bytes().filter(|byte| *byte == b'U').count();
+    if covered == 0 && not_covered == 0 {
+        return "-".to_owned();
+    }
+    // PHP's float division, then `%d`, which truncates.
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        reason = "PHP computes the share in floating point"
+    )]
+    let share = (100.0 * (covered as f64 / (covered + not_covered) as f64)) as i64;
+    format!("{share}%")
+}
+
+/// `PHUIDiffTableOfContentsItemView::renderModifiedCoverage()`: the cell
+/// the changeset's Ajax answer fills in, for a visible changeset.
+fn modified_coverage_cell(filename: &str) -> String {
+    let digest = hex::encode(<Md5 as md5::Digest>::digest(filename.as_bytes()));
+    phutil_tag(
+        "div",
+        &Attrs::new()
+            .with("id", format!("differential-mcoverage-{digest}"))
+            .with("class", "differential-mcoverage-loading"),
+        Some("Loading..."),
+    )
+}
+
 /// `PHUIDiffTableOfContentsListView` without its box; `column` holds each
 /// changeset's rendered context column (Diffusion's history and browse
-/// links), which shows when one has any.
+/// links), which shows when one has any. `coverage` is the diff's coverage
+/// map (`loadCoverageMap()`), by path; every changeset is visible.
 #[expect(
     clippy::too_many_lines,
     reason = "PHP renders the list in one method, whose order the metadata follows"
@@ -330,6 +363,7 @@ pub(crate) fn table_of_contents(
     resources: &mut Resources,
     changesets: &[Changeset],
     column: Option<&[String]>,
+    coverage: &HashMap<String, String>,
 ) -> String {
     resources.require("differential-core-view-css");
     resources.require("differential-table-of-contents-css");
@@ -367,6 +401,7 @@ pub(crate) fn table_of_contents(
     }
     let mut rows = Vec::new();
     let mut row_classes = Vec::new();
+    let mut any_coverage = false;
     for node in list {
         let item = item_of(&tree, node);
         let display = tree.nodes[node].display_vector.clone().unwrap_or_default();
@@ -475,7 +510,25 @@ pub(crate) fn table_of_contents(
         });
         let context_cell =
             item.and_then(|item| column.and_then(|column| column.get(item).cloned()));
-        rows.push(vec![context_cell, Some(path), lines, None, None]);
+        // `renderCoverage()` and `renderModifiedCoverage()`.
+        let (all, touched) = match item {
+            Some(item) => {
+                let filename = &changesets[item].filename;
+                match coverage.get(filename).map(String::as_str) {
+                    None | Some("") => (Some("-".to_owned()), Some("-".to_owned())),
+                    Some(data) => {
+                        // `if ($item->getCoverage())`: PHP's truthiness.
+                        any_coverage |= data != "0";
+                        (
+                            Some(coverage_cell(data)),
+                            Some(modified_coverage_cell(filename)),
+                        )
+                    }
+                }
+            }
+            None => (None, None),
+        };
+        rows.push(vec![context_cell, Some(path), lines, all, touched]);
         let mut classes = Vec::new();
         if !tree.nodes[node].important {
             classes.push("diff-toc-low-importance-row");
@@ -506,8 +559,8 @@ pub(crate) fn table_of_contents(
             column.is_some_and(|column| column.iter().any(|cell| !cell.is_empty())),
             true,
             true,
-            false,
-            false,
+            any_coverage,
+            any_coverage,
         ],
         device_visible: vec![true, true, false, false, false],
         rows,
@@ -758,7 +811,7 @@ pub(super) fn contents_box(
     box_id: &str,
     (target, versus): (&DiffRow, Option<&DiffRow>),
     diffs: &[DiffRow],
-    changesets: &[Changeset],
+    (changesets, coverage): (&[Changeset], &HashMap<String, String>),
     (chrome, revision_id): (&Chrome, i64),
     extra_tabs: Vec<ExtraTab<'_>>,
 ) -> Result<String, PageError> {
@@ -796,7 +849,7 @@ pub(super) fn contents_box(
                 key: "files".to_owned(),
                 name: "Files".to_owned(),
                 content: Box::new(move |resources: &mut Resources| {
-                    table_of_contents(resources, changesets, None)
+                    table_of_contents(resources, changesets, None, coverage)
                 }),
                 color: None,
             },
@@ -1545,6 +1598,18 @@ pub(super) fn local_commits(
 mod tests {
     use super::*;
 
+    #[test]
+    fn coverage_shares_truncate_like_php() {
+        // 100 * (29 / 100) is 28.999... in floating point: PHP shows 28%.
+        assert_eq!(
+            coverage_cell(&format!("{}{}", "C".repeat(29), "U".repeat(71))),
+            "28%"
+        );
+        assert_eq!(coverage_cell("NCUUCCU"), "50%");
+        assert_eq!(coverage_cell("NNN"), "-");
+        assert_eq!(coverage_cell("0"), "-");
+    }
+
     fn changeset(
         id: i64,
         (change_type, old_file): (ChangeType, Option<&str>),
@@ -1600,7 +1665,7 @@ mod tests {
             ),
         ];
         let mut resources = Resources::new(0);
-        let toc = table_of_contents(&mut resources, &changesets, None);
+        let toc = table_of_contents(&mut resources, &changesets, None, &HashMap::new());
         assert!(
             toc.contains(
                 "<div class=\"\">src/</div></td></tr></tbody></table></div></td><td \

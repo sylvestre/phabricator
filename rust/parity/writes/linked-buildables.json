@@ -1,0 +1,55 @@
+[
+  {
+    "name": "D7 gets the parent D2, whose diff has a buildable preparing builds (inverse edits run no Herald: no nudge)",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D7",
+      "transactions": [
+        {
+          "type": "parents.add",
+          "value": [
+            "PHID-DREV-pw4eh5zhfr66pkgngvgf"
+          ]
+        }
+      ]
+    },
+    "sql": [
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) SELECT 'PHID-HMBB-paritylinked001', activeDiffPHID, phid, 'preparing', 1700000000, 1700000000, 0 FROM phabricator_differential.differential_revision WHERE id = 2"
+    ]
+  },
+  {
+    "name": "comment on D1 mentioning D2, whose diff has a buildable preparing builds (no nudge of D2's)",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D1",
+      "transactions": [
+        {
+          "type": "comment",
+          "value": "Like D2."
+        }
+      ]
+    },
+    "sql": [
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) SELECT 'PHID-HMBB-paritylinked002', activeDiffPHID, phid, 'preparing', 1700000000, 1700000000, 0 FROM phabricator_differential.differential_revision WHERE id = 2"
+    ]
+  },
+  {
+    "name": "D7, whose diff has a buildable preparing builds, gets the parent D2, whose diff has one too (only D7's is nudged)",
+    "method": "differential.revision.edit",
+    "params": {
+      "objectIdentifier": "D7",
+      "transactions": [
+        {
+          "type": "parents.add",
+          "value": [
+            "PHID-DREV-pw4eh5zhfr66pkgngvgf"
+          ]
+        }
+      ]
+    },
+    "sql": [
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) SELECT 'PHID-HMBB-paritylinked003', activeDiffPHID, phid, 'preparing', 1700000000, 1700000000, 0 FROM phabricator_differential.differential_revision WHERE id = 2",
+      "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) SELECT 'PHID-HMBB-paritylinked004', activeDiffPHID, phid, 'preparing', 1700000000, 1700000000, 0 FROM phabricator_differential.differential_revision WHERE id = 7"
+    ]
+  }
+]

@@ -1005,8 +1005,12 @@ pub(crate) async fn render<S: WebState>(
         toc.background = Some("phui-box-blue-property".to_owned());
         toc.collapsed = true;
         toc.children = Box::new(|resources: &mut Resources| {
-            let table =
-                contents::table_of_contents(resources, &facts.changesets, Some(&context_cells));
+            let table = contents::table_of_contents(
+                resources,
+                &facts.changesets,
+                Some(&context_cells),
+                &std::collections::HashMap::new(),
+            );
             format!("{table}{}", layout::anchor(resources, "toc", true))
         });
         let mut footer = toc.render(resources);
