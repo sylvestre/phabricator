@@ -5560,3 +5560,27 @@ by Rust, their pages compared with PHP's; no other verdict changed. The GET form
 to 3, panels W1, W3, W4 and W5, the create forms with and without a dashboard context, portal 1,
 a dashboard and a portal with a tag) byte for byte PHP's on a copy seeded with
 `seed-dev-dashboards.php`. Test: `tests/styles.rs`, `dashboard_forms_render_in_the_phabricator_style`.
+
+### Menu item forms in the Phabricator style (same branch)
+
+- **The forms** of `PhabricatorProfileMenuEditEngine` (`new/<mode>/<type>/`, `builtin/<item>/`,
+  `edit/<id>/` of the home, favorites, portal and project menus) are drawn by Rust in the
+  Phabricator style, PHP's byte for byte (`profile_menu/form_page.rs`): the menu controller's
+  crumbs then "Edit Menu Item" (or "Edit Menu Item" to the configuration and "Edit"), the title
+  "Edit Menu Item" or "Edit Menu Item: <name>", the item type's fields (text inputs, a builtin
+  name's placeholder, the link's icon, the motivator's source, the divider's and motivator's
+  instructions), the navigation's resources required though it isn't shown. Item types with
+  datasource fields (dashboards, projects, applications: tokenizers) stay PHP's.
+- **PHP's validation errors** of links and labels (a name or URI left empty: "Required"; a URI
+  `isValidURIForLink()` refuses: "Invalid") show the form again with the posted values, every
+  message above the form and each field's own short message
+  (`getValidationExceptionShortMessage()` of the engine), the other fields without their
+  "Required" marker; nothing is written. In the modern style, as PHP's dialog (workflow
+  requests), and for errors about objects, PHP still answers.
+
+Verification: fresh copies; `--only 'web-writes/(dashboard|menu|portal)'` 239 / 41 / 0 before
+this step, 241 / 39 / 0 after (menu-item-forms: a link without a name, a `javascript:` link).
+The GET forms (home link, divider, label, motivator, stored link, link named " ", stored builtin,
+project and favorites forms, personal forms) and error posts (both errors, an unknown icon,
+a label, a stored link, a project link with markup in the name and the URI) byte for byte PHP's
+on a copy. Test: `tests/styles.rs`, `menu_item_forms_render_in_the_phabricator_style`.
