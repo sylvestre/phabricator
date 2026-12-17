@@ -1598,6 +1598,18 @@ pub(super) fn local_commits(
 mod tests {
     use super::*;
 
+    #[test]
+    fn coverage_shares_truncate_like_php() {
+        // 100 * (29 / 100) is 28.999... in floating point: PHP shows 28%.
+        assert_eq!(
+            coverage_cell(&format!("{}{}", "C".repeat(29), "U".repeat(71))),
+            "28%"
+        );
+        assert_eq!(coverage_cell("NCUUCCU"), "50%");
+        assert_eq!(coverage_cell("NNN"), "-");
+        assert_eq!(coverage_cell("0"), "-");
+    }
+
     fn changeset(
         id: i64,
         (change_type, old_file): (ChangeType, Option<&str>),
