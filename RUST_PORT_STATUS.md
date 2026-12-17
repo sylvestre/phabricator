@@ -5584,3 +5584,9 @@ The GET forms (home link, divider, label, motivator, stored link, link named " "
 project and favorites forms, personal forms) and error posts (both errors, an unknown icon,
 a label, a stored link, a project link with markup in the name and the URI) byte for byte PHP's
 on a copy. Test: `tests/styles.rs`, `menu_item_forms_render_in_the_phabricator_style`.
+
+Branch verification (both steps): full `parity/web-writes/` run on fresh copies `fab80`/`fab81`
+(from `cebu-20261216.sql`): 1272 same / 322 left to PHP / 0 different, 1594 scenarios, a verdict
+for every scenario (1266 / 328 / 0 at `fabrique-20261216.3`: the 6 scenarios above).
+`cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
+warnings` clean; `cargo test --workspace` with MySQL: 2089 passed, 0 failed.
