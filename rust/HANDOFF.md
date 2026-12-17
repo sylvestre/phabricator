@@ -53,7 +53,7 @@ Three agents were stopped mid-work. On cebu, all three branches have `rust-port`
 2. ~~Finish and merge the three WIP branches~~: done on cebu (tags .21–.23).
 3. ~~Rebuild the dev stack at the new tip and run `phab-replay` as alice and admin~~: done on cebu at `a6cc8fa61f` (above). Clean full run of the tip done after `.2` (above).
 4. Remaining areas:
-   - ~~drafts with builds~~ (`.1`) and ~~diffs with buildables~~ (`.3`: updates, Herald's nudge, the diff page without coverage). Left: the revision page's "diffs with buildables", diff pages with coverage, and linked revisions with buildables preparing builds;
+   - ~~drafts with builds~~ (`.1`) and ~~diffs with buildables~~ (`.3`: updates, Herald's nudge, the diff page without coverage). Done on `wip/revision-buildables` (2026-12-17, not merged yet): the coverage columns of the revision and diff pages, and linked revisions with buildables preparing builds (PHP's inverse edge editors run no Herald). The revision page with buildables was already Rust's. Its "a diff with several buildables" case is PHP's unhandled exception, so it stays with PHP;
    - ~~invalid CSRF tokens~~ and ~~edits PHP refuses / without effect~~: merged (`.3`); `/conduit/login/` and `/search/` stay in PHP by design;
    - ~~the error pages of form posts and workflow requests~~: merged (`.2`; on its 35 corpora 555 / 143 / 0, from 501 / 197 / 0). Risk to watch: a handler's NotFound on a POST is now drawn by Rust, not PHP;
    - auth admin and mail;
