@@ -5528,3 +5528,35 @@ policy-edit ×2, policy-edit-alice ×2, for the reasons above. Tests: `tests/sty
 `project_edit_forms_render_in_the_phabricator_style`), the no-effect saves in `tests/system.rs`,
 `tests/files.rs`, `tests/diffusion.rs`, `tests/relationships.rs`, `tests/dashboard_edit.rs`,
 `tests/harbormaster.rs` and the apps' `tests/edit.rs` and `tests/commit_edit.rs`.
+
+## 2026-12-17: dashboard, panel and portal edit forms in the Phabricator style (branch `wip/dashboard-form`)
+
+- **The forms** of `PhabricatorDashboardEditEngine`, `PhabricatorDashboardPanelEditEngine` and
+  `PhabricatorDashboardPortalEditEngine` (`/dashboard/edit/[<id>/]`,
+  `/dashboard/panel/edit/[<id>/]` with `panelType`, `contextPHID` and `columnKey`,
+  `/portal/edit/<id>/`) are now drawn by Rust in the Phabricator style, PHP's
+  `buildEditResponse()` byte for byte (`dashboards/edit_page.rs`): no "Configure Form" menu (the
+  engines aren't configurable), the name, a dashboard's icon and layout or a text panel's text,
+  the view and edit policies, the tags of dashboards and portals; the create forms' title and
+  last crumb are the builtin form's name (`getObjectCreateShortText()`: "Create Dashboard", and
+  PHP's "Edit Panel" for panels), the panel form keeps its context parameters as hidden inputs.
+  They were Rust pages in the modern style only, so the Phabricator style sent them to PHP.
+- **PHP's validation errors** (a name which is empty or too long) show the form again in the
+  Phabricator style, with the posted values, the errors above the form and the name's short
+  message ("Invalid": the name transactions' `newInvalidError()`); nothing is written. Rust only
+  draws them when PHP would list no other error: the posted layout must be one PHP knows, a
+  create form's policies ones Rust sets, a text panel's remarkup metadata the form's (`{}`).
+  `apply_or_refuse()` and `create_object()` return the editor's messages
+  (`phab_conduit::edit::validation_messages()`); in the modern style these posts still go to PHP.
+- Left to PHP as before: query panels and the panel type chooser, configured forms of either
+  engine, query strings on the edit forms, tag and other policy changes, objects the viewer
+  can't edit.
+
+Verification: copies `fab80` and `fab81` from `/tmp/parity-dumps/cebu-20261216.sql`. On the
+dashboard and menu corpora (`--only 'web-writes/(dashboard|menu|portal)'`, 14 corpora, 280
+scenarios) 235 / 45 / 0 before, 239 / 41 / 0 after: dashboard-create ×2 (a dashboard and a text
+panel created without a name), dashboard-edits and dashboards (renamed to nothing) now answered
+by Rust, their pages compared with PHP's; no other verdict changed. The GET forms (dashboards 1
+to 3, panels W1, W3, W4 and W5, the create forms with and without a dashboard context, portal 1,
+a dashboard and a portal with a tag) byte for byte PHP's on a copy seeded with
+`seed-dev-dashboards.php`. Test: `tests/styles.rs`, `dashboard_forms_render_in_the_phabricator_style`.

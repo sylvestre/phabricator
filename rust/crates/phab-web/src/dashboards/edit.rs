@@ -25,11 +25,13 @@
 //! changes, a missing field, edit forms with parameters, configured create
 //! forms, new portals, query panel forms and the panel type chooser, the
 //! dialog adding query panels and its errors, invalid CSRF tokens, objects
-//! the viewer can't edit, and every edit the editor leaves to PHP, which
-//! includes the validation errors PHP shows on the form (Rust has no
-//! edit form of dashboards and panels in the Phabricator style to show
-//! them on). An edit without effect is saved and published all the
-//! same.
+//! the viewer can't edit, and every edit the editor leaves to PHP. An
+//! edit without effect is saved and published all the same.
+//!
+//! In the Phabricator style, the GET pages are PHP's forms byte for byte
+//! ([`edit_page`]), and a name PHP refuses (empty, too long) shows the
+//! form again with PHP's errors, nothing written; in the modern style,
+//! those errors are left to PHP.
 
 use std::sync::Arc;
 
@@ -47,7 +49,7 @@ use phab_core::Phid;
 use phab_db::editor::WEB_SOURCE;
 use serde_json::Map;
 
-use super::{APPLICATION, dialogs, internal, parse_id};
+use super::{APPLICATION, dialogs, edit_page, internal, parse_id};
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
 use crate::login::request::LoginRequest;
@@ -56,6 +58,7 @@ use crate::project_edit::{self, PolicyField};
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::web_edit;
 
@@ -75,7 +78,7 @@ pub(crate) struct Choice {
 
 /// `PhabricatorDashboardLayoutMode::getLayoutModeMap()`, by
 /// `getLayoutModeOrder()`.
-const LAYOUTS: [(&str, &str); 4] = [
+pub(super) const LAYOUTS: [(&str, &str); 4] = [
     ("layout-mode-full", "One Column: 100%"),
     ("layout-mode-half-and-half", "Two Columns: 50%/50%"),
     ("layout-mode-thirds-and-third", "Two Columns: 66%/33%"),
@@ -160,22 +163,62 @@ fn current(uri: &Uri) -> &str {
     uri.path_and_query().map_or("/", |path| path.as_str())
 }
 
+/// The messages of PHP's validation errors, which the forms show in the
+/// Phabricator style; other errors as [`method_error()`] maps them.
+fn refusal(error: MethodError) -> Result<Vec<String>, PageError> {
+    phab_conduit::edit::validation_messages(&error).ok_or_else(|| method_error(error))
+}
+
 /// Runs the editor on object `id` of `target` as the viewer.
 pub(super) async fn apply<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    (target, id): (Target, i64),
+    target: (Target, i64),
     change: Change,
 ) -> Result<(), PageError> {
+    match apply_or_refuse(state, viewer, target, change).await? {
+        Ok(()) => Ok(()),
+        // PHP explains its refusals on the form.
+        Err(_) => Err(PageError::Fallback("edits PHP refuses")),
+    }
+}
+
+/// [`apply()`], PHP's validation errors returned (nothing was written).
+async fn apply_or_refuse<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (target, id): (Target, i64),
+    change: Change,
+) -> Result<Result<(), Vec<String>>, PageError> {
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
     let context = web_edit::context(state);
     let request = web_edit::request(state, &context, viewer, Map::new());
-    edit::apply(&request, target, Identifier::Id(id), change, WEB_SOURCE)
-        .await
-        .map_err(method_error)?;
-    Ok(())
+    match edit::apply(&request, target, Identifier::Id(id), change, WEB_SOURCE).await {
+        Ok(_) => Ok(Ok(())),
+        Err(error) => refusal(error).map(Err),
+    }
+}
+
+/// Whether the request is drawn with PHP's markup.
+fn is_phabricator(request: &LoginRequest) -> bool {
+    Style::from_headers(request.headers()) == Style::Phabricator
+}
+
+/// The answer to PHP's validation errors: the form again in the
+/// Phabricator style ([`edit_page`]); PHP's in the modern style.
+async fn refused<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    form: edit_page::Form,
+    values: edit_page::Values,
+) -> Result<Response, PageError> {
+    if !is_phabricator(request) {
+        return Err(PageError::Fallback("edits PHP refuses"));
+    }
+    edit_page::render(state, viewer, request.headers(), form, values).await
 }
 
 /// The object of `rows` the viewer sees, and whether they can edit it.
@@ -378,6 +421,28 @@ fn panel_text(panel: &Panel) -> Result<Option<String>, PageError> {
     }
 }
 
+/// Checks that the posted remarkup metadata of a text panel's text is
+/// the form's (no files attached), which [`edit_page`] draws again as
+/// `{}`.
+fn check_metadata(request: &LoginRequest, text: Option<&String>) -> Result<(), PageError> {
+    match (text, request.str("text_metadata")) {
+        (None, _) | (Some(_), None | Some("{}" | "[]")) => Ok(()),
+        (Some(_), Some(_)) => Err(PageError::Fallback("remarkup metadata")),
+    }
+}
+
+/// The form of panel `panel` in the Phabricator style.
+fn panel_form(panel: &Panel) -> edit_page::Form {
+    let view = format!("/{}", panel.monogram());
+    edit_page::Form::edit(
+        format!("Edit Panel: {}", panel.name),
+        ("Edit Panel", &view),
+        format!("/dashboard/panel/edit/{}/", panel.id),
+        view.clone(),
+        panel.phid.as_str(),
+    )
+}
+
 /// `GET|POST /dashboard/panel/edit/{id}/`.
 pub(crate) async fn panel_edit<S: WebState>(
     State(state): State<Arc<S>>,
@@ -394,6 +459,17 @@ pub(crate) async fn panel_edit<S: WebState>(
     let panel = editable(state, &viewer, panels, &uri).await?;
     let text = panel_text(&panel)?;
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if !request.is_post() && is_phabricator(&request) {
+        let values = edit_page::Values {
+            name: panel.name.clone(),
+            view_policy: panel.view_policy.clone(),
+            edit_policy: panel.edit_policy.clone(),
+            fields: edit_page::Fields::Panel { text },
+            errors: Vec::new(),
+        };
+        let headers = request.headers();
+        return edit_page::render(state, &viewer, headers, panel_form(&panel), values).await;
+    }
     if !request.is_post() {
         let title = format!("Edit Panel: {}", panel.name);
         let values = vec![
@@ -420,11 +496,21 @@ pub(crate) async fn panel_edit<S: WebState>(
         None => None,
     };
     let change = Change::Panel {
-        name,
-        text,
-        policies,
+        name: name.clone(),
+        text: text.clone(),
+        policies: policies.clone(),
     };
-    apply(state, &viewer, (Target::Panel, id), change).await?;
+    if let Err(errors) = apply_or_refuse(state, &viewer, (Target::Panel, id), change).await? {
+        check_metadata(&request, text.as_ref())?;
+        let values = edit_page::Values {
+            name,
+            view_policy: policies.view,
+            edit_policy: policies.edit,
+            fields: edit_page::Fields::Panel { text },
+            errors,
+        };
+        return refused(state, &viewer, &request, panel_form(&panel), values).await;
+    }
     Ok(done(
         state,
         request,
@@ -485,6 +571,27 @@ fn same_tags(request: &LoginRequest, tags: &[Phid]) -> bool {
     token_list(request, "projectPHIDs") == tags && initial == tags
 }
 
+/// The form of portal `portal` in the Phabricator style, under the
+/// Portals crumb of `PhabricatorDashboardPortalController`.
+fn portal_form(portal: &storage::Portal) -> edit_page::Form {
+    let manage = format!("/portal/view/{}/view/manage/", portal.id);
+    edit_page::Form {
+        application_crumb: ("Portals", "/portal/", "fa-compass"),
+        ..edit_page::Form::edit(
+            format!("Edit Portal: {}", portal.name),
+            ("Edit Portal", &manage),
+            format!("/portal/edit/{}/", portal.id),
+            manage.clone(),
+            portal.phid.as_str(),
+        )
+    }
+}
+
+/// The PHIDs of tags, as strings.
+fn phid_strings(tags: &[Phid]) -> Vec<String> {
+    tags.iter().map(ToString::to_string).collect()
+}
+
 /// `GET|POST /portal/edit/{id}/`.
 pub(crate) async fn portal_edit<S: WebState>(
     State(state): State<Arc<S>>,
@@ -502,6 +609,20 @@ pub(crate) async fn portal_edit<S: WebState>(
     let tags = object_tags(state, &portal.phid).await?;
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let manage = format!("/portal/view/{id}/view/manage/");
+    let values = |name: String, errors: Vec<String>| edit_page::Values {
+        name,
+        view_policy: portal.view_policy.clone(),
+        edit_policy: portal.edit_policy.clone(),
+        fields: edit_page::Fields::Portal {
+            tags: phid_strings(&tags),
+        },
+        errors,
+    };
+    if !request.is_post() && is_phabricator(&request) {
+        let values = values(portal.name.clone(), Vec::new());
+        let headers = request.headers();
+        return edit_page::render(state, &viewer, headers, portal_form(&portal), values).await;
+    }
     if !request.is_post() {
         let title = format!("Edit Portal: {}", portal.name);
         let values = vec![
@@ -528,8 +649,49 @@ pub(crate) async fn portal_edit<S: WebState>(
     if !same_tags(&request, &tags) {
         return Err(PageError::Fallback("tag changes"));
     }
-    apply(state, &viewer, (Target::Portal, id), Change::Name(name)).await?;
+    let change = Change::Name(name.clone());
+    if let Err(errors) = apply_or_refuse(state, &viewer, (Target::Portal, id), change).await? {
+        let values = values(name, errors);
+        return refused(state, &viewer, &request, portal_form(&portal), values).await;
+    }
     Ok(done(state, request, "portal", &manage))
+}
+
+/// The form of dashboard `dashboard` in the Phabricator style.
+fn dashboard_form(dashboard: &Dashboard) -> edit_page::Form {
+    let view = dashboard.uri();
+    edit_page::Form::edit(
+        format!("Edit Dashboard: {}", dashboard.name),
+        ("Edit Dashboard", &view),
+        format!("/dashboard/edit/{}/", dashboard.id),
+        view.clone(),
+        dashboard.phid.as_str(),
+    )
+}
+
+/// The fields of a dashboard's form: its icon, with its label in the icon
+/// set, its layout mode and its tags.
+fn dashboard_fields(icon: String, layout: Option<String>, tags: Vec<String>) -> edit_page::Fields {
+    let icon_label = ICONS
+        .iter()
+        .find(|(known, _)| *known == icon)
+        .map(|(_, label)| *label);
+    edit_page::Fields::Dashboard {
+        icon,
+        icon_label,
+        layout,
+        tags,
+    }
+}
+
+/// The posted layout mode, which must be one PHP's layout transaction
+/// accepts for Rust to draw the name's errors: PHP would add its own.
+fn known_layout(layout: &str) -> Result<(), PageError> {
+    if LAYOUTS.iter().any(|(known, _)| *known == layout) {
+        Ok(())
+    } else {
+        Err(PageError::Fallback("unknown layout modes"))
+    }
 }
 
 /// `GET|POST /dashboard/edit/{id}/`: the form of
@@ -551,16 +713,33 @@ pub(crate) async fn dashboard_edit<S: WebState>(
     let tags = object_tags(state, &dashboard.phid).await?;
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let view = dashboard.uri();
+    let layout = dashboard
+        .layout_config
+        .get("layoutMode")
+        .and_then(serde_json::Value::as_str);
+    if !request.is_post() && is_phabricator(&request) {
+        // `getRawLayoutMode()`.
+        let layout = match dashboard.layout_config.get("layoutMode") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(mode)) => Some(mode.clone()),
+            Some(_) => return Err(PageError::Fallback("unusual layout modes")),
+        };
+        let values = edit_page::Values {
+            name: dashboard.name.clone(),
+            view_policy: dashboard.view_policy.clone(),
+            edit_policy: dashboard.edit_policy.clone(),
+            fields: dashboard_fields(dashboard.icon.clone(), layout, phid_strings(&tags)),
+            errors: Vec::new(),
+        };
+        let form = dashboard_form(&dashboard);
+        return edit_page::render(state, &viewer, request.headers(), form, values).await;
+    }
     if !request.is_post() {
         let title = format!("Edit Dashboard: {}", dashboard.name);
         let values = vec![
             ("policy.view", "Visible To", dashboard.view_policy.clone()),
             ("policy.edit", "Editable By", dashboard.edit_policy.clone()),
         ];
-        let layout = dashboard
-            .layout_config
-            .get("layoutMode")
-            .and_then(serde_json::Value::as_str);
         return Ok(Page(EditPage {
             shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
             title,
@@ -584,13 +763,25 @@ pub(crate) async fn dashboard_edit<S: WebState>(
     if !ICONS.iter().any(|(known, _)| *known == icon) {
         return Err(PageError::Fallback("icons not in the icon set"));
     }
+    let layout = field(&request, "layout")?;
     let change = Change::Dashboard {
-        name,
-        icon,
-        layout: field(&request, "layout")?,
-        policies,
+        name: name.clone(),
+        icon: icon.clone(),
+        layout: layout.clone(),
+        policies: policies.clone(),
     };
-    apply(state, &viewer, (Target::Dashboard, id), change).await?;
+    if let Err(errors) = apply_or_refuse(state, &viewer, (Target::Dashboard, id), change).await? {
+        known_layout(&layout)?;
+        let values = edit_page::Values {
+            name,
+            view_policy: policies.view,
+            edit_policy: policies.edit,
+            fields: dashboard_fields(icon, Some(layout), phid_strings(&tags)),
+            errors,
+        };
+        let form = dashboard_form(&dashboard);
+        return refused(state, &viewer, &request, form, values).await;
+    }
     Ok(done(state, request, "dashboard", &view))
 }
 
@@ -613,20 +804,37 @@ fn default_policies<S: WebState>(state: &S, viewer: &WebUser) -> Policies {
     }
 }
 
-/// Creates `new` as the viewer, from a web form.
+/// Creates `new` as the viewer, from a web form; PHP's validation errors
+/// are returned (nothing was written).
 async fn create_object<S: WebState>(
     state: &S,
     viewer: &WebUser,
     new: NewObject,
-) -> Result<(i64, Phid), PageError> {
+) -> Result<Result<(i64, Phid), Vec<String>>, PageError> {
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
     let context = web_edit::context(state);
     let request = web_edit::request(state, &context, viewer, Map::new());
-    edit::create(&request, new, WEB_SOURCE)
-        .await
-        .map_err(method_error)
+    match edit::create(&request, new, WEB_SOURCE).await {
+        Ok(created) => Ok(Ok(created)),
+        Err(error) => refusal(error).map(Err),
+    }
+}
+
+/// Checks that the posted policies of a create form PHP refuses are
+/// policies Rust sets: the editor checks the name first, and PHP would
+/// add the errors of the others.
+fn check_create_policies(viewer: &WebUser, policies: &Policies) -> Result<(), PageError> {
+    let as_viewer = viewer.user.viewer();
+    if [&policies.view, &policies.edit]
+        .iter()
+        .all(|policy| edit::is_settable_policy(policy, &as_viewer))
+    {
+        Ok(())
+    } else {
+        Err(PageError::Fallback("policies Rust doesn't set"))
+    }
 }
 
 /// The parameters of the request's query, which must all be in `known`:
@@ -658,6 +866,26 @@ pub(crate) async fn dashboard_create<S: WebState>(
         return Err(PageError::Fallback("configured dashboard forms"));
     }
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let form = || {
+        edit_page::Form::create(
+            "Create Dashboard",
+            ("/dashboard/edit/", "/dashboard/".to_owned()),
+            "Create Dashboard",
+            "DSHB",
+        )
+    };
+    if !request.is_post() && is_phabricator(&request) {
+        let defaults = default_policies(state, &viewer);
+        let values = edit_page::Values {
+            name: String::new(),
+            view_policy: defaults.view,
+            edit_policy: defaults.edit,
+            // A new dashboard has no layout mode yet.
+            fields: dashboard_fields("fa-dashboard".to_owned(), None, Vec::new()),
+            errors: Vec::new(),
+        };
+        return edit_page::render(state, &viewer, request.headers(), form(), values).await;
+    }
     if !request.is_post() {
         let defaults = default_policies(state, &viewer);
         let title = "Create Dashboard".to_owned();
@@ -687,13 +915,28 @@ pub(crate) async fn dashboard_create<S: WebState>(
     if !ICONS.iter().any(|(known, _)| *known == icon) {
         return Err(PageError::Fallback("icons not in the icon set"));
     }
+    let layout = field(&request, "layout")?;
     let new = NewObject::Dashboard {
-        name,
-        icon,
-        layout: field(&request, "layout")?,
-        policies,
+        name: name.clone(),
+        icon: icon.clone(),
+        layout: layout.clone(),
+        policies: policies.clone(),
     };
-    let (id, _) = create_object(state, &viewer, new).await?;
+    let id = match create_object(state, &viewer, new).await? {
+        Ok((id, _)) => id,
+        Err(errors) => {
+            known_layout(&layout)?;
+            check_create_policies(&viewer, &policies)?;
+            let values = edit_page::Values {
+                name,
+                view_policy: policies.view,
+                edit_policy: policies.edit,
+                fields: dashboard_fields(icon, Some(layout), Vec::new()),
+                errors,
+            };
+            return refused(state, &viewer, &request, form(), values).await;
+        }
+    };
     Ok(done(
         state,
         request,
@@ -740,6 +983,10 @@ async fn panel_context<S: WebState>(
 /// (`contextPHID`, `columnKey`: `didApplyTransactions()` adds the panel to
 /// it, with the dashboard editor). Query panels, the type chooser and
 /// panels made in other contexts go to PHP.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the form in both styles and its post, with its context, in PHP's order"
+)]
 pub(crate) async fn panel_create<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -760,6 +1007,42 @@ pub(crate) async fn panel_create<S: WebState>(
     };
     let context = panel_context(state, &viewer, &request).await?;
     let done_uri = context.as_ref().map(|(dashboard, _)| dashboard.uri());
+    // The engine's context parameters, in the order PHP adds them.
+    let mut hidden = Vec::new();
+    if context.is_some() {
+        hidden.push(("contextPHID", request.str("contextPHID").map(str::to_owned)));
+    }
+    hidden.push(("panelType", request.str("panelType").map(str::to_owned)));
+    hidden.push(("columnKey", request.str("columnKey").map(str::to_owned)));
+    let form = || edit_page::Form {
+        hidden: hidden.clone(),
+        ..edit_page::Form::create(
+            // `getObjectCreateShortText()`, which is PHP's.
+            "Edit Panel",
+            (
+                request.uri.path(),
+                done_uri.clone().unwrap_or_else(|| "/dashboard/".to_owned()),
+            ),
+            "Create Panel",
+            "DSHP",
+        )
+    };
+    if !request.is_post() && is_phabricator(&request) {
+        if has_configured_forms(state, "dashboard.panel").await? {
+            return Err(PageError::Fallback("configured panel forms"));
+        }
+        let defaults = default_policies(state, &viewer);
+        let values = edit_page::Values {
+            name: String::new(),
+            view_policy: defaults.view,
+            edit_policy: defaults.edit,
+            fields: edit_page::Fields::Panel {
+                text: is_text.then(String::new),
+            },
+            errors: Vec::new(),
+        };
+        return edit_page::render(state, &viewer, request.headers(), form(), values).await;
+    }
     if !request.is_post() {
         let defaults = default_policies(state, &viewer);
         let title = "Create Dashboard Panel".to_owned();
@@ -782,10 +1065,14 @@ pub(crate) async fn panel_create<S: WebState>(
         .into_response());
     }
     let (name, policies) = posted_form(state, &viewer, &request)?;
-    let panel_type = if is_text {
-        NewPanelType::Text(field(&request, "text")?)
+    let text = if is_text {
+        Some(field(&request, "text")?)
     } else {
-        NewPanelType::Tabs
+        None
+    };
+    let panel_type = match &text {
+        Some(text) => NewPanelType::Text(text.clone()),
+        None => NewPanelType::Tabs,
     };
     // The dashboard's new panel list, checked before the panel is
     // created: nothing may be left to PHP once it is.
@@ -809,11 +1096,28 @@ pub(crate) async fn panel_create<S: WebState>(
             .map_err(method_error)?;
     }
     let new = NewObject::Panel {
-        name,
+        name: name.clone(),
         panel_type,
-        policies,
+        policies: policies.clone(),
     };
-    let (id, phid) = create_object(state, &viewer, new).await?;
+    let (id, phid) = match create_object(state, &viewer, new).await? {
+        Ok(created) => created,
+        Err(errors) => {
+            check_create_policies(&viewer, &policies)?;
+            check_metadata(&request, text.as_ref())?;
+            if has_configured_forms(state, "dashboard.panel").await? {
+                return Err(PageError::Fallback("configured panel forms"));
+            }
+            let values = edit_page::Values {
+                name,
+                view_policy: policies.view,
+                edit_policy: policies.edit,
+                fields: edit_page::Fields::Panel { text },
+                errors,
+            };
+            return refused(state, &viewer, &request, form(), values).await;
+        }
+    };
     if let (Some((dashboard, _)), Some(panels)) = (&context, with_panel(phid.as_str())) {
         let change = Change::DashboardPanels(panels);
         apply(state, &viewer, (Target::Dashboard, dashboard.id), change).await?;
