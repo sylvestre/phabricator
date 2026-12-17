@@ -1110,24 +1110,6 @@ async fn preparing_buildables(
         .collect::<Result<_, _>>()?)
 }
 
-/// The inverse edit of a linked revision runs Herald too, which would
-/// nudge its active diff's preparing buildables: left to PHP.
-async fn check_target_buildables(
-    request: &ApiRequest<'_>,
-    revision: &Revision,
-) -> Result<(), MethodError> {
-    if let Some(diff) = &revision.active_diff_phid
-        && !preparing_buildables(&request.context.database, None, diff.as_str())
-            .await?
-            .is_empty()
-    {
-        return Err(MethodError::Unsupported(
-            "linked revisions with buildables preparing builds",
-        ));
-    }
-    Ok(())
-}
-
 /// `applyHeraldRules()`'s nudge: every automatic buildable of the active
 /// diff (once updated) still preparing builds is sent a `build` message
 /// from the actor, and its `HarbormasterBuildWorker` task is queued. No
@@ -1473,7 +1455,8 @@ async fn plan_target(
 ) -> Result<Target, MethodError> {
     let facts = Facts::load(&request.context.database, &target).await?;
     check_side_effects(request, &target, &facts).await?;
-    check_target_buildables(request, &target).await?;
+    // Inverse edge editors don't run Herald (T13114): a linked revision's
+    // buildables preparing builds aren't nudged.
     if new_review_status(&target, sticky_accept(request))
         .is_some_and(|status| status != target.status)
     {
