@@ -5309,8 +5309,27 @@ async fn diffs_without_revisions_render_in_the_phabricator_style() {
                '{\"coverage\":{\"a.txt\":\"CU\"}}', 1, 1, '')",
         )
         .await;
+    // Coverage shows in the table of contents' columns: the share of the
+    // lines which could be covered, and the cell the changeset fills in.
+    assert_page_contains(
+        &test_db,
+        "/differential/diff/30/",
+        &[
+            "Coverage (All)</th><th class=\"differential-toc-cov aphront-table-view-nodevice\">Coverage (Touched)</th>",
+            "<td class=\"differential-toc-cov aphront-table-view-nodevice\">50%</td>",
+            "<td class=\"differential-toc-cov aphront-table-view-nodevice\"><div id=\"differential-mcoverage-a5e54d1fd7bb69a228ef0dcd2431367e\" class=\"differential-mcoverage-loading\">Loading...</div></td>",
+        ],
+    )
+    .await;
+    // Coverage PHP can't merge stays with PHP.
+    test_db
+        .execute(
+            "UPDATE `{ns}_harbormaster`.harbormaster_buildunitmessage SET properties = \
+               '{\"coverage\":{\"a.txt\":3}}' WHERE name = 'covered'",
+        )
+        .await;
     let response = get(&test_db, "/differential/diff/30/", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "diffs with coverage");
+    assert_eq!(fallback_reason(&response), "unusual coverage");
     test_db.drop_databases().await;
 }
 

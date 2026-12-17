@@ -1065,9 +1065,12 @@ pub(crate) async fn render<S: WebState>(
         None => None,
     };
     // `loadCoverageMap()`: the table of contents' coverage columns.
-    if has_coverage(state, &target.phid).await? {
-        return Err(PageError::Fallback("diffs with test coverage"));
-    }
+    // Read only when some result has coverage.
+    let coverage = if has_coverage(state, &target.phid).await? {
+        crate::harbormaster::revision::coverage_map(state, viewer, &target.phid).await?
+    } else {
+        HashMap::new()
+    };
     // `loadHistoryDiffStatus()`: diffs whose builds failed unit tests show
     // failures in the history.
     let broken = broken_diffs(state, &diffs).await?;
@@ -1632,7 +1635,7 @@ pub(crate) async fn render<S: WebState>(
             &contents_box_id,
             (&target, vs_diff.as_ref()),
             &diffs,
-            changesets,
+            (changesets, &coverage),
             (&chrome, revision.id),
             extra_tabs(
                 local_commits.as_ref(),

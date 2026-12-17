@@ -379,6 +379,18 @@ async fn has_coverage<S: WebState>(state: &S, diff: &VisibleDiff) -> Result<bool
     Ok(false)
 }
 
+/// `loadCoverageMap()`, read only when some result has coverage.
+async fn coverage_map<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    diff: &VisibleDiff,
+) -> Result<std::collections::HashMap<String, String>, PageError> {
+    if !has_coverage(state, diff).await? {
+        return Ok(std::collections::HashMap::new());
+    }
+    harbormaster::revision::coverage_map(state, viewer, &diff.phid).await
+}
+
 /// The "Attach To" select: a new revision, or one of the viewer's
 /// (`<optgroup>`s, which `AphrontFormSelectControl` lacks).
 fn attach_select(revisions: &[RevisionOption]) -> String {
@@ -425,9 +437,7 @@ async fn phabricator_page<S: WebState>(
     {
         return Err(PageError::Fallback("query parameters"));
     }
-    if has_coverage(state, diff).await? {
-        return Err(PageError::Fallback("diffs with coverage"));
-    }
+    let coverage = coverage_map(state, viewer, diff).await?;
     let changesets = contents::load_changesets_with_moves(state, diff.id).await?;
     if changesets.len() > 100 {
         return Err(PageError::Fallback("large diffs"));
@@ -478,6 +488,7 @@ async fn phabricator_page<S: WebState>(
         &mut resources,
         &changesets,
         None,
+        &coverage,
     ));
     footer.push_str(&contents::changeset_list(
         &mut resources,

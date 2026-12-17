@@ -5,9 +5,12 @@
 //! (`buildUnitMessagesView()`) and the warnings of the fields above the
 //! comment form (`getWarningsForDetailView()`).
 
+use std::collections::HashMap;
+
 use phab_app_differential::details::{self, DiffStatus};
 use phab_app_harbormaster::web::{self as harbormaster, Artifact, Buildable, Target};
 use phab_core::{Config, Phid};
+use serde_json::Value;
 
 use super::status::{self, Status};
 use super::unit::{self, UnitSummary};
@@ -525,6 +528,53 @@ pub(crate) async fn diff_builds<S: WebState>(
         )
         .await?,
     })
+}
+
+/// `DifferentialDiff::loadCoverageMap()`: the coverage the unit results of
+/// the builds of `diff`'s automatic buildable report, by path, each path's
+/// reports merged (`ArcanistUnitTestResult::mergeCoverage()`, newest
+/// result first).
+pub(crate) async fn coverage_map<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    diff: &Phid,
+) -> Result<HashMap<String, String>, PageError> {
+    let scope = Scope::new(state, viewer);
+    let Some((_, _, targets)) = buildable_targets(state, viewer, &scope, diff).await? else {
+        return Ok(HashMap::new());
+    };
+    let target_phids: Vec<Phid> = targets.iter().map(|target| target.phid.clone()).collect();
+    let messages = harbormaster::unit_messages(state.database(), &target_phids).await?;
+    let unusual = || PageError::Fallback("unusual coverage");
+    // The paths in the order PHP first sees them, and their reports.
+    let mut reports: Vec<(String, Vec<String>)> = Vec::new();
+    for message in &messages {
+        // `getProperty('coverage', array())`.
+        match message.properties.get("coverage") {
+            None => {}
+            Some(Value::Array(items)) if items.is_empty() => {}
+            Some(Value::Object(files)) => {
+                for (path, data) in files {
+                    let Value::String(data) = data else {
+                        return Err(unusual());
+                    };
+                    match reports.iter_mut().find(|(known, _)| known == path) {
+                        Some((_, list)) => list.push(data.clone()),
+                        None => reports.push((path.clone(), vec![data.clone()])),
+                    }
+                }
+            }
+            // `foreach` over a scalar warns in PHP.
+            Some(_) => return Err(unusual()),
+        }
+    }
+    reports
+        .into_iter()
+        .map(|(path, list)| {
+            let merged = crate::changeset_view::merge_coverage(&list).ok_or_else(unusual)?;
+            Ok((path, merged))
+        })
+        .collect()
 }
 
 #[cfg(test)]
