@@ -194,7 +194,9 @@ async fn controller_dialog_page<S: WebState>(
 }
 
 /// The menu controller's chrome and crumbs (`buildApplicationCrumbs()`).
-fn chrome_and_crumbs(engine: &Engine) -> Result<(&'static Application, Vec<Crumb>), PageError> {
+pub(super) fn chrome_and_crumbs(
+    engine: &Engine,
+) -> Result<(&'static Application, Vec<Crumb>), PageError> {
     // The application's crumb, to its base URI.
     let crumb = |application: &Application, href: &str| Crumb {
         name: application.name.to_owned(),

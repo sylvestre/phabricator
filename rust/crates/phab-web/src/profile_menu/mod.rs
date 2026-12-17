@@ -25,6 +25,7 @@
 //! "Manage Portal" page and the item forms' dialogs.
 
 mod configure;
+mod form_page;
 mod forms;
 mod motivator;
 pub(crate) mod phabricator;

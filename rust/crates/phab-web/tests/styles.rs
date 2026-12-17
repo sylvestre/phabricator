@@ -7408,6 +7408,81 @@ async fn dashboard_forms_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// The menu item forms of a portal, and the errors PHP shows on them.
+#[tokio::test]
+async fn menu_item_forms_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_dashboards(&test_db).await;
+    assert_page_contains(
+        &test_db,
+        "/portal/view/1/new/global/link/",
+        &[
+            "<title>Edit Menu Item</title>",
+            r#"<a href="/portal/view/1/" class="phui-crumb-view"><span class="phui-crumb-name"> Team Portal</span> </a>"#,
+            r#"<span class="phui-crumb-name"> Edit Menu Item</span> </span></div>"#,
+            r#"<form class="" action="/portal/view/1/new/global/link/" method="POST">"#,
+            r#">Name<span class="aphront-form-error aphront-form-required">Required</span></label>"#,
+            r#"<input type="hidden" name="icon" value="link""#,
+            r#"<button type="submit" name="__submit__">Create Menu Item</button>"#,
+            r#"href="/portal/view/1/configure/global/" role="button">"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/portal/view/1/new/global/divider/",
+        &[r#"<div class="aphront-form-instructions"><div class="phabricator-remarkup"><p>This is a visual divider"#],
+    )
+    .await;
+    // Dashboards are chosen with a tokenizer: PHP's form.
+    let response = get(
+        &test_db,
+        "/portal/view/1/new/global/dashboard/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "menu item forms with datasources"
+    );
+
+    // A link without a name, to a URI PHP doesn't take: both errors, the
+    // posted values, no "Required" on the other fields.
+    let token = alice_csrf_token(&test_db).await;
+    let fields = [
+        ("__csrf__", token.as_str()),
+        ("__form__", "1"),
+        ("editEngine", "true"),
+        ("name", ""),
+        ("uri", "javascript:x"),
+        ("tooltip", "<b>"),
+        ("icon", "feed"),
+    ];
+    let response = post(&test_db, "/portal/view/1/new/global/link/", &fields, None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for expected in [
+        "<li>You must choose a link name.</li>",
+        "<li>URI &quot;javascript:x&quot; is not a valid link URI.",
+        r#">Name<span class="aphront-form-error">Required</span></label>"#,
+        r#">URI<span class="aphront-form-error">Invalid</span></label>"#,
+        r#"<input type="text" name="tooltip" value="&lt;b&gt;""#,
+        r"</span> Feed</span>",
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    let items = rows(
+        &test_db,
+        "SELECT CONCAT(COUNT(*)) AS line FROM `{ns}_search`.search_profilepanelconfiguration",
+    )
+    .await;
+    assert_eq!(items, ["0"]);
+    test_db.drop_databases().await;
+}
+
 /// Dashboards in arrange mode, panels and the panel rendering engine's
 /// pages, and what they leave to PHP.
 #[tokio::test]
