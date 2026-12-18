@@ -49,7 +49,7 @@ use phab_core::Phid;
 use phab_db::editor::WEB_SOURCE;
 use serde_json::Map;
 
-use super::{APPLICATION, dialogs, edit_page, internal, parse_id};
+use super::{APPLICATION, dialogs, edit_page, install_dialog, internal, parse_id};
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
 use crate::login::request::LoginRequest;
@@ -1003,7 +1003,7 @@ pub(crate) async fn panel_create<S: WebState>(
         Some("text") => true,
         Some("tabs") => false,
         Some("query") => return Err(PageError::Fallback("the form of query panels")),
-        _ => return Err(PageError::Fallback("the panel type chooser")),
+        _ => return super::panel_type::respond(state, &viewer, &request).await,
     };
     let context = panel_context(state, &viewer, &request).await?;
     let done_uri = context.as_ref().map(|(dashboard, _)| dashboard.uri());
@@ -1141,34 +1141,71 @@ async fn panel_install<S: WebState>(
     request: &LoginRequest,
 ) -> Result<Response, PageError> {
     viewer.require_application(state, APPLICATION).await?;
-    if !dialogs::is_form_post(state, viewer, request).await? {
-        return Err(PageError::Fallback("the dialog adding query panels"));
-    }
     let engine = request
         .nonempty_str("engine")
         .unwrap_or(engine_key)
         .to_owned();
-    let query = request
-        .nonempty_str("query")
-        .or(query_key)
-        .unwrap_or_default()
-        .to_owned();
-    let name = request
-        .str("name")
-        .filter(|name| phab_core::php::is_truthy_str(name))
-        .ok_or(PageError::Fallback("query panels without a name"))?
-        .to_owned();
-    let phid = request
+    let query_value = request.nonempty_str("query").or(query_key);
+    let query = query_value.unwrap_or_default().to_owned();
+    let dialog = (engine.as_str(), query_value);
+    if !dialogs::is_form_post(state, viewer, request).await? {
+        // The dialog, named after the query.
+        let Some(found) = crate::search_engines::find(&engine) else {
+            return Err(PageError::Fallback("search engines Rust doesn't know"));
+        };
+        let name = install_dialog::query_name(state, viewer, found, &query).await?;
+        let shown = install_dialog::Shown {
+            name,
+            name_error: Some(install_dialog::REQUIRED),
+            dashboard: None,
+            dashboard_error: None,
+            errors: Vec::new(),
+        };
+        return install_dialog::respond(state, viewer, request, dialog, shown).await;
+    }
+    // PHP's checks, in its order: the name, then the dashboard.
+    let name = request.str("name").map(str::to_owned);
+    let mut errors = Vec::new();
+    let mut name_error = Some(install_dialog::REQUIRED);
+    if !name.as_deref().is_some_and(phab_core::php::is_truthy_str) {
+        errors.push("You must provide a name for this panel.".to_owned());
+        name_error = Some("Required");
+    }
+    let posted = request
         .array("dashboardPHIDs")
         .into_iter()
         .map(|(_, value)| value)
-        .next()
-        .filter(|phid| phab_core::php::is_truthy_str(phid))
-        .ok_or(PageError::Fallback("query panels without a dashboard"))?;
-    let phid = Phid::new(&phid);
-    let found = storage::load_dashboards(state.database(), std::slice::from_ref(&phid)).await?;
-    let Some((dashboard, true)) = visible(state, viewer, found).await? else {
-        return Err(PageError::Fallback("dashboards the viewer can't edit"));
+        .next();
+    let mut dashboard_error = None;
+    let mut editable = None;
+    match posted.as_deref() {
+        Some(phid) if phab_core::php::is_truthy_str(phid) => {
+            let phid = Phid::new(phid);
+            let found =
+                storage::load_dashboards(state.database(), std::slice::from_ref(&phid)).await?;
+            match visible(state, viewer, found).await? {
+                // PHP's unhandled exception (a policy check of nothing).
+                None => return Err(PageError::Fallback("dashboards which don't exist")),
+                Some((_, false)) => errors
+                    .push("You must select a dashboard you have permission to edit.".to_owned()),
+                Some((dashboard, true)) => editable = Some((phid, dashboard)),
+            }
+        }
+        _ => {
+            errors.push("You must select a dashboard.".to_owned());
+            dashboard_error = Some("Required");
+        }
+    }
+    let (Some(name), Some((phid, dashboard)), true) = (name.clone(), editable, errors.is_empty())
+    else {
+        let shown = install_dialog::Shown {
+            name,
+            name_error,
+            dashboard: posted.filter(|phid| phab_core::php::is_truthy_str(phid)),
+            dashboard_error,
+            errors,
+        };
+        return install_dialog::respond(state, viewer, request, dialog, shown).await;
     };
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));

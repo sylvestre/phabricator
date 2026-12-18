@@ -405,6 +405,16 @@ async fn field_tokens<S: WebState>(
     Ok(tokens)
 }
 
+/// The tokens of dashboards (`PhabricatorDashboardDatasource`), as
+/// [`field_tokens()`] renders them.
+pub(crate) async fn dashboard_tokens<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    values: &[String],
+) -> Result<Vec<Token>, PageError> {
+    field_tokens(state, viewer, Kind::Dashboard, values).await
+}
+
 /// The tokenizers of the datasource fields of `fields`, from the value
 /// and initial value of each (`None` for the other fields).
 async fn tokenizers<S: WebState>(

@@ -48,8 +48,9 @@ pub(crate) use configure::{
     project_mode as configure_project_mode,
 };
 pub(crate) use forms::{
-    builtin_favorites, builtin_home, builtin_portal, builtin_project, edit_favorites, edit_home,
-    edit_portal, edit_project, new_favorites, new_home, new_portal, new_project,
+    builtin_favorites, builtin_home, builtin_portal, builtin_project, dashboard_tokens,
+    edit_favorites, edit_home, edit_portal, edit_project, new_favorites, new_home, new_portal,
+    new_project,
 };
 pub(crate) use view::{
     favorites_home, favorites_item, home_item, portal as portal_page, portal_item, project_item,

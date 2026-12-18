@@ -7427,6 +7427,28 @@ async fn dashboard_forms_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// The panel type chooser: PHP's dialog as a page, each type linking to
+/// the request's URI with its `panelType`.
+#[tokio::test]
+async fn panel_type_chooser_renders_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_dashboards(&test_db).await;
+    assert_page_contains(
+        &test_db,
+        "/dashboard/panel/edit/?contextPHID=PHID-DSHB-team&panelType=nope",
+        &[
+            "<title>Choose Panel Type</title>",
+            r#"href="/dashboard/panel/edit/?contextPHID=PHID-DSHB-team&amp;panelType=query""#,
+            "Use tabs to switch between several other panels.",
+            r#"href="/dashboard/view/1/""#,
+        ],
+    )
+    .await;
+    test_db.drop_databases().await;
+}
+
 /// The menu item forms of a portal, and the errors PHP shows on them.
 #[tokio::test]
 #[expect(

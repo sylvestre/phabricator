@@ -17,7 +17,7 @@
     }
   },
   {
-    "name": "web: alice adds a query to dashboard 912, which only admins edit (left to PHP: the dialog's error)",
+    "name": "web: alice adds a query to dashboard 912, which only admins edit (the dialog's error)",
     "path": "/dashboard/panel/install/PhabricatorProjectSearchEngine/all/",
     "sql": [
       "DELETE FROM phabricator_dashboard.dashboard_panel WHERE id IN (911, 912, 913)",
