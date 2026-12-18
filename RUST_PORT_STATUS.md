@@ -5688,3 +5688,49 @@ Verification (fresh copies from `/tmp/parity-dumps/cebu-20261216.sql`):
   tokenizer and its errors; `panel_type_chooser_renders_in_the_phabricator_style`),
   `tests/dashboard_edit.rs`. Workspace tests with MySQL: 2091 passed, 0 failed; clippy `-D
   warnings`, fmt, nginx routing (0 non-ok).
+
+## Web policies (2026-12-19, `wip/web-policies`)
+
+Web-write scenarios PHP answered around policies, now Rust's, byte for byte in the Phabricator
+style:
+
+- **Policy exceptions drawn** ("You Shall Not Pass", `error_pages::edit_rejection()` and
+  `application_rejection()`): global named queries a non-administrator edits or disables
+  (`PHID-VOID`, "Unknown Object (VOID)", the private-queries rule), revisions the viewer can't see
+  in the custom policy dialog and Review Helper's, viewers without "Can Create Spaces", spaces and
+  repositories the viewer can't edit (repository forms and the diffusion-admin pages).
+- **PHP's unhandled exceptions** (`PageError::Unhandled`, `error_pages::exception_page()`): a
+  form post without a policy field is null for PHP, which then fails to save
+  (`AphrontQueryException`, "#1048: Column 'viewPolicy' cannot be null", viewPolicy first): the
+  500 dialog under the controller's crumbs, nothing written (build plans, webhooks); the custom
+  policy dialog's invalid action (`Invalid action '...'!`). The page's node IDs follow those the
+  controller made first (`Unhandled::node_ids`).
+- **Policy changes written** (`core:view-policy`, `core:edit-policy`, after
+  `validatePolicyTransaction()`: known policies only — users, administrators, no one, public when
+  allowed, existing users, projects and custom policies — and the actor keeps the capability):
+  spaces (with the name; posts without their policies or with description changes stay PHP's),
+  webhooks, edit engine forms (`web_edit::check_forced_policy()`), and portals (the dashboard
+  editor's `Change::Portal`, with `is_settable_policy()`, as dashboards and panels). A view policy
+  change of an object with attached files which aren't public stays PHP's (it scrambles their
+  secrets). Build plans validate theirs, then go to PHP.
+
+Left to PHP: "policies which exclude the actor" (revision form errors, the differential crate),
+project policy changes, build plan policy writes, workflow requests (9), the rest of "edits PHP
+refuses" (4: the policy dialog's errors), forms whose errors Rust doesn't draw (webhooks, spaces
+"no one"), the non-canonical diffusion paths (Rust redirects before PHP's exception; unchanged).
+
+By reason (web-writes, before → after): a form post without its policies 10 → 1, policy
+exceptions 9 → 0, viewers who may not create spaces 8 → 0, repositories the viewer can't edit 4 →
+0, policy changes 4 → 1, description and policy changes 2 → 0, spaces the viewer can't edit 1 →
+0, edits PHP refuses 6 → 4; policies which exclude the actor 4 and a workflow request 9
+unchanged.
+
+Verification (fresh copies of `/tmp/parity-dumps/cebu-20261216.sql`):
+
+- Full run (`fab80`–`fab82`, 40 min): writes 921 / 84 / 0 (1005 scenarios), web-writes 1343 /
+  281 / 2 (1626 scenarios, 5 new), verdicts == scenarios. The 2 DIFFERENT (the invalid action
+  page's node IDs) fixed after it: `web-writes/policy-edit*` 17 / 10 / 0 on a fresh copy, so
+  1345 / 279 / 0 (from 1310 / 311 / 0).
+- page-compare in the Phabricator style (fresh `fab81`): alice 801 / 12 / 4 (799 / 14 / 4
+  before), admin 849 / 32 / 4 (D9115's 4, as before).
+- Workspace tests with MySQL: 2094 passed, 0 failed; clippy `--all-features -D warnings`, fmt.
