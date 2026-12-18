@@ -1617,20 +1617,18 @@ async fn dashboards_and_panels_are_created_from_the_web() {
     .await;
     assert_eq!(location(&response), "http://phabricator.test/W6");
 
-    // A search query installed as a query panel on dashboard 1.
+    // A search query installed as a query panel on dashboard 1. In the
+    // modern style, the dialog and its errors are PHP's.
     let install = "/dashboard/panel/install/PhabricatorProjectSearchEngine/all/";
     for (fields, reason) in [
         (
             vec![("name", "0"), ("dashboardPHIDs[]", "PHID-DSHB-1")],
-            "query panels without a name",
+            "the dialog adding query panels",
         ),
-        (
-            vec![("name", "Projects")],
-            "query panels without a dashboard",
-        ),
+        (vec![("name", "Projects")], "the dialog adding query panels"),
         (
             vec![("name", "Projects"), ("dashboardPHIDs[]", "PHID-DSHB-9")],
-            "dashboards the viewer can't edit",
+            "dashboards which don't exist",
         ),
         (
             vec![
