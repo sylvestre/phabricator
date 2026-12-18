@@ -41,6 +41,7 @@ use crate::login::request::LoginRequest;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{actions, project_edit, revision_edit, web_edit};
 
@@ -196,6 +197,21 @@ pub(crate) async fn edit<S: WebState>(
         .map_err(|_| PageError::Fallback("unusual identity IDs"))?;
     let (name, current) = load(state, id).await?;
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let phabricator = Style::from_headers(request.headers()) == Style::Phabricator;
+    if !request.is_post() && phabricator {
+        if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
+            return Err(PageError::Fallback(reason));
+        }
+        let value: Vec<String> = current.iter().cloned().collect();
+        let form = Shown {
+            id,
+            name: &name,
+            initial: value.clone(),
+            value,
+            errors: Vec::new(),
+        };
+        return render_phabricator(state, &viewer, (&request, uri.path()), form).await;
+    }
     if !request.is_post() {
         let page = page(
             state,
@@ -236,6 +252,26 @@ pub(crate) async fn edit<S: WebState>(
         return Ok(Page(page).into_response());
     }
     let assignee = posted_assignee(&request)?;
+    if let Some(phid) = assignee.as_deref().filter(|phid| {
+        *phid != UNASSIGNED && Some(*phid) != current.as_deref().filter(|old| !old.is_empty())
+    }) && !identity_edit::is_user(state.database(), phid).await?
+    {
+        // `PhabricatorRepositoryIdentityAssignTransaction`'s error: the
+        // form again in the Phabricator style.
+        if !phabricator {
+            return Err(PageError::Fallback("assignees who are not users"));
+        }
+        let form = Shown {
+            id,
+            name: &name,
+            value: vec![phid.to_owned()],
+            initial: revision_edit::list(&request, &format!("{FIELD}.initial")),
+            errors: vec![format!("User \"{phid}\" is not a valid user.")],
+        };
+        let path = uri.path();
+        let response = render_phabricator(state, &viewer, (&request, path), form).await?;
+        return Ok(crate::style::unwritten(response));
+    }
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
@@ -248,6 +284,94 @@ pub(crate) async fn edit<S: WebState>(
     let mut request = request;
     request.set_submit_cookie(state.config(), ENGINE_KEY, state.now());
     Ok(request.redirect(state.config(), &format!("/diffusion/identity/view/{id}/")))
+}
+
+/// What the form shows in the Phabricator style: the identity's
+/// assignee, or the one posted with PHP's validation error.
+struct Shown<'a> {
+    id: i64,
+    name: &'a str,
+    value: Vec<String>,
+    /// The tokenizer's initial values (`<field>.initial[]`).
+    initial: Vec<String>,
+    errors: Vec<String>,
+}
+
+/// The form of `PhabricatorRepositoryIdentityEditEngine` in the
+/// Phabricator style (`buildEditResponse()`, an engine which isn't
+/// configurable): the "Assigned To" tokenizer, under the Diffusion, "Edit
+/// Identity" and "Edit" crumbs.
+async fn render_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (request, path): (&LoginRequest, &str),
+    form: Shown<'_>,
+) -> Result<Response, PageError> {
+    use crate::phui::edit_page::{self, EditPage, with_error};
+    use crate::phui::form::Control;
+    use crate::phui::views::Crumb;
+
+    let Shown {
+        id,
+        name,
+        value,
+        initial,
+        errors,
+    } = form;
+    if value.iter().any(|value| value == UNASSIGNED) {
+        return Err(PageError::Fallback("the unassigned() token"));
+    }
+    let tokens = crate::revision_edit_page::tokens(state, viewer, &value).await?;
+    let short = (!errors.is_empty()).then_some("Invalid");
+    let view = format!("/diffusion/identity/view/{id}/");
+    let controls = vec![
+        with_error(
+            Control::EditTokenizer {
+                label: "Assigned To".to_owned(),
+                name: FIELD.to_owned(),
+                datasource: "DiffusionIdentityAssigneeDatasource".to_owned(),
+                placeholder: "Type a username or function...".to_owned(),
+                tokens,
+                limit: Some(1),
+                initial,
+            },
+            short,
+        ),
+        Control::SubmitCancel {
+            value: "Save Changes".to_owned(),
+            cancel_uri: view.clone(),
+        },
+    ];
+    let diffusion = &super::search::DIFFUSION;
+    let edit = EditPage {
+        title: format!("Edit Identity: {name}"),
+        application: diffusion,
+        required: &[],
+        crumbs: vec![
+            Crumb {
+                name: diffusion.name.to_owned(),
+                href: Some("/diffusion/".to_owned()),
+                icon: Some(diffusion.icon.to_owned()),
+            },
+            Crumb {
+                name: "Edit Identity".to_owned(),
+                href: Some(view),
+                icon: None,
+            },
+            Crumb {
+                name: "Edit".to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        application_menu: Vec::new(),
+        configure: None,
+        action: path.to_owned(),
+        hidden: Vec::new(),
+        controls,
+        errors,
+    };
+    edit_page::render(state, viewer, request.headers(), edit).await
 }
 
 #[cfg(test)]

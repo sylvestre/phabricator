@@ -530,6 +530,29 @@ pub(crate) async fn plan_edit<S: WebState>(
     if form.exists("__ajax__") || form.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));
     }
+    let phabricator =
+        crate::style::Style::from_headers(form.headers()) == crate::style::Style::Phabricator;
+    if !form.is_post() && phabricator {
+        if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
+            return Err(PageError::Fallback(reason));
+        }
+        if uri.query().is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("edit forms with parameters"));
+        }
+        let strings = |phids: &[Phid]| -> Vec<String> {
+            phids.iter().map(|phid| phid.as_str().to_owned()).collect()
+        };
+        // `PhabricatorProjectsEditEngineExtension` reverses the edges.
+        let mut tag_values = strings(&tags);
+        tag_values.reverse();
+        let shown = PlanForm {
+            name: plan.name.clone(),
+            tags: (tag_values.clone(), tag_values),
+            subscribers: (strings(&subscribers), strings(&subscribers)),
+            errors: Vec::new(),
+        };
+        return render_plan_form(state, &viewer, (&form, uri.path()), &plan, shown).await;
+    }
     if !form.is_post() {
         return Ok(Page(PlanEditPage {
             shell: Shell::for_user(state.config(), &viewer, "Edit Build Plan", current(&uri)),
@@ -565,11 +588,157 @@ pub(crate) async fn plan_edit<S: WebState>(
     if name.contains('\r') {
         return Err(PageError::Fallback("values with carriage returns"));
     }
+    if name.is_empty() {
+        // `HarbormasterBuildPlanNameTransaction`'s error, the only one
+        // PHP can raise here: the form again in the Phabricator style.
+        if !phabricator {
+            return Err(PageError::Fallback("edits PHP refuses"));
+        }
+        let posted = |key: &str| {
+            (
+                crate::revision_edit::list(&form, key),
+                crate::revision_edit::list(&form, &format!("{key}.initial")),
+            )
+        };
+        let shown = PlanForm {
+            name,
+            tags: posted("projectPHIDs"),
+            subscribers: posted("subscriberPHIDs"),
+            errors: vec!["You must choose a name for your build plan.".to_owned()],
+        };
+        let response = render_plan_form(state, &viewer, (&form, uri.path()), &plan, shown).await?;
+        return Ok(crate::style::unwritten(response));
+    }
     edit_plan(state, &viewer, id, PlanChange::Name(name)).await?;
     // `newEditResponse()`.
     let mut form = form;
     form.set_submit_cookie(state.config(), PLAN_ENGINE, state.now());
     Ok(form.redirect(state.config(), &format!("/harbormaster/plan/{id}/")))
+}
+
+/// What the plan form shows in the Phabricator style: the plan's values,
+/// or those posted with PHP's validation error.
+struct PlanForm {
+    name: String,
+    /// The values and initial values of the tokenizers.
+    tags: (Vec<String>, Vec<String>),
+    subscribers: (Vec<String>, Vec<String>),
+    errors: Vec<String>,
+}
+
+/// The form of `HarbormasterBuildPlanEditEngine` in the Phabricator style
+/// (`buildEditResponse()`, an engine which isn't configurable): the name,
+/// the policies, the tags and the subscribers (the behaviors aren't form
+/// fields), under the Harbormaster, "Build Plans", "Edit Build Plan" and
+/// "Edit" crumbs. A submitted form loses the name's "Required", or shows
+/// it as the error's short message.
+async fn render_plan_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (request, path): (&LoginRequest, &str),
+    plan: &Plan,
+    shown: PlanForm,
+) -> Result<Response, PageError> {
+    use crate::phui::edit_page::{self, EditPage, with_error};
+    use crate::phui::form::Control;
+    use crate::phui::views::Crumb;
+    use crate::policy_control::Policies;
+
+    /// The object policy of subscribable objects.
+    const RULES: [(&str, &str, &str); 1] =
+        [("subscriptions.subscribers", "Subscribers", "fa-cube")];
+    let PlanForm {
+        name,
+        tags: (tags, tags_initial),
+        subscribers: (subscribers, subscribers_initial),
+        errors,
+    } = shown;
+    let submitted = !errors.is_empty();
+    let (view_policy, edit_policy) = (plan.view_policy.as_str(), plan.edit_policy.as_str());
+    let policies = Policies::load(state, viewer, &[view_policy, edit_policy], &RULES).await?;
+    let mut controls = vec![with_error(
+        Control::EditText {
+            label: "Name".to_owned(),
+            name: "name".to_owned(),
+            value: Some(name),
+            required: !submitted,
+            caption: None,
+        },
+        submitted.then_some("Required"),
+    )];
+    for (label, key, capability, value) in [
+        ("Visible To", "policy.view", "view", view_policy),
+        ("Editable By", "policy.edit", "edit", edit_policy),
+    ] {
+        controls.push(Control::Policy {
+            label: label.to_owned(),
+            name: key.to_owned(),
+            value: value.to_owned(),
+            capability: capability.to_owned(),
+            groups: policies.groups(capability, value)?,
+            edit_uri: format!("/policy/edit/object/{}/", plan.phid),
+        });
+    }
+    for (label, key, datasource, placeholder, (values, initial)) in [
+        (
+            "Tags",
+            "projectPHIDs",
+            "PhabricatorProjectDatasource",
+            "Type a project name...",
+            (tags, tags_initial),
+        ),
+        (
+            "Subscribers",
+            "subscriberPHIDs",
+            "PhabricatorMetaMTAMailableDatasource",
+            "Type a user, project, package, or mailing list name...",
+            (subscribers, subscribers_initial),
+        ),
+    ] {
+        let tokens = crate::revision_edit_page::tokens(state, viewer, &values).await?;
+        controls.push(Control::EditTokenizer {
+            label: label.to_owned(),
+            name: key.to_owned(),
+            datasource: datasource.to_owned(),
+            placeholder: placeholder.to_owned(),
+            tokens,
+            limit: None,
+            initial,
+        });
+    }
+    let view = format!("/harbormaster/plan/{}/", plan.id);
+    controls.push(Control::SubmitCancel {
+        value: "Save Changes".to_owned(),
+        cancel_uri: view.clone(),
+    });
+    let harbormaster = &super::phabricator::HARBORMASTER;
+    let crumb = |name: &str, href: Option<String>, icon: Option<&str>| Crumb {
+        name: name.to_owned(),
+        href,
+        icon: icon.map(str::to_owned),
+    };
+    let edit = EditPage {
+        title: format!("Edit Build Plan: {}", plan.name),
+        application: harbormaster,
+        required: &[],
+        crumbs: vec![
+            crumb(
+                harbormaster.name,
+                Some("/harbormaster/".to_owned()),
+                Some(harbormaster.icon),
+            ),
+            crumb("Build Plans", Some("/harbormaster/plan/".to_owned()), None),
+            crumb("Edit Build Plan", Some(view), None),
+            crumb("Edit", None, None),
+        ],
+        application_menu: super::phabricator::PLAN_ENGINE.navigation(None),
+        configure: None,
+        action: path.to_owned(),
+        hidden: Vec::new(),
+        controls,
+        errors,
+    };
+    edit_page::render(state, viewer, request.headers(), edit).await
 }
 
 #[derive(Template)]

@@ -9191,3 +9191,99 @@ async fn uri_forms_render_in_the_phabricator_style() {
     );
     test_db.drop_databases().await;
 }
+
+/// The forms of identities, commits and build plans, and the errors PHP
+/// shows on the identity and plan forms.
+#[tokio::test]
+async fn identity_commit_and_plan_forms_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository_identity (id, phid, identityNameHash, \
+               identityNameRaw, identityNameEncoding, automaticGuessedUserPHID, \
+               manuallySetUserPHID, currentEffectiveUserPHID, authorPHID, dateCreated, \
+               dateModified) VALUES \
+             (4, 'PHID-RIDT-four', 'h', 'Someone <someone@example.com>', 'utf8', NULL, \
+               '{ALICE_PHID}', '{ALICE_PHID}', '{ALICE_PHID}', 1, 1); \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildplan (id, phid, name, \
+               planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, \
+               properties) VALUES \
+             (1, 'PHID-HMCP-try', 'Try <b>', 'active', 1, 1, NULL, 'users', 'users', '[]')"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/identity/edit/4/",
+        &[
+            "<title>Edit Identity: Someone &lt;someone@example.com&gt;</title>",
+            r#"<a href="/diffusion/identity/view/4/" class="phui-crumb-view"><span class="phui-crumb-name"> Edit Identity</span> </a>"#,
+            r#"<input type="hidden" name="manuallySetUserPHID[]" value="PHID-USER-smtgbo5evsea6efnaz7m" />"#,
+            r#"<input type="hidden" name="manuallySetUserPHID.initial[]" value="PHID-USER-smtgbo5evsea6efnaz7m" />"#,
+            r"\/typeahead\/class\/DiffusionIdentityAssigneeDatasource\/",
+        ],
+    )
+    .await;
+    // A project as the assignee: the form again with PHP's error.
+    let fields = [
+        ("editEngine", "true"),
+        ("manuallySetUserPHID[]", "PHID-PROJ-nope"),
+        ("manuallySetUserPHID.initial[]", ALICE_PHID),
+    ];
+    let response = post_as_alice(&test_db, "/diffusion/identity/edit/4/", &fields).await;
+    // The project doesn't exist: its token is PHP's to draw.
+    assert_eq!(
+        fallback_reason(&response),
+        "tokens of projects the viewer can't see"
+    );
+    assert_page_contains(
+        &test_db,
+        "/diffusion/commit/edit/1/",
+        &[
+            "<title>Edit Commit: R1:9f1c2e3d4b5a</title>",
+            r#"<label class="aphront-form-label" for="UQ0_0">Auditors</label>"#,
+            r"\/typeahead\/class\/DiffusionAuditorDatasource\/",
+            r#"<input name="subscriberPHIDs" class="jx-tokenizer-input""#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/plan/edit/1/",
+        &[
+            "Edit Build Plan: Try &lt;b&gt;</title>",
+            r#"<a href="/harbormaster/plan/1/" class="phui-crumb-view"><span class="phui-crumb-name"> Edit Build Plan</span> </a>"#,
+            r#">Name<span class="aphront-form-error aphront-form-required">Required</span></label>"#,
+            r#"name="policy.edit" value="users" />"#,
+        ],
+    )
+    .await;
+    // A plan renamed to nothing: the form again, nothing written.
+    let fields = [
+        ("editEngine", "true"),
+        ("name", ""),
+        ("policy.view", "users"),
+        ("policy.edit", "users"),
+    ];
+    let response = post_as_alice(&test_db, "/harbormaster/plan/edit/1/", &fields).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for expected in [
+        r#"<div class="phui-info-view-body">You must choose a name for your build plan.</div>"#,
+        r#">Name<span class="aphront-form-error">Required</span></label>"#,
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT name AS line FROM `{ns}_harbormaster`.harbormaster_buildplan"
+        )
+        .await,
+        ["Try <b>"]
+    );
+    test_db.drop_databases().await;
+}
