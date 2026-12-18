@@ -28,7 +28,8 @@
 # - `<prefix>-nginx` with this worktree's `rust/nginx`, `<prefix>-fake-http`
 #   and `<prefix>-fake-bmo`, and `<prefix>-proxy`, the tinyproxy the scripts
 #   reach the stack through, on 127.0.0.1:<port> (1100 + the prefix's
-#   number by default: 1130 for `fab30`).
+#   number by default: 1130 for `fab30`; when that port is taken by another
+#   program, 2100 + the number, then 3100 + …, the first one free).
 #
 # It then writes `/tmp/parity-<prefix>/env.sh` and prints it: the
 # `PHAB_COMPARE_*` variables which point the parity scripts at the copy, and
@@ -183,6 +184,11 @@ shared_uri() {
     2>/dev/null | sed -n "s/^$1=//p" | grep . || echo http://phabricator.test/
 }
 
+# Whether something listens on 127.0.0.1:<port> (or on every address).
+port_in_use() {
+  ss -Hltn "sport = :$1" 2>/dev/null | grep -q .
+}
+
 create() {
   local p=$1; shift
   local dump_file="" port="" build=1
@@ -197,8 +203,14 @@ create() {
   local dir=/tmp/parity-$p net=${p}_net
   if [ -z "$port" ]; then
     [[ "$p" =~ ([0-9]+)$ ]] || die "give --port: the prefix has no number"
-    port=$((1100 + 10#${BASH_REMATCH[1]}))
+    local n=$((10#${BASH_REMATCH[1]})) base
+    for base in 1100 2100 3100 4100 5100; do
+      port=$((base + n))
+      port_in_use "$port" || break
+      echo "parity-copy: port $port is taken, trying the next" >&2
+    done
   fi
+  ! port_in_use "$port" || die "port $port is taken: give --port"
   if docker ps -a --format '{{.Names}}' | grep -q "^$p-"; then
     die "containers $p-* exist: destroy the copy first"
   fi
