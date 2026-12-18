@@ -477,23 +477,7 @@ pub(crate) async fn request<S: WebState>(
     let is_workflow = workflow::is_workflow(&request);
     let php_markup = is_workflow || Style::from_headers(request.headers()) == Style::Phabricator;
     let database = state.database();
-    let loaded = storage::load_revisions_by_id(database, &[id]).await?;
-    let exists = !loaded.is_empty();
-    let revision = storage::visible_revisions(
-        database,
-        state.config(),
-        &viewer.user.viewer(),
-        loaded,
-        state.now(),
-    )
-    .await
-    .map_err(internal)?
-    .pop();
-    let Some(revision) = revision else {
-        if exists {
-            // `executeOne()`'s policy exception.
-            return Err(PageError::Fallback("policy exceptions"));
-        }
+    let Some(loaded) = storage::load_revisions_by_id(database, &[id]).await?.pop() else {
         // PHP's 404, the same page to a workflow request, which the
         // modern style leaves to PHP.
         return crate::error_pages::workflow_result(
@@ -501,6 +485,17 @@ pub(crate) async fn request<S: WebState>(
             Err(PageError::NotFound),
         );
     };
+    // `executeOne()`'s policy exception for a revision the viewer can't
+    // see, under the controller's crumbs.
+    let revision = crate::revision::visible_or_rejected(state, &viewer, loaded, || {
+        crate::error_pages::Controller {
+            application: &REVIEW_HELPER_DIALOG,
+            crumbs: review_helper_crumbs(),
+            required: &[],
+            crumb_actions: Vec::new(),
+        }
+    })
+    .await?;
     let revision_uri = format!("/D{}", revision.id);
     let current = uri
         .path_and_query()

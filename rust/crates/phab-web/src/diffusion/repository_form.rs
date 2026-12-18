@@ -180,7 +180,15 @@ async fn editable<S: WebState>(
         .await
         .map_err(|error| PageError::Internal(Box::new(error)))?;
     if !can_edit {
-        return Err(PageError::Fallback("repositories the viewer can't edit"));
+        // The edit engine's `executeOne()`: the exception of
+        // `DiffusionRepositoryEditController`, under Diffusion's crumb.
+        return Err(super::edit_rejection(
+            state,
+            viewer,
+            &found,
+            crate::error_pages::Controller::new(&super::dialogs::DIFFUSION_DIALOG, "/diffusion/"),
+        )
+        .await);
     }
     Ok(found)
 }

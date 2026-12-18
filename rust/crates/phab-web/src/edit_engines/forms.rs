@@ -1543,10 +1543,35 @@ async fn edit_post<S: WebState>(
     {
         return Err(PageError::Fallback("preambles which may reference objects"));
     }
-    if request.str("policy.view") != Some(form.view_policy.as_str()) {
-        return Err(PageError::Fallback("policy changes"));
+    // A missing policy is null, which PHP fails to save.
+    let view_policy = request
+        .str("policy.view")
+        .ok_or(PageError::Fallback("a form post without its policies"))?
+        .to_owned();
+    let changes_policy = view_policy != form.view_policy;
+    if changes_policy {
+        // `validatePolicyTransaction()`: the viewer, who may edit the
+        // engine's forms (the application's `CAN_EDIT`), keeps seeing the
+        // form whatever its policy (`hasAutomaticCapability()`), but only
+        // the policies Rust knows are taken.
+        web_edit::check_known_policy(state, &view_policy).await?;
+        if !can_edit(state, viewer, engine).await? {
+            return Err(PageError::Fallback("policy changes"));
+        }
+        // `scrambleFileSecrets()` of a stored form's files.
+        if let Some(phid) = &form.phid
+            && web_edit::has_files_to_scramble(state, phid).await?
+        {
+            return Err(PageError::Fallback(
+                "view policy changes scrambling file secrets",
+            ));
+        }
     }
     if name.is_empty() {
+        if changes_policy {
+            // The form would show the posted policy.
+            return Err(PageError::Fallback("policy changes with the form's errors"));
+        }
         // `PhabricatorEditEngineNameTransaction`'s only error.
         if Style::from_headers(request.headers()) != Style::Phabricator {
             return Err(PageError::Fallback("edits PHP refuses"));
@@ -1577,12 +1602,9 @@ async fn edit_post<S: WebState>(
         at_default(Change::Name(name), name_default),
         at_default(Change::Preamble(posted_preamble, control), preamble_default),
     ];
-    if create {
-        // The view policy is posted unchanged (others go to PHP).
-        changes.push(at_default(
-            Change::ViewPolicy(form.view_policy.clone()),
-            true,
-        ));
+    if create || changes_policy {
+        // Unchanged, the policy of a stored form has no effect.
+        changes.push(at_default(Change::ViewPolicy(view_policy), !changes_policy));
     }
     let id = apply(state, viewer, form, (&changes, create)).await?;
     let mut request = request;

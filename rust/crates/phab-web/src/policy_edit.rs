@@ -79,19 +79,15 @@ async fn object_type<S: WebState>(
                 .pop();
             // PHP answers 404 for objects which don't exist.
             let found = found.ok_or(PageError::NotFound)?;
-            let visible = storage::visible_revisions(
-                state.database(),
-                state.config(),
-                &viewer.user.viewer(),
-                vec![found],
-                state.now(),
+            // `executeOne()`'s policy exception for a revision the viewer
+            // can't see, raised by the revision query.
+            crate::revision::visible_or_rejected(
+                state,
+                viewer,
+                found,
+                crate::system::policy::controller,
             )
-            .await
-            .map_err(|error| PageError::Internal(Box::new(error)))?;
-            if visible.is_empty() {
-                // `executeOne()`'s policy exception.
-                return Err(PageError::Fallback("policy exceptions"));
-            }
+            .await?;
             "DREV"
         }
         "type" | "template" => target,

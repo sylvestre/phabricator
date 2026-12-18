@@ -38,6 +38,12 @@ fn crumbs() -> Vec<Crumb> {
     }]
 }
 
+/// A search controller, which raises the policy exceptions of named
+/// queries.
+pub(crate) fn controller() -> crate::error_pages::Controller {
+    crate::error_pages::Controller::new(&SEARCH_DIALOG, "/search/")
+}
+
 /// Whether the request is answered with PHP's markup: a workflow
 /// request, or a viewer in the Phabricator style.
 pub(crate) fn is_php_markup(request: &LoginRequest) -> bool {

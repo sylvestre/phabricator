@@ -145,7 +145,7 @@ async fn load_named_queries(
 /// `PhabricatorNamedQueryQuery::withIDs()` requiring `CAN_VIEW` and
 /// `CAN_EDIT`: 404 for queries the viewer can't see; a query the viewer
 /// sees but can't edit (a global one, for others than administrators)
-/// raises PHP's policy exception, left to PHP.
+/// raises PHP's policy exception ([`edit_rejection()`]).
 async fn editable_by_id<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -160,9 +160,24 @@ async fn editable_by_id<S: WebState>(
         .filter(|query| query.can_view(viewer))
         .ok_or(PageError::NotFound)?;
     if !query.can_edit(viewer) {
-        return Err(PageError::Fallback("policy exceptions"));
+        return Err(edit_rejection(state, viewer).await);
     }
     Ok(query)
+}
+
+/// The policy exception of a named query the viewer sees but can't edit
+/// (`rejectObject()` for `CAN_EDIT`): a named query has no PHID, so its
+/// handle is `PHID-VOID`'s; its policy is "no one", and its special rule
+/// `describeAutomaticCapability()`'s.
+async fn edit_rejection<S: WebState>(state: &S, viewer: &WebUser) -> PageError {
+    crate::error_pages::edit_rejection(
+        state,
+        viewer,
+        ("Unknown Object (VOID)", phab_policy::POLICY_NOONE),
+        &["The queries you have saved are private. Only you can view or edit them."],
+        crate::saved_query_pages::controller(),
+    )
+    .await
 }
 
 /// What every action needs: the Search application, and an install which
@@ -612,9 +627,10 @@ async fn disable_builtin<S: WebState>(
     start(state, viewer).await?;
     let engine = find_engine(class)?;
     let ((key, name), sequence) = builtin_query(engine, viewer, key).ok_or(PageError::NotFound)?;
-    // A builtin query is global: only administrators may edit it.
+    // A builtin query is global: only administrators may edit it
+    // (`requireCapability()` of `CAN_EDIT`; every viewer sees it).
     if !viewer.user.is_admin {
-        return Err(PageError::Fallback("policy exceptions"));
+        return Err(edit_rejection(state, viewer).await);
     }
     let manage = engine.management_uri();
     let php = pages::is_php_markup(request);
