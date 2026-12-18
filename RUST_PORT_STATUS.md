@@ -5688,3 +5688,69 @@ Verification (fresh copies from `/tmp/parity-dumps/cebu-20261216.sql`):
   tokenizer and its errors; `panel_type_chooser_renders_in_the_phabricator_style`),
   `tests/dashboard_edit.rs`. Workspace tests with MySQL: 2091 passed, 0 failed; clippy `-D
   warnings`, fmt, nginx routing (0 non-ok).
+
+## 2026-12-19: Conduit writes PHP refuses, answered by Rust (branch `wip/conduit-tail`)
+
+The clean run of `fabrique-20261218.1` left 84 of 1005 Conduit write scenarios to PHP. Each
+reason was read against PHP (probes on a parity copy, PHP against PHP, for the answer and the rows
+written) and ported where PHP's answer is a refusal Rust can give exactly, or a write Rust already
+makes the same way; anything whose answer depends on more than Rust knows stays PHP's.
+
+- **Identifiers** (`phab_conduit::edit::identifier()`, `names_no_object()`): a name no PHID type
+  can load (no digit, no `#`, `@`, `r` or `R` prefix, not a commit hash) gets
+  `newObjectFromIdentifier()`'s 'Monogram "X" does not identify a valid object.'. Revisions:
+  `D<id>` only as `/^D[1-9]\d*$/i` (`D051` loaded D51 before), a monogram of a revision the viewer
+  can't see or which doesn't exist and `D0…` get the monogram error, an ID no revision has 'No
+  object exists with ID'; these come before the other errors, as in PHP. Projects by hashtag
+  (`#slug`, visible projects only). Users by `@username` (ASCII, case-insensitive), and `user.edit`
+  without an identifier gets the edit engine's policy exception ("Unknown Object (????)").
+- **Projects** (`apps/project/src/{edit,editor,create}.rs`): edits without transactions (saved
+  without effect), an empty name on an edit (PHP lets it through), repeated colors and icons,
+  hashtag errors in PHP's words ('Hashtags must contain at least one letter or number. The hashtag
+  "X" is not valid.', 'These hashtags are invalid: a, b.', 'Project hashtag "x" is already used
+  by another project.'; several taken hashtags stay PHP's), value type errors ("Exception when
+  processing transaction of type …"), `project.create` without a name ("Projects must have a
+  name.") or without members.
+- **Flags** (`apps/flag/src/edit.rs`): a PHID with no object gets PHP's "Unknown Object (<type>)"
+  handle (an object the viewer can't see stays PHP's), `null` colors and notes their defaults
+  (`getValue()` coalesces), a color word MySQL's "#1366: Incorrect integer value", a missing object
+  "#1048: Column 'objectPHID' cannot be null".
+- **Revisions** (`apps/differential/src/edit*`): dependency cycles of one or two revisions
+  (`parents.add` of the revision itself or of a parent depending on it, `Depends on` in the
+  summary) get the edge editor's "Graph cycle detected (type=5, cycle=…)." with nothing written
+  (PHP writes and rolls back); longer cycles stay PHP's, as do the forms'. `subscribers.*` with
+  user PHIDs no longer stop the refusals PHP gives first (a commandeer of a closed revision).
+  `differential.setdiffproperty` with scalar JSON: `ERR_INVALID_DATA`.
+- **Commits and URIs** (`apps/diffusion/src/{commit_edit,uri_edit}.rs`): an audit action PHP's
+  `validateAction()` refuses gets its message (accept, concern, resign, verify), when it is the only
+  action and no auditors change; URI edits check the edit types first ("Valid types are:
+  repository, uri, io, display, disable.": credentials went with Passphrase).
+- **Harbormaster**: `harbormaster.sendmessage` to a buildable by monogram (`B1`, as by PHID), a
+  revision receiver's 'Receiver object (of class "DifferentialRevision") is not a valid receiver.',
+  an artifact without target ('No such build target ""!'), a step created with transactions (no
+  types), a build created (PHP's attach-data exception).
+- **Users and policies**: `user.disable` of an empty list (`%Ls` exception), `policy.create` of an
+  unknown object type (`{}`, PHP's 404 encoded, nothing written), a rule value of the wrong type
+  (`list<string>` type error), no default ("#1048: Column 'defaultAction' cannot be null").
+- **`reviewhelper.request`** (`phab-web/src/review_helper.rs`, one function): a revision ID string
+  PHP's `is_numeric()` surely refuses (a letter, empty) gets the `%Ld` exception; other syntaxes
+  stay PHP's.
+
+Still left to PHP, by reason (49 scenarios): PHP successes needing features Rust lacks
+(descriptions and other custom fields, comments with mentions or commit references, Mercurial and
+Subversion diffs and coverage, build plan creation and empty renames, panel text, new URIs, empty
+URIs, progressive JPEGs, mozphab's local commits with floats, usernames and unknown users as
+project members, D7 accept-and-reject, revision titles PHP refuses or keeps); errors whose order or
+text depends on more than Rust checks (Git command errors, `diffusion.looksoon` type errors,
+malformed raw diffs and changes, a view policy which would lock the viewer out, unknown project
+types whose list depends on the context, `inline.done` type errors, `user.disable` partial writes,
+the `D2` edge-key error after validation, `file.upload` with a numeric name, which PHP refuses after
+writing a blob).
+
+Verification on cebu, from `/tmp/parity-dumps/cebu-20261216.sql`:
+
+- Targeted run of the 20 touched write corpora (fresh `fab90`): 428 / 38 / 0, from 393 / 73 / 0;
+  0 DIFFERENT. By corpus (now / base left to PHP): projects 6 / 15, flags 0 / 4, policies 0 / 4,
+  harbormaster 0 / 3, commit-edit 2 / 4, stack 1 / 3, users-alice 1 / 3, review-helper-alice 0 / 2,
+  users-admin 1 / 2, commandeer-with, comments, conduit2, creatediff, diffusion, text-fields one
+  fewer each.
