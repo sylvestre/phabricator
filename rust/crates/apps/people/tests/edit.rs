@@ -259,11 +259,9 @@ async fn edits_users_like_php() {
                 .to_owned()
         )
     );
-    // Left to PHP: custom fields, usernames, creating users, repeated types.
+    // Left to PHP: custom fields, repeated types.
     for params in [
         edit(json!(1), json!([{"type": "title", "value": "Boss"}])),
-        edit(json!("@alice"), disable(true)),
-        json!({"transactions": disable(true)}),
         edit(
             json!(1),
             json!([{"type": "disabled", "value": true}, {"type": "disabled", "value": false}]),
@@ -283,6 +281,22 @@ async fn edits_users_like_php() {
         (
             edit(json!(99), json!([{"type": "disabled", "value": "true"}])),
             core("No object exists with ID \"99\"."),
+        ),
+        (
+            edit(json!("@nobody"), disable(true)),
+            core("Monogram \"@nobody\" does not identify a valid object."),
+        ),
+        (
+            edit(json!("nobody"), disable(true)),
+            core("Monogram \"nobody\" does not identify a valid object."),
+        ),
+        // Creating users: the edit engine's policy exception.
+        (
+            json!({"transactions": disable(true)}),
+            core(
+                "[You Shall Not Pass: Unknown Object (????)] (Can Edit) You do not have \
+                 permission to edit this object. // By default, no one can take this action.",
+            ),
         ),
         (
             edit(json!(1), json!([{"type": "disabled", "value": "true"}])),
@@ -329,13 +343,13 @@ async fn edits_users_like_php() {
     );
     assert_eq!(tasks(&test_db).await, Vec::new());
 
-    // The admin disables Alice: her profile is created, her name tokens
-    // written, the user indexed and the edit published.
+    // The admin disables Alice, by her username: her profile is created,
+    // her name tokens written, the user indexed and the edit published.
     let result = answer(
         &context,
         ADMIN,
         "user.edit",
-        edit(json!("PHID-USER-alice"), disable(true)),
+        edit(json!("@Alice"), disable(true)),
     )
     .await;
     let alice_xactions = phids(&result);
@@ -462,7 +476,14 @@ async fn enables_and_disables_users_like_php() {
             )
         );
     }
-    fallback(&context, ADMIN, "user.disable", json!({"phids": []})).await;
+    assert_eq!(
+        error(&context, ADMIN, "user.disable", json!({"phids": []})).await,
+        (
+            "ERR-CONDUIT-CORE".to_owned(),
+            "Array for %Ls conversion is empty. Query: SELECT * FROM %s WHERE phid IN (%Ls) %Q"
+                .to_owned()
+        )
+    );
     fallback(&context, ADMIN, "user.disable", json!({})).await;
     // The admin can't disable themself; PHP stops at the first error.
     assert_eq!(

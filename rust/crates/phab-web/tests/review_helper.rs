@@ -635,13 +635,21 @@ async fn conduit_requests_reviews_like_php() {
             "{params}"
         );
     }
-    // What PHP answers itself, before anything is sent: other strings make
-    // its query throw (`%Ld`).
-    for params in [
-        json!({"revisionID": "1x"}),
-        json!({"revisionID": "D1"}),
-        json!({"revisionID": [1]}),
-    ] {
+    // Strings which aren't numbers make PHP's query throw (`%Ld`), before
+    // anything is sent.
+    for params in [json!({"revisionID": "1x"}), json!({"revisionID": "D1"})] {
+        assert_eq!(
+            outcome(conduit(&test_db, &ok, alice, params.clone()).await),
+            Err((
+                "ERR-CONDUIT-CORE".to_owned(),
+                "Expected a numeric scalar or null for %Ld conversion. Query: r.id IN (%Ld)"
+                    .to_owned()
+            )),
+            "{params}"
+        );
+    }
+    // What PHP answers itself: numbers in other syntaxes, lists.
+    for params in [json!({"revisionID": "1e0"}), json!({"revisionID": [1]})] {
         let response = conduit(&test_db, &ok, alice, params.clone()).await;
         assert!(
             matches!(response, phab_conduit::Response::Fallback(_)),

@@ -384,8 +384,6 @@ async fn send_to_targets(test_db: &TestDatabase, context: &Context) {
         assert_eq!(error_info(context, method, params).await, expected);
     }
     for params in [
-        json!({"receiver": "B1", "type": "restart"}),
-        json!({"receiver": "PHID-DREV-open", "type": "restart"}),
         json!({"receiver": "PHID-HMBT-1", "type": 1}),
         json!({"receiver": "PHID-HMBT-1", "type": "pass", "unit": [{"name": "n"}]}),
         json!({"receiver": "PHID-HMBT-1", "type": "pass", "lint": [{"name": "n", "code": "c",
@@ -398,6 +396,36 @@ async fn send_to_targets(test_db: &TestDatabase, context: &Context) {
         );
     }
     assert_eq!(messages(test_db).await.len(), 2);
+    // A revision is no receiver, whatever its buildables.
+    assert_eq!(
+        error_info(
+            context,
+            method,
+            json!({"receiver": "PHID-DREV-open", "type": "restart"})
+        )
+        .await,
+        "Receiver object (of class \"DifferentialRevision\") is not a valid receiver."
+    );
+}
+
+/// A buildable by its monogram, as by its PHID: a message to each of its
+/// builds.
+async fn send_to_buildable_monogram(test_db: &TestDatabase, context: &Context) {
+    let before = messages(test_db).await.len();
+    answer(
+        context,
+        "harbormaster.sendmessage",
+        json!({"receiver": "b1", "type": "restart"}),
+    )
+    .await;
+    let after = messages(test_db).await;
+    assert!(after.len() > before, "{after:?}");
+    assert!(
+        after[before..]
+            .iter()
+            .all(|message| message.contains(" restart ")),
+        "{after:?}"
+    );
 }
 
 async fn send_to_builds(test_db: &TestDatabase, context: &Context) {
@@ -641,5 +669,6 @@ async fn harbormaster_writes() {
     send_to_targets(&test_db, &context).await;
     send_to_builds(&test_db, &context).await;
     artifacts(&test_db, &context).await;
+    send_to_buildable_monogram(&test_db, &context).await;
     test_db.drop_databases().await;
 }
