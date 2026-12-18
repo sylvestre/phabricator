@@ -217,6 +217,8 @@ async fn edit<S: WebState>(
                         class: "Exception",
                         message: format!("Invalid action '{action}'!"),
                         controller: crate::system::policy::controller(),
+                        // The dialog's root ID, made first.
+                        node_ids: 1,
                     },
                 )));
             }

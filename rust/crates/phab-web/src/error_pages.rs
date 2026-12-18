@@ -65,6 +65,9 @@ pub struct Unhandled {
     pub(crate) class: &'static str,
     pub(crate) message: String,
     pub(crate) controller: Controller,
+    /// The node IDs (`celerity_generate_unique_node_id()`) the controller
+    /// made before it raised the exception, which the page's IDs follow.
+    pub(crate) node_ids: usize,
 }
 
 impl Unhandled {
@@ -75,6 +78,7 @@ impl Unhandled {
             class: "AphrontQueryException",
             message: format!("#1048: Column '{column}' cannot be null"),
             controller,
+            node_ids: 0,
         }))
     }
 }
@@ -664,6 +668,7 @@ async fn draw_for<S: WebState>(
                 exception.class,
                 &exception.message,
             ),
+            exception.node_ids,
         )
         .await;
     }
@@ -766,6 +771,7 @@ async fn invalid_csrf<S: WebState>(
         viewer,
         kind,
         (controller, "AphrontMalformedRequestException", &message),
+        0,
     )
     .await
 }
@@ -776,13 +782,15 @@ async fn invalid_csrf<S: WebState>(
 /// a workflow request the exception's dialog with a "Close" button, and
 /// a page the dialog under the controller's crumbs, with a 500 status
 /// (`PhabricatorDefaultRequestExceptionHandler`). Pages without a
-/// controller go to PHP.
+/// controller go to PHP. The page's node IDs follow the `node_ids` the
+/// controller made before.
 async fn exception_page<S: WebState>(
     state: &S,
     (headers, request): (&HeaderMap, &crate::login::request::LoginRequest),
     viewer: &WebUser,
     kind: RequestKind,
     (controller, class, message): (Option<&Controller>, &str, &str),
+    node_ids: usize,
 ) -> Result<Response, PageError> {
     if state.config().truthy("phabricator.developer-mode") {
         return Err(PageError::Fallback(
@@ -817,6 +825,9 @@ async fn exception_page<S: WebState>(
     };
     if kind == (RequestKind::Ajax { workflow: true }) {
         let mut resources = crate::workflow::resources(state, viewer, request).await?;
+        for _ in 0..node_ids {
+            resources.unique_id();
+        }
         for name in required {
             resources.require(name);
         }
@@ -831,6 +842,9 @@ async fn exception_page<S: WebState>(
     let block =
         crate::hovercard::metadata_block(request.str("__metablock__").map(str::to_owned).as_ref())?;
     let mut resources = Resources::new(block);
+    for _ in 0..node_ids {
+        resources.unique_id();
+    }
     for name in required {
         resources.require(name);
     }
