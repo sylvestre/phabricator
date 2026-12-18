@@ -408,11 +408,12 @@ pub(crate) async fn create_form<S: WebState>(
 
 /// `buildEditFormActions()` of an engine (`engine_key`) whose objects edit
 /// at `edit_base` (`/differential/revision/edit/`): `manage` is the
-/// identifier of the form, for viewers who can manage it.
+/// identifier of the form, for viewers who can manage it; `id` is the
+/// object's, `None` on create forms.
 pub(crate) fn form_actions(
     engine_key: &str,
     edit_base: &str,
-    id: i64,
+    id: Option<i64>,
     manage: Option<&str>,
 ) -> Vec<Action> {
     let edit_configuration = match manage {
@@ -453,7 +454,10 @@ pub(crate) fn form_actions(
             icon: Some("fa-book".to_owned()),
             ..Action::link(
                 "Using HTTP Parameters",
-                format!("{edit_base}{id}/parameters/"),
+                match id {
+                    Some(id) => format!("{edit_base}{id}/parameters/"),
+                    None => format!("{edit_base}parameters/"),
+                },
             )
         },
         Action {
@@ -532,7 +536,7 @@ pub(crate) async fn render<S: WebState>(
         &form_actions(
             "differential.revision",
             "/differential/revision/edit/",
-            id,
+            Some(id),
             manage.as_deref(),
         ),
     );

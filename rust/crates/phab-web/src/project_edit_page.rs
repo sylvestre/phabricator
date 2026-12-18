@@ -280,7 +280,7 @@ pub(crate) async fn render<S: WebState>(
         &crate::revision_edit_page::form_actions(
             "projects.project",
             "/project/edit/",
-            id,
+            Some(id),
             manage.as_deref(),
         ),
     );

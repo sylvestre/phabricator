@@ -20,8 +20,13 @@
 //! engines whose create policy isn't the application's or the users'), the
 //! refusals of workflow requests, invalid CSRF tokens, forms of the form
 //! engine configured in the database, view policy changes, preambles
-//! which may mention objects or embed files, PHP's validation errors and
-//! forms PHP would read otherwise.
+//! which may mention objects or embed files, PHP's validation errors in
+//! the modern style and forms PHP would read otherwise.
+//!
+//! In the Phabricator style, the form of a form is PHP's page byte for
+//! byte ([`render_phabricator()`]), and a name left empty (PHP's only
+//! validation error there) shows it again with the posted values and the
+//! error, nothing written.
 
 use std::sync::Arc;
 
@@ -40,7 +45,8 @@ use crate::error::PageError;
 use crate::login::request::LoginRequest;
 use crate::phui::form::Control;
 use crate::phui::views::{self, Crumb, LazyHtml};
-use crate::phui::{Attrs, Resources, TagView, phutil_tag};
+use crate::phui::{Attrs, Resources, TagView, edit_page, phutil_tag};
+use crate::policy_control::Policies;
 use crate::project_edit::{self, PolicyField};
 use crate::response::Page;
 use crate::shell::Shell;
@@ -1317,6 +1323,22 @@ async fn edit_page<S: WebState>(
         if uri.query().is_some_and(|query| !query.is_empty()) {
             return Err(PageError::Fallback("edit forms with parameters"));
         }
+        if Style::from_headers(request.headers()) == Style::Phabricator {
+            let shown = Shown {
+                name: Some(form.name.clone()).filter(|name| form.id.is_some() || !name.is_empty()),
+                preamble: preamble.unwrap_or_default(),
+                view_policy: form.view_policy.clone(),
+                errors: Vec::new(),
+            };
+            return render_phabricator(
+                state,
+                viewer,
+                (&request, uri.path()),
+                (engine, &form),
+                shown,
+            )
+            .await;
+        }
         let (title, submit, cancel) = match form.id {
             None => (
                 "Create New Form".to_owned(),
@@ -1347,7 +1369,151 @@ async fn edit_page<S: WebState>(
         })
         .into_response());
     }
-    edit_post(state, viewer, (engine, &form, preamble), request).await
+    edit_post(state, viewer, (engine, &form, preamble), (request, &uri)).await
+}
+
+/// The error of an empty form name (`newRequiredError()` of
+/// `PhabricatorEditEngineNameTransaction`).
+const NAME_REQUIRED: &str = "Form name is required.";
+
+/// What the form of a form shows in the Phabricator style: the form's
+/// values, or those posted with PHP's validation errors.
+struct Shown {
+    /// `None` for a new form's (no `value` attribute).
+    name: Option<String>,
+    preamble: String,
+    view_policy: String,
+    /// The errors of the name, the only field PHP may refuse here.
+    errors: Vec<String>,
+}
+
+/// The form of the forms in the Phabricator style
+/// (`buildEditResponse()` of `PhabricatorEditEngineConfigurationEditEngine`,
+/// which is configurable): the name, the preamble and the view policy,
+/// under the engine's crumbs and the form's ("Form N" and "Edit", or
+/// "Create Form").
+#[expect(
+    clippy::too_many_lines,
+    reason = "the engine's fields, in the order PHP renders them"
+)]
+async fn render_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (request, path): (&LoginRequest, &str),
+    (engine, form): (&Engine, &Form),
+    shown: Shown,
+) -> Result<Response, PageError> {
+    let Shown {
+        name,
+        preamble,
+        view_policy,
+        errors,
+    } = shown;
+    let config_engine = ENGINES
+        .iter()
+        .find(|engine| engine.key == CONFIG_ENGINE)
+        .ok_or(PageError::Fallback("an edit engine not ported"))?;
+    // The configuration of the form of forms is the builtin one (the
+    // configured ones are PHP's): its edit policy is the Transactions
+    // application's.
+    let can_manage = can_edit(state, viewer, config_engine).await?;
+    let edit_base = format!("/transactions/editengine/{}/edit/", engine.key);
+    let configure = crate::revision_edit_page::form_actions(
+        CONFIG_ENGINE,
+        &edit_base,
+        form.id,
+        can_manage.then_some("default"),
+    );
+    let mut crumbs = crumbs(engine);
+    let (title, submit, cancel, policy_uri) = match (form.id, &form.phid) {
+        (Some(id), Some(phid)) => {
+            let view = view_uri(engine, &id.to_string());
+            crumbs.push(Crumb {
+                name: format!("Form {id}"),
+                href: Some(view.clone()),
+                icon: None,
+            });
+            crumbs.push(Crumb {
+                name: "Edit".to_owned(),
+                href: None,
+                icon: None,
+            });
+            (
+                format!("Edit Form {id}: {}", form.display_name()),
+                "Save Changes",
+                view,
+                format!("/policy/edit/object/{phid}/"),
+            )
+        }
+        (None, _) => {
+            crumbs.push(Crumb {
+                name: "Create Form".to_owned(),
+                href: None,
+                icon: None,
+            });
+            (
+                "Create Form".to_owned(),
+                "Create New Form",
+                format!("/transactions/editengine/{}/", engine.key),
+                "/policy/edit/type/FORM/".to_owned(),
+            )
+        }
+        (Some(_), None) => return Err(PageError::Fallback("forms without a PHID")),
+    };
+    let policies = Policies::load(state, viewer, &[view_policy.as_str()], &[]).await?;
+    let groups = policies.groups("view", &view_policy)?;
+    let chunk_threshold = phab_app_files::storage::Engines::from_config(state.config())
+        .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
+        .chunk_threshold();
+    let short = if errors.is_empty() {
+        None
+    } else {
+        Some("Required")
+    };
+    let controls = vec![
+        edit_page::with_error(
+            Control::EditText {
+                label: "Name".to_owned(),
+                name: "name".to_owned(),
+                value: name,
+                required: false,
+                caption: None,
+            },
+            short,
+        ),
+        Control::Remarkup {
+            label: "Preamble".to_owned(),
+            name: "preamble".to_owned(),
+            value: preamble,
+            required: false,
+            chunk_threshold,
+        },
+        Control::Policy {
+            label: "Visible To".to_owned(),
+            name: "policy.view".to_owned(),
+            value: view_policy,
+            capability: "view".to_owned(),
+            groups,
+            edit_uri: policy_uri,
+        },
+        Control::SubmitCancel {
+            value: submit.to_owned(),
+            cancel_uri: cancel,
+        },
+    ];
+    let edit = edit_page::EditPage {
+        title,
+        application: &crate::transactions::TRANSACTIONS_DIALOG,
+        required: &[],
+        crumbs,
+        application_menu: Vec::new(),
+        configure: Some(configure),
+        action: path.to_owned(),
+        hidden: Vec::new(),
+        controls,
+        errors,
+    };
+    edit_page::render(state, viewer, request.headers(), edit).await
 }
 
 /// The post of the form of the forms: the name, the preamble and an
@@ -1356,18 +1522,14 @@ async fn edit_post<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (engine, form, preamble): (&Engine, &Form, Option<String>),
-    request: LoginRequest,
+    (request, uri): (LoginRequest, &Uri),
 ) -> Result<Response, PageError> {
     check_post(state, viewer, &request, engine)?;
     if !request.bool("editEngine") {
         // PHP shows the form again.
         return Err(PageError::Fallback("posts which aren't edit form posts"));
     }
-    let refused = PageError::Fallback("edits PHP refuses");
     let name = request.str("name").unwrap_or_default().to_owned();
-    if name.is_empty() {
-        return Err(refused);
-    }
     let Some(posted_preamble) = request.str("preamble").map(str::to_owned) else {
         return Err(PageError::Fallback("form posts without every field"));
     };
@@ -1383,6 +1545,22 @@ async fn edit_post<S: WebState>(
     }
     if request.str("policy.view") != Some(form.view_policy.as_str()) {
         return Err(PageError::Fallback("policy changes"));
+    }
+    if name.is_empty() {
+        // `PhabricatorEditEngineNameTransaction`'s only error.
+        if Style::from_headers(request.headers()) != Style::Phabricator {
+            return Err(PageError::Fallback("edits PHP refuses"));
+        }
+        let shown = Shown {
+            name: Some(name),
+            preamble: posted_preamble,
+            view_policy: form.view_policy.clone(),
+            errors: vec![NAME_REQUIRED.to_owned()],
+        };
+        let path = uri.path();
+        let response =
+            render_phabricator(state, viewer, (&request, path), (engine, form), shown).await?;
+        return Ok(crate::style::unwritten(response));
     }
     let create = form.id.is_none();
     // `core.default`: a posted value the form started with.

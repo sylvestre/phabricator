@@ -47,6 +47,7 @@ use crate::response::Page;
 use crate::revision_edit::{self, Token, TokenField};
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{actions, project_edit, web_edit};
 
@@ -305,6 +306,12 @@ pub(crate) async fn edit<S: WebState>(
     let (id, commit) = visible(state, &viewer, &id).await?;
     let current = current_lists(state, &commit).await?;
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if !request.is_post() && Style::from_headers(request.headers()) == Style::Phabricator {
+        if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
+            return Err(PageError::Fallback(reason));
+        }
+        return render_phabricator(state, &viewer, (&request, uri.path()), &commit, current).await;
+    }
     if !request.is_post() {
         let page = page(
             state,
@@ -344,6 +351,86 @@ pub(crate) async fn edit<S: WebState>(
     let mut request = request;
     request.set_submit_cookie(state.config(), ENGINE_KEY, state.now());
     Ok(request.redirect(state.config(), &commit.uri()))
+}
+
+/// The datasources of the tokenizers of [`LISTS`] and their placeholders.
+const DATASOURCES: [(&str, &str); 3] = [
+    (
+        "DiffusionAuditorDatasource",
+        "Type a user, project or package name...",
+    ),
+    ("PhabricatorProjectDatasource", "Type a project name..."),
+    (
+        "PhabricatorMetaMTAMailableDatasource",
+        "Type a user, project, package, or mailing list name...",
+    ),
+];
+
+/// The form of `DiffusionCommitEditEngine` in the Phabricator style
+/// (`buildEditResponse()`, an engine which isn't configurable): the
+/// auditors, tags and subscribers, under the Diffusion, commit and "Edit"
+/// crumbs.
+async fn render_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (request, path): (&LoginRequest, &str),
+    commit: &Commit,
+    lists: Lists,
+) -> Result<Response, PageError> {
+    use crate::phui::edit_page::{self, EditPage};
+    use crate::phui::form::Control;
+    use crate::phui::views::Crumb;
+
+    let mut controls = Vec::new();
+    for (((key, _, label, _), (datasource, placeholder)), (values, initial)) in
+        LISTS.iter().zip(DATASOURCES).zip(lists)
+    {
+        let tokens = crate::revision_edit_page::tokens(state, viewer, &values).await?;
+        controls.push(Control::EditTokenizer {
+            label: (*label).to_owned(),
+            name: (*key).to_owned(),
+            datasource: datasource.to_owned(),
+            placeholder: placeholder.to_owned(),
+            tokens,
+            limit: None,
+            initial,
+        });
+    }
+    controls.push(Control::SubmitCancel {
+        value: "Save Changes".to_owned(),
+        cancel_uri: commit.uri(),
+    });
+    let diffusion = &super::search::DIFFUSION;
+    let name = commit.name();
+    let edit = EditPage {
+        title: format!("Edit Commit: {name}"),
+        application: diffusion,
+        required: &[],
+        crumbs: vec![
+            Crumb {
+                name: diffusion.name.to_owned(),
+                href: Some("/diffusion/".to_owned()),
+                icon: Some(diffusion.icon.to_owned()),
+            },
+            Crumb {
+                name,
+                href: Some(commit.uri()),
+                icon: None,
+            },
+            Crumb {
+                name: "Edit".to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        application_menu: Vec::new(),
+        configure: None,
+        action: path.to_owned(),
+        hidden: Vec::new(),
+        controls,
+        errors: Vec::new(),
+    };
+    edit_page::render(state, viewer, request.headers(), edit).await
 }
 
 #[cfg(test)]

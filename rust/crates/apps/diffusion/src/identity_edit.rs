@@ -89,6 +89,24 @@ fn email_address(name: &str) -> Option<String> {
     (address.len() <= EMAIL_BYTES).then_some(address)
 }
 
+/// Whether `phid` is a user's, which `PhabricatorPeopleQuery` finds
+/// (disabled users included).
+///
+/// # Errors
+///
+/// The database's.
+pub async fn is_user(database: &phab_db::Database, phid: &str) -> Result<bool, phab_db::DbError> {
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE phid = ?",
+        database.table("user", "user")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await?
+        .is_some())
+}
+
 /// Assigns identity `id` to `assignee` (a user PHID, [`UNASSIGNED`], or
 /// none to clear the assignment) as the actor, with the content source
 /// `source`.
@@ -114,19 +132,10 @@ pub async fn assign(
     let has_effect = old != new;
     let database = &request.context.database;
     // `validateTransactions()`: `PhabricatorPeopleQuery` finds any user.
-    if let Some(phid) = new.as_deref().filter(|phid| *phid != UNASSIGNED) {
-        let sql = format!(
-            "SELECT 1 FROM {} WHERE phid = ?",
-            database.table("user", "user")
-        );
-        if phab_db::sqlx::query(&sql)
-            .bind(phid)
-            .fetch_optional(database.pool())
-            .await?
-            .is_none()
-        {
-            return Err(unsupported("assignees who are not users"));
-        }
+    if let Some(phid) = new.as_deref().filter(|phid| *phid != UNASSIGNED)
+        && !is_user(database, phid).await?
+    {
+        return Err(unsupported("assignees who are not users"));
     }
     let (planned, manual) = if has_effect {
         let planned = Planned::new(IDENTITY, ASSIGN, (json!(old), json!(new)));
