@@ -700,13 +700,13 @@ async fn phabricator_form<S: WebState>(
             (values, lists, None)
         }
         Some((values, errors)) => {
-            // The form again with the errors: PHP's in the modern style
-            // and as PHP's dialog.
+            // The form again with the errors, or PHP's dialog with them
+            // (a workflow request); in the modern style, PHP's.
             let is_phabricator = Style::from_headers(request.headers()) == Style::Phabricator;
             let icon_missing = values
                 .iter()
                 .any(|(field, value)| field.kind == Kind::Icon && !value.is_string());
-            if !is_phabricator || workflow::is_ajax(request) || icon_missing {
+            if (!is_phabricator && !workflow::is_ajax(request)) || icon_missing {
                 return Err(PageError::Fallback("edits PHP refuses"));
             }
             let shown = values.iter().map(|(_, value)| shown(Some(value))).collect();
@@ -734,6 +734,9 @@ async fn phabricator_form<S: WebState>(
         errors,
     };
     let form = (engine, mode, target.kept());
+    if workflow::is_ajax(request) {
+        return form_page::render_dialog(state, viewer, request, form, action, shown).await;
+    }
     form_page::render(state, viewer, request.headers(), form, action, shown).await
 }
 
@@ -772,6 +775,21 @@ async fn respond<S: WebState>(
             &fields,
             done,
         ));
+    }
+    if workflow::is_ajax(&request) && !workflow::is_form_post(&request) {
+        // A workflow request which doesn't submit the form opens it as
+        // PHP's dialog; new objects would take their values from its
+        // parameters.
+        if workflow::is_quicksand(&request)
+            || request
+                .passthrough_parameters()
+                .iter()
+                .any(|(key, _)| key != "editEngine")
+        {
+            return Err(PageError::Fallback("edit forms with parameters"));
+        }
+        let form = (engine, item, &target, mode);
+        return phabricator_form(state, viewer, form, (&request, uri.path()), &fields, None).await;
     }
     super::writes::in_menu_controller(state, engine, check_post(state, viewer, &request).await)
         .await?;

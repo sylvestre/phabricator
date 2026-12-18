@@ -21,6 +21,8 @@
 //! is written. The other fields lose their "Required" marker, as a
 //! submitted form's fields do.
 
+use std::sync::Arc;
+
 use axum::http::HeaderMap;
 use axum::response::Response;
 use phab_app_dashboard::menu::{self, Mode};
@@ -29,10 +31,11 @@ use super::Engine;
 use super::forms::{Field, Kind};
 use super::writes::{chrome_and_crumbs, navigation_resources};
 use crate::error::PageError;
+use crate::login::request::LoginRequest;
 use crate::phui::Resources;
 use crate::phui::form::{Control, Token};
 use crate::phui::page::{self, Chrome};
-use crate::phui::views::{Crumb, Header, ObjectBox};
+use crate::phui::views::{Crumb, Dialog, Header, LazyHtml, ObjectBox};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -89,8 +92,9 @@ pub(super) fn datasource(kind: Kind) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// The controls of the fields, in order.
-fn controls(shown: &Shown<'_>, submit: &str, cancel: &str) -> Vec<Control> {
+/// The controls of the fields, in order, then the buttons (none in the
+/// dialog, whose buttons are its own).
+fn controls(shown: &Shown<'_>, buttons: Option<(&str, &str)>) -> Vec<Control> {
     let mut controls = Vec::new();
     if let Some(text) = shown.instructions {
         controls.push(Control::Instructions(format!(
@@ -172,11 +176,64 @@ fn controls(shown: &Shown<'_>, submit: &str, cancel: &str) -> Vec<Control> {
             None => control,
         });
     }
-    controls.push(Control::SubmitCancel {
-        value: submit.to_owned(),
-        cancel_uri: cancel.to_owned(),
-    });
+    if let Some((submit, cancel)) = buttons {
+        controls.push(Control::SubmitCancel {
+            value: submit.to_owned(),
+            cancel_uri: cancel.to_owned(),
+        });
+    }
     controls
+}
+
+/// The title and submit button of the form.
+fn title_and_submit(kept: &Kept<'_>) -> (String, &'static str) {
+    match kept {
+        Kept::New => ("Edit Menu Item".to_owned(), "Create Menu Item"),
+        Kept::Builtin => ("Edit Menu Item".to_owned(), "Save Changes"),
+        Kept::Edit(name) => (format!("Edit Menu Item: {name}"), "Save Changes"),
+    }
+}
+
+/// The form as PHP's dialog, to a workflow request (`isAjax()`): the
+/// form's layout (its `editEngine` input, then the fields) in a full
+/// width dialog posting to `action`, with the errors above it.
+pub(super) async fn render_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    (engine, mode, kept): (&Engine, Option<Mode>, Kept<'_>),
+    action: &str,
+    shown: Shown<'_>,
+) -> Result<Response, PageError> {
+    let done = engine.configure_uri(mode);
+    let (title, submit) = title_and_submit(&kept);
+    let items = engine.load_items(state, Mode::Combined).await?;
+    let resources = crate::workflow::resources(state, viewer, request).await?;
+    let resources = navigation_resources(resources, engine, &items);
+    let mut controls = vec![Control::Html(
+        r#"<input type="hidden" name="editEngine" value="true" />"#.to_owned(),
+    )];
+    controls.extend(self::controls(&shown, None));
+    let user_name = viewer.user.user_name.clone();
+    let dialog = Dialog {
+        title,
+        submit_uri: Some(action.to_owned()),
+        width_full: true,
+        errors: shown
+            .errors
+            .into_iter()
+            .flatten()
+            .map(|(_, _, message)| message)
+            .collect(),
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            crate::phui::form::layout_view(resources, &user_name, &controls)
+        }))),
+        submit: Some(submit.to_owned()),
+        cancel_uri: done,
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
+    crate::workflow::dialog_in(state, viewer, request, resources, &dialog)
 }
 
 /// The page of the form of an item of `engine`, posting to `action`.
@@ -190,11 +247,7 @@ pub(super) async fn render<S: WebState>(
 ) -> Result<Response, PageError> {
     let (application, mut crumbs) = chrome_and_crumbs(engine)?;
     let done = engine.configure_uri(mode);
-    let (title, submit) = match kept {
-        Kept::New => ("Edit Menu Item".to_owned(), "Create Menu Item"),
-        Kept::Builtin => ("Edit Menu Item".to_owned(), "Save Changes"),
-        Kept::Edit(name) => (format!("Edit Menu Item: {name}"), "Save Changes"),
-    };
+    let (title, submit) = title_and_submit(&kept);
     if matches!(kept, Kept::Edit(_)) {
         crumbs.push(Crumb {
             name: "Edit Menu Item".to_owned(),
@@ -216,7 +269,7 @@ pub(super) async fn render<S: WebState>(
     let items = engine.load_items(state, Mode::Combined).await?;
     let mut resources = navigation_resources(Resources::new(0), engine, &items);
     let chrome = Chrome::load(state, viewer, headers).await?;
-    let controls = controls(&shown, submit, &done);
+    let controls = controls(&shown, Some((submit, &done)));
     let mut form_box = ObjectBox::new();
     form_box.header = Some(Header::new(title.clone()));
     form_box.background = Some("phui-box-white-config".to_owned());
