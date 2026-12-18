@@ -19,7 +19,14 @@
 //! Left to PHP (`421`, before writing): repositories the viewer can't edit
 //! (PHP raises a policy exception), workflow (Ajax) requests, invalid
 //! CSRF tokens, read-only installs, and every edit the editors leave to
-//! PHP (cluster repositories, URIs `PhutilURI` may read differently...).
+//! PHP (cluster repositories, URIs `PhutilURI` may read differently,
+//! several validation errors...).
+//!
+//! In the Phabricator style, the URI form is PHP's page byte for byte
+//! ([`render_uri_form()`]), and a post the URI editor refuses with one
+//! error shows it again with the posted values, the error and the
+//! field's "Invalid", nothing written; in the modern style, PHP shows
+//! those errors.
 
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, Uri};
@@ -86,13 +93,15 @@ async fn require_edit<S: WebState>(
     }
 }
 
-/// Runs `apply` (an editor's entry point) as the viewer with `params`.
-async fn run_editor<S: WebState>(
+/// Runs `apply` (an editor's entry point) as the viewer with `params`:
+/// the messages of PHP's validation errors when it refuses the edit
+/// (nothing is written).
+async fn run_editor_or_refuse<S: WebState>(
     state: &S,
     viewer: &WebUser,
     params: Value,
     method: Editor,
-) -> Result<(), PageError> {
+) -> Result<Result<(), Vec<String>>, PageError> {
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
@@ -110,8 +119,26 @@ async fn run_editor<S: WebState>(
         Editor::Uri => phab_app_diffusion::uri_edit::apply(&request, WEB_SOURCE).await,
         Editor::LookSoon => LookSoon.execute(&request).await,
     };
-    result.map_err(project_edit::method_error)?;
-    Ok(())
+    match result {
+        Ok(_) => Ok(Ok(())),
+        Err(error) => match phab_conduit::edit::validation_messages(&error) {
+            Some(messages) => Ok(Err(messages)),
+            None => Err(project_edit::method_error(error)),
+        },
+    }
+}
+
+/// Runs `apply` (an editor's entry point) as the viewer with `params`;
+/// PHP explains its validation errors.
+async fn run_editor<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    params: Value,
+    method: Editor,
+) -> Result<(), PageError> {
+    run_editor_or_refuse(state, viewer, params, method)
+        .await?
+        .map_err(|_| PageError::Fallback("edits PHP refuses"))
 }
 
 /// The editors the pages run.
@@ -560,11 +587,41 @@ pub(crate) async fn edit_uri<S: WebState>(
                 {"type": "display", "value": display},
             ],
         });
-        run_editor(state, viewer, params, Editor::Uri).await?;
+        if let Err(errors) = run_editor_or_refuse(state, viewer, params, Editor::Uri).await? {
+            if crate::style::Style::from_headers(&post.headers) != crate::style::Style::Phabricator
+            {
+                return Err(PageError::Fallback("edits PHP refuses"));
+            }
+            let form = UriForm {
+                id,
+                uri,
+                io,
+                display,
+                errors,
+            };
+            let response = render_uri_form(state, viewer, (&context, &post), view, form).await?;
+            return Ok(crate::style::unwritten(response));
+        }
         // `newEditResponse()`.
         let mut request = request;
         request.set_submit_cookie(state.config(), "diffusion.uri", state.now());
         return Ok(request.redirect(state.config(), &view));
+    }
+    if crate::style::Style::from_headers(&post.headers) == crate::style::Style::Phabricator {
+        if let Some(reason) = crate::phui::page::unsupported_request(post.uri.query()) {
+            return Err(PageError::Fallback(reason));
+        }
+        if post.uri.query().is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("edit forms with parameters"));
+        }
+        let form = UriForm {
+            id,
+            uri,
+            io,
+            display,
+            errors: Vec::new(),
+        };
+        return render_uri_form(state, viewer, (&context, &post), view, form).await;
     }
     let title = format!("Edit Repository URI {id}");
     let current = post.uri.path_and_query().map_or("/", |path| path.as_str());
@@ -578,4 +635,153 @@ pub(crate) async fn edit_uri<S: WebState>(
         cancel: view,
     })
     .into_response())
+}
+
+/// What the URI form shows in the Phabricator style: the URI's values,
+/// or those posted with PHP's validation errors.
+struct UriForm {
+    id: i64,
+    uri: String,
+    io: String,
+    display: String,
+    errors: Vec<String>,
+}
+
+/// The field of `DiffusionURIEditEngine` whose transaction an error of
+/// `DiffusionURIEditor::validateTransaction()` is about: `io`, `display`
+/// or `uri`.
+fn error_field(message: &str) -> &'static str {
+    if message.starts_with("You can not set this URI to use Observe IO")
+        || (message.starts_with("Value \"") && message.contains("\" is not a valid IO setting"))
+    {
+        "io"
+    } else if message.starts_with("Value \"")
+        && message.contains("\" is not a valid display setting")
+    {
+        "display"
+    } else {
+        "uri"
+    }
+}
+
+/// `getControlInstructions()` of the URI field.
+fn uri_instructions(vcs: &str) -> Option<&'static str> {
+    match vcs {
+        "git" => Some(
+            "Provide the URI of a Git repository. It should usually look like one of these \
+             examples:\n\n| Example Git URIs\n| -----------------------\n| \
+             `git@github.com:example/example.git`\n| `ssh://user@host.com/git/example.git`\n| \
+             `https://example.com/repository.git`",
+        ),
+        "hg" => Some(
+            "Provide the URI of a Mercurial repository. It should usually look like one of \
+             these examples:\n\n| Example Mercurial URIs\n|-----------------------\n| \
+             `ssh://hg@bitbucket.org/example/repository`\n| \
+             `https://bitbucket.org/example/repository`",
+        ),
+        _ => None,
+    }
+}
+
+/// The form of `DiffusionURIEditEngine` in the Phabricator style
+/// (`buildEditResponse()`; the engine isn't configurable): the URI with
+/// its instructions, the I/O and display types, under the Diffusion, "URI
+/// N" and "Edit" crumbs. A submitted form marks each field with the short
+/// message of its error, "Invalid", and the URI loses its "Required".
+async fn render_uri_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (context, post): (&Context, &Post),
+    view: String,
+    form: UriForm,
+) -> Result<Response, PageError> {
+    use crate::phui::edit_page::{self, EditPage, with_error};
+    use crate::phui::form::Control;
+    use crate::phui::views::Crumb;
+
+    let UriForm {
+        id,
+        uri,
+        io,
+        display,
+        errors,
+    } = form;
+    let submitted = !errors.is_empty();
+    let short = |field: &str| {
+        errors
+            .iter()
+            .any(|error| error_field(error) == field)
+            .then_some("Invalid")
+    };
+    let mut controls = Vec::new();
+    if let Some(text) = uri_instructions(&context.repository.vcs) {
+        let html = crate::remarkup::render_instructions(state, &viewer.user.viewer(), &[text])
+            .await?
+            .remove(0);
+        controls.push(Control::Instructions(
+            String::from_utf8_lossy(html.as_bytes()).into_owned(),
+        ));
+    }
+    let select =
+        |label: &str, name: &str, value: String, choices: &[(&str, &str, &str)]| Control::Select {
+            label: label.to_owned(),
+            name: name.to_owned(),
+            value: Some(value),
+            options: choices
+                .iter()
+                .map(|(value, label, text)| ((*value).to_owned(), format!("{label}: {text}")))
+                .collect(),
+        };
+    controls.push(with_error(
+        Control::EditText {
+            label: "URI".to_owned(),
+            name: "uri".to_owned(),
+            value: Some(uri),
+            required: !submitted,
+            caption: None,
+        },
+        short("uri"),
+    ));
+    controls.push(with_error(
+        select("I/O Type", "io", io, &IO_OPTIONS),
+        short("io"),
+    ));
+    controls.push(with_error(
+        select("Display Type", "display", display, &DISPLAY_OPTIONS),
+        short("display"),
+    ));
+    controls.push(Control::SubmitCancel {
+        value: "Save Changes".to_owned(),
+        cancel_uri: view.clone(),
+    });
+    let diffusion = &super::search::DIFFUSION;
+    let edit = EditPage {
+        title: format!("Edit Repository URI {id}"),
+        application: diffusion,
+        required: &["diffusion-repository-css"],
+        crumbs: vec![
+            Crumb {
+                name: diffusion.name.to_owned(),
+                href: Some("/diffusion/".to_owned()),
+                icon: Some(diffusion.icon.to_owned()),
+            },
+            Crumb {
+                name: format!("URI {id}"),
+                href: Some(view),
+                icon: None,
+            },
+            Crumb {
+                name: "Edit".to_owned(),
+                href: None,
+                icon: None,
+            },
+        ],
+        application_menu: Vec::new(),
+        configure: None,
+        action: post.uri.path().to_owned(),
+        hidden: Vec::new(),
+        controls,
+        errors,
+    };
+    edit_page::render(state, viewer, &post.headers, edit).await
 }

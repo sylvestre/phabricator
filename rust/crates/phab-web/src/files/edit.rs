@@ -270,7 +270,7 @@ const RULES: [(&str, &str, &str); 1] = [("subscriptions.subscribers", "Subscribe
 /// `buildEditFormActions()` of an engine which doesn't support form
 /// configurations: the documentation only.
 fn documentation_actions(id: i64) -> Vec<Action> {
-    crate::revision_edit_page::form_actions("files.file", "/file/edit/", id, None)
+    crate::revision_edit_page::form_actions("files.file", "/file/edit/", Some(id), None)
         .into_iter()
         .skip_while(|action| action.name != "Documentation")
         .collect()

@@ -9034,3 +9034,160 @@ async fn invalid_csrf_tokens_get_php_exception_and_write_nothing() {
     assert_ne!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     test_db.drop_databases().await;
 }
+
+/// The form of forms (`PhabricatorEditEngineConfigurationEditEngine`),
+/// with the error PHP shows on it.
+#[tokio::test]
+async fn edit_engine_forms_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
+               builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, \
+               dateModified, isEdit, createOrder, editOrder, subtype) VALUES \
+             (2, 'PHID-FORM-2', 'differential.revision', NULL, 'Edit <Form>', 'users', \
+               '{\"preamble\":\"Read me.\"}', 0, 0, 1, 1, 1, 0, 0, 'default')",
+        )
+        .await;
+    // The forms of revision forms are for the application's editors,
+    // administrators.
+    record_setup_issues(&test_db, "[]", NOW - 10).await;
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/transactions/editengine/differential.revision/edit/2/",
+        &[
+            "<title>Edit Form 2: Edit &lt;Form&gt;</title>",
+            r#"<a href="/transactions/editengine/differential.revision/view/2/" class="phui-crumb-view"><span class="phui-crumb-name"> Form 2</span> </a>"#,
+            r#"<div class="phui-button-text">Configure Form</div>"#,
+            r#"<form class="" action="/transactions/editengine/differential.revision/edit/2/" method="POST">"#,
+            r#"<input type="text" name="name" value="Edit &lt;Form&gt;" id="UQ0_12" />"#,
+            "\nRead me.</textarea>",
+            r"\/policy\/edit\/object\/PHID-FORM-2\/",
+            r#"<button type="submit" name="__submit__">Save Changes</button>"#,
+            r"\/transactions\/editengine\/differential.revision\/edit\/2\/parameters\/",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/transactions/editengine/differential.revision/edit/",
+        &[
+            "<title>Create Form</title>",
+            r#"<input type="text" name="name" id="UQ0_12" />"#,
+            r"\/policy\/edit\/type\/FORM\/",
+            r#"<button type="submit" name="__submit__">Create New Form</button>"#,
+            r"\/transactions\/editengine\/differential.revision\/edit\/parameters\/",
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/transactions/editengine/differential.revision/edit/?name=x",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "edit forms with parameters");
+    // A form renamed to nothing: the form again with PHP's error, nothing
+    // written.
+    let fields = [
+        ("editEngine", "true"),
+        ("name", ""),
+        ("preamble", "Keep <this>."),
+        ("preamble_metadata", "{}"),
+        ("policy.view", "users"),
+    ];
+    let response = post_as_alice(
+        &test_db,
+        "/transactions/editengine/differential.revision/edit/2/",
+        &fields,
+    )
+    .await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for expected in [
+        r#"<div class="phui-info-view-body">Form name is required.</div></div><form class="" action="/transactions/editengine/differential.revision/edit/2/" method="POST">"#,
+        r#">Name<span class="aphront-form-error">Required</span></label>"#,
+        r#"<input type="text" name="name" value="" id="UQ0_12" />"#,
+        "\nKeep &lt;this&gt;.</textarea>",
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT name AS line FROM `{ns}_search`.search_editengineconfiguration"
+        )
+        .await,
+        ["Edit <Form>"]
+    );
+    test_db.drop_databases().await;
+}
+
+/// The URI form of Diffusion (`DiffusionURIEditEngine`), with the errors
+/// PHP shows on it.
+#[tokio::test]
+async fn uri_forms_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_uri (id, phid, repositoryPHID, uri, \
+               ioType, displayType, isDisabled, dateCreated, dateModified) VALUES \
+             (101, 'PHID-RURI-observe', 'PHID-REPO-parity', 'https://example.com/a.git', \
+               'observe', 'default', 0, 1, 1), \
+             (102, 'PHID-RURI-mirror', 'PHID-REPO-parity', 'git@example.com:b.git', \
+               'mirror', 'always', 0, 1, 1)",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/uri/edit/102/",
+        &[
+            "<title>Edit Repository URI 102</title>",
+            r#"<a href="/diffusion/1/uri/view/102/" class="phui-crumb-view"><span class="phui-crumb-name"> URI 102</span> </a>"#,
+            r#"<div class="phui-header-col3"></div>"#,
+            r#"<div class="aphront-form-instructions"><div class="phabricator-remarkup"><p>Provide the URI of a Git repository."#,
+            "<th>Example Git URIs</th>",
+            r#">URI<span class="aphront-form-error aphront-form-required">Required</span></label>"#,
+            r#"<input type="text" name="uri" value="git@example.com:b.git""#,
+            r#"<option selected="selected" value="mirror">Mirror: Push a copy to a remote.</option>"#,
+            r#"<option selected="selected" value="always">Visible: Show as a clone URI.</option>"#,
+        ],
+    )
+    .await;
+    // Observing two remotes: the form again, "Invalid" on the I/O type.
+    let fields = [
+        ("editEngine", "true"),
+        ("uri", "git@example.com:b.git"),
+        ("io", "observe"),
+        ("display", "always"),
+    ];
+    let response = post_as_alice(&test_db, "/diffusion/1/uri/edit/102/", &fields).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for expected in [
+        r#"<div class="phui-info-view-body">You can not set this URI to use Observe IO because another URI"#,
+        r#">I/O Type<span class="aphront-form-error">Invalid</span></label>"#,
+        r#"<label class="aphront-form-label" for="UQ0_0">URI</label>"#,
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT ioType AS line FROM `{ns}_repository`.repository_uri WHERE id = 102"
+        )
+        .await,
+        ["mirror"]
+    );
+    test_db.drop_databases().await;
+}
