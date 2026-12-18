@@ -7,12 +7,15 @@
 //! navigation, but building it required the navigation's resources.
 //!
 //! The fields are the item type's (`buildEditEngineFields()`): text
-//! inputs, the icon of links, the motivator's source and the divider's
-//! and motivator's instructions. Types with datasource fields
-//! (dashboards, projects, applications) are left to PHP.
+//! inputs, the icon of links, the motivator's source, the divider's and
+//! motivator's instructions, and the tokenizers of the dashboard, project
+//! and application items (`PhabricatorDatasourceEditField` with a single
+//! value: `AphrontFormTokenizerControl` with a limit of 1, its tokens
+//! from the handles and its initial value sent back as `<key>.initial[]`).
 //!
 //! A post PHP refuses (a link or label without a name, a link without a
-//! URI or with one PHP doesn't take) shows the form again with the posted
+//! URI or with one PHP doesn't take, an item without its dashboard,
+//! project or application, or with one the viewer can't see) shows the form again with the posted
 //! values, the errors above the form and each field's short message
 //! ("Required", "Invalid"), as `setValidationException()` does; nothing
 //! is written. The other fields lose their "Required" marker, as a
@@ -27,7 +30,7 @@ use super::forms::{Field, Kind};
 use super::writes::{chrome_and_crumbs, navigation_resources};
 use crate::error::PageError;
 use crate::phui::Resources;
-use crate::phui::form::Control;
+use crate::phui::form::{Control, Token};
 use crate::phui::page::{self, Chrome};
 use crate::phui::views::{Crumb, Header, ObjectBox};
 use crate::state::WebState;
@@ -54,21 +57,36 @@ pub(super) enum Kept<'a> {
     Edit(&'a str),
 }
 
-/// What the form shows: the fields with their values (`None` for null),
-/// the instructions, and, once posted, the errors (field key, short
-/// message, message).
+/// The tokenizer of a datasource field: its tokens (`renderTokens()` of
+/// its value) and its initial value.
+pub(super) struct Tokenizer {
+    pub(super) tokens: Vec<Token>,
+    pub(super) initial: Vec<String>,
+}
+
+/// What the form shows: the fields with their values (`None` for null)
+/// and the tokenizers of the datasource fields, the instructions, and,
+/// once posted, the errors (field key, short message, message).
 pub(super) struct Shown<'a> {
     pub(super) fields: &'a [Field],
     pub(super) values: Vec<Option<String>>,
+    pub(super) tokenizers: Vec<Option<Tokenizer>>,
     pub(super) instructions: Option<&'static str>,
     pub(super) errors: Option<Vec<(&'static str, &'static str, String)>>,
 }
 
-/// Whether the Phabricator form can show these fields: no datasource.
-pub(super) fn can_show(fields: &[Field]) -> bool {
-    fields
-        .iter()
-        .all(|field| matches!(field.kind, Kind::Text | Kind::Icon | Kind::Select))
+/// The datasource class and placeholder of a datasource field
+/// (`getPlaceholderText()`).
+pub(super) fn datasource(kind: Kind) -> Option<(&'static str, &'static str)> {
+    match kind {
+        Kind::Dashboard => Some(("PhabricatorDashboardDatasource", "Type a dashboard name...")),
+        Kind::Project => Some(("PhabricatorProjectDatasource", "Type a project name...")),
+        Kind::Application => Some((
+            "PhabricatorApplicationDatasource",
+            "Type an application name...",
+        )),
+        Kind::Text | Kind::Icon | Kind::Select => None,
+    }
 }
 
 /// The controls of the fields, in order.
@@ -81,7 +99,7 @@ fn controls(shown: &Shown<'_>, submit: &str, cancel: &str) -> Vec<Control> {
         )));
     }
     let submitted = shown.errors.is_some();
-    for (field, value) in shown.fields.iter().zip(&shown.values) {
+    for (index, (field, value)) in shown.fields.iter().zip(&shown.values).enumerate() {
         let control = match field.kind {
             Kind::Text => match field.placeholder {
                 Some(placeholder) => Control::Text {
@@ -122,7 +140,27 @@ fn controls(shown: &Shown<'_>, submit: &str, cancel: &str) -> Vec<Control> {
                     .map(|(key, label)| ((*key).to_owned(), (*label).to_owned()))
                     .collect(),
             },
-            Kind::Dashboard | Kind::Project | Kind::Application => continue,
+            Kind::Dashboard | Kind::Project | Kind::Application => {
+                let (Some((datasource, placeholder)), Some(Some(tokenizer))) =
+                    (datasource(field.kind), shown.tokenizers.get(index))
+                else {
+                    continue;
+                };
+                let control = Control::EditTokenizer {
+                    label: field.label.to_owned(),
+                    name: field.key.to_owned(),
+                    datasource: datasource.to_owned(),
+                    placeholder: placeholder.to_owned(),
+                    tokens: tokenizer.tokens.clone(),
+                    limit: Some(1),
+                    initial: tokenizer.initial.clone(),
+                };
+                if field.required && !submitted {
+                    Control::Required(Box::new(control))
+                } else {
+                    control
+                }
+            }
         };
         let short = shown
             .errors
