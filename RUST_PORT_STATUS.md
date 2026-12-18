@@ -5623,3 +5623,10 @@ Verification on cebu, fresh copies from `/tmp/parity-dumps/cebu-20261216.sql`, b
 - Left to PHP as before: the step form (`HarbormasterStepEditController`, not an edit engine), new URIs, identities and plans, edit actions, query strings on the forms, the forms of viewers who can't edit (the policy pages), and the other cases each module lists.
 
 New scenarios: `editengine-forms` (+3: a form renamed to nothing, a files form and a saved form without a name), `diffusion-admin` (+3: an unknown display type, two errors, a URI with markup which `PhutilURI` may read differently), `identity-edit` (+1, with an initial value), `harbormaster-edit-forms` (+2: a plan renamed to nothing, with and without a tag and a subscriber). Tests: `tests/styles.rs` (`edit_engine_forms_…`, `uri_forms_…`, `identity_commit_and_plan_forms_render_in_the_phabricator_style`).
+
+Verification on cebu, from `/tmp/parity-dumps/cebu-20261216.sql`, binary at the branch's code commits:
+
+- Targeted corpora (`editengine*`, `diffusion-admin`, `commit-edit`, `identity-edit`, `harbormaster-edit-forms`, `harbormaster-forms`): 93 / 32 / 0 (125 scenarios) before, 106 / 28 / 0 (134) after; every new scenario is Rust's except the two left to PHP on purpose, and the pages of the error forms are compared with PHP's.
+- Full run on three fresh copies (`fab80`–`fab82`): writes 921 / 84 / 0 (1005 scenarios), web-writes 1285 / 318 / 0 (1603), verdicts == scenarios (1272 / 322 / 0 of 1594 at `fabrique-20261217.1`).
+- page-compare in the Phabricator style on a fresh copy: alice 799 same / 14 PHP / 4 DIFFERENT, admin 849 / 32 / 4 (D9115's 4), from 798 / 15 / 4 and 847 / 34 / 4. The GET forms (revision, Files and project forms of forms, new and saved; URIs 101 and 102 of R2; commit 101; identities 1 and 4; plan 1), also seeded with auditors, tags, subscribers and an assignee, are PHP's byte for byte as admin and alice.
+- Workspace tests with MySQL (205 test binaries ok), `cargo clippy --workspace --all-targets --all-features -D warnings`, `cargo +nightly fmt --check`, nginx routing (0 non-ok).
