@@ -479,6 +479,17 @@ def fallback_reason(headers):
 OWN_PHID = re.compile(r"^\(\d+,(?:_binary )?'(?=PHID-)")
 
 
+MAIL_CC = re.compile(r'(\\"(?:mailCC|feedNotify)PHIDs\\":\[|'
+                     r'\\"key\\":\\"subscriber\\",\\"value\\":\[)'
+                     r'([^\]]*)(\])')
+
+
+def sorted_phid_list(match):
+    """Sorts the items of a JSON list of PHIDs matched by MAIL_CC."""
+    items = [item for item in match.group(2).split(",") if item]
+    return match.group(1) + ",".join(sorted(items)) + match.group(3)
+
+
 def row_order(change):
     """Sorts rows by table, then by their numeric ID when they start with
     one."""
@@ -544,6 +555,14 @@ def normalize(changes, known, started, finished):
         if table == "phabricator_herald.herald_transcript":
             # The machine which evaluated the rules.
             values = HOST.sub(r"\1'<host>'", values)
+        if table == "phabricator_worker.worker_taskdata":
+            # PHP lists the CCs in the order of their subscriber edges'
+            # `dateCreated`, which is its `time()` at each edge write: the
+            # actor's implicit CC and Herald's subscriber swap places when
+            # the edit crosses a second. Rust writes them in one second. The
+            # same lists are in the feed notifications and the mail stamps
+            # (`subscriber`).
+            values = MAIL_CC.sub(sorted_phid_list, values)
         normalized.add((table, values))
     return normalized
 
