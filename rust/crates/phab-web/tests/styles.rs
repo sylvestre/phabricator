@@ -7427,8 +7427,34 @@ async fn dashboard_forms_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// The panel type chooser: PHP's dialog as a page, each type linking to
+/// the request's URI with its `panelType`.
+#[tokio::test]
+async fn panel_type_chooser_renders_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_dashboards(&test_db).await;
+    assert_page_contains(
+        &test_db,
+        "/dashboard/panel/edit/?contextPHID=PHID-DSHB-team&panelType=nope",
+        &[
+            "<title>Choose Panel Type</title>",
+            r#"href="/dashboard/panel/edit/?contextPHID=PHID-DSHB-team&amp;panelType=query""#,
+            "Use tabs to switch between several other panels.",
+            r#"href="/dashboard/view/1/""#,
+        ],
+    )
+    .await;
+    test_db.drop_databases().await;
+}
+
 /// The menu item forms of a portal, and the errors PHP shows on them.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each form of one fixture, and its errors"
+)]
 async fn menu_item_forms_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -7455,17 +7481,17 @@ async fn menu_item_forms_render_in_the_phabricator_style() {
         &[r#"<div class="aphront-form-instructions"><div class="phabricator-remarkup"><p>This is a visual divider"#],
     )
     .await;
-    // Dashboards are chosen with a tokenizer: PHP's form.
-    let response = get(
+    // Dashboards are chosen with a tokenizer of one token.
+    assert_page_contains(
         &test_db,
         "/portal/view/1/new/global/dashboard/",
-        Some(ALICE),
+        &[
+            r#">Dashboard<span class="aphront-form-error aphront-form-required">Required</span></label>"#,
+            r"&quot;src&quot;:&quot;\/typeahead\/class\/PhabricatorDashboardDatasource\/&quot;,&quot;value&quot;:[],&quot;icons&quot;:[],&quot;types&quot;:[],&quot;colors&quot;:[],&quot;availabilityColors&quot;:[],&quot;limit&quot;:1,&quot;username&quot;:&quot;alice&quot;,&quot;placeholder&quot;:&quot;Type a dashboard name...&quot;,&quot;browseURI&quot;:&quot;\/typeahead\/browse\/PhabricatorDashboardDatasource\/&quot;,&quot;disabled&quot;:null",
+            r#"<input name="dashboardPHID" class="jx-tokenizer-input""#,
+        ],
     )
     .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "menu item forms with datasources"
-    );
 
     // A link without a name, to a URI PHP doesn't take: both errors, the
     // posted values, no "Required" on the other fields.
@@ -7499,6 +7525,79 @@ async fn menu_item_forms_render_in_the_phabricator_style() {
     )
     .await;
     assert_eq!(items, ["0"]);
+
+    // A dashboard item without a dashboard, then with one which doesn't
+    // exist: PHP's errors, the posted tokens and initial value.
+    let fields = [
+        ("__csrf__", token.as_str()),
+        ("__form__", "1"),
+        ("editEngine", "true"),
+        ("name", "Mine"),
+    ];
+    let response = post(
+        &test_db,
+        "/portal/view/1/new/global/dashboard/",
+        &fields,
+        None,
+    )
+    .await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for expected in [
+        r#"<div class="phui-info-view-body">You must choose a dashboard.</div>"#,
+        r#">Dashboard<span class="aphront-form-error">Required</span></label>"#,
+        r#"<input type="text" name="name" value="Mine""#,
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    let fields = [
+        ("__csrf__", token.as_str()),
+        ("__form__", "1"),
+        ("editEngine", "true"),
+        ("dashboardPHID[]", "PHID-DSHB-nope"),
+        ("dashboardPHID.initial[]", "PHID-DSHB-team"),
+        ("name", ""),
+    ];
+    let response = post(
+        &test_db,
+        "/portal/view/1/new/global/dashboard/",
+        &fields,
+        None,
+    )
+    .await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for expected in [
+        "<div class=\"phui-info-view-body\">Dashboard &quot;PHID-DSHB-nope&quot; is not a valid \
+         dashboard which you have permission to see.</div>",
+        r#">Dashboard<span class="aphront-form-error">Invalid</span></label>"#,
+        r"&quot;value&quot;:{&quot;PHID-DSHB-nope&quot;:&quot;Unknown Object (Dashboard)&quot;},&quot;icons&quot;:{&quot;PHID-DSHB-nope&quot;:&quot;fa-dashboard&quot;}",
+        r#"<input type="hidden" name="dashboardPHID.initial[]" value="PHID-DSHB-team" />"#,
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    // A stored dashboard item shows its dashboard's token.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_profilepanelconfiguration (id, phid, profilePHID, \
+               menuItemKey, builtinKey, menuItemOrder, visibility, menuItemProperties, \
+               customPHID, dateCreated, dateModified) VALUES (5, 'PHID-PANL-dash', \
+               'PHID-PRTL-team', 'dashboard', NULL, NULL, 'visible', \
+               '{\"dashboardPHID\":\"PHID-DSHB-team\",\"name\":\"\"}', NULL, 1, 1)",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/portal/view/1/edit/5/",
+        &[
+            r"&quot;icons&quot;:{&quot;PHID-DSHB-team&quot;:&quot;fa-dashboard&quot;},&quot;types&quot;:{&quot;PHID-DSHB-team&quot;:&quot;object&quot;},&quot;colors&quot;:{&quot;PHID-DSHB-team&quot;:&quot;blue&quot;}",
+            r#"<a class="jx-tokenizer-token blue "><span class="phui-icon-view phui-font-fa fa-dashboard"></span>Team &lt;b&gt;<input type="hidden" name="dashboardPHID[]" value="PHID-DSHB-team" />"#,
+            r#"<input type="hidden" name="dashboardPHID.initial[]" value="PHID-DSHB-team" />"#,
+        ],
+    )
+    .await;
     test_db.drop_databases().await;
 }
 

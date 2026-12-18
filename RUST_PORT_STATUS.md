@@ -5630,3 +5630,61 @@ Verification on cebu, from `/tmp/parity-dumps/cebu-20261216.sql`, binary at the 
 - Full run on three fresh copies (`fab80`–`fab82`): writes 921 / 84 / 0 (1005 scenarios), web-writes 1285 / 318 / 0 (1603), verdicts == scenarios (1272 / 322 / 0 of 1594 at `fabrique-20261217.1`).
 - page-compare in the Phabricator style on a fresh copy: alice 799 same / 14 PHP / 4 DIFFERENT, admin 849 / 32 / 4 (D9115's 4), from 798 / 15 / 4 and 847 / 34 / 4. The GET forms (revision, Files and project forms of forms, new and saved; URIs 101 and 102 of R2; commit 101; identities 1 and 4; plan 1), also seeded with auditors, tags, subscribers and an assignee, are PHP's byte for byte as admin and alice.
 - Workspace tests with MySQL (205 test binaries ok), `cargo clippy --workspace --all-targets --all-features -D warnings`, `cargo +nightly fmt --check`, nginx routing (0 non-ok).
+
+## 2026-12-18: menu item forms with datasources, the panel type chooser, the "Add Panel to Dashboard" dialog, menu item dialogs (branch `wip/datasource-forms`)
+
+- **Menu item forms with datasources** (`profile_menu/form_page.rs`, `forms.rs`): the dashboard,
+  project and application items' forms are drawn by Rust in the Phabricator style, PHP's byte for
+  byte. Their field is `PhabricatorDatasourceEditField` with a single value: PHP's
+  `AphrontFormTokenizerControl` (`aphront-basic-tokenizer` init data with a limit of 1, the
+  datasource's placeholder and browse URI), its tokens from the handles (`newFromHandle()`: a
+  dashboard's name and the application's icon, a project's as the revision form draws it, an
+  application's name and icon; "Restricted Dashboard"/"Restricted Project" with `fa-lock` and the
+  `disabled` color for objects the viewer can't see, "Unknown Object (…)" for missing ones), the
+  initial value sent back as `<key>.initial[]` (the stored PHID, or once posted the posted one).
+  PHP's errors about those objects show the form again with the posted tokens: "You must choose a
+  dashboard/project/application." ("Required") and "<Type> "<PHID>" is not a valid <type> which
+  you have permission to see." ("Invalid"); nothing is written. Left to PHP: values which aren't
+  PHIDs of the field's type, applications Rust doesn't know or the viewer can't see, milestones,
+  the form item type (`editengine`).
+- **The panel type chooser** (`dashboards/panel_type.rs`): `/dashboard/panel/edit/` without a
+  known `panelType` answers PHP's "Choose Panel Type" dialog (a flush big object list of the
+  query, tab and text panel types, each linking to the request's URI with `panelType` replaced as
+  `replaceQueryParam()` does), as the page of the dialog in the Phabricator style and JSON to
+  workflow requests; canceling to the context dashboard or `/dashboard/panel/`. Missing or
+  uneditable contexts (PHP's 404), posts with an invalid CSRF token and the modern style stay PHP's.
+- **The "Add Panel to Dashboard" dialog** (`dashboards/install_dialog.rs`): opening it
+  (`/dashboard/panel/install/<engine>/[<query>/]` without a form post) shows PHP's dialog, named
+  after the query (`loadEnabledNamedQueries()`: the viewer's or a global saved query, else the
+  builtin one unless disabled), with the engine and query as hidden inputs and the query's results
+  as the cancel URI; a post PHP refuses (no name, no dashboard, a dashboard the viewer can't edit)
+  shows it again with PHP's errors. Left to PHP: engines Rust doesn't know, a dashboard which
+  doesn't exist (PHP's unhandled exception), the modern style.
+- **Menu item forms as PHP's dialog** (`profile_menu/form_page.rs`): a workflow request which
+  doesn't submit the form gets PHP's full width dialog (the form's layout with its `editEngine`
+  input, no submit row), and a refused workflow post gets it again with the errors. A dialog with
+  parameters (a new item's values from the request) and Quicksand stay PHP's.
+- **Not ported** (left as before): query panel forms (`/dashboard/panel/edit/?panelType=query`
+  and editing a query panel: `PhabricatorDashboardQueryPanelQueryEditField` needs the enabled
+  named queries of every panel-capable search engine, most of which Rust doesn't know), the
+  edit-engine forms and the diffusion-admin URI form (another branch), panel install posts
+  without a query or with a name the editor refuses.
+
+Verification (fresh copies from `/tmp/parity-dumps/cebu-20261216.sql`):
+
+- `--only 'web-writes/(dashboard|menu|portal)'`: 241 / 39 / 0 on 280 scenarios before; 249 / 38
+  / 0 after the tokenizers (7 new scenarios), 261 / 33 / 0 after the chooser and the install
+  dialog (7 more), 266 / 32 / 0 after the dialogs (4 more; 298 scenarios), every new scenario
+  answered by Rust except the two meant for PHP.
+- page-compare in the Phabricator style on the menu item forms (new and stored dashboard, project
+  and application items in the home, portal, project and favorites menus, restricted and unknown
+  objects) and the chooser (with and without an unknown type): every page Rust serves the same as
+  PHP's (one application item, Pholio's, stays PHP's).
+- Full run (`fab90`–`fab92`, 39 min): writes 921 / 84 / 0 (1005 scenarios), web-writes 1297 /
+  315 / 0 (1612), verdicts == scenarios (1272 / 322 / 0 on 1594 at `fabrique-20261217.1`).
+- page-compare (fresh `fab93`): alice 799 same / 14 PHP / 4 DIFFERENT, admin 848 / 33 / 4 (D9115's
+  4, as before).
+- Tests: `tests/styles.rs` (`menu_item_forms_render_in_the_phabricator_style`, now with the
+  tokenizer and its errors; `panel_type_chooser_renders_in_the_phabricator_style`),
+  `tests/dashboard_edit.rs`. Workspace tests with MySQL: 2091 passed, 0 failed; clippy `-D
+  warnings`, fmt, nginx routing (0 non-ok).

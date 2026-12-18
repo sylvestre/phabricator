@@ -47,6 +47,7 @@ use super::writes::{navigation_resources, not_found_loading_navigation, require_
 use super::{Engine, MenuRef, Owner, form_page, resolve};
 use crate::error::PageError;
 use crate::login::request::{LoginRequest, is_valid_uri_for_link};
+use crate::phui::form::Token;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
@@ -241,6 +242,20 @@ impl Target {
     }
 }
 
+/// The PHIDs `readValueFromSubmit()` reads for a datasource field
+/// (`AphrontPHIDListHTTPParameterType`: `getArr()`, else `getStrList()`).
+fn posted_list(request: &LoginRequest, key: &str) -> Vec<String> {
+    let array = request.array(key);
+    if array.is_empty() {
+        request
+            .str(key)
+            .map(project_edit::str_list)
+            .unwrap_or_default()
+    } else {
+        array.into_iter().map(|(_, value)| value).collect()
+    }
+}
+
 /// The value `readValueFromSubmit()` reads for a field.
 fn posted(request: &LoginRequest, field: &Field) -> Value {
     match field.kind {
@@ -248,20 +263,176 @@ fn posted(request: &LoginRequest, field: &Field) -> Value {
             .str(field.key)
             .map_or(Value::Null, |value| Value::String(value.to_owned())),
         Kind::Dashboard | Kind::Project | Kind::Application => {
-            // `AphrontPHIDListHTTPParameterType`: `getArr()`, else
-            // `getStrList()`; `getValueForTransaction()` takes the first.
-            let array = request.array(field.key);
-            let list: Vec<String> = if array.is_empty() {
-                request
-                    .str(field.key)
-                    .map(project_edit::str_list)
-                    .unwrap_or_default()
-            } else {
-                array.into_iter().map(|(_, value)| value).collect()
-            };
-            list.into_iter().next().map_or(Value::Null, Value::String)
+            // `getValueForTransaction()` takes the first.
+            posted_list(request, field.key)
+                .into_iter()
+                .next()
+                .map_or(Value::Null, Value::String)
         }
     }
+}
+
+/// The token of an object of a datasource field
+/// (`PhabricatorTypeaheadTokenView::newFromHandle()`): its handle's full
+/// name, token icon and tag color.
+fn object_token(key: &str, name: String, icon: &str, color: &str) -> Token {
+    Token {
+        key: key.to_owned(),
+        value: name,
+        icon: Some(icon.to_owned()),
+        color: Some(color.to_owned()),
+        kind: "object",
+    }
+}
+
+/// The token of an object the viewer can't see (a policy filtered handle:
+/// "Restricted <type>", `fa-lock`, the `disabled` color), or one which
+/// doesn't exist ("Unknown Object (<type>)", the type's icon, blue).
+fn hidden_token(key: &str, type_name: &str, type_icon: &str, exists: bool) -> Token {
+    if exists {
+        object_token(
+            key,
+            format!("Restricted {type_name}"),
+            "fa-lock",
+            "disabled",
+        )
+    } else {
+        object_token(
+            key,
+            format!("Unknown Object ({type_name})"),
+            type_icon,
+            "blue",
+        )
+    }
+}
+
+/// The tokens of the values of a datasource field (`renderTokens()`).
+/// Values which aren't PHIDs of the field's type (functions, other
+/// objects) are left to PHP.
+async fn field_tokens<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    kind: Kind,
+    values: &[String],
+) -> Result<Vec<Token>, PageError> {
+    let prefix = match kind {
+        Kind::Dashboard => "PHID-DSHB-",
+        Kind::Project => "PHID-PROJ-",
+        Kind::Application => "PHID-APPS-",
+        Kind::Text | Kind::Icon | Kind::Select => return Ok(Vec::new()),
+    };
+    if values
+        .iter()
+        .any(|value| value.len() <= prefix.len() || !value.starts_with(prefix))
+    {
+        return Err(PageError::Fallback("tokens Rust can't describe"));
+    }
+    let database = state.database();
+    let as_viewer = viewer.user.viewer();
+    let phids: Vec<Phid> = values.iter().map(Phid::new).collect();
+    let mut tokens = Vec::new();
+    match kind {
+        Kind::Dashboard => {
+            let found = dashboards::load_dashboards(database, &phids).await?;
+            let exists: Vec<Phid> = found.iter().map(|row| row.phid.clone()).collect();
+            let visible =
+                dashboards::visible(database, state.config(), &as_viewer, found, state.now())
+                    .await
+                    .map_err(harbormaster::internal)?;
+            for (value, phid) in values.iter().zip(&phids) {
+                tokens.push(match visible.iter().find(|row| row.phid == *phid) {
+                    // The dashboard's handle has its name and the type's
+                    // icon (the application's).
+                    Some(row) => object_token(value, row.name.clone(), "fa-dashboard", "blue"),
+                    None => hidden_token(value, "Dashboard", "fa-dashboard", exists.contains(phid)),
+                });
+            }
+        }
+        Kind::Project => {
+            let found = projects::load_by_phid(database, &phids).await?;
+            let exists: Vec<Phid> = found.iter().map(|row| row.phid.clone()).collect();
+            let (visible, _) = project_policy::visible_projects(
+                database,
+                state.config(),
+                &as_viewer,
+                found,
+                state.now(),
+            )
+            .await
+            .map_err(harbormaster::internal)?;
+            for (value, phid) in values.iter().zip(&phids) {
+                tokens.push(if visible.iter().any(|row| row.phid == *phid) {
+                    let mut token = crate::revision_edit_page::tokens(
+                        state,
+                        viewer,
+                        std::slice::from_ref(value),
+                    )
+                    .await?;
+                    token.pop().ok_or(PageError::Fallback("project tokens"))?
+                } else {
+                    hidden_token(
+                        value,
+                        "Project",
+                        "fa-briefcase bluegrey",
+                        exists.contains(phid),
+                    )
+                });
+            }
+        }
+        Kind::Application => {
+            for value in values {
+                let Some(application) = value.strip_prefix(prefix).and_then(catalog::application)
+                else {
+                    return Err(PageError::Fallback("applications not ported"));
+                };
+                let visible = viewer
+                    .can_view_applications(state, &[application.class.as_str()])
+                    .await?
+                    .first()
+                    .copied()
+                    .unwrap_or(false);
+                if !visible {
+                    return Err(PageError::Fallback(
+                        "tokens of applications the viewer can't see",
+                    ));
+                }
+                let icon = application.icon.as_deref().unwrap_or("fa-globe");
+                tokens.push(object_token(value, application.name.clone(), icon, "blue"));
+            }
+        }
+        Kind::Text | Kind::Icon | Kind::Select => {}
+    }
+    Ok(tokens)
+}
+
+/// The tokens of dashboards (`PhabricatorDashboardDatasource`), as
+/// [`field_tokens()`] renders them.
+pub(crate) async fn dashboard_tokens<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    values: &[String],
+) -> Result<Vec<Token>, PageError> {
+    field_tokens(state, viewer, Kind::Dashboard, values).await
+}
+
+/// The tokenizers of the datasource fields of `fields`, from the value
+/// and initial value of each (`None` for the other fields).
+async fn tokenizers<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    fields: &[Field],
+    lists: Vec<(Vec<String>, Vec<String>)>,
+) -> Result<Vec<Option<form_page::Tokenizer>>, PageError> {
+    let mut tokenizers = Vec::new();
+    for (field, (values, initial)) in fields.iter().zip(lists) {
+        tokenizers.push(if form_page::datasource(field.kind).is_some() {
+            let tokens = field_tokens(state, viewer, field.kind, &values).await?;
+            Some(form_page::Tokenizer { tokens, initial })
+        } else {
+            None
+        });
+    }
+    Ok(tokenizers)
 }
 
 /// `PhabricatorEnv::isValidURIForLink()`.
@@ -345,6 +516,9 @@ async fn validate<S: WebState>(
                 (menu::LINK, "name") => "You must choose a link name.",
                 (menu::LINK, "uri") => "You must choose a URI to link to.",
                 (menu::LABEL, "name") => "You must choose a label name.",
+                (menu::DASHBOARD, "dashboardPHID") => "You must choose a dashboard.",
+                ("project", "project") => "You must choose a project.",
+                ("application", "application") => "You must choose an application.",
                 _ => return Err(refused),
             };
             errors.push((field.key, "Required", message.to_owned()));
@@ -371,7 +545,19 @@ async fn validate<S: WebState>(
         if let kind @ (Kind::Dashboard | Kind::Project | Kind::Application) = field.kind
             && !can_see(state, viewer, kind, text).await?
         {
-            return Err(refused);
+            let (type_name, noun) = match kind {
+                Kind::Dashboard => ("Dashboard", "dashboard"),
+                Kind::Project => ("Project", "project"),
+                _ => ("Application", "application"),
+            };
+            errors.push((
+                field.key,
+                "Invalid",
+                format!(
+                    "{type_name} \"{text}\" is not a valid {noun} which you have permission \
+                     to see."
+                ),
+            ));
         }
     }
     Ok(errors)
@@ -489,10 +675,7 @@ async fn phabricator_form<S: WebState>(
     fields: &[Field],
     posted: Option<Posted<'_>>,
 ) -> Result<Response, PageError> {
-    let (values, errors) = match posted {
-        None if !form_page::can_show(fields) => {
-            return Err(PageError::Fallback("menu item forms with datasources"));
-        }
+    let (values, lists, errors) = match posted {
         None => {
             let values = fields
                 .iter()
@@ -502,33 +685,58 @@ async fn phabricator_form<S: WebState>(
                     value => value,
                 })
                 .collect();
-            (values, None)
+            // `setSingleValue()`: the stored PHID, which is also the
+            // initial value.
+            let mut lists = Vec::new();
+            for field in fields {
+                let list = match item.properties.get(field.key) {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(Value::String(phid)) => vec![phid.clone()],
+                    Some(_) if form_page::datasource(field.kind).is_none() => Vec::new(),
+                    Some(_) => return Err(PageError::Fallback("unusual menu item properties")),
+                };
+                lists.push((list.clone(), list));
+            }
+            (values, lists, None)
         }
         Some((values, errors)) => {
-            // The form again with the errors: PHP's in the modern style
-            // and as PHP's dialog.
+            // The form again with the errors, or PHP's dialog with them
+            // (a workflow request); in the modern style, PHP's.
             let is_phabricator = Style::from_headers(request.headers()) == Style::Phabricator;
             let icon_missing = values
                 .iter()
                 .any(|(field, value)| field.kind == Kind::Icon && !value.is_string());
-            if !is_phabricator
-                || workflow::is_ajax(request)
-                || !form_page::can_show(fields)
-                || icon_missing
-            {
+            if (!is_phabricator && !workflow::is_ajax(request)) || icon_missing {
                 return Err(PageError::Fallback("edits PHP refuses"));
             }
             let shown = values.iter().map(|(_, value)| shown(Some(value))).collect();
-            (shown, Some(errors))
+            // The tokenizers show every posted PHID, and the posted
+            // initial value (`getInitialValueFromSubmit()`).
+            let lists = fields
+                .iter()
+                .map(|field| {
+                    let initial = request
+                        .array(&format!("{}.initial", field.key))
+                        .into_iter()
+                        .map(|(_, value)| value)
+                        .collect();
+                    (posted_list(request, field.key), initial)
+                })
+                .collect();
+            (shown, lists, Some(errors))
         }
     };
     let shown = form_page::Shown {
         fields,
         values,
+        tokenizers: tokenizers(state, viewer, fields, lists).await?,
         instructions: form_page::instructions(&item.menu_item_key),
         errors,
     };
     let form = (engine, mode, target.kept());
+    if workflow::is_ajax(request) {
+        return form_page::render_dialog(state, viewer, request, form, action, shown).await;
+    }
     form_page::render(state, viewer, request.headers(), form, action, shown).await
 }
 
@@ -567,6 +775,21 @@ async fn respond<S: WebState>(
             &fields,
             done,
         ));
+    }
+    if workflow::is_ajax(&request) && !workflow::is_form_post(&request) {
+        // A workflow request which doesn't submit the form opens it as
+        // PHP's dialog; new objects would take their values from its
+        // parameters.
+        if workflow::is_quicksand(&request)
+            || request
+                .passthrough_parameters()
+                .iter()
+                .any(|(key, _)| key != "editEngine")
+        {
+            return Err(PageError::Fallback("edit forms with parameters"));
+        }
+        let form = (engine, item, &target, mode);
+        return phabricator_form(state, viewer, form, (&request, uri.path()), &fields, None).await;
     }
     super::writes::in_menu_controller(state, engine, check_post(state, viewer, &request).await)
         .await?;
