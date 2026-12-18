@@ -934,6 +934,170 @@ fn posted_phids(request: &LoginRequest, key: &str) -> Vec<String> {
     }
 }
 
+/// A policy field of an edit form post, as `readValueFromSubmit()` reads
+/// it against the object's policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PostedPolicy<'a> {
+    /// Not posted: null, which the policy control shows as the object's
+    /// policy, which `validatePolicyTransaction()` accepts (a falsy
+    /// forced policy is the object's own), and which the object's save
+    /// then fails to write (a `NOT NULL` column).
+    Missing,
+    /// The object's policy.
+    Same,
+    /// Another policy.
+    Changed(&'a str),
+}
+
+/// The policy field `key` of `request`, against `current`.
+pub(crate) fn posted_policy<'a>(
+    request: &'a LoginRequest,
+    key: &str,
+    current: &str,
+) -> PostedPolicy<'a> {
+    match request.str(key) {
+        None => PostedPolicy::Missing,
+        Some(posted) if posted == current => PostedPolicy::Same,
+        Some(posted) => PostedPolicy::Changed(posted),
+    }
+}
+
+/// The exception of an edit which passed PHP's validation with policy
+/// fields missing from the post: the save of the object fails on the
+/// first null policy column, in the order of the storage class's
+/// properties (`viewPolicy`, then `editPolicy`, for the objects whose
+/// forms use this). Nothing is written: the editor's transaction is
+/// never committed.
+pub(crate) fn null_policy_failure(
+    (view, edit): (PostedPolicy<'_>, PostedPolicy<'_>),
+    controller: impl FnOnce() -> crate::error_pages::Controller,
+) -> Option<PageError> {
+    let column = if view == PostedPolicy::Missing {
+        "viewPolicy"
+    } else if edit == PostedPolicy::Missing {
+        "editPolicy"
+    } else {
+        return None;
+    };
+    Some(crate::error_pages::Unhandled::null_column(
+        column,
+        controller(),
+    ))
+}
+
+/// `validatePolicyTransaction()` of a new `capability` policy, `policy`,
+/// on an object without automatic capabilities, space or extended
+/// policies, which no object rule applies to (a space, a webhook): the
+/// viewer must keep the capability once the object has it
+/// (`requireCapabilityWithForcedPolicy()`). Global policies, users,
+/// projects and custom policies which exist are checked; the others are
+/// left to PHP, as are policies which exclude the viewer (PHP's
+/// validation error, which Rust doesn't draw).
+pub(crate) async fn check_forced_policy<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    capability: phab_policy::Capability,
+    policy: &str,
+) -> Result<(), PageError> {
+    check_known_policy(state, policy).await?;
+    let config = state.config();
+    let subject = phab_policy::PolicySubject::new(None, phab_policy::ObjectKind::Other)
+        .with_policy(capability, policy.to_owned());
+    let viewer = viewer.user.viewer();
+    let facts = phab_policy::loader::load_facts(
+        state.database(),
+        config,
+        &viewer,
+        &[&subject],
+        &phab_policy::loader::NoExtendedObjects,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let keeps = phab_policy::has_capability(&viewer, &subject, capability, &facts)
+        .map_err(|error| PageError::Internal(Box::new(error)))?;
+    if !keeps {
+        return Err(PageError::Fallback("policies which exclude the viewer"));
+    }
+    Ok(())
+}
+
+/// Whether `policy` is one Rust checks as PHP does: a global policy
+/// ("public" where the install allows it), or a user, project or custom
+/// policy which exists. Object policies and the others go to PHP.
+pub(crate) async fn check_known_policy<S: WebState>(
+    state: &S,
+    policy: &str,
+) -> Result<(), PageError> {
+    let known = match policy {
+        "users" | "admin" | "no-one" => true,
+        "public" => state.config().allow_public(),
+        _ => {
+            let (database, table) = match Phid::new(policy).phid_type() {
+                PhidType::USER => ("user", "user"),
+                PhidType::PROJECT => ("project", "project"),
+                PhidType::POLICY => ("policy", "policy"),
+                _ => return Err(PageError::Fallback("policies not ported")),
+            };
+            let handle = state.database();
+            let sql = format!(
+                "SELECT 1 FROM {} WHERE phid = ?",
+                handle.table(database, table)
+            );
+            phab_db::sqlx::query(&sql)
+                .bind(policy)
+                .fetch_optional(handle.pool())
+                .await
+                .map_err(phab_db::DbError::from)?
+                .is_some()
+        }
+    };
+    if known {
+        Ok(())
+    } else {
+        Err(PageError::Fallback("policies which don't exist"))
+    }
+}
+
+/// [`check_forced_policy()`] for a subscribable object, whose custom
+/// policies may hold object rules (its subscribers) Rust doesn't check
+/// here: those go to PHP.
+pub(crate) async fn check_forced_global_policy<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    capability: phab_policy::Capability,
+    policy: &str,
+) -> Result<(), PageError> {
+    if Phid::new(policy).phid_type() == PhidType::POLICY {
+        return Err(PageError::Fallback(
+            "custom policies of subscribable objects",
+        ));
+    }
+    check_forced_policy(state, viewer, capability, policy).await
+}
+
+/// Whether `object` has attached files whose secrets a new view policy
+/// scrambles (`scrambleFileSecrets()`: those whose own policy is neither
+/// public nor "All Users").
+pub(crate) async fn has_files_to_scramble<S: WebState>(
+    state: &S,
+    object: &Phid,
+) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} attachment JOIN {} file ON file.phid = attachment.filePHID \
+         WHERE attachment.objectPHID = ? AND file.viewPolicy NOT IN ('public', 'users') LIMIT 1",
+        database.table("file", "file_attachment"),
+        database.table("file", "file")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(object.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some())
+}
+
 /// The checks of the edit engine fields a Rust form keeps as they are.
 /// `readValueFromSubmit()` reads a field missing from the post as its HTTP
 /// type's default: null for a policy (PHP saves it and the query fails)

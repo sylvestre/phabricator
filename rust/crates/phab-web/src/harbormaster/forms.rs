@@ -510,10 +510,16 @@ const PLAN_ENGINE: &str = "harbormaster.buildplan";
 
 /// `GET|POST /harbormaster/plan/edit/{id}/` (`HarbormasterPlanEditController`,
 /// the `HarbormasterBuildPlanEditEngine` form): the name, saved through
-/// the plan editor. The behaviors aren't fields of the web form; policy,
-/// tag and subscriber changes, posts without one of the fields (PHP reads
-/// a missing field as empty: a validation error, a null policy it fails to
-/// save, no tags or subscribers), creations and edit actions go to PHP.
+/// the plan editor. The behaviors aren't fields of the web form. A post
+/// without a policy is read as null, which PHP shows as the plan's policy
+/// with a validation error, and otherwise fails to save: its exception
+/// page, nothing written. Policy, tag and subscriber changes, posts
+/// without the name or the tokenizers (no tags or subscribers),
+/// creations and edit actions go to PHP.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's checks in PHP's order, with the answers of both styles"
+)]
 pub(crate) async fn plan_edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -573,12 +579,25 @@ pub(crate) async fn plan_edit<S: WebState>(
     web_edit::check_form_post(state, &viewer, &form)?;
     web_edit::check_kept_fields(
         &form,
-        &[
-            ("policy.view", &plan.view_policy),
-            ("policy.edit", &plan.edit_policy),
-        ],
+        &[],
         &[("projectPHIDs", &tags), ("subscriberPHIDs", &subscribers)],
     )?;
+    let policies = (
+        web_edit::posted_policy(&form, "policy.view", &plan.view_policy),
+        web_edit::posted_policy(&form, "policy.edit", &plan.edit_policy),
+    );
+    // `validatePolicyTransaction()` of the new policies (a missing one is
+    // the plan's own for it).
+    let mut changes_policies = false;
+    for (posted, capability) in [
+        (policies.0, phab_policy::Capability::VIEW),
+        (policies.1, phab_policy::Capability::EDIT),
+    ] {
+        if let web_edit::PostedPolicy::Changed(policy) = posted {
+            web_edit::check_forced_global_policy(state, &viewer, capability, policy).await?;
+            changes_policies = true;
+        }
+    }
     // A name missing from the post is null, which PHP's validation
     // refuses.
     let name = form
@@ -591,6 +610,10 @@ pub(crate) async fn plan_edit<S: WebState>(
     if name.is_empty() {
         // `HarbormasterBuildPlanNameTransaction`'s error, the only one
         // PHP can raise here: the form again in the Phabricator style.
+        if changes_policies {
+            // The form would show the posted policies.
+            return Err(PageError::Fallback("policy changes with the form's errors"));
+        }
         if !phabricator {
             return Err(PageError::Fallback("edits PHP refuses"));
         }
@@ -606,8 +629,18 @@ pub(crate) async fn plan_edit<S: WebState>(
             subscribers: posted("subscriberPHIDs"),
             errors: vec!["You must choose a name for your build plan.".to_owned()],
         };
+        // A missing policy shows as the plan's.
         let response = render_plan_form(state, &viewer, (&form, uri.path()), &plan, shown).await?;
         return Ok(crate::style::unwritten(response));
+    }
+    // The name is valid: PHP saves the null policies of a post without
+    // them and fails, its name unchanged or not (they have an effect).
+    if let Some(failure) = web_edit::null_policy_failure(policies, super::plan::plan_controller) {
+        return Err(failure);
+    }
+    if changes_policies {
+        // The plan editor doesn't write them.
+        return Err(PageError::Fallback("policy changes"));
     }
     edit_plan(state, &viewer, id, PlanChange::Name(name)).await?;
     // `newEditResponse()`.

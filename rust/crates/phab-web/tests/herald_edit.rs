@@ -950,9 +950,14 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
         fallback_reason(&edit(&[("status", "sometimes")]).await),
         "values PHP refuses"
     );
+    // A policy change is checked, then the URI.
     assert_eq!(
         fallback_reason(&edit(&[("policy.edit", "users")]).await),
-        "policy changes"
+        "URIs PHP refuses"
+    );
+    assert_eq!(
+        fallback_reason(&edit(&[("policy.edit", "obj.subscriptions.subscribers")]).await),
+        "policies not ported"
     );
     assert_eq!(
         fallback_reason(&edit(&[("projectPHIDs[0]", "PHID-PROJ-1")]).await),
@@ -966,7 +971,20 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
     );
     assert_eq!(
         fallback_reason(&edit(&[("policy.view", "-"), ("name", "CI builds")]).await),
-        "a form post without its policies"
+        "URIs PHP refuses"
+    );
+    // With valid values, PHP fails to save the null policy: its exception
+    // page, which the Phabricator style draws.
+    assert_eq!(
+        fallback_reason(
+            &edit(&[
+                ("policy.view", "-"),
+                ("name", "CI builds"),
+                ("uri", "http://93.184.215.14/hook"),
+            ])
+            .await
+        ),
+        "PHP's unhandled exceptions"
     );
     let response = edit(&[
         ("name", "CI builds"),
@@ -1018,6 +1036,50 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
             .await
         ),
         "edits without effect"
+    );
+    // A policy change, after the engine's fields; a policy which takes the
+    // capability away from root is PHP's validation error.
+    let response = edit(&[
+        ("name", "CI builds"),
+        ("uri", "http://93.184.215.14/hook"),
+        ("status", "firehose"),
+        ("policy.view", "admin"),
+    ])
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/herald/webhook/view/1/"
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue) AS line \
+             FROM `{ns}_herald`.herald_webhooktransaction WHERE id > 4 ORDER BY id",
+        )
+        .await,
+        ["core:view-policy \"users\" \"admin\""]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', viewPolicy, editPolicy) AS line \
+             FROM `{ns}_herald`.herald_webhook WHERE id = 1",
+        )
+        .await,
+        ["admin admin"]
+    );
+    assert_eq!(
+        fallback_reason(
+            &edit(&[
+                ("name", "CI builds"),
+                ("uri", "http://93.184.215.14/hook"),
+                ("status", "firehose"),
+                ("policy.view", "admin"),
+                ("policy.edit", "no-one"),
+            ])
+            .await
+        ),
+        "policies which exclude the viewer"
     );
     assert_eq!(
         fallback_reason(

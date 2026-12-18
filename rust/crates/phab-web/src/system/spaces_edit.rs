@@ -9,21 +9,28 @@
 //! and a publish task without transactions.
 //!
 //! The edit form posts the name, the description and both policies; Rust
-//! saves renames, of spaces with global or custom policies, and leaves the
-//! rest to PHP (`421`, before writing): description changes (remarkup,
-//! with its mentions and files), policy changes and spaces with user or
-//! project policies, names PHP refuses (empty, too long), spaces the viewer can't edit (PHP
-//! raises a policy exception), posts with invalid CSRF tokens, workflow
-//! requests of the edit form and read-only installs. The archive and
-//! activate dialogs answer workflows too ([`crate::workflow`]).
+//! saves renames and policy changes (`core:view-policy`,
+//! `core:edit-policy`, after the name, as the controller orders them), of
+//! spaces with global or custom policies: each new policy must keep its
+//! capability for the viewer (`validatePolicyTransaction()`). It leaves
+//! the rest to PHP (`421`, before writing): description changes
+//! (remarkup, with its mentions and files), spaces with user or project
+//! policies, new object policies and policies which don't exist or
+//! exclude the viewer (PHP's validation errors), view policy changes
+//! which scramble the secrets of attached files, names PHP refuses
+//! (empty, too long), posts without a policy (PHP fails to save a null
+//! one), posts with invalid CSRF tokens, workflow requests of the edit
+//! form and read-only installs. Spaces the viewer can't edit get PHP's
+//! policy exception. The archive and activate dialogs answer workflows
+//! too ([`crate::workflow`]).
 //!
 //! Creating a space (`/spaces/create/`, `/spaces/edit/`): the form, with
 //! the application's default policies, and its post, the space and its
 //! `spaces:name`, `core:view-policy`, `core:edit-policy` and, for the first
 //! space, `spaces:default` transactions (the empty description has no
 //! effect); each policy must keep its capability for the viewer
-//! (`validatePolicyTransaction()`). Left to PHP: viewers without "Can
-//! Create Spaces" (PHP's policy page), descriptions, names PHP refuses,
+//! (`validatePolicyTransaction()`). Viewers without "Can Create Spaces"
+//! get PHP's policy exception. Left to PHP: descriptions, names PHP refuses,
 //! object policies, policies which don't exist or exclude the viewer
 //! (PHP's validation errors), and what the edit form leaves to PHP.
 
@@ -73,6 +80,14 @@ fn is_shown(policy: &str) -> bool {
     GLOBAL_POLICIES.contains(&policy) || policy.starts_with("PHID-PLCY-")
 }
 
+/// Spaces as the chrome of its dialogs' pages, whose titles name no
+/// application.
+const SPACES_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
+    name: "",
+    glyph: "",
+    ..SPACES
+};
+
 /// `PhabricatorSpacesCapabilityCreateSpaces`, "admin" by default.
 const CAN_CREATE: (&str, &str) = ("spaces.create", "admin");
 
@@ -92,6 +107,10 @@ enum Change {
     Name(String),
     /// `spaces:archive`.
     Archive(bool),
+    /// `core:view-policy`.
+    ViewPolicy(String),
+    /// `core:edit-policy`.
+    EditPolicy(String),
 }
 
 /// The space `id` the viewer may edit: PHP answers 404 for spaces the
@@ -108,7 +127,17 @@ async fn editable<S: WebState>(state: &S, viewer: &WebUser, id: &str) -> Result<
         return Err(PageError::NotFound);
     }
     if !allowed(state, viewer, &spaces, Capability::EDIT).await?[0] {
-        return Err(PageError::Fallback("spaces the viewer can't edit"));
+        // `rejectObject()` for `CAN_EDIT`: the handle's object name is the
+        // space's name, and spaces have no special rules.
+        let [space] = &spaces;
+        return Err(crate::error_pages::edit_rejection(
+            state,
+            viewer,
+            (&space.name, &space.edit_policy),
+            &[],
+            crate::error_pages::Controller::new(&SPACES_DIALOG, "/spaces/"),
+        )
+        .await);
     }
     let [space] = spaces;
     Ok(space)
@@ -136,55 +165,68 @@ fn form_request<S: WebState>(
     Ok((request, is_form_post))
 }
 
-/// Applies `change` to `space` as the viewer: the row, the transaction
-/// and the publish task.
+/// Applies `changes` to `space` as the viewer, in the controller's order:
+/// the row, the transactions with an effect and the publish task.
 async fn apply<S: WebState>(
     state: &S,
     viewer: &WebUser,
     space: &Space,
-    change: Change,
+    changes: Vec<Change>,
 ) -> Result<(), PageError> {
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
-    let has_effect = match &change {
-        Change::Name(name) => *name != space.name,
-        // `generateOldValue()` is the column as MySQL gives it, a string,
-        // which `getTransactionHasEffect()` compares strictly (`!==`) with
-        // the controller's integer: archiving an archived space has an
-        // effect all the same.
-        Change::Archive(_) => true,
-    };
-    let (kind, old, new, column, value) = match change {
-        Change::Name(name) => (
-            "spaces:name",
-            json!(space.name),
-            json!(name),
-            "namespaceName",
-            Value::String(name),
-        ),
-        Change::Archive(archive) => {
-            // `generateOldValue()`: the column as MySQL gives it, a string;
-            // the controller's new value is an integer.
-            let old = if space.is_archived { "1" } else { "0" };
-            let new = i64::from(archive);
-            (
-                "spaces:archive",
-                json!(old),
-                json!(new),
-                "isArchived",
-                json!(new),
-            )
-        }
-    };
+    // The transactions with an effect, and the columns they set.
+    let mut planned = Vec::new();
+    let mut columns: Vec<(&'static str, Value)> = Vec::new();
+    for change in changes {
+        let (kind, old, new, column, value) = match change {
+            Change::Name(name) if name == space.name => continue,
+            Change::Name(name) => (
+                "spaces:name",
+                json!(space.name),
+                json!(name),
+                "namespaceName",
+                Value::String(name),
+            ),
+            // `generateOldValue()` is the column as MySQL gives it, a
+            // string, which `getTransactionHasEffect()` compares strictly
+            // (`!==`) with the controller's integer: archiving an archived
+            // space has an effect all the same.
+            Change::Archive(archive) => {
+                let old = if space.is_archived { "1" } else { "0" };
+                let new = i64::from(archive);
+                (
+                    "spaces:archive",
+                    json!(old),
+                    json!(new),
+                    "isArchived",
+                    json!(new),
+                )
+            }
+            Change::ViewPolicy(policy) if policy == space.view_policy => continue,
+            Change::ViewPolicy(policy) => (
+                "core:view-policy",
+                json!(space.view_policy),
+                json!(policy),
+                "viewPolicy",
+                Value::String(policy),
+            ),
+            Change::EditPolicy(policy) if policy == space.edit_policy => continue,
+            Change::EditPolicy(policy) => (
+                "core:edit-policy",
+                json!(space.edit_policy),
+                json!(policy),
+                "editPolicy",
+                Value::String(policy),
+            ),
+        };
+        planned.push(Planned::new(SPACE, kind, (old, new)));
+        columns.push((column, value));
+    }
     // Without effect, the editor (which continues on no effect) drops the
-    // transaction and saves the space all the same: its `dateModified`,
+    // transactions and saves the space all the same: its `dateModified`,
     // and a publish task without transactions.
-    let planned = if has_effect {
-        vec![Planned::new(SPACE, kind, (old, new))]
-    } else {
-        Vec::new()
-    };
     let database = state.database();
     let now = state.now();
     let write = async {
@@ -198,17 +240,19 @@ async fn apply<S: WebState>(
         publication.content_source = WEB_SOURCE;
         let mut transaction = database.pool().begin().await?;
         let table = database.table("spaces", "spaces_namespace");
-        let update = if has_effect {
-            format!("UPDATE {table} SET {column} = ?, dateModified = ? WHERE id = ?")
-        } else {
-            format!("UPDATE {table} SET dateModified = ? WHERE id = ?")
-        };
-        let query = phab_db::sqlx::query(&update);
-        let query = match &value {
-            _ if !has_effect => query,
-            Value::String(text) => query.bind(text.clone()),
-            other => query.bind(other.as_i64().unwrap_or_default()),
-        };
+        let mut sets = String::new();
+        for (column, _) in &columns {
+            sets.push_str(column);
+            sets.push_str(" = ?, ");
+        }
+        let update = format!("UPDATE {table} SET {sets}dateModified = ? WHERE id = ?");
+        let mut query = phab_db::sqlx::query(&update);
+        for (_, value) in &columns {
+            query = match value {
+                Value::String(text) => query.bind(text.clone()),
+                other => query.bind(other.as_i64().unwrap_or_default()),
+            };
+        }
         query
             .bind(now)
             .bind(space.id)
@@ -465,23 +509,45 @@ pub(crate) async fn edit<S: WebState>(
         })
         .into_response());
     }
-    let unchanged = |key: &str, value: &str| {
-        request
-            .str(key)
-            .is_some_and(|posted| posted == value && !posted.contains('\r'))
-    };
-    if !unchanged("description", &space.description)
-        || !unchanged("viewPolicy", &space.view_policy)
-        || !unchanged("editPolicy", &space.edit_policy)
-    {
-        return Err(PageError::Fallback("description and policy changes"));
+    let description = request.str("description");
+    if description.is_none_or(|posted| posted != space.description || posted.contains('\r')) {
+        return Err(PageError::Fallback("description changes"));
     }
+    // `getStr()`: a missing policy is null, which PHP fails to save.
+    let (Some(view_policy), Some(edit_policy)) =
+        (request.str("viewPolicy"), request.str("editPolicy"))
+    else {
+        return Err(PageError::Fallback("a form post without its policies"));
+    };
     let name = request.str("name").unwrap_or_default();
     if name.is_empty() || name.len() > NAME_LENGTH || name.contains('\r') {
         // PHP shows the form again with its error.
         return Err(PageError::Fallback("names PHP refuses"));
     }
-    apply(state, &viewer, &space, Change::Name(name.to_owned())).await?;
+    // `validatePolicyTransaction()` of the policies which change: the
+    // viewer must keep each capability (spaces have no automatic ones).
+    for (posted, current, capability) in [
+        (view_policy, &space.view_policy, Capability::VIEW),
+        (edit_policy, &space.edit_policy, Capability::EDIT),
+    ] {
+        if posted != current {
+            crate::web_edit::check_forced_policy(state, &viewer, capability, posted).await?;
+        }
+    }
+    if view_policy != space.view_policy
+        && crate::web_edit::has_files_to_scramble(state, &space.phid).await?
+    {
+        // `scrambleFileSecrets()`.
+        return Err(PageError::Fallback(
+            "view policy changes scrambling file secrets",
+        ));
+    }
+    let changes = vec![
+        Change::Name(name.to_owned()),
+        Change::ViewPolicy(view_policy.to_owned()),
+        Change::EditPolicy(edit_policy.to_owned()),
+    ];
+    apply(state, &viewer, &space, changes).await?;
     Ok(crate::diffusion::redirect(
         state.config(),
         &format!("/S{}", space.id),
@@ -519,7 +585,7 @@ pub(crate) async fn archive<S: WebState>(
         None => form_request(state, &viewer, (method, uri.clone(), headers, body))?.1,
     };
     if is_form_post {
-        apply(state, &viewer, &space, Change::Archive(is_archive)).await?;
+        apply(state, &viewer, &space, vec![Change::Archive(is_archive)]).await?;
         if let Some(request) = &workflow {
             return crate::workflow::redirect(state, &viewer, request, Some(&cancel)).await;
         }
@@ -576,64 +642,6 @@ pub(crate) async fn archive<S: WebState>(
     )
     .with_title(title)
     .into_response())
-}
-
-/// Whether the viewer keeps `capability` on a new space whose policy for it
-/// is `policy` (`requireCapabilityWithForcedPolicy()`): global policies,
-/// users, projects and custom policies which exist; the others are left to
-/// PHP, as are policies which exclude the viewer (PHP's validation error).
-async fn check_new_policy<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    capability: Capability,
-    policy: &str,
-) -> Result<(), PageError> {
-    let config = state.config();
-    let known = match policy {
-        "users" | "admin" | "no-one" => true,
-        "public" => config.allow_public(),
-        _ => {
-            let (database, table) = match phab_core::Phid::new(policy).phid_type() {
-                PhidType::USER => ("user", "user"),
-                PhidType::PROJECT => ("project", "project"),
-                PhidType::POLICY => ("policy", "policy"),
-                _ => return Err(PageError::Fallback("policies not ported")),
-            };
-            let handle = state.database();
-            let sql = format!(
-                "SELECT 1 FROM {} WHERE phid = ?",
-                handle.table(database, table)
-            );
-            phab_db::sqlx::query(&sql)
-                .bind(policy)
-                .fetch_optional(handle.pool())
-                .await
-                .map_err(phab_db::DbError::from)?
-                .is_some()
-        }
-    };
-    if !known {
-        return Err(PageError::Fallback("policies which don't exist"));
-    }
-    let subject = phab_policy::PolicySubject::new(None, phab_policy::ObjectKind::Other)
-        .with_policy(capability, policy.to_owned());
-    let viewer = viewer.user.viewer();
-    let facts = phab_policy::loader::load_facts(
-        state.database(),
-        config,
-        &viewer,
-        &[&subject],
-        &phab_policy::loader::NoExtendedObjects,
-        state.now(),
-    )
-    .await
-    .map_err(|error| PageError::Internal(Box::new(error)))?;
-    let keeps = phab_policy::has_capability(&viewer, &subject, capability, &facts)
-        .map_err(|error| PageError::Internal(Box::new(error)))?;
-    if !keeps {
-        return Err(PageError::Fallback("policies which exclude the viewer"));
-    }
-    Ok(())
 }
 
 /// The new space's row, its transactions and the publish task; returns
@@ -714,8 +722,19 @@ pub(crate) async fn create<S: WebState>(
     viewer.require_application(state, APPLICATION).await?;
     let user = viewer.user.viewer();
     if !crate::favorites::has_application_capability(state, &user, APPLICATION, CAN_CREATE).await? {
-        // PHP explains the capability.
-        return Err(PageError::Fallback("viewers who may not create spaces"));
+        // `requireApplicationCapability()`: PHP's policy exception.
+        return Err(crate::error_pages::application_rejection(
+            state,
+            &viewer,
+            (APPLICATION, "Spaces"),
+            CAN_CREATE,
+            (
+                "Can Create Spaces",
+                "You do not have permission to create spaces.",
+            ),
+            crate::error_pages::Controller::new(&SPACES_DIALOG, "/spaces/"),
+        )
+        .await);
     }
     let (request, is_form_post) =
         form_request(state, &viewer, (method, uri.clone(), headers, body))?;
@@ -779,8 +798,8 @@ pub(crate) async fn create<S: WebState>(
     else {
         return Err(PageError::Fallback("a form post without its policies"));
     };
-    check_new_policy(state, &viewer, Capability::VIEW, view_policy).await?;
-    check_new_policy(state, &viewer, Capability::EDIT, edit_policy).await?;
+    crate::web_edit::check_forced_policy(state, &viewer, Capability::VIEW, view_policy).await?;
+    crate::web_edit::check_forced_policy(state, &viewer, Capability::EDIT, edit_policy).await?;
     let id = insert(
         state,
         &viewer,

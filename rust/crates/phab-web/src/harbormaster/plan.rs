@@ -185,7 +185,7 @@ pub(crate) fn behavior_option(plan: &Plan, behavior: &str) -> &'static str {
 /// `HarbormasterBuildPlan::canRunWithoutEditCapability()`.
 /// The controller of a plan's forms and dialogs: Harbormaster's crumb and
 /// "Build Plans".
-fn plan_controller() -> crate::error_pages::Controller {
+pub(crate) fn plan_controller() -> crate::error_pages::Controller {
     crate::error_pages::Controller::new(&super::phabricator::HARBORMASTER_DIALOG, "/harbormaster/")
         .with_crumb("Build Plans", Some("/harbormaster/plan/"))
 }

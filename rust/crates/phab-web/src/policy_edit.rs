@@ -16,10 +16,12 @@
 //! writing): other objects and types, the project selection
 //! (`select:project`, which saves the viewer's favorite projects), policies
 //! to start from which aren't custom ones, unknown rule types (the lunar
-//! phase), what PHP refuses (rules which aren't JSON, invalid actions or
-//! rule classes: exceptions; no rule with an effect: the dialog with its
+//! phase), what PHP refuses (rules which aren't JSON, unknown rule
+//! classes: exceptions; no rule with an effect: the dialog with its
 //! error), the dialog of workflow requests (PHP's Ajax markup), posts with
-//! an invalid CSRF token and read-only installs.
+//! an invalid CSRF token and read-only installs. An invalid action is
+//! PHP's exception (`Invalid action '...'!`), which Rust draws in the
+//! Phabricator style, nothing written.
 
 use std::sync::Arc;
 
@@ -79,19 +81,15 @@ async fn object_type<S: WebState>(
                 .pop();
             // PHP answers 404 for objects which don't exist.
             let found = found.ok_or(PageError::NotFound)?;
-            let visible = storage::visible_revisions(
-                state.database(),
-                state.config(),
-                &viewer.user.viewer(),
-                vec![found],
-                state.now(),
+            // `executeOne()`'s policy exception for a revision the viewer
+            // can't see, raised by the revision query.
+            crate::revision::visible_or_rejected(
+                state,
+                viewer,
+                found,
+                crate::system::policy::controller,
             )
-            .await
-            .map_err(|error| PageError::Internal(Box::new(error)))?;
-            if visible.is_empty() {
-                // `executeOne()`'s policy exception.
-                return Err(PageError::Fallback("policy exceptions"));
-            }
+            .await?;
             "DREV"
         }
         "type" | "template" => target,
@@ -208,7 +206,25 @@ async fn edit<S: WebState>(
         return Err(PageError::Fallback("writes on a read-only install"));
     }
     let given = posted_rules(request.str("rules").unwrap_or_default())?;
+    // PHP walks the rules in order, and throws on the first invalid
+    // action (an exception it doesn't handle), then on an unknown class.
     for rule in &given {
+        match rule.get("action") {
+            Some(Value::String(action)) if action == "allow" || action == "deny" => {}
+            Some(Value::String(action)) if rule.is_object() => {
+                return Err(PageError::Unhandled(Box::new(
+                    crate::error_pages::Unhandled {
+                        class: "Exception",
+                        message: format!("Invalid action '{action}'!"),
+                        controller: crate::system::policy::controller(),
+                        // The dialog's root ID, made first.
+                        node_ids: 1,
+                    },
+                )));
+            }
+            // PHP's loose comparisons and warnings.
+            _ => return Err(PageError::Fallback("unusual rule actions")),
+        }
         let class = rule.get("rule").and_then(Value::as_str).unwrap_or_default();
         if !rules.iter().any(|(known, ..)| *known == class) {
             return Err(PageError::Fallback("rule types not ported"));

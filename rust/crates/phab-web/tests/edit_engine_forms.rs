@@ -418,11 +418,21 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
             reason
         );
     }
+    // A new form with another policy: its transaction isn't a default
+    // one. Unknown policies are PHP's.
+    let mut unknown = form("Admins", "");
+    unknown[4] = ("policy.view", "obj.subscriptions.subscribers");
+    assert_eq!(
+        fallback_reason(&post(&test_db, BOB, &format!("{BASE}/edit/"), &unknown).await),
+        "policies not ported"
+    );
     let mut admin_only = form("Admins", "");
     admin_only[4] = ("policy.view", "admin");
+    let response = post(&test_db, BOB, &format!("{BASE}/edit/"), &admin_only).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(
-        fallback_reason(&post(&test_db, BOB, &format!("{BASE}/edit/"), &admin_only).await),
-        "policy changes"
+        forms(&test_db).await[3],
+        "4 differential.revision - Admins admin 0 0 0 0 0 {\"preamble\":\"\"}"
     );
     assert_eq!(
         get(&test_db, ALICE, &format!("{BASE}/edit/"))
@@ -449,9 +459,9 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
              WHERE engineKey = 'projects.project'"
         )
         .await,
-        ["4 default default"]
+        ["5 default default"]
     );
-    assert_eq!(transactions(&test_db, 4).await, Vec::<String>::new());
+    assert_eq!(transactions(&test_db, 5).await, Vec::<String>::new());
 
     // One publish task per edit.
     let tasks = lines(
@@ -459,7 +469,7 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
         "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_worker`.worker_activetask",
     )
     .await;
-    assert_eq!(tasks, ["8"]);
+    assert_eq!(tasks, ["9"]);
 
     test_db.drop_databases().await;
 }

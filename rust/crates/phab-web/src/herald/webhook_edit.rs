@@ -6,11 +6,20 @@
 //! editor sends no mail, publishes no feed story and runs no Herald
 //! rules).
 //!
+//! A post without a policy, PHP reads as null: once its other fields are
+//! valid, PHP fails to save it, and Rust draws its exception page, nothing
+//! written.
+//!
+//! Policy changes are saved too (`core:view-policy`, `core:edit-policy`,
+//! after the engine's fields), once each new policy keeps its capability
+//! for the viewer (`validatePolicyTransaction()`).
+//!
 //! Left to PHP (`421`, before writing): creating webhooks
-//! (`/herald/webhook/edit/`), edit actions, posts which change the
-//! policies or the tags, or don't post one of the fields (PHP reads a
-//! missing field as empty: a validation error, a null policy it fails to
-//! save, no tags), what PHP's validation refuses (an empty or too long
+//! (`/herald/webhook/edit/`), edit actions, new policies Rust doesn't
+//! check or which exclude the viewer (PHP's validation error), view
+//! policy changes which scramble the secrets of attached files, posts
+//! which change the tags, or don't post the name, URI, status or tags (PHP
+//! reads a missing field as empty: a validation error, no tags), what PHP's validation refuses (an empty or too long
 //! name or URI, a URI `requireValidRemoteURIForFetch()` refuses, an
 //! unknown status), edits without effect (PHP saves the webhook anyway),
 //! posts which aren't the form's (no `editEngine`), workflow requests,
@@ -86,6 +95,10 @@ pub(crate) struct EditPage {
 }
 
 /// `GET|POST /herald/webhook/edit/<id>/`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the engine's checks in PHP's order, then the transactions"
+)]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -125,14 +138,21 @@ pub(crate) async fn edit<S: WebState>(
     }
 
     // Fields Rust doesn't edit must keep their values.
-    web_edit::check_kept_fields(
-        &request,
-        &[
-            ("policy.view", &hook.view_policy),
-            ("policy.edit", &hook.edit_policy),
-        ],
-        &[("projectPHIDs", &tags)],
-    )?;
+    web_edit::check_kept_fields(&request, &[], &[("projectPHIDs", &tags)])?;
+    let policies = (
+        web_edit::posted_policy(&request, "policy.view", &hook.view_policy),
+        web_edit::posted_policy(&request, "policy.edit", &hook.edit_policy),
+    );
+    // `validatePolicyTransaction()` of the new policies (a missing one is
+    // the webhook's own for it): webhooks have no automatic capabilities.
+    for (posted, capability) in [
+        (policies.0, phab_policy::Capability::VIEW),
+        (policies.1, phab_policy::Capability::EDIT),
+    ] {
+        if let web_edit::PostedPolicy::Changed(policy) = posted {
+            web_edit::check_forced_policy(state, &viewer, capability, policy).await?;
+        }
+    }
 
     // `readValueFromSubmit()`: a field missing from the post is null,
     // which PHP's validation refuses.
@@ -167,6 +187,15 @@ pub(crate) async fn edit<S: WebState>(
         return Err(PageError::Fallback("URIs PHP refuses"));
     }
 
+    // Every value is valid: PHP saves the null policies of a post without
+    // them and fails, the other fields changed or not (they have an
+    // effect).
+    if let Some(failure) = web_edit::null_policy_failure(policies, || {
+        crate::error_pages::Controller::new(&super::search::HERALD_DIALOG, "/herald/")
+            .with_crumb("Webhooks", Some("/herald/webhook/"))
+    }) {
+        return Err(failure);
+    }
     let mut planned = Vec::new();
     for (kind, old, new) in [
         ("name", &hook.name, &name),
@@ -177,15 +206,42 @@ pub(crate) async fn edit<S: WebState>(
             planned.push(Planned::new(WEBHOOK, kind, (json!(old), json!(new))));
         }
     }
+    // `PhabricatorPolicyEditEngineExtension`'s fields come after the
+    // engine's.
+    let mut new_policies = [hook.view_policy.clone(), hook.edit_policy.clone()];
+    for ((kind, old), (posted, new)) in [
+        ("core:view-policy", &hook.view_policy),
+        ("core:edit-policy", &hook.edit_policy),
+    ]
+    .into_iter()
+    .zip(
+        [policies.0, policies.1]
+            .into_iter()
+            .zip(new_policies.iter_mut()),
+    ) {
+        if let web_edit::PostedPolicy::Changed(policy) = posted {
+            planned.push(Planned::new(WEBHOOK, kind, (json!(old), json!(policy))));
+            policy.clone_into(new);
+        }
+    }
+    if new_policies[0] != hook.view_policy
+        && web_edit::has_files_to_scramble(state, &hook.phid).await?
+    {
+        // `scrambleFileSecrets()`.
+        return Err(PageError::Fallback(
+            "view policy changes scrambling file secrets",
+        ));
+    }
     if planned.is_empty() {
         return Err(PageError::Fallback("edits without effect"));
     }
+    let [view_policy, edit_policy] = &new_policies;
     save(
         state,
         &viewer,
         &hook,
         planned,
-        [&name, &webhook_uri, &status],
+        [&name, &webhook_uri, &status, view_policy, edit_policy],
     )
     .await
     .map_err(method_error)?;
@@ -384,7 +440,7 @@ async fn save<S: WebState>(
     viewer: &WebUser,
     hook: &Webhook,
     planned: Vec<Planned>,
-    [name, webhook_uri, status]: [&str; 3],
+    [name, webhook_uri, status, view_policy, edit_policy]: [&str; 5],
 ) -> Result<(), MethodError> {
     let database = state.database();
     let now = state.now();
@@ -398,13 +454,16 @@ async fn save<S: WebState>(
     publication.content_source = WEB_SOURCE;
     let mut transaction = database.pool().begin().await?;
     let update = format!(
-        "UPDATE {} SET name = ?, webhookURI = ?, status = ?, dateModified = ? WHERE id = ?",
+        "UPDATE {} SET name = ?, webhookURI = ?, status = ?, viewPolicy = ?, editPolicy = ?, \
+         dateModified = ? WHERE id = ?",
         database.table("herald", "herald_webhook")
     );
     phab_db::sqlx::query(&update)
         .bind(name)
         .bind(webhook_uri)
         .bind(status)
+        .bind(view_policy)
+        .bind(edit_policy)
         .bind(now)
         .bind(hook.id)
         .execute(&mut *transaction)

@@ -53,6 +53,34 @@ pub(crate) enum ErrorPage {
     /// this controller (none when the handler doesn't say: only Ajax
     /// requests are drawn then).
     InvalidCsrf(Option<Arc<Controller>>),
+    /// An exception PHP doesn't handle, raised in this controller.
+    Unhandled(Arc<Unhandled>),
+}
+
+/// An exception PHP doesn't handle (`PhabricatorDefaultRequestExceptionHandler`
+/// and `PhabricatorAjaxRequestExceptionHandler`): its class, its message
+/// and the controller which raised it.
+#[derive(Debug, Clone)]
+pub struct Unhandled {
+    pub(crate) class: &'static str,
+    pub(crate) message: String,
+    pub(crate) controller: Controller,
+    /// The node IDs (`celerity_generate_unique_node_id()`) the controller
+    /// made before it raised the exception, which the page's IDs follow.
+    pub(crate) node_ids: usize,
+}
+
+impl Unhandled {
+    /// `AphrontQueryException` of a `NOT NULL` column saved as null
+    /// (MySQL's error 1048, in strict mode), as `controller` raises it.
+    pub(crate) fn null_column(column: &str, controller: Controller) -> PageError {
+        PageError::Unhandled(Box::new(Self {
+            class: "AphrontQueryException",
+            message: format!("#1048: Column '{column}' cannot be null"),
+            controller,
+            node_ids: 0,
+        }))
+    }
 }
 
 /// A `PhabricatorPolicyException` raised by `rejectObject()`, with what
@@ -165,6 +193,7 @@ fn application_name(application: &Application) -> &'static str {
         "PhabricatorSettingsApplication" => "Settings",
         "PhabricatorConduitApplication" => "Conduit",
         "PhabricatorAuthApplication" => "Auth",
+        "PhabricatorSpacesApplication" => "Spaces",
         _ => application.name,
     }
 }
@@ -597,6 +626,7 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
         Err(PageError::Fallback(reason)) => crate::fallback_response(reason),
         // A token PHP refuses before or after its error page: PHP's.
         Err(PageError::InvalidCsrf(_)) => crate::fallback_response("invalid CSRF tokens"),
+        Err(PageError::Unhandled(_)) => crate::fallback_response("PHP's unhandled exceptions"),
         Err(PageError::Internal(error)) => {
             tracing::error!(%error, "error page failed");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -621,6 +651,24 @@ async fn draw_for<S: WebState>(
             &viewer,
             kind,
             controller.as_deref(),
+        )
+        .await;
+    }
+    // The controller checks the token before it saves, so the exception
+    // comes after a valid one.
+    if let ErrorPage::Unhandled(exception) = error_page {
+        crate::workflow::validate_csrf(state, &viewer, request)?;
+        return exception_page(
+            state,
+            (headers, request),
+            &viewer,
+            kind,
+            (
+                Some(&exception.controller),
+                exception.class,
+                &exception.message,
+            ),
+            exception.node_ids,
         )
         .await;
     }
@@ -663,12 +711,9 @@ async fn draw<S: WebState>(
         ErrorPage::Rejected(rejection) => rejected(state, headers, rejection, block).await,
         // Drawn by `draw_for()`, which knows the request.
         ErrorPage::InvalidCsrf(_) => Err(PageError::Fallback("invalid CSRF tokens")),
+        ErrorPage::Unhandled(_) => Err(PageError::Fallback("PHP's unhandled exceptions")),
     }
 }
-
-/// The title of `PhabricatorDefaultRequestExceptionHandler`'s dialog for
-/// `validateCSRF()`'s exception.
-const INVALID_CSRF_TITLE: &str = "Unhandled Exception (\"AphrontMalformedRequestException\")";
 
 /// The message of `validateCSRF()`'s exception, outside developer mode:
 /// the explanation, whether the request was Ajax (`isAjax()`), and
@@ -719,8 +764,40 @@ async fn invalid_csrf<S: WebState>(
         ));
     }
     let had_token = php::is_truthy_str(crate::workflow::csrf_token(request));
-    let required = controller.map_or(&[][..], |controller| controller.required);
     let message = invalid_csrf_message(matches!(kind, RequestKind::Ajax { .. }), had_token);
+    exception_page(
+        state,
+        (headers, request),
+        viewer,
+        kind,
+        (controller, "AphrontMalformedRequestException", &message),
+        0,
+    )
+    .await
+}
+
+/// The answer to a request which raised the exception `class` with
+/// `message` in `controller`, unhandled: an Ajax request without a
+/// workflow gets `PhabricatorAjaxRequestExceptionHandler`'s Ajax error,
+/// a workflow request the exception's dialog with a "Close" button, and
+/// a page the dialog under the controller's crumbs, with a 500 status
+/// (`PhabricatorDefaultRequestExceptionHandler`). Pages without a
+/// controller go to PHP. The page's node IDs follow the `node_ids` the
+/// controller made before.
+async fn exception_page<S: WebState>(
+    state: &S,
+    (headers, request): (&HeaderMap, &crate::login::request::LoginRequest),
+    viewer: &WebUser,
+    kind: RequestKind,
+    (controller, class, message): (Option<&Controller>, &str, &str),
+    node_ids: usize,
+) -> Result<Response, PageError> {
+    if state.config().truthy("phabricator.developer-mode") {
+        return Err(PageError::Fallback(
+            "unhandled exceptions in developer mode (their stack trace)",
+        ));
+    }
+    let required = controller.map_or(&[][..], |controller| controller.required);
     if kind == (RequestKind::Ajax { workflow: false }) {
         let mut resources = crate::workflow::resources(state, viewer, request).await?;
         for name in required {
@@ -731,23 +808,26 @@ async fn invalid_csrf<S: WebState>(
             request,
             &resources,
             serde_json::json!({
-                "code": "AphrontMalformedRequestException",
+                "code": class,
                 "info": message,
             }),
         );
     }
     let content = format!(
         "<div class=\"aphront-unhandled-exception\"><div class=\"exception-message\">{}</div></div>",
-        escape(&message)
+        escape(message)
     );
     let dialog = Dialog {
-        title: INVALID_CSRF_TITLE.to_owned(),
+        title: format!("Unhandled Exception (\"{class}\")"),
         children: Some(LazyHtml(Arc::new(move |_| content.clone()))),
         class: Some("aphront-exception-dialog"),
         ..Dialog::default()
     };
     if kind == (RequestKind::Ajax { workflow: true }) {
         let mut resources = crate::workflow::resources(state, viewer, request).await?;
+        for _ in 0..node_ids {
+            resources.unique_id();
+        }
         for name in required {
             resources.require(name);
         }
@@ -758,10 +838,13 @@ async fn invalid_csrf<S: WebState>(
         };
         return crate::workflow::dialog_in(state, viewer, request, resources, &dialog);
     }
-    let controller = controller.ok_or(PageError::Fallback("invalid CSRF tokens"))?;
+    let controller = controller.ok_or(PageError::Fallback("exceptions without a controller"))?;
     let block =
         crate::hovercard::metadata_block(request.str("__metablock__").map(str::to_owned).as_ref())?;
     let mut resources = Resources::new(block);
+    for _ in 0..node_ids {
+        resources.unique_id();
+    }
     for name in required {
         resources.require(name);
     }
@@ -965,7 +1048,10 @@ pub(crate) fn workflow_result(
 ) -> Result<Response, PageError> {
     match (result, workflow) {
         (Err(error), Some(style)) => Err(match error {
-            PageError::Fallback(_) | PageError::Internal(_) | PageError::InvalidCsrf(_) => error,
+            PageError::Fallback(_)
+            | PageError::Internal(_)
+            | PageError::InvalidCsrf(_)
+            | PageError::Unhandled(_) => error,
             PageError::NotFound
             | PageError::NotFoundRequiring(_)
             | PageError::Forbidden

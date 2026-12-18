@@ -1071,7 +1071,7 @@ async fn space_forms(test_db: &TestDatabase) {
         None,
     )
     .await;
-    assert_eq!(fallback_reason(&response), "description and policy changes");
+    assert_eq!(fallback_reason(&response), "description changes");
     let mut fields = vec![("name", "")];
     fields.extend(unchanged);
     let response = post_as_alice(test_db, "/spaces/edit/2/", &fields, None).await;
@@ -1086,14 +1086,12 @@ async fn space_forms(test_db: &TestDatabase) {
     let dialog = page(test_db, "/spaces/activate/2/", ALICE).await;
     assert!(dialog.contains("Activate Space: Crew"), "{dialog}");
     let response = post_as_alice(test_db, "/spaces/archive/1/", &[], None).await;
-    assert_eq!(fallback_reason(&response), "spaces the viewer can't edit");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let response = get(test_db, "/spaces/edit/99/", ALICE).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // `requireApplicationCapability()`'s policy exception.
     let response = get(test_db, "/spaces/create/", ALICE).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "viewers who may not create spaces"
-    );
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     spaces_are_created(test_db).await;
 }
 

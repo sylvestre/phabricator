@@ -1208,7 +1208,9 @@ async fn uris_refs_and_lint(fixture: &Fixture) {
     let (status, reason, _) = answer(fixture, get_request("/diffusion/GIT/uri/view/101/")).await;
     check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
     check_eq!(reason, "URIs with transactions");
-    fallback(fixture, "/diffusion/GIT/uri/edit/100/").await;
+    // Alice can't edit the repository: PHP's policy exception.
+    let (status, ..) = answer(fixture, get_request("/diffusion/GIT/uri/edit/100/")).await;
+    check_eq!(status, StatusCode::FORBIDDEN);
     // No route takes it: the catch-all's redirect.
     check_eq!(
         redirect(fixture, "/diffusion/GIT/uri/view/x/").await,
@@ -1444,13 +1446,7 @@ async fn edits(fixture: &Fixture) {
     let start = dialog.find(marker).expect("a CSRF token") + marker.len();
     let token = &dialog[start..start + dialog[start..].find('"').unwrap()];
     let (status, reason, _) = answer(fixture, get_request("/diffusion/GIT/edit/activate/")).await;
-    check_eq!(
-        (status, reason),
-        (
-            StatusCode::MISDIRECTED_REQUEST,
-            "repositories the viewer can't edit".to_owned()
-        )
-    );
+    check_eq!((status, reason), (StatusCode::FORBIDDEN, String::new()));
     for (path, text) in [
         ("/diffusion/GIT/edit/activate/", "Deactivate Repository"),
         ("/diffusion/GIT/edit/publish/", "Disable Publishing"),
@@ -1659,13 +1655,7 @@ async fn repository_form(fixture: &Fixture) {
         page
     );
     let (status, reason, _) = answer(fixture, get_request("/diffusion/edit/1/")).await;
-    check_eq!(
-        (status, reason),
-        (
-            StatusCode::MISDIRECTED_REQUEST,
-            "repositories the viewer can't edit".to_owned()
-        )
-    );
+    check_eq!((status, reason), (StatusCode::FORBIDDEN, String::new()));
     let fields = [
         ("editEngine", "true"),
         ("name", "Git"),

@@ -317,8 +317,10 @@ async fn queries_are_saved_renamed_and_deleted() {
     // A global query: alice sees it but may not delete it, which raises
     // PHP's policy exception; bob's query she can't see at all.
     assert_eq!(
-        fallback(&get(&test_db, "/search/delete/id/5/", "alice").await),
-        Some("policy exceptions")
+        get(&test_db, "/search/delete/id/5/", "alice")
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
     assert_eq!(
         get(&test_db, "/search/delete/id/3/", "alice")
@@ -383,8 +385,14 @@ async fn builtin_queries_are_disabled_by_key() {
     let path = format!("/search/delete/key/authored/{ENGINE}/");
     // Builtin queries are global: alice may not edit them.
     assert_eq!(
-        fallback(&get(&test_db, &path, "alice").await),
-        Some("policy exceptions")
+        get(&test_db, &path, "alice").await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(&test_db, &path, "alice", &[("__dialog__", "1")])
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
     );
     let page = text(get(&test_db, &path, "admin").await).await;
     assert!(

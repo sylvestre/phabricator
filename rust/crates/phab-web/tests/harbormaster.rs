@@ -1358,6 +1358,7 @@ async fn forms(test_db: &TestDatabase) {
                 ("name", "x"),
                 ("policy.view", "admin"),
                 ("policy.edit", "admin"),
+                ("projectPHIDs", "PHID-PROJ-ci,PHID-PROJ-hush"),
             ][..],
             "policy changes",
         ),
@@ -1381,10 +1382,15 @@ async fn forms(test_db: &TestDatabase) {
             ][..],
             "tag or subscriber changes",
         ),
-        // PHP reads missing policies as null, which it fails to save.
+        // PHP reads missing policies as null, which it fails to save: its
+        // exception page, which the Phabricator style draws.
         (
-            &[("editEngine", "true"), ("name", "Try builds")][..],
-            "a form post without its policies",
+            &[
+                ("editEngine", "true"),
+                ("name", "Try builds"),
+                ("projectPHIDs", "PHID-PROJ-ci,PHID-PROJ-hush"),
+            ][..],
+            "PHP's unhandled exceptions",
         ),
         (
             &[

@@ -90,6 +90,14 @@ pub enum Change {
         /// `core:view-policy` and `core:edit-policy`.
         policies: Policies,
     },
+    /// The fields of the portal edit form Rust writes: the name and the
+    /// policies, each a transaction when it changes.
+    Portal {
+        /// `name`.
+        name: String,
+        /// `core:view-policy` and `core:edit-policy`.
+        policies: Policies,
+    },
     /// Sets the panels of a dashboard (`panels`): the list of panel
     /// specifications `PhabricatorDashboardPanelRefList::toDictionary()`
     /// makes.
@@ -591,6 +599,19 @@ fn plan(
             planned.extend(policy_transactions(kind, object, policies));
             Ok(planned)
         }
+        Change::Portal { name, policies } if kind.phid_type == PORTAL => {
+            let errors = name_errors(kind, &name);
+            if !errors.is_empty() {
+                return Err(edit::validation_error(&errors));
+            }
+            let mut planned = vec![(
+                Planned::new(kind.phid_type, "name", (json!(object.name), json!(name))),
+                "name",
+                ColumnValue::Text(name),
+            )];
+            planned.extend(policy_transactions(kind, object, policies));
+            Ok(planned)
+        }
         Change::DashboardPanels(panels) if kind.phid_type == DASHBOARD => {
             check_panel_list(&object.serialized, &panels)?;
             let old = raw_map(&object.serialized)?
@@ -682,7 +703,9 @@ pub async fn apply(
     let object = load(request, kind, identifier).await?;
     match &change {
         Change::DashboardPanels(panels) => check_added_panels(request, &object, panels).await?,
-        Change::Dashboard { policies, .. } | Change::Panel { policies, .. } => {
+        Change::Dashboard { policies, .. }
+        | Change::Panel { policies, .. }
+        | Change::Portal { policies, .. } => {
             check_policies(request, &object, policies)?;
         }
         _ => {}

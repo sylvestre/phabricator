@@ -429,6 +429,12 @@ fn object_section_body(capability_name: &str, policy: &Described, rules: &str) -
     )
 }
 
+/// A policy controller, as it raises policy exceptions: the application
+/// has no URI, so its crumb is a `span`.
+pub(crate) fn controller() -> crate::error_pages::Controller {
+    crate::error_pages::Controller::new(&POLICY_DIALOG, "")
+}
+
 /// The crumbs of the policy dialogs' pages: the application's, a `span`.
 fn policy_crumbs() -> Vec<crate::phui::views::Crumb> {
     vec![crate::phui::views::Crumb {
@@ -462,10 +468,8 @@ async fn explain_revision<S: WebState>(
         .await?
         .pop()
         .ok_or(PageError::NotFound)?;
-    let revision = crate::revision::visible_or_rejected(state, viewer, revision, || {
-        crate::error_pages::Controller::new(&POLICY_DIALOG, "")
-    })
-    .await?;
+    let revision =
+        crate::revision::visible_or_rejected(state, viewer, revision, controller).await?;
     let (identifier, capability_name) = match capability {
         "view" => (revision.view_policy.clone(), "Can View"),
         "edit" => (revision.edit_policy.clone(), "Can Edit"),

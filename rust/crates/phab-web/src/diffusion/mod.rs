@@ -520,6 +520,32 @@ async fn load_repository<S: WebState>(
     Ok(repository)
 }
 
+/// The policy exception of a repository the viewer sees but can't edit
+/// (`rejectObject()` for `CAN_EDIT`), as `controller` raises it: titled
+/// after its handle's name, its monogram; repositories have no special
+/// rules, and the viewer, who sees the repository, sees its space.
+pub(crate) async fn edit_rejection<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    repository: &Repository,
+    controller: crate::error_pages::Controller,
+) -> PageError {
+    let edit_policy = repository
+        .subject()
+        .policies
+        .get(&phab_policy::Capability::EDIT)
+        .cloned()
+        .unwrap_or_default();
+    crate::error_pages::edit_rejection(
+        state,
+        viewer,
+        (&repository.monogram(), &edit_policy),
+        &[],
+        controller,
+    )
+    .await
+}
+
 async fn view_rejection<S: WebState>(
     state: &S,
     viewer: &phab_policy::Viewer,

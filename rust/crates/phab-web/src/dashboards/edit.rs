@@ -21,8 +21,7 @@
 //! an administrator, the actor); PHP's other transactions have no effect
 //! when their values didn't change, and are dropped as
 //! `setContinueOnNoEffect()` does. Left to PHP (`421`, before writing):
-//! other policies, texts with references, a portal's policies, tag
-//! changes, a missing field, edit forms with parameters, configured create
+//! other policies, texts with references, tag changes, a missing field, edit forms with parameters, configured create
 //! forms, new portals, query panel forms and the panel type chooser, the
 //! dialog adding query panels and its errors, invalid CSRF tokens, objects
 //! the viewer can't edit, and every edit the editor leaves to PHP. An
@@ -370,20 +369,6 @@ fn posted_form<S: WebState>(
     Ok((name, policies))
 }
 
-/// [`posted_form()`] of a form whose policies Rust doesn't change.
-fn posted_name<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    request: &LoginRequest,
-    (view_policy, edit_policy): (&str, &str),
-) -> Result<String, PageError> {
-    let (name, policies) = posted_form(state, viewer, request)?;
-    if policies.view != view_policy || policies.edit != edit_policy {
-        return Err(PageError::Fallback("policy changes"));
-    }
-    Ok(name)
-}
-
 /// Whether forms of `engine` are configured in the database
 /// (`search_editengineconfiguration`): PHP would build its form from
 /// them.
@@ -644,14 +629,22 @@ pub(crate) async fn portal_edit<S: WebState>(
         })
         .into_response());
     }
-    let policies = (portal.view_policy.as_str(), portal.edit_policy.as_str());
-    let name = posted_name(state, &viewer, &request, policies)?;
+    let (name, policies) = posted_form(state, &viewer, &request)?;
     if !same_tags(&request, &tags) {
         return Err(PageError::Fallback("tag changes"));
     }
-    let change = Change::Name(name.clone());
+    // The editor sets the policies Rust knows the actor keeps
+    // (`is_settable_policy()`), as for dashboards and panels.
+    let change = Change::Portal {
+        name: name.clone(),
+        policies: policies.clone(),
+    };
     if let Err(errors) = apply_or_refuse(state, &viewer, (Target::Portal, id), change).await? {
-        let values = values(name, errors);
+        let values = edit_page::Values {
+            view_policy: policies.view,
+            edit_policy: policies.edit,
+            ..values(name, errors)
+        };
         return refused(state, &viewer, &request, portal_form(&portal), values).await;
     }
     Ok(done(state, request, "portal", &manage))

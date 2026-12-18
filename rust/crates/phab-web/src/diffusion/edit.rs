@@ -16,8 +16,8 @@
 //! (nothing but the CSRF token), so the replay of a post Rust leaves to
 //! PHP is PHP's own.
 //!
-//! Left to PHP (`421`, before writing): repositories the viewer can't edit
-//! (PHP raises a policy exception), workflow (Ajax) requests, invalid
+//! Repositories the viewer can't edit get PHP's policy exception. Left to
+//! PHP (`421`, before writing): workflow (Ajax) requests, invalid
 //! CSRF tokens, read-only installs, and every edit the editors leave to
 //! PHP (cluster repositories, URIs `PhutilURI` may read differently,
 //! several validation errors...).
@@ -89,7 +89,9 @@ async fn require_edit<S: WebState>(
     if can_edit {
         Ok(())
     } else {
-        Err(PageError::Fallback("repositories the viewer can't edit"))
+        // Raised as the context loads, before the controller knows the
+        // repository: Diffusion's crumb alone.
+        Err(super::edit_rejection(state, viewer, &context.repository, context_controller()).await)
     }
 }
 

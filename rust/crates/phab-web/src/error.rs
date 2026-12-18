@@ -48,6 +48,13 @@ pub enum PageError {
     /// can't be drawn goes to PHP, which checks the token again: nothing
     /// is written either way.
     InvalidCsrf(Option<Box<crate::error_pages::Controller>>),
+    /// PHP fails with an exception it doesn't handle (a query MySQL
+    /// refuses, after the checks Rust made the same): its "Unhandled
+    /// Exception" dialog, which [`crate::error_pages::render`] draws in
+    /// the Phabricator style, as the page of the controller which raised
+    /// it; whatever can't be drawn goes to PHP, which fails the same way.
+    /// Nothing is written either way.
+    Unhandled(Box<crate::error_pages::Unhandled>),
     /// The request is wrong; the message says how.
     BadRequest(&'static str),
     /// What the user entered can't be saved; the message says why.
@@ -142,6 +149,13 @@ impl IntoResponse for PageError {
                 response
                     .extensions_mut()
                     .insert(ErrorPage::InvalidCsrf(controller.map(std::sync::Arc::from)));
+                return response;
+            }
+            Self::Unhandled(exception) => {
+                let mut response = fallback_response("PHP's unhandled exceptions");
+                response
+                    .extensions_mut()
+                    .insert(ErrorPage::Unhandled(std::sync::Arc::from(exception)));
                 return response;
             }
             Self::NotFound | Self::NotFoundRequiring(_) => {
