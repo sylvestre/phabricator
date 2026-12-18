@@ -5754,3 +5754,15 @@ Verification on cebu, from `/tmp/parity-dumps/cebu-20261216.sql`:
   harbormaster 0 / 3, commit-edit 2 / 4, stack 1 / 3, users-alice 1 / 3, review-helper-alice 0 / 2,
   users-admin 1 / 2, commandeer-with, comments, conduit2, creatediff, diffusion, text-fields one
   fewer each.
+- Full run on three fresh copies (`fab90`–`fab92`, binary at `0bf773928f`): writes 958 / 47 / 0
+  (1005 scenarios), web-writes 1314 / 307 / 0 (1621), verdicts == scenarios, from 921 / 84 / 0
+  and 1310 / 311 / 0. The 37 writes are the targeted run's 35 and harbormaster-edits' 2 (a build
+  and a step created); in web-writes, diffusion-repository-form-alice and
+  diffusion-repository-form-pages-alice are 2 / 0 each (0 / 2 in the base run; no web code changed
+  here but `review_helper.rs`).
+- Tests: the apps' `tests/edit.rs` (flag, project, people, differential `edit` and `inline`),
+  `diffusion/tests/{commit_edit,uri_edit}.rs`, `harbormaster/tests/{object_edit,writes}.rs`,
+  `policy/tests/policy_create.rs`, `differential/tests/creatediff.rs`,
+  `phab-web/tests/review_helper.rs`, unit tests for `names_no_object()`,
+  `is_surely_not_numeric()` and the buildable monogram. Workspace tests with MySQL: 2097 passed,
+  0 failed; clippy `-D warnings`, `cargo +nightly fmt --check`.
