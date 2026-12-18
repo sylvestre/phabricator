@@ -5736,7 +5736,7 @@ makes the same way; anything whose answer depends on more than Rust knows stays 
   PHP's `is_numeric()` surely refuses (a letter, empty) gets the `%Ld` exception; other syntaxes
   stay PHP's.
 
-Still left to PHP, by reason (49 scenarios): PHP successes needing features Rust lacks
+Still left to PHP, by reason (47 scenarios): PHP successes needing features Rust lacks
 (descriptions and other custom fields, comments with mentions or commit references, Mercurial and
 Subversion diffs and coverage, build plan creation and empty renames, panel text, new URIs, empty
 URIs, progressive JPEGs, mozphab's local commits with floats, usernames and unknown users as
