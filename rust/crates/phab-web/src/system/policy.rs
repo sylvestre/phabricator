@@ -469,7 +469,7 @@ async fn explain_revision<S: WebState>(
         .pop()
         .ok_or(PageError::NotFound)?;
     let revision =
-        crate::revision::visible_or_rejected(state, viewer, revision, || controller()).await?;
+        crate::revision::visible_or_rejected(state, viewer, revision, controller).await?;
     let (identifier, capability_name) = match capability {
         "view" => (revision.view_policy.clone(), "Can View"),
         "edit" => (revision.edit_policy.clone(), "Can Edit"),

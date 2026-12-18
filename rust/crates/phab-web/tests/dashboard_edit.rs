@@ -406,6 +406,27 @@ async fn panels_and_portals_are_edited_from_the_web() {
         fallback_reason(&post(&test_db, "/portal/edit/2/", &portal).await),
         "objects the viewer can't edit"
     );
+    // A policy the editor sets (the actor), after the name; others are
+    // PHP's.
+    let mut mine = portal.to_vec();
+    mine[3] = ("policy.edit", "PHID-USER-bob");
+    let response = post(&test_db, "/portal/edit/1/", &mine).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/portal/view/1/view/manage/"
+    );
+    assert_eq!(
+        transactions(&test_db, "dashboard_portaltransaction").await[1],
+        format!(
+            "PHID-PRTL-1 core:edit-policy \"users\" \"PHID-USER-bob\" PHID-USER-bob {WEB_SOURCE}"
+        )
+    );
+    let mut admins = portal.to_vec();
+    admins[2] = ("policy.view", "admin");
+    assert_eq!(
+        fallback_reason(&post(&test_db, "/portal/edit/1/", &admins).await),
+        "policies Rust doesn't set"
+    );
     let tasks = lines(
         &test_db,
         "SELECT objectPHID AS line FROM `{ns}_worker`.worker_activetask ORDER BY id",
@@ -414,7 +435,13 @@ async fn panels_and_portals_are_edited_from_the_web() {
     // The panel saved without effect has its publish task too.
     assert_eq!(
         tasks,
-        ["PHID-DSHP-1", "PHID-DSHP-1", "PHID-DSHP-1", "PHID-PRTL-1"]
+        [
+            "PHID-DSHP-1",
+            "PHID-DSHP-1",
+            "PHID-DSHP-1",
+            "PHID-PRTL-1",
+            "PHID-PRTL-1"
+        ]
     );
 
     test_db.drop_databases().await;

@@ -1062,6 +1062,21 @@ async fn custom_policies_php_refuses_go_to_php() {
         fallback_reason(&post(&test_db, path, DAVE, &empty).await),
         "edits PHP refuses"
     );
+    // An invalid action: PHP's exception, which the Phabricator style
+    // draws; nothing written.
+    let maybe = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        (
+            "rules",
+            r#"[{"action":"maybe","rule":"PhabricatorUsersPolicyRule","value":[]}]"#,
+        ),
+        ("default", "deny"),
+    ];
+    assert_eq!(
+        fallback_reason(&post(&test_db, path, DAVE, &maybe).await),
+        "PHP's unhandled exceptions"
+    );
     let reviewers = [
         ("__form__", "1"),
         ("__csrf__", token.as_str()),
