@@ -115,8 +115,9 @@ fn decode(data: &str) -> Result<Value, MethodError> {
             Ok(floats_as_integers(value))
         }
         Ok(value @ (Value::Array(_) | Value::Object(_))) => Ok(value),
-        // PHP hands scalars to PhutilJSONParser, which is not ported.
-        Ok(_) => Err(MethodError::Unsupported("properties which are not arrays")),
+        // PHP hands scalars to PhutilJSONParser, which refuses them one way
+        // or another (a parse error, or "is not a valid JSON object").
+        Ok(_) => Err(conduit_error(ERR_INVALID_DATA)),
         Err(error) => {
             let message = error.to_string();
             if message.contains("recursion") || message.contains("surrogate") {
@@ -276,7 +277,12 @@ mod tests {
             decode("nope"),
             Err(MethodError::Conduit { code, .. }) if code == ERR_INVALID_DATA
         ));
-        assert!(matches!(decode("5"), Err(MethodError::Unsupported(_))));
+        for scalar in ["5", "\"x\"", "null", "true"] {
+            assert!(matches!(
+                decode(scalar),
+                Err(MethodError::Conduit { code, .. }) if code == ERR_INVALID_DATA
+            ));
+        }
     }
 
     /// What PHP 8.4 writes back (`serialize_precision` -1): integral floats

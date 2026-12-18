@@ -186,8 +186,10 @@ pub struct CreateArtifact;
 
 impl CreateArtifact {
     async fn run(request: &ApiRequest<'_>) -> Result<Value, MethodError> {
-        let target_phid =
-            string_param(request, "buildTargetPHID")?.ok_or_else(|| unsupported("no target"))?;
+        // No target is a null one, which no target has.
+        let Some(target_phid) = string_param(request, "buildTargetPHID")? else {
+            return Err(pager::core_error("No such build target \"\"!".to_owned()));
+        };
         let target = writes::visible_where::<Target>(request, "phid", target_phid)
             .await?
             .pop()

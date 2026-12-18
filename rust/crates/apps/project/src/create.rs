@@ -2,9 +2,9 @@
 //! then an icon, a color and hashtags when given, then members, applied by
 //! [`crate::editor`] without a `core:create` transaction.
 //!
-//! Left to PHP: calls without a `members` list (PHP's `array_fuse()`
-//! refuses `null`), values of other types, and what the editor leaves to
-//! it.
+//! A missing name or `members` list is a null one (an empty name, which
+//! PHP refuses, and no members). Left to PHP: values of other types, and
+//! what the editor leaves to it.
 
 use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture};
 use phab_core::php;
@@ -24,12 +24,17 @@ pub struct ProjectCreate;
 impl ProjectCreate {
     async fn run(request: &ApiRequest<'_>) -> Result<Value, MethodError> {
         editor::check_create_capability(request).await?;
-        let Some(Value::String(name)) = request.value("name") else {
-            return Err(unsupported("names which are not strings"));
+        // A missing name is a null one, which validates as an empty one.
+        let name = match request.value("name") {
+            Some(Value::String(name)) => name.clone(),
+            None | Some(Value::Null) => String::new(),
+            Some(_) => return Err(unsupported("names which are not strings")),
         };
+        // `array_fuse()` of a missing list is an empty array.
         let members = match request.value("members") {
             Some(value @ Value::Array(_)) => strings(value)?,
-            _ => return Err(unsupported("calls without a list of members")),
+            None | Some(Value::Null) => Vec::new(),
+            _ => return Err(unsupported("members which are not lists")),
         };
         // `if ($request->getValue(...))`.
         let given = |key| request.value(key).filter(|value| php::is_truthy(value));
@@ -39,7 +44,7 @@ impl ProjectCreate {
                 .map(str::to_owned)
                 .ok_or_else(|| unsupported("values which are not strings"))
         };
-        let mut changes = vec![Change::Name(name.clone())];
+        let mut changes = vec![Change::Name(name)];
         if let Some(icon) = given("icon") {
             changes.push(Change::Icon(text(icon)?));
         }

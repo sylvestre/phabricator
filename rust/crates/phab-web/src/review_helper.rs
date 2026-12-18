@@ -923,9 +923,8 @@ impl phab_conduit::Method for ReviewHelperRequest {
 }
 
 /// The revision ID of a call: an integer, or the digits of a form field.
-/// None and `null` are 0, which no revision has. Other strings go to PHP:
-/// `withIDs()` passes them to `%Ld`, which throws (`ERR-CONDUIT-CORE`, "Expected
-/// a numeric scalar or null for %Ld conversion").
+/// None and `null` are 0, which no revision has. Other strings go to PHP,
+/// but for those [`is_surely_not_numeric()`], whose exception Rust answers.
 fn revision_id(value: Option<&Value>) -> Result<i64, PageError> {
     let unusual = PageError::Fallback("unusual revision IDs");
     match value {
@@ -940,6 +939,17 @@ fn revision_id(value: Option<&Value>) -> Result<i64, PageError> {
     }
 }
 
+/// Whether PHP's `is_numeric()` refuses `text` whatever the details of its
+/// syntax: it is empty but for whitespace, or has a character no number
+/// has.
+fn is_surely_not_numeric(text: &str) -> bool {
+    let text = text.trim_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    text.is_empty()
+        || text
+            .bytes()
+            .any(|byte| !(byte.is_ascii_digit() || b"+-.eE".contains(&byte)))
+}
+
 async fn conduit_request(
     env: &ConduitEnv<'_>,
     request: &phab_conduit::ApiRequest<'_>,
@@ -948,6 +958,15 @@ async fn conduit_request(
         .user
         .as_ref()
         .ok_or(PageError::Fallback("calls without a user"))?;
+    // `withIDs()` hands the ID to `%Ld`, which throws for what PHP's
+    // `is_numeric()` refuses.
+    if let Some(Value::String(text)) = request.value("revisionID")
+        && is_surely_not_numeric(text)
+    {
+        return Ok(Err(phab_conduit::pager::core_error(
+            "Expected a numeric scalar or null for %Ld conversion. Query: r.id IN (%Ld)".to_owned(),
+        )));
+    }
     let id = revision_id(request.value("revisionID"))?;
     if request.writes == phab_auth::Writes::Skipped {
         return Err(PageError::Fallback(
@@ -1000,6 +1019,16 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_strings_php_does_not_read_as_numbers() {
+        for text in ["", " ", "D1", "1x", "0x1A", "one"] {
+            assert!(is_surely_not_numeric(text), "{text:?}");
+        }
+        for text in ["1", " 12 ", "1.5", "-3", "1e3", "1-2", "."] {
+            assert!(!is_surely_not_numeric(text), "{text:?}");
+        }
+    }
 
     #[test]
     fn answers_are_reencoded_as_php_arrays() {

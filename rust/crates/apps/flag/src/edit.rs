@@ -6,11 +6,12 @@
 //! are not ported or which the viewer can't see (PHP shows a placeholder
 //! handle), and values Lisk would write in ways MySQL may refuse or
 //! convert (colors which are not unsigned integers, notes which are not
-//! strings, `null`s).
+//! strings), but for MySQL's refusals of words as colors and of flags
+//! without an object, which are answered with its errors.
 
 use phab_app_phid::handles::{self, Handle};
-use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
-use phab_core::{Phid, php};
+use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture, pager};
+use phab_core::{Phid, PhidType, php};
 use serde_json::{Value, json};
 
 use crate::query::{Flag, color_name, production_uri};
@@ -55,12 +56,37 @@ fn color(value: &Value) -> Result<(Value, i64), MethodError> {
         }
         _ => None,
     }
-    .filter(|color| u32::try_from(*color).is_ok())
-    .ok_or_else(unsupported)?;
+    .filter(|color| u32::try_from(*color).is_ok());
+    let Some(color) = color else {
+        // MySQL's strict mode refuses words in the integer column, quoted
+        // as given (other strings may be truncated or converted).
+        return Err(match value {
+            Value::String(text)
+                if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphabetic()) =>
+            {
+                pager::core_error(format!(
+                    "#1366: Incorrect integer value: '{text}' for column 'color' at row 1"
+                ))
+            }
+            _ => unsupported(),
+        });
+    };
     Ok((
         value.clone(),
         i64::try_from(color).map_err(|_| unsupported())?,
     ))
+}
+
+/// The answer to a flag without an object: Lisk's insert, which MySQL
+/// refuses, once the other values are ones Lisk writes as they are.
+fn missing_object(request: &ApiRequest<'_>) -> MethodError {
+    let given = |key| request.value(key).filter(|value| !value.is_null());
+    if given("color").is_some_and(|value| color(value).is_err())
+        || given("note").is_some_and(|value| !value.is_string())
+    {
+        return MethodError::Unsupported("flags without an object and with unusual values");
+    }
+    pager::core_error("#1048: Column 'objectPHID' cannot be null".to_owned())
 }
 
 /// A note: a string.
@@ -96,20 +122,58 @@ async fn load_by_object(
 }
 
 /// `attachHandleToFlag()`: the handle of the flagged object, which must
-/// be one the viewer can see.
+/// be one the viewer can see, or which doesn't exist ("Unknown Object
+/// (...)", without a URI). Objects the viewer can't see get a "Restricted"
+/// handle, left to PHP.
 async fn handle(request: &ApiRequest<'_>, object: &str) -> Result<Handle, MethodError> {
     let phid = Phid::new(object);
-    if !handles::is_supported(&phid) {
+    let Some(type_name) = handles::type_name(phid.phid_type()) else {
         return Err(MethodError::Unsupported(
             "flags of objects whose handles aren't ported",
         ));
-    }
-    handles::load(request, std::slice::from_ref(&phid))
+    };
+    if let Some(handle) = handles::load(request, std::slice::from_ref(&phid))
         .await?
         .remove(&phid)
-        .ok_or(MethodError::Unsupported(
+    {
+        return Ok(handle);
+    }
+    if exists(request, &phid).await? {
+        return Err(MethodError::Unsupported(
             "flags of objects the viewer can't see",
-        ))
+        ));
+    }
+    let name = format!("Unknown Object ({type_name})");
+    Ok(Handle {
+        phid,
+        uri: String::new(),
+        name: name.clone(),
+        full_name: name,
+        closed: false,
+    })
+}
+
+/// Whether a row has the PHID, of one of the types whose handles are
+/// ported.
+async fn exists(request: &ApiRequest<'_>, phid: &Phid) -> Result<bool, MethodError> {
+    let (database_name, table) = match phid.phid_type() {
+        PhidType::USER => ("user", "user"),
+        PhidType::REVISION => ("differential", "differential_revision"),
+        PhidType::DIFF => ("differential", "differential_diff"),
+        PhidType::PROJECT => ("project", "project"),
+        PhidType::REPOSITORY => ("repository", "repository"),
+        _ => return Err(MethodError::Unsupported("handles of other objects")),
+    };
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE phid = ? LIMIT 1",
+        database.table(database_name, table)
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(phid.as_str())
+        .fetch_optional(database.pool())
+        .await?
+        .is_some())
 }
 
 /// `buildFlagInfoDictionary()` of a flag in memory, whose values keep the
@@ -171,10 +235,16 @@ impl FlagEdit {
     async fn run(request: &ApiRequest<'_>) -> Result<Value, MethodError> {
         let database = &request.context.database;
         let owner = actor(request)?;
-        let Some(Value::String(object)) = request.value("objectPHID") else {
-            return Err(MethodError::Unsupported(
-                "object PHIDs which are not strings",
-            ));
+        let object = match request.value("objectPHID") {
+            Some(Value::String(object)) => object,
+            // No flag has a null object: Lisk inserts a new one, which
+            // MySQL refuses before the columns after `objectPHID`.
+            None | Some(Value::Null) => return Err(missing_object(request)),
+            Some(_) => {
+                return Err(MethodError::Unsupported(
+                    "object PHIDs which are not strings",
+                ));
+            }
         };
         let existing = load_by_object(request, object, &owner).await?;
         // `isset()`: a null parameter is no parameter.
@@ -185,11 +255,13 @@ impl FlagEdit {
         let table = database.table("flag", "flag");
         let (mut dictionary, new) = if let Some(flag) = existing {
             let mut dictionary = Dictionary::loaded(&flag);
-            if let Some(value) = given("color") {
-                dictionary.color = color(value)?;
-            }
+            // Notes first: MySQL refuses colors once Lisk has built the
+            // query.
             if let Some(value) = given("note") {
                 dictionary.note = json!(note(value)?);
+            }
+            if let Some(value) = given("color") {
+                dictionary.color = color(value)?;
             }
             // Lisk saves every column; only these may change.
             phab_db::sqlx::query(&format!(
@@ -203,17 +275,15 @@ impl FlagEdit {
             .await?;
             (dictionary, false)
         } else {
-            // `getValue($key, $default)`: an explicit null stays null, which
-            // the columns refuse.
-            let color = match request.value("color") {
-                None => (json!(COLOR_BLUE), COLOR_BLUE),
-                Some(Value::Null) => return Err(MethodError::Unsupported("null colors")),
-                Some(value) => color(value)?,
-            };
-            let note = match request.value("note") {
+            // `getValue($key, $default)`: `coalesce()` gives the default for
+            // a null too.
+            let note = match given("note") {
                 None => String::new(),
-                Some(Value::Null) => return Err(MethodError::Unsupported("null notes")),
                 Some(value) => note(value)?,
+            };
+            let color = match given("color") {
+                None => (json!(COLOR_BLUE), COLOR_BLUE),
+                Some(value) => color(value)?,
             };
             let kind = phid_type(object);
             let id = phab_db::sqlx::query(&format!(

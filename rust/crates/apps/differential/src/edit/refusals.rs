@@ -18,7 +18,8 @@
 //! or a test plan, a diff, reviewers added or set as users' PHIDs,
 //! Mozilla's Bugzilla bug ID (which BMO is asked about, as PHP does) and
 //! AI change request (with `DifferentialAIChangeEditorExtension`'s error of
-//! a request with a diff update, after every type's).
+//! a request with a diff update, after every type's), and subscribers
+//! named by users' PHIDs.
 //! Then the errors are PHP's, all of them, in its order. Otherwise, or
 //! when the edit is valid, the editor plans it as usual, and leaves the
 //! refusals it finds to PHP. The check only runs once the editor left an
@@ -65,6 +66,8 @@ enum Kind {
     /// `core:comment`, which comes before the modular types and validates
     /// nothing.
     Comment,
+    /// `core:subscribers`, which validates nothing either.
+    Subscribers,
 }
 
 /// A transaction of the call whose validation is ported.
@@ -83,6 +86,9 @@ enum Explained {
     BugId(String),
     /// Mozilla's AI change request, any value.
     AiRequest(Value),
+    /// Subscribers added, removed or set as users' PHIDs, which
+    /// `ConduitUserListParameterType` takes as they are.
+    Subscribers,
 }
 
 impl Explained {
@@ -91,6 +97,7 @@ impl Explained {
             Self::BugId(_) => Kind::BugId,
             Self::AiRequest(_) => Kind::AiRequest,
             Self::Comment => Kind::Comment,
+            Self::Subscribers => Kind::Subscribers,
             Self::Action(kind) => *kind,
             Self::Title(_) => Kind::Title,
             Self::Text(TextField::Summary, _) => Kind::Summary,
@@ -116,6 +123,18 @@ fn action(kind: &str) -> Option<Kind> {
         "reopen" => Kind::Reopen,
         _ => return None,
     })
+}
+
+/// The users' PHIDs of a list, `None` if anything else is in it.
+fn user_phids(items: &[Value]) -> Option<Vec<String>> {
+    items
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .filter(|phid| Phid::new(*phid).phid_type() == PhidType::USER)
+                .map(str::to_owned)
+        })
+        .collect()
 }
 
 /// The transactions of the call, when every one is explained, at most one
@@ -146,15 +165,11 @@ fn explained(request: &ApiRequest<'_>) -> Option<Vec<Explained>> {
             ("bugzilla.bug-id", Value::String(bug)) => Explained::BugId(bug.clone()),
             ("ai-change.request", value) => Explained::AiRequest(value.clone()),
             ("reviewers.add" | "reviewers.set", Value::Array(items)) => {
-                let phids = items
-                    .iter()
-                    .map(|item| {
-                        item.as_str()
-                            .filter(|phid| Phid::new(*phid).phid_type() == PhidType::USER)
-                            .map(str::to_owned)
-                    })
-                    .collect::<Option<Vec<String>>>()?;
-                Explained::Reviewers(phids)
+                Explained::Reviewers(user_phids(items)?)
+            }
+            ("subscribers.add" | "subscribers.remove" | "subscribers.set", Value::Array(items)) => {
+                user_phids(items)?;
+                Explained::Subscribers
             }
             _ => return None,
         };
@@ -506,7 +521,7 @@ async fn transaction_errors(
             "Revision title is too long: the maximum length of a revision title is 255 bytes."
                 .to_owned(),
         )),
-        Explained::Comment | Explained::Title(_) => one(None),
+        Explained::Comment | Explained::Subscribers | Explained::Title(_) => one(None),
         Explained::Action(kind) => match target {
             Some(target) => one(action_error(request, *kind, target, secure).map(str::to_owned)),
             // Actions of new revisions: only moz-phab's "Plan Changes",

@@ -968,14 +968,13 @@ async fn can_edit(request: &ApiRequest<'_>, revision: &Revision) -> Result<bool,
 async fn load_revision(request: &ApiRequest<'_>) -> Result<Revision, MethodError> {
     let id = match request.value("objectIdentifier") {
         Some(Value::Number(number)) => number.as_i64(),
-        Some(Value::String(text)) => {
-            let digits = text.strip_prefix('D').unwrap_or(text);
-            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-                None
-            } else {
-                digits.parse().ok()
+        Some(Value::String(text)) => match monogram_id(text) {
+            Some(id) => Some(id),
+            None if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) => {
+                text.parse().ok()
             }
-        }
+            None => None,
+        },
         _ => None,
     }
     .ok_or(MethodError::Unsupported(
@@ -996,6 +995,62 @@ async fn load_revision(request: &ApiRequest<'_>) -> Result<Revision, MethodError
         .next()
         // Hidden revisions raise a policy exception; unknown ones an error.
         .ok_or(MethodError::Unsupported("revisions the viewer can't see"))
+}
+
+/// The ID of a revision's monogram (`/^D[1-9]\d*$/i`, the names
+/// `DifferentialRevisionPHIDType` loads).
+fn monogram_id(text: &str) -> Option<i64> {
+    let digits = text.strip_prefix(['D', 'd'])?;
+    let valid = digits.bytes().next().is_some_and(|first| first != b'0')
+        && digits.bytes().all(|byte| byte.is_ascii_digit());
+    valid.then(|| digits.parse().ok()).flatten()
+}
+
+/// The exception of `newObjectFromIdentifier()` for an existing revision
+/// [`load_revision()`] didn't find, when PHP's is known: a monogram
+/// (`D<id>`, or a name no PHID type loads) which doesn't name a revision
+/// the viewer can see, and an ID no revision has. Hidden revisions loaded
+/// by ID raise a policy exception, left to PHP, as are PHIDs.
+async fn missing_revision(request: &ApiRequest<'_>) -> Result<MethodError, MethodError> {
+    let unsupported = MethodError::Unsupported("revisions the viewer can't see");
+    let (text, id) = match request.value("objectIdentifier") {
+        Some(Value::Number(number)) => (number.to_string(), number.as_i64()),
+        Some(Value::String(text)) if text.bytes().all(|byte| byte.is_ascii_digit()) => {
+            (text.clone(), text.parse().ok())
+        }
+        // `D` and digits which aren't a monogram (`D0`, `D01`) name nothing
+        // either (in lowercase, long ones are commit hashes).
+        Some(Value::String(text))
+            if monogram_id(text).is_some()
+                || text
+                    .strip_prefix('D')
+                    .is_some_and(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()))
+                || phab_conduit::edit::names_no_object(text) =>
+        {
+            return Ok(phab_conduit::pager::core_error(format!(
+                "Monogram \"{text}\" does not identify a valid object."
+            )));
+        }
+        _ => return Ok(unsupported),
+    };
+    let Some(id) = id else {
+        return Ok(unsupported);
+    };
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE id = ?",
+        database.table("differential", "differential_revision")
+    );
+    let exists = phab_db::sqlx::query(&sql)
+        .bind(id)
+        .fetch_optional(database.pool())
+        .await?
+        .is_some();
+    Ok(if exists {
+        unsupported
+    } else {
+        phab_conduit::pager::core_error(format!("No object exists with ID \"{text}\"."))
+    })
 }
 
 /// The revision's facts the edit reads beyond [`Revision`].
@@ -1341,6 +1396,10 @@ struct Link {
     /// The other revisions the viewer can see, edges added or removed, in
     /// the order of `DifferentialRevisionQuery`.
     targets: Vec<Target>,
+    /// The message of the `PhabricatorEdgeCycleException` the edge editor
+    /// raises once it wrote the edges, in the transaction: the edit is
+    /// refused, nothing written.
+    cycle: Option<String>,
 }
 
 /// An object an edge goes to, or went to, and its inverse transaction.
@@ -1444,6 +1503,7 @@ fn new_link(edge_type: i64, targets: Vec<Target>) -> Option<Link> {
             .map(|target| target.phid().to_owned())
             .collect(),
         targets,
+        cycle: None,
     })
 }
 
@@ -3821,6 +3881,18 @@ async fn plan(
         Ok(wanted) => plan_wanted(request, finder, editor, (wanted, is_new)).await,
         Err(error) => Err(error),
     };
+    // `newObjectFromIdentifier()` comes before the transactions are read.
+    if planned.is_err() && explains && !is_new {
+        match load_revision(request).await {
+            Err(MethodError::Unsupported(
+                "revisions the viewer can't see" | "creations and unusual identifiers",
+            )) => {
+                return Err(missing_revision(request).await?);
+            }
+            Err(error) => return Err(error),
+            Ok(_) => {}
+        }
+    }
     match planned {
         // What the editor leaves to PHP may be an edit PHP refuses, whose
         // answer Rust gives when it knows all of its errors; valid edits
@@ -4208,7 +4280,20 @@ async fn insert_revision(
 }
 
 /// Writes the planned edit in one transaction. A new revision gets its ID.
+/// The edge editor's cycle exception, once everything else applied:
+/// Conduit answers it; the forms' error pages are PHP's.
+fn refuse_cycles(plan: &Plan) -> Result<(), MethodError> {
+    match plan.links.iter().find_map(|(link, _)| link.cycle.clone()) {
+        Some(cycle) if plan.source == Source::Conduit => {
+            Err(phab_conduit::pager::core_error(cycle))
+        }
+        Some(_) => Err(MethodError::Unsupported("dependency cycles")),
+        None => Ok(()),
+    }
+}
+
 async fn write(request: &ApiRequest<'_>, plan: &mut Plan) -> Result<(), MethodError> {
+    refuse_cycles(plan)?;
     let database = &request.context.database;
     let now = request.now;
     let mut transaction = database.pool().begin().await?;

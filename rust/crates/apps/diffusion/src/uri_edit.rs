@@ -535,6 +535,8 @@ impl UriEdit {
             }
         };
         let (row, repository) = load(request, identifier.clone(), missing).await?;
+        // `DiffusionURIEditEngine`'s fields, the same for every URI.
+        edit::check_types(&raw, &["repository", "uri", "io", "display", "disable"])?;
         let config = &request.context.config;
         let base = config
             .base_uri()

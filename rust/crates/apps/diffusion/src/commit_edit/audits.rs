@@ -172,6 +172,46 @@ pub(super) fn is_allowed(
     }
 }
 
+/// The message of `validateAction()`'s exception when [`is_allowed()`]
+/// refuses the action, which `validateTransactions()` raises as the
+/// transaction's error.
+pub(super) fn refusal(
+    action: Action,
+    actor: &Actor<'_>,
+    audits: &[Audit],
+    status: &str,
+) -> Option<&'static str> {
+    if is_allowed(action, actor, audits, status) {
+        return None;
+    }
+    Some(match action {
+        Action::Accept if !actor.can_author_close && actor.is_author() => {
+            "You can not accept this commit because you are the commit author. You can only \
+             accept commits you did not author. You can change this behavior by adjusting the \
+             \"audit.can-author-close-audit\" setting in Config."
+        }
+        Action::Accept => "You can not accept this commit because you have already accepted it.",
+        Action::Concern if actor.is_author() => {
+            "You can not raise a concern with this commit because you are the commit author. You \
+             can only raise concerns with commits you did not author."
+        }
+        Action::Concern => {
+            "You can not raise a concern with this commit because you have already raised a \
+             concern with it."
+        }
+        Action::Resign => {
+            "You can not resign from this commit because you are not an active auditor."
+        }
+        Action::Verify if !actor.is_author() => {
+            "You can not request verification of this commit because you are not the author."
+        }
+        Action::Verify => {
+            "You can not request verification of this commit because no auditors have raised \
+             concerns with it."
+        }
+    })
+}
+
 /// `applyAuditorEffect()`: the audits the actor has authority over take
 /// the action's status (resigning only affects oneself), and so does the
 /// actor's own, which may be new.

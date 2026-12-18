@@ -82,6 +82,18 @@ fn refused(response: &Response, errors: &[&str]) -> bool {
     )
 }
 
+/// Whether `response` is PHP's `ERR-CONDUIT-CORE` exception `info`.
+fn core_error(response: &Response, expected: &str) -> bool {
+    matches!(
+        response,
+        Response::Envelope(Envelope {
+            error_code: Some(code),
+            error_info: Some(info),
+            ..
+        }) if code == "ERR-CONDUIT-CORE" && info == expected
+    )
+}
+
 fn comment(text: &str) -> Value {
     json!({"objectIdentifier": "D1", "transactions": [{"type": "comment", "value": text}]})
 }
@@ -230,7 +242,6 @@ async fn leaves_the_rest_to_php() {
         // Files are the files application's.
         comment("See {F1}."),
         comment("   "),
-        json!({"objectIdentifier": "D2", "transactions": [{"type": "comment", "value": "Hi"}]}),
         json!({"objectIdentifier": "D1", "transactions": [{"type": "reviewers", "value": []}]}),
     ] {
         assert!(
@@ -238,6 +249,45 @@ async fn leaves_the_rest_to_php() {
             "{params}"
         );
     }
+    // A monogram of a revision alice can't see, or which doesn't exist, or
+    // a name nothing has: `newObjectFromIdentifier()`'s exception; an ID
+    // no revision has too.
+    for (identifier, info) in [
+        (
+            json!("D2"),
+            "Monogram \"D2\" does not identify a valid object.",
+        ),
+        (
+            json!("d99"),
+            "Monogram \"d99\" does not identify a valid object.",
+        ),
+        (
+            json!("D01"),
+            "Monogram \"D01\" does not identify a valid object.",
+        ),
+        (
+            json!("nope"),
+            "Monogram \"nope\" does not identify a valid object.",
+        ),
+        (json!(99), "No object exists with ID \"99\"."),
+        (json!("99"), "No object exists with ID \"99\"."),
+    ] {
+        let params = json!({
+            "objectIdentifier": identifier,
+            "transactions": [{"type": "comment", "value": "Hi"}],
+        });
+        let response = edit(&context, params).await;
+        assert!(core_error(&response, info), "{identifier}: {response:?}");
+    }
+    // A hidden revision by ID: a policy exception.
+    assert!(matches!(
+        edit(
+            &context,
+            json!({"objectIdentifier": 2, "transactions": [{"type": "comment", "value": "Hi"}]})
+        )
+        .await,
+        Response::Fallback(_)
+    ));
     // A new revision needs a test plan, a title and a diff.
     assert!(refused(
         &edit(
@@ -1266,12 +1316,41 @@ async fn declares_dependencies() {
         edge_transactions,
         "PHID-DREV-1 [] [\"PHID-DREV-3\"] / PHID-DREV-3 [] [\"PHID-DREV-1\"]"
     );
-    // D3 depending on D1 already, D1 can't depend on it.
+    // D3 depending on D1 already, D1 can't depend on it: the edge editor's
+    // exception, nothing written.
     test_db
         .execute(
             "DELETE FROM `{ns}_differential`.edge; \
              INSERT INTO `{ns}_differential`.edge (src, type, dst, dateCreated, seq) VALUES \
              ('PHID-DREV-3', 5, 'PHID-DREV-1', 1, 0)",
+        )
+        .await;
+    let transactions = one_value(
+        &test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS value FROM `{ns}_differential`.differential_transaction",
+    )
+    .await;
+    let response = edit(&context, summary("Depends on D3, again")).await;
+    assert!(
+        core_error(
+            &response,
+            "Graph cycle detected (type=5, cycle=PHID-DREV-1, PHID-DREV-3, PHID-DREV-1)."
+        ),
+        "{response:?}"
+    );
+    assert_eq!(
+        one_value(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) AS value FROM `{ns}_differential`.differential_transaction",
+        )
+        .await,
+        transactions
+    );
+    // A longer cycle goes to PHP.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-DREV-3', 5, 'PHID-DREV-2', 1, 0)",
         )
         .await;
     assert!(matches!(
@@ -1453,20 +1532,31 @@ async fn edits_parents_and_children() {
         edges_of(&test_db, "differential", 5).await,
         ["PHID-DREV-1 PHID-DREV-4 0", "PHID-DREV-3 PHID-DREV-1 0"]
     );
-    // Cycles, hidden revisions and the revision itself go to PHP.
-    for (object, kind, phid) in [
-        ("D4", "parents.add", "PHID-DREV-1"),
-        ("D1", "parents.add", "PHID-DREV-2"),
-        ("D1", "parents.add", "PHID-DREV-1"),
+    // Hidden revisions go to PHP. A revision depending on itself, or on a
+    // parent which only depends on it: the edge editor's exception.
+    assert!(matches!(
+        edit(&context, stack("D1", "parents.add", &["PHID-DREV-2"])).await,
+        Response::Fallback(_)
+    ));
+    for (object, phid, info) in [
+        (
+            "D4",
+            "PHID-DREV-1",
+            "Graph cycle detected (type=5, cycle=PHID-DREV-4, PHID-DREV-1, PHID-DREV-4).",
+        ),
+        (
+            "D1",
+            "PHID-DREV-1",
+            "Graph cycle detected (type=5, cycle=PHID-DREV-1, PHID-DREV-1).",
+        ),
     ] {
-        assert!(
-            matches!(
-                edit(&context, stack(object, kind, &[phid])).await,
-                Response::Fallback(_)
-            ),
-            "{object} {kind} {phid}"
-        );
+        let response = edit(&context, stack(object, "parents.add", &[phid])).await;
+        assert!(core_error(&response, info), "{object} {phid}: {response:?}");
     }
+    assert_eq!(
+        edges_of(&test_db, "differential", 5).await,
+        ["PHID-DREV-1 PHID-DREV-4 0", "PHID-DREV-3 PHID-DREV-1 0"]
+    );
     // With other actions, the edge transaction is at its place, the
     // inverse edits after the edit's own transactions.
     for (transactions, order) in [
