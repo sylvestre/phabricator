@@ -57,7 +57,8 @@ pub enum Identifier {
 }
 
 /// The `objectIdentifier` of an edit, `None` when it is falsy (a new
-/// object). Monograms and other names are left to PHP.
+/// object). Monograms and other names are left to PHP, but for those no
+/// object can have ([`names_no_object()`]), answered with PHP's exception.
 pub fn identifier(request: &ApiRequest<'_>) -> Result<Option<Identifier>, MethodError> {
     let Some(value) = request
         .value("objectIdentifier")
@@ -71,11 +72,31 @@ pub fn identifier(request: &ApiRequest<'_>) -> Result<Option<Identifier>, Method
             text.parse().ok().map(Identifier::Id)
         }
         Value::String(text) if has_phid_type(text) => Some(Identifier::Phid(text.clone())),
+        Value::String(text) if names_no_object(text) => {
+            return Err(pager::core_error(format!(
+                "Monogram \"{text}\" does not identify a valid object."
+            )));
+        }
         _ => None,
     };
     identifier.map(Some).ok_or(MethodError::Unsupported(
         "identifiers other than IDs and PHIDs",
     ))
+}
+
+/// Whether `PhabricatorObjectQuery::withNames()` finds nothing for `text`
+/// whatever the objects: no PHID type's `canLoadNamedObject()` takes it.
+/// The patterns of the installed types need a digit (`D1`, `R2`, `F3`,
+/// `H4`, `B5`, `W6`, `E7`, `S8`, `rXYZ1`), start with `#` (projects), `@`
+/// (users) or `r` (repositories by callsign), or are hexadecimal (commit
+/// hashes). `newObjectFromIdentifier()` raises its "Monogram" exception for
+/// the others which are neither IDs nor PHIDs.
+pub fn names_no_object(text: &str) -> bool {
+    !text.is_empty()
+        && !has_phid_type(text)
+        && !text.bytes().any(|byte| byte.is_ascii_digit())
+        && !text.starts_with(['#', '@', 'r', 'R'])
+        && text.bytes().any(|byte| !(b'a'..=b'f').contains(&byte))
 }
 
 /// Whether `phid_get_type()` finds a type in `text` (`/^PHID-([^-]{4})-/`):
@@ -585,6 +606,25 @@ mod tests {
         assert!(!has_phid_type("PHID-ABCD"));
         assert!(!has_phid_type("PHID-AB-D-x"));
         assert!(!has_phid_type("D12"));
+    }
+
+    #[test]
+    fn knows_names_no_object_has() {
+        assert!(names_no_object("PHID-X-y"));
+        assert!(names_no_object("nope"));
+        for named in [
+            "",
+            "#tag",
+            "@bob",
+            "rABC",
+            "R",
+            "D1",
+            "PHID-USER-x",
+            "abcdef",
+            "B 2",
+        ] {
+            assert!(!names_no_object(named), "{named}");
+        }
     }
 
     #[test]

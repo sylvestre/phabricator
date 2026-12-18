@@ -76,6 +76,7 @@ pub(super) fn plan(
         removed,
         added,
         targets: Vec::new(),
+        cycle: None,
     }))
 }
 

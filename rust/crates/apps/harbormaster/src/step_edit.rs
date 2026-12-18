@@ -372,7 +372,16 @@ impl StepEdit {
     async fn run(request: &ApiRequest<'_>) -> Result<Value, MethodError> {
         let raw = edit::raw_transactions(request)?;
         let Some(identifier) = edit::identifier(request)? else {
-            return Err(unsupported("creating build steps"));
+            // A new step has no implementation, hence no custom fields: no
+            // edit type is valid (`requireCreateCapability()` needs a user,
+            // as the engine's create policy is "All Users").
+            if raw.is_empty() || request.viewer.phid.is_none() {
+                return Err(unsupported("creating build steps"));
+            }
+            edit::check_types(&raw, &[])?;
+            return Err(MethodError::internal(
+                "a type check which passed without types",
+            ));
         };
         let step: Step = object_edit::load_object(request, &identifier).await?;
         let fields =

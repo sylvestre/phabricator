@@ -26,7 +26,7 @@
 //! translation (hashtags) or which PHP drops (empty names on edits).
 
 use phab_app_herald::engine::{self, HeraldError, Subject};
-use phab_conduit::{ApiRequest, MethodError, pager};
+use phab_conduit::{ApiRequest, MethodError, edit};
 use phab_core::{Phid, PhidType, hash, php, random};
 use phab_db::editor::{self as db_editor, CONDUIT_SOURCE, TransactionRow};
 use phab_db::sqlx::MySqlConnection;
@@ -454,11 +454,9 @@ async fn name_errors(
         });
     };
     let mut errors = Vec::new();
-    if name.is_empty() {
-        if !is_new {
-            // `setContinueOnMissingFields()` drops the error.
-            return Err(unsupported("empty names on edits"));
-        }
+    // `setContinueOnMissingFields()` drops the error of an empty name on
+    // edits: the project is renamed to nothing, whose hashtag is empty.
+    if name.is_empty() && is_new {
         errors.push("Projects must have a name.".to_owned());
     }
     let normal = search::valid_slug(name);
@@ -477,27 +475,55 @@ async fn name_errors(
     Ok(errors)
 }
 
-/// The hashtags of a `project:slugs` transaction must be valid and free:
-/// PHP's messages for them depend on the translation.
-async fn check_slugs(
+/// The errors of a `project:slugs` transaction (`validateTransactions()`
+/// of its last one), worded by `PhabricatorUSEnglishTranslation`:
+/// invalid hashtags, or else hashtags of other projects. Several hashtags
+/// of other projects are listed in the order MySQL returns them, left to
+/// PHP.
+async fn slug_errors(
     database: &Database,
     object: Option<&str>,
     slugs: &[String],
-) -> Result<(), MethodError> {
+) -> Result<Vec<String>, MethodError> {
     if !slugs.iter().all(|slug| is_plain(slug)) {
         return Err(unsupported("hashtags which are not printable ASCII"));
     }
-    if slugs.iter().any(|slug| search::valid_slug(slug).is_none()) {
-        return Err(unsupported("invalid hashtags"));
+    let invalid: Vec<&str> = slugs
+        .iter()
+        .filter(|slug| search::valid_slug(slug).is_none())
+        .map(String::as_str)
+        .collect();
+    match invalid.as_slice() {
+        [] => {}
+        [slug] => {
+            return Ok(vec![format!(
+                "Hashtags must contain at least one letter or number. The hashtag \"{slug}\" is \
+                 not valid."
+            )]);
+        }
+        _ => {
+            return Ok(vec![format!(
+                "Hashtags must contain at least one letter or number. These hashtags are \
+                 invalid: {}.",
+                invalid.join(", ")
+            )]);
+        }
     }
+    let mut used = Vec::new();
     for slug in normalize_slugs(slugs) {
         if let Some(owner) = slug_owner(database, &slug).await?
             && Some(owner.as_str()) != object
         {
-            return Err(unsupported("hashtags of other projects"));
+            used.push(slug);
         }
     }
-    Ok(())
+    match used.as_slice() {
+        [] => Ok(Vec::new()),
+        [slug] => Ok(vec![format!(
+            "Project hashtag \"{slug}\" is already used by another project."
+        )]),
+        _ => Err(unsupported("several hashtags of other projects")),
+    }
 }
 
 /// Whether every one of `phids` is a user who exists.
@@ -799,18 +825,12 @@ async fn validate(
             "projects whose names or hashtags aren't printable ASCII",
         ));
     }
-    let errors = name_errors(database, (is_new, object), name).await?;
-    if !errors.is_empty() {
-        let mut message = "Validation errors:".to_owned();
-        for error in errors {
-            message.push_str("\n  - ");
-            message.push_str(&error);
-        }
-        return Err(pager::core_error(message));
-    }
+    // `project:name` validates before `project:slugs` (the modular types
+    // by class name), and the errors of every type are raised together.
+    let mut errors = name_errors(database, (is_new, object), name).await?;
     for change in changes {
         match change {
-            Change::Slugs(given) => check_slugs(database, object, given).await?,
+            Change::Slugs(given) => errors.extend(slug_errors(database, object, given).await?),
             Change::Members(_, phids) | Change::Watchers(_, phids) | Change::Silenced(_, phids) => {
                 if !users_exist(database, phids).await? {
                     return Err(unsupported("members which are not users"));
@@ -826,6 +846,9 @@ async fn validate(
             }
             _ => {}
         }
+    }
+    if !errors.is_empty() {
+        return Err(edit::validation_error(&errors));
     }
     // A new primary hashtag must be free; MySQL refuses it otherwise.
     if let Some(name) = name {
@@ -956,9 +979,12 @@ async fn plan(
     check_environment(request).await?;
 
     // At most one transaction of each type: PHP merges or repeats them.
+    // Colors and icons are repeated: each transaction's old value is the
+    // project's before the edit, and the last applies.
     for (index, change) in changes.iter().enumerate() {
         let same = |other: &Change| std::mem::discriminant(other) == std::mem::discriminant(change);
-        if changes[..index].iter().any(same) {
+        let repeats = matches!(change, Change::Color(_) | Change::Icon(_));
+        if !repeats && changes[..index].iter().any(same) {
             return Err(unsupported("several transactions of one type"));
         }
     }

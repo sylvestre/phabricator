@@ -199,11 +199,12 @@ async fn edits_and_deletes_flags_like_php() {
     for params in [
         json!({"objectPHID": "PHID-REPO-secret"}),
         json!({"objectPHID": "PHID-TASK-unknown"}),
-        json!({"objectPHID": "PHID-USER-alice", "color": "red"}),
+        json!({"objectPHID": "PHID-USER-alice", "color": "red5"}),
         json!({"objectPHID": "PHID-USER-alice", "color": -1}),
         json!({"objectPHID": "PHID-USER-alice", "note": 5}),
-        json!({"objectPHID": "PHID-USER-bob", "color": null}),
-        json!({}),
+        json!({"objectPHID": "PHID-USER-alice", "note": [], "color": "red"}),
+        json!({"color": "red"}),
+        json!({"note": 5}),
     ] {
         assert!(
             matches!(
@@ -213,6 +214,60 @@ async fn edits_and_deletes_flags_like_php() {
             "{params}"
         );
     }
+    assert_eq!(flags(&test_db).await.len(), 3);
+
+    // MySQL's refusals, which nothing is written before.
+    for (params, info) in [
+        (
+            json!({"objectPHID": "PHID-USER-alice", "color": "red"}),
+            "#1366: Incorrect integer value: 'red' for column 'color' at row 1",
+        ),
+        (
+            json!({"objectPHID": "PHID-REPO-open", "color": "Purple", "note": "x"}),
+            "#1366: Incorrect integer value: 'Purple' for column 'color' at row 1",
+        ),
+        (json!({}), "#1048: Column 'objectPHID' cannot be null"),
+        (
+            json!({"objectPHID": null, "color": 2, "note": "n"}),
+            "#1048: Column 'objectPHID' cannot be null",
+        ),
+    ] {
+        assert_eq!(
+            error(&context, "flag.edit", params).await,
+            ("ERR-CONDUIT-CORE".to_owned(), info.to_owned())
+        );
+    }
+    assert_eq!(flags(&test_db).await.len(), 3);
+
+    // Null colors and notes of new flags are the defaults (`coalesce()`),
+    // and objects which don't exist have PHP's placeholder handle.
+    let unknown = answer(
+        &context,
+        "flag.edit",
+        json!({"objectPHID": "PHID-PROJ-nothing", "color": null, "note": null}),
+    )
+    .await;
+    assert_eq!(
+        (&unknown["color"], &unknown["note"], &unknown["handle"]),
+        (
+            &json!(4),
+            &json!(""),
+            &json!({
+                "uri": "http://phabricator.test",
+                "name": "Unknown Object (Project)",
+                "fullname": "Unknown Object (Project)",
+            })
+        )
+    );
+    assert_eq!(
+        answer(
+            &context,
+            "flag.delete",
+            json!({"objectPHID": "PHID-PROJ-nothing"})
+        )
+        .await["handle"]["name"],
+        "Unknown Object (Project)"
+    );
     assert_eq!(flags(&test_db).await.len(), 3);
 
     // Errors.

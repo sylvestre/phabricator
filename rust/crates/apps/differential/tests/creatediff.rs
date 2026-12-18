@@ -757,11 +757,7 @@ async fn sets_diff_properties_like_php() {
         set(json!(102), "x", "{}"),
     )
     .await;
-    fallback(
-        &context,
-        "differential.setdiffproperty",
-        set(json!(100), "x", "5"),
-    )
-    .await;
+    // PhutilJSONParser refuses scalars.
+    assert_eq!(code(set(json!(100), "x", "5")).await, "ERR_INVALID_DATA");
     assert_eq!(properties().await.len(), 2);
 }

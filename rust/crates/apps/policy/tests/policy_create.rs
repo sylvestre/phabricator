@@ -140,15 +140,49 @@ async fn creates_custom_policies() {
         .await,
         "Rules do not have any effect."
     );
+    // A type PHP doesn't know: its 404, an empty dictionary.
+    let response = create(
+        &context,
+        json!({"objectType": "TASK", "default": "deny", "policy": [reviewers.clone()]}),
+    )
+    .await;
+    assert!(
+        matches!(
+            &response,
+            Response::Envelope(Envelope { result, error_code: None, .. }) if *result == json!({})
+        ),
+        "{response:?}"
+    );
+    // A user rule's value which isn't a list, no default: PHP's errors.
+    for (params, expected) in [
+        (
+            json!({
+                "objectType": "DREV",
+                "default": "deny",
+                "policy": [rule("allow", "PhabricatorUsersPolicyRule", json!("PHID-USER-bob"))],
+            }),
+            "Parameter has invalid type. Expected type 'list<string>', got type 'string'.",
+        ),
+        (
+            json!({"objectType": "DREV", "policy": [reviewers.clone()]}),
+            "#1048: Column 'defaultAction' cannot be null",
+        ),
+    ] {
+        let response = create(&context, params.clone()).await;
+        assert!(
+            matches!(
+                &response,
+                Response::Envelope(Envelope {
+                    error_code: Some(code),
+                    error_info: Some(info),
+                    ..
+                }) if code == "ERR-CONDUIT-CORE" && info == expected
+            ),
+            "{params}: {response:?}"
+        );
+    }
     for params in [
-        json!({"objectType": "TASK", "default": "deny", "policy": [reviewers]}),
         json!({"objectType": "DREV", "default": "deny", "policy": {"0": reviewers}}),
-        json!({
-            "objectType": "DREV",
-            "default": "deny",
-            "policy": [rule("allow", "PhabricatorUsersPolicyRule", json!("PHID-USER-bob"))],
-        }),
-        json!({"objectType": "DREV", "policy": [reviewers]}),
         json!({"objectType": "DREV", "default": "d".repeat(33), "policy": [reviewers]}),
     ] {
         let response = create(&context, params.clone()).await;

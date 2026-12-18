@@ -6,11 +6,12 @@
 //!
 //! Ported: `disabled` and `approved` with boolean values, once each, on
 //! users given by ID or PHID, and the exceptions of unknown users and of
-//! values their parameter type refuses. Left to PHP: the custom field
-//! transactions (`realName`, `title`, `icon`, `blurb`), `mfa`, usernames
-//! and other monograms, creating users (which no one may do through
-//! Conduit), and `user.enable`/`user.disable` calls whose edits PHP would
-//! apply only in part before failing.
+//! values their parameter type refuses, users named `@<username>`, and
+//! the policy exception of creating users (which no one may do through
+//! Conduit). Left to PHP: the custom field transactions (`realName`,
+//! `title`, `icon`, `blurb`), `mfa`, other monograms, and
+//! `user.enable`/`user.disable` calls whose edits PHP would apply only in
+//! part before failing.
 
 use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture, edit};
 use phab_core::php;
@@ -86,6 +87,25 @@ async fn load_user(
             editor::load_user(database, Identifier::Phid(text)).await?,
             edit::Identifier::Phid(text.clone()),
         ),
+        // `@<username>`: `PhabricatorPeopleUserPHIDType::loadNamedObjects()`
+        // queries the lowercased name, and keeps the users whose lowercased
+        // name is the same.
+        Value::String(text) if text.len() > 1 && text.starts_with('@') && text.is_ascii() => {
+            let name = text[1..].to_ascii_lowercase();
+            let found = editor::load_user(database, Identifier::Username(&name))
+                .await?
+                .filter(|user| user.user_name().to_ascii_lowercase() == name);
+            return found.ok_or_else(|| {
+                phab_conduit::pager::core_error(format!(
+                    "Monogram \"{text}\" does not identify a valid object."
+                ))
+            });
+        }
+        Value::String(text) if edit::names_no_object(text) => {
+            return Err(phab_conduit::pager::core_error(format!(
+                "Monogram \"{text}\" does not identify a valid object."
+            )));
+        }
         _ => return Err(unsupported("identifiers other than IDs and PHIDs")),
     };
     // `newObjectFromIdentifier()`'s exception.
@@ -98,15 +118,29 @@ pub struct UserEdit;
 impl UserEdit {
     async fn run(request: &ApiRequest<'_>) -> Result<Value, MethodError> {
         editor::check_environment(request).await?;
-        let raw = transactions(request)?;
+        // The list's shape first; its types once the user is loaded.
+        edit::raw_transactions(request)?;
         let Some(identifier) = request
             .value("objectIdentifier")
             .filter(|value| php::is_truthy(value))
         else {
-            // `getCreateNewObjectPolicy()` is "no one".
-            return Err(unsupported("creating users"));
+            // `requireCreateCapability()`: `getCreateNewObjectPolicy()` is
+            // "no one", which administrators don't pass either.
+            if request.viewer.phid.is_none() {
+                return Err(unsupported("creating users"));
+            }
+            return Err(edit::policy_exception(
+                &request.context.config,
+                "Unknown Object (????)",
+                (
+                    "Can Edit",
+                    "You do not have permission to edit this object.",
+                ),
+                &["By default, no one can take this action."],
+            ));
         };
         let user = load_user(request, identifier).await?;
+        let raw = transactions(request)?;
         let changes = changes(request, &raw)?;
         let plan = editor::plan(request, user, &changes).await?;
         editor::write(request, &plan).await?;
@@ -169,7 +203,13 @@ async fn toggle(request: &ApiRequest<'_>, disabled: bool) -> Result<Value, Metho
             .map(Value::as_str)
             .collect::<Option<_>>()
             .ok_or_else(|| unsupported("PHIDs which are not strings"))?,
-        // `%Ls` refuses empty lists and other values.
+        // `loadAllWhere()`'s `%Ls` refuses empty lists, and other values.
+        Some(Value::Array(_)) => {
+            return Err(phab_conduit::pager::core_error(
+                "Array for %Ls conversion is empty. Query: SELECT * FROM %s WHERE phid IN (%Ls) %Q"
+                    .to_owned(),
+            ));
+        }
         _ => return Err(unsupported("PHID lists which are not lists")),
     };
     let database = &request.context.database;

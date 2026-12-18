@@ -609,19 +609,6 @@ async fn leaves_the_rest_to_php() {
             "project.edit",
             edit(json!(2), json!([{"type": "color", "value": "blue"}])),
         ),
-        (
-            "project.edit",
-            edit(
-                json!("#build_reviewers"),
-                json!([{"type": "color", "value": "red"}]),
-            ),
-        ),
-        // Empty names on edits.
-        (
-            "project.edit",
-            edit(json!(1), json!([{"type": "name", "value": ""}])),
-        ),
-        ("project.edit", edit(json!(1), json!([]))),
         // Usernames, unknown users, other objects.
         (
             "project.edit",
@@ -644,33 +631,12 @@ async fn leaves_the_rest_to_php() {
                 json!([{"type": "members.add", "value": ["PHID-PROJ-locked"]}]),
             ),
         ),
-        // Hashtags of others, invalid ones, non-ASCII names.
-        (
-            "project.edit",
-            edit(json!(1), json!([{"type": "slugs", "value": ["hidden"]}])),
-        ),
-        (
-            "project.edit",
-            edit(json!(1), json!([{"type": "slugs", "value": ["??"]}])),
-        ),
+        // Non-ASCII names.
         (
             "project.edit",
             json!({"transactions": [{"type": "name", "value": "Équipe"}]}),
         ),
-        // Several transactions of one type, values of other types.
-        (
-            "project.edit",
-            edit(
-                json!(1),
-                json!([{"type": "color", "value": "red"}, {"type": "color", "value": "green"}]),
-            ),
-        ),
-        (
-            "project.edit",
-            edit(json!(1), json!([{"type": "color", "value": 5}])),
-        ),
-        // project.create without members, or with odd values.
-        ("project.create", json!({"name": "Solo"})),
+        // project.create with odd values.
         (
             "project.create",
             json!({"name": "Solo", "members": [], "icon": 5}),
@@ -686,6 +652,29 @@ async fn leaves_the_rest_to_php() {
                 Response::Fallback(_)
             ),
             "{method} {params}"
+        );
+    }
+    // Taken and invalid hashtags, values of other types: PHP's errors.
+    for (transactions, info) in [
+        (
+            json!([{"type": "slugs", "value": ["hidden"]}]),
+            "Validation errors:\n  - Project hashtag \"hidden\" is already used by another \
+             project.",
+        ),
+        (
+            json!([{"type": "slugs", "value": ["??"]}]),
+            "Validation errors:\n  - Hashtags must contain at least one letter or number. The \
+             hashtag \"??\" is not valid.",
+        ),
+        (
+            json!([{"type": "color", "value": 5}]),
+            "Exception when processing transaction of type \"color\": Error while reading \
+             \"value\": Expected string, got something else.",
+        ),
+    ] {
+        assert_eq!(
+            error_info(&context, "project.edit", edit(json!(1), transactions)).await,
+            info
         );
     }
     // Unknown projects: `newObjectFromIdentifier()`'s exception.
@@ -754,6 +743,38 @@ async fn leaves_the_rest_to_php() {
         count(&test_db, &format!("`{namespace}_herald`.herald_transcript")).await,
         0
     );
+
+    // Without the Herald rule, saved as PHP saves them.
+    test_db
+        .execute("DELETE FROM `{ns}_herald`.herald_rule")
+        .await;
+    // By hashtag, an empty name (which PHP lets
+    // through on edits), no transactions, two colors.
+    let saves = [
+        (
+            json!("#build_reviewers"),
+            json!([{"type": "color", "value": "red"}]),
+            1,
+        ),
+        (json!(1), json!([{"type": "name", "value": ""}]), 1),
+        (json!(1), json!([]), 0),
+        (
+            json!(1),
+            json!([{"type": "color", "value": "red"}, {"type": "color", "value": "green"}]),
+            1,
+        ),
+    ];
+    for (identifier, transactions, count) in saves {
+        let result = answer(&context, "project.edit", edit(identifier, transactions)).await;
+        assert_eq!(result["object"]["id"], 1, "{result}");
+        assert_eq!(
+            result["transactions"].as_array().map(Vec::len),
+            Some(count),
+            "{result}"
+        );
+    }
+    let solo = answer(&context, "project.create", json!({"name": "Solo"})).await;
+    assert_eq!(solo["members"], json!([]));
 
     test_db.drop_databases().await;
 }

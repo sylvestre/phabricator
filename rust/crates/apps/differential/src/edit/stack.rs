@@ -11,8 +11,10 @@ use crate::search::Constraints;
 use crate::storage::Revision;
 
 /// The edges of `edge_type` the edit adds and removes, which need
-/// `CAN_EDIT`. Revisions the actor can't see, the revision itself and
-/// cycles (PHP refuses them) are left to PHP.
+/// `CAN_EDIT`. Revisions the actor can't see are left to PHP. PHP refuses
+/// cycles once it wrote the edges: the link carries the exception of a
+/// parent which is the revision itself, or which only depends on it while
+/// the revision only depends on it; other cycles are left to PHP.
 pub(super) async fn plan(
     request: &ApiRequest<'_>,
     revision: &Revision,
@@ -27,7 +29,9 @@ pub(super) async fn plan(
     if added.is_empty() && removed.is_empty() {
         return Err(MethodError::Unsupported(super::NO_EFFECT));
     }
-    if added.iter().any(|phid| phid == revision.phid.as_str()) {
+    let depends_on = edge_type == edges::REVISION_DEPENDS_ON_REVISION;
+    let itself = added.iter().any(|phid| phid == revision.phid.as_str());
+    if itself && !(depends_on && added.len() == 1) {
         return Err(MethodError::Unsupported(
             "revisions depending on themselves",
         ));
@@ -43,26 +47,40 @@ pub(super) async fn plan(
         ..Constraints::default()
     };
     let found = super::visible_revisions(request, revision, constraints).await?;
-    let visible = |phid: &String| found.iter().any(|found| found.phid.as_str() == phid);
+    let visible = |phid: &String| {
+        phid == revision.phid.as_str() || found.iter().any(|found| found.phid.as_str() == phid)
+    };
     if !added.iter().all(visible) {
         return Err(MethodError::Unsupported(
             "links to revisions the actor can't see",
         ));
     }
     let mut targets = Vec::new();
+    let mut cycle = None;
     for target in found {
         let is_added = added.iter().any(|phid| phid == target.phid.as_str());
-        if is_added {
-            let cycle = if edge_type == edges::REVISION_DEPENDS_ON_REVISION {
+        if is_added && !itself {
+            let cycles = if depends_on {
                 super::dependencies::depends(request, &target.phid, &revision.phid).await?
             } else {
                 super::dependencies::depends(request, &revision.phid, &target.phid).await?
             };
-            if cycle {
-                return Err(MethodError::Unsupported("dependency cycles"));
+            if cycles {
+                cycle = Some(
+                    super::dependencies::cycle_message(request, &revision.phid, &new, depends_on)
+                        .await?
+                        .ok_or(MethodError::Unsupported("dependency cycles"))?,
+                );
             }
         }
         targets.push(super::plan_target(request, target, is_added).await?);
+    }
+    // A revision depending on itself: the cycle is the edge.
+    if itself {
+        let phid = revision.phid.as_str();
+        cycle = Some(format!(
+            "Graph cycle detected (type={edge_type}, cycle={phid}, {phid})."
+        ));
     }
     Ok(Link {
         edge_type,
@@ -70,5 +88,6 @@ pub(super) async fn plan(
         removed,
         added,
         targets,
+        cycle,
     })
 }

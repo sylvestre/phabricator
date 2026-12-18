@@ -819,6 +819,34 @@ fn can_author_close(request: &ApiRequest<'_>) -> bool {
 }
 
 /// Plans the edit of `target` by `changes`.
+/// The explicit subscriber edit, if any.
+fn explicit_subscribers(changes: &[Change]) -> Option<&ListEdit> {
+    changes.iter().find_map(|change| match change {
+        Change::Subscribers(edit) => Some(edit),
+        _ => None,
+    })
+}
+
+/// PHP raises the errors of every type together: an action it refuses is
+/// answered when the other transactions validate nothing (comments,
+/// subscribers, projects) and it is the only action.
+fn refuse_actions(changes: &[Change], refused: &[String]) -> Result<(), MethodError> {
+    if refused.is_empty() {
+        return Ok(());
+    }
+    let actions = changes
+        .iter()
+        .filter(|change| matches!(change, Change::Action(_)))
+        .count();
+    let auditors = changes
+        .iter()
+        .any(|change| matches!(change, Change::Auditors(_)));
+    if actions > 1 || auditors {
+        return Err(unsupported("audit actions PHP refuses"));
+    }
+    Err(edit::validation_error(refused))
+}
+
 async fn plan(
     request: &ApiRequest<'_>,
     target: &Target,
@@ -835,14 +863,11 @@ async fn plan(
         can_author_close,
     };
 
-    let commented = changes
+    let implicit = changes
         .iter()
-        .any(|change| matches!(change, Change::Comment(_)));
-    let implicit = commented && implies_subscription(database, target, &actor).await?;
-    let explicit_subscribers = changes.iter().find_map(|change| match change {
-        Change::Subscribers(edit) => Some(edit),
-        _ => None,
-    });
+        .any(|change| matches!(change, Change::Comment(_)))
+        && implies_subscription(database, target, &actor).await?;
+    let explicit_subscribers = explicit_subscribers(&changes);
 
     let mut head: Vec<Planned> = Vec::new();
     let mut tail: Vec<Planned> = Vec::new();
@@ -862,6 +887,7 @@ async fn plan(
         subscribers = after;
     }
 
+    let mut refused = Vec::new();
     for change in &changes {
         match change {
             Change::Comment(text) => {
@@ -898,8 +924,11 @@ async fn plan(
                 }
             }
             Change::Action(action) => {
-                if !audits::is_allowed(*action, &audit_actor, &target.audits, &internal_status) {
-                    return Err(unsupported("audit actions PHP refuses"));
+                if let Some(message) =
+                    audits::refusal(*action, &audit_actor, &target.audits, &internal_status)
+                {
+                    refused.push(message.to_owned());
+                    continue;
                 }
                 if let Some(status) = action.internal_status() {
                     status.clone_into(&mut internal_status);
@@ -914,6 +943,7 @@ async fn plan(
         }
     }
 
+    refuse_actions(&changes, &refused)?;
     let old_recipients = old_recipients(target, &actor);
     // sortTransactions(): comments go last.
     head.extend(tail);

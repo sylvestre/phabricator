@@ -3,11 +3,12 @@
 //! transactions.
 //!
 //! Ported: policies for revisions (`DREV`), projects (`PROJ`) and users
-//! (`USER`), with the rules which can apply to them. Left to PHP: other
-//! object types (unknown ones get an `Aphront404Response`, which Conduit
-//! doesn't expect), values PHP checks with `PhutilTypeSpec` (whose
-//! exceptions it words), values with floats, which PHP encodes its own
-//! way, and default actions the column refuses.
+//! (`USER`), with the rules which can apply to them, types no application
+//! has (an `Aphront404Response`, which Conduit answers as an empty
+//! dictionary), `PhutilTypeSpec`'s exceptions for scalar values and
+//! MySQL's for a missing default action. Left to PHP: the other object
+//! types, other values `PhutilTypeSpec` refuses, values with floats, which
+//! PHP encodes its own way, and default actions the column refuses.
 //!
 //! The same rules and storage serve the custom policy dialog of the web
 //! interface (`PhabricatorPolicyEditController`), through [`create()`].
@@ -74,6 +75,16 @@ pub const OBJECT_TYPES: &[(&str, &str)] = &[
     ("USER", "PhabricatorPeopleApplication"),
 ];
 
+/// Every PHID type of the install (`PhabricatorPHIDType::getAllTypes()`,
+/// Phabricator's and moz-extensions'), installed or not.
+const PHID_TYPES: &[&str] = &[
+    "ABND", "ADEV", "AFTR", "AINT", "AINV", "AKEY", "AMSG", "ANAM", "ANET", "APAS", "APPS", "ASRV",
+    "AUTH", "BULK", "CEVT", "CEXP", "CHAL", "CIMP", "CMIT", "CONF", "CXNV", "DCNG", "DIFF", "DREV",
+    "DSHB", "DSHP", "EADR", "FILE", "FORM", "FPRV", "HLXS", "HMBA", "HMBB", "HMBD", "HMBT", "HMCL",
+    "HMCP", "HMCS", "HRUL", "HWBH", "HWBR", "MTAM", "PANL", "PLCY", "PROJ", "PRTL", "PSET", "REPO",
+    "RIDT", "RREF", "RURI", "SPCE", "SSSN", "SYNE", "TRIG", "USER", "XACT", "XIDT", "XUSR",
+];
+
 /// The byte length of the `defaultAction` column (`text32`).
 const DEFAULT_ACTION_LENGTH: usize = 32;
 
@@ -116,6 +127,21 @@ fn store_value(storage: Storage, value: &Value) -> Result<(Value, bool), MethodE
             Value::Array(items) if items.iter().all(Value::is_string) => {
                 let effect = !items.is_empty();
                 Ok((value, effect))
+            }
+            // `PhutilTypeSpec::check()`'s exception, for scalars (lists and
+            // maps of other values are named by their contents).
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
+                let given = match &value {
+                    Value::Null => "null",
+                    Value::Bool(_) => "bool",
+                    Value::Number(number) if number.is_i64() => "int",
+                    Value::Number(_) => "float",
+                    _ => "string",
+                };
+                Err(phab_conduit::pager::core_error(format!(
+                    "Parameter has invalid type. Expected type 'list<string>', got type \
+                     '{given}'."
+                )))
             }
             _ => Err(unsupported("rule values which are not lists of strings")),
         },
@@ -268,6 +294,12 @@ impl PolicyCreate {
             .iter()
             .find(|(phid_type, _)| *phid_type == object_type)
         else {
+            // A type no installed application has: the method returns an
+            // `Aphront404Response`, which Conduit encodes as an empty
+            // dictionary.
+            if !PHID_TYPES.contains(&object_type) {
+                return Ok(json!({}));
+            }
             return Err(unsupported("object types not ported"));
         };
         if !can_see_application(request, application).await? {
@@ -317,6 +349,12 @@ pub async fn create(
     // `setDefaultAction()` takes anything; the column doesn't.
     let default = match default {
         Some(Value::String(text)) if text.is_ascii() && text.len() <= DEFAULT_ACTION_LENGTH => text,
+        // `getValue()` gives null, which the column refuses.
+        None | Some(Value::Null) => {
+            return Err(phab_conduit::pager::core_error(
+                "#1048: Column 'defaultAction' cannot be null".to_owned(),
+            ));
+        }
         _ => return Err(unsupported("default actions the column refuses")),
     };
     let phid = Phid::generate(PhidType::POLICY, None).into_string();

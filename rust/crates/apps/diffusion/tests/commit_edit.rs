@@ -330,16 +330,35 @@ async fn audits_commits() {
             "core:comment | null | null".to_owned(),
         ]
     );
-    // Accepting again is refused by PHP.
-    assert!(matches!(
-        call(
-            &context,
-            json!(2),
-            json!([{"type": "accept", "value": true}])
-        )
-        .await,
-        Response::Fallback(_)
-    ));
+    // Accepting again, verifying Bob's commit, resigning from a commit she
+    // doesn't audit: PHP's validation errors, nothing written.
+    for (id, action, message) in [
+        (
+            2,
+            "accept",
+            "You can not accept this commit because you have already accepted it.",
+        ),
+        (
+            1,
+            "verify",
+            "You can not request verification of this commit because you are not the author.",
+        ),
+    ] {
+        assert_eq!(
+            call(
+                &context,
+                json!(id),
+                json!([{"type": action, "value": true}])
+            )
+            .await,
+            Response::Envelope(Envelope::error(
+                "ERR-CONDUIT-CORE",
+                format!("Validation errors:\n  - {message}"),
+            )),
+            "{action}"
+        );
+    }
+    assert_eq!(transactions(&test_db, "PHID-CMIT-two").await, written);
 
     // Alice raises a concern with Bob's commit, as a member of the team
     // auditing it too.
@@ -513,10 +532,6 @@ async fn leaves_the_rest_to_php() {
         ),
         // Bob is the author.
         (json!(1), json!([{"type": "auditors.add", "value": [BOB]}])),
-        // Alice can't request verification of Bob's commit.
-        (json!(1), json!([{"type": "verify", "value": true}])),
-        // She is no auditor.
-        (json!(2), json!([{"type": "resign", "value": true}])),
         // Mentions.
         (
             json!(2),
@@ -538,6 +553,20 @@ async fn leaves_the_rest_to_php() {
             "{id} {transactions}"
         );
     }
+    // She is no auditor: PHP's validation error.
+    assert_eq!(
+        call(
+            &context,
+            json!(2),
+            json!([{"type": "resign", "value": true}])
+        )
+        .await,
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "Validation errors:\n  - You can not resign from this commit because you are not \
+             an active auditor.",
+        ))
+    );
     assert_eq!(
         rows(
             &test_db,

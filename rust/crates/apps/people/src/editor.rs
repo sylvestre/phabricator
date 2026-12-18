@@ -131,9 +131,12 @@ pub(crate) struct EditedUser {
 pub(crate) enum Identifier<'a> {
     Id(i64),
     Phid(&'a str),
+    /// A username, lowercased; MySQL compares them without case.
+    Username(&'a str),
 }
 
-/// Loads a user by ID or PHID. Users are public: anyone can see them.
+/// Loads a user by ID, PHID or username. Users are public: anyone can see
+/// them.
 pub(crate) async fn load_user(
     database: &Database,
     identifier: Identifier<'_>,
@@ -141,6 +144,7 @@ pub(crate) async fn load_user(
     let (column, value) = match identifier {
         Identifier::Id(id) => ("id", id.to_string()),
         Identifier::Phid(phid) => ("phid", phid.to_owned()),
+        Identifier::Username(name) => ("userName", name.to_owned()),
     };
     let sql = format!(
         "SELECT id, phid, userName, realName, isDisabled, isApproved, isAdmin, isSystemAgent, \

@@ -420,6 +420,21 @@ async fn edits_uris() {
         [NOW.to_string()]
     );
 
+    // Credentials went with Passphrase: an unknown type, as for PHP.
+    assert_eq!(
+        call(
+            &context,
+            edit(json!(1), json!([{"type": "credential", "value": null}])),
+        )
+        .await,
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "Transaction with key \"0\" has invalid type \"credential\". This type is not \
+             recognized. Valid types are: repository, uri, io, display, disable."
+                .to_owned(),
+        ))
+    );
+
     // Left to PHP: what is not ported.
     for params in [
         edit(json!(6), json!([{"type": "io", "value": "mirror"}])),
@@ -428,7 +443,6 @@ async fn edits_uris() {
             json!(1),
             json!([{"type": "uri", "value": "https://host/x?y"}]),
         ),
-        edit(json!(1), json!([{"type": "credential", "value": null}])),
         edit(
             json!(1),
             json!([{"type": "io", "value": "x"}, {"type": "display", "value": "y"}]),

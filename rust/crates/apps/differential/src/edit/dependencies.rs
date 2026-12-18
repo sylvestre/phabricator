@@ -63,7 +63,9 @@ pub(super) async fn depends(
 }
 
 /// The dependencies `text` adds, and the revisions it names, which the edit
-/// doesn't mention. Cycles are left to PHP (PHP refuses them).
+/// doesn't mention. PHP refuses cycles once it wrote the edges: the link
+/// carries the exception when [`cycle_message()`] knows it, other cycles
+/// are left to PHP.
 pub(super) async fn plan(
     request: &ApiRequest<'_>,
     revision: &Revision,
@@ -78,14 +80,56 @@ pub(super) async fn plan(
         .iter()
         .map(|found| found.phid.as_str().to_owned())
         .collect();
+    let mut cycles = false;
     for target in &found {
-        if depends(request, &target.phid, &revision.phid).await? {
-            return Err(MethodError::Unsupported("dependency cycles"));
-        }
+        cycles |= depends(request, &target.phid, &revision.phid).await?;
     }
     let edge_type = edges::REVISION_DEPENDS_ON_REVISION;
-    let link = super::plan_link(request, revision, edge_type, found).await?;
+    let mut link = super::plan_link(request, revision, edge_type, found).await?;
+    if cycles {
+        let database = &request.context.database;
+        let mut parents = super::destinations(database, &revision.phid, edge_type).await?;
+        if let Some(link) = &link {
+            parents.extend(link.added.iter().cloned());
+        }
+        let message = cycle_message(request, &revision.phid, &parents, true)
+            .await?
+            .ok_or(MethodError::Unsupported("dependency cycles"))?;
+        match &mut link {
+            Some(link) => link.cycle = Some(message),
+            None => return Err(MethodError::Unsupported("dependency cycles")),
+        }
+    }
     Ok((link, named))
+}
+
+/// The message of the `PhabricatorEdgeCycleException` of a revision
+/// whose parents (the "depends on" edges, type 5) become `parents`, when
+/// the cycle `AbstractDirectedGraph::detectCycles()` finds from it is
+/// known: its only parent depends only on it, so the walk goes there and
+/// back. `None` for other cycles, and for children (`depends_on` false),
+/// whose cycle starts elsewhere.
+pub(super) async fn cycle_message(
+    request: &ApiRequest<'_>,
+    revision: &Phid,
+    parents: &[String],
+    depends_on: bool,
+) -> Result<Option<String>, MethodError> {
+    let [parent] = parents else {
+        return Ok(None);
+    };
+    if !depends_on {
+        return Ok(None);
+    }
+    let edge_type = edges::REVISION_DEPENDS_ON_REVISION;
+    let parent = Phid::new(parent.as_str());
+    let grandparents = super::destinations(&request.context.database, &parent, edge_type).await?;
+    if grandparents != [revision.as_str()] {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "Graph cycle detected (type={edge_type}, cycle={revision}, {parent}, {revision})."
+    )))
 }
 
 #[cfg(test)]

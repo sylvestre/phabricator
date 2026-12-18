@@ -4,14 +4,15 @@
 //!
 //! Ported transaction types: `name`, `icon`, `color`, `slugs`,
 //! `members.add`, `members.remove` and `members.set` with user PHIDs, once
-//! each. Left to PHP: the others (`description` and other custom fields,
-//! policies, `space`, `parent`, `milestone`, ...), usernames, identifiers
-//! other than IDs and PHIDs, projects the viewer can't see, and edit forms
-//! configured in the web UI.
+//! each but for colors and icons, and edits without transactions. Projects
+//! are named by IDs, PHIDs or hashtags. Left to PHP: the other types
+//! (`description` and other custom fields, policies, `space`, `parent`,
+//! `milestone`, ...), usernames, other monograms, projects the viewer
+//! can't see, and edit forms configured in the web UI.
 
-use phab_conduit::edit::{self, Identifier};
+use phab_conduit::edit::{self, Identifier, RawTransaction};
 use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture};
-use phab_core::Phid;
+use phab_core::{Phid, PhidType};
 use serde_json::{Value, json};
 
 use crate::editor::{self, Change, Operation, Source, Target};
@@ -36,37 +37,125 @@ pub(crate) fn strings(value: &Value) -> Result<Vec<String>, MethodError> {
         .ok_or_else(|| unsupported("lists of values other than strings"))
 }
 
-/// The transactions of the request, as the edit types build them.
-fn changes(request: &ApiRequest<'_>) -> Result<Vec<Change>, MethodError> {
-    let Some(Value::Array(transactions)) = request.value("transactions") else {
-        return Err(unsupported("unusual transaction lists"));
-    };
+/// The edit types Rust ports.
+const PORTED_TYPES: &[&str] = &[
+    "name",
+    "icon",
+    "color",
+    "slugs",
+    "members.add",
+    "members.remove",
+    "members.set",
+];
+
+/// The transactions of the request, as `getConduitTransactions()` reads
+/// them once the project is loaded: every type first (unknown ones are
+/// left to PHP, whose list of valid types depends on the project), then
+/// each value in order, with the parameter types' errors.
+fn changes(raw: &[RawTransaction]) -> Result<Vec<Change>, MethodError> {
+    if raw
+        .iter()
+        .any(|xaction| !PORTED_TYPES.contains(&xaction.kind.as_str()))
+    {
+        return Err(unsupported("transactions not ported"));
+    }
     let mut changes = Vec::new();
-    for transaction in transactions {
-        let (Some(Value::String(kind)), Some(value)) =
-            (transaction.get("type"), transaction.get("value"))
-        else {
-            return Err(unsupported("unusual transactions"));
-        };
-        let text = || {
-            value
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| unsupported("values which are not strings"))
+    for RawTransaction { kind, value } in raw {
+        let members = |operation| {
+            let phids = strings(value)?;
+            // `ConduitUserListParameterType` resolves usernames, and
+            // refuses unknown ones, in order.
+            if phids
+                .iter()
+                .any(|phid| Phid::new(phid.as_str()).phid_type() == PhidType::UNKNOWN)
+            {
+                return Err(unsupported("members which are not users"));
+            }
+            Ok(Change::Members(operation, phids))
         };
         let change = match kind.as_str() {
-            "name" => Change::Name(text()?),
-            "icon" => Change::Icon(text()?),
-            "color" => Change::Color(text()?),
+            "name" => Change::Name(edit::string(kind, value)?),
+            "icon" => Change::Icon(edit::string(kind, value)?),
+            "color" => Change::Color(edit::string(kind, value)?),
             "slugs" => Change::Slugs(strings(value)?),
-            "members.add" => Change::Members(Operation::Add, strings(value)?),
-            "members.remove" => Change::Members(Operation::Remove, strings(value)?),
-            "members.set" => Change::Members(Operation::Set, strings(value)?),
-            _ => return Err(unsupported("transactions not ported")),
+            "members.add" => members(Operation::Add)?,
+            "members.remove" => members(Operation::Remove)?,
+            _ => members(Operation::Set)?,
         };
         changes.push(change);
     }
     Ok(changes)
+}
+
+/// A project's hashtag as `newObjectFromIdentifier()` reads it
+/// (`PhabricatorProjectProjectPHIDType::canLoadNamedObject()`): `#`, then
+/// characters other than spaces, commas and `#`, here printable ASCII.
+fn hashtag(text: &str) -> Option<String> {
+    let slug = text.strip_prefix('#')?;
+    let valid = !slug.is_empty()
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && byte != b',' && byte != b'#');
+    valid.then(|| slug.to_ascii_lowercase())
+}
+
+/// The project a hashtag names (`loadNamedObjects()`: a project with
+/// this hashtag, lowercased, which the viewer can see), or PHP's
+/// exception.
+async fn load_by_hashtag(
+    request: &ApiRequest<'_>,
+    text: &str,
+    slug: &str,
+) -> Result<Project, MethodError> {
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT projectPHID, slug FROM {} WHERE slug = ?",
+        database.table("project", "project_slug")
+    );
+    let rows = phab_db::sqlx::query(&sql)
+        .bind(slug)
+        .fetch_all(database.pool())
+        .await?;
+    let mut owner = None;
+    for row in &rows {
+        if phab_db::rows::text(row, "slug")? == slug {
+            owner = Some(phab_db::rows::text(row, "projectPHID")?);
+        }
+    }
+    let missing = || {
+        phab_conduit::pager::core_error(format!(
+            "Monogram \"{text}\" does not identify a valid object."
+        ))
+    };
+    let Some(owner) = owner else {
+        return Err(missing());
+    };
+    let Some(project) = storage::load_by_phid(database, &[Phid::new(owner.as_str())])
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Err(missing());
+    };
+    visible(request, project).await?.ok_or_else(missing)
+}
+
+/// The project, if the viewer can see it.
+async fn visible(
+    request: &ApiRequest<'_>,
+    project: Project,
+) -> Result<Option<Project>, MethodError> {
+    let context = request.context;
+    let (visible, _) = policy::visible_projects(
+        &context.database,
+        &context.config,
+        &request.viewer,
+        vec![project],
+        request.now,
+    )
+    .await
+    .map_err(MethodError::internal)?;
+    Ok(visible.into_iter().next())
 }
 
 /// `newObjectFromIdentifier()` with `CAN_VIEW`: a project by ID or PHID,
@@ -87,18 +176,8 @@ async fn load_project(
     // PHP raises an exception for unknown and hidden projects; Rust
     // explains the unknown ones.
     let project = found.ok_or_else(|| edit::missing_object(request, identifier))?;
-    let (visible, _) = policy::visible_projects(
-        database,
-        &context.config,
-        &request.viewer,
-        vec![project],
-        request.now,
-    )
-    .await
-    .map_err(MethodError::internal)?;
-    visible
-        .into_iter()
-        .next()
+    visible(request, project)
+        .await?
         .ok_or_else(|| unsupported("projects the viewer can't see"))
 }
 
@@ -126,19 +205,26 @@ pub struct ProjectEdit;
 impl ProjectEdit {
     async fn run(request: &ApiRequest<'_>) -> Result<Value, MethodError> {
         check_configuration(request).await?;
-        let mut changes = changes(request)?;
-        let target = if let Some(identifier) = edit::identifier(request)? {
-            Target {
-                project: Some(load_project(request, &identifier).await?),
-            }
+        let raw = edit::raw_transactions(request)?;
+        let hashtag = match request.value("objectIdentifier") {
+            Some(Value::String(text)) => hashtag(text).map(|slug| (text, slug)),
+            _ => None,
+        };
+        let project = if let Some((text, slug)) = hashtag {
+            Some(load_by_hashtag(request, text, &slug).await?)
+        } else if let Some(identifier) = edit::identifier(request)? {
+            Some(load_project(request, &identifier).await?)
         } else {
             editor::check_create_capability(request).await?;
-            changes.insert(0, Change::Create);
-            Target { project: None }
+            None
         };
-        if changes.is_empty() {
-            return Err(unsupported("empty transaction lists"));
+        let mut changes = changes(&raw)?;
+        // An edit without transactions saves the project as one whose
+        // transactions have no effect.
+        if project.is_none() {
+            changes.insert(0, Change::Create);
         }
+        let target = Target { project };
         let outcome = editor::apply(request, target, changes, Source::Conduit).await?;
         Ok(json!({
             "object": {"id": outcome.id, "phid": outcome.phid},

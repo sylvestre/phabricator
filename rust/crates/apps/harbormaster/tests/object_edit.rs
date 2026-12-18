@@ -201,16 +201,32 @@ async fn builds_and_buildables(test_db: &TestDatabase, context: &Context) {
             .await,
             "No object exists with PHID \"PHID-HMBD-nope\"."
         );
-        // Left to PHP: creations and objects alice can't see.
-        for params in [
-            json!({"transactions": []}),
-            json!({"objectIdentifier": hidden, "transactions": []}),
-        ] {
+        // Left to PHP: objects alice can't see, and new buildables.
+        let mut fallbacks = vec![json!({"objectIdentifier": hidden, "transactions": []})];
+        if method == "harbormaster.buildable.edit" {
+            fallbacks.push(json!({"transactions": []}));
+        }
+        for params in fallbacks {
             assert!(
                 is_fallback(context, method, params.clone()).await,
                 "{method} {params}"
             );
         }
+    }
+    // A new build: PHP reads its buildable, which isn't attached.
+    for transactions in [json!([]), json!([{"type": "mfa", "value": true}])] {
+        assert!(
+            error_info(
+                context,
+                "harbormaster.build.edit",
+                json!({"transactions": transactions}),
+            )
+            .await
+            .starts_with(
+                "Attempting to access attached data on HarbormasterBuild (via getBuildable()), \
+                 but the data is not actually attached."
+            )
+        );
     }
     // Lisk would write `{}` back as `[]`.
     assert!(

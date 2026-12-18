@@ -5,9 +5,10 @@
 //! the call stores `harbormaster_buildmessage` rows and queues the
 //! `HarbormasterBuildWorker` task which processes them ([`crate::engine`]).
 //!
-//! Ported: receivers named by their PHID, every message type, lint and
-//! unit results, the deprecated `buildTargetPHID`. Left to PHP: receivers
-//! named by monograms or of other types, values PHP casts or Lisk refuses
+//! Ported: receivers named by their PHID or buildables by their monogram,
+//! every message type, lint and unit results, the deprecated
+//! `buildTargetPHID`, and PHP's error for revisions. Left to PHP: other
+//! monograms, receivers of other types, values PHP casts or Lisk refuses
 //! (parameters which are not strings, results which don't fit their
 //! columns), lint and unit results which fail PHP's type checks (their
 //! messages are `PhutilTypeSpec`'s), restarts of builds of plans
@@ -578,15 +579,49 @@ impl SendMessage {
                     .to_owned(),
             ));
         }
-        if !receiver.starts_with("PHID-") {
-            return Err(unsupported("receivers named by monograms"));
-        }
         let missing = || {
             pager::core_error(format!(
                 "Unable to load object \"{receiver}\" to receive message."
             ))
         };
+        // `B<id>`: `HarbormasterBuildablePHIDType::loadNamedObjects()`.
+        if let Some(id) = buildable_monogram(receiver) {
+            let buildable = writes::visible_where::<Buildable>(request, "id", &id.to_string())
+                .await?
+                .pop()
+                .ok_or_else(missing)?;
+            check_target_parameters(request)?;
+            return send_to_buildable(request, kind, &buildable).await;
+        }
+        if !receiver.starts_with("PHID-") {
+            return Err(unsupported("receivers named by monograms"));
+        }
         let phid_type = Phid::new(receiver).phid_type();
+        if phid_type == PhidType::REVISION {
+            let context = request.context;
+            let revisions = phab_app_differential::storage::load_revisions(
+                &context.database,
+                &[Phid::new(receiver)],
+            )
+            .await?;
+            let visible = phab_app_differential::storage::visible_revisions(
+                &context.database,
+                &context.config,
+                &request.viewer,
+                revisions,
+                request.now,
+            )
+            .await
+            .map_err(MethodError::internal)?;
+            if visible.is_empty() {
+                return Err(missing());
+            }
+            check_target_parameters(request)?;
+            return Err(pager::core_error(
+                "Receiver object (of class \"DifferentialRevision\") is not a valid receiver."
+                    .to_owned(),
+            ));
+        }
         if phid_type == PhidType::new(*b"HMBT") {
             let target = writes::visible_where::<Target>(request, "phid", receiver)
                 .await?
@@ -609,19 +644,35 @@ impl SendMessage {
                 .map(Err)
         };
         let loaded = loaded.ok_or_else(missing)?;
-        for key in ["unit", "lint"] {
-            if request.value(key).is_some_and(|value| !value.is_null()) {
-                return Err(pager::core_error(format!(
-                    "Call includes \"{key}\" parameter. This parameter must be omitted when the \
-                     receiver is not a Build Target."
-                )));
-            }
-        }
+        check_target_parameters(request)?;
         match loaded {
             Ok(build) => send_to_build(request, kind, build).await,
             Err(buildable) => send_to_buildable(request, kind, &buildable).await,
         }
     }
+}
+
+/// The ID of a buildable's monogram (`/^B\d*[1-9]\d*$/i`).
+fn buildable_monogram(name: &str) -> Option<i64> {
+    let digits = name.strip_prefix(['B', 'b'])?;
+    let valid = !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && digits.bytes().any(|byte| byte != b'0');
+    valid.then(|| digits.parse().ok()).flatten()
+}
+
+/// The parameters only targets take: PHP refuses them for other
+/// receivers.
+fn check_target_parameters(request: &ApiRequest<'_>) -> Result<(), MethodError> {
+    for key in ["unit", "lint"] {
+        if request.value(key).is_some_and(|value| !value.is_null()) {
+            return Err(pager::core_error(format!(
+                "Call includes \"{key}\" parameter. This parameter must be omitted when the \
+                 receiver is not a Build Target."
+            )));
+        }
+    }
+    Ok(())
 }
 
 impl Method for SendMessage {
@@ -645,6 +696,15 @@ impl Method for SendMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_buildable_monograms_like_php() {
+        assert_eq!(buildable_monogram("B1"), Some(1));
+        assert_eq!(buildable_monogram("b012"), Some(12));
+        for name in ["B", "B0", "B00", "Bx", "D1", "B1 "] {
+            assert_eq!(buildable_monogram(name), None, "{name}");
+        }
+    }
 
     #[test]
     fn integer_keys_like_php() {

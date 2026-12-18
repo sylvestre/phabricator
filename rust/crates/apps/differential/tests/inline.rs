@@ -642,10 +642,10 @@ async fn refuses_inline_values_like_php() {
             ]),
             Err("transactions not ported"),
         ),
-        // Hidden revisions raise a policy exception first.
+        // The monogram of a hidden revision names nothing for bob.
         (
             json!([{"type": "inline", "value": "x"}]),
-            Err("revisions the viewer can't see"),
+            Ok("Monogram \"D2\" does not identify a valid object.".to_owned()),
         ),
     ];
     for (index, (transactions, expected)) in cases.into_iter().enumerate() {

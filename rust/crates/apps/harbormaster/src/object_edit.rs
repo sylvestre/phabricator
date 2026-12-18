@@ -12,7 +12,7 @@
 //! to PHP: creations, and objects the viewer can't see or edit.
 
 use phab_conduit::edit::{self, Identifier, Planned, Publication};
-use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
+use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture, pager};
 use phab_core::{Phid, PhidType, php};
 use phab_db::editor::WEB_SOURCE;
 use phab_db::sqlx::MySqlConnection;
@@ -224,7 +224,19 @@ impl BuildEdit {
     async fn run(request: &ApiRequest<'_>) -> Result<Value, MethodError> {
         let raw = edit::raw_transactions(request)?;
         let Some(identifier) = edit::identifier(request)? else {
-            return Err(unsupported("creating builds"));
+            // `buildEditFields()` of a new build reads its buildable, which
+            // no one attached, whatever the transactions.
+            if request.viewer.phid.is_none() {
+                return Err(unsupported("creating builds"));
+            }
+            return Err(pager::core_error(
+                "Attempting to access attached data on HarbormasterBuild (via getBuildable()), \
+                 but the data is not actually attached. Before accessing attachable data on an \
+                 object, you must load and attach it.\n\nData is normally attached by calling \
+                 the corresponding needX() method on the Query class when the object is loaded. \
+                 You can also call the corresponding attachX() method explicitly."
+                    .to_owned(),
+            ));
         };
         let build: Build = load_object(request, &identifier).await?;
         let edited = Edited {
