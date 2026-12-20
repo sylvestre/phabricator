@@ -18,8 +18,7 @@
 //! token writing at once (`hasCSRF()`), and the dialogs are PHP's pages in
 //! the Phabricator style. Left to PHP (`421`, before writing): panels the
 //! viewer can see but not edit, contexts which are neither dashboards nor
-//! panels, the
-//! rename dialog in the modern style, workflow requests which end in a
+//! panels, workflow requests which end in a
 //! 404, invalid CSRF tokens, Quicksand requests, the add dialog's errors,
 //! operations without their target or on tabs which aren't maps,
 //! configurations with negative keys, and every edit the editor leaves to
@@ -43,6 +42,7 @@ use super::edit::{apply, visible};
 use super::{dialogs, parse_id};
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::modern_dialog::{DialogField, ModernDialog};
 use crate::phui::form::Control;
 use crate::phui::views::{Dialog, LazyHtml};
 use crate::state::WebState;
@@ -428,10 +428,6 @@ async fn rename_dialog<S: WebState>(
     request: &LoginRequest,
     (config, target, context, cancel): (&PhpArray, &str, Option<&str>, String),
 ) -> Result<Response, PageError> {
-    if !dialogs::is_php_markup(request) {
-        // The modern style has no such dialog.
-        return Err(PageError::Fallback("the rename dialog"));
-    }
     // `idx($spec, 'name')`.
     let name = match get(config, &Key::of(target)) {
         Some(Value::Object(spec)) => match spec.get("name") {
@@ -444,6 +440,20 @@ async fn rename_dialog<S: WebState>(
     };
     let mut hidden = context_input(context);
     hidden.push(("target", Some(target.to_owned())));
+    if !dialogs::is_php_markup(request) {
+        // The modern style's dialog, posting the same fields.
+        let hidden = hidden
+            .into_iter()
+            .filter_map(|(name, value)| value.map(|value| (name.to_owned(), value)))
+            .collect();
+        let title = "Rename Panel".to_owned();
+        let dialog = ModernDialog::new(state, viewer, &request.uri, title, cancel)
+            .action(request.uri.path())
+            .hidden(hidden)
+            .field(DialogField::text("Tab Name", "name", name.unwrap_or_default()))
+            .submit("Rename Tab");
+        return Ok(dialog.response());
+    }
     let user_name = viewer.user.user_name.clone();
     let control = Control::Text {
         label: "Tab Name".to_owned(),

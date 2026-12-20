@@ -383,18 +383,30 @@ pub(crate) async fn create_form<S: WebState>(
     headers: HeaderMap,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
-    if style != crate::style::Style::Phabricator {
-        return Err(PageError::Fallback("new revisions without a diff"));
-    }
-    if let Some(reason) = page::unsupported_request(query.as_deref()) {
+    let phabricator = style == crate::style::Style::Phabricator;
+    if phabricator && let Some(reason) = page::unsupported_request(query.as_deref()) {
         return Err(PageError::Fallback(reason));
     }
-    if query.is_some_and(|query| !query.is_empty()) {
+    if query.as_ref().is_some_and(|query| !query.is_empty()) {
         return Err(PageError::Fallback("edit forms with parameters"));
     }
     viewer
         .require_application(state, phab_policy::application::DIFFERENTIAL)
         .await?;
+    if !phabricator {
+        let uri = axum::http::Uri::from_static("/differential/revision/edit/");
+        let title = "Diff Required".to_owned();
+        let cancel = "/differential/".to_owned();
+        let dialog = crate::modern_dialog::ModernDialog::new(state, &viewer, &uri, title, cancel)
+            .paragraph("You can not create a revision without a diff.")
+            .links(vec![crate::modern_dialog::DialogLink {
+                label: "Create Diff".to_owned(),
+                href: "/differential/diff/create/".to_owned(),
+                description: "Upload or paste a diff, then create the revision from it."
+                    .to_owned(),
+            }]);
+        return Ok(dialog.response());
+    }
     let dialog = Dialog {
         title: "Diff Required".to_owned(),
         submit_uri: Some("/differential/revision/edit/".to_owned()),

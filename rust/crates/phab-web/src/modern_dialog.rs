@@ -21,6 +21,43 @@ pub(crate) struct DialogField {
     pub(crate) name: String,
     pub(crate) value: String,
     pub(crate) options: Vec<(String, String)>,
+    /// PHP's short message of the field's error, and a hint below it.
+    pub(crate) error: Option<String>,
+    pub(crate) hint: Option<String>,
+}
+
+impl DialogField {
+    /// A text input.
+    pub(crate) fn text(label: &str, name: &str, value: String) -> Self {
+        Self {
+            label: label.to_owned(),
+            name: name.to_owned(),
+            value,
+            options: Vec::new(),
+            error: None,
+            hint: None,
+        }
+    }
+
+    /// A select of `options`, `value` selected.
+    pub(crate) fn select(
+        label: &str,
+        name: &str,
+        value: String,
+        options: Vec<(String, String)>,
+    ) -> Self {
+        Self {
+            options,
+            ..Self::text(label, name, value)
+        }
+    }
+}
+
+/// A link of a dialog's list of choices, with its description.
+pub(crate) struct DialogLink {
+    pub(crate) label: String,
+    pub(crate) href: String,
+    pub(crate) description: String,
 }
 
 #[derive(Template)]
@@ -32,7 +69,10 @@ pub(crate) struct ModernDialog {
     /// after it.
     paragraphs: Vec<String>,
     items: Vec<String>,
+    links: Vec<DialogLink>,
     tail: Vec<String>,
+    /// PHP's validation errors of a refused post.
+    errors: Vec<String>,
     action: String,
     hidden: Vec<(String, String)>,
     fields: Vec<DialogField>,
@@ -57,7 +97,9 @@ impl ModernDialog {
             title,
             paragraphs: Vec::new(),
             items: Vec::new(),
+            links: Vec::new(),
             tail: Vec::new(),
+            errors: Vec::new(),
             action: current.to_owned(),
             hidden: Vec::new(),
             fields: Vec::new(),
@@ -74,6 +116,16 @@ impl ModernDialog {
 
     pub(crate) fn items(mut self, items: Vec<String>) -> Self {
         self.items = items;
+        self
+    }
+
+    pub(crate) fn links(mut self, links: Vec<DialogLink>) -> Self {
+        self.links = links;
+        self
+    }
+
+    pub(crate) fn errors(mut self, errors: Vec<String>) -> Self {
+        self.errors = errors;
         self
     }
 

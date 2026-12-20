@@ -976,12 +976,7 @@ pub(crate) async fn reorder<S: WebState>(
         let dialog = ModernDialog::new(state, &viewer, &uri, "Reorder Fields".to_owned(), cancel)
             .action(uri.path())
             .paragraph("List the keys of the fields in the order the form shows them.")
-            .field(DialogField {
-                label: "Field Order".to_owned(),
-                name: "keyOrder".to_owned(),
-                value: keys.join(", "),
-                options: Vec::new(),
-            })
+            .field(DialogField::text("Field Order", "keyOrder", keys.join(", ")))
             .submit("Save Changes");
         return Ok(dialog.response());
     };
@@ -1061,12 +1056,12 @@ pub(crate) async fn lock<S: WebState>(
             )
             .submit("Save Changes");
         for field in fields.iter().filter(|field| field.form && field.lockable) {
-            dialog = dialog.field(DialogField {
-                label: field.lock_label().to_owned(),
-                name: format!("locks[{}]", field.key),
-                value: field.lock().to_owned(),
-                options: options.clone(),
-            });
+            dialog = dialog.field(DialogField::select(
+                field.lock_label(),
+                &format!("locks[{}]", field.key),
+                field.lock().to_owned(),
+                options.clone(),
+            ));
         }
         return Ok(dialog.response());
     };
@@ -1212,12 +1207,12 @@ pub(crate) async fn subtype<S: WebState>(
         let dialog = ModernDialog::new(state, &viewer, &uri, title, cancel)
             .action(uri.path())
             .paragraph("Choose the object subtype that this form should create and edit.")
-            .field(DialogField {
-                label: "Subtype".to_owned(),
-                name: "subtype".to_owned(),
-                value: form.subtype.clone(),
-                options: vec![(DEFAULT_SUBTYPE.0.to_owned(), DEFAULT_SUBTYPE.1.to_owned())],
-            })
+            .field(DialogField::select(
+                "Subtype",
+                "subtype",
+                form.subtype.clone(),
+                vec![(DEFAULT_SUBTYPE.0.to_owned(), DEFAULT_SUBTYPE.1.to_owned())],
+            ))
             .submit("Save Changes");
         return Ok(dialog.response());
     };
