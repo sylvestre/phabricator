@@ -108,12 +108,22 @@ fn plan(form: &mut Form, change: &Change, is_new: bool) -> Option<Planned> {
         Change::Locks(locks) => (
             "editengine.config.locks",
             form.property("locks").cloned().unwrap_or(json!([])),
-            Value::Object(
-                locks
+            // Keys `0`, `1`, ... in order make a list of PHP's array.
+            if !locks.is_empty()
+                && locks
                     .iter()
-                    .map(|(key, value)| (key.clone(), json!(value)))
-                    .collect(),
-            ),
+                    .enumerate()
+                    .all(|(index, (key, _))| *key == index.to_string())
+            {
+                Value::Array(locks.iter().map(|(_, value)| json!(value)).collect())
+            } else {
+                Value::Object(
+                    locks
+                        .iter()
+                        .map(|(key, value)| (key.clone(), json!(value)))
+                        .collect(),
+                )
+            },
         ),
         // A new form has no name yet; builtin ones have theirs.
         Change::Name(name) => (

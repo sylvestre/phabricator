@@ -98,7 +98,7 @@ pub(crate) struct Policies {
 }
 
 /// Whether the custom policy `phid` exists.
-async fn custom_policy_exists<S: WebState>(state: &S, phid: &str) -> Result<bool, PageError> {
+pub(crate) async fn custom_policy_exists<S: WebState>(state: &S, phid: &str) -> Result<bool, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT 1 FROM {} WHERE phid = ?",

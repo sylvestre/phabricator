@@ -282,18 +282,29 @@ pub(super) async fn handle<S: WebState>(
         panel.state.now(),
     )
     .await?;
-    if let Err(editor::Refusal(message)) = saved {
-        // PHP shows the form again with the errors: a form of one text
-        // field (whose posted value it shows) in the Phabricator style.
-        let posted = match settings.as_slice() {
-            [setting] if panel.style == crate::style::Style::Phabricator => {
-                let control = setting.control(&panel.context(), &Value::Null);
-                match (submitted(&panel, setting.key), control) {
-                    (Value::String(posted), Some(Control::Text)) => posted,
-                    _ => return Err(PageError::Fallback("settings PHP refuses")),
+    if saved.is_err() {
+        // PHP shows the form again with the error: the editor pattern's
+        // form, of one text field (whose posted value it shows), in the
+        // Phabricator style, with the message of the pattern's exception.
+        let refused = match settings.as_slice() {
+            [setting]
+                if setting.key == setting::EDITOR
+                    && panel.style == crate::style::Style::Phabricator =>
+            {
+                match submitted(&panel, setting.key) {
+                    Value::String(posted) => {
+                        match editor_uri::validate(panel.state.config(), &posted) {
+                            Err(Some(message)) => Some((posted, message)),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
                 }
             }
-            _ => return Err(PageError::Fallback("settings PHP refuses")),
+            _ => None,
+        };
+        let Some((posted, message)) = refused else {
+            return Err(PageError::Fallback("settings PHP refuses"));
         };
         let response = render(
             panel,

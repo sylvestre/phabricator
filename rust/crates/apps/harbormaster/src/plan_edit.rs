@@ -46,14 +46,18 @@ fn unsupported(what: &'static str) -> MethodError {
     MethodError::Unsupported(what)
 }
 
+/// `PhabricatorProjectObjectHasProjectEdgeType` and its inverse.
+const TAG_EDGE: (i64, i64) = (41, 42);
+
 /// The statuses of `HarbormasterBuildPlanStatusTransaction`.
 const STATUSES: &[&str] = &["disabled", "active"];
 
 /// One transaction of the request.
 enum Change {
     Name(String),
-    /// A behavior, by its index in [`BEHAVIORS`], and the option.
-    Behavior(usize, String),
+    /// A behavior, by its index in [`BEHAVIORS`], and the option (null
+    /// when the web form posts none).
+    Behavior(usize, Option<String>),
     /// `harbormaster:status`, which only the web pages send.
     Status(String),
     /// `core:view-policy`, which only the edit form sends here.
@@ -67,8 +71,9 @@ enum Change {
 pub enum PlanChange {
     /// `harbormaster:status`: `active` or `disabled`.
     Status(&'static str),
-    /// `behavior`, of the behavior with this key, to this option.
-    Behavior(String, String),
+    /// `behavior`, of the behavior with this key, to this option (`None`:
+    /// the form posted none, `getStr()`'s null).
+    Behavior(String, Option<String>),
     /// `harbormaster:name`, which the edit form sends.
     Name(String),
     /// The edit form's name and the policies it changes (`None` when the
@@ -103,7 +108,7 @@ fn changes(raw: &[RawTransaction]) -> Result<Vec<Change>, MethodError> {
                 .ok_or_else(|| unsupported("transactions not ported"))?;
             Ok(Change::Behavior(
                 behavior,
-                edit::string(kind, &xaction.value)?,
+                Some(edit::string(kind, &xaction.value)?),
             ))
         })
         .collect()
@@ -197,12 +202,21 @@ fn plan_changes(
                 let storage_key = format!("behavior.{key}");
                 let stored = plan.properties.get(&storage_key);
                 let old = crate::plan::behavior(plan, key)?;
-                if stored != Some(&json!(value)) && !options.contains(&value.as_str()) {
-                    errors.push(format!(
-                        "Value \"{value}\" is not a valid option for behavior \"{key}\". Valid \
-                         options are: {}.",
-                        options.join(", ")
-                    ));
+                // `$old === $new` skips the check: a null option is valid
+                // only while the property is unset.
+                let same = stored.unwrap_or(&Value::Null) == &json!(value);
+                match &value {
+                    Some(option) if !same && !options.contains(&option.as_str()) => {
+                        errors.push(format!(
+                            "Value \"{option}\" is not a valid option for behavior \"{key}\". \
+                             Valid options are: {}.",
+                            options.join(", ")
+                        ));
+                    }
+                    None if !same => {
+                        return Err(unsupported("null options of behaviors which are set"));
+                    }
+                    _ => {}
                 }
                 let mut planned = Planned::new(PLAN, "behavior", (json!(old), json!(value)));
                 planned.metadata.insert(BEHAVIOR_KEY.to_owned(), json!(key));
@@ -281,7 +295,7 @@ async fn create(request: &ApiRequest<'_>, raw: &[RawTransaction]) -> Result<Valu
     }
     let policies = (policy(DEFAULT_VIEW), policy(DEFAULT_EDIT));
     let (id, publication) =
-        insert_plan(request, (actor, CONDUIT_SOURCE), &name, policies, None).await?;
+        insert_plan(request, (actor, CONDUIT_SOURCE), &name, policies, (None, &[])).await?;
     Ok(publication.response(id))
 }
 
@@ -341,6 +355,14 @@ pub struct NewPlan {
     pub default_view_policy: String,
     /// The edit policy the form started with.
     pub default_edit_policy: String,
+    /// Whether the form posted the policies: a post without them has no
+    /// policy transactions (their null values have no effect on the new
+    /// plan's defaults).
+    pub posted_policies: bool,
+    /// The tags (`projectPHIDs`), which the caller checked: their
+    /// `core:edge` transaction comes last, with the edges and their
+    /// inverses.
+    pub tags: Vec<String>,
 }
 
 /// The post of the creation form of a plan, as
@@ -375,7 +397,7 @@ pub async fn create_plan_from_web(
         (actor, WEB_SOURCE),
         &new.name,
         policies,
-        Some(defaults),
+        (new.posted_policies.then_some(defaults), &new.tags),
     )
     .await?;
     Ok(id)
@@ -391,7 +413,7 @@ async fn insert_plan(
     (actor, source): (String, &'static str),
     name: &str,
     (view_policy, edit_policy): (String, String),
-    policy_transactions: Option<(bool, bool)>,
+    (policy_transactions, tags): (Option<(bool, bool)>, &[String]),
 ) -> Result<(i64, Publication), MethodError> {
     if name.len() > NAME_LENGTH {
         return Err(unsupported("names longer than their column"));
@@ -427,6 +449,13 @@ async fn insert_plan(
             edit_default,
         ));
     }
+    if !tags.is_empty() {
+        let mut planned = Planned::new(PLAN, "core:edge", (json!([]), json!(tags)));
+        planned
+            .metadata
+            .insert("edge:type".to_owned(), json!(TAG_EDGE.0));
+        transactions.push(created(planned, false));
+    }
     let database = &request.context.database;
     let phid = phab_core::Phid::generate(PLAN, None).into_string();
     let mut publication = Publication::new(database, actor, phid.clone(), transactions).await?;
@@ -451,6 +480,16 @@ async fn insert_plan(
     publication
         .write_transactions(&mut transaction, &table, now)
         .await?;
+    // `applyExternalEffects()` of the tags: the edges, then their inverses.
+    for (seq, tag) in tags.iter().enumerate() {
+        let seq = i64::try_from(seq).map_err(MethodError::internal)?;
+        phab_db::editor::insert_edge(&mut *transaction, database, (&phid, TAG_EDGE.0, tag), seq, now)
+            .await?;
+    }
+    for tag in tags {
+        phab_db::editor::insert_edge(&mut *transaction, database, (tag, TAG_EDGE.1, &phid), 0, now)
+            .await?;
+    }
     publication
         .schedule(&mut transaction, database, now)
         .await?;
@@ -582,8 +621,8 @@ mod tests {
         let (transactions, edited, errors) = plan_changes(
             &plan(Map::new()),
             vec![
-                Change::Behavior(0, "never".to_owned()),
-                Change::Behavior(1, "always".to_owned()),
+                Change::Behavior(0, Some("never".to_owned())),
+                Change::Behavior(1, Some("always".to_owned())),
             ],
         )
         .unwrap();
@@ -604,7 +643,7 @@ mod tests {
         );
 
         let (_, _, errors) =
-            plan_changes(&plan(Map::new()), vec![Change::Behavior(4, "x".to_owned())]).unwrap();
+            plan_changes(&plan(Map::new()), vec![Change::Behavior(4, Some("x".to_owned()))]).unwrap();
         assert_eq!(
             errors,
             [
@@ -616,7 +655,7 @@ mod tests {
         let mut stored = Map::new();
         stored.insert("behavior.runnable".to_owned(), json!("x"));
         let (transactions, _, errors) =
-            plan_changes(&plan(stored), vec![Change::Behavior(4, "x".to_owned())]).unwrap();
+            plan_changes(&plan(stored), vec![Change::Behavior(4, Some("x".to_owned()))]).unwrap();
         assert_eq!(errors.len(), 0);
         assert_eq!(transactions[0].old, json!("edit"));
     }
