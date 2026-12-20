@@ -731,19 +731,20 @@ async fn the_test_console_runs_the_rules_dry() {
         &[("object_name", "rX1")],
     )
     .await;
-    assert_eq!(fallback_reason(&response), "objects other than revisions");
+    // A callsign without a repository: the name's error.
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("No object exists with that name."));
     let response = post(&test_db, "alice", "/herald/test/", &[("object_name", "D1")]).await;
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
     assert!(String::from_utf8_lossy(&body).contains("name=\"adapter\" value=\"differential\""),);
 
-    // In the Phabricator style, the forms posts render go to PHP; the dry
-    // run only redirects, whatever the style.
-    for pairs in [&[("object_name", " ")][..], &[("object_name", "D1")]] {
-        let response = post_styled(&test_db, "alice", ("/herald/test/", pairs), false).await;
-        assert_eq!(fallback_reason(&response), "forms of posts");
-    }
+    // The dry run only redirects, whatever the style (the forms posts
+    // draw in the Phabricator style: `tests/styles.rs`).
     let response = post_styled(
         &test_db,
         "alice",
@@ -861,7 +862,7 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
         .await,
         [format!(
             "PHID-HWBH-1 PHID-HWBH-1 queued {{\"retry\":\"never\",\"triggerPHIDs\":\
-             [\"PHID-USER-root\"],\"test\":true,\"transactionPHIDs\":[\"PHID-XACT-HWBH-1\"]}} \
+             [\"PHID-USER-root\"],\"test\":true,\"transactionPHIDs\":{{\"1\":\"PHID-XACT-HWBH-1\"}}}} \
              none 0 {NOW}"
         )]
     );
@@ -880,9 +881,10 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
         &[("object", "D1")],
     )
     .await;
+    // D1 doesn't exist here.
     assert_eq!(
         fallback_reason(&response),
-        "test requests about other objects"
+        "test requests about objects PHP doesn't load"
     );
 
     // The key, then a new one.
@@ -937,41 +939,58 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
         body.contains("name=\"policy.edit\" value=\"admin\""),
         "{body}"
     );
-    // `ci.example` doesn't resolve: PHP refuses the URI, changed or not.
+    // `ci.example` doesn't resolve: PHP refuses the URI, changed or not;
+    // Rust leaves names which don't resolve to PHP.
     assert_eq!(
         fallback_reason(&edit(&[("name", "CI builds")]).await),
-        "URIs PHP refuses"
+        "URIs Rust doesn't check as PHP"
+    );
+    // With a URI Rust checks, the form's errors, which only the
+    // Phabricator style draws.
+    assert_eq!(
+        fallback_reason(&edit(&[("name", ""), ("uri", "http://93.184.215.14/hook")]).await),
+        "the form's errors in the modern style"
     );
     assert_eq!(
-        fallback_reason(&edit(&[("name", "")]).await),
-        "values PHP refuses"
-    );
-    assert_eq!(
-        fallback_reason(&edit(&[("status", "sometimes")]).await),
-        "values PHP refuses"
+        fallback_reason(
+            &edit(&[("status", "sometimes"), ("uri", "http://93.184.215.14/hook")]).await
+        ),
+        "the form's errors in the modern style"
     );
     // A policy change is checked, then the URI.
     assert_eq!(
         fallback_reason(&edit(&[("policy.edit", "users")]).await),
-        "URIs PHP refuses"
+        "URIs Rust doesn't check as PHP"
     );
     assert_eq!(
-        fallback_reason(&edit(&[("policy.edit", "obj.subscriptions.subscribers")]).await),
+        fallback_reason(
+            &edit(&[
+                ("policy.edit", "obj.subscriptions.subscribers"),
+                ("uri", "http://93.184.215.14/hook"),
+            ])
+            .await
+        ),
         "policies not ported"
     );
     assert_eq!(
-        fallback_reason(&edit(&[("projectPHIDs[0]", "PHID-PROJ-1")]).await),
+        fallback_reason(
+            &edit(&[
+                ("projectPHIDs[0]", "PHID-PROJ-1"),
+                ("uri", "http://93.184.215.14/hook"),
+            ])
+            .await
+        ),
         "tag or subscriber changes"
     );
     // A missing field is empty for PHP: its validation refuses a missing
     // name, and it fails to save a missing (null) policy.
     assert_eq!(
-        fallback_reason(&edit(&[("name", "-")]).await),
-        "a form post without one of its fields"
+        fallback_reason(&edit(&[("name", "-"), ("uri", "http://93.184.215.14/hook")]).await),
+        "the form's errors in the modern style"
     );
     assert_eq!(
         fallback_reason(&edit(&[("policy.view", "-"), ("name", "CI builds")]).await),
-        "URIs PHP refuses"
+        "URIs Rust doesn't check as PHP"
     );
     // With valid values, PHP fails to save the null policy: its exception
     // page, which the Phabricator style draws.
@@ -1079,7 +1098,8 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
             ])
             .await
         ),
-        "policies which exclude the viewer"
+        // The policy's error, which only the Phabricator style draws.
+        "the form's errors in the modern style"
     );
     assert_eq!(
         fallback_reason(
@@ -1101,7 +1121,38 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
     );
     assert_eq!(
         fallback_reason(&post(&test_db, "root", "/herald/webhook/edit/", &[]).await),
-        "creating a webhook"
+        "posts which aren't the creation form's"
+    );
+    // A creation: a random HMAC key, the transactions of each field.
+    let response = post(
+        &test_db,
+        "root",
+        "/herald/webhook/edit/",
+        &[
+            ("editEngine", "true"),
+            ("name", "Deploys"),
+            ("uri", "http://93.184.215.14/deploys"),
+            ("status", "enabled"),
+            ("policy.view", "users"),
+            ("policy.edit", "admin"),
+        ],
+    )
+    .await;
+    let created = location(&response).to_owned();
+    assert!(
+        created.starts_with("http://phabricator.test/herald/webhook/view/"),
+        "{created}"
+    );
+    let row = lines(
+        &test_db,
+        "SELECT CONCAT_WS(' ', name, webhookURI, status, viewPolicy, editPolicy, \
+           CHAR_LENGTH(hmacKey), hmacKey <> 'abcdefghijklmnopqrstuvwxyz234567') AS line \
+         FROM `{ns}_herald`.herald_webhook WHERE name = 'Deploys'",
+    )
+    .await;
+    assert_eq!(
+        row,
+        ["Deploys http://93.184.215.14/deploys enabled users admin 32 1"]
     );
     test_db.drop_databases().await;
 }
