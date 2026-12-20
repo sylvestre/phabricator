@@ -250,14 +250,15 @@ async fn load_flags(
     Ok(flags)
 }
 
-/// `getInt('color')` of the colors PHP's form posts: digits.
+/// `getInt('color')`: PHP's `(int)` of the posted color (a word is 0),
+/// which the `uint32` column must hold; others go to PHP.
 fn posted_color(value: Option<&str>) -> Result<i64, PageError> {
-    value
-        .filter(|text| {
-            !text.is_empty() && text.len() < 10 && text.bytes().all(|byte| byte.is_ascii_digit())
-        })
-        .and_then(|text| text.parse().ok())
-        .ok_or(PageError::Fallback("unusual flag colors"))
+    let color = crate::dashboards::query_panel::php_int(value.unwrap_or_default())
+        .map_err(|_| PageError::Fallback("unusual flag colors"))?;
+    if value.is_none() || u32::try_from(color).is_err() {
+        return Err(PageError::Fallback("unusual flag colors"));
+    }
+    Ok(color)
 }
 
 /// `GET|POST /flag/edit/{phid}/` (`PhabricatorFlagEditController`): the
@@ -393,6 +394,18 @@ async fn save<S: WebState>(
     Ok(())
 }
 
+/// `Aphront400Response`: its text, as is, to pages and workflows alike.
+fn bad_request<S: WebState>(state: &S, headers: &HeaderMap) -> Response {
+    let mut response = crate::phui::page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        "400 Bad Request".to_owned(),
+    );
+    *response.status_mut() = axum::http::StatusCode::BAD_REQUEST;
+    response
+}
+
 /// `PhabricatorFlagsApplication`, as the chrome of its dialogs' pages,
 /// whose titles name no application.
 const FLAGS_DIALOG: crate::phui::page::Application = crate::phui::page::Application {
@@ -506,7 +519,8 @@ pub(crate) async fn delete<S: WebState>(
         .pop()
         .ok_or(PageError::NotFound)?;
     if flag.owner != viewer.user.phid.as_str() {
-        return Err(PageError::Fallback("flags of other users"));
+        // `Aphront400Response`, whatever the request: nothing is written.
+        return Ok(crate::style::unwritten(bad_request(state, &headers)));
     }
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let is_workflow = workflow::is_workflow(&request);

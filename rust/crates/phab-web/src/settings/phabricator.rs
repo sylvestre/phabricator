@@ -84,6 +84,22 @@ fn panel_box(
     view.render(resources)
 }
 
+/// [`panel_box()`] without buttons, with the errors of a refused post
+/// (`setValidationException()`).
+fn panel_box_with_errors(
+    resources: &mut Resources,
+    (title, errors): (&str, &[String]),
+    content: &str,
+) -> String {
+    let mut view = ObjectBox::new();
+    view.header = Some(Header::new(title));
+    view.background = Some("phui-box-white-config".to_owned());
+    view.validation_errors = errors.to_vec();
+    let content = content.to_owned();
+    view.children = Box::new(move |_| content);
+    view.render(resources)
+}
+
 /// A collapsed box of a table (`setTable()`).
 fn table_box(resources: &mut Resources, header: Header, table: &Table) -> String {
     let mut view = ObjectBox::new();
@@ -191,7 +207,9 @@ fn edit_form(
             controls.push(Control::Instructions(instructions.clone()));
         }
         if let Some(control) = field_control(field) {
-            controls.push(control);
+            // A refused post's form has one field, the refused one.
+            let error = form.refusal.as_ref().map(|_| "Invalid");
+            controls.push(crate::phui::edit_page::with_error(control, error));
         }
     }
     controls.push(Control::Submit {
@@ -205,7 +223,12 @@ fn edit_form(
         &[("editEngine", "true")],
         &controls,
     );
-    footer.push_str(&panel_box(resources, form.title, Vec::new(), &rendered));
+    let errors: Vec<String> = form.refusal.iter().cloned().collect();
+    footer.push_str(&panel_box_with_errors(
+        resources,
+        (form.title, &errors),
+        &rendered,
+    ));
     if let Some(editor) = &form.editor {
         let variables = Table {
             headers: ["Variable", "Replaced With", "Example"]

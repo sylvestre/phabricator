@@ -177,7 +177,9 @@ impl Dialog {
     /// `controller` (`willSendResponse()`: its crumbs, then the dialog's
     /// short title or title), when the dialog has what PHP's
     /// `AphrontDialogView` shows here: paragraphs, hidden inputs and
-    /// buttons. The others keep the modern page, which goes to PHP.
+    /// buttons, or the errors and the text field of a refused post (a
+    /// `PHUIInfoView` and a `PHUIFormLayoutView` appended as children).
+    /// The others keep the modern page, which goes to PHP.
     pub(super) async fn render_in<S: WebState>(
         self,
         state: &S,
@@ -188,8 +190,12 @@ impl Dialog {
         let drawn = crate::style::Style::from_headers(request.headers())
             == crate::style::Style::Phabricator
             && self.notice.is_none()
-            && self.errors.is_empty()
-            && self.field.is_none()
+            && (self.errors.is_empty() && self.field.is_none()
+                || !self.errors.is_empty()
+                    && self.paragraphs.is_empty()
+                    && self.field.as_ref().is_some_and(|field| {
+                        field.error.is_some() && !field.read_only
+                    }))
             && self.hisec.is_none()
             && self.after.is_empty()
             && crate::phui::page::unsupported_request(request.uri.query()).is_none();
@@ -197,11 +203,39 @@ impl Dialog {
             return Ok(self.render(state, viewer, request));
         }
         let controller = controller();
-        let children: String = self
+        let paragraphs: String = self
             .paragraphs
             .iter()
             .map(Paragraph::phabricator_html)
             .collect();
+        let errors = self.errors;
+        let field = self.field.map(|field| {
+            crate::phui::edit_page::with_error(
+                crate::phui::form::Control::EditText {
+                    label: field.label.to_owned(),
+                    name: field.name.to_owned(),
+                    value: Some(field.value),
+                    required: false,
+                    caption: None,
+                },
+                field.error,
+            )
+        });
+        let user_name = viewer.user.user_name.clone();
+        let children = move |resources: &mut crate::phui::Resources| {
+            let mut html = paragraphs.clone();
+            if !errors.is_empty() {
+                html.push_str(&crate::phui::layout::info_errors(resources, &errors));
+            }
+            if let Some(field) = &field {
+                html.push_str(&crate::phui::form::layout_view(
+                    resources,
+                    &user_name,
+                    std::slice::from_ref(field),
+                ));
+            }
+            html
+        };
         let (cancel_uri, cancel_text) = self
             .cancel
             .map(|(uri, text)| (uri, text.to_owned()))
@@ -219,9 +253,7 @@ impl Dialog {
                 .into_iter()
                 .map(|(name, value)| (name, Some(value)))
                 .collect(),
-            children: Some(crate::phui::views::LazyHtml(std::sync::Arc::new(
-                move |_| children.clone(),
-            ))),
+            children: Some(crate::phui::views::LazyHtml(std::sync::Arc::new(children))),
             submit: self.submit.map(str::to_owned),
             cancel_uri,
             cancel_text,
