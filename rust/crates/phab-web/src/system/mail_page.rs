@@ -6,7 +6,7 @@
 //! headers, delivery and metadata tabs).
 //!
 //! Mail the viewer can't see, as a page or as a cursor, gets PHP's policy
-//! exception ("Restricted MetaMTA Mail"); the pager reads previous pages
+//! exception (`Restricted MetaMTA Mail`); the pager reads previous pages
 //! (`?before=`) too.
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] and the

@@ -409,10 +409,14 @@ fn guidance_view(resources: &mut Resources, messages: &[(String, bool, i64)]) ->
     let body = if let [(message, _, _)] = messages {
         message.clone()
     } else {
-        let items: String = messages
+        let items = messages
             .iter()
-            .map(|(message, _, _)| format!("<li>{message}</li>"))
-            .collect();
+            .fold(String::new(), |mut items, (message, _, _)| {
+                items.push_str("<li>");
+                items.push_str(message);
+                items.push_str("</li>");
+                items
+            });
         format!("<ul class=\"phui-info-view-list\">{items}</ul>")
     };
     info_view_icon(resources, severity, None, Some(&body))
@@ -459,6 +463,10 @@ async fn nav_page<S: WebState>(
 }
 
 /// `GET /auth/`: the providers.
+#[expect(
+    clippy::too_many_lines,
+    reason = "both styles' pages, and the guidance, in PHP's order"
+)]
 pub(crate) async fn providers<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -774,13 +782,17 @@ impl<'a> Timeline<'a> {
 /// A detail page (a provider's, a message's): the controller's crumbs,
 /// the main column (the details, then the timeline), the curtain with its
 /// "Referenced Files" panel, and the header.
+/// The parts of a detail page's property list, drawn when the page draws
+/// them (their marks number then).
+type Details<'a> = Box<dyn FnOnce(&mut Resources) -> Vec<Part> + Send + 'a>;
+
 struct Detail<'a> {
     title: String,
     crumbs: Vec<Crumb>,
     header: Header,
     /// The parts of the details' property list, rendered when PHP renders
     /// them.
-    details: Box<dyn FnOnce(&mut Resources) -> Vec<Part> + Send + 'a>,
+    details: Details<'a>,
     timeline: Option<Timeline<'a>>,
     actions: Vec<Action>,
 }
@@ -836,6 +848,10 @@ async fn render_detail<S: WebState>(
 
 /// `GET /auth/config/view/<id>/`: a provider, for those who may manage
 /// them.
+#[expect(
+    clippy::too_many_lines,
+    reason = "both styles' pages, the properties in PHP's order"
+)]
 pub(crate) async fn provider<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -1178,6 +1194,10 @@ fn remarkup_part(mut output: String) -> Part {
 
 /// `GET /auth/message/<id|key>/`: a message, for those who may manage
 /// providers.
+#[expect(
+    clippy::too_many_lines,
+    reason = "both styles' pages of stored messages and placeholders"
+)]
 pub(crate) async fn message<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -1374,52 +1394,46 @@ async fn edit_message<S: WebState>(
         form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
             .into_owned()
             .collect();
-    let (message, kind) = match &id {
-        Some(id) => {
-            if !query.is_empty() {
-                return Err(PageError::Fallback("a query string"));
-            }
-            let id = super::parse_id(id)?;
-            let message = load_messages(state, Some(id), None)
-                .await?
-                .pop()
-                .ok_or(PageError::NotFound)?;
-            let kind = message_type(&message.key).ok_or(PageError::NotFound)?;
-            (Some(message), kind)
+    let (message, kind) = if let Some(id) = &id {
+        if !query.is_empty() {
+            return Err(PageError::Fallback("a query string"));
         }
-        None => {
-            let key = match query.as_slice() {
-                [] => "",
-                [(name, value)] if name == "messageKey" => value.as_str(),
-                _ => return Err(PageError::Fallback("a query string")),
-            };
-            (None, message_type(key).ok_or(PageError::NotFound)?)
-        }
+        let id = super::parse_id(id)?;
+        let message = load_messages(state, Some(id), None)
+            .await?
+            .pop()
+            .ok_or(PageError::NotFound)?;
+        let kind = message_type(&message.key).ok_or(PageError::NotFound)?;
+        (Some(message), kind)
+    } else {
+        let key = match query.as_slice() {
+            [] => "",
+            [(name, value)] if name == "messageKey" => value.as_str(),
+            _ => return Err(PageError::Fallback("a query string")),
+        };
+        (None, message_type(key).ok_or(PageError::NotFound)?)
     };
     let mut crumbs = crumbs(true);
-    let (title, submit, cancel, hidden) = match &message {
-        Some(message) => {
-            crumbs.push(text_crumb(
-                &format!("Auth Message {}", message.id),
-                Some(&format!("/auth/message/{}/", message.id)),
-            ));
-            crumbs.push(text_crumb("Edit", None));
-            (
-                "Edit Auth Message".to_owned(),
-                "Save Changes",
-                format!("/auth/message/{}/", message.id),
-                Vec::new(),
-            )
-        }
-        None => {
-            crumbs.push(text_crumb("Create Auth Message", None));
-            (
-                "Create Auth Message".to_owned(),
-                "Create Auth Message",
-                "/auth/message/".to_owned(),
-                vec![("messageKey", kind.key.to_owned())],
-            )
-        }
+    let (title, submit, cancel, hidden) = if let Some(message) = &message {
+        crumbs.push(text_crumb(
+            &format!("Auth Message {}", message.id),
+            Some(&format!("/auth/message/{}/", message.id)),
+        ));
+        crumbs.push(text_crumb("Edit", None));
+        (
+            "Edit Auth Message".to_owned(),
+            "Save Changes",
+            format!("/auth/message/{}/", message.id),
+            Vec::new(),
+        )
+    } else {
+        crumbs.push(text_crumb("Create Auth Message", None));
+        (
+            "Create Auth Message".to_owned(),
+            "Create Auth Message",
+            "/auth/message/".to_owned(),
+            vec![("messageKey", kind.key.to_owned())],
+        )
     };
     if let Some(message) = &message {
         crate::object_curtain::refuse_files_and_flags(state, &viewer, &message.phid).await?;

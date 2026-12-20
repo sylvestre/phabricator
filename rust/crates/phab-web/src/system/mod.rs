@@ -284,10 +284,31 @@ fn token_routes<S: WebState>() -> Router<Arc<S>> {
         .route("/status/", routing::get(status::status::<S>))
 }
 
+/// Auth's administration pages (`auth_admin`).
+fn auth_admin_routes<S: WebState>() -> Router<Arc<S>> {
+    Router::new()
+        .route("/auth/", read_only(auth_admin::providers::<S>))
+        .route(
+            "/auth/config/view/{id}/",
+            read_only(auth_admin::provider::<S>),
+        )
+        .route("/auth/message/", read_only(auth_admin::messages::<S>))
+        .route("/auth/message/{id}/", read_only(auth_admin::message::<S>))
+        .route(
+            "/auth/message/edit/",
+            routing::any(auth_admin::new_message::<S>),
+        )
+        .route(
+            "/auth/message/edit/{id}/",
+            routing::any(auth_admin::edit_stored_message::<S>),
+        )
+}
+
 /// The routes of these pages.
 pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
     Router::new()
         .merge(token_routes())
+        .merge(auth_admin_routes())
         .route("/", read_only(home::show::<S>))
         .route("/home/", read_only(home::show::<S>))
         .route("/applications/", read_only(applications::list::<S>))
@@ -348,21 +369,6 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route("/spaces/create/", routing::any(spaces_edit::create::<S>))
         .route("/spaces/edit/", routing::any(spaces_edit::create::<S>))
-        .route("/auth/", read_only(auth_admin::providers::<S>))
-        .route(
-            "/auth/config/view/{id}/",
-            read_only(auth_admin::provider::<S>),
-        )
-        .route("/auth/message/", read_only(auth_admin::messages::<S>))
-        .route("/auth/message/{id}/", read_only(auth_admin::message::<S>))
-        .route(
-            "/auth/message/edit/",
-            routing::any(auth_admin::new_message::<S>),
-        )
-        .route(
-            "/auth/message/edit/{id}/",
-            routing::any(auth_admin::edit_stored_message::<S>),
-        )
         .route("/mail/detail/{id}/", read_only(mail::detail::<S>))
         .route("/mail/", read_only(mail::list::<S>))
         .route("/mail/query/{key}/", read_only(mail::query::<S>))
