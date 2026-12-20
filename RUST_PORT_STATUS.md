@@ -6326,8 +6326,8 @@ action preview: a change to the Differential review editor), the commandeer prev
 images PHP caches), blurbs mentioning objects (inverse edges, a revision transaction), the
 picture form posted without a choice (builtin image transforms), an administrator removing
 another user's comment (subscriber, Herald and feed effects), attaching a file through D1's
-editor, a webhook creation with errors (the creation form's error page), and a GIF without a
-global color table in `writes/files`.
+editor, a webhook creation with errors (the creation form's error page), and a numeric file name
+in `file.upload` (`writes/files`).
 
 Verification (fresh copies `fab71` and `fab72` of `/tmp/parity-dumps/cebu-20261216.sql`, after the
 merge of `rust-port` 9681a1cbdd):
