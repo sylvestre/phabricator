@@ -202,6 +202,8 @@ pub(crate) struct ShownField {
     key: &'static str,
     label: &'static str,
     value: String,
+    /// PHP's short message of the field's error.
+    error: Option<&'static str>,
     placeholder: Option<&'static str>,
     required: bool,
     /// The icons of an icon field; empty for text inputs.
@@ -217,6 +219,8 @@ pub(crate) struct ItemFormPage {
     action: String,
     instructions: Option<&'static str>,
     fields: Vec<ShownField>,
+    /// PHP's validation errors of a refused post.
+    errors: Vec<String>,
     submit: &'static str,
     cancel: String,
 }
@@ -610,7 +614,9 @@ async fn check_post<S: WebState>(
     Ok(())
 }
 
-/// The modern form of `item`, which posts to its path.
+/// The modern form of `item`, which posts to its path: its values, or
+/// once posted, the posted values and PHP's errors (each field's short
+/// message on its label, the messages above the form).
 fn modern_form<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -618,7 +624,12 @@ fn modern_form<S: WebState>(
     uri: &Uri,
     fields: &[Field],
     done: String,
+    posted: Option<Posted<'_>>,
 ) -> Response {
+    let (posted_values, refusals) = match posted {
+        Some((values, refusals)) => (Some(values), refusals),
+        None => (None, Vec::new()),
+    };
     let (title, submit) = match target {
         Target::New => ("Create Menu Item".to_owned(), "Create Menu Item"),
         Target::Builtin => ("Edit Builtin Item".to_owned(), "Save Changes"),
@@ -626,10 +637,20 @@ fn modern_form<S: WebState>(
     };
     let shown = fields
         .iter()
-        .map(|field| ShownField {
+        .enumerate()
+        .map(|(index, field)| ShownField {
             key: field.key,
             label: field.label,
-            value: shown_value(item, field),
+            value: match posted_values {
+                Some(values) => values
+                    .get(index)
+                    .and_then(|(_, value)| shown(Some(value)))
+                    .unwrap_or_default(),
+                None => shown_value(item, field),
+            },
+            error: refusals
+                .iter()
+                .find_map(|(key, short, _)| (*key == field.key).then_some(*short)),
             placeholder: field.placeholder,
             required: field.required,
             icons: match field.kind {
@@ -656,6 +677,7 @@ fn modern_form<S: WebState>(
             _ => None,
         },
         fields: shown,
+        errors: refusals.into_iter().map(|(_, _, message)| message).collect(),
         submit,
         cancel: done,
     })
@@ -701,7 +723,8 @@ async fn phabricator_form<S: WebState>(
         }
         Some((values, errors)) => {
             // The form again with the errors, or PHP's dialog with them
-            // (a workflow request); in the modern style, PHP's.
+            // (a workflow request); the modern style's are drawn by
+            // `modern_form()`.
             let is_phabricator = Style::from_headers(request.headers()) == Style::Phabricator;
             let icon_missing = values
                 .iter()
@@ -774,6 +797,7 @@ async fn respond<S: WebState>(
             &uri,
             &fields,
             done,
+            None,
         ));
     }
     if workflow::is_ajax(&request) && !workflow::is_form_post(&request) {
@@ -804,8 +828,17 @@ async fn respond<S: WebState>(
         .collect();
     let errors = validate(state, viewer, item, &values).await?;
     if !errors.is_empty() {
-        let form = (engine, item, &target, mode);
         let posted = Some((values.as_slice(), errors));
+        // The modern form again, with the posted values and the errors;
+        // nothing was written.
+        if Style::from_headers(request.headers()) != Style::Phabricator
+            && !workflow::is_ajax(&request)
+        {
+            let target = (item, &target);
+            let response = modern_form(state, viewer, target, &uri, &fields, done, posted);
+            return Ok(crate::style::unwritten(response));
+        }
+        let form = (engine, item, &target, mode);
         return phabricator_form(state, viewer, form, (&request, uri.path()), &fields, posted)
             .await;
     }

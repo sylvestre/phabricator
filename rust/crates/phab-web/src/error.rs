@@ -128,6 +128,19 @@ impl ErrorTemplate {
     }
 }
 
+/// An error page in the modern style: `heading` and `message` (text,
+/// escaped by the template) with a link home, answered with `status`.
+pub(crate) fn modern_error_page(status: StatusCode, heading: String, message: String) -> Response {
+    let page = ErrorTemplate {
+        shell: Shell::bare(&heading),
+        heading,
+        message,
+        action: Some(("/", "Return home")),
+        instructions_html: None,
+    };
+    response::render(status, &page)
+}
+
 impl IntoResponse for PageError {
     #[expect(
         clippy::too_many_lines,

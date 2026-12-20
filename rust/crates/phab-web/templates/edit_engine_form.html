@@ -3,12 +3,13 @@
 <header class="settings-header">
   <h1>{{ title }}</h1>
 </header>
+{% include "form_errors.html" %}
 <form class="settings-form" method="post" action="{{ action }}">
   {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
   <input type="hidden" name="__form__" value="1">
   <input type="hidden" name="editEngine" value="true">
   <div class="settings-field">
-    <label for="form-name">Name</label>
+    <label for="form-name">Name{% if let Some(error) = name_error %} <span class="error">{{ error }}</span>{% endif %}</label>
     <input type="text" id="form-name" name="name" value="{{ name }}" required>
   </div>
   <div class="settings-field">

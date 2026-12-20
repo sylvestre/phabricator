@@ -29,8 +29,9 @@
 //!
 //! In the Phabricator style, the GET pages are PHP's forms byte for byte
 //! ([`edit_page`]), and a name PHP refuses (empty, too long) shows the
-//! form again with PHP's errors, nothing written; in the modern style,
-//! those errors are left to PHP.
+//! form again with PHP's errors, nothing written; the modern style shows
+//! them on its own form ([`modern_page()`]), which also draws query
+//! panels' forms.
 
 use std::sync::Arc;
 
@@ -147,6 +148,41 @@ pub(crate) struct EditPage {
     policies: Vec<PolicyField>,
     tags: Option<Tags>,
     cancel: String,
+    /// A query panel's fields.
+    query: Option<ModernQuery>,
+    /// The engine's context parameters, as hidden inputs.
+    hidden: Vec<(&'static str, String)>,
+    /// PHP's validation errors of a refused post, above the form.
+    errors: Vec<String>,
+    /// The fields PHP's errors mark "Invalid".
+    name_error: Option<&'static str>,
+    submit: &'static str,
+}
+
+/// An option of a select which isn't static.
+pub(crate) struct OwnedChoice {
+    value: String,
+    label: String,
+    selected: bool,
+}
+
+/// The options of a group of a select.
+pub(crate) struct OptionGroup {
+    label: String,
+    options: Vec<OwnedChoice>,
+}
+
+/// A query panel's fields in the modern style: the search engines the
+/// viewer sees, their named queries by engine, and the limit.
+pub(crate) struct ModernQuery {
+    engines: Vec<OwnedChoice>,
+    class_error: Option<&'static str>,
+    /// The query when it is none of the named ones (`""` for none).
+    custom: Option<OwnedChoice>,
+    none_selected: bool,
+    groups: Vec<OptionGroup>,
+    limit: String,
+    limit_error: Option<&'static str>,
 }
 
 fn method_error(error: MethodError) -> PageError {
@@ -205,8 +241,9 @@ fn is_phabricator(request: &LoginRequest) -> bool {
     Style::from_headers(request.headers()) == Style::Phabricator
 }
 
-/// The answer to PHP's validation errors: the form again in the
-/// Phabricator style ([`edit_page`]); PHP's in the modern style.
+/// The answer to PHP's validation errors: the form again, with the
+/// posted values and the errors, in the Phabricator style ([`edit_page`])
+/// or in the modern style ([`modern_page()`]). Nothing was written.
 async fn refused<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -215,9 +252,153 @@ async fn refused<S: WebState>(
     values: edit_page::Values,
 ) -> Result<Response, PageError> {
     if !is_phabricator(request) {
-        return Err(PageError::Fallback("edits PHP refuses"));
+        return modern_page(state, viewer, request, form, values).await;
     }
     edit_page::render(state, viewer, request.headers(), form, values).await
+}
+
+/// The form of `form` with `values` in the modern style: the fields of
+/// the Phabricator style's form ([`edit_page`]), posting PHP's, the
+/// errors above them and "Invalid" on the fields they are about.
+async fn modern_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    form: edit_page::Form,
+    values: edit_page::Values,
+) -> Result<Response, PageError> {
+    let edit_page::Values {
+        name,
+        view_policy,
+        edit_policy,
+        fields,
+        errors,
+    } = values;
+    let policy_values = vec![
+        ("policy.view", "Visible To", view_policy),
+        ("policy.edit", "Editable By", edit_policy),
+    ];
+    let mut name_invalid = !errors.is_empty();
+    let mut page = EditPage {
+        shell: Shell::for_user(state.config(), viewer, &form.title, current(&request.uri)),
+        title: form.title,
+        action: form.action,
+        name,
+        text: None,
+        icons: Vec::new(),
+        layouts: Vec::new(),
+        policies: project_edit::policy_controls(state, viewer, None, policy_values).await?,
+        tags: None,
+        cancel: form.cancel,
+        query: None,
+        hidden: form
+            .hidden
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|value| (key, value)))
+            .collect(),
+        errors,
+        name_error: None,
+        submit: form.submit,
+    };
+    match fields {
+        edit_page::Fields::Dashboard {
+            icon, layout, tags, ..
+        } => {
+            page.icons = choices(&ICONS, Some(icon.as_str()));
+            page.layouts = choices(&LAYOUTS, layout.as_deref());
+            page.tags = Some(tags_of(state, viewer, &tags).await?);
+        }
+        edit_page::Fields::Panel { text } => page.text = text,
+        edit_page::Fields::Query {
+            class,
+            key,
+            limit,
+            invalid,
+        } => {
+            name_invalid = invalid.name;
+            page.query = Some(modern_query(state, viewer, (&class, &key, limit), invalid).await?);
+        }
+        edit_page::Fields::Portal { tags } => {
+            page.tags = Some(tags_of(state, viewer, &tags).await?);
+        }
+    }
+    page.name_error = name_invalid.then_some("Invalid");
+    Ok(Page(page).into_response())
+}
+
+/// [`tags()`] of PHIDs given as strings.
+async fn tags_of<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phids: &[String],
+) -> Result<Tags, PageError> {
+    let phids: Vec<Phid> = phids.iter().map(|phid| Phid::new(phid.as_str())).collect();
+    tags(state, viewer, &phids).await
+}
+
+/// A query panel's fields in the modern style: "Search For" lists the
+/// engines of the applications the viewer sees (as in the Phabricator
+/// style), "Query" their named queries by engine, a value which is none
+/// of them as a custom query.
+async fn modern_query<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (class, key, limit): (&str, &str, Option<i64>),
+    invalid: edit_page::QueryInvalid,
+) -> Result<ModernQuery, PageError> {
+    let engines = super::query_panel::engine_options(state, viewer, class).await?;
+    let queries = super::query_panel::named_queries(state, viewer).await?;
+    // Selected in the posted engine's group when it has the key, else in
+    // the first group which has it.
+    let in_class = queries
+        .iter()
+        .any(|(engine, list)| *engine == class && list.iter().any(|(known, _)| known == key));
+    let mut selected = false;
+    let mut groups = Vec::new();
+    for (engine, list) in queries {
+        // Only the engines "Search For" lists.
+        let Some((_, label)) = engines.iter().find(|(value, _)| value == engine) else {
+            continue;
+        };
+        let options = list
+            .into_iter()
+            .map(|(value, name)| {
+                let select =
+                    !selected && !key.is_empty() && value == key && (!in_class || engine == class);
+                selected |= select;
+                OwnedChoice {
+                    value,
+                    label: name,
+                    selected: select,
+                }
+            })
+            .collect();
+        groups.push(OptionGroup {
+            label: label.clone(),
+            options,
+        });
+    }
+    let custom = (!key.is_empty() && !selected).then(|| OwnedChoice {
+        value: key.to_owned(),
+        label: format!("Custom Query (\"{key}\")"),
+        selected: true,
+    });
+    Ok(ModernQuery {
+        engines: engines
+            .into_iter()
+            .map(|(value, label)| OwnedChoice {
+                selected: value == class,
+                value,
+                label,
+            })
+            .collect(),
+        class_error: invalid.class.then_some("Invalid"),
+        custom,
+        none_selected: key.is_empty(),
+        groups,
+        limit: limit.map(|limit| limit.to_string()).unwrap_or_default(),
+        limit_error: invalid.limit.then_some("Invalid"),
+    })
 }
 
 /// The object of `rows` the viewer sees, and whether they can edit it.
@@ -534,9 +715,14 @@ pub(crate) async fn panel_edit<S: WebState>(
         return edit_page::render(state, &viewer, headers, panel_form(&panel), values).await;
     }
     if !request.is_post() && is_query {
-        return Err(PageError::Fallback(
-            "the form of query panels in the modern style",
-        ));
+        let values = edit_page::Values {
+            name: panel.name.clone(),
+            view_policy: panel.view_policy.clone(),
+            edit_policy: panel.edit_policy.clone(),
+            fields: fields.form_fields(edit_page::QueryInvalid::default()),
+            errors: Vec::new(),
+        };
+        return modern_page(state, &viewer, &request, panel_form(&panel), values).await;
     }
     if !request.is_post() {
         let title = format!("Edit Panel: {}", panel.name);
@@ -555,6 +741,11 @@ pub(crate) async fn panel_edit<S: WebState>(
             policies: project_edit::policy_controls(state, &viewer, None, values).await?,
             tags: None,
             cancel: format!("/{}", panel.monogram()),
+            query: None,
+            hidden: Vec::new(),
+            errors: Vec::new(),
+            name_error: None,
+            submit: "Save Changes",
         })
         .into_response());
     }
@@ -720,6 +911,11 @@ pub(crate) async fn portal_edit<S: WebState>(
             policies: project_edit::policy_controls(state, &viewer, None, values).await?,
             tags: Some(tags),
             cancel: manage,
+            query: None,
+            hidden: Vec::new(),
+            errors: Vec::new(),
+            name_error: None,
+            submit: "Save Changes",
         })
         .into_response());
     }
@@ -838,6 +1034,11 @@ pub(crate) async fn dashboard_edit<S: WebState>(
             policies: project_edit::policy_controls(state, &viewer, None, values).await?,
             tags: Some(self::tags(state, &viewer, &tags).await?),
             cancel: view,
+            query: None,
+            hidden: Vec::new(),
+            errors: Vec::new(),
+            name_error: None,
+            submit: "Save Changes",
         })
         .into_response());
     }
@@ -991,6 +1192,11 @@ pub(crate) async fn dashboard_create<S: WebState>(
             policies: project_edit::policy_controls(state, &viewer, None, values).await?,
             tags: Some(self::tags(state, &viewer, &[]).await?),
             cancel: "/dashboard/".to_owned(),
+            query: None,
+            hidden: Vec::new(),
+            errors: Vec::new(),
+            name_error: None,
+            submit: "Save Changes",
         })
         .into_response());
     }
@@ -1135,9 +1341,18 @@ pub(crate) async fn panel_create<S: WebState>(
         return edit_page::render(state, &viewer, request.headers(), form(), values).await;
     }
     if !request.is_post() && is_query {
-        return Err(PageError::Fallback(
-            "the form of query panels in the modern style",
-        ));
+        if has_configured_forms(state, "dashboard.panel").await? {
+            return Err(PageError::Fallback("configured panel forms"));
+        }
+        let defaults = default_policies(state, &viewer);
+        let values = edit_page::Values {
+            name: String::new(),
+            view_policy: defaults.view,
+            edit_policy: defaults.edit,
+            fields: start.form_fields(edit_page::QueryInvalid::default()),
+            errors: Vec::new(),
+        };
+        return modern_page(state, &viewer, &request, form(), values).await;
     }
     if !request.is_post() {
         let defaults = default_policies(state, &viewer);
@@ -1157,6 +1372,11 @@ pub(crate) async fn panel_create<S: WebState>(
             policies: project_edit::policy_controls(state, &viewer, None, values).await?,
             tags: None,
             cancel: done_uri.unwrap_or_else(|| "/dashboard/panel/".to_owned()),
+            query: None,
+            hidden: Vec::new(),
+            errors: Vec::new(),
+            name_error: None,
+            submit: "Save Changes",
         })
         .into_response());
     }

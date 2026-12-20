@@ -10,6 +10,8 @@
   --header-text: #f0f3f6;
   --warning-bg: #fff8c5;
   --warning-border: #d4a72c;
+  --error-bg: #ffebe9;
+  --error-border: #cf222e;
   color-scheme: light dark;
 }
 
@@ -25,6 +27,8 @@
     --header-text: #e6edf3;
     --warning-bg: #3b2e00;
     --warning-border: #9e6a03;
+    --error-bg: #3c1618;
+    --error-border: #f85149;
   }
 }
 
@@ -229,6 +233,8 @@ a { color: var(--accent); }
 .notification-unread { font-weight: 600; }
 .handle-restricted { color: var(--muted); }
 .title-value { font-style: italic; }
+.errors { margin: 0 0 12px; padding: 8px 12px 8px 28px; background: var(--error-bg); border-left: 4px solid var(--error-border); }
+span.error { color: var(--error-border); font-weight: 600; }
 .notice { padding: 8px 12px; background: var(--warning-bg); border-left: 4px solid var(--warning-border); }
 .pager { display: flex; gap: 16px; margin-top: 12px; }
 

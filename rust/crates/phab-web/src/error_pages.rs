@@ -601,17 +601,25 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
         .copied()
         .unwrap_or_default();
     let headers = request.headers().clone();
-    let (request, read) = match (&state, style) {
-        (Some(_), Style::Phabricator) => match read_request(request).await {
+    let (request, read) = match &state {
+        Some(_) => match read_request(request).await {
             Ok(read) => read,
             Err(reason) => return crate::fallback_response(reason),
         },
-        _ => (request, Read::Unsupported),
+        None => (request, Read::Unsupported),
     };
     let response = next.run(request).await;
     let Some(error_page) = response.extensions().get::<ErrorPage>().cloned() else {
         return response;
     };
+    if style == Style::Modern {
+        return match (state, read) {
+            (Some(state), Read::Request(request)) => {
+                modern(state.as_ref(), &headers, &error_page, &request, response).await
+            }
+            _ => response,
+        };
+    }
     // The modern error page, which `resolve()` hands to PHP in the
     // Phabricator style.
     let Some(state) = state else {
@@ -633,6 +641,57 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
         Err(_) => crate::fallback_response("an error page for this viewer"),
+    }
+}
+
+/// The error page of a request in the modern style: the pages PHP's
+/// exceptions are in the Phabricator style ([`ErrorPage::InvalidCsrf`],
+/// [`ErrorPage::Unhandled`]), drawn with the Rust templates for page loads
+/// and form posts; the modern pages of the other errors as the handler
+/// made them. Ajax, workflow and Quicksand requests, which the modern
+/// pages don't make, stay PHP's. Nothing was written either way: the
+/// handlers raise these before they save. As in the Phabricator style,
+/// an exception PHP raises after its CSRF check is shown only for a valid
+/// token, the token's error otherwise.
+async fn modern<S: WebState>(
+    state: &S,
+    headers: &HeaderMap,
+    error_page: &ErrorPage,
+    request: &crate::login::request::LoginRequest,
+    response: Response,
+) -> Response {
+    let page = match error_page {
+        ErrorPage::InvalidCsrf(_) | ErrorPage::Unhandled(_) => error_page,
+        _ => return response,
+    };
+    if crate::workflow::is_workflow(request) {
+        return response;
+    }
+    let viewer = match WebUser::from_headers(state, headers).await {
+        Ok(viewer) => viewer,
+        Err(_) => return response,
+    };
+    let csrf_page = || {
+        let had_token = php::is_truthy_str(crate::workflow::csrf_token(request));
+        crate::error::modern_error_page(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Invalid Request (CSRF)".to_owned(),
+            invalid_csrf_message(false, had_token),
+        )
+    };
+    match page {
+        ErrorPage::Unhandled(exception) => {
+            match crate::workflow::validate_csrf(state, &viewer, request) {
+                Ok(()) => crate::error::modern_error_page(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Unhandled Exception (\"{}\")", exception.class),
+                    exception.message.clone(),
+                ),
+                Err(PageError::InvalidCsrf(_)) => csrf_page(),
+                Err(_) => response,
+            }
+        }
+        _ => csrf_page(),
     }
 }
 

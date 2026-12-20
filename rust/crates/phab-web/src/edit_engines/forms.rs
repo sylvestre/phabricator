@@ -1231,6 +1231,10 @@ pub(crate) struct EditFormPage {
     title: String,
     action: String,
     name: String,
+    /// The name's short error, and PHP's validation errors of a refused
+    /// post.
+    name_error: Option<&'static str>,
+    errors: Vec<String>,
     preamble: String,
     policies: Vec<PolicyField>,
     submit: &'static str,
@@ -1339,37 +1343,57 @@ async fn edit_page<S: WebState>(
             )
             .await;
         }
-        let (title, submit, cancel) = match form.id {
-            None => (
-                "Create New Form".to_owned(),
-                "Create Form",
-                format!("/transactions/editengine/{}/", engine.key),
-            ),
-            Some(id) => (
-                format!("Edit Form {id}: {}", form.display_name()),
-                "Save Changes",
-                view_uri(engine, &id.to_string()),
-            ),
-        };
-        let values = vec![("policy.view", "View Policy", form.view_policy.clone())];
-        return Ok(Page(EditFormPage {
-            shell: Shell::for_user(
-                state.config(),
-                viewer,
-                &title,
-                uri.path_and_query().map_or("/", |path| path.as_str()),
-            ),
-            title,
-            action: uri.path().to_owned(),
-            name: form.name.clone(),
+        let shown = Shown {
+            name: Some(form.name.clone()),
             preamble: preamble.unwrap_or_default(),
-            policies: project_edit::policy_controls(state, viewer, None, values).await?,
-            submit,
-            cancel,
-        })
-        .into_response());
+            view_policy: form.view_policy.clone(),
+            errors: Vec::new(),
+        };
+        return render_modern(state, viewer, &uri, (engine, &form), shown).await;
     }
     edit_post(state, viewer, (engine, &form, preamble), (request, &uri)).await
+}
+
+/// The form of the forms in the modern style, with `shown`'s values and
+/// errors.
+async fn render_modern<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    uri: &Uri,
+    (engine, form): (&Engine, &Form),
+    shown: Shown,
+) -> Result<Response, PageError> {
+    let (title, submit, cancel) = match form.id {
+        None => (
+            "Create New Form".to_owned(),
+            "Create Form",
+            format!("/transactions/editengine/{}/", engine.key),
+        ),
+        Some(id) => (
+            format!("Edit Form {id}: {}", form.display_name()),
+            "Save Changes",
+            view_uri(engine, &id.to_string()),
+        ),
+    };
+    let values = vec![("policy.view", "View Policy", shown.view_policy)];
+    Ok(Page(EditFormPage {
+        shell: Shell::for_user(
+            state.config(),
+            viewer,
+            &title,
+            uri.path_and_query().map_or("/", |path| path.as_str()),
+        ),
+        title,
+        action: uri.path().to_owned(),
+        name: shown.name.unwrap_or_default(),
+        name_error: (!shown.errors.is_empty()).then_some("Required"),
+        errors: shown.errors,
+        preamble: shown.preamble,
+        policies: project_edit::policy_controls(state, viewer, None, values).await?,
+        submit,
+        cancel,
+    })
+    .into_response())
 }
 
 /// The error of an empty form name (`newRequiredError()` of
@@ -1568,20 +1592,23 @@ async fn edit_post<S: WebState>(
         }
     }
     if name.is_empty() {
-        if changes_policy {
+        let phabricator = Style::from_headers(request.headers()) == Style::Phabricator;
+        if changes_policy && phabricator {
             // The form would show the posted policy.
             return Err(PageError::Fallback("policy changes with the form's errors"));
         }
-        // `PhabricatorEditEngineNameTransaction`'s only error.
-        if Style::from_headers(request.headers()) != Style::Phabricator {
-            return Err(PageError::Fallback("edits PHP refuses"));
-        }
+        // `PhabricatorEditEngineNameTransaction`'s only error. The
+        // modern form shows the posted policy, checked above.
         let shown = Shown {
             name: Some(name),
             preamble: posted_preamble,
-            view_policy: form.view_policy.clone(),
+            view_policy,
             errors: vec![NAME_REQUIRED.to_owned()],
         };
+        if !phabricator {
+            let response = render_modern(state, viewer, uri, (engine, form), shown).await?;
+            return Ok(crate::style::unwritten(response));
+        }
         let path = uri.path();
         let response =
             render_phabricator(state, viewer, (&request, path), (engine, form), shown).await?;
