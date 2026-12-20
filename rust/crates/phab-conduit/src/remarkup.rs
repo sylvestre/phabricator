@@ -59,6 +59,15 @@ fn self_hosts(config: &Config) -> BTreeSet<String> {
         .collect()
 }
 
+/// Whether `text` references objects or attaches files: the remarkup
+/// effects an editor gives any object (mention edges, attachments), while
+/// mentioned users only subscribe to objects one can subscribe to.
+pub fn has_object_effects(config: &Config, text: &str) -> bool {
+    let engine = phab_remarkup::phabricator::engine(engine_config(config));
+    let prepared = engine.prepare(text.as_bytes(), phab_remarkup::Mode::Html);
+    !prepared.object_references().is_empty() || !prepared.file_attach_intent_ids().is_empty()
+}
+
 /// Whether `text` has none of the remarkup effects an editor gives a
 /// remarkup field (`expandRemarkupBlockTransactions()`): no mentioned
 /// user, no object reference, no file to attach. Editors which don't port

@@ -105,6 +105,8 @@ fn current(uri: &Uri) -> &str {
 enum Change {
     /// `spaces:name`.
     Name(String),
+    /// `spaces:description`.
+    Description(String),
     /// `spaces:archive`.
     Archive(bool),
     /// `core:view-policy`.
@@ -188,6 +190,14 @@ async fn apply<S: WebState>(
                 json!(name),
                 "namespaceName",
                 Value::String(name),
+            ),
+            Change::Description(text) if text == space.description => continue,
+            Change::Description(text) => (
+                "spaces:description",
+                json!(space.description),
+                json!(text),
+                "description",
+                Value::String(text),
             ),
             // `generateOldValue()` is the column as MySQL gives it, a
             // string, which `getTransactionHasEffect()` compares strictly
@@ -286,12 +296,79 @@ pub(crate) struct EditPage {
 }
 
 /// What the form shows: the space it edits (none for a new one), whether
-/// it creates the default space, and the policies.
+/// it creates the default space, the name, the description and the
+/// policies, and why PHP refused the post it shows again.
 struct FormValues<'a> {
     space: Option<&'a Space>,
     make_default: bool,
+    name: &'a str,
+    description: &'a str,
     view_policy: &'a str,
     edit_policy: &'a str,
+    refusal: Option<&'a Refusal>,
+}
+
+/// A post the editor refused (`PhabricatorApplicationTransactionValidationException`):
+/// the form shows it again, with the stored policies of the object
+/// (`PhabricatorPolicyQuery::setObject()`), the name's short error and
+/// the box's errors, and no "Required" marker.
+struct Refusal {
+    stored: [String; 2],
+    name_error: Option<&'static str>,
+    errors: Vec<String>,
+}
+
+/// The validation errors of a post of the form, in the editor's order
+/// (`spaces:name`, then the view and edit policies): the name's short
+/// error and the messages. Policies which don't exist go to PHP
+/// ([`crate::web_edit::forced_policy_excludes()`]).
+async fn validation_errors<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    name: &str,
+    changed: [Option<&str>; 2],
+) -> Result<(Option<&'static str>, Vec<String>), PageError> {
+    let mut short = None;
+    let mut errors = Vec::new();
+    if name.is_empty() {
+        short = Some("Required");
+        errors.push("Spaces must have a name.".to_owned());
+    } else if name.len() > NAME_LENGTH {
+        short = Some("Invalid");
+        errors.push(format!(
+            "The name can be no longer than {NAME_LENGTH} characters."
+        ));
+    }
+    for (policy, (capability, key)) in changed
+        .into_iter()
+        .zip([(Capability::VIEW, "view"), (Capability::EDIT, "edit")])
+    {
+        if let Some(policy) = policy
+            && crate::web_edit::forced_policy_excludes(state, viewer, capability, policy).await?
+        {
+            errors.push(crate::web_edit::excluded_policy_message(key));
+        }
+    }
+    Ok((short, errors))
+}
+
+/// The description of a post Rust may save: given (a missing one is null,
+/// which PHP fails to save), with Unix newlines, and without the remarkup
+/// effects the editor gives any object (mention edges, attached files).
+/// Spaces have no subscribers, so mentioned users have no effect.
+fn posted_description<'a, S: WebState>(
+    state: &S,
+    request: &'a LoginRequest,
+) -> Result<&'a str, PageError> {
+    match request.str("description") {
+        Some(text)
+            if !text.contains('\r')
+                && !phab_conduit::remarkup::has_object_effects(state.config(), text) =>
+        {
+            Ok(text)
+        }
+        _ => Err(PageError::Fallback("description changes")),
+    }
 }
 
 /// `NOTE: You are creating the **default space**...`, as
@@ -315,20 +392,23 @@ fn form_controls(
     if values.make_default {
         controls.push(Control::Instructions(DEFAULT_SPACE_NOTE.to_owned()));
     }
-    controls.push(Control::EditText {
+    let name = Control::EditText {
         label: "Name".to_owned(),
         name: "name".to_owned(),
-        value: values.space.map(|space| space.name.clone()),
-        required: true,
+        value: (values.space.is_some() || values.refusal.is_some())
+            .then(|| values.name.to_owned()),
+        // `$e_name` is null once posted, but for the name's own error.
+        required: values.refusal.is_none(),
         caption: None,
-    });
+    };
+    controls.push(crate::phui::edit_page::with_error(
+        name,
+        values.refusal.and_then(|refusal| refusal.name_error),
+    ));
     controls.push(Control::Remarkup {
         label: "Description".to_owned(),
         name: "description".to_owned(),
-        value: values
-            .space
-            .map(|space| space.description.clone())
-            .unwrap_or_default(),
+        value: values.description.to_owned(),
         required: false,
         chunk_threshold,
     });
@@ -377,13 +457,14 @@ async fn render_phabricator<S: WebState>(
         return Err(PageError::Fallback("forms with query parameters"));
     }
     let headers = request.headers();
-    let policies = Policies::load(
-        state,
-        viewer,
-        &[values.view_policy, values.edit_policy],
-        &[],
-    )
-    .await?;
+    let posted = [values.view_policy, values.edit_policy];
+    let policies = match values.refusal {
+        Some(refusal) => {
+            let stored = [refusal.stored[0].as_str(), refusal.stored[1].as_str()];
+            Policies::load_submitted_unspaced(state, viewer, (&stored, &posted)).await?
+        }
+        None => Policies::load_unspaced(state, viewer, &posted).await?,
+    };
     let view_groups = policies.groups("view", values.view_policy)?;
     let chunk_threshold = phab_app_files::storage::Engines::from_config(state.config())
         .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
@@ -414,6 +495,9 @@ async fn render_phabricator<S: WebState>(
     let mut form_box = ObjectBox::new();
     form_box.header = Some(Header::new(title));
     form_box.background = Some("phui-box-white-config".to_owned());
+    if let Some(refusal) = values.refusal {
+        form_box.validation_errors.clone_from(&refusal.errors);
+    }
     let user_name = viewer.user.user_name.clone();
     let csrf = viewer.csrf_token.clone();
     form_box.children = Box::new(move |resources: &mut Resources| {
@@ -482,8 +566,11 @@ pub(crate) async fn edit<S: WebState>(
             &FormValues {
                 space: Some(&space),
                 make_default: false,
+                name: &space.name,
+                description: &space.description,
                 view_policy: &space.view_policy,
                 edit_policy: &space.edit_policy,
+                refusal: None,
             },
         )
         .await;
@@ -509,10 +596,7 @@ pub(crate) async fn edit<S: WebState>(
         })
         .into_response());
     }
-    let description = request.str("description");
-    if description.is_none_or(|posted| posted != space.description || posted.contains('\r')) {
-        return Err(PageError::Fallback("description changes"));
-    }
+    let description = posted_description(state, &request)?;
     // `getStr()`: a missing policy is null, which PHP fails to save.
     let (Some(view_policy), Some(edit_policy)) =
         (request.str("viewPolicy"), request.str("editPolicy"))
@@ -520,19 +604,37 @@ pub(crate) async fn edit<S: WebState>(
         return Err(PageError::Fallback("a form post without its policies"));
     };
     let name = request.str("name").unwrap_or_default();
-    if name.is_empty() || name.len() > NAME_LENGTH || name.contains('\r') {
-        // PHP shows the form again with its error.
+    if name.contains('\r') {
         return Err(PageError::Fallback("names PHP refuses"));
     }
     // `validatePolicyTransaction()` of the policies which change: the
-    // viewer must keep each capability (spaces have no automatic ones).
-    for (posted, current, capability) in [
-        (view_policy, &space.view_policy, Capability::VIEW),
-        (edit_policy, &space.edit_policy, Capability::EDIT),
-    ] {
-        if posted != current {
-            crate::web_edit::check_forced_policy(state, &viewer, capability, posted).await?;
+    // viewer must keep each capability (spaces have no automatic ones);
+    // those which don't change are the space's, which the viewer has.
+    let changed = [
+        (view_policy != space.view_policy).then_some(view_policy),
+        (edit_policy != space.edit_policy).then_some(edit_policy),
+    ];
+    let (name_error, errors) = validation_errors(state, &viewer, name, changed).await?;
+    if !errors.is_empty() {
+        if Style::from_headers(request.headers()) != Style::Phabricator {
+            return Err(PageError::Fallback("posts PHP refuses"));
         }
+        let refusal = Refusal {
+            stored: [space.view_policy.clone(), space.edit_policy.clone()],
+            name_error,
+            errors,
+        };
+        let values = FormValues {
+            space: Some(&space),
+            make_default: false,
+            name,
+            description,
+            view_policy,
+            edit_policy,
+            refusal: Some(&refusal),
+        };
+        let response = render_phabricator(state, &viewer, &request, &values).await?;
+        return Ok(crate::style::unwritten(response));
     }
     if view_policy != space.view_policy
         && crate::web_edit::has_files_to_scramble(state, &space.phid).await?
@@ -544,6 +646,7 @@ pub(crate) async fn edit<S: WebState>(
     }
     let changes = vec![
         Change::Name(name.to_owned()),
+        Change::Description(description.to_owned()),
         Change::ViewPolicy(view_policy.to_owned()),
         Change::EditPolicy(edit_policy.to_owned()),
     ];
@@ -649,17 +752,29 @@ pub(crate) async fn archive<S: WebState>(
 async fn insert<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    (name, view_policy, edit_policy): (&str, &str, &str),
+    (name, description, view_policy, edit_policy): (&str, &str, &str, &str),
     make_default: bool,
 ) -> Result<i64, PageError> {
     let database = state.database();
     let now = state.now();
     let phid = phab_core::Phid::generate(SPACE, None).into_string();
-    let mut planned = vec![
-        Planned::new(SPACE, "spaces:name", (Value::Null, json!(name))),
+    let mut planned = vec![Planned::new(
+        SPACE,
+        "spaces:name",
+        (Value::Null, json!(name)),
+    )];
+    // The new space's description is empty: an empty one has no effect.
+    if !description.is_empty() {
+        planned.push(Planned::new(
+            SPACE,
+            "spaces:description",
+            (json!(""), json!(description)),
+        ));
+    }
+    planned.extend([
         Planned::new(SPACE, "core:view-policy", (Value::Null, json!(view_policy))),
         Planned::new(SPACE, "core:edit-policy", (Value::Null, json!(edit_policy))),
-    ];
+    ]);
     if make_default {
         planned.push(Planned::new(
             SPACE,
@@ -680,7 +795,7 @@ async fn insert<S: WebState>(
         let mut transaction = database.pool().begin().await?;
         let sql = format!(
             "INSERT INTO {} (phid, namespaceName, viewPolicy, editPolicy, isDefaultNamespace, \
-             description, isArchived, dateCreated, dateModified) VALUES (?, ?, ?, ?, ?, '', 0, ?, \
+             description, isArchived, dateCreated, dateModified) VALUES (?, ?, ?, ?, ?, ?, 0, ?, \
              ?)",
             database.table("spaces", "spaces_namespace")
         );
@@ -690,6 +805,7 @@ async fn insert<S: WebState>(
             .bind(view_policy)
             .bind(edit_policy)
             .bind(make_default.then_some(1_i64))
+            .bind(description)
             .bind(now)
             .bind(now)
             .execute(&mut *transaction)
@@ -741,13 +857,13 @@ pub(crate) async fn create<S: WebState>(
     let make_default = load(state.database(), "WHERE isDefaultNamespace = 1")
         .await?
         .is_empty();
+    let applications = phab_policy::ApplicationPolicies::from_config(state.config());
+    let default = |(capability, default): (&'static str, &'static str)| {
+        applications
+            .custom_policy(APPLICATION, Capability(capability), default)
+            .to_owned()
+    };
     if !is_form_post {
-        let applications = phab_policy::ApplicationPolicies::from_config(state.config());
-        let default = |(capability, default): (&'static str, &'static str)| {
-            applications
-                .custom_policy(APPLICATION, Capability(capability), default)
-                .to_owned()
-        };
         if Style::from_headers(request.headers()) == Style::Phabricator {
             return render_phabricator(
                 state,
@@ -756,8 +872,11 @@ pub(crate) async fn create<S: WebState>(
                 &FormValues {
                     space: None,
                     make_default,
+                    name: "",
+                    description: "",
                     view_policy: &default(DEFAULT_VIEW),
                     edit_policy: &default(DEFAULT_EDIT),
+                    refusal: None,
                 },
             )
             .await;
@@ -785,12 +904,9 @@ pub(crate) async fn create<S: WebState>(
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
-    if request.str("description") != Some("") {
-        return Err(PageError::Fallback("descriptions"));
-    }
+    let description = posted_description(state, &request)?;
     let name = request.str("name").unwrap_or_default();
-    if name.is_empty() || name.len() > NAME_LENGTH || name.contains('\r') {
-        // PHP shows the form again with its error.
+    if name.contains('\r') {
         return Err(PageError::Fallback("names PHP refuses"));
     }
     let (Some(view_policy), Some(edit_policy)) =
@@ -798,12 +914,34 @@ pub(crate) async fn create<S: WebState>(
     else {
         return Err(PageError::Fallback("a form post without its policies"));
     };
-    crate::web_edit::check_forced_policy(state, &viewer, Capability::VIEW, view_policy).await?;
-    crate::web_edit::check_forced_policy(state, &viewer, Capability::EDIT, edit_policy).await?;
+    // The new space's policies are all new values.
+    let changed = [Some(view_policy), Some(edit_policy)];
+    let (name_error, errors) = validation_errors(state, &viewer, name, changed).await?;
+    if !errors.is_empty() {
+        if Style::from_headers(request.headers()) != Style::Phabricator {
+            return Err(PageError::Fallback("posts PHP refuses"));
+        }
+        let refusal = Refusal {
+            stored: [default(DEFAULT_VIEW), default(DEFAULT_EDIT)],
+            name_error,
+            errors,
+        };
+        let values = FormValues {
+            space: None,
+            make_default,
+            name,
+            description,
+            view_policy,
+            edit_policy,
+            refusal: Some(&refusal),
+        };
+        let response = render_phabricator(state, &viewer, &request, &values).await?;
+        return Ok(crate::style::unwritten(response));
+    }
     let id = insert(
         state,
         &viewer,
-        (name, view_policy, edit_policy),
+        (name, description, view_policy, edit_policy),
         make_default,
     )
     .await?;

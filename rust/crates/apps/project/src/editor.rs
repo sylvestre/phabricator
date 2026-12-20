@@ -496,6 +496,22 @@ async fn name_errors(
     Ok(errors)
 }
 
+/// Whether renaming `project` to `name` raises no validation error, as
+/// [`validate()`] checks names (web forms which show other errors first).
+pub async fn is_valid_rename(
+    database: &Database,
+    project: &Project,
+    name: &str,
+) -> Result<bool, MethodError> {
+    if !is_plain(name) || name.len() > NAME_LENGTH {
+        return Ok(false);
+    }
+    let object = project.phid.as_str();
+    Ok(name_errors(database, (false, Some(object)), Some(name))
+        .await?
+        .is_empty())
+}
+
 /// The errors of a `project:slugs` transaction (`validateTransactions()`
 /// of its last one), worded by `PhabricatorUSEnglishTranslation`:
 /// invalid hashtags, or else hashtags of other projects. Several hashtags

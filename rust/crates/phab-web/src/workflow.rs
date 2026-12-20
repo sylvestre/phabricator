@@ -121,9 +121,39 @@ pub(crate) async fn resources<S: WebState>(
     if is_quicksand(request) {
         return Err(PageError::Fallback("Quicksand requests"));
     }
+    ajax_resources(state, viewer, request).await
+}
+
+/// [`resources()`] of a dialog: `willSendResponse()` answers Quicksand
+/// requests' dialogs as it answers Ajax ones (the standalone dialog in an
+/// `AphrontAjaxResponse`), only their pages differ.
+pub(crate) async fn dialog_resources<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<Resources, PageError> {
+    if is_quicksand(request) {
+        return common_resources(state, viewer, request).await;
+    }
+    ajax_resources(state, viewer, request).await
+}
+
+async fn ajax_resources<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<Resources, PageError> {
     if !is_ajax(request) {
         return Err(PageError::Fallback("workflow requests without Ajax"));
     }
+    common_resources(state, viewer, request).await
+}
+
+async fn common_resources<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<Resources, PageError> {
     // The viewer's language and postprocessor.
     crate::hovercard::viewer_time_zone(state, viewer).await?;
     let block =
@@ -167,7 +197,7 @@ pub(crate) async fn dialog<S: WebState>(
     request: &LoginRequest,
     dialog: &Dialog,
 ) -> Result<Response, PageError> {
-    let resources = resources(state, viewer, request).await?;
+    let resources = dialog_resources(state, viewer, request).await?;
     dialog_in(state, viewer, request, resources, dialog)
 }
 
@@ -183,7 +213,7 @@ pub(crate) async fn dialog_titled<S: WebState>(
     let Some(title_html) = title_html else {
         return self::dialog(state, viewer, request, dialog).await;
     };
-    let mut resources = resources(state, viewer, request).await?;
+    let mut resources = dialog_resources(state, viewer, request).await?;
     let dialog = Dialog {
         title: crate::revision_edit_page::TITLE_HTML.to_owned(),
         standalone: true,

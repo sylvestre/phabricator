@@ -10,7 +10,7 @@ use phab_db::{Database, DbError, rows};
 use serde_json::{Map, Value, json};
 
 use crate::editor::{self, Target};
-pub use crate::editor::{Change, Operation, Source};
+pub use crate::editor::{Change, Operation, Source, is_valid_rename};
 use crate::search::{Filters, IconSet, Order, Projects};
 use crate::{Project, edit};
 

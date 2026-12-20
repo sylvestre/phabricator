@@ -79,9 +79,9 @@ pub(crate) async fn dialog<S: WebState>(
     .await
 }
 
-/// Answers a project controller's request with `dialog`: PHP's JSON to a
-/// workflow request (`JX.Workflow`, [`crate::workflow::dialog()`]), the
-/// page of [`dialog()`] otherwise.
+/// Answers a project controller's request with `dialog`: PHP's JSON to an
+/// Ajax or Quicksand request (`JX.Workflow`, [`crate::workflow::dialog()`]),
+/// the page of [`dialog()`] otherwise.
 pub(crate) async fn answer<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -89,7 +89,9 @@ pub(crate) async fn answer<S: WebState>(
     dialog: &Dialog,
     project: Option<&Project>,
 ) -> Result<Response, PageError> {
-    if crate::workflow::is_workflow(request) {
+    // `willSendResponse()`: Ajax and Quicksand requests get the dialog,
+    // the others (workflow requests without Ajax too) its page.
+    if crate::workflow::is_ajax(request) || crate::workflow::is_quicksand(request) {
         return crate::workflow::dialog(state, viewer, request, dialog).await;
     }
     self::dialog(state, viewer, request.headers(), dialog, project).await
@@ -193,10 +195,12 @@ const RULES: [(&str, &str, &str); 1] = [("project.members", "Project Members", "
 pub(crate) enum Refused {
     /// A rename alone: the posted name, marked "Invalid", and the errors.
     Name { name: String, errors: Vec<String> },
-    /// Policy changes alone, some of which exclude the viewer: the posted
-    /// view, edit and join policies, whether the view and edit ones are
-    /// refused (marked "Invalid"), and the errors.
+    /// Policy changes, and perhaps a rename, some of which exclude the
+    /// viewer: the posted name when it changes, the posted view, edit and
+    /// join policies, whether the view and edit ones are refused (marked
+    /// "Invalid"), and the errors.
     Policies {
+        name: Option<String>,
         shown: [String; 3],
         excluded: [bool; 2],
         errors: Vec<String>,
@@ -318,7 +322,12 @@ pub(crate) async fn render<S: WebState>(
         label: "Name".to_owned(),
         name: "name".to_owned(),
         value: Some(match &refused {
-            Some(Refused::Name { name, .. }) => name.clone(),
+            Some(
+                Refused::Name { name, .. }
+                | Refused::Policies {
+                    name: Some(name), ..
+                },
+            ) => name.clone(),
             _ => project.name.clone(),
         }),
         // A submitted form has no "Required" markers.

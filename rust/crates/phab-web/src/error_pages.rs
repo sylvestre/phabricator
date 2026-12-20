@@ -351,6 +351,27 @@ pub(crate) async fn edit_rejection<S: WebState>(
     special_rules: &[&str],
     controller: Controller,
 ) -> PageError {
+    capability_rejection(
+        state,
+        viewer,
+        (object_name, edit_policy),
+        ("edit", "Can Edit"),
+        special_rules,
+        controller,
+    )
+    .await
+}
+
+/// [`edit_rejection()`] of another capability: its verb (`join`) and its
+/// name (`Can Join`).
+pub(crate) async fn capability_rejection<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (object_name, edit_policy): (&str, &str),
+    (verb, capability_name): (&str, &str),
+    special_rules: &[&str],
+    controller: Controller,
+) -> PageError {
     let rejected = async {
         let policy = if edit_policy.is_empty() {
             "users".to_owned()
@@ -360,8 +381,8 @@ pub(crate) async fn edit_rejection<S: WebState>(
         let (explanation, rules) = explanation(state, viewer, &policy).await?;
         Ok(Rejection {
             title: format!("{}: {object_name}", access_denied(state)),
-            reason: "You do not have permission to edit this object.".to_owned(),
-            capability_name: Some("Can Edit".to_owned()),
+            reason: format!("You do not have permission to {verb} this object."),
+            capability_name: Some(capability_name.to_owned()),
             details: [
                 escape(&explanation),
                 String::new(),
