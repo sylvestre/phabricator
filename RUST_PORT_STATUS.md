@@ -6279,3 +6279,71 @@ Verification (fresh copy `fab61` of `/tmp/parity-dumps/cebu-20261216.sql`, a9165
   changes: the shared test MySQL crashed when the disk filled up and doesn't finish its
   recovery. Before that, `diff_create`, `relationships`, `saved_queries` and the new
   Phabricator-style test in `styles.rs` passed.
+
+## 2026-12-20: projects, settings, spaces, flags and forms (branch `wip/projects-tail`)
+
+Web writes still left to PHP (421 + `X-Phab-Fallback`) in twelve corpora of the last full run
+(46 over projects-alice, project-hierarchy-alice, project-workflows-alice, settings-alice,
+spaces, spaces-create, flags-alice, harbormaster-forms, harbormaster-edit-forms,
+editengine-forms, editengine-subtype, saved-query-order), now mostly Rust's:
+
+- **Project forms** (`project_edit.rs`, `project_edit_page.rs`, `apps/project/src/editor.rs`):
+  inert description changes (the custom field transaction, last, as the extensions' order has
+  it), any icon or color (PHP doesn't check them), "members" join policies, edits of
+  subprojects and parents, renames with policies PHP refuses (the form again with the posted
+  name, `is_valid_rename()`). Refused forms answer a workflow request (`__wflow__`) without
+  Ajax with the page.
+- **Project dialogs** (`project_edit.rs`, `project_members.rs`, `workflow.rs`,
+  `error_pages.rs`): "Watching Ancestor" with the parent's tag; joining without "Can Join"
+  gets PHP's policy rejection (`capability_rejection()`, GET too); silencing milestones and
+  parents (members from the materialized edges), "Not a Member"; form posts without
+  `__dialog__` show the dialog; Quicksand requests get the dialog as Ajax, as
+  `willSendResponse()` does (`dialog_resources()`).
+- **Spaces** (`system/spaces_edit.rs`, `policy_control.rs`): descriptions (inert remarkup,
+  user mentions; `remarkup::has_object_effects()` sends references and files to PHP); PHP's
+  refusals drawn on the form in the Phabricator style (empty or too long names, policies which
+  exclude the viewer); the policy controls of objects outside spaces (`load_unspaced()`), so
+  the GET form is Rust's with spaces too.
+- **Flags** (`flags.rs`): colors read as `getInt()` (words are 0); other users' flags get
+  PHP's "400 Bad Request".
+- **Settings** (`settings/{dialog,emails,form,phabricator}.rs`): the new address dialog's
+  refusals (required, invalid, another user's address) and the editor pattern PHP refuses
+  (`editor_uri::validate()`'s message) in the Phabricator style, nothing written.
+- **Harbormaster** (`harbormaster/forms.rs`, `apps/harbormaster/src/plan_edit.rs`): a behavior
+  posted without an option saves null while the behavior is unset; the run dialog in the
+  Phabricator style (GET and the post without a buildable, remarkup instructions with their
+  highlighted command); a plan edit posted without `editEngine` shows the form; new plans
+  posted without policies (defaults, no policy transactions) or with one root project tag
+  everyone sees (`core:edge`, edges 41/42); custom policies which don't exist exclude the
+  viewer (the form again with PHP's error).
+- **Edit engine forms** (`edit_engines/{forms,editor,mod}.rs`): locks keyed `0`, `1`, ... in
+  order are saved as PHP's list; the subtype dialog's post repairs a form whose subtype isn't
+  the builtin one.
+
+Left to PHP: PHP's own failures (unknown behavior options, null options of set behaviors,
+subtypes which don't exist, null policies of spaces and projects, saved query keys longer
+than their column, builtin queries disabled twice, picture thumbnails), running plans
+manually (buildables, builds and their messages), API tokens of other users and token
+workflows, revision form defaults (every field of the engine), preambles which reference
+objects, locks keyed out of order.
+
+13 new scenarios (GET forms and dialogs, the run dialog, ancestor-watch and silence posts,
+lists of locks, a set behavior) and the renamed ones now Rust's.
+
+Verification (fresh copy `fab60` of `/tmp/parity-dumps/cebu-20261216.sql`, d2f55f3a74):
+
+- The twelve corpora: 224 / 46 / 0 (270 scenarios) → 261 / 16 / 0 (277 scenarios, verdicts
+  == scenarios): projects-alice 21 / 6 → 26 / 1, project-hierarchy-alice 19 / 4 → 22 / 1,
+  project-workflows-alice 26 / 3 → 31 / 0, settings-alice 18 / 5 → 21 / 2, spaces 14 / 4 →
+  18 / 1, spaces-create 6 / 3 → 9 / 0, flags-alice 10 / 4 → 14 / 0, harbormaster-forms
+  16 / 4 → 19 / 3, harbormaster-edit-forms 46 / 4 → 50 / 0, editengine-forms 34 / 3 →
+  36 / 3, editengine-subtype 6 / 3 → 7 / 2, saved-query-order 8 / 3 → 8 / 3.
+- page-compare `--style phabricator`: as alice `/project/edit/6/`, `/project/silence/6/`,
+  `/project/update/7/join/`, `/project/watch/6/`, the email and editor settings panels, the
+  flag dialog of D1; as admin `/harbormaster/plan/run/1/`, `/harbormaster/plan/edit/1/` and
+  `edit/`, `/spaces/edit/1/`, `/spaces/create/`, the lock dialog of revision form 2,
+  `/project/edit/6/`: all `same` (the behavior dialog is PHP's, as before).
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -D
+  warnings`, `test-nginx-routing.sh` (0 failures); tests of `phab-web`, `phab-app-project`,
+  `phab-app-harbormaster` and `phab-conduit` with the test MySQL (the tests asserting the old
+  fallbacks updated).
