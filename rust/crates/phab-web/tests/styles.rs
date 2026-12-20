@@ -7449,6 +7449,49 @@ async fn panel_type_chooser_renders_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// The forms of query panels: the engines of "Search For", the named
+/// queries of the query field's behavior, made before the form renders.
+#[tokio::test]
+async fn query_panel_forms_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_dashboards(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_namedquery (userPHID, engineClassName, \
+               queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) \
+             VALUES ('scope.global', 'HeraldRuleSearchEngine', 'Zebra Rules', 'zebra0000000', \
+               1, 1, 0, 0, 0), \
+             ('scope.global', 'HeraldRuleSearchEngine', 'x', 'authored', 1, 1, 1, 1, 0)",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/dashboard/panel/edit/?panelType=query",
+        &[
+            "<title>Edit Panel</title>",
+            r#"<label class="aphront-form-label" for="UQ0_0">Search For</label><div class="aphront-form-input"><select name="class" id="UQ0_0"><option value="PhabricatorPeopleLogSearchEngine">Account Activity</option>"#,
+            r#"<select name="key" id="UQ0_1"><option selected="selected" value="">(None)</option></select>"#,
+            r#"<input type="text" name="limit" id="UQ0_3" />"#,
+            r"&quot;HeraldRuleSearchEngine&quot;:[{&quot;key&quot;:&quot;active&quot;,&quot;name&quot;:&quot;Active&quot;},{&quot;key&quot;:&quot;all&quot;,&quot;name&quot;:&quot;All&quot;},{&quot;key&quot;:&quot;zebra0000000&quot;,&quot;name&quot;:&quot;Zebra Rules&quot;}]",
+            r#"<button type="submit" name="__submit__">Create Panel</button>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/dashboard/panel/edit/2/",
+        &[
+            "<title>Edit Panel: Revisions</title>",
+            r#"<option selected="selected" value="DifferentialRevisionSearchEngine">Differential Revisions</option>"#,
+            r#"<select name="key" id="UQ0_1"><option selected="selected" value="all">(None)</option></select>"#,
+        ],
+    )
+    .await;
+    test_db.drop_databases().await;
+}
+
 /// The menu item forms of a portal, and the errors PHP shows on them.
 #[tokio::test]
 #[expect(
