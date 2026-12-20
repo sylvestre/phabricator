@@ -1084,27 +1084,11 @@ pub(crate) fn null_policy_failure(
 
 /// `validatePolicyTransaction()` of a new `capability` policy, `policy`,
 /// on an object without automatic capabilities, space or extended
-/// policies, which no object rule applies to (a space, a webhook): the
-/// viewer must keep the capability once the object has it
-/// (`requireCapabilityWithForcedPolicy()`). Global policies, users,
-/// projects and custom policies which exist are checked; the others are
-/// left to PHP, as are policies which exclude the viewer (PHP's
-/// validation error, which Rust doesn't draw).
-pub(crate) async fn check_forced_policy<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    capability: phab_policy::Capability,
-    policy: &str,
-) -> Result<(), PageError> {
-    if forced_policy_excludes(state, viewer, capability, policy).await? {
-        return Err(PageError::Fallback("policies which exclude the viewer"));
-    }
-    Ok(())
-}
-
-/// Whether the new `capability` policy `policy` takes the capability away
-/// from the viewer ([`check_forced_policy()`]'s check, PHP's validation
-/// error): policies Rust doesn't check go to PHP.
+/// policies, which no object rule applies to (a space, a webhook): whether
+/// it takes the capability away from the viewer once the object has it
+/// (`requireCapabilityWithForcedPolicy()`, PHP's validation error).
+/// Global policies, users, projects and custom policies which exist are
+/// checked; policies Rust doesn't check go to PHP.
 pub(crate) async fn forced_policy_excludes<S: WebState>(
     state: &S,
     viewer: &WebUser,
