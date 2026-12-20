@@ -12,8 +12,11 @@
 //! an effect, and the only validation error, a required field left empty,
 //! is a missing field error, which edits drop. Ported: the text and select
 //! fields of the implementations of this install, and edits without
-//! transactions. Left to PHP: creations, unknown implementations, and
-//! steps the viewer can't see or edit.
+//! transactions. Left to PHP: creations from Conduit, unknown
+//! implementations, and steps the viewer can't see or edit. The web form
+//! (`HarbormasterStepEditController`) edits and creates steps with its
+//! own transactions: [`edit_step_from_web()`] and
+//! [`create_step_from_web()`].
 
 use phab_conduit::edit::{self, Planned, Publication, RawTransaction};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
@@ -476,7 +479,7 @@ mod tests {
     fn plans_field_transactions() {
         let mut details = Map::new();
         details.insert("uri".to_owned(), json!("https://a"));
-        details.insert("dependsOn".to_owned(), json!(form.depends_on));
+        details.insert("dependsOn".to_owned(), json!([]));
         let (transactions, details) = plan_changes(
             HTTP_REQUEST_FIELDS,
             &details,

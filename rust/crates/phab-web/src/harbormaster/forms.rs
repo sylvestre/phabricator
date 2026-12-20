@@ -557,7 +557,14 @@ pub(crate) async fn plan_edit<S: WebState>(
             subscribers: (strings(&subscribers), strings(&subscribers)),
             errors: Vec::new(),
         };
-        return render_plan_form(state, &viewer, (&form, uri.path()), PlanTarget::Existing(&plan), shown).await;
+        return render_plan_form(
+            state,
+            &viewer,
+            (&form, uri.path()),
+            PlanTarget::Existing(&plan),
+            shown,
+        )
+        .await;
     }
     if !form.is_post() {
         return Ok(Page(PlanEditPage {
@@ -630,7 +637,14 @@ pub(crate) async fn plan_edit<S: WebState>(
             errors: vec!["You must choose a name for your build plan.".to_owned()],
         };
         // A missing policy shows as the plan's.
-        let response = render_plan_form(state, &viewer, (&form, uri.path()), PlanTarget::Existing(&plan), shown).await?;
+        let response = render_plan_form(
+            state,
+            &viewer,
+            (&form, uri.path()),
+            PlanTarget::Existing(&plan),
+            shown,
+        )
+        .await?;
         return Ok(crate::style::unwritten(response));
     }
     // The name is valid: PHP saves the null policies of a post without
@@ -755,8 +769,7 @@ pub(crate) async fn plan_create<S: WebState>(
             errors: vec!["You must choose a name for your build plan.".to_owned()],
         };
         let target = PlanTarget::New(&view_policy, &edit_policy);
-        let response =
-            render_plan_form(state, &viewer, (&form, uri.path()), target, shown).await?;
+        let response = render_plan_form(state, &viewer, (&form, uri.path()), target, shown).await?;
         return Ok(crate::style::unwritten(response));
     }
     check_writes(state)?;

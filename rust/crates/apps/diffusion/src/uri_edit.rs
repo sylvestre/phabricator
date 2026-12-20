@@ -583,11 +583,8 @@ pub async fn create_from_web(
             .ok_or(unsupported("URIs PhutilURI may read differently"))?;
         errors.extend(error);
     }
-    let (mut transactions, mut edited, more) = plan(
-        &new,
-        &uris,
-        vec![Change::Io(io), Change::Display(display)],
-    )?;
+    let (mut transactions, mut edited, more) =
+        plan(&new, &uris, vec![Change::Io(io), Change::Display(display)])?;
     errors.extend(more);
     match errors.as_slice() {
         [] => {}
@@ -598,7 +595,11 @@ pub async fn create_from_web(
     // A new object's URI is null before its transaction.
     transactions.insert(
         0,
-        Planned::new(URI_PHID_TYPE, "diffusion.uri.uri", (Value::Null, json!(uri))),
+        Planned::new(
+            URI_PHID_TYPE,
+            "diffusion.uri.uri",
+            (Value::Null, json!(uri)),
+        ),
     );
     transactions.insert(
         0,
@@ -631,7 +632,6 @@ pub async fn create_from_web(
     .await?;
     Ok(Ok(id))
 }
-
 
 /// Applies the transactions of `request` (its `objectIdentifier` and
 /// `transactions`, as `diffusion.uri.edit` reads them) on an existing

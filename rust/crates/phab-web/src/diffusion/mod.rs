@@ -889,7 +889,9 @@ async fn dispatch<S: WebState>(
             ("view", Some(id)) => uris::view(&*state, &viewer, context, id).await,
             ("disable", Some(id)) => edit::disable_uri(&*state, &viewer, context, (id, post)).await,
             ("edit", Some(id)) => edit::edit_uri(&*state, &viewer, context, (id, post)).await,
-            ("edit", None) if action == "uri" => edit::create_uri(&*state, &viewer, context, post).await,
+            ("edit", None) if action == "uri" => {
+                edit::create_uri(&*state, &viewer, context, post).await
+            }
             _ => edit::repository(&*state, &viewer, context, (page, post)).await,
         };
     }

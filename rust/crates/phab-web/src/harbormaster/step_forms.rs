@@ -4,18 +4,19 @@
 //!   the step implementations of this install, by group, each linking to
 //!   its creation form;
 //! - `/harbormaster/step/edit/<id>/` (`HarbormasterStepEditController`):
-//!   the name, the settings and the description of a step, saved through
-//!   the editor of `harbormaster.step.edit` with a web content source
-//!   (`edit_step_from_web()`).
-//!
+//!   the name, the settings, the dependencies and the description of a
+//!   step, saved through the editor of `harbormaster.step.edit` with a web
+//!   content source (`edit_step_from_web()`), edits without effect
+//!   included (the controller continues on no effect);
 //! - `/harbormaster/step/new/<plan>/<class>/` (the same controller): the
-//!   post creating a step, through `create_step_from_web()`.
+//!   creation form and its post, through `create_step_from_web()`.
 //!
-//! Left to PHP (`421`): the creation form itself, new steps with
-//! dependencies, steps of implementations Rust doesn't know, dependency
-//! changes, required settings left empty,
-//! edits without effect, workflow requests and invalid CSRF tokens. Plans
-//! and steps the viewer can't edit raise PHP's policy exception.
+//! The Phabricator style draws PHP's forms (`step_pages`), and the form
+//! again with "URI is required." when the required URI is left empty.
+//! Left to PHP (`421`): the modern style's creation form and error forms,
+//! steps of implementations Rust doesn't know, dependencies on steps PHP
+//! shows as unknown, workflow requests and invalid CSRF tokens. Plans and
+//! steps the viewer can't edit raise PHP's policy exception.
 
 use std::sync::Arc;
 
