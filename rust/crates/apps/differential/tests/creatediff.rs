@@ -615,9 +615,21 @@ async fn creates_raw_diffs_like_php() {
         "Validation errors:\n  - You can not select this view policy, because you would no \
          longer be able to view the object."
     );
+    // An object policy excludes the actor too, as PHP's error says
+    // (`writes/creatediff`: "create a raw diff with an object view policy").
+    assert_eq!(
+        error(
+            &context,
+            "differential.createrawdiff",
+            json!({"diff": diff, "viewPolicy": "obj.differential.author"})
+        )
+        .await
+        .1,
+        "Validation errors:\n  - You can not select this view policy, because you would no \
+         longer be able to view the object."
+    );
     for params in [
         json!({"diff": "Index: x\n===\n"}),
-        json!({"diff": diff, "viewPolicy": "obj.differential.author"}),
         json!({"diff": diff, "viewPolicy": "PHID-PLCY-abcdefghijklmnopqrst"}),
         json!({"diff": "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n"}),
     ] {

@@ -41,5 +41,6 @@
   {"name": "set a property without a name", "method": "differential.setdiffproperty", "params": {"diff_id": 1, "name": "", "data": "{}"}},
   {"name": "set a property to invalid JSON", "method": "differential.setdiffproperty", "params": {"diff_id": 1, "name": "x", "data": "{nope"}},
   {"name": "set a property of an unknown diff", "method": "differential.setdiffproperty", "params": {"diff_id": 999999, "name": "x", "data": "{}"}},
-  {"name": "set a property to a number", "method": "differential.setdiffproperty", "params": {"diff_id": 1, "name": "x", "data": "5"}}
+  {"name": "set a property to a number", "method": "differential.setdiffproperty", "params": {"diff_id": 1, "name": "x", "data": "5"}},
+  {"name": "create a raw diff with an object view policy (obj.differential.author)", "method": "differential.createrawdiff", "params": {"diff": "diff --git a/README b/README\nindex 1..2 100644\n--- a/README\n+++ b/README\n@@ -1,2 +1,2 @@\n a\n-b\n+c\n", "viewPolicy": "obj.differential.author"}}
 ]
