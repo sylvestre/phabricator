@@ -686,6 +686,22 @@ MAIL_PAGES = [
     "/mail/query/inbox/", "/mail/?after=1229", "/mail/query/inbox/?after=1229",
     "/mail/detail/1823/", "/mail/detail/1583/", "/mail/detail/625/", "/mail/detail/82/",
     "/mail/detail/71/", "/mail/detail/14/", "/mail/detail/27/",
+    # (2026-12-20) Previous pages, and a cursor of a mail the viewer
+    # can't see (PHP's policy exception for alice).
+    "/mail/?before=1217", "/mail/?before=653", "/mail/query/outbox/?before=600",
+    "/mail/?after=1800",
+]
+
+# Auth's administration pages (2026-12-20): the providers and their
+# guidance, a provider (with a transaction), the messages, a message type
+# without a stored message, the form of a new message, and 404s. Alice
+# lacks "Can Manage Auth Providers": she gets the lists and PHP's
+# refusals of the rest.
+AUTH_PAGES = [
+    "/auth/", "/auth/config/view/1/", "/auth/config/view/2/", "/auth/config/view/999/",
+    "/auth/message/", "/auth/message/mail.login/", "/auth/message/auth.login/",
+    "/auth/message/bogus/", "/auth/message/99/", "/auth/message/edit/",
+    "/auth/message/edit/?messageKey=auth.welcome",
 ]
 
 PHABRICATOR_PAGES = [
@@ -725,7 +741,7 @@ PHABRICATOR_PAGES = [
      + LATER_SURVEY_PAGES
      + HERALD_EDIT_ALICE_PAGES
      + SMALL_APP_PAGES
-     + WEBHOOK_PAGES + SPACE_EDIT_PAGES + MAIL_PAGES)
+     + WEBHOOK_PAGES + SPACE_EDIT_PAGES + MAIL_PAGES + AUTH_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.

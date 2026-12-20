@@ -19,7 +19,7 @@ Installed applications: every application in `src/applications/` and `moz-extens
 | | Rust | shadowed | partial | ported, not routed | not ported | total |
 |---|---|---|---|---|---|---|
 | Conduit methods | 41 | 76 | – | 1 | 2 | 120 |
-| Web routes | 70 | – | 242 | 4 | 56 | 372 |
+| Web routes | 70 | – | 247 | 4 | 51 | 372 |
 
 All 2 methods not ported write.
 
@@ -272,11 +272,11 @@ Error pages (2026-12-11): on every route Rust serves, PHP's 404 page (`Aphront40
 
 | Route | Controller | Port | Note |
 |---|---|---|---|
-| `/auth/` | `PhabricatorAuthListController` | not ported | admin: auth providers |
+| `/auth/` | `PhabricatorAuthListController` | partial | 2026-12-20 (`system/auth_admin.rs`), both styles: the providers (newest first, enabled or disabled, with their domains) and the guidance of `auth.lock-config` and registration (approval, the warning); the "Add Provider" button disabled for viewers without "Can Manage Auth Providers" (any user sees the list, as in PHP). Providers of types Rust doesn't know, `auth.email-domains` (its guidance links to settings) and query strings go to PHP |
 | `/auth/config/new/` | `PhabricatorAuthNewController` | not ported | write (form or action) |
 | `/auth/config/edit/[{id}/]` | `PhabricatorAuthEditController` | not ported | write (form or action) |
 | `/auth/config/{enable\|disable}/{id}/` | `PhabricatorAuthDisableController` | not ported | write (form or action) |
-| `/auth/config/view/{id}/` | `PhabricatorAuthProviderViewController` | not ported | admin: auth provider |
+| `/auth/config/view/{id}/` | `PhabricatorAuthProviderViewController` | partial | 2026-12-20 (`system/auth_admin.rs`), both styles: type, enabled and the login/registration/link/unlink/trust/auto-login flags, the curtain (edit, enable/disable, which stay PHP's) and the timeline (enable/disable and the flags' transactions); viewers without "Can Manage Auth Providers" get PHP's refusal (before the 404, as PHP). Managers who aren't administrators (the provider's edit policy), other transaction types (properties, which may hold secrets) and unknown provider types go to PHP |
 | `/auth/login/{pkey}/[{extra}/]` | `PhabricatorAuthLoginController` | partial | W7, Rust login (`PHAB_RUST_LOGIN=1`; without it Rust answers 421): the BMO callback (2026-12-21, routed for `/auth/login/<pkey>/`): sessions, cookies, external accounts and log rows as PHP's; in the Phabricator style PHP's error pages once the code is spent (`renderErrorPage()`), `parity/web-writes/login-bmo.json`. Before the code is spent, PHP: OAuth errors, no `phcid`, a wrong state, invites, password logins and linking in the Phabricator style; BMO's own failures (PHP's exception page) and URIs with extra data; security review pending |
 | `/auth/loggedout/` | `PhabricatorAuthStartController` | partial | W7, Rust login (`PHAB_RUST_LOGIN=1`; without it Rust answers 421); the login page, as `/auth/start/` (2026-12-21); security review pending |
 | `/auth/invite/{code}/` | `PhabricatorAuthInviteController` | not ported | invites (unused with BMO login) |
@@ -304,9 +304,9 @@ Error pages (2026-12-11): on every route Rust serves, PHP's 404 page (`Aphront40
 | `/auth/mfa/{id}/` | `PhabricatorAuthFactorProviderViewController` | not ported | admin: MFA provider |
 | `/auth/mfa/message/{id}/` | `PhabricatorAuthFactorProviderMessageController` | not ported | admin: MFA provider message |
 | `/auth/mfa/challenge/status/{id}/` | `PhabricatorAuthChallengeStatusController` | not ported | MFA challenge polling of PHP forms |
-| `/auth/message/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorAuthMessageListController` | not ported | admin: auth messages |
-| `/auth/message/edit/[{id}/][{editAction}/]` | `PhabricatorAuthMessageEditController` | not ported | write (form or action) |
-| `/auth/message/{id}/` | `PhabricatorAuthMessageViewController` | not ported | admin: auth message |
+| `/auth/message/[query/{queryKey}/[{queryAction}/]]` | `PhabricatorAuthMessageListController` | partial | 2026-12-20 (`system/auth_admin.rs`), both styles: `/auth/message/`, the seven message types with their stored messages, the "Customize" buttons; any user sees it (as in PHP). `query/...` paths and query strings go to PHP |
+| `/auth/message/edit/[{id}/][{editAction}/]` | `PhabricatorAuthMessageEditController` | partial | 2026-12-20 (`system/auth_admin.rs`): the form (`GET`, a new message with `messageKey`, or a stored one) in the Phabricator style, PHP's refusal for viewers without "Can Manage Auth Providers"; posts (the save, through nginx's replay), the modern style, `editAction`s and other query strings go to PHP |
+| `/auth/message/{id}/` | `PhabricatorAuthMessageViewController` | partial | 2026-12-20 (`system/auth_admin.rs`), both styles: a stored message (type, description, default text, the remarkup preview, timeline of creation and text changes) by id, a type's key (redirect to its stored message, or the placeholder page offering to customize it), the 404s; PHP's refusal for viewers without "Can Manage Auth Providers". Other transaction types and query strings go to PHP |
 | `/login/` | `PhabricatorAuthStartController` | partial | W7, Rust login (`PHAB_RUST_LOGIN=1`; without it Rust answers 421); as `/auth/start/` (2026-12-21); security review pending |
 | `/login/email/` | `PhabricatorEmailLoginController` | not ported | write: sends a login link |
 | `/login/once/{type}/{id}/{key}/[{emailID}/]` | `PhabricatorAuthOneTimeLoginController` | partial | W7, Rust login (`PHAB_RUST_LOGIN=1`; without it Rust answers 421) (2026-12-21, `login/once.rs`): the dialogs of logged-out visitors in the Phabricator style (invalid or spent links, accounts which can't log in on the web, the confirmation), which write nothing, `parity/web-writes/login-once.json`. The post which logs in, logged-in visitors, unknown users and addresses (404) and the modern style go to PHP |
@@ -601,8 +601,8 @@ Error pages (2026-12-11): on every route Rust serves, PHP's 404 page (`Aphront40
 
 | Route | Controller | Port | Note |
 |---|---|---|---|
-| `/mail/[query/{queryKey}/]` | `PhabricatorMetaMTAMailListController` | partial | the builtin queries (Inbox: recipient edges; Outbox: actor), filtered by PHP's mail policy (the `from` parameter and the recipients), subjects of sensitive mail redacted; mail to projects or lists, saved queries and more than a page go to PHP. Phabricator style (2026-12-15, `system/mail_page.rs`): the same cases in PHP's markup |
-| `/mail/detail/{id}/` | `PhabricatorMetaMTAMailViewController` | partial | message, headers, delivery and metadata for the sender and the recipients; mail to projects or lists, encryption reasons and routing rules go to PHP. Phabricator style (2026-12-15, `system/mail_page.rs`): the same cases in PHP's markup |
+| `/mail/[query/{queryKey}/]` | `PhabricatorMetaMTAMailListController` | partial | the builtin queries (Inbox: recipient edges; Outbox: actor), filtered by PHP's mail policy (the `from` parameter and the recipients), subjects of sensitive mail redacted; mail to projects or lists and saved queries go to PHP. Phabricator style (2026-12-15, `system/mail_page.rs`): the same cases in PHP's markup; since 2026-12-20 the previous pages (`?before=`) and PHP's policy exception for a cursor the viewer can't see |
+| `/mail/detail/{id}/` | `PhabricatorMetaMTAMailViewController` | partial | message, headers, delivery and metadata for the sender and the recipients; mail to projects or lists, encryption reasons and routing rules go to PHP. Phabricator style (2026-12-15, `system/mail_page.rs`): the same cases in PHP's markup; since 2026-12-20 PHP's policy exception ("Restricted MetaMTA Mail") for mail the viewer can't see, and handles of projects and commits. Mail from an application (Harbormaster's, 2 of the dump's 1810) stays PHP |
 
 ### Notifications (`PhabricatorNotificationsApplication`)
 
