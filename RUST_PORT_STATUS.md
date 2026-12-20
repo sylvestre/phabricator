@@ -6352,3 +6352,59 @@ merge of `rust-port` 9681a1cbdd):
   custom welcome message, preview view data). `cargo +nightly fmt --check`, `cargo clippy
   --workspace --all-targets --all-features -- -D warnings` and `test-nginx-routing.sh` (441 ok,
   0 failures) pass.
+
+## 2026-12-20: routes not ported before (branch `wip/unported-routes`)
+
+Five groups of routes the inventory listed as "not ported", in the order asked, read pages
+first:
+
+- `/applications/edit/<application>/` (`system/application_edit.rs`, new `application_edit.html`
+  for the modern style): the policy form, byte for byte in the Phabricator style. One select per
+  capability (`Control::Captioned` adds the catalog's captions), the template object's rules for
+  the default policies of Differential (DREV), Diffusion (REPO), Projects (PROJ), Files (FILE),
+  Harbormaster plans (HMCP) and Spaces (SPCE), the static "All Users" of required applications'
+  view policy, the 404 and the policy exceptions of the view and edit checks (titles without the
+  application glyph, as PHP's dialog). Saves stay PHP's: they write
+  `phabricator.application-settings` in `config_entry`, which Rust loads once at startup; the
+  post is answered by Rust only for the 404 and the refusals, then replayed (`421`).
+- `/applications/panel/<application>/<panel>/[<path>]`: Rust's. The checks as PHP, then 404:
+  the only panels, the storage panels of Files and Search, answer 404 to `handlePanelRequest()`.
+- `/people/create/` and `/people/new/<type>/` (`people_create.rs`, `people_create.html`,
+  `people_new.html`): the account type choice and the standard, bot and list forms with their
+  errors (validation order, duplicate names, `Can Create (Standard) Users`), administrators only
+  (403), behind the high security check. The creation goes through
+  `phab_auth::register::create_by_admin()` (the user row, name tokens, the address verified for
+  bots and lists, the search and identity tasks, then the bot or list flag and the second index
+  PHP's `makeSystemAgentUser()`/`makeMailingListUser()` saves cause). Left to PHP: the welcome
+  mail (a one-time login link), addresses another account has, `auth.email-domains`, event
+  listeners, names Rust can't tokenize, high security prompts and workflow requests.
+- `/diffusion/picture/<id>/` (`diffusion/picture.rs`): the choice of the default picture
+  (`PHID-VOID`: `profileImagePHID` cleared, `details` re-encoded as Lisk saves every column), after
+  the repository's 404, view and edit refusals and the CSRF check. The form
+  (`PhabricatorFile::loadBuiltin()` writes the builtin files it lacks), uploads and other pictures
+  (thumbnails from PHP's image library) are replayed.
+- Not ported, reasons in the inventory: `/settings/builtin/global/` (its panels are the settings
+  forms another branch works on), `/feed/transactions/` (merges every application's transaction
+  table with each object's policy and title), and the edit engine form preview and default values
+  (`/transactions/editengine/<engine>/view|defaults/<key>/`: every field of each engine).
+
+nginx sends the new paths to Rust (`page.inc`, bodies replayed); `test-nginx-routing.sh` checks
+the policy form, its replayed save, two panels, uninstall still PHP's, the type choice, a bot's
+creation, a standard user's replayed post, invites still PHP's, the picture's default choice and
+an upload replayed. `web-write-parity.py` normalizes a new user's random certificate (255
+characters) and account secret (64).
+
+Inventory: web routes 70 Rust / 247 partial / 4 ported, not routed / 51 not ported → 71 / 251 /
+4 / 46 (372).
+
+Verification (fresh copy `fab71` of `/tmp/parity-dumps/cebu-20261216.sql`, `--snapshots tables`):
+
+- New corpora: `people-create` 16 / 2 / 0, `people-create-alice` 3 / 0 / 0, `application-edit`
+  1 / 1 / 0, `diffusion-picture` 5 / 3 / 0, `diffusion-picture-alice` 2 / 0 / 0; neighbours
+  unchanged: `people-admin` 39 / 2 / 0, `people-admin-alice` 7 / 0 / 0, `previews` 19 / 5 / 0,
+  `previews-alice` 8 / 0 / 0. In all 100 / 13 / 0 (113 scenarios), verdicts == scenarios.
+- page-compare `--style phabricator`, admin and alice: the 23 new pages (`UNPORTED_ROUTE_PAGES`:
+  twelve policy forms with an unknown application, six panels, the type choice, three forms and
+  an unknown type) and `/applications/`, Herald's details, `/people/`, `/people/manage/4/`: all
+  `same` (alice: the refusals and 403s); Differential's details and `/diffusion/1/` stay PHP's as
+  before. The modern style answers 200 with its forms.

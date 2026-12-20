@@ -508,6 +508,13 @@ Entre `d82c1667e8` et `806261ed2a` (171 commits), Rust sert beaucoup plus de pag
 - **Aperçus des commentaires** : les données de vue d'une autre révision ne sont utilisées que si le lecteur la voit ; l'aperçu tourne toujours dans une transaction annulée, seul le brouillon est enregistré (comme PHP, y compris avant la réponse RuntimeException pour des données de vue absentes ou non JSON). Les types d'actions inconnus sont ignorés comme PHP les ignore.
 - **Mesure des images** (PNG avec CRC invalide, JPEG progressifs, GIF décalés) : lecture d'en-têtes seulement, bornée (`MAX_DECODE_BYTES`, lectures vérifiées), sans décodage des pixels ; vérifiée contre GD sur 243 fichiers.
 
+**Ajouts du 20 décembre, routes** (branche `wip/unported-routes` ; `rust/crates/phab-web/src/{people_create.rs,system/application_edit.rs,diffusion/picture.rs}`, `rust/crates/phab-auth/src/register.rs`) :
+
+- **Création de comptes par un administrateur** (`/people/create/`, `/people/new/<type>/`) : réservée aux administrateurs (403 sinon, avant toute lecture), les comptes standard demandent en plus la capacité `people.create.users` ; le CSRF est vérifié avant toute écriture, puis la haute sécurité (`require_granted_high_security`) : un administrateur sans facteur passe, comme chez PHP ; une demande d'invite va à PHP. Aucun mot de passe ni lien de connexion : le courriel de bienvenue (lien à usage unique) va à PHP. Le certificat Conduit (255 caractères) et le secret de compte (64) viennent de `rand::rng()` comme `Filesystem::readRandomCharacters()`. Une adresse déjà prise par un autre compte va à PHP sans rien écrire (pas de fuite d'existence au-delà du message de PHP pour un nom en double).
+- **Formulaire des politiques d'application** : chargé seulement après les contrôles de vue et de modification de l'application (pages de refus de PHP) ; il ne montre que les politiques que PHP montre (les politiques d'autres utilisateurs, valeurs publiques et politiques verrouillées vont à PHP). L'enregistrement reste à PHP (configuration).
+- **Panneaux d'application** : 404 après les mêmes contrôles ; rien d'autre n'est lu.
+- **Image de dépôt** : seul le retour à l'image par défaut est écrit, après le 404, les contrôles de vue et de modification du dépôt et le CSRF ; les fichiers ne sont jamais lus par Rust (tout autre choix va à PHP).
+
 ## Comment tester
 
 Le stack de développement fait tourner PHP et Rust côte à côte ; `rust/README.md`, `rust/TESTING.md` et `rust/DEPLOY.md` décrivent l'installation.
