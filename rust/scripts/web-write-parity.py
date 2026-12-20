@@ -104,6 +104,12 @@ CLIENT = os.environ.get("WEB_PARITY_CLIENT", WP.PHP)
 # tokens are compared too: the posts make none of their own.
 WP.IGNORED.discard("phabricator_user.phabricator_session")
 WP.IGNORED.discard("phabricator_conduit.conduit_token")
+# PHP's parse cache: PHP stores a changeset's parse when it renders one the
+# cache lacks; Rust reads it but never writes it (`changeset_ajax.rs`), so
+# both answer the same and only PHP adds a row. The dump's rows are
+# collected after 14 days (`DifferentialParseCacheGarbageCollector`), so
+# every changeset misses the cache on copies of an older dump.
+WP.IGNORED.add("phabricator_differential.differential_changeset_parse_cache")
 
 # `phabricator_session` rows: (id, userPHID, type, sessionKey,
 # sessionStart, sessionExpires, ...).
