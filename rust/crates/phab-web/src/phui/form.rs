@@ -611,7 +611,11 @@ impl Control {
             } => basic_tokenizer(
                 resources,
                 (id, user_name),
-                (name, &format!("/typeahead/class/{datasource}/"), placeholder),
+                (
+                    name,
+                    &format!("/typeahead/class/{datasource}/"),
+                    placeholder,
+                ),
                 Some(format!("/typeahead/browse/{datasource}/")),
                 tokens,
             ),
@@ -1062,7 +1066,7 @@ fn basic_tokenizer(
     browse: Option<String>,
     tokens: &[Token],
 ) -> String {
-        let map = |field: &dyn Fn(&Token) -> Value| -> Value {
+    let map = |field: &dyn Fn(&Token) -> Value| -> Value {
         if tokens.is_empty() {
             return json!([]);
         }

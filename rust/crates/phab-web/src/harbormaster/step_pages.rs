@@ -17,10 +17,10 @@ use super::phabricator::{HARBORMASTER, PLAN_ENGINE, PhuiTimeline, crumbs, step_t
 use super::{Scope, method_error};
 use crate::diff_html::escape;
 use crate::error::PageError;
+use crate::phui::Resources;
 use crate::phui::form::{Control, Token};
 use crate::phui::page::{self, Chrome, Page};
 use crate::phui::views::{Attribute, Header, ObjectBox, ObjectItem, ObjectList};
-use crate::phui::Resources;
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -221,8 +221,9 @@ async fn dependency_tokens(scope: &Scope, depends_on: &[String]) -> Result<Vec<T
                 .iter()
                 .find(|step| step.phid.as_str() == phid)
                 .ok_or(PageError::Fallback("dependencies PHP shows as unknown"))?;
-            let name = harbormaster::step_name(step)
-                .ok_or(PageError::Fallback("a step implementation Rust doesn't know"))?;
+            let name = harbormaster::step_name(step).ok_or(PageError::Fallback(
+                "a step implementation Rust doesn't know",
+            ))?;
             Ok(Token {
                 key: phid.clone(),
                 value: format!("Build Step {}: {name}", step.id),
@@ -380,8 +381,7 @@ pub(super) async fn step_form_page<S: WebState>(
     let variables = String::from_utf8_lossy(variables.as_bytes()).into_owned();
     let transactions = match step {
         Some(step) => {
-            harbormaster::transactions(state.database(), TransactionTable::Step, &step.phid)
-                .await?
+            harbormaster::transactions(state.database(), TransactionTable::Step, &step.phid).await?
         }
         None => Vec::new(),
     };
@@ -462,12 +462,20 @@ pub(super) async fn step_form_page<S: WebState>(
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
-    Ok(page::html_response(state.config(), headers, state.now(), html))
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 /// A group of step implementations of the list: its name, and its
 /// implementations (name, class and description).
-pub(super) type Group = (&'static str, Vec<(&'static str, &'static str, &'static str)>);
+pub(super) type Group = (
+    &'static str,
+    Vec<(&'static str, &'static str, &'static str)>,
+);
 
 /// `HarbormasterStepAddController`'s page: a blue box per group, listing
 /// its implementations.
@@ -515,7 +523,10 @@ pub(super) async fn step_add_page<S: WebState>(
         crumb_actions: Vec::new(),
         crumbs: crumbs(&[
             ("Build Plans", Some("/harbormaster/plan/".to_owned())),
-            (&plan_crumb, Some(format!("/harbormaster/plan/{}/", plan.id))),
+            (
+                &plan_crumb,
+                Some(format!("/harbormaster/plan/{}/", plan.id)),
+            ),
             ("Add Build Step", None),
         ]),
         crumbs_border: true,
@@ -524,5 +535,10 @@ pub(super) async fn step_add_page<S: WebState>(
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
-    Ok(page::html_response(state.config(), headers, state.now(), html))
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }

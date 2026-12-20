@@ -438,12 +438,7 @@ async fn refused_form<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
-    (plan, step, class, implementation): (
-        &harbormaster::Plan,
-        Option<&Step>,
-        &str,
-        &'static str,
-    ),
+    (plan, step, class, implementation): (&harbormaster::Plan, Option<&Step>, &str, &'static str),
     (form, errors): (StepForm, Vec<String>),
 ) -> Result<Response, PageError> {
     if !is_phabricator(headers) {

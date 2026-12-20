@@ -1550,7 +1550,10 @@ const HTTP_FIELDS: [(&str, &str, bool); 4] = [
 /// `getTitle()` of a build step's transactions
 /// (`HarbormasterBuildStepTransaction`, and the custom fields of HTTP
 /// steps), after the author's link; `None` for those PHP hides.
-pub(super) fn step_title(transaction: &Transaction, is_http: bool) -> Result<Option<Title>, PageError> {
+pub(super) fn step_title(
+    transaction: &Transaction,
+    is_http: bool,
+) -> Result<Option<Title>, PageError> {
     if hidden_creation(transaction) {
         return Ok(None);
     }
