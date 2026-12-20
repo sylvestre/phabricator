@@ -8,6 +8,7 @@
 
 mod application_page;
 pub(crate) mod applications;
+mod auth_admin;
 pub(crate) mod catalog;
 pub(crate) mod conduit;
 mod conduit_console;
@@ -347,6 +348,21 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route("/spaces/create/", routing::any(spaces_edit::create::<S>))
         .route("/spaces/edit/", routing::any(spaces_edit::create::<S>))
+        .route("/auth/", read_only(auth_admin::providers::<S>))
+        .route(
+            "/auth/config/view/{id}/",
+            read_only(auth_admin::provider::<S>),
+        )
+        .route("/auth/message/", read_only(auth_admin::messages::<S>))
+        .route("/auth/message/{id}/", read_only(auth_admin::message::<S>))
+        .route(
+            "/auth/message/edit/",
+            routing::any(auth_admin::new_message::<S>),
+        )
+        .route(
+            "/auth/message/edit/{id}/",
+            routing::any(auth_admin::edit_stored_message::<S>),
+        )
         .route("/mail/detail/{id}/", read_only(mail::detail::<S>))
         .route("/mail/", read_only(mail::list::<S>))
         .route("/mail/query/{key}/", read_only(mail::query::<S>))

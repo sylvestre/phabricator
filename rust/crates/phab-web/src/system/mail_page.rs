@@ -386,6 +386,9 @@ pub(super) enum Part {
     Section(&'static str, &'static str),
     /// `addTextContent()`, as HTML.
     Text(String),
+    /// `addTextContent()` of a view which renders when the list renders
+    /// it (a `PHUIRemarkupView`, whose marks number then).
+    LazyText(Box<dyn FnOnce(&mut Resources) -> String + Send>),
 }
 
 /// `PHUIPropertyListView` of `parts`, stacked when `stacked`.
@@ -436,6 +439,10 @@ pub(super) fn property_list(resources: &mut Resources, parts: Vec<Part>, stacked
                 ));
             }
             Part::Text(html) => {
+                items.push_str(&div("phui-property-list-text-content", &html));
+            }
+            Part::LazyText(render) => {
+                let html = render(resources);
                 items.push_str(&div("phui-property-list-text-content", &html));
             }
         }
