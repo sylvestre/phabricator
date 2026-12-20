@@ -125,9 +125,7 @@ fn changes(
     }
     let name = field(request, "name")?;
     let alt = field(request, "alt")?;
-    if field(request, "policy.view")? != file.view_policy {
-        return Err(PageError::Fallback("view policy changes"));
-    }
+    let view_policy = field(request, "policy.view")?;
     let mut current: Vec<String> = subscriber_phids.to_vec();
     current.sort();
     if token_set(request, "subscriberPHIDs") != current
@@ -144,9 +142,47 @@ fn changes(
     if old_alt != new_alt.clone().map_or(Value::Null, Value::String) {
         changes.push(Change::AltText(new_alt));
     }
+    // `PhabricatorPolicyEditEngineExtension`'s field comes after the
+    // engine's; [`check_view_policy()`] checks it.
+    if view_policy != file.view_policy {
+        changes.push(Change::ViewPolicy(view_policy.to_owned()));
+    }
     // None for an edit without effect: the editor still saves the file
     // and publishes the edit, as PHP's continues on no effect.
     Ok(changes)
+}
+
+/// `validatePolicyTransaction()` of a new view policy: its author keeps
+/// the capability (`hasAutomaticCapability()`), other viewers must keep
+/// it through the policy itself (the objects the file is attached to,
+/// which give it too, aren't checked: such edits go to PHP). The files
+/// attached to the file would have their secrets scrambled
+/// (`scrambleFileSecrets()`), which isn't ported.
+async fn check_view_policy<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    file: &File,
+    changes: &[Change],
+) -> Result<(), PageError> {
+    let Some(policy) = changes.iter().find_map(|change| match change {
+        Change::ViewPolicy(policy) => Some(policy),
+        _ => None,
+    }) else {
+        return Ok(());
+    };
+    let excluded =
+        web_edit::forced_policy_excludes(state, viewer, phab_policy::Capability::VIEW, policy)
+            .await?;
+    let is_author = file.author_phid.as_ref() == Some(&viewer.user.phid);
+    if excluded && !is_author {
+        return Err(PageError::Fallback("view policies which exclude the viewer"));
+    }
+    if web_edit::has_files_to_scramble(state, &file.phid).await? {
+        return Err(PageError::Fallback(
+            "view policy changes scrambling file secrets",
+        ));
+    }
+    Ok(())
 }
 
 /// `GET|POST /file/edit/{id}/`.
@@ -231,6 +267,7 @@ pub(crate) async fn edit<S: WebState>(
     }
     web_edit::check_form_post(state, &viewer, &request)?;
     let changes = changes(&request, &file, &subscriber_phids)?;
+    check_view_policy(state, &viewer, &file, &changes).await?;
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
@@ -238,6 +275,14 @@ pub(crate) async fn edit<S: WebState>(
     let actor = viewer.user.phid.as_str();
     let plan = match editor::plan(database, &file.phid, actor, &changes).await {
         Ok(plan) => plan,
+        Err(EditError::Invalid(_))
+            if changes
+                .iter()
+                .any(|change| matches!(change, Change::ViewPolicy(_))) =>
+        {
+            // The form would show the posted policy.
+            return Err(PageError::Fallback("policy changes with the form's errors"));
+        }
         Err(EditError::Invalid(errors))
             if Style::from_headers(request.headers()) == Style::Phabricator =>
         {

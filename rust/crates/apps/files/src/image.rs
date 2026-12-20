@@ -9,8 +9,9 @@
 //! is well formed (signature, `IHDR` first, chunk names and CRCs, only the
 //! critical chunks of the standard, the image data one zlib stream which
 //! inflates to exactly the rows the header announces, each with a valid
-//! filter type), and GIF files whose blocks are well formed up to the
-//! first image, which covers the whole screen and starts with a pixel
+//! filter type; text chunks with a CRC error, which libpng discards, are
+//! skipped), and GIF files whose blocks are well formed up to the
+//! first image, which is confined to the screen and starts with a pixel
 //! (GD's reader keeps its first image, and refuses it without a color),
 //! and baseline JPEG files whose markers libjpeg reads without an error
 //! (its warnings, about the compressed data, don't stop GD), small enough
@@ -74,8 +75,8 @@ pub fn gd_dimensions(data: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// The dimensions of a GIF file as `gdImageCreateFromGifCtx()` reads it:
-/// the size of its first image, which Rust takes when it covers the
-/// logical screen, its color table is there and its LZW data starts with
+/// the size of its first image, which Rust takes when it is confined to
+/// the logical screen, its color table is there and its LZW data starts with
 /// a pixel (a literal code, after clear codes), so GD's palette image has
 /// a color.
 fn gif_dimensions(data: &[u8]) -> Option<(u32, u32)> {
@@ -103,10 +104,10 @@ fn gif_dimensions(data: &[u8]) -> Option<(u32, u32)> {
     let descriptor = reader.take(9)?;
     let field = |index: usize| u16::from_le_bytes([descriptor[index], descriptor[index + 1]]);
     let (left, top, width, height) = (field(0), field(2), field(4), field(6));
-    if left != 0
-        || top != 0
-        || width != screen_width
-        || height != screen_height
+    // GD refuses an image which isn't confined to the screen, and makes
+    // one of the image's size otherwise, wherever it is.
+    if u32::from(left) + u32::from(width) > u32::from(screen_width)
+        || u32::from(top) + u32::from(height) > u32::from(screen_height)
         || width == 0
         || height == 0
     {
@@ -499,7 +500,16 @@ fn png_dimensions(data: &[u8]) -> Option<(u32, u32)> {
         computed.update(&name);
         computed.update(body);
         if computed.sum() != crc {
-            return None;
+            // libpng warns about an ancillary chunk's CRC error and
+            // discards it (`PNG_CRC_DEFAULT`); Rust takes text chunks
+            // after the header, whose handler checks nothing before.
+            if &name != b"tEXt" || header.is_none() || length > MAX_CHUNK_BYTES {
+                return None;
+            }
+            if idat_state == 1 {
+                idat_state = 2;
+            }
+            continue;
         }
         if &name != b"IDAT" && length > MAX_CHUNK_BYTES {
             return None;
