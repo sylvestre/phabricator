@@ -224,6 +224,14 @@ async fn comment(test_db: &TestDatabase, actions: &str, extra: &[(&str, &str)]) 
     .await
 }
 
+/// The body of `response`.
+async fn text(response: Response) -> String {
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8(body.to_vec()).unwrap()
+}
+
 fn fallback_reason(response: &Response) -> &str {
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     response.headers()[FALLBACK_HEADER].to_str().unwrap()
@@ -585,7 +593,10 @@ async fn what_rust_does_not_write_goes_to_php() {
     };
     let accept = r#"[{"type":"accept","value":true,"initialValue":null}]"#;
     for (extra, reason) in [
-        (vec![("__ajax__", "true")], "a workflow request"),
+        (
+            vec![("__ajax__", "true"), ("__quicksand__", "true")],
+            "workflow requests without Ajax",
+        ),
         (vec![("__preview__", "1")], "previews without Ajax"),
         (vec![("__csrf__", "B@nope")], "invalid CSRF tokens"),
         (
@@ -609,6 +620,26 @@ async fn what_rust_does_not_write_goes_to_php() {
     let response = comment(&test_db, accept, &[]).await;
     assert_eq!(fallback_reason(&response), "inline comments being edited");
     assert_eq!(transactions(&test_db).await, Vec::<String>::new());
+
+    // A workflow post of the form (`JX.Workflow`) is saved, and answered
+    // with PHP's JSON redirect to the revision.
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_transaction_comment")
+        .await;
+    let workflow = [
+        ("__ajax__", "true"),
+        ("__wflow__", "true"),
+        ("__metablock__", "1"),
+    ];
+    let response = comment(&test_db, "[]", &workflow).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.starts_with("for (;;);")
+            && page.contains(r#""redirect":"http:\/\/phabricator.test\/D1""#),
+        "{page}"
+    );
+    assert!(!transactions(&test_db).await.is_empty());
 }
 
 /// Posts a preview of the comment form of D1 as Bob, as the JavaScript
@@ -958,7 +989,20 @@ async fn muting_writes_the_muted_by_edge() {
         &workflow,
     )
     .await;
-    assert_eq!(fallback_reason(&response), "a workflow request");
+    assert_eq!(fallback_reason(&response), "workflow requests without Ajax");
+    // The dialog's post from PHP's page, with Ajax: unmuted, and PHP's
+    // reload (a null URI).
+    let ajax = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+    ];
+    let response = post(&test_db, "/subscriptions/mute/PHID-DREV-1/", DAVE, &ajax).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(page.contains(r#""redirect":null"#), "{page}");
     let invalid = [("__form__", "1"), ("__csrf__", "B@nope")];
     let response = post(&test_db, "/subscriptions/mute/PHID-DREV-1/", DAVE, &invalid).await;
     assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
