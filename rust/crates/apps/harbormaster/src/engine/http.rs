@@ -350,6 +350,40 @@ pub async fn safe_remote_uri(
     )))
 }
 
+/// The message of `PhabricatorEnv::requireValidRemoteURIForFetch()`'s
+/// exception for `http` and `https`, or `None` when it accepts the URI:
+/// other protocols, and domains which are IPv4 addresses of
+/// `security.outbound-blacklist`. Domains which are names are only
+/// checked when they resolve to addresses outside the blacklist (what
+/// they resolve to might differ between PHP and Rust).
+///
+/// # Errors
+///
+/// `EngineError::Unsupported` for what is not ported.
+pub async fn remote_uri_error(config: &Config, uri: &str) -> Result<Option<String>, EngineError> {
+    let parsed = parse_uri(uri)?;
+    if parsed.protocol != "http" && parsed.protocol != "https" {
+        return Ok(Some(format!(
+            "URI \"{uri}\" is not a valid fetchable resource. A valid fetchable resource URI must \
+             use one of these protocols: http, https."
+        )));
+    }
+    if let Ok(address) = parsed.domain.parse::<Ipv4Addr>() {
+        if is_blacklisted(config, address)? {
+            return Ok(Some(format!(
+                "URI \"{uri}\" is not a valid fetchable resource. The domain \"{}\" resolves to \
+                 the address \"{address}\", which is blacklisted for outbound requests.",
+                parsed.domain
+            )));
+        }
+        return Ok(None);
+    }
+    match safe_remote_uri(config, uri).await? {
+        Some(_) => Ok(None),
+        None => Err(unsupported("domains which don't resolve or are blacklisted")),
+    }
+}
+
 /// A setting of the step (`$settings[$key]`): a string, or nothing.
 fn setting<'a>(
     settings: &'a Map<String, Value>,

@@ -26,13 +26,13 @@
 //! Left to PHP: approvals (they send mail), configured custom fields, the
 //! web's policy exceptions, users without a
 //! conduit certificate or account secret (`save()` makes them up) and
-//! users whose names are not printable ASCII (PHP lowercases name tokens
-//! with `mbstring`).
+//! real names whose lowercase PHP's `mbstring` might not give as Rust does
+//! (`is_tokenizable()`).
 
 use phab_auth::mail::{self, SERVER_NAME, Setter};
 
 use crate::profile;
-use phab_auth::user::{is_plain, name_tokens as tokenize};
+use phab_auth::user::{is_plain, is_tokenizable, name_tokens as tokenize};
 use phab_conduit::{ApiRequest, MethodError, edit};
 use phab_core::{Phid, PhidType, php, random};
 use phab_db::editor::{self as db_editor, CONDUIT_SOURCE, TransactionRow, WEB_SOURCE};
@@ -568,8 +568,8 @@ pub(crate) async fn plan_from(
             "users without a conduit certificate or account secret",
         ));
     }
-    if !is_plain(&user_name) || !is_plain(&real_name) {
-        return Err(unsupported("users whose names aren't printable ASCII"));
+    if !is_plain(&user_name) || !is_tokenizable(&real_name) {
+        return Err(unsupported("users whose names Rust doesn't tokenize as PHP"));
     }
     let tokens = tokenize(&format!("{user_name} {real_name}"));
     let herald_header = saved_header(database, &user.phid).await?;

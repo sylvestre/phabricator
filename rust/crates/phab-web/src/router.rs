@@ -772,7 +772,7 @@ fn herald_routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/herald/webhook/edit/",
-            routing::any(|| async { crate::fallback_response("creating a webhook") }),
+            routing::get(herald::webhook_create::<S>).post(herald::webhook_create::<S>),
         )
         .route(
             "/herald/webhook/edit/{id}/{action}/",

@@ -38,7 +38,7 @@ use phab_conduit::MethodError;
 use phab_conduit::edit::{Planned, Publication};
 use phab_core::{Phid, PhidType};
 use phab_db::editor::WEB_SOURCE;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::search::{ENGINE, HERALD};
 use super::webhook_view::load_hook;
@@ -128,64 +128,74 @@ pub(crate) async fn edit<S: WebState>(
     if !request.is_post() {
         return form_page(state, &viewer, &request, &hook, tags).await;
     }
+    let phabricator = Style::from_headers(request.headers()) == Style::Phabricator;
     if !request.bool("editEngine") {
-        // PHP shows the form again.
-        return Err(PageError::Fallback("posts which aren't the edit form's"));
+        // Not the form's post: PHP shows the form again, from the webhook
+        // (`isFormPost()` raises on an invalid CSRF token first).
+        if !phabricator || uri.query().is_some() {
+            return Err(PageError::Fallback("posts which aren't the edit form's"));
+        }
+        if request.exists("__form__") {
+            web_edit::check_form_post(state, &viewer, &request)?;
+        }
+        let response = render_phabricator(state, &viewer, request.headers(), &hook, &tags).await?;
+        return Ok(crate::style::unwritten(response));
     }
     web_edit::check_form_post(state, &viewer, &request)?;
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
 
-    // Fields Rust doesn't edit must keep their values.
-    web_edit::check_kept_fields(&request, &[], &[("projectPHIDs", &tags)])?;
     let policies = (
         web_edit::posted_policy(&request, "policy.view", &hook.view_policy),
         web_edit::posted_policy(&request, "policy.edit", &hook.edit_policy),
     );
-    // `validatePolicyTransaction()` of the new policies (a missing one is
-    // the webhook's own for it): webhooks have no automatic capabilities.
-    for (posted, capability) in [
-        (policies.0, phab_policy::Capability::VIEW),
-        (policies.1, phab_policy::Capability::EDIT),
-    ] {
-        if let web_edit::PostedPolicy::Changed(policy) = posted {
-            web_edit::check_forced_policy(state, &viewer, capability, policy).await?;
-        }
-    }
-
-    // `readValueFromSubmit()`: a field missing from the post is null,
-    // which PHP's validation refuses.
-    let field = |key: &str| {
-        request
-            .str(key)
-            .map(str::to_owned)
-            .ok_or(PageError::Fallback("a form post without one of its fields"))
-    };
-    let name = field("name")?;
-    let webhook_uri = field("uri")?;
-    let status = field("status")?;
+    // `readValueFromSubmit()`: a field missing from the post is null.
+    let name = request.str("name").map(str::to_owned);
+    let webhook_uri = request.str("uri").map(str::to_owned);
+    let status = request.str("status").map(str::to_owned);
     if [&name, &webhook_uri, &status]
         .iter()
-        .any(|value| value.contains('\r'))
+        .any(|value| value.as_ref().is_some_and(|value| value.contains('\r')))
     {
         return Err(PageError::Fallback("values with carriage returns"));
     }
-    // The validation of every transaction, with or without effect.
-    if name.is_empty()
-        || name.len() > NAME_LENGTH
-        || webhook_uri.is_empty()
-        || webhook_uri.len() > URI_LENGTH
-        || !STATUSES.iter().any(|(key, _)| *key == status)
-    {
-        return Err(PageError::Fallback("values PHP refuses"));
+    let shown = validate(
+        state,
+        &viewer,
+        (&name, &webhook_uri, &status),
+        policies,
+    )
+    .await?;
+    if !shown.errors.is_empty() {
+        // `PhabricatorApplicationTransactionValidationException`: the form
+        // again with the posted values, nothing written.
+        if !phabricator {
+            return Err(PageError::Fallback("the form's errors in the modern style"));
+        }
+        let posted = |key: &str| {
+            (
+                crate::revision_edit::list(&request, key),
+                crate::revision_edit::list(&request, &format!("{key}.initial")),
+            )
+        };
+        let response = render_with_errors(
+            state,
+            &viewer,
+            request.headers(),
+            &hook,
+            (name, webhook_uri, status),
+            posted("projectPHIDs"),
+            shown,
+        )
+        .await?;
+        return Ok(crate::style::unwritten(response));
     }
-    let fetchable = phab_app_harbormaster::engine::safe_remote_uri(state.config(), &webhook_uri)
-        .await
-        .map_err(|_| PageError::Fallback("URIs Rust doesn't parse"))?;
-    if fetchable.is_none() {
-        return Err(PageError::Fallback("URIs PHP refuses"));
-    }
+    // Fields Rust doesn't edit must keep their values.
+    web_edit::check_kept_fields(&request, &[], &[("projectPHIDs", &tags)])?;
+    let (Some(name), Some(webhook_uri), Some(status)) = (name, webhook_uri, status) else {
+        return Err(PageError::Fallback("a form post without one of its fields"));
+    };
 
     // Every value is valid: PHP saves the null policies of a post without
     // them and fails, the other fields changed or not (they have an
@@ -246,6 +256,418 @@ pub(crate) async fn edit<S: WebState>(
     .await
     .map_err(method_error)?;
     Ok(done(state, request, hook.id))
+}
+
+/// `HeraldCreateWebhooksCapability`, administrators by default.
+const CAN_CREATE_WEBHOOKS: (&str, &str) = ("herald.webhooks", "admin");
+
+/// `POST /herald/webhook/edit/`: the creation form's post, applied as
+/// `HeraldWebhookEditor` does for `initializeNewWebhook()` (enabled, the
+/// most open view policy, the viewer as the edit policy, a new HMAC key)
+/// with `setContinueOnNoEffect(true)`: the `core:create` transaction, the
+/// name and the URI (whose old values are null), the status unless it
+/// stays enabled, and the posted policies (old values null for a new
+/// object, so a missing one has no effect), each marked `core.create`
+/// (and `core.default` for a policy the form started with). Viewers who
+/// may not create webhooks (PHP's policy exception), the form (gets),
+/// its validation errors, tags, policies which exclude the viewer and
+/// workflow requests are left to PHP.
+pub(crate) async fn create<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if !request.is_post() {
+        return Err(PageError::Fallback("the webhook creation form"));
+    }
+    if request.exists("__ajax__") || request.exists("__wflow__") {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    viewer
+        .require_application(state, super::APPLICATION)
+        .await?;
+    let user = viewer.user.viewer();
+    if !crate::favorites::has_application_capability(
+        state,
+        &user,
+        super::APPLICATION,
+        CAN_CREATE_WEBHOOKS,
+    )
+    .await?
+    {
+        return Err(PageError::Fallback("viewers who can't create webhooks"));
+    }
+    if !request.bool("editEngine") || uri.query().is_some() {
+        return Err(PageError::Fallback("posts which aren't the creation form's"));
+    }
+    web_edit::check_form_post(state, &viewer, &request)?;
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    if !crate::revision_edit::list(&request, "projectPHIDs").is_empty() {
+        return Err(PageError::Fallback("tag or subscriber changes"));
+    }
+    let default_view = if state.config().allow_public() {
+        phab_policy::POLICY_PUBLIC
+    } else {
+        phab_policy::POLICY_USER
+    };
+    let default_edit = viewer.user.phid.to_string();
+    let name = request.str("name").map(str::to_owned);
+    let webhook_uri = request.str("uri").map(str::to_owned);
+    let status = request.str("status").map(str::to_owned);
+    if [&name, &webhook_uri, &status]
+        .iter()
+        .any(|value| value.as_ref().is_some_and(|value| value.contains('\r')))
+    {
+        return Err(PageError::Fallback("values with carriage returns"));
+    }
+    // A new object's policies are null before the edit: a posted one has
+    // an effect, even the default.
+    let policy = |key: &str| match request.str(key) {
+        Some(policy) => web_edit::PostedPolicy::Changed(policy),
+        None => web_edit::PostedPolicy::Missing,
+    };
+    let posted = (policy("policy.view"), policy("policy.edit"));
+    let shown = validate(state, &viewer, (&name, &webhook_uri, &status), posted).await?;
+    if !shown.errors.is_empty() {
+        return Err(PageError::Fallback("the creation form's errors"));
+    }
+    let (Some(name), Some(webhook_uri), Some(status)) = (name, webhook_uri, status) else {
+        return Err(PageError::Fallback("a form post without one of its fields"));
+    };
+    let created = |mut planned: Planned, is_default: bool| {
+        if is_default {
+            planned
+                .metadata
+                .insert("core.default".to_owned(), json!(true));
+        }
+        planned
+            .metadata
+            .insert("core.create".to_owned(), json!(true));
+        planned
+    };
+    let mut planned = vec![
+        created(
+            Planned::new(WEBHOOK, "core:create", (Value::Null, Value::Null)),
+            false,
+        ),
+        created(
+            Planned::new(WEBHOOK, "name", (Value::Null, json!(name))),
+            false,
+        ),
+        created(
+            Planned::new(WEBHOOK, "uri", (Value::Null, json!(webhook_uri))),
+            false,
+        ),
+    ];
+    if status != "enabled" {
+        planned.push(created(
+            Planned::new(WEBHOOK, "status", (json!("enabled"), json!(status))),
+            false,
+        ));
+    }
+    let mut policies = [default_view.to_owned(), default_edit.clone()];
+    for ((kind, default), (index, posted)) in [
+        ("core:view-policy", default_view),
+        ("core:edit-policy", default_edit.as_str()),
+    ]
+    .into_iter()
+    .zip([posted.0, posted.1].into_iter().enumerate())
+    {
+        if let web_edit::PostedPolicy::Changed(policy) = posted {
+            planned.push(created(
+                Planned::new(WEBHOOK, kind, (Value::Null, json!(policy))),
+                policy == default,
+            ));
+            policy.clone_into(&mut policies[index]);
+        }
+    }
+    let id = insert(
+        state,
+        &viewer,
+        planned,
+        [&name, &webhook_uri, &status, &policies[0], &policies[1]],
+    )
+    .await
+    .map_err(method_error)?;
+    Ok(done(state, request, id))
+}
+
+/// Inserts the new webhook (with a new HMAC key, `regenerateHMACKey()`),
+/// its transactions and the publish task; returns its ID.
+async fn insert<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    planned: Vec<Planned>,
+    [name, webhook_uri, status, view_policy, edit_policy]: [&str; 5],
+) -> Result<i64, MethodError> {
+    let database = state.database();
+    let now = state.now();
+    let phid = Phid::generate(WEBHOOK, None).into_string();
+    let mut publication = Publication::new(
+        database,
+        viewer.user.phid.as_str().to_owned(),
+        phid.clone(),
+        planned,
+    )
+    .await?;
+    publication.content_source = WEB_SOURCE;
+    publication.is_new_object = true;
+    let mut transaction = database.pool().begin().await?;
+    let insert = format!(
+        "INSERT INTO {} (phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, \
+         dateCreated, dateModified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        database.table("herald", "herald_webhook")
+    );
+    let inserted = phab_db::sqlx::query(&insert)
+        .bind(&phid)
+        .bind(name)
+        .bind(webhook_uri)
+        .bind(view_policy)
+        .bind(edit_policy)
+        .bind(status)
+        .bind(phab_core::random::random_characters(32))
+        .bind(now)
+        .bind(now)
+        .execute(&mut *transaction)
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let table = database.table("herald", "herald_webhooktransaction");
+    publication
+        .write_transactions(&mut transaction, &table, now)
+        .await?;
+    publication
+        .schedule(&mut transaction, database, now)
+        .await?;
+    transaction.commit().await.map_err(phab_db::DbError::from)?;
+    i64::try_from(inserted.last_insert_id()).map_err(MethodError::internal)
+}
+
+/// What the form shows after the validation errors of a post: the
+/// messages, in PHP's order (the name, status and URI transactions, then
+/// the policies), the short messages of the fields, and the posted
+/// policies with whether each is refused.
+struct Shown {
+    errors: Vec<String>,
+    name: Option<&'static str>,
+    uri: Option<&'static str>,
+    status: Option<&'static str>,
+    policies: [(Option<String>, bool); 2],
+}
+
+/// `validateTransactions()` of the posted values: the name and URI
+/// (`isEmptyTextTransaction()`, then their lengths and the URI's
+/// `requireValidRemoteURIForFetch()`), the status, then the changed
+/// policies (`validatePolicyTransaction()`).
+async fn validate<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (name, webhook_uri, status): (&Option<String>, &Option<String>, &Option<String>),
+    policies: (web_edit::PostedPolicy<'_>, web_edit::PostedPolicy<'_>),
+) -> Result<Shown, PageError> {
+    let mut shown = Shown {
+        errors: Vec::new(),
+        name: None,
+        uri: None,
+        status: None,
+        policies: [(None, false), (None, false)],
+    };
+    match name.as_deref() {
+        None | Some("") => {
+            shown.errors.push("Webhooks must have a name.".to_owned());
+            shown.name = Some("Required");
+        }
+        Some(name) if name.len() > NAME_LENGTH => {
+            return Err(PageError::Fallback("values PHP refuses"));
+        }
+        Some(_) => {}
+    }
+    let status_value = status.as_deref().unwrap_or_default();
+    if !STATUSES.iter().any(|(key, _)| *key == status_value) {
+        shown.errors.push(format!(
+            "Webhook status \"{status_value}\" is not valid. Valid statuses are: firehose, \
+             enabled, disabled."
+        ));
+        shown.status = Some("Invalid");
+    }
+    match webhook_uri.as_deref() {
+        None | Some("") => {
+            shown.errors.push("Webhooks must have a URI.".to_owned());
+            shown.uri = Some("Required");
+        }
+        Some(uri) if uri.len() > URI_LENGTH => {
+            return Err(PageError::Fallback("values PHP refuses"));
+        }
+        Some(uri) => {
+            let error = phab_app_harbormaster::engine::remote_uri_error(state.config(), uri)
+                .await
+                .map_err(|_| PageError::Fallback("URIs Rust doesn't check as PHP"))?;
+            if let Some(error) = error {
+                shown.errors.push(error);
+                shown.uri = Some("Invalid");
+            }
+        }
+    }
+    for (index, (posted, capability, name)) in [
+        (policies.0, phab_policy::Capability::VIEW, "view"),
+        (policies.1, phab_policy::Capability::EDIT, "edit"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // Webhooks have no automatic capabilities.
+        if let web_edit::PostedPolicy::Changed(policy) = posted {
+            let excluded =
+                web_edit::forced_policy_excludes(state, viewer, capability, policy).await?;
+            if excluded {
+                shown.errors.push(web_edit::excluded_policy_message(name));
+            }
+            shown.policies[index] = (Some(policy.to_owned()), excluded);
+        }
+    }
+    Ok(shown)
+}
+
+/// The form again after the post's validation errors, in the Phabricator
+/// style: the posted values (a missing field is empty, a missing policy
+/// the webhook's), the box's errors, the fields' short messages; no field
+/// is marked required once the form is submitted.
+async fn render_with_errors<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    hook: &Webhook,
+    (name, webhook_uri, status): (Option<String>, Option<String>, Option<String>),
+    (tags, tags_initial): (Vec<String>, Vec<String>),
+    shown: Shown,
+) -> Result<Response, PageError> {
+    use crate::phui::edit_page::{self, EditPage, with_error};
+
+    let stored = [hook.view_policy.as_str(), hook.edit_policy.as_str()];
+    let posted = [
+        shown.policies[0].0.as_deref().unwrap_or(stored[0]),
+        shown.policies[1].0.as_deref().unwrap_or(stored[1]),
+    ];
+    let policies = if posted == stored {
+        Policies::load(state, viewer, &stored, &[]).await?
+    } else {
+        Policies::load_submitted(state, viewer, (&stored, &posted), &[]).await?
+    };
+    let id = hook.id;
+    let edit_uri = format!("/policy/edit/object/{}/", hook.phid);
+    let mut controls = vec![
+        with_error(
+            Control::EditText {
+                label: "Name".to_owned(),
+                name: "name".to_owned(),
+                value: name,
+                required: false,
+                caption: None,
+            },
+            shown.name,
+        ),
+        with_error(
+            Control::EditText {
+                label: "URI".to_owned(),
+                name: "uri".to_owned(),
+                value: webhook_uri,
+                required: false,
+                caption: None,
+            },
+            shown.uri,
+        ),
+        with_error(
+            Control::Select {
+                label: "Status".to_owned(),
+                name: "status".to_owned(),
+                value: status,
+                options: STATUSES
+                    .iter()
+                    .map(|(key, name)| ((*key).to_owned(), (*name).to_owned()))
+                    .collect(),
+            },
+            shown.status,
+        ),
+    ];
+    for ((label, key, capability), (value, (_, refused))) in [
+        ("Visible To", "policy.view", "view"),
+        ("Editable By", "policy.edit", "edit"),
+    ]
+    .into_iter()
+    .zip(posted.into_iter().zip(shown.policies.iter()))
+    {
+        controls.push(with_error(
+            Control::Policy {
+                label: label.to_owned(),
+                name: key.to_owned(),
+                value: value.to_owned(),
+                capability: capability.to_owned(),
+                groups: policies.groups(capability, value)?,
+                edit_uri: edit_uri.clone(),
+            },
+            refused.then_some("Invalid"),
+        ));
+    }
+    let tag_tokens = crate::revision_edit_page::tokens(state, viewer, &tags).await?;
+    controls.push(Control::EditTokenizer {
+        label: "Tags".to_owned(),
+        name: "projectPHIDs".to_owned(),
+        datasource: "PhabricatorProjectDatasource".to_owned(),
+        placeholder: "Type a project name...".to_owned(),
+        tokens: tag_tokens,
+        limit: None,
+        initial: tags_initial,
+    });
+    controls.push(Control::SubmitCancel {
+        value: "Save Changes".to_owned(),
+        cancel_uri: format!("/herald/webhook/view/{id}/"),
+    });
+    let edit = EditPage {
+        title: format!("Edit Webhook: {}", hook.name),
+        application: &HERALD,
+        required: &[],
+        crumbs: edit_crumbs(id),
+        application_menu: ENGINE.navigation(None),
+        configure: None,
+        action: format!("/herald/webhook/edit/{id}/"),
+        hidden: Vec::new(),
+        controls,
+        errors: shown.errors,
+    };
+    edit_page::render(state, viewer, headers, edit).await
+}
+
+/// The crumbs of the edit form: Herald, "Webhooks", "Edit Webhook" and
+/// "Edit".
+fn edit_crumbs(id: i64) -> Vec<Crumb> {
+    vec![
+        Crumb {
+            name: HERALD.name.to_owned(),
+            href: Some("/herald/".to_owned()),
+            icon: Some(HERALD.icon.to_owned()),
+        },
+        Crumb {
+            name: "Webhooks".to_owned(),
+            href: Some("/herald/webhook/".to_owned()),
+            icon: None,
+        },
+        Crumb {
+            name: "Edit Webhook".to_owned(),
+            href: Some(format!("/herald/webhook/view/{id}/")),
+            icon: None,
+        },
+        Crumb {
+            name: "Edit".to_owned(),
+            href: None,
+            icon: None,
+        },
+    ]
 }
 
 /// The form, in the viewer's style.
@@ -327,28 +749,7 @@ async fn render_phabricator<S: WebState>(
         title: heading,
         application: &HERALD,
         crumb_actions: Vec::new(),
-        crumbs: vec![
-            Crumb {
-                name: HERALD.name.to_owned(),
-                href: Some("/herald/".to_owned()),
-                icon: Some(HERALD.icon.to_owned()),
-            },
-            Crumb {
-                name: "Webhooks".to_owned(),
-                href: Some("/herald/webhook/".to_owned()),
-                icon: None,
-            },
-            Crumb {
-                name: "Edit Webhook".to_owned(),
-                href: Some(format!("/herald/webhook/view/{id}/")),
-                icon: None,
-            },
-            Crumb {
-                name: "Edit".to_owned(),
-                href: None,
-                icon: None,
-            },
-        ],
+        crumbs: edit_crumbs(id),
         crumbs_border: true,
         nav: None,
         application_menu: ENGINE.navigation(None),

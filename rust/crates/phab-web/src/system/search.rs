@@ -53,7 +53,7 @@ fn application_jump(query: &str) -> Option<&'static str> {
 }
 
 /// `D123` (`DifferentialRevisionPHIDType::canLoadNamedObject()`).
-fn revision_id(query: &str) -> Option<i64> {
+pub(crate) fn revision_id(query: &str) -> Option<i64> {
     let digits = query.strip_prefix(['D', 'd'])?;
     if digits.is_empty() || digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
