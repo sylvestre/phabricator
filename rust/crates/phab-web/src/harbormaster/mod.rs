@@ -28,6 +28,7 @@ pub(crate) mod revision;
 pub(crate) mod status;
 mod step;
 mod step_forms;
+mod step_pages;
 pub(crate) mod unit;
 
 use std::collections::{HashMap, HashSet};

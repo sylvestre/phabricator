@@ -154,9 +154,9 @@ fn is_required(class: &str, key: &str) -> bool {
 ///
 /// [`MethodError::Unsupported`], before anything is written, for what is
 /// left to PHP: steps the viewer can't see or edit, unknown
-/// implementations, dependency changes, required fields
-/// left empty (PHP's error on the form), a missing name or description,
-/// and edits without effect.
+/// implementations, required fields left empty (PHP's error on the
+/// form) and a missing name or description. Dependencies are written as
+/// posted: PHP doesn't check them.
 pub async fn edit_step_from_web(
     request: &ApiRequest<'_>,
     id: i64,
@@ -181,10 +181,10 @@ pub async fn edit_step_from_web(
             .ok_or_else(|| unsupported("unusual step dependencies"))?,
         Some(_) => return Err(unsupported("unusual step dependencies")),
     };
+    let mut details = step.details.clone();
     if current != form.depends_on {
-        return Err(unsupported("dependency changes"));
+        details.insert("dependsOn".to_owned(), json!(form.depends_on));
     }
-
     let mut transactions = vec![
         Planned::new(
             STEP,
@@ -193,11 +193,15 @@ pub async fn edit_step_from_web(
         ),
         Planned::new(
             STEP,
+            "harbormaster:step:depends",
+            (json!(current), json!(form.depends_on)),
+        ),
+        Planned::new(
+            STEP,
             "harbormaster:step:name",
             (json!(step.name), json!(name)),
         ),
     ];
-    let mut details = step.details.clone();
     for key in fields {
         let value = form.fields.get(*key).cloned().unwrap_or(Value::Null);
         if value.is_null() && is_required(&step.class_name, key) {
@@ -213,13 +217,12 @@ pub async fn edit_step_from_web(
         }
         transactions.push(planned);
     }
+    // `setContinueOnNoEffect(true)`: what has no effect is dropped, and
+    // the step is saved even when nothing is left.
     let transactions: Vec<Planned> = transactions
         .into_iter()
         .filter(Planned::has_effect)
         .collect();
-    if transactions.is_empty() {
-        return Err(unsupported("edits without effect"));
-    }
 
     let actor = crate::writes::actor(request)?;
     let database = &request.context.database;
@@ -276,9 +279,9 @@ pub fn can_create_manually(class: &str) -> bool {
 ///
 /// [`MethodError::Unsupported`], before anything is written, for what is
 /// left to PHP: plans the viewer can't edit, implementations which
-/// aren't created by hand, dependencies (which PHP doesn't check), required
-/// fields left empty (PHP's error on the form), and posts without a name
-/// or a description.
+/// aren't created by hand, required fields left empty (PHP's error on the
+/// form), and posts without a name or a description. Dependencies are
+/// written as posted: PHP doesn't check them.
 pub async fn create_step_from_web(
     request: &ApiRequest<'_>,
     plan: &crate::storage::Plan,
@@ -297,10 +300,6 @@ pub async fn create_step_from_web(
     let (Some(name), Some(description)) = (form.name, form.description) else {
         return Err(unsupported("posts without a name or a description"));
     };
-    if !form.depends_on.is_empty() {
-        return Err(unsupported("new steps with dependencies"));
-    }
-
     let mut transactions = vec![
         Planned::new(STEP, "harbormaster:step:create", (Value::Null, json!(true))),
         Planned::new(
@@ -308,11 +307,15 @@ pub async fn create_step_from_web(
             "harbormaster:step:description",
             (Value::Null, json!(description)),
         ),
-        Planned::new(STEP, "harbormaster:step:depends", (Value::Null, json!([]))),
+        Planned::new(
+            STEP,
+            "harbormaster:step:depends",
+            (Value::Null, json!(form.depends_on)),
+        ),
         Planned::new(STEP, "harbormaster:step:name", (Value::Null, json!(name))),
     ];
     let mut details = Map::new();
-    details.insert("dependsOn".to_owned(), json!([]));
+    details.insert("dependsOn".to_owned(), json!(form.depends_on));
     for key in fields {
         let value = form.fields.get(*key).cloned().unwrap_or(Value::Null);
         if value.is_null() {
@@ -473,7 +476,7 @@ mod tests {
     fn plans_field_transactions() {
         let mut details = Map::new();
         details.insert("uri".to_owned(), json!("https://a"));
-        details.insert("dependsOn".to_owned(), json!([]));
+        details.insert("dependsOn".to_owned(), json!(form.depends_on));
         let (transactions, details) = plan_changes(
             HTTP_REQUEST_FIELDS,
             &details,

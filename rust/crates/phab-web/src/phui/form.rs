@@ -104,6 +104,15 @@ pub(crate) enum Control {
         placeholder: String,
         tokens: Vec<Token>,
     },
+    /// `AphrontFormTokenizerControl` of a datasource with parameters,
+    /// which can't be browsed: the datasource's URI.
+    SourceTokenizer {
+        label: String,
+        name: String,
+        src: String,
+        placeholder: String,
+        tokens: Vec<Token>,
+    },
     Select {
         label: String,
         name: String,
@@ -338,6 +347,7 @@ impl Control {
             | Self::Remarkup { label, .. }
             | Self::Policy { label, .. }
             | Self::Tokenizer { label, .. }
+            | Self::SourceTokenizer { label, .. }
             | Self::Select { label, .. }
             | Self::Checkboxes { label, .. }
             | Self::NamedCheckboxes { label, .. }
@@ -365,7 +375,9 @@ impl Control {
         match self {
             Self::Required(inner) | Self::Error(inner, _) => inner.custom_class(),
             Self::Text { .. } | Self::EditText { .. } => "aphront-form-control-text",
-            Self::Tokenizer { .. } | Self::EditTokenizer { .. } => "aphront-form-control-tokenizer",
+            Self::Tokenizer { .. } | Self::SourceTokenizer { .. } | Self::EditTokenizer { .. } => {
+                "aphront-form-control-tokenizer"
+            }
             Self::Remarkup { .. } | Self::TextArea { .. } => "aphront-form-control-textarea",
             Self::Policy { .. } => "aphront-form-control-policy",
             Self::Select { .. } | Self::SelectGroups { .. } => "aphront-form-control-select",
@@ -596,90 +608,26 @@ impl Control {
                 placeholder,
                 tokens,
                 ..
-            } => {
-                let browse = format!("/typeahead/browse/{datasource}/");
-                let map = |field: &dyn Fn(&Token) -> Value| -> Value {
-                    if tokens.is_empty() {
-                        return json!([]);
-                    }
-                    Value::Object(
-                        tokens
-                            .iter()
-                            .map(|token| (token.key.clone(), field(token)))
-                            .collect::<Map<String, Value>>(),
-                    )
-                };
-                resources.init_behavior_with(
-                    "aphront-basic-tokenizer",
-                    json!({
-                        "id": id,
-                        "src": format!("/typeahead/class/{datasource}/"),
-                        "value": map(&|token| json!(token.value)),
-                        "icons": map(&|token| json!(token.icon)),
-                        "types": map(&|token| token.type_value()),
-                        "colors": map(&|token| json!(token.color)),
-                        "availabilityColors": map(&|_| Value::Null),
-                        "limit": null,
-                        "username": user_name,
-                        "placeholder": placeholder,
-                        "browseURI": browse,
-                        "disabled": null,
-                    }),
-                );
-                // `AphrontTokenizerTemplateView`.
-                resources.require("aphront-tokenizer-control-css");
-                let mut content: String = tokens
-                    .iter()
-                    .map(|token| token.render(resources, name))
-                    .collect();
-                content.push_str(&javelin_tag(
-                    resources,
-                    "input",
-                    Attrs::new()
-                        .with("mustcapture", true)
-                        .with("name", name)
-                        .with("class", "jx-tokenizer-input")
-                        .with("sigil", "tokenizer-input")
-                        .with("style", "width: 0px;")
-                        .with("disabled", "disabled")
-                        .with("type", "text"),
-                    None,
-                ));
-                content.push_str(&phutil_tag(
-                    "div",
-                    &Attrs::new().with("style", "clear: both;"),
-                    Some(""),
-                ));
-                let container = javelin_tag(
-                    resources,
-                    "div",
-                    Attrs::new()
-                        .with("id", id)
-                        .with("class", "jx-tokenizer-container")
-                        .with("sigil", "tokenizer-container"),
-                    Some(&content),
-                );
-                let mut button = Button {
-                    icon: Some(Icon::new("fa-search")),
-                    color: Some("grey"),
-                    ..Button::default()
-                };
-                button.tag = "a";
-                button
-                    .view
-                    .classes
-                    .push("tokenizer-browse-button".to_owned());
-                button.view.sigils.push("tokenizer-browse".to_owned());
-                let browse_button = button.render(resources);
-                javelin_tag(
-                    resources,
-                    "div",
-                    Attrs::new()
-                        .with("class", "jx-tokenizer-frame has-browse")
-                        .with("sigil", "tokenizer-frame"),
-                    Some(&format!("{container}{browse_button}")),
-                )
-            }
+            } => basic_tokenizer(
+                resources,
+                (id, user_name),
+                (name, &format!("/typeahead/class/{datasource}/"), placeholder),
+                Some(format!("/typeahead/browse/{datasource}/")),
+                tokens,
+            ),
+            Self::SourceTokenizer {
+                name,
+                src,
+                placeholder,
+                tokens,
+                ..
+            } => basic_tokenizer(
+                resources,
+                (id, user_name),
+                (name, src, placeholder),
+                None,
+                tokens,
+            ),
             Self::Select {
                 name,
                 value,
@@ -1102,6 +1050,106 @@ impl Control {
             Some(&format!("{label}{error}{input}{caption}")),
         )
     }
+}
+
+/// `AphrontFormTokenizerControl` (`AphrontTokenizerTemplateView`): its
+/// datasource's URI, its browse URI (`None` for datasources which can't
+/// be browsed) and its tokens.
+fn basic_tokenizer(
+    resources: &mut Resources,
+    (id, user_name): (&str, &str),
+    (name, src, placeholder): (&str, &str, &str),
+    browse: Option<String>,
+    tokens: &[Token],
+) -> String {
+        let map = |field: &dyn Fn(&Token) -> Value| -> Value {
+        if tokens.is_empty() {
+            return json!([]);
+        }
+        Value::Object(
+            tokens
+                .iter()
+                .map(|token| (token.key.clone(), field(token)))
+                .collect::<Map<String, Value>>(),
+        )
+    };
+    resources.init_behavior_with(
+        "aphront-basic-tokenizer",
+        json!({
+            "id": id,
+            "src": src,
+            "value": map(&|token| json!(token.value)),
+            "icons": map(&|token| json!(token.icon)),
+            "types": map(&|token| token.type_value()),
+            "colors": map(&|token| json!(token.color)),
+            "availabilityColors": map(&|_| Value::Null),
+            "limit": null,
+            "username": user_name,
+            "placeholder": placeholder,
+            "browseURI": browse,
+            "disabled": null,
+        }),
+    );
+    // `AphrontTokenizerTemplateView`.
+    resources.require("aphront-tokenizer-control-css");
+    let mut content: String = tokens
+        .iter()
+        .map(|token| token.render(resources, name))
+        .collect();
+    content.push_str(&javelin_tag(
+        resources,
+        "input",
+        Attrs::new()
+            .with("mustcapture", true)
+            .with("name", name)
+            .with("class", "jx-tokenizer-input")
+            .with("sigil", "tokenizer-input")
+            .with("style", "width: 0px;")
+            .with("disabled", "disabled")
+            .with("type", "text"),
+        None,
+    ));
+    content.push_str(&phutil_tag(
+        "div",
+        &Attrs::new().with("style", "clear: both;"),
+        Some(""),
+    ));
+    let container = javelin_tag(
+        resources,
+        "div",
+        Attrs::new()
+            .with("id", id)
+            .with("class", "jx-tokenizer-container")
+            .with("sigil", "tokenizer-container"),
+        Some(&content),
+    );
+    let mut button = Button {
+        icon: Some(Icon::new("fa-search")),
+        color: Some("grey"),
+        ..Button::default()
+    };
+    button.tag = "a";
+    button
+        .view
+        .classes
+        .push("tokenizer-browse-button".to_owned());
+    button.view.sigils.push("tokenizer-browse".to_owned());
+    let browse_button = button.render(resources);
+    javelin_tag(
+        resources,
+        "div",
+        Attrs::new()
+            .with(
+                "class",
+                if browse.is_some() {
+                    "jx-tokenizer-frame has-browse"
+                } else {
+                    "jx-tokenizer-frame"
+                },
+            )
+            .with("sigil", "tokenizer-frame"),
+        Some(&format!("{container}{browse_button}")),
+    )
 }
 
 /// `AphrontFormTokenizerControl::renderInput()` of an edit field.
