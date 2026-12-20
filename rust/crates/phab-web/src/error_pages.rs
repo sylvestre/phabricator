@@ -667,9 +667,8 @@ async fn modern<S: WebState>(
     if crate::workflow::is_workflow(request) {
         return response;
     }
-    let viewer = match WebUser::from_headers(state, headers).await {
-        Ok(viewer) => viewer,
-        Err(_) => return response,
+    let Ok(viewer) = WebUser::from_headers(state, headers).await else {
+        return response;
     };
     let csrf_page = || {
         let had_token = php::is_truthy_str(crate::workflow::csrf_token(request));

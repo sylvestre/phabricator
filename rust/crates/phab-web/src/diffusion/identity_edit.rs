@@ -191,6 +191,38 @@ async fn typed_user<S: WebState>(
     }
 }
 
+/// The form of identity `identity` again, with the error of an assignee
+/// `phid` which isn't a user (current assignee `current`): nothing written.
+async fn not_a_user<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    identity: (i64, &str),
+    (current, phid): (Option<&str>, &str),
+) -> Result<Response, PageError> {
+    let error = format!("User \"{phid}\" is not a valid user.");
+    let uri = &request.uri;
+    if Style::from_headers(request.headers()) != Style::Phabricator {
+        let page = page(
+            state,
+            viewer,
+            (Some(identity), uri),
+            (current, Some(phid)),
+            (Some(error), String::new()),
+        )
+        .await?;
+        return Ok(crate::style::unwritten(Page(page).into_response()));
+    }
+    let form = Shown {
+        identity: Some(identity),
+        value: vec![phid.to_owned()],
+        initial: revision_edit::list(request, &format!("{FIELD}.initial")),
+        errors: vec![error],
+    };
+    let response = render_phabricator(state, viewer, (request, uri.path()), form).await?;
+    Ok(crate::style::unwritten(response))
+}
+
 /// `GET|POST /diffusion/identity/edit/{id}/`.
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
@@ -274,27 +306,9 @@ pub(crate) async fn edit<S: WebState>(
     {
         // `PhabricatorRepositoryIdentityAssignTransaction`'s error: the
         // form again, nothing written.
-        if !phabricator {
-            let error = Some(format!("User \"{phid}\" is not a valid user."));
-            let page = page(
-                state,
-                &viewer,
-                (Some((id, &name)), &uri),
-                (current.as_deref(), Some(phid)),
-                (error, String::new()),
-            )
-            .await?;
-            return Ok(crate::style::unwritten(Page(page).into_response()));
-        }
-        let form = Shown {
-            identity: Some((id, &name)),
-            value: vec![phid.to_owned()],
-            initial: revision_edit::list(&request, &format!("{FIELD}.initial")),
-            errors: vec![format!("User \"{phid}\" is not a valid user.")],
-        };
-        let path = uri.path();
-        let response = render_phabricator(state, &viewer, (&request, path), form).await?;
-        return Ok(crate::style::unwritten(response));
+        let identity = (id, name.as_str());
+        let shown = (current.as_deref(), phid);
+        return not_a_user(state, &viewer, &request, identity, shown).await;
     }
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));

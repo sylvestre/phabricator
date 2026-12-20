@@ -9973,7 +9973,7 @@ async fn edit_forms_and_their_errors_render_in_the_modern_style() {
     assert_modern_page(
         post("/diffusion/identity/edit/4/", fields).await,
         "identity error",
-        &[r#"User &#34;PHID-HMCP-try&#34; is not a valid user."#],
+        &[r"User &#34;PHID-HMCP-try&#34; is not a valid user."],
     )
     .await;
 
