@@ -344,7 +344,13 @@ pub(crate) async fn repository<S: WebState>(
             // `AphrontReloadResponse` (no URI in Ajax) but for updates,
             // which redirect.
             let path = (action == "update").then_some(panel.as_str());
-            return crate::workflow::redirect(state, viewer, &request, path).await;
+            // `loadDiffusionContextForEdit()` required the repository's
+            // CSS first.
+            let mut resources = crate::workflow::resources(state, viewer, &request).await?;
+            for name in super::CONTEXT_RESOURCES {
+                resources.require(name);
+            }
+            return crate::workflow::redirect_in(state, &request, &resources, path);
         }
         return Ok(request.redirect(state.config(), &panel));
     }

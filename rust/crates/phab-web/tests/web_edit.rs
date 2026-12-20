@@ -1106,6 +1106,26 @@ async fn custom_policies_php_refuses_go_to_php() {
         fallback_reason(&post(&test_db, path, DAVE, &empty).await),
         "edits PHP refuses"
     );
+    // From a workflow: PHP's dialog again with its error, as JSON;
+    // nothing written.
+    let mut workflow = empty.to_vec();
+    workflow.extend([("__ajax__", "true"), ("__wflow__", "true")]);
+    let response = post(&test_db, path, DAVE, &workflow).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = text(response).await;
+    let answer: serde_json::Value =
+        serde_json::from_str(body.strip_prefix("for (;;);").unwrap()).unwrap();
+    let dialog = answer["payload"]["dialog"].as_str().unwrap();
+    assert!(
+        dialog.contains("None of these policy rules have any effect."),
+        "{dialog}"
+    );
+    assert!(dialog.contains(">Save Policy</button>"), "{dialog}");
+    assert!(body.contains("policy-rule-editor"), "{body}");
+    assert_eq!(
+        lines(&test_db, "SELECT phid AS line FROM `{ns}_policy`.policy").await,
+        Vec::<String>::new()
+    );
     // An invalid action: PHP's exception, which the Phabricator style
     // draws; nothing written.
     let maybe = [

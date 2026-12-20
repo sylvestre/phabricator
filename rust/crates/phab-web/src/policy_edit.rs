@@ -232,23 +232,22 @@ fn template(resources: &mut crate::phui::Resources, class: &str, kind: &str) -> 
 }
 
 /// `PhabricatorPolicyEditController`'s dialog with "None of these policy
-/// rules have any effect.", as the page `willSendResponse()` makes of it
-/// (the Policy crumb, a `span`): the rule editor's root (its ID made
-/// first) around the error, the rules' table and the default action, and
+/// rules have any effect.", to a workflow request (PHP's JSON): the rule
+/// editor's root (its ID made first) around the error, the rules' table and the default action, and
 /// the `policy-rule-editor` behavior with the posted rules (their values
 /// for display: none).
-async fn error_dialog_page<S: WebState>(
+async fn error_dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &HeaderMap,
+    request: &LoginRequest,
     shown: Shown<'_>,
 ) -> Result<Response, PageError> {
     use crate::diff_html::escape;
     use crate::phui::form::Control;
     use crate::phui::views::{Dialog, LazyHtml};
-    use crate::phui::{Attrs, Resources, div, javelin_tag};
+    use crate::phui::{Attrs, div, javelin_tag};
 
-    let mut resources = Resources::new(0);
+    let mut resources = crate::workflow::resources(state, viewer, request).await?;
     let root_id = resources.unique_id();
     let errors = crate::phui::layout::info_errors(
         &mut resources,
@@ -327,16 +326,7 @@ async fn error_dialog_page<S: WebState>(
         cancel_text: "Cancel".to_owned(),
         ..Dialog::default()
     };
-    let controller = crate::system::policy::controller();
-    crate::revision_edit_page::application_dialog_page_in(
-        state,
-        viewer,
-        headers,
-        (resources, &dialog),
-        (controller.application, controller.crumbs),
-        None,
-    )
-    .await
+    crate::workflow::dialog_in(state, viewer, request, resources, &dialog)
 }
 
 /// `GET|POST /policy/edit/<kind>/<target>/[<phid>/]`.
@@ -387,9 +377,9 @@ async fn edit<S: WebState>(
     if has_no_effect(&given, &rules) {
         // "None of these policy rules have any effect.": PHP's dialog
         // again, nothing written.
-        if is_workflow
-            || crate::style::Style::from_headers(&headers) != crate::style::Style::Phabricator
-        {
+        if !is_workflow {
+            // As a page, PHP's dialog fails ("Attempting to add more
+            // metadata after metadata has been locked").
             return Err(PageError::Fallback("edits PHP refuses"));
         }
         let title = dialog_title(request.str("capability"))?;
@@ -399,7 +389,7 @@ async fn edit<S: WebState>(
             given: &given,
             default: &default,
         };
-        return error_dialog_page(state, viewer, &headers, shown).await;
+        return error_dialog(state, viewer, &request, shown).await;
     }
     // PHP walks the rules in order, and throws on the first invalid
     // action (an exception it doesn't handle), then on an unknown class.

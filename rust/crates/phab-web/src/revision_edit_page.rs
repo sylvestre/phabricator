@@ -583,6 +583,14 @@ async fn render_with<S: WebState>(
     let application_menu = crate::revision_list::application_menu(state, viewer).await?;
 
     let mut resources = Resources::new(0);
+    if excluded.contains(&"core:edit-policy") && edit_policy.starts_with("PHID-PLCY-") {
+        // `rejectObject()`'s explanation of a custom edit policy the
+        // viewer would lose, made while validating and thrown away: the
+        // viewer still sees the object, so its details and the rules of
+        // the object's own edit policy were drawn.
+        resources.require("phui-policy-section-view-css");
+        resources.require("policy-transaction-detail-css");
+    }
     let id = revision.id;
     // `buildEditFormActionButton()`, before the form.
     let configure = Button {
