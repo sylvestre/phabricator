@@ -142,10 +142,28 @@ impl RevisionQuery {
     ) -> Result<Self, PageError> {
         let saved = SavedQuery::load(state, viewer, ENGINE_CLASS, key).await?;
         saved.only(&PARAMETERS)?;
-        Self::from_parameters(key, &saved.parameters)
+        Self::from_parameters(key, &saved.parameters, false)
     }
 
-    fn from_parameters(key: &str, parameters: &Map<String, Value>) -> Result<Self, PageError> {
+    /// The saved query `key` for its search form only, which shows an
+    /// empty order (the form's own value) as no order.
+    pub(crate) async fn load_for_form<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        key: &str,
+    ) -> Result<Self, PageError> {
+        let saved = SavedQuery::load(state, viewer, ENGINE_CLASS, key).await?;
+        saved.only(&PARAMETERS)?;
+        Self::from_parameters(key, &saved.parameters, true)
+    }
+
+    /// The query of `parameters`; with `form`, for its form only, an empty
+    /// order is kept.
+    fn from_parameters(
+        key: &str,
+        parameters: &Map<String, Value>,
+        form: bool,
+    ) -> Result<Self, PageError> {
         let unusual = || PageError::Fallback("unusual saved query parameters");
         let get = |name: &str| parameters.get(name).filter(|value| !value.is_null());
         let mut tokens = Vec::new();
@@ -196,7 +214,7 @@ impl RevisionQuery {
         let order = text("order")?;
         if order
             .as_deref()
-            .is_some_and(|order| !ORDERS.contains(&order))
+            .is_some_and(|order| !ORDERS.contains(&order) && !(form && order.is_empty()))
         {
             return Err(PageError::Fallback("orders Rust doesn't run"));
         }
@@ -598,7 +616,7 @@ pub(crate) async fn post<S: WebState>(
             return Err(PageError::Fallback("writes on a read-only install"));
         }
         // What Rust runs and shows like PHP, before saving.
-        RevisionQuery::from_parameters("", &parameters)?;
+        RevisionQuery::from_parameters("", &parameters, true)?;
         let key = crate::saved_query_store::save(
             state.database(),
             ENGINE_CLASS,
@@ -707,6 +725,7 @@ mod tests {
                 "order": "updated",
                 "bucket": "none",
             })),
+            false,
         );
         let constraints = query
             .as_ref()
@@ -730,11 +749,12 @@ mod tests {
             json!({"createdStart": "7 days ago"}),
             json!({"query": "crash"}),
             json!({"order": "relevance"}),
+            json!({"order": ""}),
             json!({"bucket": "action"}),
             json!({"ids": [1]}),
         ] {
             assert!(
-                RevisionQuery::from_parameters("k", &map(parameters.clone())).is_err(),
+                RevisionQuery::from_parameters("k", &map(parameters.clone()), false).is_err(),
                 "{parameters}"
             );
         }

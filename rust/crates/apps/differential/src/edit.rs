@@ -582,14 +582,13 @@ fn wanted(
                     wanted.empty_comment = true;
                     continue;
                 }
-                // The edit form's comment of whitespace has no effect either
-                // (`isEmptyComment()` trims it), and implies the CC as
-                // any comment transaction does.
-                if *source == Source::EditForm && !is_new && is_empty_comment(text) {
+                if *source == Source::EditForm && !is_new && text.is_empty() {
                     wanted.form_comment = true;
                     continue;
                 }
-                if is_empty_comment(text) {
+                // The edit form's comment of whitespace is saved as any
+                // comment is.
+                if is_empty_comment(text) && !(*source == Source::EditForm && !is_new) {
                     return Err(MethodError::Unsupported("empty comments"));
                 }
                 wanted.comment = Some(text.clone());

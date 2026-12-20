@@ -856,7 +856,7 @@ pub(crate) async fn render_advanced_saved<S: WebState>(
     key: &str,
 ) -> Result<Response, PageError> {
     ENGINE.check(state, viewer, None, None).await?;
-    let saved = RevisionQuery::load(state, viewer, key).await?;
+    let saved = RevisionQuery::load_for_form(state, viewer, key).await?;
     let controls = saved_controls(state, viewer, &saved, false).await?;
     render_results(
         state,
