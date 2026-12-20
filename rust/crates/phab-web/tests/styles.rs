@@ -741,6 +741,80 @@ async fn error_pages_of_forms_and_workflows_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// The fields of the revision edit form for D1 as it is, with `changes`.
+fn revision_form<'a>(token: &'a str, changes: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut fields = vec![
+        ("__form__", "1"),
+        ("__csrf__", token),
+        ("editEngine", "true"),
+        ("title", "One <b>"),
+        ("author[0]", ALICE_PHID),
+        ("summary", ""),
+        ("summary_metadata", "{}"),
+        ("testPlan", "Ran it."),
+        ("testPlan_metadata", "{}"),
+        ("reviewers[0]", BOB_PHID),
+        ("reviewers.initial[]", BOB_PHID),
+        ("policy.view", "users"),
+        ("policy.edit", "users"),
+    ];
+    for &(key, value) in changes {
+        match fields.iter_mut().find(|(known, _)| *known == key) {
+            Some(field) => field.1 = value,
+            None => fields.push((key, value)),
+        }
+    }
+    fields
+}
+
+#[tokio::test]
+async fn revision_form_errors_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET testPlan = 'Ran it.' \
+             WHERE id = 1",
+        )
+        .await;
+    let token = alice_csrf_token(&test_db).await;
+    let path = "/differential/revision/edit/1/";
+    // Both errors, in the order PHP validates their types (the summary's,
+    // then the title's), their fields marked, the posted values kept.
+    let form = revision_form(&token, &[("title", ""), ("summary", "Reviewers: bob")]);
+    let response = post(&test_db, path, &form, None).await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    assert_eq!(response.headers()["x-phab-style"], "phabricator");
+    let page = text(response).await;
+    let summary = page
+        .find("The value you have entered in &quot;Summary&quot; can not be parsed")
+        .expect(&page);
+    let title = page.find("Revisions must have a title.").unwrap();
+    assert!(summary < title);
+    for expected in [
+        r#"<span class="aphront-form-error">Required</span>"#,
+        r#"<span class="aphront-form-error">Invalid</span>"#,
+        "Reviewers: bob</textarea>",
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    // A policy which doesn't exist excludes Alice: no one could see the
+    // revision but its author, and she is it, so PHP explains.
+    let form = revision_form(&token, &[("policy.edit", "PHID-PLCY-nope")]);
+    let response = post(&test_db, path, &form, None).await;
+    assert_eq!(fallback_reason(&response), "policies which don't exist");
+    // A post without `editEngine` shows the form as it is.
+    let form = revision_form(&token, &[("title", "Changed")]);
+    let form: Vec<_> = form.into_iter().filter(|(key, _)| *key != "editEngine").collect();
+    let response = post(&test_db, path, &form, None).await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    let page = text(response).await;
+    assert!(!page.contains(">Invalid<"), "{page}");
+    assert!(page.contains(r#"name="title" value="One &lt;b&gt;""#), "{page}");
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn the_revision_list_renders_in_both_styles() {
     let Some(test_db) = setup().await else {

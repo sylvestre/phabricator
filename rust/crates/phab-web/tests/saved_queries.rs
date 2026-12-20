@@ -777,16 +777,53 @@ async fn the_revision_search_form_saves_its_query() {
         .await,
         [format!("{parameters} {NOW} {NOW}")]
     );
+    // A fulltext query, a username (its user's PHID, after the PHIDs),
+    // an alias and a function are saved as PHP's search fields read them.
+    let pairs = [
+        ("query", "crash"),
+        ("subscribers[]", "alice"),
+        ("subscribers[]", "PHID-PROJ-1"),
+        ("reviewers[]", "members(PHID-PROJ-1)"),
+        ("authorPHIDs[]", "nobody"),
+    ];
+    let response = post_phabricator_style(&test_db, "/differential/query/all/", &pairs).await;
+    assert_eq!(response.status(), StatusCode::FOUND, "{response:?}");
+    let location = response.headers()[header::LOCATION].to_str().unwrap();
+    let key = location
+        .trim_start_matches("http://phabricator.test/differential/query/")
+        .trim_end_matches("/#R");
+    assert_eq!(
+        rows(
+            &test_db,
+            &format!(
+                "SELECT parameters FROM `{{ns}}_search`.search_savedquery \
+                 WHERE queryKey = '{key}'"
+            ),
+        )
+        .await,
+        ["{\"responsiblePHIDs\":[],\"authorPHIDs\":[],\
+          \"reviewerPHIDs\":[\"members(PHID-PROJ-1)\"],\"repositoryPHIDs\":[],\
+          \"statuses\":[],\"createdStart\":null,\"createdEnd\":null,\
+          \"modifiedStart\":null,\"modifiedEnd\":null,\"affectedPaths\":[],\
+          \"query\":\"crash\",\"ids\":[],\"phids\":[],\
+          \"subscriberPHIDs\":[\"PHID-PROJ-1\",\"PHID-USER-alice\"],\
+          \"projectPHIDs\":[],\"order\":null,\"bucket\":null}"]
+    );
     for (path, pairs, reason) in [
         (
             "/differential/",
-            &[("query", "crash")][..],
-            "fulltext search queries",
+            &[("projectPHIDs[]", "some-slug")][..],
+            "search tokens Rust doesn't evaluate",
         ),
         (
             "/differential/query/all/",
-            &[("authorPHIDs[]", "alice")][..],
+            &[("authorPHIDs[]", "alice"), ("authorPHIDs[]", "bob")][..],
             "search tokens Rust doesn't evaluate",
+        ),
+        (
+            "/differential/query/all/",
+            &[("authorPHIDs", "alice")][..],
+            "search form parameters Rust doesn't read",
         ),
         ("/differential/query/edit/", &[][..], "the query editor"),
     ] {
