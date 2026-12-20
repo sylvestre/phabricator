@@ -12,5 +12,7 @@
   {"name": "web: alice saves an invalid action (left to PHP: PHP's exception)", "path": "/policy/edit/type/DREV/", "fields": {"rules": [{"action": "maybe", "rule": "PhabricatorUsersPolicyRule", "value": ["{@alice}"]}], "default": "deny"}},
   {"name": "web: alice picks a project (left to PHP)", "path": "/policy/edit/type/DREV/select:project/", "fields": {"projectPHIDs[]": "PHID-PROJ-ny4vv46ou3q6czrebiig"}},
   {"name": "web: alice saves a repository policy (left to PHP)", "path": "/policy/edit/type/REPO/", "fields": {"rules": [{"action": "allow", "rule": "PhabricatorUsersPolicyRule", "value": ["{@alice}", "{@admin}"]}], "default": "deny"}},
-  {"name": "web: alice saves a policy for D4, which she can't see", "path": "/policy/edit/object/{D4}/", "fields": {"rules": [{"action": "allow", "rule": "PhabricatorUsersPolicyRule", "value": ["{@alice}", "{@admin}"]}], "default": "deny"}}
+  {"name": "web: alice saves a policy for D4, which she can't see", "path": "/policy/edit/object/{D4}/", "fields": {"rules": [{"action": "allow", "rule": "PhabricatorUsersPolicyRule", "value": ["{@alice}", "{@admin}"]}], "default": "deny"}},
+  {"name": "web: alice saves no rule (the dialog's error)", "path": "/policy/edit/type/DREV/", "fields": {"rules": [], "default": "deny"}},
+  {"name": "web: alice saves an empty project rule for the view policy (the dialog's error)", "path": "/policy/edit/type/DREV/", "fields": {"rules": [{"action": "deny", "rule": "PhabricatorProjectsPolicyRule", "value": []}, {"action": "allow", "rule": "PhabricatorProjectsAllPolicyRule", "value": []}], "default": "allow", "capability": "view"}}
 ]

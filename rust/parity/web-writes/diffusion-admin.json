@@ -29,5 +29,7 @@
   {"name": "web: admin creates an empty URI of R2 (the form again, PHP's error)", "path": "/diffusion/2/uri/edit/", "fields": {"editEngine": "true", "uri": "", "io": "default", "display": "default"}},
   {"name": "web: admin creates a URI of R2 with an unknown display type (the form again)", "path": "/diffusion/2/uri/edit/", "fields": {"editEngine": "true", "uri": "https://example.com/x.git", "io": "default", "display": "sometimes"}},
   {"name": "web: admin creates a URI of rFAB through its short name", "path": "/source/fabrique-contract/uri/edit/", "fields": {"editEngine": "true", "uri": "ssh://git@example.com/fab.git", "io": "none", "display": "always"}},
-  {"name": "web: admin creates a URI of the Mercurial rVCT (left to PHP)", "path": "/source/vct/uri/edit/", "fields": {"editEngine": "true", "uri": "https://hg.example.com/vct", "io": "default", "display": "default"}}
+  {"name": "web: admin creates a URI of the Mercurial rVCT (left to PHP)", "path": "/source/vct/uri/edit/", "fields": {"editEngine": "true", "uri": "https://hg.example.com/vct", "io": "default", "display": "default"}},
+  {"name": "web: admin disables the publishing of R2 from a workflow", "path": "/diffusion/2/edit/publish/", "fields": {"__ajax__": "true", "__wflow__": "true"}},
+  {"name": "web: admin schedules an update of R2 from a workflow", "path": "/diffusion/2/edit/update/", "fields": {"__ajax__": "true", "__wflow__": "true"}}
 ]
