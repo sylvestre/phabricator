@@ -1,0 +1,19 @@
+[
+ {
+  "name": "web: admin saves Herald's policies unchanged (left to PHP)",
+  "path": "/applications/edit/PhabricatorHeraldApplication/",
+  "fields": {
+   "policy:view": "users",
+   "policy:edit": "admin",
+   "policy:herald.global": "admin",
+   "policy:herald.webhooks": "admin"
+  }
+ },
+ {
+  "name": "web: admin saves an application which doesn't exist (404)",
+  "path": "/applications/edit/PhabricatorNoSuchApplication/",
+  "fields": {
+   "policy:view": "users"
+  }
+ }
+]

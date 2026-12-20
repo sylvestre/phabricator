@@ -1,0 +1,72 @@
+[
+ {
+  "name": "web: admin chooses the default picture of rVCT",
+  "path": "/diffusion/picture/1/",
+  "fields": {
+   "phid": "PHID-VOID-00000000000000000000"
+  },
+  "sql": [
+   "UPDATE phabricator_repository.repository SET profileImagePHID = 'PHID-FILE-parityrepopicture00' WHERE id IN (1, 2)"
+  ]
+ },
+ {
+  "name": "web: admin chooses the default picture of R2 (by ID)",
+  "path": "/diffusion/picture/2/",
+  "fields": {
+   "phid": "PHID-VOID-00000000000000000000"
+  },
+  "sql": [
+   "UPDATE phabricator_repository.repository SET profileImagePHID = 'PHID-FILE-parityrepopicture00' WHERE id IN (1, 2)"
+  ]
+ },
+ {
+  "name": "web: admin chooses the default picture of a repository without a picture",
+  "path": "/diffusion/picture/3/",
+  "fields": {
+   "phid": "PHID-VOID-00000000000000000000"
+  }
+ },
+ {
+  "name": "web: admin chooses the default picture of a repository which doesn't exist (404)",
+  "path": "/diffusion/picture/99/",
+  "fields": {
+   "phid": "PHID-VOID-00000000000000000000"
+  }
+ },
+ {
+  "name": "web: admin chooses a file as the picture (left to PHP)",
+  "path": "/diffusion/picture/1/",
+  "fields": {
+   "phid": "PHID-FILE-parityrepopicture00"
+  }
+ },
+ {
+  "name": "web: admin posts the picture form without a choice (left to PHP)",
+  "path": "/diffusion/picture/1/",
+  "fields": {}
+ },
+ {
+  "name": "web: admin chooses the default picture with a bad CSRF token",
+  "path": "/diffusion/picture/1/",
+  "fields": {
+   "phid": "PHID-VOID-00000000000000000000",
+   "__csrf__": "nope"
+  },
+  "sql": [
+   "UPDATE phabricator_repository.repository SET profileImagePHID = 'PHID-FILE-parityrepopicture00' WHERE id IN (1, 2)"
+  ]
+ },
+ {
+  "name": "web: admin posts the picture form without __form__ (left to PHP)",
+  "path": "/diffusion/picture/1/",
+  "fields": {
+   "phid": "PHID-VOID-00000000000000000000"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "UPDATE phabricator_repository.repository SET profileImagePHID = 'PHID-FILE-parityrepopicture00' WHERE id IN (1, 2)"
+  ]
+ }
+]

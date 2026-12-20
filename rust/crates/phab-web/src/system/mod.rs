@@ -6,6 +6,7 @@
 //! navigation, sections of properties, tables or lists, and a side column
 //! of actions, which link to PHP's forms. Every write stays with PHP.
 
+mod application_edit;
 mod application_page;
 pub(crate) mod applications;
 mod auth_admin;
@@ -305,6 +306,7 @@ fn auth_admin_routes<S: WebState>() -> Router<Arc<S>> {
 }
 
 /// The routes of these pages.
+#[expect(clippy::too_many_lines, reason = "one route per PHP route")]
 pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
     Router::new()
         .merge(token_routes())
@@ -319,6 +321,18 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         .route(
             "/applications/view/{class}/",
             read_only(applications::view::<S>),
+        )
+        .route(
+            "/applications/edit/{class}/",
+            routing::any(application_edit::edit::<S>),
+        )
+        .route(
+            "/applications/panel/{class}/{panel}/",
+            read_only(application_edit::panel::<S>),
+        )
+        .route(
+            "/applications/panel/{class}/{panel}/{*path}",
+            read_only(application_edit::panel::<S>),
         )
         .route("/config/", read_only(config::console::<S>))
         .route("/config/settings/", read_only(config::settings::<S>))

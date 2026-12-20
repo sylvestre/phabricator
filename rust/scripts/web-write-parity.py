@@ -148,8 +148,17 @@ REGISTRATION_KEY = re.compile(r'(registrationKey\\*":\\*")[0-9a-f]{40}')
 ACCOUNT_SECRET = re.compile(r"^(\(\d+,_binary '[^']*',[^,]*,'[^']*','[^']*',)'[a-z0-9]{32}'")
 
 
+# A new user's conduit certificate (255 random characters) and account
+# secret (64), which `PhabricatorUser::save()` makes up (`/people/new/`).
+USER_CERTIFICATE = re.compile(r"'[a-z2-7]{255}'")
+USER_SECRET = re.compile(r"'[a-z2-7]{64}'")
+
+
 def settings_values(table, values):
     """Normalizes what a run of the settings actions makes up."""
+    if table == "phabricator_user.user":
+        values = USER_CERTIFICATE.sub("'<certificate>'", values)
+        return USER_SECRET.sub("'<account secret>'", values)
     if table == "phabricator_user.user_externalaccount":
         values = ACCOUNT_SECRET.sub(r"\1'<account secret>'", values)
         return REGISTRATION_KEY.sub(r"\1<registration key>", values)

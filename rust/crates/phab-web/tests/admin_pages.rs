@@ -420,3 +420,46 @@ async fn mail_renders_in_the_phabricator_style() {
     }
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn creating_users_and_application_policies_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    assert_page(
+        &test_db,
+        "/people/create/",
+        ROOT,
+        &["Account Type", r#"value="bot""#, r#"value="list""#],
+    )
+    .await;
+    assert_page(&test_db, "/people/new/bot/", ROOT, &["Create New Bot"]).await;
+    for path in ["/people/create/", "/people/new/bot/"] {
+        let response = get(&test_db, path, ALICE).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    let response = get(&test_db, "/people/new/bogus/", ROOT).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_page(
+        &test_db,
+        "/applications/edit/PhabricatorHeraldApplication/",
+        ROOT,
+        &["Edit Policies: Herald", "Save Policies"],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/applications/edit/PhabricatorNoSuchApplication/",
+        ROOT,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = get(
+        &test_db,
+        "/applications/panel/PhabricatorHeraldApplication/storage/",
+        ROOT,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    test_db.drop_databases().await;
+}

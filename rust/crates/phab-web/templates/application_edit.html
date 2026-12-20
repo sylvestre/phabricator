@@ -1,0 +1,34 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="settings-header">
+  <h1>{{ title }}</h1>
+</header>
+<form class="settings-form" method="post" action="{{ action }}">
+  {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+  <input type="hidden" name="__form__" value="1">
+  {%- for field in fields %}
+  <div class="settings-field">
+    {%- if let Some(fixed) = field.fixed %}
+    <span class="label">{{ field.label }}</span>
+    <span>{{ fixed }}</span>
+    {%- else %}
+    <label for="{{ field.name }}">{{ field.label }}</label>
+    <select id="{{ field.name }}" name="{{ field.name }}">
+      {%- for (group, options) in field.groups %}
+      <optgroup label="{{ group }}">
+        {%- for option in options %}
+        <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+        {%- endfor %}
+      </optgroup>
+      {%- endfor %}
+    </select>
+    {%- endif %}
+    {%- if let Some(caption) = field.caption %}
+    <p class="muted">{{ caption|safe }}</p>
+    {%- endif %}
+  </div>
+  {%- endfor %}
+  <button type="submit">Save Policies</button>
+  <a href="{{ cancel }}">Cancel</a>
+</form>
+{% endblock %}

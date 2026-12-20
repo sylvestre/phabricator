@@ -1,0 +1,152 @@
+[
+ {
+  "name": "web: admin picks the bot account type (redirect)",
+  "path": "/people/create/",
+  "fields": {
+   "type": "bot"
+  }
+ },
+ {
+  "name": "web: admin picks the standard account type (redirect)",
+  "path": "/people/create/",
+  "fields": {
+   "type": "standard"
+  }
+ },
+ {
+  "name": "web: admin picks an unknown account type (the form again)",
+  "path": "/people/create/",
+  "fields": {
+   "type": "robot"
+  }
+ },
+ {
+  "name": "web: admin posts the account type choice without a type",
+  "path": "/people/create/",
+  "fields": {}
+ },
+ {
+  "name": "web: admin creates a bot",
+  "path": "/people/new/bot/",
+  "fields": {
+   "username": "parity-bot",
+   "realname": "Parity Bot",
+   "email": "parity-bot@example.com"
+  }
+ },
+ {
+  "name": "web: admin creates a mailing list",
+  "path": "/people/new/list/",
+  "fields": {
+   "username": "parity-list",
+   "realname": "Parity List",
+   "email": "parity-list@example.com"
+  }
+ },
+ {
+  "name": "web: admin creates a standard user without the welcome mail",
+  "path": "/people/new/standard/",
+  "fields": {
+   "username": "parity-user",
+   "realname": "Parity User",
+   "email": "parity-user@example.com"
+  }
+ },
+ {
+  "name": "web: admin creates a standard user with the welcome mail (left to PHP)",
+  "path": "/people/new/standard/",
+  "fields": {
+   "username": "parity-user",
+   "realname": "Parity User",
+   "email": "parity-user@example.com",
+   "welcome": "1"
+  }
+ },
+ {
+  "name": "web: admin creates a bot without a real name",
+  "path": "/people/new/bot/",
+  "fields": {
+   "username": "parity-bot2",
+   "realname": "",
+   "email": "parity-bot2@example.com"
+  }
+ },
+ {
+  "name": "web: admin posts an empty bot form",
+  "path": "/people/new/bot/",
+  "fields": {}
+ },
+ {
+  "name": "web: admin posts an empty standard form (welcome unchecked)",
+  "path": "/people/new/standard/",
+  "fields": {
+   "username": "",
+   "realname": "",
+   "email": ""
+  }
+ },
+ {
+  "name": "web: admin creates a bot with an invalid address and username",
+  "path": "/people/new/bot/",
+  "fields": {
+   "username": "bad name.",
+   "realname": "Bad",
+   "email": "not-an-address"
+  }
+ },
+ {
+  "name": "web: admin creates a bot named like alice (duplicate)",
+  "path": "/people/new/bot/",
+  "fields": {
+   "username": "alice",
+   "realname": "Alice Again",
+   "email": "alice-again@example.com"
+  }
+ },
+ {
+  "name": "web: admin creates a bot named like ALICE with alice's address (duplicates)",
+  "path": "/people/new/bot/",
+  "fields": {
+   "username": "ALICE",
+   "realname": "Alice Again",
+   "email": "alice@example.com"
+  }
+ },
+ {
+  "name": "web: admin creates a bot with alice's address (left to PHP)",
+  "path": "/people/new/bot/",
+  "fields": {
+   "username": "parity-bot3",
+   "realname": "Parity Bot",
+   "email": "alice@example.com"
+  }
+ },
+ {
+  "name": "web: admin creates a list with a bad CSRF token",
+  "path": "/people/new/list/",
+  "fields": {
+   "username": "parity-list2",
+   "realname": "Parity List",
+   "email": "parity-list2@example.com",
+   "__csrf__": "nope"
+  }
+ },
+ {
+  "name": "web: admin posts to an unknown account type (404)",
+  "path": "/people/new/robot/",
+  "fields": {
+   "username": "parity-bot4",
+   "realname": "Parity Bot",
+   "email": "parity-bot4@example.com"
+  }
+ },
+ {
+  "name": "web: admin creates a bot whose real name has accents",
+  "path": "/people/new/bot/",
+  "fields": {
+   "username": "parity-bot5",
+   "realname": "Bötchen Été",
+   "email": "parity-bot5@example.com"
+  }
+ }
+]

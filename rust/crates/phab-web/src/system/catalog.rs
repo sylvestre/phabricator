@@ -13,6 +13,9 @@ pub(crate) struct CustomCapability {
     pub(crate) label: Option<String>,
     pub(crate) default: String,
     pub(crate) editable: bool,
+    /// The caption of its policy control, as HTML.
+    #[serde(default)]
+    pub(crate) caption: Option<String>,
 }
 
 /// A help article of an application.

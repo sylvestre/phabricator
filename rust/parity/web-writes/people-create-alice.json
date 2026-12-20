@@ -1,0 +1,26 @@
+[
+ {
+  "name": "web: alice picks the bot account type (403)",
+  "path": "/people/create/",
+  "fields": {
+   "type": "bot"
+  }
+ },
+ {
+  "name": "web: alice creates a bot (403)",
+  "path": "/people/new/bot/",
+  "fields": {
+   "username": "parity-bot",
+   "realname": "Parity Bot",
+   "email": "parity-bot@example.com"
+  }
+ },
+ {
+  "name": "web: alice saves Differential's policies (policy exception)",
+  "path": "/applications/edit/PhabricatorDifferentialApplication/",
+  "fields": {
+   "policy:view": "users",
+   "policy:edit": "admin"
+  }
+ }
+]

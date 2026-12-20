@@ -31,6 +31,14 @@ pub(super) const APPLICATIONS: Application = Application {
     help: &[],
 };
 
+/// Applications as the chrome of its dialogs' pages, whose titles name
+/// no application.
+pub(super) const APPLICATIONS_DIALOG: Application = Application {
+    name: "",
+    glyph: "",
+    ..APPLICATIONS
+};
+
 /// `PhabricatorAppSearchEngine`.
 pub(super) const APPLICATION_ENGINE: Engine = Engine {
     class: "PhabricatorAppSearchEngine",

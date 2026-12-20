@@ -195,6 +195,7 @@ fn application_name(application: &Application) -> &'static str {
         "PhabricatorAuthApplication" => "Auth",
         "PhabricatorSpacesApplication" => "Spaces",
         "PhabricatorMetaMTAApplication" => "Mail",
+        "PhabricatorApplicationsApplication" => "Applications",
         _ => application.name,
     }
 }

@@ -8,11 +8,11 @@ use crate::state::WebState;
 use crate::{
     actions, assets, changeset_view, comment_edit, dashboards, datasource, diff_create, diff_page,
     diffusion, edit_engines, feed, files, flags, harbormaster, herald, hovercard, inline_edit,
-    login, mute, notification_panel, notifications, opt_in, people, people_admin, people_lists,
-    people_logs, policy_edit, preview, profile_menu, project_edit, project_manage, project_members,
-    projects, queue, relationships, review_helper, revision, revision_edit, revision_pages,
-    saved_queries, settings, style, subscriptions, timeline_ajax, transactions, typeahead,
-    web_edit,
+    login, mute, notification_panel, notifications, opt_in, people, people_admin, people_create,
+    people_lists, people_logs, policy_edit, preview, profile_menu, project_edit, project_manage,
+    project_members, projects, queue, relationships, review_helper, revision, revision_edit,
+    revision_pages, saved_queries, settings, style, subscriptions, timeline_ajax, transactions,
+    typeahead, web_edit,
 };
 
 /// The login, registration and account linking pages (W7).
@@ -835,6 +835,7 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .merge(project_edit::routes::<S>())
         .merge(project_members::routes::<S>())
         .merge(people_admin::routes::<S>())
+        .merge(people_create::routes::<S>())
         .merge(dashboards::edit_routes::<S>())
         .merge(people_and_activity::<S>())
         .merge(menu_routes::<S>())
