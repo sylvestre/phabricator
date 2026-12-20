@@ -6083,3 +6083,61 @@ Verification (fresh copies `fab60`–`fab64` of `/tmp/parity-dumps/cebu-20261216
 - `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -D
   warnings`, `test-nginx-routing.sh` (0 failures); tests with MySQL of `phab-web`,
   `phab-app-differential`, `phab-app-policy`: 656, 230 and 5 passed, 0 failed.
+
+## 2026-12-20: Conduit writes with mentions and custom fields (branch `wip/conduit-features`)
+
+Conduit writes that Rust left to PHP (`MethodError::Unsupported`), now written by Rust with the
+rows PHP writes:
+
+- Comments with mentions or commit references. Revision comments that mention commits of
+  Mercurial repositories, commits that don't publish yet (the commit's inverse edge, with a
+  publish task that sends no mail and publishes no story, like `shouldPublishRepositoryActivity()`),
+  and revisions and commits together (revisions first in the `core:edge` value, as the remarkup
+  engine collects them). Commit comments (`diffusion.commit.edit`, Git and Mercurial) that mention
+  users: mentioned users who can see the commit are subscribed before the actor
+  (`buildSubscribeTransaction()`, then `applyImplicitCC()`), and the `mention` mail stamp is
+  set. `phab_conduit::remarkup` (new) holds the engine configuration and `is_inert()`, shared by
+  differential, diffusion and project.
+- Custom fields. Project descriptions (`project.edit`, `description`: a `core:customfield`
+  transaction, `project_customfieldstorage`), user titles (`user.edit`, `title`), text panel
+  texts (`dashboard.panel.edit`, `text`). Unknown project transaction types answer PHP's error.
+- Others. Project members by username (case-insensitive) and unknown user PHIDs through Conduit
+  (PHP's edge editor doesn't check them), build plan creation (`harbormaster.buildplan.edit`
+  with only a name, after "Can Create Plans") and empty plan names, empty titles of existing
+  revisions, revision edits and `differential.createcomment` without transactions (saved after
+  `CAN_EDIT`), and a title set to its current value, which leaves the user profile alone.
+
+Still with PHP, and why:
+
+- Subversion commits, and Mercurial/Subversion diffs and coverage (out of scope).
+- Remarkup that mentions objects or attaches files in descriptions, panel texts and repository
+  descriptions (the inverse edges of other applications), mentions together with an explicit
+  subscriber edit on commits, mentions of inactive users, commits with audits referenced from
+  revisions.
+- Unknown usernames as members, titles that aren't strings, new build plans without a name or
+  with other transactions, query panel texts.
+- Errors Rust doesn't reproduce: failing Git commands, `looksoon` of a string, raw diff errors,
+  partial `user.disable`, mozphab floats and files.
+
+Verification (fresh copies of `/tmp/parity-dumps/cebu-20261216.sql`):
+
+- `parity-all.sh --only '^writes/'`: before (fresh `fab70`, branch point `7f0229117f`) 958 / 47 / 0
+  on the 1005 scenarios of `rust-port`; after (fresh `fab70`, this branch) 979 / 26 / 0 on those
+  same scenarios, and 1012 / 36 / 0 with the 43 new scenarios (1048, verdicts == scenarios). New
+  scenarios in `projects`, `conduit2`, `commits`, `commit-edit`, `fields`, `no-effect`,
+  `legacy-alice`, `users-admin` and `users-alice`.
+- Touched web-writes corpora
+  (`web-writes/(comments|commit-edit|revision-edit|differential-comment|harbormaster|project|people|dashboard|no-effect|fallbacks)*`,
+  fresh `fab71`, 33 corpora): 477 / 94 / 0 (571 scenarios, verdicts == scenarios). Corpora that
+  `wip/policy-tail` didn't change give the counts of the `fabrique-20261220.2` run; the five it
+  changed (`fallbacks`, `harbormaster-edit-forms`, `projects-alice`, `revision-edit-policies*`)
+  give the counts of this branch point (for example harbormaster-edit-forms 41 / 6).
+- Tests with MySQL of the touched crates (`phab-conduit`, `phab-app-project`,
+  `phab-app-harbormaster`, `phab-app-people`, `phab-app-dashboard`, `phab-app-diffusion`,
+  `phab-app-differential`): all passed. New tests: project
+  `writes_descriptions_and_members_by_username_like_php`, harbormaster
+  `creates_plans_and_empties_names`, people `edits_titles_like_php`, dashboard
+  `edits_the_text_of_text_panels`, diffusion `subscribes_mentioned_users`, differential
+  `references_revisions_and_unpublished_commits`. `cargo +nightly fmt --check`,
+  `cargo clippy --workspace --all-targets --all-features -- -D warnings` and
+  `test-nginx-routing.sh` clean.

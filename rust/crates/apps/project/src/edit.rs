@@ -46,13 +46,37 @@ const PORTED_TYPES: &[&str] = &[
     "members.add",
     "members.remove",
     "members.set",
+    "description",
+];
+
+/// The edit types of `PhabricatorProjectEditEngine`, new projects or not,
+/// without project custom fields (`check_environment()`).
+const VALID_TYPES: &[&str] = &[
+    "parent",
+    "milestone",
+    "space",
+    "name",
+    "description",
+    "icon",
+    "color",
+    "slugs",
+    "members.add",
+    "members.remove",
+    "members.set",
+    "view",
+    "edit",
+    "join",
+    "subtype",
 ];
 
 /// The transactions of the request, as `getConduitTransactions()` reads
-/// them once the project is loaded: every type first (unknown ones are
-/// left to PHP, whose list of valid types depends on the project), then
-/// each value in order, with the parameter types' errors.
-fn changes(raw: &[RawTransaction]) -> Result<Vec<Change>, MethodError> {
+/// them once the project is loaded: every type first (unknown ones get
+/// PHP's error when no custom field changes the list), then each value in
+/// order, with the parameter types' errors.
+fn changes(raw: &[RawTransaction], custom_fields: bool) -> Result<Vec<Change>, MethodError> {
+    if !custom_fields {
+        edit::check_types(raw, VALID_TYPES)?;
+    }
     if raw
         .iter()
         .any(|xaction| !PORTED_TYPES.contains(&xaction.kind.as_str()))
@@ -61,23 +85,18 @@ fn changes(raw: &[RawTransaction]) -> Result<Vec<Change>, MethodError> {
     }
     let mut changes = Vec::new();
     for RawTransaction { kind, value } in raw {
-        let members = |operation| {
-            let phids = strings(value)?;
-            // `ConduitUserListParameterType` resolves usernames, and
-            // refuses unknown ones, in order.
-            if phids
-                .iter()
-                .any(|phid| Phid::new(phid.as_str()).phid_type() == PhidType::UNKNOWN)
-            {
-                return Err(unsupported("members which are not users"));
-            }
-            Ok(Change::Members(operation, phids))
+        // `ConduitUserListParameterType` resolves usernames afterwards
+        // ([`resolve_usernames()`]).
+        let members = |operation| -> Result<Change, MethodError> {
+            Ok(Change::Members(operation, strings(value)?))
         };
         let change = match kind.as_str() {
             "name" => Change::Name(edit::string(kind, value)?),
             "icon" => Change::Icon(edit::string(kind, value)?),
             "color" => Change::Color(edit::string(kind, value)?),
             "slugs" => Change::Slugs(strings(value)?),
+            // The custom field's `ConduitStringParameterType`.
+            "description" => Change::Description(edit::string(kind, value)?),
             "members.add" => members(Operation::Add)?,
             "members.remove" => members(Operation::Remove)?,
             _ => members(Operation::Set)?,
@@ -85,6 +104,49 @@ fn changes(raw: &[RawTransaction]) -> Result<Vec<Change>, MethodError> {
         changes.push(change);
     }
     Ok(changes)
+}
+
+/// `PhabricatorUserPHIDResolver::resolvePHIDs()` of the members: what is
+/// not a PHID is a username (`@<name>`, `loadNamedObjects()`: without
+/// case), replaced by its user's PHID. Usernames no user has stay as they
+/// are for PHP, whose edge editor then refuses them: left to PHP.
+async fn resolve_usernames(
+    request: &ApiRequest<'_>,
+    changes: &mut [Change],
+) -> Result<(), MethodError> {
+    let is_name = |item: &String| Phid::new(item.as_str()).phid_type() == PhidType::UNKNOWN;
+    let mut names: Vec<String> = Vec::new();
+    for change in changes.iter() {
+        if let Change::Members(_, items) = change {
+            for item in items.iter().filter(|item| is_name(item)) {
+                // `phutil_utf8_strtolower()` and MySQL's collation agree
+                // on ASCII.
+                if item.is_empty() || !item.is_ascii() {
+                    return Err(unsupported("members which are not users"));
+                }
+                names.push(item.to_ascii_lowercase());
+            }
+        }
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
+    let wanted: Vec<&str> = names.iter().map(String::as_str).collect();
+    let users = phab_auth::user::load_users_by_username(&request.context.database, &wanted)
+        .await
+        .map_err(MethodError::internal)?;
+    for change in changes.iter_mut() {
+        if let Change::Members(_, items) = change {
+            for item in items.iter_mut().filter(|item| is_name(item)) {
+                let user = users
+                    .iter()
+                    .find(|user| user.user_name.eq_ignore_ascii_case(item))
+                    .ok_or_else(|| unsupported("members which are not users"))?;
+                *item = user.phid.as_str().to_owned();
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A project's hashtag as `newObjectFromIdentifier()` reads it
@@ -218,7 +280,8 @@ impl ProjectEdit {
             editor::check_create_capability(request).await?;
             None
         };
-        let mut changes = changes(&raw)?;
+        let mut changes = changes(&raw, editor::has_custom_fields(request))?;
+        resolve_usernames(request, &mut changes).await?;
         // An edit without transactions saves the project as one whose
         // transactions have no effect.
         if project.is_none() {

@@ -3,6 +3,7 @@
 //! Alice, who calls, edits the commits of the Git repository 1: commit 1
 //! is Bob's, commit 2 has no known author, commit 3 is on no permanent
 //! ref (it doesn't publish). Commit 4 is in the Mercurial repository 2.
+//! Bob can see every commit.
 //! Alice is a member of the project "team".
 
 // One fixture, many scenarios: creating schemas is slow.
@@ -523,8 +524,6 @@ async fn leaves_the_rest_to_php() {
     };
     let fallback = |response: Response| matches!(response, Response::Fallback(_));
     for (id, transactions) in [
-        // Mercurial.
-        (json!(4), json!([{"type": "comment", "value": "x"}])),
         // A monogram.
         (
             json!("rONEaaaa"),
@@ -532,10 +531,17 @@ async fn leaves_the_rest_to_php() {
         ),
         // Bob is the author.
         (json!(1), json!([{"type": "auditors.add", "value": [BOB]}])),
-        // Mentions.
+        // Mentioned objects, mentions with a subscriber edit.
         (
             json!(2),
             json!([{"type": "comment", "value": "@bob, see D12."}]),
+        ),
+        (
+            json!(2),
+            json!([
+                {"type": "subscribers.add", "value": [BOB]},
+                {"type": "comment", "value": "@bob, look."},
+            ]),
         ),
         // Auditors with an action.
         (
@@ -610,4 +616,80 @@ async fn saves_edits_without_effect() {
     let task = last_task(&test_db).await;
     assert_eq!(task["objectPHID"], json!("PHID-CMIT-two"));
     assert_eq!(task["xactionPHIDs"], json!([]));
+}
+
+#[tokio::test]
+async fn subscribes_mentioned_users() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    // Alice mentions Bob on commit 2, of a Git repository, and on commit 4,
+    // of a Mercurial one: each subscribes him, then her
+    // (`applyImplicitCC()`), in one transaction.
+    for (id, commit) in [(2, "PHID-CMIT-two"), (4, "PHID-CMIT-four")] {
+        result(
+            call(
+                &context,
+                json!(id),
+                json!([{"type": "comment", "value": "@bob and @nobody, have a look."}]),
+            )
+            .await,
+        );
+        assert_eq!(
+            transactions(&test_db, commit).await,
+            [
+                format!("core:subscribers | [] | [\"{BOB}\",\"{ALICE}\"]"),
+                "core:comment | null | null".to_owned(),
+            ]
+        );
+        assert_eq!(
+            rows(
+                &test_db,
+                &format!(
+                    "SELECT CONCAT_WS(' ', dst, seq) AS value FROM `{{ns}}_repository`.edge \
+                     WHERE src = '{commit}' AND type = 21 ORDER BY seq"
+                )
+            )
+            .await,
+            [format!("{BOB} 0"), format!("{ALICE} 1")]
+        );
+        let task = last_task(&test_db).await;
+        assert_eq!(task["state"]["mailCCPHIDs"], json!([ALICE, BOB]));
+        let mention = task["state"]["mailStamps"]
+            .as_array()
+            .expect("stamps")
+            .iter()
+            .find(|stamp| stamp["key"] == "mention")
+            .expect("a mention stamp")
+            .clone();
+        assert_eq!(mention["value"], json!({BOB: BOB}));
+    }
+    // Commit 1 is Bob's: he isn't subscribed, only mentioned.
+    result(
+        call(
+            &context,
+            json!(1),
+            json!([{"type": "comment", "value": "Thanks @bob."}]),
+        )
+        .await,
+    );
+    assert_eq!(
+        transactions(&test_db, "PHID-CMIT-one").await[0],
+        format!("core:subscribers | [] | [\"{ALICE}\"]")
+    );
+    // Commit 3 doesn't publish: mentions are off.
+    result(
+        call(
+            &context,
+            json!(3),
+            json!([{"type": "comment", "value": "@bob, later."}]),
+        )
+        .await,
+    );
+    assert_eq!(
+        transactions(&test_db, "PHID-CMIT-three").await[0],
+        format!("core:subscribers | [] | [\"{ALICE}\"]")
+    );
+
+    test_db.drop_databases().await;
 }

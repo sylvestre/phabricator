@@ -3,8 +3,11 @@
 //! transactions are in `audit_transaction` and whose publish task carries
 //! the audit state.
 //!
-//! Ported for Git commits without audits which publish
-//! (`shouldPublishRepositoryActivity()`); the others are left to PHP.
+//! Ported for Git and Mercurial commits without audits. The publish task of
+//! a commit which doesn't publish (`shouldPublishRepositoryActivity()`:
+//! held by its repository, not on a permanent ref or not imported yet)
+//! sends no mail and publishes no story. Subversion commits are left to
+//! PHP.
 
 use phab_conduit::{ApiRequest, MethodError};
 use phab_core::{Phid, php};
@@ -29,6 +32,8 @@ pub(super) struct Linked {
     projects: Vec<String>,
     subscribers: Vec<String>,
     muted: Vec<String>,
+    /// `shouldPublishRepositoryActivity()`.
+    publishes: bool,
 }
 
 /// The commits named by `identifiers` the viewer can see, in the order of
@@ -89,7 +94,7 @@ pub(super) async fn load_phid(
 /// The commit's facts, when its inverse edit is one Rust ports.
 async fn plan(database: &Database, commit: &commit::Commit) -> Result<Linked, MethodError> {
     let repository = &commit.repository;
-    if repository.vcs != "git" {
+    if repository.vcs != "git" && repository.vcs != "hg" {
         return Err(MethodError::Unsupported("commits of other repositories"));
     }
     let sql = format!(
@@ -104,9 +109,8 @@ async fn plan(database: &Database, commit: &commit::Commit) -> Result<Linked, Me
     // getCommitHoldReasons() and isCommitMostlyImported().
     let detail = |key| repository.detail(key).is_some_and(php::is_truthy);
     let mask = MOSTLY_IMPORTED | IMPORTED_PERMANENT;
-    if detail("importing") || detail("herald-disabled") || import_status & mask != mask {
-        return Err(MethodError::Unsupported("commits which don't publish"));
-    }
+    let publishes =
+        !(detail("importing") || detail("herald-disabled") || import_status & mask != mask);
     // updateAuditStatus() would change the status of a commit with audits.
     let sql = format!(
         "SELECT 1 FROM {} WHERE commitPHID = ? LIMIT 1",
@@ -135,6 +139,7 @@ async fn plan(database: &Database, commit: &commit::Commit) -> Result<Linked, Me
         projects,
         subscribers: super::destinations(database, &phid, edges::OBJECT_HAS_SUBSCRIBER).await?,
         muted: super::destinations(database, &phid, edges::MUTED_BY).await?,
+        publishes,
     })
 }
 
@@ -146,6 +151,41 @@ pub(super) fn worker_state(
     must_encrypt: &[String],
     herald_header: &str,
 ) -> Value {
+    // The rawPatch of a sub-editor with no patch (serialize(null),
+    // base64-encoded as binary); it runs no Herald, which lists the
+    // affected files.
+    let custom = json!({
+        "rawPatch": "Tjs=",
+        "affectedFiles": null,
+        "auditorPHIDs": [],
+    });
+    if !commit.publishes {
+        // Neither mail nor feed: their recipients and stamps are never
+        // built.
+        return json!({
+            "parentMessageID": null,
+            "isNewObject": false,
+            "heraldEmailPHIDs": [],
+            "heraldForcedEmailPHIDs": [],
+            "heraldHeader": herald_header,
+            "mailToPHIDs": [],
+            "mailCCPHIDs": [],
+            "feedNotifyPHIDs": [],
+            "feedRelatedPHIDs": [],
+            "feedShouldPublish": false,
+            "mailShouldSend": false,
+            "mustEncrypt": must_encrypt,
+            "mailStamps": [],
+            "mailUnexpandablePHIDs": [],
+            "mailMutedPHIDs": [],
+            "webhookMap": [],
+            "silent": null,
+            "sendHistory": false,
+            "excludeMailRecipientPHIDs": [],
+            "custom": custom,
+            "custom.encoding": {"rawPatch": "binary"},
+        });
+    }
     // getMailTo(): the author, the auditors and the actor.
     let mut to: Vec<&str> = commit.author_phid.iter().map(String::as_str).collect();
     to.push(actor);
@@ -199,13 +239,7 @@ pub(super) fn worker_state(
         "silent": null,
         "sendHistory": false,
         "excludeMailRecipientPHIDs": [],
-        // The sub-editor has no patch (serialize(null), base64-encoded as
-        // binary) and runs no Herald, which lists the affected files.
-        "custom": {
-            "rawPatch": "Tjs=",
-            "affectedFiles": null,
-            "auditorPHIDs": [],
-        },
+        "custom": custom,
         "custom.encoding": {"rawPatch": "binary"},
     })
 }

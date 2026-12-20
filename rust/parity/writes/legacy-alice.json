@@ -37,5 +37,7 @@
   {"name": "updaterevision of a missing revision", "method": "differential.updaterevision", "params": {"id": 99999, "diffid": 9001, "fields": {}, "message": "Nothing."}, "sql": ["UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)"]},
   {"name": "updaterevision with a diff of another revision", "method": "differential.updaterevision", "params": {"id": 1, "diffid": 2, "fields": {}, "message": "Wrong diff."}},
   {"name": "close D2", "method": "differential.close", "params": {"revisionID": 2}},
-  {"name": "close a missing revision", "method": "differential.close", "params": {"revisionID": 99999}}
+  {"name": "close a missing revision", "method": "differential.close", "params": {"revisionID": 99999}},
+  {"name": "createcomment with nothing to do on D3 (Bob's)", "method": "differential.createcomment", "params": {"revision_id": 3, "action": "none"}},
+  {"name": "edit D1 without transactions as alice", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": []}}
 ]

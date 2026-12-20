@@ -591,10 +591,13 @@ async fn leaves_the_rest_to_php() {
     };
     let edit = |identifier: Value, transactions: Value| json!({"objectIdentifier": identifier, "transactions": transactions});
     for (method, params) in [
-        // Custom fields, policies, unknown types.
+        // Policies, descriptions with remarkup effects.
         (
             "project.edit",
-            edit(json!(1), json!([{"type": "description", "value": "Hi"}])),
+            edit(
+                json!(1),
+                json!([{"type": "description", "value": "Hi @bob"}]),
+            ),
         ),
         (
             "project.edit",
@@ -609,19 +612,12 @@ async fn leaves_the_rest_to_php() {
             "project.edit",
             edit(json!(2), json!([{"type": "color", "value": "blue"}])),
         ),
-        // Usernames, unknown users, other objects.
+        // Unknown usernames, other objects.
         (
             "project.edit",
             edit(
                 json!(1),
-                json!([{"type": "members.add", "value": ["alice"]}]),
-            ),
-        ),
-        (
-            "project.edit",
-            edit(
-                json!(1),
-                json!([{"type": "members.add", "value": ["PHID-USER-nobody"]}]),
+                json!([{"type": "members.add", "value": ["nobody"]}]),
             ),
         ),
         (
@@ -777,4 +773,114 @@ async fn leaves_the_rest_to_php() {
     assert_eq!(solo["members"], json!([]));
 
     test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn writes_descriptions_and_members_by_username_like_php() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let edit = |transactions: Value| json!({"objectIdentifier": 1, "transactions": transactions});
+    let row = |rest: &str| {
+        format!("PHID-USER-alice public PHID-USER-alice - 0 {CONDUIT} {NOW} {NOW} {rest}")
+    };
+    let description = || {
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', objectPHID, fieldIndex, fieldValue) AS line FROM \
+             `{ns}_project`.project_customfieldstorage ORDER BY id",
+        )
+    };
+
+    // A first description: no row before, `null` old value.
+    answer(
+        &context,
+        "project.edit",
+        edit(json!([{"type": "description", "value": "Reviews builds."}])),
+    )
+    .await;
+    // The same again has no effect; the project is saved all the same.
+    answer(
+        &context,
+        "project.edit",
+        edit(json!([{"type": "description", "value": "Reviews builds."}])),
+    )
+    .await;
+    // An empty one is a string, stored as it is.
+    answer(
+        &context,
+        "project.edit",
+        edit(json!([{"type": "description", "value": ""}])),
+    )
+    .await;
+    let metadata = r#"{"customfield:key":"std:project:internal:description","core.groupID":"G"}"#;
+    assert_eq!(
+        transactions(&test_db, "PHID-PROJ-build").await,
+        [
+            format!(
+                "core:customfield null \"Reviews builds.\" {metadata} {}",
+                row("PHID-XACT-PROJ-")
+            ),
+            format!(
+                "core:customfield \"Reviews builds.\" \"\" {metadata} {}",
+                row("PHID-XACT-PROJ-")
+            ),
+        ]
+    );
+    let index = phab_core::hash::digest_for_index(b"std:project:internal:description");
+    assert_eq!(description().await, [format!("PHID-PROJ-build {index} ")]);
+    // Values which are not strings: the parameter type's error.
+    assert_eq!(
+        error_info(
+            &context,
+            "project.edit",
+            edit(json!([{"type": "description", "value": 5}]))
+        )
+        .await,
+        "Exception when processing transaction of type \"description\": Error while reading \
+         \"value\": Expected string, got something else."
+    );
+    // Unknown types, checked before any value.
+    assert_eq!(
+        error_info(
+            &context,
+            "project.edit",
+            edit(json!([{"type": "color", "value": 5}, {"type": "nope", "value": 1}]))
+        )
+        .await,
+        "Transaction with key \"1\" has invalid type \"nope\". This type is not recognized. \
+         Valid types are: parent, milestone, space, name, description, icon, color, slugs, \
+         members.add, members.remove, members.set, view, edit, join, subtype."
+    );
+
+    // Usernames, without case, are their users; a user PHID nobody has
+    // is written as any other.
+    answer(
+        &context,
+        "project.edit",
+        edit(json!([{"type": "members.add", "value": ["Alice", "PHID-USER-nobody"]}])),
+    )
+    .await;
+    assert_eq!(
+        transactions(&test_db, "PHID-PROJ-build").await[2],
+        format!(
+            "core:edge [] [\"PHID-USER-alice\",\"PHID-USER-nobody\"] \
+             {{\"edge:type\":13,\"core.groupID\":\"G\"}} {}",
+            row("PHID-XACT-PROJ-")
+        )
+    );
+    let members: Vec<String> = edges(&test_db, "project")
+        .await
+        .into_iter()
+        .filter(|edge| edge.starts_with("PHID-PROJ-build 13 "))
+        .collect();
+    assert_eq!(
+        members,
+        [
+            format!("PHID-PROJ-build 13 PHID-USER-alice {NOW} 0 -"),
+            "PHID-PROJ-build 13 PHID-USER-bob 5 0 -".to_owned(),
+            "PHID-PROJ-build 13 PHID-USER-carol 5 1 -".to_owned(),
+            format!("PHID-PROJ-build 13 PHID-USER-nobody {NOW} 1 -"),
+        ]
+    );
 }

@@ -16,8 +16,9 @@
 //! only applies the rules to the `audit:commit` transaction of the
 //! publishing of a commit, which [`crate::import::publish::audit`] ports.
 //!
-//! Ported, on a Git commit the actor can see, named by its ID or its PHID:
-//! a `comment` without remarkup effect; one audit action (`accept`,
+//! Ported, on a Git or Mercurial commit the actor can see, named by its ID or its PHID:
+//! a `comment` without remarkup effect but mentioned users, who subscribe
+//! (`buildSubscribeTransaction()`); one audit action (`accept`,
 //! `concern`, `resign`, `verify`) as the actor; auditors
 //! (`auditors.add`, `.remove`, `.set`) which are users or projects;
 //! subscribers and projects. A comment subscribes its author when nothing
@@ -29,12 +30,12 @@
 //! requests, `applyFinalEffects()`) and queues the publish task.
 //!
 //! Left to PHP: other identifiers, other transactions (inline comments,
-//! policies...), comments mentioning users or objects or attaching files,
+//! policies...), comments mentioning objects or attaching files, mentions
+//! with subscriber edits or of inactive accounts,
 //! comments on commits whose inline comments have a draft state, auditors
 //! with an action, several transactions of a type, the errors PHP raises (an action PHP refuses, auditors who are
 //! the author or unknown), packages, projects with watchers or which are
-//! subprojects or milestones, and commits of other version control
-//! systems.
+//! subprojects or milestones, and Subversion commits.
 
 mod audits;
 
@@ -356,7 +357,8 @@ async fn load(request: &ApiRequest<'_>, identifier: Identifier) -> Result<Target
     let repository = ImportRepository::load(database, commit.repository_id)
         .await?
         .ok_or_else(|| unsupported("commits without their repository"))?;
-    if repository.vcs != "git" {
+    // Subversion commits are left to PHP.
+    if repository.vcs != "git" && repository.vcs != "hg" {
         return Err(unsupported("commits of other repositories"));
     }
     let publishes = repository.hold_reasons().is_empty()
@@ -487,9 +489,10 @@ async fn authority(
     Ok(authority)
 }
 
-/// A comment Rust writes as PHP does: without remarkup effect (mentions,
-/// mentioned objects, attached files), on a commit whose inline comments
-/// have no draft state (`newInlineStateTransaction()`).
+/// A comment Rust writes as PHP does: without mentioned objects or
+/// attached files (mentioned users subscribe, [`plan_mentions()`]), on a
+/// commit whose inline comments have no draft state
+/// (`newInlineStateTransaction()`).
 async fn check_comment(
     request: &ApiRequest<'_>,
     target: &Target,
@@ -500,9 +503,6 @@ async fn check_comment(
         &context.config,
     ));
     let prepared = engine.prepare(text.as_bytes(), phab_remarkup::Mode::Html);
-    if !prepared.mentioned_usernames().is_empty() {
-        return Err(unsupported("comments mentioning users"));
-    }
     if !prepared.file_attach_intent_ids().is_empty() {
         return Err(unsupported("comments attaching files"));
     }
@@ -557,6 +557,54 @@ async fn implies_subscription(
     Ok(bot == Some(false))
 }
 
+/// `buildSubscribeTransaction()` of a comment, when the commit publishes
+/// (`shouldEnableMentions()`): the mentioned users (the `mention` stamp),
+/// and those it subscribes, as the people query returns them: not bots,
+/// subscribers or the commit's author (`isAutomaticallySubscribed()`),
+/// and able to see the commit. The actor of an implicit CC comes last
+/// ([`plan()`]). Mentions of inactive accounts are left to PHP.
+async fn plan_mentions(
+    request: &ApiRequest<'_>,
+    target: &Target,
+    text: &str,
+    implicit_actor: Option<&str>,
+) -> Result<(Vec<String>, Vec<String>), MethodError> {
+    if !target.publishes {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let context = request.context;
+    let users = phab_app_differential::edit::mentioned_users(request, text).await?;
+    let mentioned: Vec<String> = users.iter().map(|(phid, ..)| phid.clone()).collect();
+    let mut added: Vec<String> = Vec::new();
+    for (phid, bot, admin, active) in &users {
+        if *bot
+            || target.subscribers.contains(phid)
+            || target.commit.author_phid.as_deref() == Some(phid.as_str())
+            || added.contains(phid)
+            || implicit_actor == Some(phid.as_str())
+        {
+            continue;
+        }
+        if !active {
+            return Err(unsupported("mentions of inactive users"));
+        }
+        let viewer = phab_policy::Viewer::user(Phid::new(phid.clone()), *admin);
+        let visible = differential_commit::load_visible_by_phids(
+            &context.database,
+            &context.config,
+            &viewer,
+            &[Phid::new(target.commit.phid.as_str())],
+            request.now,
+        )
+        .await
+        .map_err(MethodError::internal)?;
+        if !visible.is_empty() {
+            added.push(phid.clone());
+        }
+    }
+    Ok((mentioned, added))
+}
+
 /// The items of `from` which are not in `other`, in order.
 fn minus(from: &[String], other: &[String]) -> Vec<String> {
     from.iter()
@@ -566,9 +614,10 @@ fn minus(from: &[String], other: &[String]) -> Vec<String> {
 }
 
 /// `getPHIDList()` and `getEdgeTransactionNewValue()`: the old PHIDs a set
-/// keeps, the set's, the added ones (with the implicit CC's actor last,
-/// `mergePHIDOrEdgeTransactions()`), less the removed ones.
-fn new_list(old: &[String], edit: Option<&ListEdit>, implicit: Option<&str>) -> Vec<String> {
+/// keeps, the set's, the added ones (with the mentioned users and the
+/// implicit CC's actor last, `mergePHIDOrEdgeTransactions()`), less the
+/// removed ones.
+fn new_list(old: &[String], edit: Option<&ListEdit>, implicit: &[String]) -> Vec<String> {
     let set = edit
         .filter(|edit| edit.operation == Operation::Set)
         .map(|edit| &edit.phids);
@@ -588,8 +637,8 @@ fn new_list(old: &[String], edit: Option<&ListEdit>, implicit: Option<&str>) -> 
     {
         edit.phids.iter().for_each(|phid| put(phid));
     }
-    if let Some(actor) = implicit {
-        put(actor);
+    for phid in implicit {
+        put(phid);
     }
     if let Some(edit) = edit
         && edit.operation == Operation::Remove
@@ -660,6 +709,8 @@ struct Plan {
     old_recipients: (Vec<String>, Vec<String>),
     /// The content source of the rows.
     source: &'static str,
+    /// The users the comment mentions (the `mention` stamp).
+    mentioned: Vec<String>,
 }
 
 /// A new transaction PHID of commits.
@@ -699,14 +750,14 @@ fn old_recipients(target: &Target, actor: &str) -> (Vec<String>, Vec<String>) {
     )
 }
 
-/// The `core:subscribers` transaction of the implicit CC (`implicit`, the
-/// actor) and of the explicit subscriber edit, merged
-/// (`combineTransactions()`), and the subscribers after it; none without
-/// effect.
+/// The `core:subscribers` transaction of the mentions and the implicit CC
+/// (`implicit`: the mentioned users, then the actor) and of the explicit
+/// subscriber edit, merged (`combineTransactions()`), and the subscribers
+/// after it; none without effect.
 fn plan_subscription(
     target: &Target,
     edit: Option<&ListEdit>,
-    implicit: Option<&str>,
+    implicit: &[String],
 ) -> Option<(Planned, Vec<String>)> {
     let old = target.subscribers.clone();
     let new = new_list(&old, edit, implicit);
@@ -734,7 +785,7 @@ async fn plan_projects(
     edit: &ListEdit,
 ) -> Result<(Planned, Vec<String>), MethodError> {
     let old = target.projects.clone();
-    let new = new_list(&old, Some(edit), None);
+    let new = new_list(&old, Some(edit), &[]);
     let (added, removed) = (minus(&new, &old), minus(&old, &new));
     if added.is_empty() && removed.is_empty() {
         return Err(unsupported(NO_EFFECT));
@@ -847,13 +898,55 @@ fn refuse_actions(changes: &[Change], refused: &[String]) -> Result<(), MethodEr
     Err(edit::validation_error(refused))
 }
 
+/// What a comment implies: whether the actor is subscribed
+/// (`applyImplicitCC()`), the users it mentions, and the subscribers it
+/// adds, mentioned users first. Mentions with an explicit subscriber edit
+/// are left to PHP.
+async fn plan_implied(
+    request: &ApiRequest<'_>,
+    target: &Target,
+    changes: &[Change],
+    (actor, explicit): (&str, bool),
+) -> Result<(bool, Vec<String>, Vec<String>), MethodError> {
+    let database = &request.context.database;
+    let comment = changes.iter().find_map(|change| match change {
+        Change::Comment(text) => Some(text.as_str()),
+        _ => None,
+    });
+    let implicit = comment.is_some() && implies_subscription(database, target, actor).await?;
+    let (mentioned, mut implied) = match comment {
+        Some(text) => plan_mentions(request, target, text, implicit.then_some(actor)).await?,
+        None => (Vec::new(), Vec::new()),
+    };
+    if !implied.is_empty() && explicit {
+        return Err(unsupported("mentions with subscriber edits"));
+    }
+    if implicit {
+        implied.push(actor.to_owned());
+    }
+    Ok((implicit, mentioned, implied))
+}
+
+/// The comment transaction, once [`check_comment()`] passes.
+async fn plan_comment(
+    request: &ApiRequest<'_>,
+    target: &Target,
+    text: &str,
+) -> Result<Planned, MethodError> {
+    check_comment(request, target, text).await?;
+    Ok(Planned::Comment {
+        phid: transaction_phid(),
+        comment_phid: Phid::generate(PhidType::TRANSACTION_COMMENT, None).into_string(),
+        text: text.to_owned(),
+    })
+}
+
 async fn plan(
     request: &ApiRequest<'_>,
     target: &Target,
     changes: Vec<Change>,
     (actor, source): (String, &'static str),
 ) -> Result<Plan, MethodError> {
-    let database = &request.context.database;
     let can_author_close = can_author_close(request);
     let authority = authority(request, target, &actor).await?;
     let audit_actor = audits::Actor {
@@ -863,11 +956,14 @@ async fn plan(
         can_author_close,
     };
 
-    let implicit = changes
-        .iter()
-        .any(|change| matches!(change, Change::Comment(_)))
-        && implies_subscription(database, target, &actor).await?;
     let explicit_subscribers = explicit_subscribers(&changes);
+    let (implicit, mentioned, implied) = plan_implied(
+        request,
+        target,
+        &changes,
+        (&actor, explicit_subscribers.is_some()),
+    )
+    .await?;
 
     let mut head: Vec<Planned> = Vec::new();
     let mut tail: Vec<Planned> = Vec::new();
@@ -880,8 +976,7 @@ async fn plan(
     // The implicit CC is unshifted, and the explicit subscriber edit merges
     // into it (`combineTransactions()`).
     if implicit
-        && let Some((planned, after)) =
-            plan_subscription(target, explicit_subscribers, Some(actor.as_str()))
+        && let Some((planned, after)) = plan_subscription(target, explicit_subscribers, &implied)
     {
         head.push(planned);
         subscribers = after;
@@ -890,20 +985,13 @@ async fn plan(
     let mut refused = Vec::new();
     for change in &changes {
         match change {
-            Change::Comment(text) => {
-                check_comment(request, target, text).await?;
-                tail.push(Planned::Comment {
-                    phid: transaction_phid(),
-                    comment_phid: Phid::generate(PhidType::TRANSACTION_COMMENT, None).into_string(),
-                    text: text.clone(),
-                });
-            }
+            Change::Comment(text) => tail.push(plan_comment(request, target, text).await?),
             Change::Subscribers(edit) => {
                 if edit.operation != Operation::Remove && !all_valid(request, &edit.phids).await? {
                     return Err(unsupported("subscribers PHP doesn't know"));
                 }
                 if !implicit
-                    && let Some((planned, after)) = plan_subscription(target, Some(edit), None)
+                    && let Some((planned, after)) = plan_subscription(target, Some(edit), &[])
                 {
                     head.push(planned);
                     subscribers = after;
@@ -944,6 +1032,11 @@ async fn plan(
     }
 
     refuse_actions(&changes, &refused)?;
+    // A subscription of mentions alone is appended.
+    if !implicit && let Some((planned, after)) = plan_subscription(target, None, &implied) {
+        head.push(planned);
+        subscribers = after;
+    }
     let old_recipients = old_recipients(target, &actor);
     // sortTransactions(): comments go last.
     head.extend(tail);
@@ -958,6 +1051,7 @@ async fn plan(
         projects,
         old_recipients,
         source,
+        mentioned,
     })
 }
 
@@ -1021,6 +1115,20 @@ fn add_old_recipients(
 
 /// The `state` of the publish task (`getWorkerState()`), with the audit
 /// requests as the edit leaves them (`willPublish()` reloads them).
+/// PHIDs keyed by themselves, as `array_diff()` keeps them; an empty
+/// array without.
+fn phid_map(phids: &[String]) -> Value {
+    if phids.is_empty() {
+        return json!([]);
+    }
+    Value::Object(
+        phids
+            .iter()
+            .map(|phid| (phid.clone(), json!(phid)))
+            .collect(),
+    )
+}
+
 fn worker_state(target: &Target, plan: &Plan, audits: &[Audit], header: Option<&str>) -> Value {
     let commit = &target.commit;
     let actor = plan.actor.as_str();
@@ -1101,7 +1209,8 @@ fn worker_state(target: &Target, plan: &Plan, audits: &[Audit], header: Option<&
         stamp("bool", "silent", Value::Null),
         stamp("bool", "encrypted", json!([])),
         stamp("bool", "new", json!(false)),
-        stamp("phid", "mention", json!([])),
+        // array_diff() keeps the PHID keys.
+        stamp("phid", "mention", phid_map(&plan.mentioned)),
         stamp("string", "herald", herald_monograms(header.unwrap_or(""))),
         stamp("phid", "removed", json!(removed)),
         stamp("phid", "tag", json!(plan.projects)),
@@ -1558,21 +1667,21 @@ mod tests {
         let old = strings(&["bob"]);
         let add = edit(Operation::Add, &["dave"]);
         assert_eq!(
-            new_list(&old, Some(&add), Some("alice")),
+            new_list(&old, Some(&add), &strings(&["alice"])),
             strings(&["bob", "dave", "alice"])
         );
         let set = edit(Operation::Set, &["dave"]);
         assert_eq!(
-            new_list(&old, Some(&set), Some("alice")),
+            new_list(&old, Some(&set), &strings(&["alice"])),
             strings(&["dave", "alice"])
         );
         let remove = edit(Operation::Remove, &["bob", "alice"]);
         assert_eq!(
-            new_list(&old, Some(&remove), Some("alice")),
+            new_list(&old, Some(&remove), &strings(&["alice"])),
             Vec::<String>::new()
         );
         assert_eq!(
-            new_list(&old, None, Some("alice")),
+            new_list(&old, None, &strings(&["alice"])),
             strings(&["bob", "alice"])
         );
     }

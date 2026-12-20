@@ -44,6 +44,9 @@ const MATERIALIZED_MEMBER: i64 = edges::PROJECT_MATERIALIZED_MEMBER;
 pub(crate) const APPLICATION_CLASS: &str = "PhabricatorProjectApplication";
 /// `PhabricatorProjectHeraldAdapter::getAdapterContentType()`.
 const HERALD_CONTENT_TYPE: &str = "PhabricatorProjectHeraldAdapter";
+/// The description's field key (`getFieldKey()` of the internal standard
+/// field).
+const DESCRIPTION_KEY: &str = "std:project:internal:description";
 /// The byte length of the `name` column (`sort128`).
 const NAME_LENGTH: usize = 128;
 
@@ -132,6 +135,9 @@ pub enum Change {
     EditPolicy(String),
     /// `core:join-policy`, which PHP doesn't validate.
     JoinPolicy(String),
+    /// The description (`PhabricatorProjectDescriptionField`, a
+    /// `core:customfield` transaction), without remarkup effects.
+    Description(String),
 }
 
 impl Change {
@@ -208,6 +214,9 @@ struct State {
     profile_image: Option<String>,
     /// The parent's name of a milestone, which `getDisplayName()` shows.
     milestone_parent: Option<String>,
+    /// The stored description, `None` without a row
+    /// (`getOldValueForApplicationTransactions()`).
+    description: Option<String>,
 }
 
 /// The planned edit.
@@ -317,16 +326,21 @@ fn minus(from: &[String], other: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Whether project custom fields are configured: they change the fields,
+/// and the edit types.
+pub(crate) fn has_custom_fields(request: &ApiRequest<'_>) -> bool {
+    let config = &request.context.config;
+    config.value("projects.fields").is_some()
+        || config
+            .value("projects.custom-field-definitions")
+            .is_some_and(php::is_truthy)
+}
+
 /// Whether anything installed changes what the editor does in ways not
 /// ported: custom fields, spaces, Herald rules about projects.
 async fn check_environment(request: &ApiRequest<'_>) -> Result<(), MethodError> {
     let context = request.context;
-    let config = &context.config;
-    if config.value("projects.fields").is_some()
-        || config
-            .value("projects.custom-field-definitions")
-            .is_some_and(php::is_truthy)
-    {
+    if has_custom_fields(request) {
         return Err(unsupported("project custom fields"));
     }
     let database = &context.database;
@@ -533,20 +547,22 @@ async fn slug_errors(
     }
 }
 
+/// Whether `phid` is a user PHID of the usual shape.
+fn is_user_phid(phid: &str) -> bool {
+    phid.strip_prefix("PHID-USER-").is_some_and(|random| {
+        !random.is_empty()
+            && random
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+    })
+}
+
 /// Whether every one of `phids` is a user who exists.
 async fn users_exist(database: &Database, phids: &[String]) -> Result<bool, MethodError> {
     let mut unique: Vec<&str> = phids.iter().map(String::as_str).collect();
     unique.sort_unstable();
     unique.dedup();
-    let plain = |phid: &&str| {
-        phid.strip_prefix("PHID-USER-").is_some_and(|random| {
-            !random.is_empty()
-                && random
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        })
-    };
-    if !unique.iter().all(plain) {
+    if !unique.iter().all(|phid| is_user_phid(phid)) {
         return Ok(false);
     }
     if unique.is_empty() {
@@ -671,6 +687,14 @@ fn plan_transaction(
             "core:join-policy",
             json!(state.join_policy),
             json!(policy),
+            None,
+        ),
+        // `getApplicationTransactionHasEffect()`: `!==`, so an empty
+        // description is an effect without a row.
+        Change::Description(text) => (
+            "core:customfield",
+            json!(state.description),
+            json!(text),
             None,
         ),
         // `getColor()`: archived projects are "disabled".
@@ -825,13 +849,14 @@ fn new_state(request: &ApiRequest<'_>) -> Result<State, MethodError> {
         is_membership_locked: false,
         profile_image: None,
         milestone_parent: None,
+        description: None,
     })
 }
 
 /// `validateTransaction()` in the order of the editor's types, and what
 /// the rows need: the errors PHP raises, or what is left to it.
 async fn validate(
-    database: &Database,
+    (database, source): (&Database, Source),
     (is_new, object): (bool, Option<&str>),
     state: &State,
     changes: &[Change],
@@ -856,6 +881,14 @@ async fn validate(
     for change in changes {
         match change {
             Change::Slugs(given) => errors.extend(slug_errors(database, object, given).await?),
+            // The edge editor checks the members' PHID type, not that they
+            // exist: a user PHID nobody has is written as any other
+            // (Conduit; the web forms' tokenizers are left as they were).
+            Change::Members(_, phids) if source == Source::Conduit => {
+                if !phids.iter().all(|phid| is_user_phid(phid)) {
+                    return Err(unsupported("members which are not users"));
+                }
+            }
             Change::Members(_, phids) | Change::Watchers(_, phids) | Change::Silenced(_, phids) => {
                 if !users_exist(database, phids).await? {
                     return Err(unsupported("members which are not users"));
@@ -982,8 +1015,29 @@ async fn existing_state(
         is_membership_locked: extra.is_membership_locked,
         profile_image: extra.profile_image.clone(),
         milestone_parent,
+        description: load_description(database, phid).await?,
     };
     Ok((state, slugs, lists, extra))
+}
+
+/// The stored description of `project`.
+async fn load_description(
+    database: &Database,
+    project: &str,
+) -> Result<Option<String>, MethodError> {
+    let sql = format!(
+        "SELECT fieldValue FROM {} WHERE objectPHID = ? AND fieldIndex = ?",
+        database.table("project", "project_customfieldstorage")
+    );
+    match phab_db::sqlx::query(&sql)
+        .bind(project)
+        .bind(hash::digest_for_index(DESCRIPTION_KEY.as_bytes()))
+        .fetch_optional(database.pool())
+        .await?
+    {
+        Some(row) => Ok(Some(rows::text(&row, "fieldValue")?)),
+        None => Ok(None),
+    }
 }
 
 /// Plans the edit of `target` by `changes`.
@@ -1002,6 +1056,16 @@ async fn plan(
         .map(|phid| phid.as_str().to_owned())
         .ok_or_else(|| unsupported("edits by the omnipotent user"))?;
     check_environment(request).await?;
+    // The description's mentions, references and files would add edges,
+    // subscribers and attachments (`expandRemarkupBlockTransactions()`).
+    if changes.iter().any(|change| {
+        matches!(change, Change::Description(text)
+            if !phab_conduit::remarkup::is_inert(&context.config, text))
+    }) {
+        return Err(unsupported(
+            "descriptions with mentions, references or files",
+        ));
+    }
 
     // At most one transaction of each type: PHP merges or repeats them.
     // Colors and icons are repeated: each transaction's old value is the
@@ -1023,7 +1087,7 @@ async fn plan(
     };
     let object = target.project.as_ref().map(|project| project.phid.as_str());
 
-    validate(database, (is_new, object), &state, &changes).await?;
+    validate((database, source), (is_new, object), &state, &changes).await?;
     if changes
         .iter()
         .any(|change| matches!(change, Change::Locked(_)))
@@ -1552,19 +1616,14 @@ async fn save_edges(
     Ok(())
 }
 
-/// Writes the planned edit in one transaction, in PHP's order. Returns the
-/// project ID.
-async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError> {
-    let database = &request.context.database;
-    let now = request.now;
-    let mut transaction = database.pool().begin().await?;
-    let connection = &mut *transaction;
-    let state = &plan.state;
-    let project = state.phid.as_str();
-
-    let id = write_project(connection, database, plan, now).await?;
-    write_tokens(connection, database, (id, state)).await?;
-
+/// The transaction rows, with their metadata.
+async fn write_transactions(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    plan: &Plan,
+    now: i64,
+) -> Result<(), MethodError> {
+    let project = plan.state.phid.as_str();
     let table = database.table("project", "project_transaction");
     // `applyTransactions()` marks every transaction of an edit with a
     // `core:create` one, before it sets the group.
@@ -1576,6 +1635,9 @@ async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError
         let mut metadata = serde_json::Map::new();
         if let Some((edge_type, _)) = planned.change.edge_types() {
             metadata.insert("edge:type".to_owned(), json!(edge_type));
+        }
+        if matches!(planned.change, Change::Description(_)) {
+            metadata.insert("customfield:key".to_owned(), json!(DESCRIPTION_KEY));
         }
         if create {
             metadata.insert("core.create".to_owned(), json!(true));
@@ -1597,8 +1659,25 @@ async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError
             metadata: &metadata,
             content_source: plan.source.content_source(),
         };
-        db_editor::insert_transaction(connection, &table, row, now).await?;
+        db_editor::insert_transaction(&mut *connection, &table, row, now).await?;
     }
+    Ok(())
+}
+
+/// Writes the planned edit in one transaction, in PHP's order. Returns the
+/// project ID.
+async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError> {
+    let database = &request.context.database;
+    let now = request.now;
+    let mut transaction = database.pool().begin().await?;
+    let connection = &mut *transaction;
+    let state = &plan.state;
+    let project = state.phid.as_str();
+
+    let id = write_project(connection, database, plan, now).await?;
+    write_tokens(connection, database, (id, state)).await?;
+
+    write_transactions(connection, database, plan, now).await?;
 
     // applyExternalEffects(), in the order of the transactions.
     let mut materialize = false;
@@ -1633,6 +1712,20 @@ async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError
                 let types = (project, edge_type, inverse);
                 save_edges(connection, database, types, (removed, added), now).await?;
                 materialize |= edge_type == edges::PROJECT_HAS_MEMBER;
+            }
+            // `applyApplicationTransactionExternalEffects()`: the value is
+            // a string, never null.
+            (Change::Description(text), _) => {
+                phab_db::sqlx::query(&format!(
+                    "INSERT INTO {} (objectPHID, fieldIndex, fieldValue) VALUES (?, ?, ?) ON \
+                     DUPLICATE KEY UPDATE fieldValue = VALUES(fieldValue)",
+                    database.table("project", "project_customfieldstorage")
+                ))
+                .bind(project)
+                .bind(hash::digest_for_index(DESCRIPTION_KEY.as_bytes()))
+                .bind(text)
+                .execute(&mut *connection)
+                .await?;
             }
             _ => {}
         }

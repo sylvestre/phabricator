@@ -246,8 +246,6 @@ async fn refuses_comments_like_php() {
         .await;
     let refused = [
         json!({"revision_id": 1, "message": "Hi", "attach_inlines": true}),
-        // "comment" without a message applies nothing, left to PHP.
-        json!({"revision_id": 1, "action": "comment"}),
         json!({"revision_id": 1, "action": 1, "message": "Hi"}),
         json!({"revision_id": "D1", "message": "Hi"}),
     ];
@@ -257,6 +255,11 @@ async fn refuses_comments_like_php() {
             "{params}"
         );
     }
+    assert_eq!(transaction_types(&test_db).await, Vec::<String>::new());
+    // "comment" without a message applies nothing: the editor, which
+    // continues on no effect, saves the revision all the same, without a
+    // transaction.
+    answer(comment(json!({"revision_id": 1, "action": "comment"})).await);
     assert_eq!(transaction_types(&test_db).await, Vec::<String>::new());
     // Drafts of others don't count.
     answer(

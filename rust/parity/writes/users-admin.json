@@ -11,5 +11,6 @@
   {"name": "user.disable bob then the admin (PHP writes bob, then fails)", "method": "user.disable", "params": {"phids": ["PHID-USER-gjsswwcaxvzc2p3qhkkk", "PHID-USER-p2ejxxxls4jnndhjs4qb"]}},
   {"name": "user.disable an unknown user", "method": "user.disable", "params": {"phids": ["PHID-USER-doesnotexist00000000"]}},
   {"name": "user.disable bob twice", "method": "user.disable", "params": {"phids": ["PHID-USER-gjsswwcaxvzc2p3qhkkk", "PHID-USER-gjsswwcaxvzc2p3qhkkk"]}},
-  {"name": "user.disable nobody", "method": "user.disable", "params": {"phids": []}}
+  {"name": "user.disable nobody", "method": "user.disable", "params": {"phids": []}},
+  {"name": "admin sets bob's title (PHP's policy exception: only bob may)", "method": "user.edit", "params": {"objectIdentifier": "PHID-USER-gjsswwcaxvzc2p3qhkkk", "transactions": [{"type": "title", "value": "Build Sheriff"}]}}
 ]

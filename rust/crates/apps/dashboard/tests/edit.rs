@@ -197,13 +197,13 @@ async fn renames_panels_and_portals() {
     );
     saves_edits_without_effect(&test_db, &context).await;
 
-    // Left to PHP: a panel alice can't edit, other types, monograms and
-    // malformed PHIDs.
+    // Left to PHP: a panel alice can't edit, texts with references,
+    // monograms and malformed PHIDs.
     for (method, params) in [
         ("dashboard.panel.edit", rename(json!(2), json!("X"))),
         (
             "dashboard.panel.edit",
-            json!({"objectIdentifier": 1, "transactions": [{"type": "text", "value": "x"}]}),
+            json!({"objectIdentifier": 1, "transactions": [{"type": "text", "value": "@bob"}]}),
         ),
         ("portal.edit", rename(json!("PHID-X-1"), json!("Start"))),
         ("portal.edit", rename(json!("K1"), json!("Start"))),
@@ -248,5 +248,47 @@ async fn refuses_unknown_panels_and_portals() {
             Response::Envelope(Envelope::error("ERR-CONDUIT-CORE", error))
         );
     }
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn edits_the_text_of_text_panels() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let text = |value: &str| json!({"objectIdentifier": "PHID-DSHP-1", "transactions": [{"type": "text", "value": value}]});
+    let response = call(&context, "dashboard.panel.edit", text("Hello")).await;
+    assert!(
+        matches!(
+            response,
+            Response::Envelope(Envelope {
+                error_code: None,
+                ..
+            })
+        ),
+        "{response:?}"
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CONCAT_WS(' | ', properties, dateModified) AS value \
+             FROM `{ns}_dashboard`.dashboard_panel WHERE id = 1",
+        )
+        .await,
+        [format!("{{\"text\":\"Hello\"}} | {NOW}")]
+    );
+    // Conduit's value is a string: no remarkup metadata.
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CONCAT_WS(' | ', objectPHID, transactionType, oldValue, newValue, \
+               REPLACE(metadata, SUBSTRING(metadata, \
+                 LOCATE('\"core.groupID\":\"', metadata) + 16, 32), 'G')) AS value \
+             FROM `{ns}_dashboard`.dashboard_paneltransaction",
+        )
+        .await,
+        [r#"PHID-DSHP-1 | text.text | "a\/b" | "Hello" | {"core.groupID":"G"}"#]
+    );
+
     test_db.drop_databases().await;
 }

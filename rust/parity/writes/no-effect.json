@@ -5,5 +5,7 @@
   {"name": "remove dave, not a reviewer, from D50 (no effect)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D50", "transactions": [{"type": "reviewers.remove", "value": ["PHID-USER-5fhrwkaff4cbtd44svtw"]}]}},
   {"name": "set D9103's bug to its bug (no effect)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D9103", "transactions": [{"type": "bugzilla.bug-id", "value": "1002"}]}},
   {"name": "project.edit: project 6's color to blue (no effect)", "method": "project.edit", "params": {"objectIdentifier": 6, "transactions": [{"type": "color", "value": "blue"}]}},
-  {"name": "project.edit: project 6's name and icon unchanged (no effect)", "method": "project.edit", "params": {"objectIdentifier": 6, "transactions": [{"type": "name", "value": "Build Reviewers"}, {"type": "icon", "value": "project"}]}}
+  {"name": "project.edit: project 6's name and icon unchanged (no effect)", "method": "project.edit", "params": {"objectIdentifier": 6, "transactions": [{"type": "name", "value": "Build Reviewers"}, {"type": "icon", "value": "project"}]}},
+  {"name": "edit D9103 without transactions (saved anyway)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D9103", "transactions": []}},
+  {"name": "edit D1 without transactions (saved anyway)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": []}}
 ]
