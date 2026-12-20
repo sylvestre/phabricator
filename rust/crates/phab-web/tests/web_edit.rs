@@ -224,6 +224,18 @@ async fn comment(test_db: &TestDatabase, actions: &str, extra: &[(&str, &str)]) 
     .await
 }
 
+/// The modern style's dialog of a refused comment (an empty comment, or
+/// actions without effect): its page, with a way back to the revision.
+async fn assert_modern_dialog(response: Response) {
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.contains(r#"<h1 id="dialog-title">"#), "{body}");
+    assert!(body.contains(r#"<a href="/D1">Cancel</a>"#), "{body}");
+}
+
 fn fallback_reason(response: &Response) -> &str {
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     response.headers()[FALLBACK_HEADER].to_str().unwrap()
@@ -349,15 +361,15 @@ async fn actions_the_viewer_cant_take_are_dropped() {
         )]
     );
     // He can't reopen it (it isn't closed), and without a comment the
-    // empty comment alone is PHP's dialog, which the modern style leaves
-    // to PHP.
+    // empty comment alone is PHP's dialog, which the modern style draws
+    // with its templates.
     let response = comment(
         &test_db,
         r#"[{"type":"reopen","value":true,"initialValue":null}]"#,
         &[("comment", "")],
     )
     .await;
-    assert_eq!(fallback_reason(&response), "dialogs in the modern style");
+    assert_modern_dialog(response).await;
     assert_eq!(transactions(&test_db).await.len(), 1);
     // He may commandeer it: he becomes its author, Alice a reviewer.
     let response = comment(
@@ -405,14 +417,14 @@ async fn changing_subscribers_adds_them() {
     );
     // Again, from the same stale form: nothing has an effect, which PHP's
     // form explains in a dialog ("Action Has No Effect"), without writing;
-    // the modern style has no such page.
+    // the modern style draws it with its templates.
     let response = comment(
         &test_db,
         r#"[{"type":"subscriberPHIDs","value":["PHID-USER-dave"],"initialValue":[]}]"#,
         &[("comment", "")],
     )
     .await;
-    assert_eq!(fallback_reason(&response), "dialogs in the modern style");
+    assert_modern_dialog(response).await;
     assert_eq!(transactions(&test_db).await.len(), 1);
 }
 
@@ -466,7 +478,7 @@ async fn continue_posts_drop_what_has_no_effect() {
         &[("comment", ""), ("__continue__", "0")],
     )
     .await;
-    assert_eq!(fallback_reason(&response), "dialogs in the modern style");
+    assert_modern_dialog(response).await;
 }
 
 #[tokio::test]
@@ -534,7 +546,7 @@ async fn an_empty_comment_publishes_pending_inline_states() {
     // Bob isn't its author: the pending state isn't his to publish, and
     // his empty comment alone (he reviews it) is PHP's "Empty Comment" dialog.
     let response = comment(&test_db, "[]", &[("comment", "")]).await;
-    assert_eq!(fallback_reason(&response), "dialogs in the modern style");
+    assert_modern_dialog(response).await;
     // Alice is.
     test_db
         .execute(&format!(

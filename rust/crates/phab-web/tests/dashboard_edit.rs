@@ -275,7 +275,10 @@ async fn panels_and_portals_are_edited_from_the_web() {
     // A query panel's form: its engine selected, its queries by engine.
     let (status, body) = page(&test_db, "/dashboard/panel/edit/2/").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(r#"<select id="dashboard-class" name="class">"#), "{body}");
+    assert!(
+        body.contains(r#"<select id="dashboard-class" name="class">"#),
+        "{body}"
+    );
     assert_eq!(
         get(&test_db, "/dashboard/panel/edit/3/").await.status(),
         StatusCode::FORBIDDEN
@@ -309,7 +312,10 @@ async fn panels_and_portals_are_edited_from_the_web() {
         .await
         .unwrap();
     let body = String::from_utf8_lossy(&body);
-    assert!(body.contains("<li>Panels must have a title.</li>"), "{body}");
+    assert!(
+        body.contains("<li>Panels must have a title.</li>"),
+        "{body}"
+    );
     let response = post(
         &test_db,
         "/dashboard/panel/edit/1/",
@@ -1666,7 +1672,10 @@ async fn dashboards_and_panels_are_created_from_the_web() {
             .await
             .unwrap();
         let body = String::from_utf8_lossy(&body);
-        assert!(body.contains(r#"<ul class="errors" role="alert">"#), "{body}");
+        assert!(
+            body.contains(r#"<ul class="errors" role="alert">"#),
+            "{body}"
+        );
     }
     for (fields, reason) in [
         (

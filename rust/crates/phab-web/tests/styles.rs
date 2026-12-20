@@ -9160,8 +9160,7 @@ async fn invalid_csrf_tokens_get_php_exception_and_write_nothing() {
         assert!(dialog.contains(expected), "{expected}\n{dialog}");
     }
 
-    // The modern style draws none of PHP's pages: PHP answers, and checks
-    // the token again.
+    // The modern style draws the exception with its templates.
     let response = post_as(
         &test_db,
         path,
@@ -9170,7 +9169,12 @@ async fn invalid_csrf_tokens_get_php_exception_and_write_nothing() {
         None,
     )
     .await;
-    assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        text(response)
+            .await
+            .contains("<h1>Invalid Request (CSRF)</h1>")
+    );
 
     // None of these wrote anything.
     assert_eq!(writable_rows(&test_db).await, before);
@@ -9843,7 +9847,11 @@ async fn edit_forms_and_their_errors_render_in_the_modern_style() {
         ("policy.view", "users"),
     ];
     assert_modern_page(
-        post("/transactions/editengine/differential.revision/edit/2/", fields).await,
+        post(
+            "/transactions/editengine/differential.revision/edit/2/",
+            fields,
+        )
+        .await,
         "form of forms",
         &[
             "<li>Form name is required.</li>",

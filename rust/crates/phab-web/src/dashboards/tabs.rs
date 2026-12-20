@@ -450,7 +450,11 @@ async fn rename_dialog<S: WebState>(
         let dialog = ModernDialog::new(state, viewer, &request.uri, title, cancel)
             .action(request.uri.path())
             .hidden(hidden)
-            .field(DialogField::text("Tab Name", "name", name.unwrap_or_default()))
+            .field(DialogField::text(
+                "Tab Name",
+                "name",
+                name.unwrap_or_default(),
+            ))
             .submit("Rename Tab");
         return Ok(dialog.response());
     }

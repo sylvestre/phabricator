@@ -42,8 +42,8 @@ use super::editor::{self, Change};
 use super::{APPLICATION, ENGINES, Engine, FORM_COLUMNS, Form, fields, load_forms};
 use crate::diff_html::escape;
 use crate::error::PageError;
-use crate::modern_dialog::{DialogField, ModernDialog};
 use crate::login::request::LoginRequest;
+use crate::modern_dialog::{DialogField, ModernDialog};
 use crate::phui::form::Control;
 use crate::phui::views::{self, Crumb, LazyHtml};
 use crate::phui::{Attrs, Resources, TagView, edit_page, phutil_tag};
@@ -976,7 +976,11 @@ pub(crate) async fn reorder<S: WebState>(
         let dialog = ModernDialog::new(state, &viewer, &uri, "Reorder Fields".to_owned(), cancel)
             .action(uri.path())
             .paragraph("List the keys of the fields in the order the form shows them.")
-            .field(DialogField::text("Field Order", "keyOrder", keys.join(", ")))
+            .field(DialogField::text(
+                "Field Order",
+                "keyOrder",
+                keys.join(", "),
+            ))
             .submit("Save Changes");
         return Ok(dialog.response());
     };

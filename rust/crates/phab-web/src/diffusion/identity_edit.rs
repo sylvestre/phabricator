@@ -341,7 +341,14 @@ pub(crate) async fn create<S: WebState>(
     }
     let phabricator = Style::from_headers(request.headers()) == Style::Phabricator;
     if !request.is_post() && !phabricator {
-        let page = page(state, &viewer, (None, &uri), (None, None), (None, String::new())).await?;
+        let page = page(
+            state,
+            &viewer,
+            (None, &uri),
+            (None, None),
+            (None, String::new()),
+        )
+        .await?;
         return Ok(Page(page).into_response());
     }
     if !request.is_post() {

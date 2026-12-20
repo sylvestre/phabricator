@@ -677,7 +677,10 @@ fn modern_form<S: WebState>(
             _ => None,
         },
         fields: shown,
-        errors: refusals.into_iter().map(|(_, _, message)| message).collect(),
+        errors: refusals
+            .into_iter()
+            .map(|(_, _, message)| message)
+            .collect(),
         submit,
         cancel: done,
     })
@@ -724,12 +727,11 @@ async fn phabricator_form<S: WebState>(
         Some((values, errors)) => {
             // The form again with the errors, or PHP's dialog with them
             // (a workflow request); the modern style's are drawn by
-            // `modern_form()`.
-            let is_phabricator = Style::from_headers(request.headers()) == Style::Phabricator;
+            // `modern_form()`, before.
             let icon_missing = values
                 .iter()
                 .any(|(field, value)| field.kind == Kind::Icon && !value.is_string());
-            if (!is_phabricator && !workflow::is_ajax(request)) || icon_missing {
+            if icon_missing {
                 return Err(PageError::Fallback("edits PHP refuses"));
             }
             let shown = values.iter().map(|(_, value)| shown(Some(value))).collect();

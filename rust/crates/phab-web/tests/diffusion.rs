@@ -1636,12 +1636,14 @@ async fn edits(fixture: &Fixture) {
         .await,
         ["1"]
     );
-    let (status, ..) = answer(
+    // The creation form, the modern style's.
+    let (status, _, page) = answer(
         fixture,
         root_request("/diffusion/GIT/uri/edit/", None, token),
     )
     .await;
-    check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    check_eq!(status, StatusCode::OK);
+    check!(page.contains("<h1>Create Repository URI</h1>"), page);
 }
 
 /// The Basics page of the repository edit form, as root.
@@ -2081,7 +2083,7 @@ async fn identity_edits(fixture: &Fixture) {
     let token = &form[start..start + form[start..].find('"').unwrap()];
     for (path, status) in [
         ("/diffusion/identity/edit/9/", StatusCode::NOT_FOUND),
-        ("/diffusion/identity/edit/", StatusCode::MISDIRECTED_REQUEST),
+        ("/diffusion/identity/edit/", StatusCode::OK),
         (
             "/diffusion/identity/edit/2/?x=1",
             StatusCode::MISDIRECTED_REQUEST,
@@ -2118,24 +2120,40 @@ async fn identity_edits(fixture: &Fixture) {
     )
     .await;
     check_eq!((status, reason), (StatusCode::FOUND, String::new()));
-    for (value, why) in [
-        ("alice", "assignees named by username"),
-        ("PHID-USER-nobody", "assignees who are not users"),
-    ] {
-        let (status, reason, _) = answer(
-            fixture,
-            root_request(
-                "/diffusion/identity/edit/2/",
-                Some(&[("editEngine", "true"), ("manuallySetUserPHID", value)]),
-                token,
-            ),
+    let (status, reason, _) = answer(
+        fixture,
+        root_request(
+            "/diffusion/identity/edit/2/",
+            Some(&[("editEngine", "true"), ("manuallySetUserPHID", "alice")]),
+            token,
+        ),
+    )
+    .await;
+    check_eq!(
+        (status, reason),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "assignees named by username".to_owned()
         )
-        .await;
-        check_eq!(
-            (value, status, reason),
-            (value, StatusCode::MISDIRECTED_REQUEST, why.to_owned())
-        );
-    }
+    );
+    // An assignee who isn't a user: the form again with PHP's error.
+    let (status, _, page) = answer(
+        fixture,
+        root_request(
+            "/diffusion/identity/edit/2/",
+            Some(&[
+                ("editEngine", "true"),
+                ("manuallySetUserPHID", "PHID-USER-nobody"),
+            ]),
+            token,
+        ),
+    )
+    .await;
+    check_eq!(status, StatusCode::OK);
+    check!(
+        page.contains("User &#34;PHID-USER-nobody&#34; is not a valid user."),
+        page
+    );
     let response = send_with_base(
         fixture,
         root_request(

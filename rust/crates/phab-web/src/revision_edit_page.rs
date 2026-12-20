@@ -402,8 +402,7 @@ pub(crate) async fn create_form<S: WebState>(
             .links(vec![crate::modern_dialog::DialogLink {
                 label: "Create Diff".to_owned(),
                 href: "/differential/diff/create/".to_owned(),
-                description: "Upload or paste a diff, then create the revision from it."
-                    .to_owned(),
+                description: "Upload or paste a diff, then create the revision from it.".to_owned(),
             }]);
         return Ok(dialog.response());
     }

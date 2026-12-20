@@ -813,7 +813,13 @@ async fn no_effect_dialog<S: WebState>(
             format!("/D{id}"),
         )
         .paragraph(head)
-        .items(found.descriptions.iter().map(|text| (*text).to_owned()).collect());
+        .items(
+            found
+                .descriptions
+                .iter()
+                .map(|text| (*text).to_owned())
+                .collect(),
+        );
         if let Some(tail) = tail {
             dialog = dialog.tail(tail);
         }
