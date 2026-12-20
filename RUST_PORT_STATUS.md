@@ -5961,3 +5961,71 @@ this branch):
 - `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -D
   warnings`, `test-nginx-routing.sh` (0 failures); tests with MySQL of `phab-web`,
   `phab-app-dashboard`, `phab-app-harbormaster`, `phab-app-project`: 724 passed, 0 failed.
+
+## 2026-12-20: modern style of forms and error pages (branch `wip/modern-errors`)
+
+Forms, error pages and dialogs that Rust drew only in the Phabricator style, and sent to PHP (421)
+in the modern style (`phab_style=modern`), are now drawn with the modern templates too. Each one
+uses the same handler: same application, capability, policy and CSRF checks, same validation,
+nothing written on an error (`style::unwritten`). Only the rendering differs. New shared pieces:
+`templates/form_errors.html` (the `ul.errors` list, `role="alert"`), `src/modern_dialog.rs`
+(`ModernDialog`, with paragraphs, items, links, text and select fields, hidden fields and
+errors; template `modern_dialog.html`), `error::modern_error_page()`, and the `.errors` and
+`span.error` styles in `phab.css`.
+
+Now drawn in the modern style (24 sites):
+
+- Error pages (`error_pages::render`): "Invalid Request (CSRF)" (500), and PHP's unhandled
+  exceptions (`Unhandled Exception (<class>)`, 500, for example an identity whose assignee is
+  missing: `#1048: Column 'authorPHID' cannot be null`), shown only after a valid CSRF token.
+  Without one, the CSRF page is shown. Workflow, Ajax and Quicksand requests stay with PHP.
+- Dashboards, panels and portals: the form errors PHP shows ("edits PHP refuses": empty names,
+  bad links, unknown dashboards, query panel class or limit), the query panel forms (edit and
+  create, with engines and named queries grouped by engine), the panel type chooser, the "Add
+  Panel to Dashboard" dialog (name and dashboard PHID, with its errors), and the tab rename
+  dialog.
+- Menu item forms: their errors, with the posted values.
+- Edit-engine forms (`/transactions/editengine/`): the empty-name error, and the reorder, lock
+  and subtype dialogs.
+- Harbormaster: plan edit errors, the plan creation form and its empty-name error (after "Can
+  Create Plans"), the step creation form, and its required-field errors ("URI is required.",
+  with a `Required` marker on the field).
+- Diffusion: URI edit errors, the new URI form and its errors, identity "not a valid user" errors
+  (edit and create), and the new identity form.
+- The auth message form (`GET /auth/message/edit/[<id>/]`): saving still goes to PHP.
+- Revision comments: "Action Has No Effect" and "Empty Comment" (hidden passthrough fields and
+  `__continue__`), and the revision form's "Diff Required" dialog.
+
+Counts: modern-style fallback sites in `phab-web/src` went from 45 to 23. The count is a
+heuristic: it counts each `Fallback` reached only in the modern style, and includes a few false
+positives.
+
+Still with PHP in the modern style:
+
+- By rule: one-time login links, email verification, conduit tokens, temporary tokens, and MFA,
+  passwords and OAuth.
+- Not part of this branch: the welcome mail form and remarkup dialogs of people admin, the
+  services chooser, files curtain forms and engine keys, fulltext, revision diff comparisons
+  and query editor, web_edit previews, the repository form's other pages, panel rendering, and
+  the activity logs panel.
+- Errors Rust doesn't reproduce: a menu item without an icon, limits PHP may read as floats,
+  policies not ported, assignees given by username. Workflow and Ajax requests.
+
+Verification (fresh `fab70` of `/tmp/parity-dumps/cebu-20261216.sql`, built from this branch):
+
+- page-compare `--style phabricator`: alice 818 / 10 / 4 (818 / 10 / 4 before), admin
+  (`--viewer-pages admin`) 873 / 23 / 4 (872 / 24 / 4 before). The 4 DIFFERENT are D9115's, as
+  before.
+- `parity-all.sh` on the touched web-writes corpora
+  (`web-writes/(dashboard|menu|portal|editengine|harbormaster|diffusion-admin|identity-edit|policy|revision-edit|auth-actions|comments|differential-comment)*`,
+  34 corpora, Phabricator style): 535 / 85 / 0 (620 scenarios, verdicts == scenarios). The
+  corpora counted in the previous section are unchanged (for example dashboard-create
+  20 / 7, harbormaster-edit-forms 41 / 6, dashboard-query-panels 22 / 3).
+- Tests with MySQL of `phab-web`: 660 passed, 0 failed. Updated tests: `dashboard_edit`,
+  `edit_engine_forms`, `harbormaster`, `diffusion` and `web_edit`. New tests in `styles.rs`:
+  `dashboard_forms_and_their_errors_render_in_the_modern_style`,
+  `exception_pages_render_in_the_modern_style`,
+  `edit_forms_and_their_errors_render_in_the_modern_style`,
+  `refused_revision_forms_render_dialogs_in_the_modern_style`. `cargo +nightly fmt --check`,
+  `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and
+  `test-nginx-routing.sh` (0 failures) all pass.

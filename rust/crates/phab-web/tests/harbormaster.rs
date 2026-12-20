@@ -1469,14 +1469,17 @@ async fn forms(test_db: &TestDatabase) {
         "<a href=\"/harbormaster/step/new/1/HarbormasterHTTPRequestBuildStepImplementation/\">"
     ));
     assert!(!page.contains("Arcanist Lint Results"));
-    assert_eq!(
-        fallback(
-            test_db,
-            "/harbormaster/step/new/1/HarbormasterHTTPRequestBuildStepImplementation/",
-            Some(ROOT)
-        )
-        .await,
-        "the creation form of a build step"
+    let page = page_as(
+        test_db,
+        "/harbormaster/step/new/1/HarbormasterHTTPRequestBuildStepImplementation/",
+        ROOT,
+    )
+    .await;
+    assert!(
+        page.contains(
+            r#"action="/harbormaster/step/new/1/HarbormasterHTTPRequestBuildStepImplementation/""#
+        ),
+        "{page}"
     );
     // Creating a step: PHP's 404 for implementations only applications
     // create, then a step without settings and an HTTP step.
@@ -1501,9 +1504,16 @@ async fn forms(test_db: &TestDatabase) {
         ],
     )
     .await;
-    assert_eq!(
-        response.headers()[phab_web::FALLBACK_HEADER],
-        "required fields left empty"
+    // The form again with PHP's error, nothing written.
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.contains("<li>URI is required.</li>"), "{body}");
+    assert!(
+        body.contains(r#"URI <span class="error">Required</span>"#),
+        "{body}"
     );
     let response = post_as_root_from(
         test_db,
@@ -1664,10 +1674,11 @@ async fn forms(test_db: &TestDatabase) {
     let mut without_uri = fields.to_vec();
     without_uri[2].1 = "";
     let response = post_as_root(test_db, "/harbormaster/step/edit/1/", &without_uri).await;
-    assert_eq!(
-        response.headers()[phab_web::FALLBACK_HEADER],
-        "required fields left empty"
-    );
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("<li>URI is required.</li>"));
     let mut with_dependency = fields.to_vec();
     with_dependency.push(("dependsOn[]", "PHID-HMCS-9"));
     let response = post_as_root(test_db, "/harbormaster/step/edit/1/", &with_dependency).await;
@@ -1682,11 +1693,9 @@ async fn forms(test_db: &TestDatabase) {
         .await,
         ["harbormaster:step:depends [] [\"PHID-HMCS-9\"]"]
     );
-    // The creation form of plans is drawn in the Phabricator style only.
-    assert_eq!(
-        fallback(test_db, "/harbormaster/plan/edit/", Some(ROOT)).await,
-        "creating a build plan"
-    );
+    // The creation form of plans, after the capability.
+    let page = page_as(test_db, "/harbormaster/plan/edit/", ROOT).await;
+    assert!(page.contains("<h1>Create Build Plan</h1>"), "{page}");
     assert_eq!(
         fallback(test_db, "/harbormaster/plan/edit/", Some(ALICE)).await,
         "viewers who can't create build plans"

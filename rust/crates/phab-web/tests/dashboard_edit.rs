@@ -272,9 +272,12 @@ async fn panels_and_portals_are_edited_from_the_web() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Edit Panel: Welcome"), "{body}");
     assert!(body.contains(">Hello</textarea>"), "{body}");
-    assert_eq!(
-        fallback_reason(&get(&test_db, "/dashboard/panel/edit/2/").await),
-        "the form of query panels in the modern style"
+    // A query panel's form: its engine selected, its queries by engine.
+    let (status, body) = page(&test_db, "/dashboard/panel/edit/2/").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(r#"<select id="dashboard-class" name="class">"#),
+        "{body}"
     );
     assert_eq!(
         get(&test_db, "/dashboard/panel/edit/3/").await.status(),
@@ -293,11 +296,26 @@ async fn panels_and_portals_are_edited_from_the_web() {
     for (changes, reason) in [
         (vec![("text", "Hi @bob")], "texts with references"),
         (vec![("policy.edit", "admin")], "policies Rust doesn't set"),
-        (vec![("name", "")], "edits PHP refuses"),
     ] {
         let response = post(&test_db, "/dashboard/panel/edit/1/", &panel_form(&changes)).await;
         assert_eq!(fallback_reason(&response), reason, "{changes:?}");
     }
+    // A name PHP refuses: the form again with its error, nothing written.
+    let response = post(
+        &test_db,
+        "/dashboard/panel/edit/1/",
+        &panel_form(&[("name", "")]),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(
+        body.contains("<li>Panels must have a title.</li>"),
+        "{body}"
+    );
     let response = post(
         &test_db,
         "/dashboard/panel/edit/1/",
@@ -959,22 +977,18 @@ async fn menu_item_forms_create_and_edit_items() {
         StatusCode::FORBIDDEN
     );
 
-    // What PHP refuses, it explains on the form.
+    // What PHP refuses, it explains on the form, nothing written.
     for form in [
         link("", "/w/"),
         link("Wiki", "javascript:x"),
         link("Wiki", ""),
     ] {
-        assert_eq!(
-            fallback_reason(&post(&test_db, "/portal/view/1/new/global/link/", &form).await),
-            "edits PHP refuses"
-        );
+        let response = post(&test_db, "/portal/view/1/new/global/link/", &form).await;
+        assert_eq!(response.status(), StatusCode::OK, "{form:?}");
     }
     let unknown = [("editEngine", "true"), ("dashboardPHID", "PHID-DSHB-9")];
-    assert_eq!(
-        fallback_reason(&post(&test_db, "/portal/view/1/new/global/dashboard/", &unknown).await),
-        "edits PHP refuses"
-    );
+    let response = post(&test_db, "/portal/view/1/new/global/dashboard/", &unknown).await;
+    assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         fallback_reason(&post(&test_db, "/portal/view/1/new/global/link/", &[]).await),
         "posts which aren't edit form posts"
@@ -1546,14 +1560,15 @@ async fn dashboards_and_panels_are_created_from_the_web() {
 
     // Panels: the type chooser and query panels go to PHP; a text panel
     // on dashboard 3 goes in its first column.
-    assert_eq!(
-        fallback_reason(&get(&test_db, "/dashboard/panel/edit/").await),
-        "the panel type chooser"
+    let (status, body) = page(&test_db, "/dashboard/panel/edit/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(r#"<a href="/dashboard/panel/edit/?panelType=query">Query Panel</a>"#),
+        "{body}"
     );
-    assert_eq!(
-        fallback_reason(&get(&test_db, "/dashboard/panel/edit/?panelType=query").await),
-        "the form of query panels in the modern style"
-    );
+    let (status, body) = page(&test_db, "/dashboard/panel/edit/?panelType=query").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(r#"name="limit""#), "{body}");
     assert_eq!(
         fallback_reason(
             &get(
@@ -1645,14 +1660,24 @@ async fn dashboards_and_panels_are_created_from_the_web() {
     assert_eq!(location(&response), "http://phabricator.test/W6");
 
     // A search query installed as a query panel on dashboard 1. In the
-    // modern style, the dialog and its errors are PHP's.
+    // modern style, the dialog and its errors are Rust's dialog.
     let install = "/dashboard/panel/install/PhabricatorProjectSearchEngine/all/";
+    for fields in [
+        vec![("name", "0"), ("dashboardPHIDs[]", "PHID-DSHB-1")],
+        vec![("name", "Projects")],
+    ] {
+        let response = post(&test_db, install, &fields).await;
+        assert_eq!(response.status(), StatusCode::OK, "{fields:?}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(
+            body.contains(r#"<ul class="errors" role="alert">"#),
+            "{body}"
+        );
+    }
     for (fields, reason) in [
-        (
-            vec![("name", "0"), ("dashboardPHIDs[]", "PHID-DSHB-1")],
-            "the dialog adding query panels",
-        ),
-        (vec![("name", "Projects")], "the dialog adding query panels"),
         (
             vec![("name", "Projects"), ("dashboardPHIDs[]", "PHID-DSHB-9")],
             "dashboards which don't exist",
@@ -1669,10 +1694,9 @@ async fn dashboards_and_panels_are_created_from_the_web() {
         let response = post(&test_db, install, &fields).await;
         assert_eq!(fallback_reason(&response), reason, "{fields:?}");
     }
-    assert_eq!(
-        fallback_reason(&get(&test_db, install).await),
-        "the dialog adding query panels"
-    );
+    let (status, body) = page(&test_db, install).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(r#"name="dashboardPHIDs""#), "{body}");
     let response = post(
         &test_db,
         install,
@@ -1718,7 +1742,7 @@ async fn dashboards_and_panels_are_created_from_the_web() {
 }
 
 /// Query panels: created with their engine, query and limit, edited, and
-/// PHP's errors (left to PHP in the modern style).
+/// PHP's errors (on the modern style's form).
 #[tokio::test]
 async fn query_panels_are_created_and_edited_from_the_web() {
     let Some(test_db) = setup().await else {
@@ -1765,18 +1789,22 @@ async fn query_panels_are_created_and_edited_from_the_web() {
         .await,
         [r#"query.application "x" "PhabricatorProjectSearchEngine""#]
     );
-    for (pairs, reason) in [
-        (fields("Queries", "NoSuchEngine", ""), "edits PHP refuses"),
-        (
-            fields("Queries", "HeraldRuleSearchEngine", "-1"),
-            "edits PHP refuses",
-        ),
-        (
-            fields("Queries", "HeraldRuleSearchEngine", "1e3"),
-            "limits PHP may read as floats",
-        ),
+    for pairs in [
+        fields("Queries", "NoSuchEngine", ""),
+        fields("Queries", "HeraldRuleSearchEngine", "-1"),
     ] {
         let response = post(&test_db, "/dashboard/panel/edit/2/", &pairs).await;
-        assert_eq!(fallback_reason(&response), reason, "{pairs:?}");
+        assert_eq!(response.status(), StatusCode::OK, "{pairs:?}");
     }
+    let pairs = fields("Queries", "HeraldRuleSearchEngine", "1e3");
+    let response = post(&test_db, "/dashboard/panel/edit/2/", &pairs).await;
+    assert_eq!(fallback_reason(&response), "limits PHP may read as floats");
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT name AS line FROM `{ns}_dashboard`.dashboard_panel WHERE id = 2",
+        )
+        .await,
+        ["Queries"]
+    );
 }

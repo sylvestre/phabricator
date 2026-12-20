@@ -471,14 +471,87 @@ async fn plan_disable_dialog<S: WebState>(
 #[template(path = "hm_plan_edit.html")]
 pub(crate) struct PlanEditPage {
     shell: Shell,
-    id: i64,
-    plan_name: String,
+    title: String,
+    action: String,
+    cancel: String,
+    submit: &'static str,
     name: String,
-    /// The fields the form keeps: the policies, tags and subscribers.
+    /// The fields the form keeps: the policies (when they aren't
+    /// chosen, `policies` empty), tags and subscribers.
     view_policy: String,
     edit_policy: String,
     tags: Vec<Phid>,
     subscribers: Vec<Phid>,
+    /// The policy selects of the creation form.
+    policies: Vec<crate::project_edit::PolicyField>,
+    /// PHP's validation errors of a refused post, and the name's short
+    /// message.
+    errors: Vec<String>,
+    name_error: Option<&'static str>,
+}
+
+/// The error of an empty plan name
+/// (`HarbormasterBuildPlanNameTransaction`).
+const PLAN_NAME_REQUIRED: &str = "You must choose a name for your build plan.";
+
+/// The modern form of plan `plan`, with `name` and, once posted, PHP's
+/// error.
+fn modern_plan_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (plan, uri): (&Plan, &Uri),
+    (tags, subscribers): (Vec<Phid>, Vec<Phid>),
+    (name, errors): (String, Vec<String>),
+) -> Response {
+    let id = plan.id;
+    Page(PlanEditPage {
+        shell: Shell::for_user(state.config(), viewer, "Edit Build Plan", current(uri)),
+        title: format!("Edit Build Plan: {}", plan.name),
+        action: format!("/harbormaster/plan/edit/{id}/"),
+        cancel: format!("/harbormaster/plan/{id}/"),
+        submit: "Save Changes",
+        name,
+        view_policy: plan.view_policy.clone(),
+        edit_policy: plan.edit_policy.clone(),
+        tags,
+        subscribers,
+        policies: Vec::new(),
+        name_error: (!errors.is_empty()).then_some("Required"),
+        errors,
+    })
+    .into_response()
+}
+
+/// The modern creation form of build plans, with the policies
+/// `(view, edit)` selected, and once posted, the name and PHP's error.
+async fn modern_plan_create<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    uri: &Uri,
+    (view_policy, edit_policy): (String, String),
+    (name, errors): (String, Vec<String>),
+) -> Result<Response, PageError> {
+    let values = vec![
+        ("policy.view", "Visible To", view_policy.clone()),
+        ("policy.edit", "Editable By", edit_policy.clone()),
+    ];
+    let policies = crate::project_edit::policy_controls(state, viewer, None, values).await?;
+    Ok(Page(PlanEditPage {
+        shell: Shell::for_user(state.config(), viewer, "Create Build Plan", current(uri)),
+        title: "Create Build Plan".to_owned(),
+        action: "/harbormaster/plan/edit/".to_owned(),
+        cancel: "/harbormaster/plan/".to_owned(),
+        submit: "Create Build Plan",
+        name,
+        view_policy,
+        edit_policy,
+        tags: Vec::new(),
+        subscribers: Vec::new(),
+        policies,
+        name_error: (!errors.is_empty()).then_some("Required"),
+        errors,
+    })
+    .into_response())
 }
 
 /// The tags and subscribers of the plan `phid`, which its form keeps.
@@ -569,17 +642,15 @@ pub(crate) async fn plan_edit<S: WebState>(
         .await;
     }
     if !form.is_post() {
-        return Ok(Page(PlanEditPage {
-            shell: Shell::for_user(state.config(), &viewer, "Edit Build Plan", current(&uri)),
-            id,
-            plan_name: plan.name.clone(),
-            name: plan.name.clone(),
-            view_policy: plan.view_policy.clone(),
-            edit_policy: plan.edit_policy.clone(),
-            tags,
-            subscribers,
-        })
-        .into_response());
+        let name = plan.name.clone();
+        let kept = (tags, subscribers);
+        return Ok(modern_plan_form(
+            state,
+            &viewer,
+            (&plan, &uri),
+            kept,
+            (name, Vec::new()),
+        ));
     }
     if !form.bool("editEngine") {
         // PHP shows the form again.
@@ -628,7 +699,12 @@ pub(crate) async fn plan_edit<S: WebState>(
             return Err(PageError::Fallback("policy changes with the form's errors"));
         }
         if !phabricator {
-            return Err(PageError::Fallback("edits PHP refuses"));
+            // The modern form again (it keeps the tags and subscribers,
+            // checked unchanged above); nothing written.
+            let kept = (tags, subscribers);
+            let shown = (name, vec![PLAN_NAME_REQUIRED.to_owned()]);
+            let response = modern_plan_form(state, &viewer, (&plan, &uri), kept, shown);
+            return Ok(crate::style::unwritten(response));
         }
         let posted = |key: &str| {
             (
@@ -640,7 +716,7 @@ pub(crate) async fn plan_edit<S: WebState>(
             name,
             tags: posted("projectPHIDs"),
             subscribers: posted("subscriberPHIDs"),
-            errors: vec!["You must choose a name for your build plan.".to_owned()],
+            errors: vec![PLAN_NAME_REQUIRED.to_owned()],
         };
         // A missing policy shows as the plan's.
         let response = render_plan_form(
@@ -682,8 +758,8 @@ const DEFAULT_EDIT: (&str, &str) = ("harbormaster.plan.default.edit", "admin");
 /// `HarbormasterBuildPlanEditEngine` in the Phabricator style and its
 /// post, which creates the plan with its name and policies. Viewers who
 /// may not create plans (PHP's policy exception), tags and subscribers,
-/// policies Rust doesn't set, posts without their fields, query strings,
-/// workflow requests and the modern style go to PHP.
+/// policies Rust doesn't set, posts without their fields, query strings
+/// and workflow requests go to PHP. The modern style has its own form.
 pub(crate) async fn plan_create<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -710,9 +786,8 @@ pub(crate) async fn plan_create<S: WebState>(
     if form.exists("__ajax__") || form.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));
     }
-    if crate::style::Style::from_headers(form.headers()) != crate::style::Style::Phabricator {
-        return Err(PageError::Fallback("creating a build plan"));
-    }
+    let phabricator =
+        crate::style::Style::from_headers(form.headers()) == crate::style::Style::Phabricator;
     let applications = phab_policy::ApplicationPolicies::from_config(state.config());
     let default = |(capability, default): (&'static str, &'static str)| {
         applications
@@ -730,6 +805,11 @@ pub(crate) async fn plan_create<S: WebState>(
         }
         if uri.query().is_some_and(|query| !query.is_empty()) {
             return Err(PageError::Fallback("edit forms with parameters"));
+        }
+        if !phabricator {
+            let defaults = (default_view, default_edit);
+            return modern_plan_create(state, &viewer, &uri, defaults, (String::new(), Vec::new()))
+                .await;
         }
         let shown = PlanForm {
             name: String::new(),
@@ -788,11 +868,22 @@ async fn create_plan_post<S: WebState>(
     if name.is_empty() {
         // `HarbormasterBuildPlanNameTransaction`'s error: the form again,
         // with the posted policies.
+        if crate::style::Style::from_headers(form.headers()) != crate::style::Style::Phabricator {
+            let response = modern_plan_create(
+                state,
+                viewer,
+                &form.uri,
+                (view_policy, edit_policy),
+                (name, vec![PLAN_NAME_REQUIRED.to_owned()]),
+            )
+            .await?;
+            return Ok(crate::style::unwritten(response));
+        }
         let shown = PlanForm {
             name,
             tags: (Vec::new(), Vec::new()),
             subscribers: (Vec::new(), Vec::new()),
-            errors: vec!["You must choose a name for your build plan.".to_owned()],
+            errors: vec![PLAN_NAME_REQUIRED.to_owned()],
         };
         let target = PlanTarget::New(&view_policy, &edit_policy);
         let response = render_plan_form(state, viewer, (&form, path), target, shown).await?;

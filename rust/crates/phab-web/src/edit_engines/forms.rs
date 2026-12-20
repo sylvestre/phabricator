@@ -43,6 +43,7 @@ use super::{APPLICATION, ENGINES, Engine, FORM_COLUMNS, Form, fields, load_forms
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::modern_dialog::{DialogField, ModernDialog};
 use crate::phui::form::Control;
 use crate::phui::views::{self, Crumb, LazyHtml};
 use crate::phui::{Attrs, Resources, TagView, edit_page, phutil_tag};
@@ -966,7 +967,22 @@ pub(crate) async fn reorder<S: WebState>(
     let fields = fields::for_form(state.config(), &form)?;
     let Some(mut resources) = dialog_resources(state, &viewer, (&request, &uri), style).await?
     else {
-        return Err(PageError::Fallback("the field dialogs in the modern style"));
+        // The modern style has no dragging: the keys, in order.
+        let keys: Vec<&str> = fields
+            .iter()
+            .filter(|field| field.form && field.reorderable)
+            .map(|field| field.key.as_str())
+            .collect();
+        let dialog = ModernDialog::new(state, &viewer, &uri, "Reorder Fields".to_owned(), cancel)
+            .action(uri.path())
+            .paragraph("List the keys of the fields in the order the form shows them.")
+            .field(DialogField::text(
+                "Field Order",
+                "keyOrder",
+                keys.join(", "),
+            ))
+            .submit("Save Changes");
+        return Ok(dialog.response());
     };
     let dialog = ReorderDialog {
         title: "Reorder Fields",
@@ -1024,17 +1040,6 @@ pub(crate) async fn lock<S: WebState>(
         return redirect(state, &viewer, request, &cancel).await;
     }
     let fields = fields::for_form(state.config(), &form)?;
-    let Some(mut resources) = dialog_resources(state, &viewer, (&request, &uri), style).await?
-    else {
-        return Err(PageError::Fallback("the field dialogs in the modern style"));
-    };
-    let instructions = crate::remarkup::render_phui_instructions(
-        state,
-        &viewer.user.viewer(),
-        &mut resources,
-        LOCK_HELP,
-    )
-    .await?;
     let options: Vec<(String, String)> = [
         ("visible", "Visible"),
         ("locked", "\u{1f512} Locked"),
@@ -1043,6 +1048,34 @@ pub(crate) async fn lock<S: WebState>(
     .iter()
     .map(|(value, text)| ((*value).to_owned(), (*text).to_owned()))
     .collect();
+    let Some(mut resources) = dialog_resources(state, &viewer, (&request, &uri), style).await?
+    else {
+        let title = "Lock / Hide Fields".to_owned();
+        let mut dialog = ModernDialog::new(state, &viewer, &uri, title, cancel)
+            .action(uri.path())
+            .paragraph(
+                "Locked fields are visible in the form, but their values can not be changed by \
+                 the user. Hidden fields are not visible in the form. Any assigned default \
+                 values are still respected, even if the field is locked or hidden.",
+            )
+            .submit("Save Changes");
+        for field in fields.iter().filter(|field| field.form && field.lockable) {
+            dialog = dialog.field(DialogField::select(
+                field.lock_label(),
+                &format!("locks[{}]", field.key),
+                field.lock().to_owned(),
+                options.clone(),
+            ));
+        }
+        return Ok(dialog.response());
+    };
+    let instructions = crate::remarkup::render_phui_instructions(
+        state,
+        &viewer.user.viewer(),
+        &mut resources,
+        LOCK_HELP,
+    )
+    .await?;
     let mut controls = vec![Control::Html(crate::phui::div(
         "aphront-form-instructions",
         &instructions,
@@ -1123,7 +1156,8 @@ pub(crate) async fn defaults<S: WebState>(
 ///
 /// Left to PHP (`421`, before writing): configured subtypes, subtypes
 /// which aren't valid (PHP's validation exception, which the controller
-/// doesn't catch), invalid CSRF tokens and the dialog in the modern style.
+/// doesn't catch) and invalid CSRF tokens. The modern style draws the
+/// dialog with its templates.
 #[expect(
     clippy::too_many_arguments,
     reason = "the request's parts, as axum hands them"
@@ -1173,9 +1207,18 @@ pub(crate) async fn subtype<S: WebState>(
     }
     let Some(mut resources) = dialog_resources(state, &viewer, (&request, &uri), style).await?
     else {
-        return Err(PageError::Fallback(
-            "the subtype dialog in the modern style",
-        ));
+        let title = "Change Form Subtype".to_owned();
+        let dialog = ModernDialog::new(state, &viewer, &uri, title, cancel)
+            .action(uri.path())
+            .paragraph("Choose the object subtype that this form should create and edit.")
+            .field(DialogField::select(
+                "Subtype",
+                "subtype",
+                form.subtype.clone(),
+                vec![(DEFAULT_SUBTYPE.0.to_owned(), DEFAULT_SUBTYPE.1.to_owned())],
+            ))
+            .submit("Save Changes");
+        return Ok(dialog.response());
     };
     let dialog = subtype_dialog(state, &viewer, &mut resources, (&uri, &form, cancel)).await?;
     send_dialog(state, &viewer, &request, (engine, resources), &dialog).await
@@ -1231,6 +1274,10 @@ pub(crate) struct EditFormPage {
     title: String,
     action: String,
     name: String,
+    /// The name's short error, and PHP's validation errors of a refused
+    /// post.
+    name_error: Option<&'static str>,
+    errors: Vec<String>,
     preamble: String,
     policies: Vec<PolicyField>,
     submit: &'static str,
@@ -1339,37 +1386,57 @@ async fn edit_page<S: WebState>(
             )
             .await;
         }
-        let (title, submit, cancel) = match form.id {
-            None => (
-                "Create New Form".to_owned(),
-                "Create Form",
-                format!("/transactions/editengine/{}/", engine.key),
-            ),
-            Some(id) => (
-                format!("Edit Form {id}: {}", form.display_name()),
-                "Save Changes",
-                view_uri(engine, &id.to_string()),
-            ),
-        };
-        let values = vec![("policy.view", "View Policy", form.view_policy.clone())];
-        return Ok(Page(EditFormPage {
-            shell: Shell::for_user(
-                state.config(),
-                viewer,
-                &title,
-                uri.path_and_query().map_or("/", |path| path.as_str()),
-            ),
-            title,
-            action: uri.path().to_owned(),
-            name: form.name.clone(),
+        let shown = Shown {
+            name: Some(form.name.clone()),
             preamble: preamble.unwrap_or_default(),
-            policies: project_edit::policy_controls(state, viewer, None, values).await?,
-            submit,
-            cancel,
-        })
-        .into_response());
+            view_policy: form.view_policy.clone(),
+            errors: Vec::new(),
+        };
+        return render_modern(state, viewer, &uri, (engine, &form), shown).await;
     }
     edit_post(state, viewer, (engine, &form, preamble), (request, &uri)).await
+}
+
+/// The form of the forms in the modern style, with `shown`'s values and
+/// errors.
+async fn render_modern<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    uri: &Uri,
+    (engine, form): (&Engine, &Form),
+    shown: Shown,
+) -> Result<Response, PageError> {
+    let (title, submit, cancel) = match form.id {
+        None => (
+            "Create New Form".to_owned(),
+            "Create Form",
+            format!("/transactions/editengine/{}/", engine.key),
+        ),
+        Some(id) => (
+            format!("Edit Form {id}: {}", form.display_name()),
+            "Save Changes",
+            view_uri(engine, &id.to_string()),
+        ),
+    };
+    let values = vec![("policy.view", "View Policy", shown.view_policy)];
+    Ok(Page(EditFormPage {
+        shell: Shell::for_user(
+            state.config(),
+            viewer,
+            &title,
+            uri.path_and_query().map_or("/", |path| path.as_str()),
+        ),
+        title,
+        action: uri.path().to_owned(),
+        name: shown.name.unwrap_or_default(),
+        name_error: (!shown.errors.is_empty()).then_some("Required"),
+        errors: shown.errors,
+        preamble: shown.preamble,
+        policies: project_edit::policy_controls(state, viewer, None, values).await?,
+        submit,
+        cancel,
+    })
+    .into_response())
 }
 
 /// The error of an empty form name (`newRequiredError()` of
@@ -1568,20 +1635,23 @@ async fn edit_post<S: WebState>(
         }
     }
     if name.is_empty() {
-        if changes_policy {
+        let phabricator = Style::from_headers(request.headers()) == Style::Phabricator;
+        if changes_policy && phabricator {
             // The form would show the posted policy.
             return Err(PageError::Fallback("policy changes with the form's errors"));
         }
-        // `PhabricatorEditEngineNameTransaction`'s only error.
-        if Style::from_headers(request.headers()) != Style::Phabricator {
-            return Err(PageError::Fallback("edits PHP refuses"));
-        }
+        // `PhabricatorEditEngineNameTransaction`'s only error. The
+        // modern form shows the posted policy, checked above.
         let shown = Shown {
             name: Some(name),
             preamble: posted_preamble,
-            view_policy: form.view_policy.clone(),
+            view_policy,
             errors: vec![NAME_REQUIRED.to_owned()],
         };
+        if !phabricator {
+            let response = render_modern(state, viewer, uri, (engine, form), shown).await?;
+            return Ok(crate::style::unwritten(response));
+        }
         let path = uri.path();
         let response =
             render_phabricator(state, viewer, (&request, path), (engine, form), shown).await?;

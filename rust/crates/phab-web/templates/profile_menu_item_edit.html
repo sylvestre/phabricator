@@ -3,6 +3,7 @@
 <header class="settings-header">
   <h1>{{ title }}</h1>
 </header>
+{% include "form_errors.html" %}
 <form class="settings-form" method="post" action="{{ action }}">
   {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
   <input type="hidden" name="__form__" value="1">
@@ -12,7 +13,7 @@
   {%- endif %}
   {%- for field in fields %}
   <div class="settings-field">
-    <label for="item-{{ field.key }}">{{ field.label }}</label>
+    <label for="item-{{ field.key }}">{{ field.label }}{% if let Some(error) = field.error %} <span class="error">{{ error }}</span>{% endif %}</label>
     {%- if field.icons.is_empty() %}
     <input type="text" id="item-{{ field.key }}" name="{{ field.key }}" value="{{ field.value }}"{% if let Some(placeholder) = field.placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if field.required %} required{% endif %}>
     {%- else %}

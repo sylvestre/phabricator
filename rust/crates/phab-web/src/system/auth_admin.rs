@@ -21,7 +21,7 @@
 //! history has transactions not ported (properties), viewers with the
 //! capability who aren't administrators (the provider query's own
 //! exception), `auth.email-domains`, messages referencing files, query
-//! strings, and the modern style of the edit form.
+//! strings.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -1337,9 +1337,23 @@ pub(crate) async fn message<S: WebState>(
     render_detail(state, &viewer, &headers, detail).await
 }
 
-/// `GET /auth/message/edit/[<id>/]` in the Phabricator style: the form of
-/// a new message (`?messageKey=`) or of a stored one. Its posts, and the
-/// modern style, go to PHP.
+/// The form of an auth message in the modern style.
+#[derive(askama::Template)]
+#[template(path = "auth_message_edit.html")]
+pub(crate) struct MessageEditPage {
+    shell: crate::shell::Shell,
+    title: String,
+    action: String,
+    hidden: Vec<(&'static str, String)>,
+    description: &'static str,
+    text: String,
+    submit: &'static str,
+    cancel: String,
+}
+
+/// `GET /auth/message/edit/[<id>/]`: the form of a new message
+/// (`?messageKey=`) or of a stored one, PHP's in the Phabricator style
+/// and the Rust templates' in the modern style. Its posts go to PHP.
 pub(crate) async fn new_message<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -1387,9 +1401,6 @@ async fn edit_message<S: WebState>(
     }
     viewer.require_application(state, APPLICATION).await?;
     require_manage(state, &viewer, true).await?;
-    if style != Style::Phabricator {
-        return Err(PageError::Fallback("the modern style of a form"));
-    }
     let query: Vec<(String, String)> =
         form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
             .into_owned()
@@ -1439,6 +1450,21 @@ async fn edit_message<S: WebState>(
         crate::object_curtain::refuse_files_and_flags(state, &viewer, &message.phid).await?;
     }
     let text = message.map(|message| message.text).unwrap_or_default();
+    if style != Style::Phabricator {
+        // The modern form posts PHP's fields, which PHP saves.
+        let current = uri.path_and_query().map_or("/", |path| path.as_str());
+        return Ok(crate::response::Page(MessageEditPage {
+            shell: crate::shell::Shell::for_user(state.config(), &viewer, &title, current),
+            title,
+            action: uri.path().to_owned(),
+            hidden,
+            description: kind.short,
+            text,
+            submit,
+            cancel,
+        })
+        .into_response());
+    }
     let chunk_threshold = phab_app_files::storage::Engines::from_config(state.config())
         .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
         .chunk_threshold();

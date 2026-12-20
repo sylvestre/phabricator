@@ -3,12 +3,16 @@
 <header class="settings-header">
   <h1>{{ title }}</h1>
 </header>
+{% include "form_errors.html" %}
 <form class="settings-form" method="post" action="{{ action }}">
   {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
   <input type="hidden" name="__form__" value="1">
   <input type="hidden" name="editEngine" value="true">
+  {%- for (key, value) in hidden %}
+  <input type="hidden" name="{{ key }}" value="{{ value }}">
+  {%- endfor %}
   <div class="settings-field">
-    <label for="dashboard-name">Name</label>
+    <label for="dashboard-name">Name{% if let Some(error) = name_error %} <span class="error">{{ error }}</span>{% endif %}</label>
     <input type="text" id="dashboard-name" name="name" value="{{ name }}" required>
   </div>
   {%- if let Some(text) = text %}
@@ -38,6 +42,37 @@
     </select>
   </div>
   {%- endif %}
+  {%- if let Some(query) = query %}
+  <div class="settings-field">
+    <label for="dashboard-class">Search For{% if let Some(error) = query.class_error %} <span class="error">{{ error }}</span>{% endif %}</label>
+    <select id="dashboard-class" name="class">
+      {%- for option in query.engines %}
+      <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+      {%- endfor %}
+    </select>
+  </div>
+  <div class="settings-field">
+    <label for="dashboard-key">Query</label>
+    <select id="dashboard-key" name="key">
+      <option value=""{% if query.none_selected %} selected{% endif %}>(None)</option>
+      {%- if let Some(option) = query.custom %}
+      <option value="{{ option.value }}" selected>{{ option.label }}</option>
+      {%- endif %}
+      {%- for group in query.groups %}
+      <optgroup label="{{ group.label }}">
+        {%- for option in group.options %}
+        <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+        {%- endfor %}
+      </optgroup>
+      {%- endfor %}
+    </select>
+    <p class="muted">Choose the query of the engine chosen above.</p>
+  </div>
+  <div class="settings-field">
+    <label for="dashboard-limit">Limit{% if let Some(error) = query.limit_error %} <span class="error">{{ error }}</span>{% endif %}</label>
+    <input type="text" id="dashboard-limit" name="limit" value="{{ query.limit }}" inputmode="numeric">
+  </div>
+  {%- endif %}
   {%- for field in policies %}
   <div class="settings-field">
     <label for="dashboard-{{ field.key }}">{{ field.label }}</label>
@@ -58,7 +93,7 @@
     <p class="muted">Tags are changed in the old interface.</p>
   </div>
   {%- endif %}
-  <button type="submit">Save Changes</button>
+  <button type="submit">{{ submit }}</button>
   <a href="{{ cancel }}">Cancel</a>
 </form>
 {% endblock %}

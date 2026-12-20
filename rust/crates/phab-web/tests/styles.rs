@@ -8505,6 +8505,16 @@ async fn all_lint_renders_in_both_styles() {
 /// A form post of Alice's in the Phabricator style, with a CSRF token of
 /// her session.
 async fn post_as_alice(test_db: &TestDatabase, path: &str, pairs: &[(&str, &str)]) -> Response {
+    post_as_alice_in(test_db, path, pairs, ALICE).await
+}
+
+/// [`post_as_alice()`] with the cookies `cookie` (the style's).
+async fn post_as_alice_in(
+    test_db: &TestDatabase,
+    path: &str,
+    pairs: &[(&str, &str)],
+    cookie: &str,
+) -> Response {
     let phab_auth::Outcome::Done(key) =
         phab_auth::csrf::load_key(test_db.database()).await.unwrap()
     else {
@@ -8551,7 +8561,7 @@ async fn post_as_alice(test_db: &TestDatabase, path: &str, pairs: &[(&str, &str)
         .with_state(state)
         .oneshot(
             Request::post(path)
-                .header(header::COOKIE, ALICE)
+                .header(header::COOKIE, cookie)
                 .header(header::HOST, "phabricator.test")
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .body(Body::from(body))
@@ -9150,8 +9160,7 @@ async fn invalid_csrf_tokens_get_php_exception_and_write_nothing() {
         assert!(dialog.contains(expected), "{expected}\n{dialog}");
     }
 
-    // The modern style draws none of PHP's pages: PHP answers, and checks
-    // the token again.
+    // The modern style draws the exception with its templates.
     let response = post_as(
         &test_db,
         path,
@@ -9160,7 +9169,12 @@ async fn invalid_csrf_tokens_get_php_exception_and_write_nothing() {
         None,
     )
     .await;
-    assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        text(response)
+            .await
+            .contains("<h1>Invalid Request (CSRF)</h1>")
+    );
 
     // None of these wrote anything.
     assert_eq!(writable_rows(&test_db).await, before);
@@ -9526,4 +9540,489 @@ async fn creation_forms(test_db: &TestDatabase) {
             "core:edit-policy \"admin\" 1",
         ]
     );
+}
+
+/// A page of the modern style: `200 OK`, the Rust layout, no fallback,
+/// and every `expected` piece.
+async fn assert_modern_page(response: Response, what: &str, expected: &[&str]) -> String {
+    let status = response.status();
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert!(response.headers().get("x-phab-style").is_none(), "{what}");
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{what}: {reason:?} {page}");
+    assert!(page.contains("site-header"), "{what}: {page}");
+    for expected in expected {
+        assert!(page.contains(expected), "{what}: {expected}\n{page}");
+    }
+    page
+}
+
+/// The dashboard, panel, portal and menu item forms in the modern style:
+/// the query panel forms, and PHP's validation errors drawn on the form
+/// with the posted values (escaped), nothing written.
+#[tokio::test]
+#[expect(clippy::too_many_lines, reason = "each form of one fixture")]
+async fn dashboard_forms_and_their_errors_render_in_the_modern_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_dashboards(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_namedquery (userPHID, engineClassName, \
+               queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) \
+             VALUES ('scope.global', 'HeraldRuleSearchEngine', 'Zebra <Rules>', 'zebra0000000', \
+               1, 1, 0, 0, 0)",
+        )
+        .await;
+    let modern = |path: &'static str| {
+        let test_db = &test_db;
+        async move { get(test_db, path, Some(ALICE_MODERN)).await }
+    };
+    assert_modern_page(
+        modern("/dashboard/panel/edit/?panelType=query").await,
+        "query panel creation",
+        &[
+            r#"<select id="dashboard-class" name="class">"#,
+            r#"<option value="DifferentialRevisionSearchEngine">Differential Revisions</option>"#,
+            r#"<option value="" selected>(None)</option>"#,
+            r#"<optgroup label="Herald Rules">"#,
+            r#"<option value="zebra0000000">Zebra &#60;Rules&#62;</option>"#,
+            r#"<input type="hidden" name="panelType" value="query">"#,
+            r#"<button type="submit">Create Panel</button>"#,
+        ],
+    )
+    .await;
+    let page = assert_modern_page(
+        modern("/dashboard/panel/edit/2/").await,
+        "query panel",
+        &[
+            r#"<option value="DifferentialRevisionSearchEngine" selected>Differential Revisions</option>"#,
+            r#"name="limit" value="""#,
+        ],
+    )
+    .await;
+    // The engine's own "all" is the one selected, not Herald's.
+    let selected = page.matches(r#"<option value="all" selected>"#).count();
+    assert_eq!(selected, 1, "{page}");
+    let revisions = page.find(r#"<optgroup label="Differential Revisions">"#);
+    let all = page.find(r#"<option value="all" selected>"#);
+    let herald = page.find(r#"<optgroup label="Herald Rules">"#);
+    assert!(revisions < all && (herald.is_none() || herald > all || herald < revisions));
+
+    let token = alice_csrf_token(&test_db).await;
+    let form = "application/x-www-form-urlencoded";
+    let post_modern = |path: &'static str, fields: Vec<(&'static str, String)>| {
+        let test_db = &test_db;
+        async move {
+            let pairs: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            post_as(test_db, path, ALICE_MODERN, (form, &pairs), None).await
+        }
+    };
+    let base = |extra: &[(&'static str, &str)]| {
+        let mut fields = vec![
+            ("__csrf__", token.clone()),
+            ("__form__", "1".to_owned()),
+            ("editEngine", "true".to_owned()),
+        ];
+        fields.extend(extra.iter().map(|(key, value)| (*key, (*value).to_owned())));
+        fields
+    };
+    // A dashboard renamed to nothing.
+    let fields = base(&[
+        ("name", ""),
+        ("icon", "fa-book"),
+        ("layout", "layout-mode-half-and-half"),
+        ("policy.view", "users"),
+        ("policy.edit", "users"),
+    ]);
+    assert_modern_page(
+        post_modern("/dashboard/edit/1/", fields).await,
+        "dashboard error",
+        &[
+            "<ul class=\"errors\" role=\"alert\">\n  <li>Dashboards must have a name.</li>",
+            r#"Name <span class="error">Invalid</span></label>"#,
+            r#"<option value="fa-book" selected>Knowledge</option>"#,
+            r#"<option value="layout-mode-half-and-half" selected>"#,
+        ],
+    )
+    .await;
+    // A text panel created without a name: its posted text, escaped.
+    let fields = base(&[
+        ("panelType", "text"),
+        ("name", ""),
+        ("text", "Some <i>text</i>"),
+        ("text_metadata", "{}"),
+        ("policy.view", "users"),
+        ("policy.edit", ALICE_PHID),
+    ]);
+    let page = assert_modern_page(
+        post_modern("/dashboard/panel/edit/", fields).await,
+        "panel error",
+        &[
+            "<li>Panels must have a title.</li>",
+            r#"<input type="hidden" name="panelType" value="text">"#,
+            ">Some &#60;i&#62;text&#60;/i&#62;</textarea>",
+        ],
+    )
+    .await;
+    assert!(!page.contains("<i>text</i>"), "{page}");
+    // A query panel with a negative limit: the limit's error.
+    let fields = base(&[
+        ("name", "Revisions"),
+        ("class", "DifferentialRevisionSearchEngine"),
+        ("key", "all"),
+        ("limit", "-3"),
+        ("policy.view", "users"),
+        ("policy.edit", "users"),
+    ]);
+    assert_modern_page(
+        post_modern("/dashboard/panel/edit/2/", fields).await,
+        "query panel error",
+        &[
+            "<li>Query result limit must be empty, or at least 1.</li>",
+            r#"Limit <span class="error">Invalid</span>"#,
+            r#"name="limit" value="-3""#,
+        ],
+    )
+    .await;
+    // A portal link without a name, to a URI PHP doesn't take.
+    let fields = base(&[
+        ("name", ""),
+        ("uri", "javascript:x"),
+        ("tooltip", "<b>"),
+        ("icon", "feed"),
+    ]);
+    assert_modern_page(
+        post_modern("/portal/view/1/new/global/link/", fields).await,
+        "menu item error",
+        &[
+            "<li>You must choose a link name.</li>",
+            "<li>URI &#34;javascript:x&#34; is not a valid link URI.",
+            r#"Name <span class="error">Required</span></label>"#,
+            r#"URI <span class="error">Invalid</span></label>"#,
+            r#"value="&#60;b&#62;""#,
+        ],
+    )
+    .await;
+    let names = rows(
+        &test_db,
+        "SELECT CONCAT((SELECT GROUP_CONCAT(name ORDER BY id) FROM `{ns}_dashboard`.dashboard), \
+           ' / ', (SELECT COUNT(*) FROM `{ns}_dashboard`.dashboard_panel), ' / ', \
+           (SELECT COUNT(*) FROM `{ns}_search`.search_profilepanelconfiguration)) AS line",
+    )
+    .await;
+    assert_eq!(names, ["Team <b>,Old / 4 / 0"]);
+    test_db.drop_databases().await;
+}
+
+/// PHP's exceptions in the modern style: an invalid CSRF token and an
+/// unhandled exception are drawn as the Rust error page, nothing written.
+#[tokio::test]
+async fn exception_pages_render_in_the_modern_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    let before = writable_rows(&test_db).await;
+    let form = "application/x-www-form-urlencoded";
+    let forged = [
+        ("__form__", "1"),
+        ("__csrf__", "B@forged"),
+        ("editengine.actions", r#"[{"type":"accept","value":true}]"#),
+        ("comment", "Forged <b>."),
+        ("comment_metadata", "{}"),
+    ];
+    let path = "/differential/revision/edit/1/comment/";
+    let response = post_as(&test_db, path, ALICE_MODERN, (form, &forged), None).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(response.headers().get(FALLBACK_HEADER).is_none());
+    let page = text(response).await;
+    for expected in [
+        "site-header",
+        "<h1>Invalid Request (CSRF)</h1>",
+        "This request had an invalid CSRF token.",
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    // Workflow requests, which the modern pages don't make, stay PHP's.
+    let ajax: Vec<(&str, &str)> = forged
+        .iter()
+        .copied()
+        .chain([("__wflow__", "true"), ("__ajax__", "true")])
+        .collect();
+    let response = post_as(&test_db, path, ALICE_MODERN, (form, &ajax), None).await;
+    assert!(response.headers().get(FALLBACK_HEADER).is_some());
+    assert_eq!(writable_rows(&test_db).await, before);
+
+    // A new identity, which PHP can't save: its exception, after a valid
+    // token only.
+    let fields = [
+        ("editEngine", "true"),
+        ("manuallySetUserPHID[]", ALICE_PHID),
+    ];
+    let path = "/diffusion/identity/edit/";
+    let response = post_as_alice_in(&test_db, path, &fields, ALICE_MODERN).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let page = text(response).await;
+    for expected in [
+        "site-header",
+        "<h1>Unhandled Exception (&#34;AphrontQueryException&#34;)</h1>",
+        "#1048: Column &#39;authorPHID&#39; cannot be null",
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    let forged = [
+        ("__form__", "1"),
+        ("__csrf__", "B@forged"),
+        ("editEngine", "true"),
+        ("manuallySetUserPHID[]", ALICE_PHID),
+    ];
+    let response = post_as(&test_db, path, ALICE_MODERN, (form, &forged), None).await;
+    let page = text(response).await;
+    assert!(page.contains("<h1>Invalid Request (CSRF)</h1>"), "{page}");
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_repository`.repository_identity"
+        )
+        .await,
+        ["0"]
+    );
+    test_db.drop_databases().await;
+}
+
+/// The edit engine, plan, URI and identity forms in the modern style:
+/// the creation forms, and PHP's validation errors drawn on the form,
+/// nothing written.
+#[tokio::test]
+#[expect(clippy::too_many_lines, reason = "each form of one fixture")]
+async fn edit_forms_and_their_errors_render_in_the_modern_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_search`.search_editengineconfiguration (id, phid, engineKey, \
+               builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, \
+               dateModified, isEdit, createOrder, editOrder, subtype) VALUES \
+             (2, 'PHID-FORM-2', 'differential.revision', NULL, 'Edit <Form>', 'users', \
+               '{{\"preamble\":\"Read me.\"}}', 0, 0, 1, 1, 1, 0, 0, 'default'); \
+             INSERT INTO `{{ns}}_repository`.repository_uri (id, phid, repositoryPHID, uri, \
+               ioType, displayType, isDisabled, dateCreated, dateModified) VALUES \
+             (102, 'PHID-RURI-mirror', 'PHID-REPO-parity', 'git@example.com:b.git', \
+               'mirror', 'always', 0, 1, 1); \
+             INSERT INTO `{{ns}}_repository`.repository_identity (id, phid, identityNameHash, \
+               identityNameRaw, identityNameEncoding, automaticGuessedUserPHID, \
+               manuallySetUserPHID, currentEffectiveUserPHID, authorPHID, dateCreated, \
+               dateModified) VALUES \
+             (4, 'PHID-RIDT-four', 'h', 'Someone <someone@example.com>', 'utf8', NULL, \
+               '{ALICE_PHID}', '{ALICE_PHID}', '{ALICE_PHID}', 1, 1); \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildplan (id, phid, name, \
+               planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, \
+               properties) VALUES \
+             (1, 'PHID-HMCP-try', 'Try <b>', 'active', 1, 1, NULL, 'users', 'users', '[]')"
+        ))
+        .await;
+    record_setup_issues(&test_db, "[]", NOW - 10).await;
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    let post = |path: &'static str, fields: &'static [(&'static str, &'static str)]| {
+        let test_db = &test_db;
+        async move { post_as_alice_in(test_db, path, fields, ALICE_MODERN).await }
+    };
+    let modern = |path: &'static str| {
+        let test_db = &test_db;
+        async move { get(test_db, path, Some(ALICE_MODERN)).await }
+    };
+
+    // The form of forms renamed to nothing.
+    let fields = &[
+        ("editEngine", "true"),
+        ("name", ""),
+        ("preamble", "Keep <this>."),
+        ("preamble_metadata", "{}"),
+        ("policy.view", "users"),
+    ];
+    assert_modern_page(
+        post(
+            "/transactions/editengine/differential.revision/edit/2/",
+            fields,
+        )
+        .await,
+        "form of forms",
+        &[
+            "<li>Form name is required.</li>",
+            r#"Name <span class="error">Required</span></label>"#,
+            ">Keep &#60;this&#62;.</textarea>",
+        ],
+    )
+    .await;
+    // Its field dialogs.
+    assert_modern_page(
+        modern("/transactions/editengine/differential.revision/lock/2/").await,
+        "lock dialog",
+        &[
+            "<h1 id=\"dialog-title\">Lock / Hide Fields</h1>",
+            r#"<option value="visible" selected>Visible</option>"#,
+            r#"action="/transactions/editengine/differential.revision/lock/2/""#,
+        ],
+    )
+    .await;
+    assert_modern_page(
+        modern("/transactions/editengine/differential.revision/reorder/2/").await,
+        "reorder dialog",
+        &[r#"name="keyOrder" value=""#],
+    )
+    .await;
+
+    // Build plans: the creation form, an empty name.
+    assert_modern_page(
+        modern("/harbormaster/plan/edit/").await,
+        "plan creation",
+        &[
+            "<h1>Create Build Plan</h1>",
+            r#"<select id="plan-policy.edit" name="policy.edit">"#,
+            r#"<option value="admin" selected>Administrators</option>"#,
+        ],
+    )
+    .await;
+    let fields = &[
+        ("editEngine", "true"),
+        ("name", ""),
+        ("policy.view", "users"),
+        ("policy.edit", "admin"),
+    ];
+    assert_modern_page(
+        post("/harbormaster/plan/edit/", fields).await,
+        "plan creation error",
+        &["<li>You must choose a name for your build plan.</li>"],
+    )
+    .await;
+    let fields = &[
+        ("editEngine", "true"),
+        ("name", ""),
+        ("policy.view", "users"),
+        ("policy.edit", "users"),
+    ];
+    assert_modern_page(
+        post("/harbormaster/plan/edit/1/", fields).await,
+        "plan error",
+        &[
+            "<h1>Edit Build Plan: Try &#60;b&#62;</h1>",
+            "<li>You must choose a name for your build plan.</li>",
+            r#"Name <span class="error">Required</span>"#,
+        ],
+    )
+    .await;
+
+    // Repository URIs: an unknown display type, a new URI without one.
+    let fields = &[
+        ("editEngine", "true"),
+        ("uri", "git@example.com:b.git"),
+        ("io", "mirror"),
+        ("display", "<nope>"),
+    ];
+    assert_modern_page(
+        post("/diffusion/1/uri/edit/102/", fields).await,
+        "URI error",
+        &[
+            "is not a valid display setting",
+            r#"Display Type <span class="error">Invalid</span>"#,
+        ],
+    )
+    .await;
+    assert_modern_page(
+        modern("/diffusion/1/uri/edit/").await,
+        "URI creation",
+        &[
+            "<h1>Create Repository URI</h1>",
+            r#"<button type="submit">Create Repository URI</button>"#,
+        ],
+    )
+    .await;
+    let fields = &[
+        ("editEngine", "true"),
+        ("uri", ""),
+        ("io", "default"),
+        ("display", "default"),
+    ];
+    assert_modern_page(
+        post("/diffusion/1/uri/edit/", fields).await,
+        "URI creation error",
+        &[
+            "<li>A repository URI must have a nonempty URI.</li>",
+            r#"URI <span class="error">Required</span>"#,
+        ],
+    )
+    .await;
+
+    // Identities: the creation form, an assignee who isn't a user.
+    assert_modern_page(
+        modern("/diffusion/identity/edit/").await,
+        "identity creation",
+        &["<h1>Create Identity</h1>"],
+    )
+    .await;
+    let fields = &[
+        ("editEngine", "true"),
+        ("manuallySetUserPHID[]", "PHID-HMCP-try"),
+    ];
+    assert_modern_page(
+        post("/diffusion/identity/edit/4/", fields).await,
+        "identity error",
+        &[r"User &#34;PHID-HMCP-try&#34; is not a valid user."],
+    )
+    .await;
+
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CONCAT((SELECT GROUP_CONCAT(name) FROM \
+               `{ns}_search`.search_editengineconfiguration), ' / ', \
+               (SELECT GROUP_CONCAT(name) FROM `{ns}_harbormaster`.harbormaster_buildplan), \
+               ' / ', (SELECT GROUP_CONCAT(displayType) FROM \
+               `{ns}_repository`.repository_uri WHERE builtinProtocol IS NULL), ' / ', \
+               (SELECT manuallySetUserPHID FROM `{ns}_repository`.repository_identity \
+               WHERE id = 4)) AS line"
+        )
+        .await,
+        [format!("Edit <Form> / Try <b> / always / {ALICE_PHID}")]
+    );
+    test_db.drop_databases().await;
+}
+
+/// The dialog of an empty comment in the modern style.
+#[tokio::test]
+async fn refused_revision_forms_render_dialogs_in_the_modern_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let response = post_as_alice_in(
+        &test_db,
+        "/differential/revision/edit/1/comment/",
+        &[
+            (
+                "editengine.actions",
+                r#"[{"type":"accept","value":true,"initialValue":null}]"#,
+            ),
+            ("comment", ""),
+            ("comment_metadata", "{}"),
+        ],
+        ALICE_MODERN,
+    )
+    .await;
+    assert_modern_page(
+        response,
+        "empty comment",
+        &[
+            "<h1 id=\"dialog-title\">Empty Comment</h1>",
+            "<li>You can not post an empty comment.</li>",
+            r#"<a href="/D1">Cancel</a>"#,
+        ],
+    )
+    .await;
+    test_db.drop_databases().await;
 }

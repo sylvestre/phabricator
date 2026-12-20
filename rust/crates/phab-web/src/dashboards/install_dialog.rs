@@ -17,6 +17,7 @@ use phab_core::Phid;
 use super::dialogs;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::modern_dialog::{DialogField, ModernDialog};
 use crate::phui::form::Control;
 use crate::phui::views::LazyHtml;
 use crate::state::WebState;
@@ -79,9 +80,6 @@ pub(super) async fn respond<S: WebState>(
     (engine, query): (&str, Option<&str>),
     shown: Shown,
 ) -> Result<Response, PageError> {
-    if !dialogs::is_php_markup(request) {
-        return Err(PageError::Fallback("the dialog adding query panels"));
-    }
     if crate::workflow::is_quicksand(request) {
         return Err(PageError::Fallback("a workflow request"));
     }
@@ -95,6 +93,36 @@ pub(super) async fn respond<S: WebState>(
         .any(|phid| Phid::new(phid).phid_type() != phab_app_dashboard::storage::DASHBOARD)
     {
         return Err(PageError::Fallback("tokens Rust can't describe"));
+    }
+    if !dialogs::is_php_markup(request) {
+        // The modern style: the dashboard by its PHID, as the modern menu
+        // item form takes it.
+        let short = |error: Option<&'static str>| match error {
+            Some(REQUIRED) | None => None,
+            Some(message) => Some(message.to_owned()),
+        };
+        let name = DialogField {
+            error: short(shown.name_error),
+            ..DialogField::text("Name", "name", shown.name.unwrap_or_default())
+        };
+        let dashboard = DialogField {
+            error: short(shown.dashboard_error),
+            hint: Some("The dashboard's PHID (PHID-DSHB-...).".to_owned()),
+            ..DialogField::text("Dashboard", "dashboardPHIDs", dashboards.join(", "))
+        };
+        let title = "Add Panel to Dashboard".to_owned();
+        let mut hidden = vec![("engine".to_owned(), engine.to_owned())];
+        if let Some(query) = query {
+            hidden.push(("query".to_owned(), query.to_owned()));
+        }
+        let dialog = ModernDialog::new(state, viewer, &request.uri, title, cancel)
+            .action(request.uri.path())
+            .errors(shown.errors)
+            .hidden(hidden)
+            .field(name)
+            .field(dashboard)
+            .submit("Add Panel");
+        return Ok(dialog.response());
     }
     let tokens = crate::profile_menu::dashboard_tokens(state, viewer, &dashboards).await?;
     let with_error = |control: Control, error: Option<&'static str>| match error {

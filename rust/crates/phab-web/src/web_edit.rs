@@ -764,17 +764,14 @@ async fn no_effect<S: WebState>(
 /// Differential's chrome: with other transactions taking effect ("Action
 /// With No Effect", which offers to apply them), with a comment ("Post as
 /// Comment"), or alone ("Action Has No Effect"). The dialog posts the
-/// request's fields again, with `__continue__`. The modern style has no
-/// such page.
+/// request's fields again, with `__continue__`; the modern style draws
+/// the same dialog with its templates ([`crate::modern_dialog`]).
 async fn no_effect_dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (headers, request): (&HeaderMap, &LoginRequest),
     (id, found): (i64, &edit::NoEffect),
 ) -> Result<Response, PageError> {
-    if crate::style::Style::from_headers(headers) != crate::style::Style::Phabricator {
-        return Err(PageError::Fallback("dialogs in the modern style"));
-    }
     // The translations of `phutil_count()`.
     let one = found.descriptions.len() == 1;
     let pick = |single: &str, many: &str| if one { single } else { many }.to_owned();
@@ -807,6 +804,34 @@ async fn no_effect_dialog<S: WebState>(
             None,
         )
     };
+    if crate::style::Style::from_headers(headers) != crate::style::Style::Phabricator {
+        let mut dialog = crate::modern_dialog::ModernDialog::new(
+            state,
+            viewer,
+            &request.uri,
+            title,
+            format!("/D{id}"),
+        )
+        .paragraph(head)
+        .items(
+            found
+                .descriptions
+                .iter()
+                .map(|text| (*text).to_owned())
+                .collect(),
+        );
+        if let Some(tail) = tail {
+            dialog = dialog.tail(tail);
+        }
+        if let Some(submit) = submit {
+            // `flattenData()` sorts the request's fields by name.
+            let mut fields = request.passthrough_parameters();
+            fields.sort_by(|left, right| left.0.cmp(&right.0));
+            fields.push(("__continue__".to_owned(), "1".to_owned()));
+            dialog = dialog.hidden(fields).submit(submit);
+        }
+        return Ok(dialog.response());
+    }
     let mut items = String::new();
     for text in &found.descriptions {
         items.push_str("<li class=\"remarkup-list-item\">");
@@ -843,16 +868,24 @@ async fn no_effect_dialog<S: WebState>(
 
 /// `PhabricatorApplicationTransactionNoEffectResponse` of an empty comment
 /// alone, as a page: the "Empty Comment" dialog, which lists the comment's
-/// `getNoEffectDescription()`, in Differential's chrome. The modern style
-/// has no such page.
+/// `getNoEffectDescription()`, in Differential's chrome; in the modern
+/// style, with its templates.
 async fn empty_comment_dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &HeaderMap,
+    (headers, uri): (&HeaderMap, &Uri),
     id: i64,
 ) -> Result<Response, PageError> {
     if crate::style::Style::from_headers(headers) != crate::style::Style::Phabricator {
-        return Err(PageError::Fallback("dialogs in the modern style"));
+        let dialog = crate::modern_dialog::ModernDialog::new(
+            state,
+            viewer,
+            uri,
+            "Empty Comment".to_owned(),
+            format!("/D{id}"),
+        )
+        .items(vec!["You can not post an empty comment.".to_owned()]);
+        return Ok(dialog.response());
     }
     let list = "<ul class=\"remarkup-list\"><li class=\"remarkup-list-item\">You can not post \
                 an empty comment.</li></ul>";
@@ -1205,7 +1238,8 @@ pub(crate) async fn comment_form<S: WebState>(
     match comment(state.as_ref(), &viewer, id, form).await? {
         Posted::Saved => Ok(back(state.as_ref(), request, id)),
         Posted::EmptyComment => {
-            empty_comment_dialog(state.as_ref(), &viewer, &page_headers, id).await
+            let page = (&page_headers, &request.uri);
+            empty_comment_dialog(state.as_ref(), &viewer, page, id).await
         }
         Posted::NoEffect(found) => {
             let page = (&page_headers, &request);

@@ -291,12 +291,15 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
         fallback_reason(&get(&test_db, BOB, &format!("{BASE}/defaults/1/")).await),
         "the fields of the engine"
     );
-    for path in ["reorder/1/", "lock/1/"] {
-        assert_eq!(
-            fallback_reason(&get(&test_db, BOB, &format!("{BASE}/{path}")).await),
-            "the field dialogs in the modern style",
-            "{path}"
-        );
+    // The field dialogs, as the modern style's dialogs.
+    for (path, expected) in [
+        ("reorder/1/", r#"name="keyOrder""#),
+        ("lock/1/", r#"name="locks[title]""#),
+    ] {
+        let response = get(&test_db, BOB, &format!("{BASE}/{path}")).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = body_of(response).await;
+        assert!(page.contains(expected), "{path}: {page}");
     }
     assert_eq!(
         fallback_reason(&get(&test_db, BOB, "/transactions/editengine/nothing/disable/1/").await),
@@ -406,18 +409,15 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
         "3 differential.revision - Quicker users 0 0 0 0 0 {\"preamble\":\"Be brief.\"}"
     );
     // What PHP refuses or may write otherwise.
-    for (fields, reason) in [
-        (form("", ""), "edits PHP refuses"),
-        (
-            form("Mention", "See D1."),
-            "preambles which may reference objects",
-        ),
-    ] {
-        assert_eq!(
-            fallback_reason(&post(&test_db, BOB, &format!("{BASE}/edit/"), &fields).await),
-            reason
-        );
-    }
+    let response = post(&test_db, BOB, &format!("{BASE}/edit/"), &form("", "")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = body_of(response).await;
+    assert!(page.contains("<li>Form name is required.</li>"), "{page}");
+    let fields = form("Mention", "See D1.");
+    assert_eq!(
+        fallback_reason(&post(&test_db, BOB, &format!("{BASE}/edit/"), &fields).await),
+        "preambles which may reference objects"
+    );
     // A new form with another policy: its transaction isn't a default
     // one. Unknown policies are PHP's.
     let mut unknown = form("Admins", "");

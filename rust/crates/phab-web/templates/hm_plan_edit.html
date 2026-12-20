@@ -1,14 +1,17 @@
 {% extends "layout.html" %}
 {% block content %}
 <header class="settings-header">
-  <h1>Edit Build Plan: {{ plan_name }}</h1>
+  <h1>{{ title }}</h1>
 </header>
-<form class="settings-form" method="post" action="/harbormaster/plan/edit/{{ id }}/">
+{% include "form_errors.html" %}
+<form class="settings-form" method="post" action="{{ action }}">
   {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
   <input type="hidden" name="__form__" value="1">
   <input type="hidden" name="editEngine" value="true">
+  {%- if policies.is_empty() %}
   <input type="hidden" name="policy.view" value="{{ view_policy }}">
   <input type="hidden" name="policy.edit" value="{{ edit_policy }}">
+  {%- endif %}
   {%- for tag in tags %}
   <input type="hidden" name="projectPHIDs[]" value="{{ tag }}">
   {%- endfor %}
@@ -16,13 +19,23 @@
   <input type="hidden" name="subscriberPHIDs[]" value="{{ subscriber }}">
   {%- endfor %}
   <div class="settings-field">
-    <label for="plan-name">Name</label>
+    <label for="plan-name">Name{% if let Some(error) = name_error %} <span class="error">{{ error }}</span>{% endif %}</label>
     <input type="text" id="plan-name" name="name" value="{{ name }}" required>
   </div>
+  {%- for field in policies %}
+  <div class="settings-field">
+    <label for="plan-{{ field.key }}">{{ field.label }}</label>
+    <select id="plan-{{ field.key }}" name="{{ field.key }}">
+      {%- for option in field.options %}
+      <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+      {%- endfor %}
+    </select>
+  </div>
+  {%- endfor %}
   {%- if let Some(uri) = shell.old_ui_uri %}
-  <p class="muted">Policies, tags and subscribers are edited in the <a href="{{ uri }}">old interface</a>.</p>
+  <p class="muted">{% if policies.is_empty() %}Policies, tags{% else %}Tags{% endif %} and subscribers are edited in the <a href="{{ uri }}">old interface</a>.</p>
   {%- endif %}
-  <button type="submit">Save Changes</button>
-  <a href="/harbormaster/plan/{{ id }}/">Cancel</a>
+  <button type="submit">{{ submit }}</button>
+  <a href="{{ cancel }}">Cancel</a>
 </form>
 {% endblock %}

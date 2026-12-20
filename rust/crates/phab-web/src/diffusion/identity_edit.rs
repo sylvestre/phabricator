@@ -67,6 +67,7 @@ pub(crate) struct EditPage {
     choices: Vec<Choice>,
     adding: String,
     cancel: String,
+    submit: &'static str,
 }
 
 /// The identity `id`: its name and assignee.
@@ -104,10 +105,12 @@ fn posted_assignee(request: &LoginRequest) -> Result<Option<String>, PageError> 
     }
 }
 
+/// The modern form of identity `identity` (its ID and name), or of a new
+/// one (`None`).
 async fn page<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    (id, name, uri): (i64, &str, &Uri),
+    (identity, uri): (Option<(i64, &str)>, &Uri),
     (current, chosen): (Option<&str>, Option<&str>),
     (error, adding): (Option<String>, String),
 ) -> Result<EditPage, PageError> {
@@ -141,17 +144,31 @@ async fn page<S: WebState>(
         label: "None".to_owned(),
         checked: chosen.is_none(),
     });
-    // `getObjectEditTitleText()`.
-    let heading = format!("Edit Identity: {name}");
+    // `getObjectEditTitleText()`, or `getObjectCreateTitleText()`.
+    let (heading, action, cancel, submit) = match identity {
+        Some((id, name)) => (
+            format!("Edit Identity: {name}"),
+            format!("/diffusion/identity/edit/{id}/"),
+            format!("/diffusion/identity/view/{id}/"),
+            "Save Changes",
+        ),
+        None => (
+            "Create Identity".to_owned(),
+            "/diffusion/identity/edit/".to_owned(),
+            "/diffusion/identity/".to_owned(),
+            "Create Identity",
+        ),
+    };
     let path = uri.path_and_query().map_or("/", |path| path.as_str());
     Ok(EditPage {
         shell: Shell::for_user(state.config(), viewer, &heading, path),
         heading,
-        action: format!("/diffusion/identity/edit/{id}/"),
+        action,
         error,
         choices,
         adding,
-        cancel: format!("/diffusion/identity/view/{id}/"),
+        cancel,
+        submit,
     })
 }
 
@@ -172,6 +189,38 @@ async fn typed_user<S: WebState>(
             "An identity is assigned to one user.".to_owned(),
         )),
     }
+}
+
+/// The form of identity `identity` again, with the error of an assignee
+/// `phid` which isn't a user (current assignee `current`): nothing written.
+async fn not_a_user<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    identity: (i64, &str),
+    (current, phid): (Option<&str>, &str),
+) -> Result<Response, PageError> {
+    let error = format!("User \"{phid}\" is not a valid user.");
+    let uri = &request.uri;
+    if Style::from_headers(request.headers()) != Style::Phabricator {
+        let page = page(
+            state,
+            viewer,
+            (Some(identity), uri),
+            (current, Some(phid)),
+            (Some(error), String::new()),
+        )
+        .await?;
+        return Ok(crate::style::unwritten(Page(page).into_response()));
+    }
+    let form = Shown {
+        identity: Some(identity),
+        value: vec![phid.to_owned()],
+        initial: revision_edit::list(request, &format!("{FIELD}.initial")),
+        errors: vec![error],
+    };
+    let response = render_phabricator(state, viewer, (request, uri.path()), form).await?;
+    Ok(crate::style::unwritten(response))
 }
 
 /// `GET|POST /diffusion/identity/edit/{id}/`.
@@ -215,7 +264,7 @@ pub(crate) async fn edit<S: WebState>(
         let page = page(
             state,
             &viewer,
-            (id, &name, &uri),
+            (Some((id, &name)), &uri),
             (current.as_deref(), current.as_deref()),
             (None, String::new()),
         )
@@ -243,7 +292,7 @@ pub(crate) async fn edit<S: WebState>(
         let page = page(
             state,
             &viewer,
-            (id, &name, &uri),
+            (Some((id, &name)), &uri),
             (current.as_deref(), chosen.as_deref()),
             (error, adding),
         )
@@ -256,19 +305,10 @@ pub(crate) async fn edit<S: WebState>(
     }) && !identity_edit::is_user(state.database(), phid).await?
     {
         // `PhabricatorRepositoryIdentityAssignTransaction`'s error: the
-        // form again in the Phabricator style.
-        if !phabricator {
-            return Err(PageError::Fallback("assignees who are not users"));
-        }
-        let form = Shown {
-            identity: Some((id, &name)),
-            value: vec![phid.to_owned()],
-            initial: revision_edit::list(&request, &format!("{FIELD}.initial")),
-            errors: vec![format!("User \"{phid}\" is not a valid user.")],
-        };
-        let path = uri.path();
-        let response = render_phabricator(state, &viewer, (&request, path), form).await?;
-        return Ok(crate::style::unwritten(response));
+        // form again, nothing written.
+        let identity = (id, name.as_str());
+        let shown = (current.as_deref(), phid);
+        return not_a_user(state, &viewer, &request, identity, shown).await;
     }
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
@@ -289,9 +329,10 @@ pub(crate) async fn edit<S: WebState>(
 /// identity without a name: a post whose assignee is a user, none or
 /// `unassigned()` raises its query exception (nothing is written), one
 /// whose assignee isn't a user shows the form again with the validation
-/// error. Assignees named by username, several assignees, posts which
-/// aren't edit form posts, query strings, workflow requests and the
-/// modern style go to PHP.
+/// error, in either style (the modern form also chooses a user typed in
+/// "Another user" first, as on edits). Assignees named by username,
+/// several assignees, posts which aren't edit form posts, query strings
+/// and workflow requests go to PHP.
 pub(crate) async fn create<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -312,8 +353,17 @@ pub(crate) async fn create<S: WebState>(
     if request.exists("__ajax__") || request.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));
     }
-    if Style::from_headers(request.headers()) != Style::Phabricator {
-        return Err(PageError::Fallback("new identities"));
+    let phabricator = Style::from_headers(request.headers()) == Style::Phabricator;
+    if !request.is_post() && !phabricator {
+        let page = page(
+            state,
+            &viewer,
+            (None, &uri),
+            (None, None),
+            (None, String::new()),
+        )
+        .await?;
+        return Ok(Page(page).into_response());
     }
     if !request.is_post() {
         let form = Shown {
@@ -328,10 +378,35 @@ pub(crate) async fn create<S: WebState>(
     if !request.bool("editEngine") {
         return Err(PageError::Fallback("posts which aren't edit form posts"));
     }
+    if !phabricator {
+        let typed = request
+            .str(&format!("rust.add.{FIELD}"))
+            .unwrap_or_default()
+            .to_owned();
+        if !typed.trim().is_empty() {
+            // The Rust form's choice of a user: shown, not written.
+            let posted = posted_assignee(&request).ok().flatten();
+            let (chosen, error, adding) = match typed_user(state, &viewer, &typed).await {
+                Ok(Some(user)) => (Some(user), None, String::new()),
+                Ok(None) => (posted, None, String::new()),
+                Err(PageError::Invalid(message)) => (posted, Some(message), typed),
+                Err(error) => return Err(error),
+            };
+            let shown = (None, chosen.as_deref());
+            let page = page(state, &viewer, (None, &uri), shown, (error, adding)).await?;
+            return Ok(Page(page).into_response());
+        }
+    }
     let assignee = posted_assignee(&request)?;
     if let Some(phid) = assignee.as_deref().filter(|phid| *phid != UNASSIGNED)
         && !identity_edit::is_user(state.database(), phid).await?
     {
+        if !phabricator {
+            let error = Some(format!("User \"{phid}\" is not a valid user."));
+            let shown = (None, Some(phid));
+            let page = page(state, &viewer, (None, &uri), shown, (error, String::new())).await?;
+            return Ok(crate::style::unwritten(Page(page).into_response()));
+        }
         let form = Shown {
             identity: None,
             value: vec![phid.to_owned()],

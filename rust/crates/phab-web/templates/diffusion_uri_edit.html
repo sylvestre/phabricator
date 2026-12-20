@@ -3,16 +3,17 @@
 <header class="settings-header">
   <h1>{{ title }}</h1>
 </header>
+{% include "form_errors.html" %}
 <form class="settings-form" method="post" action="{{ action }}">
   {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
   <input type="hidden" name="__form__" value="1">
   <input type="hidden" name="editEngine" value="true">
   <div class="settings-field">
-    <label for="uri-uri">URI</label>
+    <label for="uri-uri">URI{% if let Some(error) = field_errors[0] %} <span class="error">{{ error }}</span>{% endif %}</label>
     <input type="text" id="uri-uri" name="uri" value="{{ uri }}" required>
   </div>
   <div class="settings-field">
-    <label for="uri-io">I/O Type</label>
+    <label for="uri-io">I/O Type{% if let Some(error) = field_errors[1] %} <span class="error">{{ error }}</span>{% endif %}</label>
     <select id="uri-io" name="io">
       {%- for (value, label, selected) in io %}
       <option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>
@@ -20,14 +21,14 @@
     </select>
   </div>
   <div class="settings-field">
-    <label for="uri-display">Display Type</label>
+    <label for="uri-display">Display Type{% if let Some(error) = field_errors[2] %} <span class="error">{{ error }}</span>{% endif %}</label>
     <select id="uri-display" name="display">
       {%- for (value, label, selected) in display %}
       <option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>
       {%- endfor %}
     </select>
   </div>
-  <button type="submit">Save Changes</button>
+  <button type="submit">{{ submit }}</button>
   <a href="{{ cancel }}">Cancel</a>
 </form>
 {% endblock %}

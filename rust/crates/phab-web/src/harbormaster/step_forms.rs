@@ -199,6 +199,8 @@ pub(crate) struct Field {
     label: &'static str,
     options: Vec<(&'static str, &'static str)>,
     value: String,
+    /// PHP's short message of the field's error.
+    error: Option<&'static str>,
 }
 
 /// A setting of a form: its raw key, its label and its options (none for
@@ -252,12 +254,79 @@ const HTTP_KEYS: [&str; 5] = [
 #[template(path = "hm_step_edit.html")]
 pub(crate) struct EditPage {
     shell: Shell,
-    id: i64,
-    implementation: &'static str,
+    title: String,
+    action: String,
+    cancel: String,
+    submit: &'static str,
     name: String,
     fields: Vec<Field>,
     depends_on: Vec<String>,
     description: String,
+    /// PHP's validation errors of a refused post.
+    errors: Vec<String>,
+}
+
+/// Where the modern form of a step posts: an existing step's, or the
+/// creation form of `class` on plan `plan`.
+enum ModernTarget<'a> {
+    Edit(i64),
+    New(i64, &'a str),
+}
+
+/// The modern form of a step of `implementation`: its settings from
+/// `values` (`getDetail()` of each, or the posted ones), and PHP's errors
+/// of a refused post, the required settings left empty marked.
+fn modern_page(
+    (shell, target, implementation): (Shell, ModernTarget<'_>, &'static str),
+    http: bool,
+    (name, description, depends_on): (String, String, Vec<String>),
+    values: &Map<String, Value>,
+    errors: Vec<String>,
+) -> EditPage {
+    let specs = if http { http_fields() } else { Vec::new() };
+    let fields = specs
+        .into_iter()
+        .map(|(key, label, options)| {
+            let value = match values.get(key) {
+                Some(Value::String(text)) => text.clone(),
+                _ => String::new(),
+            };
+            Field {
+                error: (key == "uri" && value.is_empty() && !errors.is_empty())
+                    .then_some("Required"),
+                key,
+                label,
+                options,
+                value,
+            }
+        })
+        .collect();
+    let (title, action, cancel, submit) = match target {
+        ModernTarget::Edit(id) => (
+            format!("Edit Step: {implementation}"),
+            format!("/harbormaster/step/edit/{id}/"),
+            format!("/harbormaster/step/view/{id}/"),
+            "Save Build Step",
+        ),
+        ModernTarget::New(plan, class) => (
+            format!("Add Step: {implementation}"),
+            format!("/harbormaster/step/new/{plan}/{class}/"),
+            format!("/harbormaster/plan/{plan}/"),
+            "Create Build Step",
+        ),
+    };
+    EditPage {
+        shell,
+        title,
+        action,
+        cancel,
+        submit,
+        name,
+        fields,
+        depends_on,
+        description,
+        errors,
+    }
 }
 
 /// The step `id` the viewer may edit, and its implementation's name.
@@ -325,36 +394,20 @@ fn edit_page(
     step: &Step,
     implementation: &'static str,
 ) -> Result<EditPage, PageError> {
-    let specs = if is_http(step) {
-        http_fields()
-    } else {
-        Vec::new()
-    };
-    let fields = specs
-        .into_iter()
-        .map(|(key, label, options)| {
-            let value = match step.details.get(key) {
-                Some(Value::String(text)) => text.clone(),
-                _ => String::new(),
-            };
-            Field {
-                key,
-                label,
-                options,
-                value,
-            }
-        })
-        .collect();
     let depends_on = dependencies(step)?;
-    Ok(EditPage {
-        shell,
-        id: step.id,
-        implementation,
-        name: step.name.clone().unwrap_or_default(),
-        fields,
+    let shown = (
+        step.name.clone().unwrap_or_default(),
+        step.description.clone(),
         depends_on,
-        description: step.description.clone(),
-    })
+    );
+    let target = (shell, ModernTarget::Edit(step.id), implementation);
+    Ok(modern_page(
+        target,
+        is_http(step),
+        shown,
+        &step.details,
+        Vec::new(),
+    ))
 }
 
 /// What the form posts, as PHP's controller reads it.
@@ -433,17 +486,34 @@ fn required_errors(class: &str, form: &StepForm) -> Vec<String> {
     }
 }
 
-/// The form again with PHP's errors, nothing written; in the modern style
-/// it is PHP's.
+/// The form again with PHP's errors, nothing written, in either style.
 async fn refused_form<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    headers: &HeaderMap,
+    (headers, uri): (&HeaderMap, &Uri),
     (plan, step, class, implementation): (&harbormaster::Plan, Option<&Step>, &str, &'static str),
     (form, errors): (StepForm, Vec<String>),
 ) -> Result<Response, PageError> {
     if !is_phabricator(headers) {
-        return Err(PageError::Fallback("required fields left empty"));
+        let shell = Shell::for_user(state.config(), viewer, implementation, current(uri));
+        let target = match step {
+            Some(step) => ModernTarget::Edit(step.id),
+            None => ModernTarget::New(plan.id, class),
+        };
+        let shown = (
+            form.name.unwrap_or_default(),
+            form.description.unwrap_or_default(),
+            form.depends_on,
+        );
+        let http = class == "HarbormasterHTTPRequestBuildStepImplementation";
+        let page = modern_page(
+            (shell, target, implementation),
+            http,
+            shown,
+            &form.fields,
+            errors,
+        );
+        return Ok(crate::style::unwritten(Page(page).into_response()));
     }
     let (Some(name), Some(description)) = (form.name, form.description) else {
         return Err(PageError::Fallback("posts without a name or a description"));
@@ -520,7 +590,7 @@ pub(crate) async fn edit<S: WebState>(
         return refused_form(
             state,
             &viewer,
-            &headers,
+            (&headers, &uri),
             (&plan, Some(&step), &class, implementation),
             (step_form, errors),
         )
@@ -561,7 +631,12 @@ pub(crate) async fn create<S: WebState>(
     }
     if !form.is_post() {
         if !is_phabricator(&headers) {
-            return Err(PageError::Fallback("the creation form of a build step"));
+            let shell = Shell::for_user(state.config(), &viewer, implementation, current(&uri));
+            let shown = ((*implementation).to_owned(), String::new(), Vec::new());
+            let http = class == "HarbormasterHTTPRequestBuildStepImplementation";
+            let target = (shell, ModernTarget::New(plan.id, &class), *implementation);
+            let page = modern_page(target, http, shown, &Map::new(), Vec::new());
+            return Ok(Page(page).into_response());
         }
         check_form_query(&uri)?;
         // `initializeNewStep()`: the name is the implementation's.
@@ -596,7 +671,7 @@ pub(crate) async fn create<S: WebState>(
         return refused_form(
             state,
             &viewer,
-            &headers,
+            (&headers, &uri),
             (&plan, None, &class, implementation),
             (step_form, errors),
         )

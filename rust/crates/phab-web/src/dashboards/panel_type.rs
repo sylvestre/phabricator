@@ -5,8 +5,8 @@
 //! the request's URI with its `panelType`. To a workflow request, the
 //! dialog as JSON; in the Phabricator style, PHP's page of the dialog. The
 //! chooser writes nothing and reads no form, so a post shows it as a get
-//! does; posts with an invalid CSRF token and the modern style are left to
-//! PHP.
+//! does; posts with an invalid CSRF token are left to PHP. The modern
+//! style lists the same links in its own dialog.
 
 use axum::http::Uri;
 use axum::response::{IntoResponse, Response};
@@ -18,6 +18,7 @@ use super::dialogs;
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::modern_dialog::{DialogLink, ModernDialog};
 use crate::phui::views::{Attribute, Icon, LazyHtml, ObjectItem, ObjectList};
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -98,9 +99,6 @@ pub(super) async fn respond<S: WebState>(
     viewer: &WebUser,
     request: &LoginRequest,
 ) -> Result<Response, PageError> {
-    if !dialogs::is_php_markup(request) {
-        return Err(PageError::Fallback("the panel type chooser"));
-    }
     if workflow::is_quicksand(request) {
         return Err(PageError::Fallback("a workflow request"));
     }
@@ -108,6 +106,19 @@ pub(super) async fn respond<S: WebState>(
         return Err(PageError::Fallback("invalid CSRF tokens"));
     }
     let cancel = cancel_uri(state, viewer, request).await?;
+    if !dialogs::is_php_markup(request) {
+        let links = PANEL_TYPES
+            .iter()
+            .map(|(key, name, _, description)| DialogLink {
+                label: (*name).to_owned(),
+                href: type_uri(&request.uri, key),
+                description: (*description).to_owned(),
+            })
+            .collect();
+        let title = "Choose Panel Type".to_owned();
+        let dialog = ModernDialog::new(state, viewer, &request.uri, title, cancel).links(links);
+        return Ok(dialog.response());
+    }
     let items: Vec<ObjectItem> = PANEL_TYPES
         .iter()
         .map(|(key, name, icon, description)| ObjectItem {

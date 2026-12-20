@@ -1,0 +1,22 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="settings-header">
+  <h1>{{ title }}</h1>
+</header>
+<form class="settings-form" method="post" action="{{ action }}">
+  {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+  <input type="hidden" name="__form__" value="1">
+  <input type="hidden" name="editEngine" value="true">
+  {%- for (key, value) in hidden %}
+  <input type="hidden" name="{{ key }}" value="{{ value }}">
+  {%- endfor %}
+  <p class="muted">{{ description }}</p>
+  <div class="settings-field">
+    <label for="message-text">Message Text</label>
+    <textarea id="message-text" name="messageText" rows="10">{{ text }}</textarea>
+    <input type="hidden" name="messageText_metadata" value="{}">
+  </div>
+  <button type="submit">{{ submit }}</button>
+  <a href="{{ cancel }}">Cancel</a>
+</form>
+{% endblock %}

@@ -1,0 +1,55 @@
+{% extends "layout.html" %}
+{% block content %}
+<section class="dialog" aria-labelledby="dialog-title">
+  <h1 id="dialog-title">{{ title }}</h1>
+  {%- include "form_errors.html" %}
+  {%- for paragraph in paragraphs %}
+  <p>{{ paragraph }}</p>
+  {%- endfor %}
+  {%- if !items.is_empty() %}
+  <ul>
+    {%- for item in items %}
+    <li>{{ item }}</li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- if !links.is_empty() %}
+  <ul class="choices">
+    {%- for link in links %}
+    <li><a href="{{ link.href }}">{{ link.label }}</a> <span class="muted">{{ link.description }}</span></li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- for paragraph in tail %}
+  <p>{{ paragraph }}</p>
+  {%- endfor %}
+  <form class="settings-form" method="post" action="{{ action }}">
+    {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+    <input type="hidden" name="__form__" value="1">
+    {%- for (name, value) in hidden %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {%- endfor %}
+    {%- for field in fields %}
+    <div class="settings-field">
+      <label for="dialog-field-{{ loop.index }}">{{ field.label }}{% if let Some(error) = field.error %} <span class="error">{{ error }}</span>{% endif %}</label>
+      {%- if field.options.is_empty() %}
+      <input type="text" id="dialog-field-{{ loop.index }}" name="{{ field.name }}" value="{{ field.value }}">
+      {%- else %}
+      <select id="dialog-field-{{ loop.index }}" name="{{ field.name }}">
+        {%- for (value, label) in field.options %}
+        <option value="{{ value }}"{% if *value == field.value %} selected{% endif %}>{{ label }}</option>
+        {%- endfor %}
+      </select>
+      {%- endif %}
+      {%- if let Some(hint) = field.hint %}
+      <p class="muted">{{ hint }}</p>
+      {%- endif %}
+    </div>
+    {%- endfor %}
+    {%- if let Some(submit) = submit %}
+    <button type="submit">{{ submit }}</button>
+    {%- endif %}
+    <a href="{{ cancel }}">{{ cancel_text }}</a>
+  </form>
+</section>
+{% endblock %}
