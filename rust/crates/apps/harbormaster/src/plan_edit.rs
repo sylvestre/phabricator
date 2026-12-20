@@ -14,8 +14,9 @@
 //! The web pages of plans apply their transactions with the same editor
 //! and a web content source ([`edit_plan()`]): enabling or disabling a
 //! plan (`HarbormasterPlanDisableController`), one behavior
-//! (`HarbormasterPlanBehaviorController`) and the name, from the edit
-//! form (`HarbormasterPlanEditController`).
+//! (`HarbormasterPlanBehaviorController`) and the name and policies, from
+//! the edit form (`HarbormasterPlanEditController`; the caller validates
+//! the policies).
 
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
@@ -47,6 +48,10 @@ enum Change {
     Behavior(usize, String),
     /// `harbormaster:status`, which only the web pages send.
     Status(String),
+    /// `core:view-policy`, which only the edit form sends here.
+    ViewPolicy(String),
+    /// `core:edit-policy`, which only the edit form sends here.
+    EditPolicy(String),
 }
 
 /// A transaction of the web pages of plans.
@@ -58,6 +63,17 @@ pub enum PlanChange {
     Behavior(String, String),
     /// `harbormaster:name`, which the edit form sends.
     Name(String),
+    /// The edit form's name and the policies it changes (`None` when the
+    /// post keeps the plan's), which the caller validated
+    /// (`validatePolicyTransaction()`).
+    Form {
+        /// `harbormaster:name`.
+        name: String,
+        /// `core:view-policy`.
+        view_policy: Option<String>,
+        /// `core:edit-policy`.
+        edit_policy: Option<String>,
+    },
 }
 
 /// The transactions of the request, as the edit types build them.
@@ -156,6 +172,22 @@ fn plan_changes(
                 ));
                 edited.status = status;
             }
+            Change::ViewPolicy(policy) => {
+                transactions.push(Planned::new(
+                    PLAN,
+                    "core:view-policy",
+                    (json!(plan.view_policy), json!(policy)),
+                ));
+                edited.view_policy = policy;
+            }
+            Change::EditPolicy(policy) => {
+                transactions.push(Planned::new(
+                    PLAN,
+                    "core:edit-policy",
+                    (json!(plan.edit_policy), json!(policy)),
+                ));
+                edited.edit_policy = policy;
+            }
             Change::Behavior(index, value) => {
                 let (key, options, _) = BEHAVIORS[index];
                 let storage_key = format!("behavior.{key}");
@@ -214,18 +246,29 @@ pub async fn edit_plan(
     let actor = crate::writes::actor(request)?;
     let missing = || unsupported("plans the viewer can't see");
     let plan = load_plan(request, Identifier::Id(id), missing).await?;
-    let change = match change {
-        PlanChange::Status(status) => Change::Status(status.to_owned()),
-        PlanChange::Name(name) => Change::Name(name),
+    let changes = match change {
+        PlanChange::Status(status) => vec![Change::Status(status.to_owned())],
+        PlanChange::Name(name) => vec![Change::Name(name)],
+        PlanChange::Form {
+            name,
+            view_policy,
+            edit_policy,
+        } => {
+            // The form's fields, in order.
+            let mut changes = vec![Change::Name(name)];
+            changes.extend(view_policy.map(Change::ViewPolicy));
+            changes.extend(edit_policy.map(Change::EditPolicy));
+            changes
+        }
         PlanChange::Behavior(key, option) => {
             let index = BEHAVIORS
                 .iter()
                 .position(|(known, _, _)| *known == key)
                 .ok_or_else(|| unsupported("behaviors not ported"))?;
-            Change::Behavior(index, option)
+            vec![Change::Behavior(index, option)]
         }
     };
-    match write(request, (actor, WEB_SOURCE), &plan, vec![change]).await {
+    match write(request, (actor, WEB_SOURCE), &plan, changes).await {
         Err(MethodError::Conduit { .. }) => Err(unsupported("edits PHP refuses")),
         other => other.map(|_| ()),
     }
@@ -387,11 +430,13 @@ async fn write(
         return Err(unsupported("plan properties which are not a dictionary"));
     }
     phab_db::sqlx::query(&format!(
-        "UPDATE {table} SET name = ?, planStatus = ?, properties = ?, dateModified = ? WHERE \
-             id = ?"
+        "UPDATE {table} SET name = ?, planStatus = ?, viewPolicy = ?, editPolicy = ?, \
+         properties = ?, dateModified = ? WHERE id = ?"
     ))
     .bind(&edited.name)
     .bind(&edited.status)
+    .bind(&edited.view_policy)
+    .bind(&edited.edit_policy)
     .bind(php::json_encode(&php::round_trip(&Value::Object(
         edited.properties.clone(),
     ))))
