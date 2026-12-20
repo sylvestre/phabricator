@@ -1479,10 +1479,32 @@ async fn forms(test_db: &TestDatabase) {
         ],
     )
     .await;
+    // Dependencies, which PHP doesn't check.
+    assert_eq!(response.status(), StatusCode::FOUND, "{response:?}");
+    let id = response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .to_owned();
     assert_eq!(
-        response.headers()[phab_web::FALLBACK_HEADER],
-        "new steps with dependencies"
+        lines(
+            test_db,
+            &format!(
+                "SELECT details AS line FROM `{{ns}}_harbormaster`.harbormaster_buildstep \
+                 WHERE id = {id}"
+            )
+        )
+        .await,
+        ["{\"dependsOn\":[\"PHID-HMCS-1\"],\"uri\":\"https:\\/\\/ci.example\\/ping\"}"]
     );
+    test_db
+        .execute(&format!(
+            "DELETE FROM `{{ns}}_harbormaster`.harbormaster_buildstep WHERE id = {id}"
+        ))
+        .await;
     let response = post_as_root_from(
         test_db,
         "/harbormaster/step/edit/1/",
@@ -1611,9 +1633,25 @@ async fn forms(test_db: &TestDatabase) {
     let mut with_dependency = fields.to_vec();
     with_dependency.push(("dependsOn[]", "PHID-HMCS-9"));
     let response = post_as_root(test_db, "/harbormaster/step/edit/1/", &with_dependency).await;
+    assert_eq!(response.status(), StatusCode::FOUND, "{response:?}");
     assert_eq!(
-        response.headers()[phab_web::FALLBACK_HEADER],
-        "dependency changes"
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue) AS line \
+             FROM `{ns}_harbormaster`.harbormaster_buildsteptransaction \
+             WHERE objectPHID = 'PHID-HMCS-1' AND transactionType = 'harbormaster:step:depends'"
+        )
+        .await,
+        ["harbormaster:step:depends [] [\"PHID-HMCS-9\"]"]
+    );
+    // The creation form of plans is drawn in the Phabricator style only.
+    assert_eq!(
+        fallback(test_db, "/harbormaster/plan/edit/", Some(ROOT)).await,
+        "creating a build plan"
+    );
+    assert_eq!(
+        fallback(test_db, "/harbormaster/plan/edit/", Some(ALICE)).await,
+        "viewers who can't create build plans"
     );
     assert_eq!(
         get(test_db, "/harbormaster/step/edit/1/", Some(ALICE))

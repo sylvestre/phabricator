@@ -557,7 +557,14 @@ pub(crate) async fn plan_edit<S: WebState>(
             subscribers: (strings(&subscribers), strings(&subscribers)),
             errors: Vec::new(),
         };
-        return render_plan_form(state, &viewer, (&form, uri.path()), &plan, shown).await;
+        return render_plan_form(
+            state,
+            &viewer,
+            (&form, uri.path()),
+            PlanTarget::Existing(&plan),
+            shown,
+        )
+        .await;
     }
     if !form.is_post() {
         return Ok(Page(PlanEditPage {
@@ -630,7 +637,14 @@ pub(crate) async fn plan_edit<S: WebState>(
             errors: vec!["You must choose a name for your build plan.".to_owned()],
         };
         // A missing policy shows as the plan's.
-        let response = render_plan_form(state, &viewer, (&form, uri.path()), &plan, shown).await?;
+        let response = render_plan_form(
+            state,
+            &viewer,
+            (&form, uri.path()),
+            PlanTarget::Existing(&plan),
+            shown,
+        )
+        .await?;
         return Ok(crate::style::unwritten(response));
     }
     // The name is valid: PHP saves the null policies of a post without
@@ -649,6 +663,161 @@ pub(crate) async fn plan_edit<S: WebState>(
     Ok(form.redirect(state.config(), &format!("/harbormaster/plan/{id}/")))
 }
 
+/// `HarbormasterCreatePlansCapability`, "admin" by default.
+const CAN_CREATE_PLANS: (&str, &str) = ("harbormaster.plan.create", "admin");
+/// `HarbormasterBuildPlanDefaultViewCapability`, "users" by default.
+const DEFAULT_VIEW: (&str, &str) = ("harbormaster.plan.default.view", "users");
+/// `HarbormasterBuildPlanDefaultEditCapability`, "admin" by default.
+const DEFAULT_EDIT: (&str, &str) = ("harbormaster.plan.default.edit", "admin");
+
+/// `GET|POST /harbormaster/plan/edit/`: the creation form of
+/// `HarbormasterBuildPlanEditEngine` in the Phabricator style and its
+/// post, which creates the plan with its name and policies. Viewers who
+/// may not create plans (PHP's policy exception), tags and subscribers,
+/// policies Rust doesn't set, posts without their fields, query strings,
+/// workflow requests and the modern style go to PHP.
+pub(crate) async fn plan_create<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    method: Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer
+        .require_application(state, super::APPLICATION)
+        .await?;
+    let user = viewer.user.viewer();
+    if !crate::favorites::has_application_capability(
+        state,
+        &user,
+        super::APPLICATION,
+        CAN_CREATE_PLANS,
+    )
+    .await?
+    {
+        return Err(PageError::Fallback("viewers who can't create build plans"));
+    }
+    let form = LoginRequest::new(method, uri.clone(), headers, &body);
+    if form.exists("__ajax__") || form.exists("__wflow__") {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    if crate::style::Style::from_headers(form.headers()) != crate::style::Style::Phabricator {
+        return Err(PageError::Fallback("creating a build plan"));
+    }
+    let applications = phab_policy::ApplicationPolicies::from_config(state.config());
+    let default = |(capability, default): (&'static str, &'static str)| {
+        applications
+            .custom_policy(
+                super::APPLICATION,
+                phab_policy::Capability(capability),
+                default,
+            )
+            .to_owned()
+    };
+    let (default_view, default_edit) = (default(DEFAULT_VIEW), default(DEFAULT_EDIT));
+    if !form.is_post() {
+        if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
+            return Err(PageError::Fallback(reason));
+        }
+        if uri.query().is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("edit forms with parameters"));
+        }
+        let shown = PlanForm {
+            name: String::new(),
+            tags: (Vec::new(), Vec::new()),
+            subscribers: (Vec::new(), Vec::new()),
+            errors: Vec::new(),
+        };
+        let target = PlanTarget::New(&default_view, &default_edit);
+        return render_plan_form(state, &viewer, (&form, uri.path()), target, shown).await;
+    }
+    create_plan_post(
+        state,
+        &viewer,
+        (form, uri.path()),
+        (default_view, default_edit),
+    )
+    .await
+}
+
+/// The post of the creation form of build plans: the plan, or the form
+/// again with PHP's error for an empty name.
+async fn create_plan_post<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (form, path): (LoginRequest, &str),
+    (default_view, default_edit): (String, String),
+) -> Result<Response, PageError> {
+    if !form.bool("editEngine") {
+        return Err(PageError::Fallback("posts which aren't the edit form's"));
+    }
+    web_edit::check_form_post(state, viewer, &form)?;
+    let user = viewer.user.viewer();
+    for key in ["projectPHIDs", "subscriberPHIDs"] {
+        if !crate::revision_edit::list(&form, key).is_empty() {
+            return Err(PageError::Fallback("tags or subscribers of new plans"));
+        }
+    }
+    let field = |key: &str| {
+        form.str(key)
+            .map(str::to_owned)
+            .ok_or(PageError::Fallback("a form post without one of its fields"))
+    };
+    let (name, view_policy, edit_policy) =
+        (field("name")?, field("policy.view")?, field("policy.edit")?);
+    if [&name, &view_policy, &edit_policy]
+        .iter()
+        .any(|value| value.contains('\r'))
+    {
+        return Err(PageError::Fallback("values with carriage returns"));
+    }
+    for policy in [&view_policy, &edit_policy] {
+        if !phab_app_dashboard::edit::is_settable_policy(policy, &user) {
+            return Err(PageError::Fallback("policies Rust doesn't set"));
+        }
+    }
+    if name.is_empty() {
+        // `HarbormasterBuildPlanNameTransaction`'s error: the form again,
+        // with the posted policies.
+        let shown = PlanForm {
+            name,
+            tags: (Vec::new(), Vec::new()),
+            subscribers: (Vec::new(), Vec::new()),
+            errors: vec!["You must choose a name for your build plan.".to_owned()],
+        };
+        let target = PlanTarget::New(&view_policy, &edit_policy);
+        let response = render_plan_form(state, viewer, (&form, path), target, shown).await?;
+        return Ok(crate::style::unwritten(response));
+    }
+    check_writes(state)?;
+    let context = web_edit::context(state);
+    let request = web_edit::request(state, &context, viewer, serde_json::Map::new());
+    let id = harbormaster::create_plan_from_web(
+        &request,
+        harbormaster::NewPlan {
+            name,
+            view_policy,
+            edit_policy,
+            default_view_policy: default_view,
+            default_edit_policy: default_edit,
+        },
+    )
+    .await
+    .map_err(method_error)?;
+    let mut form = form;
+    form.set_submit_cookie(state.config(), PLAN_ENGINE, state.now());
+    Ok(form.redirect(state.config(), &format!("/harbormaster/plan/{id}/")))
+}
+
+/// The plan of the form: an existing one, or a new one with the policies
+/// the form shows (view, edit).
+#[derive(Clone, Copy)]
+enum PlanTarget<'a> {
+    Existing(&'a Plan),
+    New(&'a str, &'a str),
+}
+
 /// What the plan form shows in the Phabricator style: the plan's values,
 /// or those posted with PHP's validation error.
 struct PlanForm {
@@ -657,6 +826,41 @@ struct PlanForm {
     tags: (Vec<String>, Vec<String>),
     subscribers: (Vec<String>, Vec<String>),
     errors: Vec<String>,
+}
+
+/// The title and the crumbs of the plan form: Harbormaster, "Build
+/// Plans", then "Edit Build Plan" (linking to the plan, `plan_uri`) and
+/// "Edit", or "Create Build Plan".
+fn plan_form_crumbs(
+    target: PlanTarget<'_>,
+    plan_uri: String,
+) -> (String, Vec<crate::phui::views::Crumb>) {
+    let harbormaster = &super::phabricator::HARBORMASTER;
+    let crumb = |name: &str, href: Option<String>, icon: Option<&str>| crate::phui::views::Crumb {
+        name: name.to_owned(),
+        href,
+        icon: icon.map(str::to_owned),
+    };
+    let mut crumbs = vec![
+        crumb(
+            harbormaster.name,
+            Some("/harbormaster/".to_owned()),
+            Some(harbormaster.icon),
+        ),
+        crumb("Build Plans", Some("/harbormaster/plan/".to_owned()), None),
+    ];
+    let title = match target {
+        PlanTarget::Existing(plan) => {
+            crumbs.push(crumb("Edit Build Plan", Some(plan_uri), None));
+            crumbs.push(crumb("Edit", None, None));
+            format!("Edit Build Plan: {}", plan.name)
+        }
+        PlanTarget::New(..) => {
+            crumbs.push(crumb("Create Build Plan", None, None));
+            "Create Build Plan".to_owned()
+        }
+    };
+    (title, crumbs)
 }
 
 /// The form of `HarbormasterBuildPlanEditEngine` in the Phabricator style
@@ -669,12 +873,11 @@ async fn render_plan_form<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (request, path): (&LoginRequest, &str),
-    plan: &Plan,
+    target: PlanTarget<'_>,
     shown: PlanForm,
 ) -> Result<Response, PageError> {
     use crate::phui::edit_page::{self, EditPage, with_error};
     use crate::phui::form::Control;
-    use crate::phui::views::Crumb;
     use crate::policy_control::Policies;
 
     /// The object policy of subscribable objects.
@@ -687,7 +890,14 @@ async fn render_plan_form<S: WebState>(
         errors,
     } = shown;
     let submitted = !errors.is_empty();
-    let (view_policy, edit_policy) = (plan.view_policy.as_str(), plan.edit_policy.as_str());
+    let (view_policy, edit_policy, edit_uri) = match target {
+        PlanTarget::Existing(plan) => (
+            plan.view_policy.as_str(),
+            plan.edit_policy.as_str(),
+            format!("/policy/edit/object/{}/", plan.phid),
+        ),
+        PlanTarget::New(view, edit) => (view, edit, "/policy/edit/type/HMCP/".to_owned()),
+    };
     let policies = Policies::load(state, viewer, &[view_policy, edit_policy], &RULES).await?;
     let mut controls = vec![with_error(
         Control::EditText {
@@ -709,7 +919,7 @@ async fn render_plan_form<S: WebState>(
             value: value.to_owned(),
             capability: capability.to_owned(),
             groups: policies.groups(capability, value)?,
-            edit_uri: format!("/policy/edit/object/{}/", plan.phid),
+            edit_uri: edit_uri.clone(),
         });
     }
     for (label, key, datasource, placeholder, (values, initial)) in [
@@ -739,31 +949,21 @@ async fn render_plan_form<S: WebState>(
             initial,
         });
     }
-    let view = format!("/harbormaster/plan/{}/", plan.id);
+    let (submit, cancel_uri) = match target {
+        PlanTarget::Existing(plan) => ("Save Changes", format!("/harbormaster/plan/{}/", plan.id)),
+        PlanTarget::New(..) => ("Create Build Plan", "/harbormaster/plan/".to_owned()),
+    };
     controls.push(Control::SubmitCancel {
-        value: "Save Changes".to_owned(),
-        cancel_uri: view.clone(),
+        value: submit.to_owned(),
+        cancel_uri: cancel_uri.clone(),
     });
     let harbormaster = &super::phabricator::HARBORMASTER;
-    let crumb = |name: &str, href: Option<String>, icon: Option<&str>| Crumb {
-        name: name.to_owned(),
-        href,
-        icon: icon.map(str::to_owned),
-    };
+    let (title, crumbs) = plan_form_crumbs(target, cancel_uri);
     let edit = EditPage {
-        title: format!("Edit Build Plan: {}", plan.name),
+        title,
         application: harbormaster,
         required: &[],
-        crumbs: vec![
-            crumb(
-                harbormaster.name,
-                Some("/harbormaster/".to_owned()),
-                Some(harbormaster.icon),
-            ),
-            crumb("Build Plans", Some("/harbormaster/plan/".to_owned()), None),
-            crumb("Edit Build Plan", Some(view), None),
-            crumb("Edit", None, None),
-        ],
+        crumbs,
         application_menu: super::phabricator::PLAN_ENGINE.navigation(None),
         configure: None,
         action: path.to_owned(),

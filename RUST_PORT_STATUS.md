@@ -5812,3 +5812,62 @@ Verification (fresh copies of `/tmp/parity-dumps/cebu-20261216.sql`):
 - page-compare in the Phabricator style (fresh `fab81`): alice 801 / 12 / 4 (799 / 14 / 4
   before), admin 849 / 32 / 4 (D9115's 4, as before).
 - Workspace tests with MySQL: 2094 passed, 0 failed; clippy `--all-features -D warnings`, fmt.
+
+## 2026-12-20: Harbormaster step forms, new build plans, identities and repository URIs in the Phabricator style (branch `wip/step-forms`)
+
+Web writes and forms still left to PHP (421 + `X-Phab-Fallback`), now Rust's in the Phabricator
+style, byte for byte:
+
+- **Build step forms** (`HarbormasterStepAddController`, `HarbormasterStepEditController`;
+  `harbormaster/step_pages.rs`, `step_forms.rs`): the list of step implementations by group
+  (`/harbormaster/step/add/<plan>/`), the edit form (`/harbormaster/step/edit/<id>/`: name, the
+  implementation's settings, "Depends On" with `HarbormasterBuildDependencyDatasource`'s
+  parameters, description, the "Build Variables" box and the step's timeline) and the creation
+  form (`/harbormaster/step/new/<plan>/<class>/`). The required URI left empty shows the form
+  again with "URI is required." (nothing written). Dependencies are written on edits and
+  creations (`harbormaster:step:depends` between the description and the name, as PHP), and
+  edits without effect are saved as PHP's controller does (`setContinueOnNoEffect(true)`).
+  `phui::form::Control::SourceTokenizer`: a tokenizer with its own datasource URI and no browse
+  URI.
+- **New build plans** (`/harbormaster/plan/edit/`; `harbormaster/forms.rs` `plan_create`,
+  `apps/harbormaster/src/plan_edit.rs` `create_plan_from_web()`): the form, for viewers with
+  "Can Create Plans", with the application's default policies; the post writes the plan, the
+  `core:create`, name and policy transactions (`core.create`, and `core.default` when a policy is
+  the default) and the publish task; an empty name shows the form again with PHP's error. Tags,
+  subscribers, policies Rust doesn't set, viewers who can't create plans, and the modern style
+  stay PHP's.
+- **New identities** (`/diffusion/identity/edit/`; `diffusion/identity_edit.rs` `create`): the
+  form; PHP can't save an identity without a name, so a post with a user, `unassigned()` or no
+  assignee gets PHP's exception page ("#1048: Column 'authorPHID' cannot be null", 500, nothing
+  written), and one with another assignee the form again with PHP's error.
+- **New repository URIs** (`<repository>/uri/edit/`; `diffusion/edit.rs` `create_uri`,
+  `apps/diffusion/src/uri_edit.rs` `create_from_web()`): the form ("Create Repository URI", the
+  Git instructions, I/O and display types) and its post: the URI row, `core:create` and the
+  transactions with an effect (`core.create`), then the final effects of edits (the repository's
+  `remote-uri`, the URI index, the status message) and the publish task. One validation error
+  (an empty URI: "A repository URI must have a nonempty URI.", short "Required"; an Observe URI
+  when another observes; unknown types) shows the form again; several, Mercurial repositories and
+  the modern style stay PHP's.
+- nginx: `/diffusion/identity/edit/` and `<repository>/uri/edit/` routed to Rust; tests in
+  `scripts/test-nginx-routing.sh`.
+
+Not done: build plan policy writes and dashboard query panel forms (out of time).
+
+Verification (fresh copies `fab60`, `fab61` of `/tmp/parity-dumps/cebu-20261216.sql`, built from
+this branch):
+
+- `parity-all.sh` on `web-writes/{harbormaster-edit-forms,harbormaster-forms,identity-edit,diffusion-admin}`:
+  62 / 16 / 0 (78 scenarios, on `rust-port` 62c62797bc) → 91 / 14 / 0 (105 scenarios, 27 new:
+  the GET forms, plan creations, step dependencies and edits without effect, identity and URI
+  creations), verdicts == scenarios. harbormaster-edit-forms 21 / 6 → 38 / 3, identity-edit
+  7 / 1 → 12 / 1, diffusion-admin 18 / 5 → 25 / 6 (the new Mercurial URI creation is PHP's),
+  harbormaster-forms 16 / 4 unchanged. Left to PHP in these corpora: workflow requests, invalid
+  CSRF tokens, Mercurial repositories, posts without `editEngine` or a field, several validation
+  errors, URIs `PhutilURI` may read differently, tags of new plans, assignees named by username,
+  running plans manually and behavior posts PHP refuses.
+- page-compare `--style phabricator` (fresh `fab61`), admin and alice: the plan, step, identity
+  and URI forms (edit and create), the step list, plan 1 and step 1: all `same` (alice, who may
+  not create plans, gets PHP's `/harbormaster/plan/edit/`).
+- Tests with MySQL: `phab-web`, `phab-app-harbormaster`, `phab-app-diffusion`: 797 passed, 0
+  failed; `cargo clippy --workspace --all-targets --all-features -D warnings`, `cargo +nightly
+  fmt --check`, `test-nginx-routing.sh` (0 failures).

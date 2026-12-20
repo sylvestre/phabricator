@@ -231,6 +231,117 @@ pub async fn edit_plan(
     }
 }
 
+/// What the creation form of a plan posts
+/// (`HarbormasterBuildPlanEditEngine`), and the policies the form
+/// started with (`initializeNewBuildPlan()`: the application's default
+/// view and edit policies of plans).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPlan {
+    /// `name`.
+    pub name: String,
+    /// `policy.view`.
+    pub view_policy: String,
+    /// `policy.edit`.
+    pub edit_policy: String,
+    /// The view policy the form started with.
+    pub default_view_policy: String,
+    /// The edit policy the form started with.
+    pub default_edit_policy: String,
+}
+
+/// The post of the creation form of a plan, as
+/// `PhabricatorEditEngine::buildEditResponse()` applies it with the plan
+/// editor and a web content source: the plan's row (active, no
+/// properties), then its `core:create` transaction, the name and the two
+/// policies, each marked `core.create` (and `core.default` when the
+/// policy is the one the form started with); the publish task follows.
+/// The caller checks the actor may create plans and set the policies.
+/// Returns the new plan's ID.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`], before anything is written, for empty
+/// names (PHP's error on the form) and names longer than their column.
+pub async fn create_plan_from_web(
+    request: &ApiRequest<'_>,
+    new: NewPlan,
+) -> Result<i64, MethodError> {
+    edit::require_writes(request)?;
+    let actor = crate::writes::actor(request)?;
+    if new.name.is_empty() {
+        return Err(unsupported("empty names"));
+    }
+    if new.name.len() > NAME_LENGTH {
+        return Err(unsupported("names longer than their column"));
+    }
+    let created = |mut planned: Planned, is_default: bool| {
+        if is_default {
+            planned
+                .metadata
+                .insert("core.default".to_owned(), json!(true));
+        }
+        planned
+            .metadata
+            .insert("core.create".to_owned(), json!(true));
+        planned
+    };
+    let transactions = vec![
+        created(
+            Planned::new(PLAN, "core:create", (Value::Null, Value::Null)),
+            false,
+        ),
+        created(
+            Planned::new(PLAN, "harbormaster:name", (json!(""), json!(new.name))),
+            false,
+        ),
+        created(
+            Planned::new(
+                PLAN,
+                "core:view-policy",
+                (Value::Null, json!(new.view_policy)),
+            ),
+            new.view_policy == new.default_view_policy,
+        ),
+        created(
+            Planned::new(
+                PLAN,
+                "core:edit-policy",
+                (Value::Null, json!(new.edit_policy)),
+            ),
+            new.edit_policy == new.default_edit_policy,
+        ),
+    ];
+    let database = &request.context.database;
+    let phid = phab_core::Phid::generate(PLAN, None).into_string();
+    let mut publication = Publication::new(database, actor, phid.clone(), transactions).await?;
+    publication.content_source = WEB_SOURCE;
+    publication.is_new_object = true;
+    let now = request.now;
+    let table = database.table("harbormaster", "harbormaster_buildplan");
+    let mut transaction = database.pool().begin().await?;
+    let inserted = phab_db::sqlx::query(&format!(
+        "INSERT INTO {table} (phid, name, planStatus, dateCreated, dateModified, planAutoKey, \
+         viewPolicy, editPolicy, properties) VALUES (?, ?, 'active', ?, ?, NULL, ?, ?, '[]')"
+    ))
+    .bind(&phid)
+    .bind(&new.name)
+    .bind(now)
+    .bind(now)
+    .bind(&new.view_policy)
+    .bind(&new.edit_policy)
+    .execute(&mut *transaction)
+    .await?;
+    let table = database.table("harbormaster", "harbormaster_buildplantransaction");
+    publication
+        .write_transactions(&mut transaction, &table, now)
+        .await?;
+    publication
+        .schedule(&mut transaction, database, now)
+        .await?;
+    transaction.commit().await?;
+    i64::try_from(inserted.last_insert_id()).map_err(MethodError::internal)
+}
+
 /// Plans `changes` on `plan` and writes them.
 async fn write(
     request: &ApiRequest<'_>,

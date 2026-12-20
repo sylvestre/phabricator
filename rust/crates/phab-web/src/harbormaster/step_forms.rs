@@ -4,18 +4,19 @@
 //!   the step implementations of this install, by group, each linking to
 //!   its creation form;
 //! - `/harbormaster/step/edit/<id>/` (`HarbormasterStepEditController`):
-//!   the name, the settings and the description of a step, saved through
-//!   the editor of `harbormaster.step.edit` with a web content source
-//!   (`edit_step_from_web()`).
-//!
+//!   the name, the settings, the dependencies and the description of a
+//!   step, saved through the editor of `harbormaster.step.edit` with a web
+//!   content source (`edit_step_from_web()`), edits without effect
+//!   included (the controller continues on no effect);
 //! - `/harbormaster/step/new/<plan>/<class>/` (the same controller): the
-//!   post creating a step, through `create_step_from_web()`.
+//!   creation form and its post, through `create_step_from_web()`.
 //!
-//! Left to PHP (`421`): the creation form itself, new steps with
-//! dependencies, steps of implementations Rust doesn't know, dependency
-//! changes, required settings left empty,
-//! edits without effect, workflow requests and invalid CSRF tokens. Plans
-//! and steps the viewer can't edit raise PHP's policy exception.
+//! The Phabricator style draws PHP's forms (`step_pages`), and the form
+//! again with "URI is required." when the required URI is left empty.
+//! Left to PHP (`421`): the modern style's creation form and error forms,
+//! steps of implementations Rust doesn't know, dependencies on steps PHP
+//! shows as unknown, workflow requests and invalid CSRF tokens. Plans and
+//! steps the viewer can't edit raise PHP's policy exception.
 
 use std::sync::Arc;
 
@@ -36,7 +37,7 @@ use crate::login::request::LoginRequest;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
-use crate::system::{Body, Item, List, PageBuilder, Section, SystemPage};
+use crate::system::{Body, Item, List, PageBuilder, Section};
 use crate::viewer::WebUser;
 use crate::web_edit;
 
@@ -124,33 +125,56 @@ async fn editable_plan<S: WebState>(
     Ok(plan)
 }
 
+/// The groups of the step implementations a plan's steps are made of, as
+/// `HarbormasterStepAddController` lists them: the enabled groups in
+/// their order, each with its implementations which aren't automatic, by
+/// name; empty groups only when they show anyway.
+fn implementation_groups() -> Vec<super::step_pages::Group> {
+    let mut groups = Vec::new();
+    for (group, name, show_if_empty) in GROUPS {
+        let mut steps: Vec<_> = IMPLEMENTATIONS
+            .iter()
+            .filter(|(_, _, key, automatic, _)| *key == group && !automatic)
+            .map(|(class, name, _, _, description)| (*name, *class, *description))
+            .collect();
+        // `msort($all, 'getName')`.
+        steps.sort_by_key(|(name, ..)| *name);
+        if steps.is_empty() && !show_if_empty {
+            continue;
+        }
+        groups.push((name, steps));
+    }
+    groups
+}
+
 /// `GET /harbormaster/step/add/<plan>/`.
 pub(crate) async fn add<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path(id): Path<String>,
-    uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+    (uri, headers): (Uri, HeaderMap),
+) -> Result<Response, PageError> {
     let state = state.as_ref();
     let id = digits(&id)?;
     let plan = editable_plan(state, &viewer, id).await?;
     crate::system::no_query(&uri)?;
+    if crate::style::Style::from_headers(&headers) == crate::style::Style::Phabricator {
+        return super::step_pages::step_add_page(
+            state,
+            &viewer,
+            &headers,
+            &plan,
+            implementation_groups(),
+        )
+        .await;
+    }
     let mut page = PageBuilder::new("Add Build Step")
         .title(format!("Plan {}", plan.id))
         .icon("fa-plus-square");
-    for (group, name, show_if_empty) in GROUPS {
-        let mut steps: Vec<_> = IMPLEMENTATIONS
-            .iter()
-            .filter(|(_, _, key, automatic, _)| *key == group && !automatic)
-            .collect();
-        // `msort($all, 'getName')`.
-        steps.sort_by_key(|(_, name, ..)| *name);
-        if steps.is_empty() && !show_if_empty {
-            continue;
-        }
+    for (name, steps) in implementation_groups() {
         let items = steps
             .iter()
-            .map(|(class, name, _, _, description)| Item {
+            .map(|(name, class, description)| Item {
                 name: (*name).to_owned(),
                 uri: Some(format!("/harbormaster/step/new/{}/{class}/", plan.id)),
                 attributes_html: vec![crate::diff_html::escape(description)],
@@ -165,7 +189,7 @@ pub(crate) async fn add<S: WebState>(
             }),
         ));
     }
-    Ok(page.build(state, &viewer, &uri))
+    Ok(page.build(state, &viewer, &uri).into_response())
 }
 
 /// A setting of the edit form: its raw key, label, options (none for a
@@ -241,7 +265,7 @@ async fn editable_step<S: WebState>(
     state: &S,
     viewer: &WebUser,
     id: i64,
-) -> Result<(Step, &'static str), PageError> {
+) -> Result<(Step, harbormaster::Plan, &'static str), PageError> {
     viewer
         .require_application(state, super::APPLICATION)
         .await?;
@@ -258,12 +282,15 @@ async fn editable_step<S: WebState>(
     let plans = harbormaster::plans_by_phid(&request, std::slice::from_ref(&step.plan_phid))
         .await
         .map_err(method_error)?;
-    let plan = plans.get(&step.plan_phid).ok_or(PageError::NotFound)?;
-    let can_edit = harbormaster::can_edit_plans(&request, std::slice::from_ref(plan))
+    let plan = plans
+        .get(&step.plan_phid)
+        .cloned()
+        .ok_or(PageError::NotFound)?;
+    let can_edit = harbormaster::can_edit_plans(&request, std::slice::from_ref(&plan))
         .await
         .map_err(method_error)?;
     if !can_edit.first().copied().unwrap_or(false) {
-        return Err(super::plan::step_edit_rejection(state, viewer, &step, plan).await);
+        return Err(super::plan::step_edit_rejection(state, viewer, &step, &plan).await);
     }
     let (_, implementation, ..) = IMPLEMENTATIONS
         .iter()
@@ -271,11 +298,25 @@ async fn editable_step<S: WebState>(
         .ok_or(PageError::Fallback(
             "a step implementation Rust doesn't know",
         ))?;
-    Ok((step, implementation))
+    Ok((step, plan, implementation))
 }
 
 fn is_http(step: &Step) -> bool {
     step.class_name == "HarbormasterHTTPRequestBuildStepImplementation"
+}
+
+/// `getDetail('dependsOn', array())`: the PHIDs of the steps a step
+/// depends on.
+fn dependencies(step: &Step) -> Result<Vec<String>, PageError> {
+    match step.details.get("dependsOn") {
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(|phid| phid.as_str().map(str::to_owned))
+            .collect::<Option<_>>()
+            .ok_or(PageError::Fallback("unusual step dependencies")),
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(_) => Err(PageError::Fallback("unusual step dependencies")),
+    }
 }
 
 /// The form, with the step's values.
@@ -304,15 +345,7 @@ fn edit_page(
             }
         })
         .collect();
-    let depends_on = match step.details.get("dependsOn") {
-        Some(Value::Array(list)) => list
-            .iter()
-            .map(|phid| phid.as_str().map(str::to_owned))
-            .collect::<Option<_>>()
-            .ok_or(PageError::Fallback("unusual step dependencies"))?,
-        None | Some(Value::Null) => Vec::new(),
-        Some(_) => return Err(PageError::Fallback("unusual step dependencies")),
-    };
+    let depends_on = dependencies(step)?;
     Ok(EditPage {
         shell,
         id: step.id,
@@ -359,6 +392,82 @@ fn posted_form(form: &LoginRequest, is_http: bool) -> Result<StepForm, PageError
     })
 }
 
+/// Whether the request is answered in the Phabricator style.
+fn is_phabricator(headers: &HeaderMap) -> bool {
+    crate::style::Style::from_headers(headers) == crate::style::Style::Phabricator
+}
+
+/// The checks of a form's page in the Phabricator style: query strings
+/// go to PHP.
+fn check_form_query(uri: &Uri) -> Result<(), PageError> {
+    if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
+        return Err(PageError::Fallback(reason));
+    }
+    if uri.query().is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("edit forms with parameters"));
+    }
+    Ok(())
+}
+
+/// The settings of a step as the form shows them (`getDetail()` of each
+/// custom field).
+fn stored_values(step: &Step) -> Map<String, Value> {
+    let mut values = Map::new();
+    for key in HTTP_KEYS {
+        if let Some(value) = step.details.get(key) {
+            values.insert(key.to_owned(), value.clone());
+        }
+    }
+    values
+}
+
+/// `validateApplicationTransactions()` of the custom fields: the
+/// required settings left empty, as PHP's errors.
+fn required_errors(class: &str, form: &StepForm) -> Vec<String> {
+    if class == "HarbormasterHTTPRequestBuildStepImplementation"
+        && form.fields.get("uri").is_none_or(Value::is_null)
+    {
+        vec!["URI is required.".to_owned()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// The form again with PHP's errors, nothing written; in the modern style
+/// it is PHP's.
+async fn refused_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (plan, step, class, implementation): (&harbormaster::Plan, Option<&Step>, &str, &'static str),
+    (form, errors): (StepForm, Vec<String>),
+) -> Result<Response, PageError> {
+    if !is_phabricator(headers) {
+        return Err(PageError::Fallback("required fields left empty"));
+    }
+    let (Some(name), Some(description)) = (form.name, form.description) else {
+        return Err(PageError::Fallback("posts without a name or a description"));
+    };
+    let response = super::step_pages::step_form_page(
+        state,
+        viewer,
+        headers,
+        super::step_pages::StepForm {
+            plan,
+            step,
+            class,
+            implementation,
+            name,
+            description,
+            depends_on: form.depends_on,
+            values: form.fields,
+            errors,
+        },
+    )
+    .await?;
+    Ok(crate::style::unwritten(response))
+}
+
 /// `GET|POST /harbormaster/step/edit/<id>/`.
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
@@ -370,12 +479,33 @@ pub(crate) async fn edit<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     let id = digits(&id)?;
-    let (step, implementation) = editable_step(state, &viewer, id).await?;
-    let form = LoginRequest::new(method, uri.clone(), headers, &body);
+    let (step, plan, implementation) = editable_step(state, &viewer, id).await?;
+    let form = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
     if form.exists("__ajax__") || form.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));
     }
     if !form.is_post() {
+        if is_phabricator(&headers) {
+            check_form_query(&uri)?;
+            let depends_on = dependencies(&step)?;
+            return super::step_pages::step_form_page(
+                state,
+                &viewer,
+                &headers,
+                super::step_pages::StepForm {
+                    plan: &plan,
+                    step: Some(&step),
+                    class: &step.class_name,
+                    implementation,
+                    name: harbormaster::step_name(&step).unwrap_or_default(),
+                    description: step.description.clone(),
+                    depends_on,
+                    values: stored_values(&step),
+                    errors: Vec::new(),
+                },
+            )
+            .await;
+        }
         let shell = Shell::for_user(state.config(), &viewer, implementation, current(&uri));
         return Ok(Page(edit_page(shell, &step, implementation)?).into_response());
     }
@@ -384,6 +514,18 @@ pub(crate) async fn edit<S: WebState>(
         return Err(PageError::Fallback("writes on a read-only install"));
     }
     let step_form = posted_form(&form, is_http(&step))?;
+    let errors = required_errors(&step.class_name, &step_form);
+    if !errors.is_empty() {
+        let class = step.class_name.clone();
+        return refused_form(
+            state,
+            &viewer,
+            &headers,
+            (&plan, Some(&step), &class, implementation),
+            (step_form, errors),
+        )
+        .await;
+    }
     let context = web_edit::context(state);
     let request = web_edit::request(state, &context, &viewer, Map::new());
     phab_app_harbormaster::step_edit::edit_step_from_web(&request, id, step_form)
@@ -392,9 +534,9 @@ pub(crate) async fn edit<S: WebState>(
     Ok(form.redirect(state.config(), &format!("/harbormaster/step/view/{id}/")))
 }
 
-/// `GET|POST /harbormaster/step/new/<plan>/<class>/`: the creation form,
-/// left to PHP, and its post. Plans the viewer can't edit raise PHP's
-/// policy exception; implementations which don't exist or which only
+/// `GET|POST /harbormaster/step/new/<plan>/<class>/`: the creation form
+/// and its post. Plans the viewer can't edit raise PHP's policy
+/// exception; implementations which don't exist or which only
 /// applications create are PHP's 404.
 pub(crate) async fn create<S: WebState>(
     State(state): State<Arc<S>>,
@@ -409,12 +551,37 @@ pub(crate) async fn create<S: WebState>(
     if !phab_app_harbormaster::step_edit::can_create_manually(&class) {
         return Err(PageError::NotFound);
     }
-    let form = LoginRequest::new(method, uri, headers, &body);
+    let (_, implementation, ..) = IMPLEMENTATIONS
+        .iter()
+        .find(|(known, ..)| *known == class)
+        .ok_or(PageError::NotFound)?;
+    let form = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
     if form.exists("__ajax__") || form.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));
     }
     if !form.is_post() {
-        return Err(PageError::Fallback("the creation form of a build step"));
+        if !is_phabricator(&headers) {
+            return Err(PageError::Fallback("the creation form of a build step"));
+        }
+        check_form_query(&uri)?;
+        // `initializeNewStep()`: the name is the implementation's.
+        return super::step_pages::step_form_page(
+            state,
+            &viewer,
+            &headers,
+            super::step_pages::StepForm {
+                plan: &plan,
+                step: None,
+                class: &class,
+                implementation,
+                name: (*implementation).to_owned(),
+                description: String::new(),
+                depends_on: Vec::new(),
+                values: Map::new(),
+                errors: Vec::new(),
+            },
+        )
+        .await;
     }
     web_edit::check_form_post(state, &viewer, &form)?;
     if state.config().is_read_only() {
@@ -424,6 +591,17 @@ pub(crate) async fn create<S: WebState>(
         &form,
         class == "HarbormasterHTTPRequestBuildStepImplementation",
     )?;
+    let errors = required_errors(&class, &step_form);
+    if !errors.is_empty() {
+        return refused_form(
+            state,
+            &viewer,
+            &headers,
+            (&plan, None, &class, implementation),
+            (step_form, errors),
+        )
+        .await;
+    }
     let context = web_edit::context(state);
     let request = web_edit::request(state, &context, &viewer, Map::new());
     let id =

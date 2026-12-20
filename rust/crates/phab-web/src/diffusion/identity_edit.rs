@@ -11,7 +11,7 @@
 //! replay of a post Rust leaves to PHP is a PHP form post.
 //!
 //! Left to PHP (`421`, before writing): forms with parameters and the
-//! other edit actions, the form of new identities, workflow (Ajax)
+//! other edit actions, workflow (Ajax)
 //! requests, invalid CSRF tokens, posts which aren't edit form posts,
 //! assignees named by username (PHP resolves them) or several assignees,
 //! names in other encodings, and assignees who are not users (PHP's
@@ -204,8 +204,7 @@ pub(crate) async fn edit<S: WebState>(
         }
         let value: Vec<String> = current.iter().cloned().collect();
         let form = Shown {
-            id,
-            name: &name,
+            identity: Some((id, &name)),
             initial: value.clone(),
             value,
             errors: Vec::new(),
@@ -262,8 +261,7 @@ pub(crate) async fn edit<S: WebState>(
             return Err(PageError::Fallback("assignees who are not users"));
         }
         let form = Shown {
-            id,
-            name: &name,
+            identity: Some((id, &name)),
             value: vec![phid.to_owned()],
             initial: revision_edit::list(&request, &format!("{FIELD}.initial")),
             errors: vec![format!("User \"{phid}\" is not a valid user.")],
@@ -286,11 +284,78 @@ pub(crate) async fn edit<S: WebState>(
     Ok(request.redirect(state.config(), &format!("/diffusion/identity/view/{id}/")))
 }
 
+/// `GET|POST /diffusion/identity/edit/`: the creation form of identities
+/// in the Phabricator style, and its post. PHP's editor can't save an
+/// identity without a name: a post whose assignee is a user, none or
+/// `unassigned()` raises its query exception (nothing is written), one
+/// whose assignee isn't a user shows the form again with the validation
+/// error. Assignees named by username, several assignees, posts which
+/// aren't edit form posts, query strings, workflow requests and the
+/// modern style go to PHP.
+pub(crate) async fn create<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer.require_application(state, APPLICATION).await?;
+    if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
+        return Err(PageError::Fallback(reason));
+    }
+    if uri.query().is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("edit forms with parameters"));
+    }
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if request.exists("__ajax__") || request.exists("__wflow__") {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    if Style::from_headers(request.headers()) != Style::Phabricator {
+        return Err(PageError::Fallback("new identities"));
+    }
+    if !request.is_post() {
+        let form = Shown {
+            identity: None,
+            value: Vec::new(),
+            initial: Vec::new(),
+            errors: Vec::new(),
+        };
+        return render_phabricator(state, &viewer, (&request, uri.path()), form).await;
+    }
+    web_edit::check_form_post(state, &viewer, &request)?;
+    if !request.bool("editEngine") {
+        return Err(PageError::Fallback("posts which aren't edit form posts"));
+    }
+    let assignee = posted_assignee(&request)?;
+    if let Some(phid) = assignee.as_deref().filter(|phid| *phid != UNASSIGNED)
+        && !identity_edit::is_user(state.database(), phid).await?
+    {
+        let form = Shown {
+            identity: None,
+            value: vec![phid.to_owned()],
+            initial: revision_edit::list(&request, &format!("{FIELD}.initial")),
+            errors: vec![format!("User \"{phid}\" is not a valid user.")],
+        };
+        let response = render_phabricator(state, &viewer, (&request, uri.path()), form).await?;
+        return Ok(crate::style::unwritten(response));
+    }
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    // The identity's row can't be saved.
+    Err(crate::error_pages::Unhandled::null_column(
+        "authorPHID",
+        crate::error_pages::Controller::new(&super::search::DIFFUSION, "/diffusion/"),
+    ))
+}
+
 /// What the form shows in the Phabricator style: the identity's
 /// assignee, or the one posted with PHP's validation error.
 struct Shown<'a> {
-    id: i64,
-    name: &'a str,
+    /// The identity and its name, `None` for a new one.
+    identity: Option<(i64, &'a str)>,
     value: Vec<String>,
     /// The tokenizer's initial values (`<field>.initial[]`).
     initial: Vec<String>,
@@ -312,8 +377,7 @@ async fn render_phabricator<S: WebState>(
     use crate::phui::views::Crumb;
 
     let Shown {
-        id,
-        name,
+        identity,
         value,
         initial,
         errors,
@@ -323,7 +387,18 @@ async fn render_phabricator<S: WebState>(
     }
     let tokens = crate::revision_edit_page::tokens(state, viewer, &value).await?;
     let short = (!errors.is_empty()).then_some("Invalid");
-    let view = format!("/diffusion/identity/view/{id}/");
+    let (title, submit, cancel_uri) = match identity {
+        Some((id, name)) => (
+            format!("Edit Identity: {name}"),
+            "Save Changes",
+            format!("/diffusion/identity/view/{id}/"),
+        ),
+        None => (
+            "Create Identity".to_owned(),
+            "Create Identity",
+            "/diffusion/identity/".to_owned(),
+        ),
+    };
     let controls = vec![
         with_error(
             Control::EditTokenizer {
@@ -338,32 +413,32 @@ async fn render_phabricator<S: WebState>(
             short,
         ),
         Control::SubmitCancel {
-            value: "Save Changes".to_owned(),
-            cancel_uri: view.clone(),
+            value: submit.to_owned(),
+            cancel_uri: cancel_uri.clone(),
         },
     ];
     let diffusion = &super::search::DIFFUSION;
+    let crumb = |name: &str, href: Option<String>| Crumb {
+        name: name.to_owned(),
+        href,
+        icon: None,
+    };
+    let mut crumbs = vec![Crumb {
+        name: diffusion.name.to_owned(),
+        href: Some("/diffusion/".to_owned()),
+        icon: Some(diffusion.icon.to_owned()),
+    }];
+    if identity.is_some() {
+        crumbs.push(crumb("Edit Identity", Some(cancel_uri)));
+        crumbs.push(crumb("Edit", None));
+    } else {
+        crumbs.push(crumb("Create Identity", None));
+    }
     let edit = EditPage {
-        title: format!("Edit Identity: {name}"),
+        title,
         application: diffusion,
         required: &[],
-        crumbs: vec![
-            Crumb {
-                name: diffusion.name.to_owned(),
-                href: Some("/diffusion/".to_owned()),
-                icon: Some(diffusion.icon.to_owned()),
-            },
-            Crumb {
-                name: "Edit Identity".to_owned(),
-                href: Some(view),
-                icon: None,
-            },
-            Crumb {
-                name: "Edit".to_owned(),
-                href: None,
-                icon: None,
-            },
-        ],
+        crumbs,
         application_menu: Vec::new(),
         configure: None,
         action: path.to_owned(),

@@ -92,7 +92,7 @@ pub(crate) const PLAN_ENGINE: Engine = Engine {
 };
 
 /// The crumbs of a Harbormaster page: the application's, then `crumbs`.
-fn crumbs(crumbs: &[(&str, Option<String>)]) -> Vec<Crumb> {
+pub(super) fn crumbs(crumbs: &[(&str, Option<String>)]) -> Vec<Crumb> {
     let mut all = vec![Crumb {
         name: HARBORMASTER.name.to_owned(),
         href: Some("/harbormaster/".to_owned()),
@@ -592,7 +592,7 @@ pub(crate) async fn buildable_page<S: WebState>(
 }
 
 /// The checks of a page's request: query strings and the application.
-async fn check_request<S: WebState>(
+pub(super) async fn check_request<S: WebState>(
     state: &S,
     viewer: &WebUser,
     query: Option<&str>,
@@ -1550,7 +1550,10 @@ const HTTP_FIELDS: [(&str, &str, bool); 4] = [
 /// `getTitle()` of a build step's transactions
 /// (`HarbormasterBuildStepTransaction`, and the custom fields of HTTP
 /// steps), after the author's link; `None` for those PHP hides.
-fn step_title(transaction: &Transaction, is_http: bool) -> Result<Option<Title>, PageError> {
+pub(super) fn step_title(
+    transaction: &Transaction,
+    is_http: bool,
+) -> Result<Option<Title>, PageError> {
     if hidden_creation(transaction) {
         return Ok(None);
     }

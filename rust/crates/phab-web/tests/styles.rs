@@ -9384,5 +9384,103 @@ async fn identity_commit_and_plan_forms_render_in_the_phabricator_style() {
         .await,
         ["Try <b>"]
     );
+
+    creation_forms(&test_db).await;
     test_db.drop_databases().await;
+}
+
+/// The creation forms of identities and build plans in the Phabricator
+/// style.
+async fn creation_forms(test_db: &TestDatabase) {
+    // New identities: the form, then PHP's exception (an identity needs a
+    // name), nothing written.
+    assert_page_contains(
+        test_db,
+        "/diffusion/identity/edit/",
+        &[
+            "Create Identity</title>",
+            r#"<form class="" action="/diffusion/identity/edit/" method="POST">"#,
+            r#"<button type="submit" name="__submit__">Create Identity</button>"#,
+        ],
+    )
+    .await;
+    let fields = [
+        ("editEngine", "true"),
+        ("manuallySetUserPHID[]", ALICE_PHID),
+    ];
+    let response = post_as_alice(test_db, "/diffusion/identity/edit/", &fields).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let page = text(response).await;
+    assert!(
+        page.contains("#1048: Column &#039;authorPHID&#039; cannot be null"),
+        "{page}"
+    );
+    assert_eq!(
+        rows(
+            test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_repository`.repository_identity"
+        )
+        .await,
+        ["1"]
+    );
+
+    // New build plans, which administrators create.
+    let response = post_as_alice(
+        test_db,
+        "/harbormaster/plan/edit/",
+        &[
+            ("editEngine", "true"),
+            ("name", "Nightly"),
+            ("policy.view", "users"),
+            ("policy.edit", "users"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "viewers who can't create build plans"
+    );
+    record_setup_issues(test_db, "[]", NOW - 10).await;
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    assert_page_contains(
+        test_db,
+        "/harbormaster/plan/edit/",
+        &[
+            "Create Build Plan</title>",
+            r#"name="policy.view" value="users" />"#,
+            r#"name="policy.edit" value="admin" />"#,
+        ],
+    )
+    .await;
+    let response = post_as_alice(
+        test_db,
+        "/harbormaster/plan/edit/",
+        &[
+            ("editEngine", "true"),
+            ("name", "Nightly"),
+            ("policy.view", "users"),
+            ("policy.edit", "admin"),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        rows(
+            test_db,
+            "SELECT CONCAT_WS(' ', t.transactionType, t.newValue, t.metadata LIKE '%core.default%') \
+               AS line \
+             FROM `{ns}_harbormaster`.harbormaster_buildplantransaction t \
+             JOIN `{ns}_harbormaster`.harbormaster_buildplan p ON p.phid = t.objectPHID \
+             WHERE p.name = 'Nightly' ORDER BY t.id"
+        )
+        .await,
+        [
+            "core:create null 0",
+            "harbormaster:name \"Nightly\" 0",
+            "core:view-policy \"users\" 1",
+            "core:edit-policy \"admin\" 1",
+        ]
+    );
 }
