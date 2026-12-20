@@ -539,7 +539,7 @@ async fn test_revision<S: WebState>(
     state: &S,
     viewer: &WebUser,
     name: &str,
-) -> Result<(String, Vec<String>), PageError> {
+) -> Result<(String, Vec<(i64, String)>), PageError> {
     let other = PageError::Fallback("test requests about other objects");
     let id = crate::system::search::revision_id(name).ok_or(other)?;
     let database = state.database();
@@ -559,7 +559,7 @@ async fn test_revision<S: WebState>(
     // `PhabricatorApplicationTransactionQuery`, newest first, each
     // transaction filtered by its own view policy.
     let sql = format!(
-        "SELECT phid, viewPolicy FROM {} WHERE objectPHID = ? ORDER BY id DESC LIMIT 10",
+        "SELECT id, phid, viewPolicy FROM {} WHERE objectPHID = ? ORDER BY id DESC LIMIT 10",
         database.table("differential", "differential_transaction"),
     );
     let rows = phab_db::sqlx::query(&sql)
@@ -575,7 +575,10 @@ async fn test_revision<S: WebState>(
                 "test requests about objects with transactions of other policies",
             ));
         }
-        transactions.push(phab_db::rows::text(row, "phid")?);
+        transactions.push((
+            phab_db::rows::int(row, "id")?,
+            phab_db::rows::text(row, "phid")?,
+        ));
     }
     Ok((revision.phid.to_string(), transactions))
 }

@@ -79,7 +79,18 @@ async fn revision_jump<S: WebState>(
 ) -> Result<RevisionJump, PageError> {
     let revisions =
         phab_app_differential::storage::load_revisions_by_id(state.database(), &[id]).await?;
-    let Some(revision) = revisions.first() else {
+    // `PhabricatorObjectQuery` loads the revisions the viewer sees: the
+    // others are no jump, a fulltext search.
+    let visible = phab_app_differential::storage::visible_revisions(
+        state.database(),
+        state.config(),
+        &viewer.user.viewer(),
+        revisions,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let Some(revision) = visible.first() else {
         return Ok(RevisionJump::Missing);
     };
     let phid: Phid = revision.phid.clone();
@@ -162,6 +173,115 @@ const SCOPE_CURRENT_APPLICATION: &str = "application";
 /// Whether PCRE's `\s` matches `byte`.
 fn is_pcre_space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
+/// `^<letter>\s+(.+)\z` (case-insensitive) of a query without control
+/// characters: the text after the letter and its spaces (the last space
+/// when nothing else follows, as the regular expression backtracks).
+fn after_prefix(query: &str, letter: u8) -> Option<&str> {
+    let bytes = query.as_bytes();
+    if !bytes.first()?.eq_ignore_ascii_case(&letter) {
+        return None;
+    }
+    let spaces = bytes[1..]
+        .iter()
+        .take_while(|byte| is_pcre_space(**byte))
+        .count();
+    match (spaces, &query[1 + spaces..]) {
+        (0, _) => None,
+        (_, rest) if !rest.is_empty() => Some(rest),
+        (1, _) => None,
+        (_, _) => Some(&query[spaces..]),
+    }
+}
+
+/// What a project search of the jump (`p <text>`) finds: the project's
+/// page when it finds one project, else the project search
+/// (`ProjectDatasourceEngineExtension`), through `project.search`'s
+/// Ferret constraint.
+async fn project_jump<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    raw: &str,
+) -> Result<String, PageError> {
+    use phab_conduit::Method as _;
+
+    let context = crate::web_edit::context(state);
+    let mut params = Map::new();
+    params.insert("constraints".to_owned(), json!({"query": raw}));
+    params.insert("limit".to_owned(), json!(2));
+    let request = crate::web_edit::request(state, &context, viewer, params);
+    let found = phab_app_project::search::ProjectSearch
+        .execute(&request)
+        .await
+        .map_err(|_| PageError::Fallback("project searches Rust doesn't run"))?;
+    let data = found
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or(PageError::Fallback("project searches Rust doesn't run"))?;
+    if let [project] = data.as_slice() {
+        let id = project
+            .get("id")
+            .and_then(Value::as_i64)
+            .ok_or(PageError::Fallback("project searches Rust doesn't run"))?;
+        return Ok(format!("/project/view/{id}/"));
+    }
+    Ok(format!(
+        "/project/?order=relevance&query={}#R",
+        crate::diffusion::uri::escape(raw)
+    ))
+}
+
+/// The jumps of `PhabricatorPeopleDatasourceEngineExtension` (`u`, `u
+/// <name>`) and `ProjectDatasourceEngineExtension` (`p`, which PHP sends
+/// to Diffusion, `p <text>`), for queries without control characters; no
+/// other extension's rule matches them.
+async fn extension_jump<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: &str,
+) -> Result<Option<String>, PageError> {
+    if query.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
+        return Ok(None);
+    }
+    match query.to_ascii_lowercase().as_str() {
+        "u" => return Ok(Some("/people/".to_owned())),
+        "p" => return Ok(Some("/diffusion/".to_owned())),
+        _ => {}
+    }
+    if let Some(name) = after_prefix(query, b'u') {
+        return Ok(Some(format!("/p/{}/", crate::diffusion::uri::escape(name))));
+    }
+    if let Some(raw) = after_prefix(query, b'p') {
+        return Ok(Some(project_jump(state, viewer, raw).await?));
+    }
+    Ok(None)
+}
+
+/// Whether `query` is an unqualified commit hash
+/// (`getCommitObjectNamePattern()`) which no commit's identifier starts
+/// with (`DiffusionCommitQuery::withIdentifiers()`, whatever the viewer
+/// may see): no object, so no jump.
+async fn is_unknown_hash<S: WebState>(state: &S, query: &str) -> Result<bool, PageError> {
+    let bytes = query.as_bytes();
+    if !(7..=40).contains(&bytes.len())
+        || !bytes
+            .iter()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+    {
+        return Ok(false);
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE commitIdentifier LIKE ? AND LENGTH(commitIdentifier) = 40 LIMIT 1",
+        database.table("repository", "repository_commit")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(format!("{query}%"))
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    Ok(found.is_none())
 }
 
 /// Whether `newJumpURI()` might jump for `query` where Rust doesn't
@@ -304,11 +424,8 @@ async fn search_template<S: WebState>(
         && let Some((engine, parameters, created)) =
             load_saved_query(state.database(), scope).await?
     {
-        if engine != SEARCH_ENGINE {
-            return Err(PageError::Fallback(
-                "saved queries of another search engine",
-            ));
-        }
+        // A saved query of another engine is copied as it is: PHP's
+        // results page then shows it with the search engine.
         saved = Some((engine, parameters, Some(created)));
     }
     Ok(saved.unwrap_or_else(|| {
@@ -331,7 +448,15 @@ pub(crate) async fn search_post<S: WebState>(
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
     let form = LoginRequest::new(method, uri.clone(), headers, &body);
-    crate::web_edit::check_form_post(state, &viewer, &form)?;
+    // `PhabricatorSearchController` reads the post without
+    // `isFormPost()`: the header's search is saved whatever its CSRF
+    // token. Only the search page's post (below) checks it.
+    if !form.is_post() || form.exists("__hisec__") {
+        return Err(PageError::Fallback("requests which aren't form posts"));
+    }
+    if form.exists("__ajax__") || form.exists("__wflow__") {
+        return Err(PageError::Fallback("a workflow request"));
+    }
     let names = [
         "query",
         "search:primary",
@@ -373,19 +498,20 @@ pub(crate) async fn search_post<S: WebState>(
             if let Some(uri) = jump {
                 return Ok(form.redirect(state.config(), &uri));
             }
-        } else if might_jump(&query) {
+        } else if let Some(uri) = extension_jump(state, &viewer, &query).await? {
+            return Ok(form.redirect(state.config(), &uri));
+        } else if might_jump(&query) && !is_unknown_hash(state, &query).await? {
             return Err(PageError::Fallback("searches which might be jumps"));
         }
     }
     if !form.bool("search:primary") {
-        return Err(PageError::Fallback("searches from the search page"));
+        return search_page_post(state, &viewer, form, query).await;
     }
     if query.is_empty() {
         return Ok(form.redirect(state.config(), "/search/query/advanced/"));
     }
-    let Some(scope) = form.nonempty_str("search:scope") else {
-        return Err(PageError::Fallback("searches without a scope"));
-    };
+    // A scope which isn't a builtin query nor a saved one is "all".
+    let scope = form.str("search:scope").unwrap_or_default();
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
@@ -397,6 +523,55 @@ pub(crate) async fn search_post<S: WebState>(
         &engine,
         &parameters,
         created,
+        state.now(),
+    )
+    .await?;
+    Ok(form.redirect(state.config(), &format!("/search/query/{key}/#R")))
+}
+
+/// The fields of `PhabricatorSearchApplicationSearchEngine`'s form after
+/// the query, in order, which `buildSavedQueryFromRequest()` saves.
+const SEARCH_PAGE_LISTS: [&str; 6] = [
+    "statuses",
+    "types",
+    "authorPHIDs",
+    "ownerPHIDs",
+    "subscriberPHIDs",
+    "projectPHIDs",
+];
+
+/// The search page's post to `/search/` (`PhabricatorApplicationSearchController`
+/// after `isFormPost()`): the query built from the form's fields, saved,
+/// and its results. Only a query with the other fields empty is Rust's;
+/// posts which aren't forms (the results page) are left to PHP.
+async fn search_page_post<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    form: LoginRequest,
+    query: String,
+) -> Result<Response, PageError> {
+    crate::web_edit::check_form_post(state, viewer, &form)?;
+    if form.str("query").is_none() {
+        return Err(PageError::Fallback("search page posts without a query"));
+    }
+    for key in SEARCH_PAGE_LISTS {
+        if !crate::revision_edit::list(&form, key).is_empty() {
+            return Err(PageError::Fallback("search page posts with constraints"));
+        }
+    }
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let mut parameters = Map::new();
+    parameters.insert("query".to_owned(), Value::String(query));
+    for key in SEARCH_PAGE_LISTS {
+        parameters.insert(key.to_owned(), json!([]));
+    }
+    let key = crate::saved_query_store::save(
+        state.database(),
+        SEARCH_ENGINE,
+        &parameters,
+        None,
         state.now(),
     )
     .await?;
