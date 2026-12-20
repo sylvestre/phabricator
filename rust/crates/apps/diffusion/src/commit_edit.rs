@@ -637,7 +637,9 @@ fn new_list(old: &[String], edit: Option<&ListEdit>, implicit: &[String]) -> Vec
     {
         edit.phids.iter().for_each(|phid| put(phid));
     }
-    implicit.iter().for_each(|phid| put(phid));
+    for phid in implicit {
+        put(phid);
+    }
     if let Some(edit) = edit
         && edit.operation == Operation::Remove
     {
@@ -896,13 +898,55 @@ fn refuse_actions(changes: &[Change], refused: &[String]) -> Result<(), MethodEr
     Err(edit::validation_error(refused))
 }
 
+/// What a comment implies: whether the actor is subscribed
+/// (`applyImplicitCC()`), the users it mentions, and the subscribers it
+/// adds, mentioned users first. Mentions with an explicit subscriber edit
+/// are left to PHP.
+async fn plan_implied(
+    request: &ApiRequest<'_>,
+    target: &Target,
+    changes: &[Change],
+    (actor, explicit): (&str, bool),
+) -> Result<(bool, Vec<String>, Vec<String>), MethodError> {
+    let database = &request.context.database;
+    let comment = changes.iter().find_map(|change| match change {
+        Change::Comment(text) => Some(text.as_str()),
+        _ => None,
+    });
+    let implicit = comment.is_some() && implies_subscription(database, target, actor).await?;
+    let (mentioned, mut implied) = match comment {
+        Some(text) => plan_mentions(request, target, text, implicit.then_some(actor)).await?,
+        None => (Vec::new(), Vec::new()),
+    };
+    if !implied.is_empty() && explicit {
+        return Err(unsupported("mentions with subscriber edits"));
+    }
+    if implicit {
+        implied.push(actor.to_owned());
+    }
+    Ok((implicit, mentioned, implied))
+}
+
+/// The comment transaction, once [`check_comment()`] passes.
+async fn plan_comment(
+    request: &ApiRequest<'_>,
+    target: &Target,
+    text: &str,
+) -> Result<Planned, MethodError> {
+    check_comment(request, target, text).await?;
+    Ok(Planned::Comment {
+        phid: transaction_phid(),
+        comment_phid: Phid::generate(PhidType::TRANSACTION_COMMENT, None).into_string(),
+        text: text.to_owned(),
+    })
+}
+
 async fn plan(
     request: &ApiRequest<'_>,
     target: &Target,
     changes: Vec<Change>,
     (actor, source): (String, &'static str),
 ) -> Result<Plan, MethodError> {
-    let database = &request.context.database;
     let can_author_close = can_author_close(request);
     let authority = authority(request, target, &actor).await?;
     let audit_actor = audits::Actor {
@@ -912,29 +956,14 @@ async fn plan(
         can_author_close,
     };
 
-    let implicit = changes
-        .iter()
-        .any(|change| matches!(change, Change::Comment(_)))
-        && implies_subscription(database, target, &actor).await?;
     let explicit_subscribers = explicit_subscribers(&changes);
-    let comment = changes.iter().find_map(|change| match change {
-        Change::Comment(text) => Some(text.as_str()),
-        _ => None,
-    });
-    let (mentioned, mentions) = match comment {
-        Some(text) => {
-            let actor = implicit.then_some(actor.as_str());
-            plan_mentions(request, target, text, actor).await?
-        }
-        None => (Vec::new(), Vec::new()),
-    };
-    if !mentions.is_empty() && explicit_subscribers.is_some() {
-        return Err(unsupported("mentions with subscriber edits"));
-    }
-    let mut implied = mentions.clone();
-    if implicit {
-        implied.push(actor.clone());
-    }
+    let (implicit, mentioned, implied) = plan_implied(
+        request,
+        target,
+        &changes,
+        (&actor, explicit_subscribers.is_some()),
+    )
+    .await?;
 
     let mut head: Vec<Planned> = Vec::new();
     let mut tail: Vec<Planned> = Vec::new();
@@ -956,14 +985,7 @@ async fn plan(
     let mut refused = Vec::new();
     for change in &changes {
         match change {
-            Change::Comment(text) => {
-                check_comment(request, target, text).await?;
-                tail.push(Planned::Comment {
-                    phid: transaction_phid(),
-                    comment_phid: Phid::generate(PhidType::TRANSACTION_COMMENT, None).into_string(),
-                    text: text.clone(),
-                });
-            }
+            Change::Comment(text) => tail.push(plan_comment(request, target, text).await?),
             Change::Subscribers(edit) => {
                 if edit.operation != Operation::Remove && !all_valid(request, &edit.phids).await? {
                     return Err(unsupported("subscribers PHP doesn't know"));
@@ -1093,6 +1115,20 @@ fn add_old_recipients(
 
 /// The `state` of the publish task (`getWorkerState()`), with the audit
 /// requests as the edit leaves them (`willPublish()` reloads them).
+/// PHIDs keyed by themselves, as `array_diff()` keeps them; an empty
+/// array without.
+fn phid_map(phids: &[String]) -> Value {
+    if phids.is_empty() {
+        return json!([]);
+    }
+    Value::Object(
+        phids
+            .iter()
+            .map(|phid| (phid.clone(), json!(phid)))
+            .collect(),
+    )
+}
+
 fn worker_state(target: &Target, plan: &Plan, audits: &[Audit], header: Option<&str>) -> Value {
     let commit = &target.commit;
     let actor = plan.actor.as_str();
@@ -1174,20 +1210,7 @@ fn worker_state(target: &Target, plan: &Plan, audits: &[Audit], header: Option<&
         stamp("bool", "encrypted", json!([])),
         stamp("bool", "new", json!(false)),
         // array_diff() keeps the PHID keys.
-        stamp(
-            "phid",
-            "mention",
-            if plan.mentioned.is_empty() {
-                json!([])
-            } else {
-                Value::Object(
-                    plan.mentioned
-                        .iter()
-                        .map(|phid| (phid.clone(), json!(phid)))
-                        .collect(),
-                )
-            },
-        ),
+        stamp("phid", "mention", phid_map(&plan.mentioned)),
         stamp("string", "herald", herald_monograms(header.unwrap_or(""))),
         stamp("phid", "removed", json!(removed)),
         stamp("phid", "tag", json!(plan.projects)),

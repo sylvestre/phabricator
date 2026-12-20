@@ -3480,6 +3480,10 @@ async fn load_target(
         // PHP reads the values once it loaded the revision, before
         // anything else.
         check_values(request, &revision, &wanted.value_checks, explains).await?;
+        // Without transactions, the actor needs CAN_EDIT.
+        if wanted.nothing && !can_edit(request, &revision).await? {
+            return Err(MethodError::Unsupported("edits the actor may not make"));
+        }
         let facts = Facts::load(&request.context.database, &revision).await?;
         (revision, facts)
     };
@@ -3940,9 +3944,6 @@ async fn plan_wanted(
     wanted.continues = source.continues_on_no_effect() || editor.reports_no_effect;
     let (mut revision, mut facts, old_texts) =
         load_target(request, &mut wanted, (is_new, explains), &actor).await?;
-    if wanted.nothing && !can_edit(request, &revision).await? {
-        return Err(MethodError::Unsupported("edits the actor may not make"));
-    }
     ai_change::check_readable(wanted.ai_change.as_ref(), is_new)?;
     let by = (drafts, source.saves_without_effect(), actor.as_str());
     let inlines = plan_inlines(request, &mut wanted, (&revision, &facts), by).await?;

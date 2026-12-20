@@ -1616,19 +1616,14 @@ async fn save_edges(
     Ok(())
 }
 
-/// Writes the planned edit in one transaction, in PHP's order. Returns the
-/// project ID.
-async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError> {
-    let database = &request.context.database;
-    let now = request.now;
-    let mut transaction = database.pool().begin().await?;
-    let connection = &mut *transaction;
-    let state = &plan.state;
-    let project = state.phid.as_str();
-
-    let id = write_project(connection, database, plan, now).await?;
-    write_tokens(connection, database, (id, state)).await?;
-
+/// The transaction rows, with their metadata.
+async fn write_transactions(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    plan: &Plan,
+    now: i64,
+) -> Result<(), MethodError> {
+    let project = plan.state.phid.as_str();
     let table = database.table("project", "project_transaction");
     // `applyTransactions()` marks every transaction of an edit with a
     // `core:create` one, before it sets the group.
@@ -1664,8 +1659,25 @@ async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError
             metadata: &metadata,
             content_source: plan.source.content_source(),
         };
-        db_editor::insert_transaction(connection, &table, row, now).await?;
+        db_editor::insert_transaction(&mut *connection, &table, row, now).await?;
     }
+    Ok(())
+}
+
+/// Writes the planned edit in one transaction, in PHP's order. Returns the
+/// project ID.
+async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError> {
+    let database = &request.context.database;
+    let now = request.now;
+    let mut transaction = database.pool().begin().await?;
+    let connection = &mut *transaction;
+    let state = &plan.state;
+    let project = state.phid.as_str();
+
+    let id = write_project(connection, database, plan, now).await?;
+    write_tokens(connection, database, (id, state)).await?;
+
+    write_transactions(connection, database, plan, now).await?;
 
     // applyExternalEffects(), in the order of the transactions.
     let mut materialize = false;

@@ -654,7 +654,7 @@ async fn subscribes_mentioned_users() {
             [format!("{BOB} 0"), format!("{ALICE} 1")]
         );
         let task = last_task(&test_db).await;
-        assert_eq!(task["state"]["mailCCPHIDs"], json!([BOB, ALICE]),);
+        assert_eq!(task["state"]["mailCCPHIDs"], json!([ALICE, BOB]));
         let mention = task["state"]["mailStamps"]
             .as_array()
             .expect("stamps")
