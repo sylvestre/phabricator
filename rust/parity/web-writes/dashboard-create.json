@@ -260,7 +260,7 @@
   }
  },
  {
-  "name": "web: admin creates a query panel (left to PHP)",
+  "name": "web: admin creates a query panel",
   "path": "/dashboard/panel/edit/",
   "sql": [
    "DELETE FROM phabricator_dashboard.dashboard_panel WHERE id IN (911, 912, 913)",

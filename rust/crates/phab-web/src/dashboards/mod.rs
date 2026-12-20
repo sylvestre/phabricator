@@ -22,6 +22,7 @@ pub(crate) mod phabricator;
 mod phui_pages;
 mod phui_panels;
 mod portals;
+mod query_panel;
 mod tabs;
 
 use std::collections::{HashMap, HashSet};

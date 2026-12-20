@@ -50,7 +50,8 @@ pub(super) async fn query_name<S: WebState>(
          userPHID IN (?, 'scope.global') AND queryKey = ?",
         database.table("search", "search_namedquery")
     );
-    let rows = phab_db::sqlx::query_as::<_, (String, bool, bool)>(&sql)
+    // `queryName` is binary (`utf8mb4_bin`): bytes, which are UTF-8.
+    let rows = phab_db::sqlx::query_as::<_, (Vec<u8>, bool, bool)>(&sql)
         .bind(engine.class)
         .bind(viewer.user.phid.as_str())
         .bind(query)
@@ -65,7 +66,7 @@ pub(super) async fn query_name<S: WebState>(
     Ok(match rows.as_slice() {
         [] => builtin,
         [(_, true, disabled)] => builtin.filter(|_| !disabled),
-        [(name, false, _)] => Some(name.clone()),
+        [(name, false, _)] => Some(String::from_utf8_lossy(name).into_owned()),
         _ => return Err(PageError::Fallback("named queries saved twice")),
     })
 }

@@ -87,6 +87,8 @@ pub enum Change {
         name: String,
         /// `text.text`, for text panels.
         text: Option<String>,
+        /// The fields of query panels.
+        query: Option<QueryFields>,
         /// `core:view-policy` and `core:edit-policy`.
         policies: Policies,
     },
@@ -106,6 +108,57 @@ pub enum Change {
     /// the array.
     PanelTabs(Value),
 }
+
+/// The fields of a query panel's form, as PHP reads them from a post:
+/// the search engine (`class`), the query (`key`) and the limit
+/// (`getInt('limit')`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryFields {
+    /// `query.application`.
+    pub class: String,
+    /// `search.query`.
+    pub key: String,
+    /// `search.limit`, as posted: `generateNewValue()` makes `0` null.
+    pub limit: i64,
+}
+
+impl QueryFields {
+    /// The limit `generateNewValue()` writes.
+    fn limit_value(&self) -> Value {
+        if self.limit == 0 {
+            Value::Null
+        } else {
+            json!(self.limit)
+        }
+    }
+
+    /// The errors of the `validateTransactions()` of the query fields of
+    /// a panel whose properties are `old`, in PHP's order: an unknown
+    /// search engine, a negative limit. A value which doesn't change
+    /// isn't checked.
+    fn errors(&self, old: &Map<String, Value>) -> Vec<String> {
+        let mut errors = Vec::new();
+        let unchanged = |key: &str, new: &Value| old.get(key).is_some_and(|old| old == new);
+        if !unchanged("class", &json!(self.class)) && !SEARCH_ENGINES.contains(&self.class.as_str())
+        {
+            errors.push(format!(
+                "Application search engine class \"{}\" is unknown. Query panels must use a \
+                 known search engine class.",
+                self.class
+            ));
+        }
+        if !unchanged("limit", &self.limit_value()) && self.limit < 0 {
+            errors.push(LIMIT_ERROR.to_owned());
+        }
+        errors
+    }
+}
+
+/// The message of [`QueryFields`]' error about the search engine.
+pub const UNKNOWN_ENGINE_ERROR: &str = "Application search engine class ";
+
+/// The message of [`QueryFields`]' error about the limit.
+pub const LIMIT_ERROR: &str = "Query result limit must be empty, or at least 1.";
 
 /// The view and edit policies a form posts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -561,9 +614,14 @@ fn plan(
         Change::Panel {
             name,
             text,
+            query,
             policies,
         } if kind.phid_type == PANEL => {
-            let errors = name_errors(kind, &name);
+            let mut errors = name_errors(kind, &name);
+            let mut properties = raw_map(&object.serialized)?;
+            if let Some(query) = &query {
+                errors.extend(query.errors(&properties));
+            }
             if !errors.is_empty() {
                 return Err(edit::validation_error(&errors));
             }
@@ -595,6 +653,26 @@ fn plan(
                     kind.serialized,
                     with_key(object, "text", json!(text))?,
                 ));
+            }
+            if let Some(query) = query {
+                // Each property transaction sets its key on the panel's
+                // properties, which the last one saves.
+                for (xaction_type, key, value) in [
+                    ("query.application", "class", json!(query.class)),
+                    ("search.query", "key", json!(query.key)),
+                    ("search.limit", "limit", query.limit_value()),
+                ] {
+                    let old = properties.get(key).cloned().unwrap_or(Value::Null);
+                    if identical(&old, &value) {
+                        continue;
+                    }
+                    properties.insert(key.to_owned(), value.clone());
+                    planned.push((
+                        Planned::new(kind.phid_type, xaction_type, (php::round_trip(&old), value)),
+                        kind.serialized,
+                        ColumnValue::Json(Value::Object(properties.clone())),
+                    ));
+                }
             }
             planned.extend(policy_transactions(kind, object, policies));
             Ok(planned)
@@ -739,6 +817,8 @@ pub enum NewPanelType {
     Text(String),
     /// A tab panel, without tabs.
     Tabs,
+    /// A query panel and its fields.
+    Query(QueryFields),
 }
 
 impl NewPanelType {
@@ -747,6 +827,7 @@ impl NewPanelType {
         match self {
             Self::Text(_) => "text",
             Self::Tabs => "tabs",
+            Self::Query(_) => "query",
         }
     }
 }
@@ -825,7 +906,14 @@ pub async fn create(
         NewObject::Dashboard { name, policies, .. } => (&DASHBOARDS, name, policies),
         NewObject::Panel { name, policies, .. } => (&PANELS, name, policies),
     };
-    let errors = name_errors(kind, name);
+    let mut errors = name_errors(kind, name);
+    if let NewObject::Panel {
+        panel_type: NewPanelType::Query(query),
+        ..
+    } = &new
+    {
+        errors.extend(query.errors(&Map::new()));
+    }
     if !errors.is_empty() {
         return Err(edit::validation_error(&errors));
     }
@@ -937,6 +1025,31 @@ pub async fn create(
                     json!({ "text": text })
                 }
                 NewPanelType::Tabs => json!([]),
+                NewPanelType::Query(query) => {
+                    let mut properties = Map::new();
+                    // The form starts with an empty engine and query, and
+                    // no limit; a limit of 0 has no effect.
+                    for (xaction_type, key, value, is_default) in [
+                        ("query.application", "class", json!(query.class), false),
+                        (
+                            "search.query",
+                            "key",
+                            json!(query.key),
+                            query.key.is_empty(),
+                        ),
+                        ("search.limit", "limit", query.limit_value(), false),
+                    ] {
+                        if value.is_null() {
+                            continue;
+                        }
+                        properties.insert(key.to_owned(), value.clone());
+                        transactions.push(created(
+                            Planned::new(PANEL, xaction_type, (Value::Null, value)),
+                            is_default,
+                        ));
+                    }
+                    Value::Object(properties)
+                }
             };
             transactions.extend(policy_transactions(PANEL));
             let insert = phab_db::sqlx::query(&insert_sql)
