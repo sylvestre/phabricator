@@ -4,8 +4,11 @@
 //!
 //! The form posts PHP's fields (`name`, `alt`, `policy.view` and
 //! `subscriberPHIDs` with their `.initial` values), so the replay of a post
-//! Rust leaves to PHP is PHP's own form post. Rust writes the name and the
-//! alternate text; PHP's other transactions have no effect when their
+//! Rust leaves to PHP is PHP's own form post. Rust writes the name, the
+//! alternate text and the view policy (which must keep the capability of
+//! a viewer who isn't the author, as `validatePolicyTransaction()`
+//! checks; PHP saves "public" on installs which don't allow it); PHP's
+//! other transactions have no effect when their
 //! values didn't change, and are dropped as `setContinueOnNoEffect()` does.
 //!
 //! In the Phabricator style, the form is PHP's page byte for byte
@@ -21,7 +24,9 @@
 //! `buildEditResponse()` does: the posted values, the errors above the
 //! form and the name's short message; nothing is written.
 //!
-//! Left to PHP (`421`, before writing): changes to the view policy or the
+//! Left to PHP (`421`, before writing): view policies which exclude a
+//! viewer other than the author, or would scramble the secrets of the
+//! files' transforms, policy changes with other errors, changes to the
 //! subscribers, a missing field, deleted files (which PHP's form edits),
 //! the form of new files (`/file/edit/`) and edit actions, workflow
 //! (Ajax) requests, invalid CSRF tokens, files the viewer can't edit,
