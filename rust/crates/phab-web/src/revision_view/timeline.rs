@@ -379,6 +379,11 @@ impl Transaction {
             "differential.revision.reject" => ("fa-times-circle-o", Some("red")),
             "differential.revision.plan" => ("fa-headphones", Some("red")),
             "differential.revision.abandon" => ("fa-plane", Some("indigo")),
+            "differential.revision.resign" => ("fa-flag", Some("orange")),
+            "differential.revision.commandeer" => ("fa-flag", Some("sky")),
+            "differential.revision.reclaim" | "differential.revision.reopen" => {
+                ("fa-bullhorn", Some("sky"))
+            }
             "differential.revision.close" => ("fa-check", Some("indigo")),
             "differential.revision.wrong" | "differential.builds.wrong" => {
                 ("fa-exclamation", Some("pink"))
@@ -733,6 +738,12 @@ fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
             simple(&mut pieces, " planned changes to this revision.");
         }
         "differential.revision.abandon" => simple(&mut pieces, " abandoned this revision."),
+        "differential.revision.resign" => simple(&mut pieces, " resigned from this revision."),
+        "differential.revision.commandeer" => {
+            simple(&mut pieces, " commandeered this revision.");
+        }
+        "differential.revision.reclaim" => simple(&mut pieces, " reclaimed this revision."),
+        "differential.revision.reopen" => simple(&mut pieces, " reopened this revision."),
         "differential.revision.close" => match &transaction.closing {
             _ if transaction
                 .metadata("commitPHID")

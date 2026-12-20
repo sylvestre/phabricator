@@ -2,7 +2,8 @@
 //! choice of event for the object, and the dry run of the rules against
 //! a revision ([`phab_app_differential::edit::herald_dry_run()`]), which
 //! writes a transcript and goes to it. Objects other than revisions
-//! (`D123`) are left to PHP.
+//! (`D123`) are left to PHP, but commits of callsigns no repository has,
+//! which aren't objects.
 
 use std::sync::Arc;
 
@@ -54,6 +55,35 @@ fn revision_id(name: &str) -> Option<i64> {
     .flatten()
 }
 
+/// Whether `name` is a commit of a repository callsign no repository has
+/// (`rXYZ123`, `rXYZ:123`, which `PhabricatorRepositoryCommitPHIDType`
+/// reads, and no other type): no object.
+async fn is_commit_of_no_repository<S: WebState>(state: &S, name: &str) -> Result<bool, PageError> {
+    let Some(rest) = name.strip_prefix('r') else {
+        return Ok(false);
+    };
+    let callsign_length = rest.bytes().take_while(u8::is_ascii_uppercase).count();
+    let (callsign, number) = rest.split_at(callsign_length);
+    let number = number.strip_prefix(':').unwrap_or(number);
+    if callsign.is_empty()
+        || !number.starts_with(|first: char| ('1'..='9').contains(&first))
+        || !number.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Ok(false);
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT COUNT(*) AS count FROM {} WHERE callsign = ?",
+        database.table("repository", "repository")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(callsign)
+        .fetch_one(database.pool())
+        .await
+        .map_err(crate::inline_edit::database_error)?;
+    Ok(phab_db::rows::int(&row, "count")? == 0)
+}
+
 /// Whether the viewer sees revision `id`.
 async fn sees_revision<S: WebState>(
     state: &S,
@@ -73,54 +103,125 @@ async fn sees_revision<S: WebState>(
     .is_empty())
 }
 
-/// `GET /herald/test/` in the Phabricator style: the form asking for an
-/// object (`loadTestObject()` before a post), in a box under the
-/// "Test Console" header, with Herald's application menu. Query strings
-/// go to PHP, and so do posts which render the form again (its errors,
-/// the choice of event): only the dry run, which writes a transcript and
-/// goes to it whatever the style, is Rust's.
+/// What the console shows in the Phabricator style.
+enum Shown {
+    /// The object form before a post.
+    Initial,
+    /// The object form again, with the name posted and its error.
+    Errors(String, Form),
+    /// The choice of event for a revision, with the object name posted
+    /// as it is.
+    Adapter(String),
+}
+
+/// `/herald/test/` in the Phabricator style: the form asking for an
+/// object (`loadTestObject()`), with the errors of a post, or the choice
+/// of event once the object is known (`loadAdapter()`), in a box under
+/// the "Test Console" header, with Herald's application menu. Query
+/// strings go to PHP.
 async fn phabricator_console<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
     uri: &Uri,
-    is_get: bool,
+    shown: Shown,
 ) -> Result<Response, PageError> {
     use crate::phui::form::Control;
     use crate::phui::page::{self, Chrome};
     use crate::phui::views::{Crumb, Header, ObjectBox};
 
-    if !is_get || uri.query().is_some() {
+    if uri.query().is_some() {
         return Err(PageError::Fallback("posts and query parameters"));
     }
     let chrome = Chrome::load(state, viewer, headers).await?;
     let mut resources = crate::phui::Resources::new(0);
-    let controls = vec![
-        // `appendRemarkupInstructions()` of the instructions (the
-        // control wraps them in `phabricator-remarkup`).
-        Control::Instructions(
-            "<p>Enter an object to test rules for, like a \
-             Diffusion commit (e.g., <tt class=\"remarkup-monospaced\">rX123</tt>) or a \
-             Differential revision (e.g., <tt class=\"remarkup-monospaced\">D123</tt>). You \
-             will be shown the results of a dry run on the object.</p>"
-                .to_owned(),
+    let (controls, hidden, errors) = match shown {
+        Shown::Adapter(name) => (
+            vec![
+                // Only the revision adapter tests revisions.
+                Control::Radio {
+                    label: "Event".to_owned(),
+                    name: "adapter".to_owned(),
+                    value: "differential".to_owned(),
+                    buttons: vec![(
+                        "differential".to_owned(),
+                        "Differential Revisions".to_owned(),
+                        String::new(),
+                        Some("Test rules which run when a revision is created or updated.".to_owned()),
+                    )],
+                },
+                Control::Submit {
+                    value: "Run Test".to_owned(),
+                },
+            ],
+            Some(name),
+            Vec::new(),
         ),
-        Control::EditText {
-            label: "Object Name".to_owned(),
-            name: "object_name".to_owned(),
-            value: None,
-            required: true,
-            caption: None,
-        },
-        Control::Submit {
-            value: "Continue".to_owned(),
-        },
-    ];
+        shown => {
+            let (value, error, errors) = match shown {
+                Shown::Errors(name, Form::NameRequired) => (
+                    Some(name),
+                    Some("Required"),
+                    vec!["An object name is required.".to_owned()],
+                ),
+                Shown::Errors(name, _) => (
+                    Some(name),
+                    Some("Invalid"),
+                    vec!["No object exists with that name.".to_owned()],
+                ),
+                _ => (None, None, Vec::new()),
+            };
+            let text = Control::EditText {
+                label: "Object Name".to_owned(),
+                name: "object_name".to_owned(),
+                value,
+                required: error.is_none(),
+                caption: None,
+            };
+            let text = match error {
+                Some(error) => Control::Error(Box::new(text), error.to_owned()),
+                None => text,
+            };
+            (
+                vec![
+                    // `appendRemarkupInstructions()` of the instructions (the
+                    // control wraps them in `phabricator-remarkup`).
+                    Control::Instructions(
+                        "<p>Enter an object to test rules for, like a \
+                         Diffusion commit (e.g., <tt class=\"remarkup-monospaced\">rX123</tt>) \
+                         or a Differential revision (e.g., <tt \
+                         class=\"remarkup-monospaced\">D123</tt>). You will be shown the \
+                         results of a dry run on the object.</p>"
+                            .to_owned(),
+                    ),
+                    text,
+                    Control::Submit {
+                        value: "Continue".to_owned(),
+                    },
+                ],
+                None,
+                errors,
+            )
+        }
+    };
     let csrf_token = viewer.csrf_token.clone();
     let user_name = viewer.user.user_name.clone();
     let mut form_box = ObjectBox::new();
+    form_box.validation_errors = errors;
     form_box.children = Box::new(move |resources: &mut crate::phui::Resources| {
-        crate::phui::form::form_view_with(resources, &csrf_token, &user_name, None, &[], &controls)
+        let hidden: Vec<(&str, &str)> = hidden
+            .as_deref()
+            .map(|name| ("object_name", name))
+            .into_iter()
+            .collect();
+        crate::phui::form::form_view_with(
+            resources,
+            &csrf_token,
+            &user_name,
+            None,
+            &hidden,
+            &controls,
+        )
     });
     // `PHUITwoColumnView` renders its footer, then its header.
     let footer = form_box.render(&mut resources);
@@ -174,14 +275,25 @@ pub(crate) async fn test_console<S: WebState>(
     viewer.require_application(&*state, APPLICATION).await?;
     let state = state.as_ref();
     if style == Style::Phabricator {
-        if method == Method::POST && uri.query().is_none() {
-            let request = LoginRequest::new(method, uri.clone(), headers, &body);
-            return match post(state, &viewer, request).await? {
-                Posted::DryRun(response) => Ok(response),
-                Posted::Form { .. } => Err(PageError::Fallback("forms of posts")),
-            };
+        if uri.query().is_some() {
+            return Err(PageError::Fallback("posts and query parameters"));
         }
-        return phabricator_console(state, &viewer, &headers, &uri, method == Method::GET).await;
+        let request = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
+        // `isFormPost()`: anything else shows the object form.
+        let shown = if request.is_post() {
+            let raw = request.str("object_name").unwrap_or_default().to_owned();
+            match post(state, &viewer, request).await? {
+                Posted::DryRun(response) => return Ok(response),
+                Posted::Form {
+                    form: Form::Adapter,
+                    ..
+                } => Shown::Adapter(raw),
+                Posted::Form { name, form } => Shown::Errors(name, form),
+            }
+        } else {
+            Shown::Initial
+        };
+        return phabricator_console(state, &viewer, &headers, &uri, shown).await;
     }
     let markup =
         crate::remarkup::render(state, &viewer.user.viewer(), TEST_INSTRUCTIONS, Mode::Html)
@@ -262,7 +374,12 @@ async fn post<S: WebState>(
     if !phab_core::php::is_truthy_str(&name) {
         return Ok(form(Form::NameRequired));
     }
-    let id = revision_id(&name).ok_or(PageError::Fallback("objects other than revisions"))?;
+    let Some(id) = revision_id(&name) else {
+        if is_commit_of_no_repository(state, &name).await? {
+            return Ok(form(Form::NameInvalid));
+        }
+        return Err(PageError::Fallback("objects other than revisions"));
+    };
     if !sees_revision(state, viewer, id).await? {
         return Ok(form(Form::NameInvalid));
     }

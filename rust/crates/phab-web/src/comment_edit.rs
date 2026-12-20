@@ -12,7 +12,8 @@
 //! multi-factor prompts (removals by
 //! users with a factor, edits of comments signed with MFA), comments of
 //! transactions other than `core:comment`, comments the viewer didn't write
-//! (administrators removing them), removed or emptied comments, texts with
+//! (administrators removing them; others get PHP's policy exception when
+//! a user's edit policy excludes them), removed or emptied comments, texts with
 //! remarkup effects and edits which would subscribe the viewer: both would
 //! make the editor apply support transactions (`getExpandedSupportTransactions()`),
 //! with Herald, mail and feed.
@@ -84,9 +85,27 @@ async fn check<S: WebState>(
     if transaction.transaction_type != "core:comment" {
         return Err(PageError::Fallback("comments of other transactions"));
     }
-    // CAN_EDIT: the transaction's author.
+    // CAN_EDIT: the transaction's author. Administrators may remove
+    // anyone's comments, with the support transactions of the editor.
     if transaction.author_phid != viewer.user.phid {
-        return Err(PageError::Fallback("comments of other users"));
+        let refused = transaction.edit_policy.starts_with("PHID-USER-")
+            && transaction.edit_policy != viewer.user.phid.as_str();
+        if !refused || (is_removal && viewer.user.is_admin) {
+            return Err(PageError::Fallback("comments of other users"));
+        }
+        // `requireCapability()`, with the special rule of transactions.
+        return Err(crate::error_pages::edit_rejection(
+            state,
+            viewer,
+            ("Unknown Object (Transaction)", &transaction.edit_policy),
+            &[
+                "Transactions are visible to users that can see the object which was acted \
+                 upon. Some transactions - in particular, comments - are editable by the \
+                 transaction author.",
+            ],
+            crate::error_pages::Controller::new(&transactions::TRANSACTIONS_DIALOG, ""),
+        )
+        .await);
     }
     if transaction
         .metadata_value("core.mfa")

@@ -455,6 +455,7 @@ fn edit_dialog(
                     value.to_string(),
                     (*name).to_owned(),
                     format!("phabricator-flag-radio phabricator-flag-color-{value}"),
+                    None,
                 )
             })
             .collect(),

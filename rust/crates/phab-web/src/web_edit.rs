@@ -209,6 +209,10 @@ fn parse_actions(text: &str) -> Result<Vec<FormAction>, &'static str> {
             Some(Value::String(kind)) => kind.clone(),
             Some(_) => return Err(unusual),
         };
+        // `if (empty($fields[$type])) continue;`
+        if !is_field_key(&kind) {
+            continue;
+        }
         // The form always sends `initialValue`; without it, the field's
         // own initial value applies.
         let initial = entry
@@ -225,6 +229,45 @@ fn parse_actions(text: &str) -> Result<Vec<FormAction>, &'static str> {
         }
     }
     Ok(actions)
+}
+
+/// The keys of the revision edit fields (`buildEditFields()`, keyed by
+/// `getKey()`, not their aliases) made of letters and dashes: the
+/// engine's own, its extensions' and the custom fields'. A type made of
+/// letters and dashes outside them isn't a field, which PHP ignores;
+/// keys with other characters (the custom fields' `differential:...`)
+/// are treated as fields.
+fn is_field_key(kind: &str) -> bool {
+    const FIELD_KEYS: &[&str] = &[
+        "update",
+        "title",
+        "author",
+        "summary",
+        "testPlan",
+        "reviewers",
+        "repositoryPHID",
+        "parents",
+        "children",
+        "inline",
+        "draft",
+        "projectPHIDs",
+        "subscriberPHIDs",
+        "comments",
+        "comment",
+        "mfa",
+        "view",
+        "edit",
+        "spacePHID",
+        "custom",
+        "blameRevision",
+        "revertPlan",
+        "aiChange",
+    ];
+    !kind
+        .bytes()
+        .all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
+        || FIELD_KEYS.contains(&kind)
+        || REVISION_ACTIONS.contains(&kind)
 }
 
 /// `comment_metadata`: the form's is `{}`, and lists the files dropped on
@@ -1341,7 +1384,7 @@ async fn preview<S: WebState>(
     if has_configured_forms(state).await? {
         return Err(PageError::Fallback("configured revision forms"));
     }
-    check_view_data(state, &revision, request).await?;
+    let view_data = check_view_data(state, viewer, request).await?;
     let draft = DraftProperties::from_request(request)?;
     drop_unavailable_actions(state, viewer, id, &mut form).await?;
     let (transactions, needs_edit) = transactions(&form).map_err(PageError::Fallback)?;
@@ -1378,6 +1421,21 @@ async fn preview<S: WebState>(
             MethodError::Conduit { .. } => PageError::Fallback("previews Rust refuses"),
             other => editor_error(other),
         })?;
+    if view_data == ViewData::NoLeft {
+        save_draft(state, viewer, &revision, draft).await?;
+        // `PhabricatorAjaxRequestExceptionHandler`'s answer.
+        let answer = json!({
+            "error": {"code": "RuntimeException", "info": "Undefined array key \"\""},
+            "payload": null,
+        });
+        let body = format!("for (;;);{}", phab_conduit::json::encode(&answer));
+        let mut response = crate::datasource::ajax_response(state, headers, body);
+        response.headers_mut().insert(
+            axum::http::HeaderName::from_static("x-phab-style"),
+            axum::http::HeaderValue::from_static("phabricator"),
+        );
+        return Ok(response);
+    }
     let preview = crate::revision_view::timeline::preview(state, viewer, &revision, &rows).await?;
     let mut resources = crate::phui::Resources::new(block);
     let events = preview.render(&mut resources)?;
@@ -1411,19 +1469,36 @@ async fn preview<S: WebState>(
     Ok(response)
 }
 
+/// What the view data of a preview gives the timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ViewData {
+    /// Diffs the viewer sees, of this revision or another.
+    Diffs,
+    /// No left diff (view data which isn't a JSON object, or without
+    /// `left`): `DifferentialRevisionTimelineEngine` reads `$diffs[null]`,
+    /// whose warning PHP raises as a `RuntimeException`, after the draft
+    /// is saved.
+    NoLeft,
+}
+
 /// `DifferentialRevisionTimelineEngine`'s view data: the diffs of the left
-/// and right sides, which PHP loads (and fails without). Diffs of other
-/// revisions are left to PHP.
+/// and right sides, which PHP loads (and fails without), of any revision
+/// the viewer sees. Other diffs are left to PHP.
 async fn check_view_data<S: WebState>(
     state: &S,
-    revision: &Revision,
+    viewer: &WebUser,
     request: &LoginRequest,
-) -> Result<(), PageError> {
-    let unusual = PageError::Fallback("previews with unusual view data");
+) -> Result<ViewData, PageError> {
+    // `phutil_json_decode()`, an empty array when it fails or gives no
+    // array.
     let data: Value = request
         .str("viewData")
         .and_then(|text| serde_json::from_str(text).ok())
-        .ok_or(unusual)?;
+        .filter(|data: &Value| data.is_object() || data.is_array())
+        .unwrap_or_else(|| json!({}));
+    if data.get("left").is_none_or(Value::is_null) {
+        return Ok(ViewData::NoLeft);
+    }
     let side = |key: &str| -> Option<i64> {
         match data.get(key)? {
             Value::String(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => {
@@ -1438,11 +1513,28 @@ async fn check_view_data<S: WebState>(
     };
     let database = state.database();
     let sql = format!(
-        "SELECT COUNT(DISTINCT id) AS count FROM {} WHERE revisionID = ? AND id IN (?, ?)",
+        "SELECT DISTINCT revisionID FROM {} WHERE id IN (?, ?)",
+        database.table("differential", "differential_diff")
+    );
+    let rows = phab_db::sqlx::query(&sql)
+        .bind(left)
+        .bind(right)
+        .fetch_all(database.pool())
+        .await
+        .map_err(crate::inline_edit::database_error)?;
+    let mut ids = Vec::new();
+    for row in &rows {
+        let id: Option<i64> = phab_db::sqlx::Row::try_get(row, "revisionID")
+            .map_err(crate::inline_edit::database_error)?;
+        ids.push(id.ok_or(PageError::Fallback("previews with unusual view data"))?);
+    }
+    // Both diffs exist (`DifferentialDiffQuery` finds them), and the
+    // viewer sees their revisions.
+    let sql = format!(
+        "SELECT COUNT(DISTINCT id) AS count FROM {} WHERE id IN (?, ?)",
         database.table("differential", "differential_diff")
     );
     let row = phab_db::sqlx::query(&sql)
-        .bind(revision.id)
         .bind(left)
         .bind(right)
         .fetch_one(database.pool())
@@ -1452,7 +1544,20 @@ async fn check_view_data<S: WebState>(
     if count != if left == right { 1 } else { 2 } {
         return Err(PageError::Fallback("previews with unusual view data"));
     }
-    Ok(())
+    let revisions = storage::load_revisions_by_id(database, &ids).await?;
+    let visible = storage::visible_revisions(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        revisions,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    if visible.len() != ids.len() {
+        return Err(PageError::Fallback("previews with unusual view data"));
+    }
+    Ok(ViewData::Diffs)
 }
 
 /// The properties a preview saves in the versioned draft, as PHP reads
