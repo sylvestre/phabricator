@@ -464,7 +464,10 @@ impl Named for storage::Portal {
 
 /// The policy exception of the object of `rows` the viewer can't see, or
 /// PHP's 404 when there is none.
-async fn view_rejection<S: WebState, T: Policied + Named>(state: &S, rows: &[T]) -> PageError {
+pub(super) async fn view_rejection<S: WebState, T: Policied + Named>(
+    state: &S,
+    rows: &[T],
+) -> PageError {
     let Some(row) = rows.first() else {
         return PageError::NotFound;
     };
@@ -1047,8 +1050,10 @@ pub(crate) async fn dashboard_edit<S: WebState>(
         return Err(PageError::Fallback("tag changes"));
     }
     let icon = field(&request, "icon")?;
-    // PHP takes any icon its column holds.
-    if !ICONS.iter().any(|(known, _)| *known == icon) {
+    // PHP takes any icon its column holds (`varchar(32)`); its form shows
+    // only those of the icon set again.
+    let known_icon = ICONS.iter().any(|(known, _)| *known == icon);
+    if !known_icon && (icon.chars().count() > 32 || icon.is_empty()) {
         return Err(PageError::Fallback("icons not in the icon set"));
     }
     let layout = field(&request, "layout")?;
@@ -1060,6 +1065,9 @@ pub(crate) async fn dashboard_edit<S: WebState>(
     };
     if let Err(errors) = apply_or_refuse(state, &viewer, (Target::Dashboard, id), change).await? {
         known_layout(&layout)?;
+        if !known_icon {
+            return Err(PageError::Fallback("icons not in the icon set"));
+        }
         let values = edit_page::Values {
             name,
             view_policy: policies.view,
@@ -1205,7 +1213,10 @@ pub(crate) async fn dashboard_create<S: WebState>(
         return Err(PageError::Fallback("tag changes"));
     }
     let icon = field(&request, "icon")?;
-    if !ICONS.iter().any(|(known, _)| *known == icon) {
+    // PHP takes any icon its column holds (`varchar(32)`); its form shows
+    // only those of the icon set again.
+    let known_icon = ICONS.iter().any(|(known, _)| *known == icon);
+    if !known_icon && (icon.chars().count() > 32 || icon.is_empty()) {
         return Err(PageError::Fallback("icons not in the icon set"));
     }
     let layout = field(&request, "layout")?;
@@ -1219,6 +1230,9 @@ pub(crate) async fn dashboard_create<S: WebState>(
         Ok((id, _)) => id,
         Err(errors) => {
             known_layout(&layout)?;
+            if !known_icon {
+                return Err(PageError::Fallback("icons not in the icon set"));
+            }
             check_create_policies(&viewer, &policies)?;
             let values = edit_page::Values {
                 name,
@@ -1785,12 +1799,10 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             "/dashboard/panel/render/{id}/",
             routing::get(super::render_route::<S>).post(super::render_route::<S>),
         )
-        // Installing adds profile menu items; the dialogs are PHP's.
+        // Installing adds profile menu items, after PHP's dialogs.
         .route(
             "/dashboard/install/{id}/",
-            routing::any(|| async {
-                crate::fallback_response("the workflow menu of installing dashboards")
-            }),
+            routing::get(super::install::menu::<S>).post(super::install::menu::<S>),
         )
         .route(
             "/dashboard/install/{id}/{workflow}/",

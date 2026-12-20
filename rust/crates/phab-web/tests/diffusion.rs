@@ -1588,6 +1588,8 @@ async fn edits(fixture: &Fixture) {
         ("io", "observe"),
         ("display", "never"),
     ];
+    // Without `editEngine`, PHP's form again, which the modern style
+    // leaves to PHP.
     let (status, reason, _) = answer(
         fixture,
         root_request("/diffusion/GIT/uri/edit/100/", Some(&fields[1..]), token),
@@ -1675,7 +1677,6 @@ async fn repository_form(fixture: &Fixture) {
             "/diffusion/edit/1/page/limits/",
             "a form without one of its fields",
         ),
-        ("/diffusion/edit/9/", "repositories which don't exist"),
     ] {
         let (status, why, _) = answer(fixture, root_request(path, Some(&fields), token)).await;
         check_eq!(
@@ -1683,6 +1684,13 @@ async fn repository_form(fixture: &Fixture) {
             (StatusCode::MISDIRECTED_REQUEST, reason.to_owned())
         );
     }
+    // PHP's 404 for a repository which doesn't exist.
+    let (status, _, _) = answer(
+        fixture,
+        root_request("/diffusion/edit/9/", Some(&fields), token),
+    )
+    .await;
+    check_eq!(status, StatusCode::NOT_FOUND);
     let tagged = [&fields[..], &[("projectPHIDs[]", "PHID-PROJ-x")]].concat();
     let (status, why, _) = answer(
         fixture,
@@ -1884,34 +1892,50 @@ async fn repository_form_pages(fixture: &Fixture) {
             && !details[0].contains("branch-filter"),
         details[0]
     );
-    // What PHP answers: validation errors, rules with functions, lists
-    // posted as arrays.
-    for (path, fields, reason) in [
+    // PHP's validation errors: its page again, which the modern style
+    // leaves to PHP (`tests/styles.rs` and the parity scenarios check the
+    // Phabricator style's); nothing written.
+    for (path, fields) in [
         (
             "/diffusion/edit/1/page/limits/",
             vec![("copyTimeLimit", "12abc")],
-            "the validation errors of time limits",
         ),
         (
             "/diffusion/edit/1/page/encoding/",
             vec![("encoding", "nonsense")],
-            "encodings Rust doesn't know",
         ),
         (
             "/diffusion/edit/1/page/staging/",
             vec![("stagingAreaURI", "file:///tmp/x")],
-            "staging URIs Rust doesn't check",
         ),
         (
             "/diffusion/edit/1/page/branches/",
             vec![
                 ("defaultBranch", "main"),
                 ("fetchRefs", "a:b"),
-                ("permanentRefs", ""),
+                ("permanentRefs", "glob(r*)"),
                 ("trackOnly", ""),
             ],
-            "the validation errors of fetch rules",
         ),
+    ] {
+        let response = post(path, fields).await;
+        let why = response
+            .headers()
+            .get(FALLBACK_HEADER)
+            .map(|value| value.to_str().unwrap().to_owned())
+            .unwrap_or_default();
+        check_eq!(
+            (response.status(), why),
+            (
+                StatusCode::MISDIRECTED_REQUEST,
+                "the validation errors of the repository form's other pages in the modern style"
+                    .to_owned()
+            )
+        );
+    }
+    // What PHP answers: rules with regular expressions or integers, lists
+    // posted as arrays with keys.
+    for (path, fields, reason) in [
         (
             "/diffusion/edit/1/page/branches/",
             vec![
@@ -1920,13 +1944,23 @@ async fn repository_form_pages(fixture: &Fixture) {
                 ("permanentRefs", "regexp(/^r/)"),
                 ("trackOnly", ""),
             ],
+            "ref rules with regular expressions",
+        ),
+        (
+            "/diffusion/edit/1/page/branches/",
+            vec![
+                ("defaultBranch", "main"),
+                ("fetchRefs", ""),
+                ("permanentRefs", "12"),
+                ("trackOnly", ""),
+            ],
             "ref rules with functions or integers",
         ),
         (
             "/diffusion/edit/1/page/branches/",
             vec![
                 ("defaultBranch", "main"),
-                ("fetchRefs[]", "a"),
+                ("fetchRefs[x]", "a"),
                 ("permanentRefs", ""),
                 ("trackOnly", ""),
             ],

@@ -256,5 +256,127 @@
       "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 903, 'PHID-DSHB-parity000903', 'Parity Secret Board', '[]', 'admin', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'"
     ],
     "fields": {}
+  },
+  {
+    "name": "web: admin opens the personal home confirmation of dashboard 901",
+    "path": "/dashboard/install/901/home/personal/",
+    "method": "GET",
+    "sql": [
+      "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id IN (901, 902)",
+      "DELETE FROM phabricator_dashboard.dashboard WHERE id IN (901, 902, 903)",
+      "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1), (902, 'PHID-PRTL-parity000902', 'Parity Admins', 'active', 'users', 'admin', '[]', 1, 1)",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 902, 'PHID-DSHB-parity000902', 'Parity Old Board', '[]', 'users', 'users', 1, 1, 'archived', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 903, 'PHID-DSHB-parity000903', 'Parity Secret Board', '[]', 'admin', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'"
+    ],
+    "fields": {}
+  },
+  {
+    "name": "web: admin opens the global favorites confirmation of dashboard 901",
+    "path": "/dashboard/install/901/favorites/global/",
+    "method": "GET",
+    "sql": [
+      "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id IN (901, 902)",
+      "DELETE FROM phabricator_dashboard.dashboard WHERE id IN (901, 902, 903)",
+      "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1), (902, 'PHID-PRTL-parity000902', 'Parity Admins', 'active', 'users', 'admin', '[]', 1, 1)",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 902, 'PHID-DSHB-parity000902', 'Parity Old Board', '[]', 'users', 'users', 1, 1, 'archived', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 903, 'PHID-DSHB-parity000903', 'Parity Secret Board', '[]', 'admin', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'"
+    ],
+    "fields": {}
+  },
+  {
+    "name": "web: admin opens the workflow menu of dashboard 901",
+    "path": "/dashboard/install/901/",
+    "method": "GET",
+    "sql": [
+      "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id IN (901, 902)",
+      "DELETE FROM phabricator_dashboard.dashboard WHERE id IN (901, 902, 903)",
+      "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1), (902, 'PHID-PRTL-parity000902', 'Parity Admins', 'active', 'users', 'admin', '[]', 1, 1)",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 902, 'PHID-DSHB-parity000902', 'Parity Old Board', '[]', 'users', 'users', 1, 1, 'archived', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 903, 'PHID-DSHB-parity000903', 'Parity Secret Board', '[]', 'admin', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'"
+    ],
+    "fields": {}
+  },
+  {
+    "name": "web: admin posts the mode menu of the favorites workflow",
+    "path": "/dashboard/install/901/favorites/",
+    "sql": [
+      "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id IN (901, 902)",
+      "DELETE FROM phabricator_dashboard.dashboard WHERE id IN (901, 902, 903)",
+      "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1), (902, 'PHID-PRTL-parity000902', 'Parity Admins', 'active', 'users', 'admin', '[]', 1, 1)",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 902, 'PHID-DSHB-parity000902', 'Parity Old Board', '[]', 'users', 'users', 1, 1, 'archived', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 903, 'PHID-DSHB-parity000903', 'Parity Secret Board', '[]', 'admin', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'"
+    ],
+    "fields": {}
+  },
+  {
+    "name": "web: admin picks no portal for dashboard 901",
+    "path": "/dashboard/install/901/portal/",
+    "sql": [
+      "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id IN (901, 902)",
+      "DELETE FROM phabricator_dashboard.dashboard WHERE id IN (901, 902, 903)",
+      "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1), (902, 'PHID-PRTL-parity000902', 'Parity Admins', 'active', 'users', 'admin', '[]', 1, 1)",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 902, 'PHID-DSHB-parity000902', 'Parity Old Board', '[]', 'users', 'users', 1, 1, 'archived', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 903, 'PHID-DSHB-parity000903', 'Parity Secret Board', '[]', 'admin', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'"
+    ],
+    "fields": {
+      "pick": "1"
+    }
+  },
+  {
+    "name": "web: admin picks portal 901 for dashboard 901 without confirming",
+    "path": "/dashboard/install/901/portal/",
+    "sql": [
+      "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id IN (901, 902)",
+      "DELETE FROM phabricator_dashboard.dashboard WHERE id IN (901, 902, 903)",
+      "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1), (902, 'PHID-PRTL-parity000902', 'Parity Admins', 'active', 'users', 'admin', '[]', 1, 1)",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 902, 'PHID-DSHB-parity000902', 'Parity Old Board', '[]', 'users', 'users', 1, 1, 'archived', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 903, 'PHID-DSHB-parity000903', 'Parity Secret Board', '[]', 'admin', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'"
+    ],
+    "fields": {
+      "target[]": "901",
+      "pick": "1"
+    }
+  },
+  {
+    "name": "web: admin opens the project selection of dashboard 901",
+    "path": "/dashboard/install/901/project/",
+    "method": "GET",
+    "sql": [
+      "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id IN (901, 902)",
+      "DELETE FROM phabricator_dashboard.dashboard WHERE id IN (901, 902, 903)",
+      "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1), (902, 'PHID-PRTL-parity000902', 'Parity Admins', 'active', 'users', 'admin', '[]', 1, 1)",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 902, 'PHID-DSHB-parity000902', 'Parity Old Board', '[]', 'users', 'users', 1, 1, 'archived', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 903, 'PHID-DSHB-parity000903', 'Parity Secret Board', '[]', 'admin', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'"
+    ],
+    "fields": {}
+  },
+  {
+    "name": "web: admin opens the mode menu of the home workflow as a workflow request",
+    "path": "/dashboard/install/901/home/",
+    "sql": [
+      "DELETE FROM phabricator_dashboard.dashboard_portal WHERE id IN (901, 902)",
+      "DELETE FROM phabricator_dashboard.dashboard WHERE id IN (901, 902, 903)",
+      "INSERT INTO phabricator_dashboard.dashboard_portal (id, phid, name, status, viewPolicy, editPolicy, properties, dateCreated, dateModified) VALUES (901, 'PHID-PRTL-parity000901', 'Parity Portal', 'active', 'users', 'users', '[]', 1, 1), (902, 'PHID-PRTL-parity000902', 'Parity Admins', 'active', 'users', 'admin', '[]', 1, 1)",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 901, 'PHID-DSHB-parity000901', 'Parity Board', '{\"layoutMode\":\"layout-mode-full\",\"panels\":[]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 902, 'PHID-DSHB-parity000902', 'Parity Old Board', '[]', 'users', 'users', 1, 1, 'archived', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 903, 'PHID-DSHB-parity000903', 'Parity Secret Board', '[]', 'admin', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'admin'"
+    ],
+    "fields": {
+      "__wflow__": "true",
+      "__ajax__": "true",
+      "__metablock__": "1"
+    },
+    "omit": [
+      "__form__",
+      "__csrf__"
+    ],
+    "csrf_header": true
   }
 ]

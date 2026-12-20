@@ -240,14 +240,15 @@ async fn commit_inline_comment_editor() {
         return;
     };
 
-    // Hiding without IDs answers nothing; with IDs, PHP fails.
+    // Hiding without IDs answers nothing; with IDs, PHP fails (its Ajax
+    // error, drawn by the error pages).
     assert_eq!(
         payload(op(&test_db, "bob", &[("op", "hide"), ("ids", " ,")]).await).await,
         r#"for (;;);{"error":null,"payload":[]}"#
     );
     assert_eq!(
         fallback_reason(&op(&test_db, "bob", &[("op", "show"), ("ids", "30")]).await),
-        "hiding commit inline comments"
+        "PHP's unhandled exceptions"
     );
 
     // Done: Bob's own draft, then Alice (the commit's author) on his
@@ -263,7 +264,7 @@ async fn commit_inline_comment_editor() {
     );
     assert_eq!(
         fallback_reason(&op(&test_db, "bob", &[("op", "done"), ("id", "31")]).await),
-        "inline comments the viewer may not mark done"
+        "PHP's unhandled exceptions"
     );
     payload(op(&test_db, "alice", &[("op", "done"), ("id", "31")]).await).await;
     assert_eq!(
@@ -400,11 +401,42 @@ async fn commit_inline_comment_editor() {
             .contains("\"inline.state.committed\":{\"text\":\"**Bold**\"")
     );
 
-    // Left to PHP.
+    // A reply to Bob's published comment: on its line, with its PHID.
+    let reply = payload(
+        op(
+            &test_db,
+            "bob",
+            &[
+                ("op", "reply"),
+                ("on_right", "1"),
+                ("renderer", "2up"),
+                ("changesetID", "8"),
+                ("number", "40"),
+                ("length", "0"),
+                ("replyToCommentPHID", "PHID-XCMT-31"),
+            ],
+        )
+        .await,
+    )
+    .await;
+    assert!(reply.contains("Reply to Inline Comment"), "{reply}");
+    assert!(reply.contains(r#""canSuggestEdit":false"#), "{reply}");
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT(pathID, ' ', lineNumber, ' ', replyToCommentPHID) AS line \
+             FROM `{ns}_audit`.audit_transaction_comment WHERE replyToCommentPHID IS NOT NULL",
+        )
+        .await,
+        vec!["7 5 PHID-XCMT-31".to_owned()]
+    );
+
+    // PHP's exceptions (its Ajax errors, which the error pages draw), and
+    // what is left to PHP.
     for (pairs, reason) in [
         (
             vec![("op", "save"), ("id", "30")],
-            "saves without a content state",
+            "PHP's unhandled exceptions",
         ),
         (
             vec![("op", "refdelete"), ("id", "30")],
@@ -412,23 +444,23 @@ async fn commit_inline_comment_editor() {
         ),
         (
             vec![("op", "cancel"), ("id", "30")],
-            "cancels without a content state",
+            "PHP's unhandled exceptions",
         ),
         (
             vec![("op", "delete"), ("id", "31")],
-            "inline comments the viewer may not edit",
+            "PHP's unhandled exceptions",
         ),
         (
             vec![("op", "delete"), ("id", "32")],
-            "inline comments the viewer may not edit",
+            "PHP's unhandled exceptions",
         ),
         (
-            vec![("op", "edit"), ("replyToCommentPHID", "PHID-XCMT-31")],
-            "replies to inline comments",
+            vec![("op", "edit"), ("replyToCommentPHID", "PHID-XCMT-99")],
+            "PHP's unhandled exceptions",
         ),
         (
             vec![("op", "delete"), ("id", "99")],
-            "inline comments which don't load",
+            "PHP's unhandled exceptions",
         ),
         (
             vec![
@@ -438,7 +470,7 @@ async fn commit_inline_comment_editor() {
                 ("number", "1"),
                 ("length", "0"),
             ],
-            "paths which don't load",
+            "PHP's unhandled exceptions",
         ),
         (
             vec![("op", "new"), ("changesetID", "7"), ("number", "1")],

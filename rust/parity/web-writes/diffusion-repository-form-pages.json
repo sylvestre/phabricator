@@ -490,5 +490,55 @@
       "editEngine": "true",
       "copyTimeLimit": "60"
     }
+  },
+  {
+    "name": "web: admin gives R2 an FTP staging area",
+    "path": "/diffusion/edit/2/page/staging/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "stagingAreaURI": "ftp://stage.example.com/parity.git"
+    }
+  },
+  {
+    "name": "web: admin gives R2 a fetch rule with a colon and a permanent ref function PHP doesn't know",
+    "path": "/diffusion/edit/2/page/branches/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "defaultBranch": "main",
+      "fetchRefs": "refs/heads/*\nrefs/a:b",
+      "permanentRefs": "glob(rel*), release",
+      "trackOnly": ""
+    }
+  },
+  {
+    "name": "web: admin posts the Limits page of R2 without editEngine",
+    "path": "/diffusion/edit/2/page/limits/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "copyTimeLimit": "60"
+    }
+  },
+  {
+    "name": "web: admin gives R2 an encoding in another case",
+    "path": "/diffusion/edit/2/page/encoding/",
+    "sql": [
+      "UPDATE phabricator_repository.repository SET name = 'Parity Git', callsign = NULL, repositorySlug = NULL, details = '{\"remote-uri\":\"https://github.com/mozilla/parity.git\",\"staging-uri\":\"https://stage.example.com/parity.git\",\"tracking-enabled\":\"inactive\",\"description\":\"A git mirror\",\"encoding\":\"ISO-8859-1\"}' WHERE id = 2",
+      "UPDATE phabricator_repository.repository SET name = 'Version Control Tools', callsign = 'VCT', repositorySlug = 'vct', details = '{\"importing\":false,\"newly-initialized\":false,\"description\":\"\",\"hosting-enabled\":false,\"tracking-enabled\":\"active\"}' WHERE id = 1"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "encoding": "Utf-8"
+    }
   }
 ]

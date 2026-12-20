@@ -169,7 +169,7 @@ async fn editable<S: WebState>(
     let found = repository::load_by_identifiers(database, &[id.to_owned()])
         .await?
         .remove(id)
-        .ok_or(PageError::Fallback("repositories which don't exist"))?;
+        .ok_or(PageError::NotFound)?;
     let found = repository::visible(database, config, &as_viewer, vec![found], state.now())
         .await
         .map_err(|error| PageError::Internal(Box::new(error)))?
@@ -269,6 +269,7 @@ pub(crate) async fn edit_page<S: WebState>(
 }
 
 /// The form, or its post.
+#[allow(clippy::too_many_lines)]
 async fn respond<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -316,21 +317,90 @@ async fn respond<S: WebState>(
     }
     web_edit::check_form_post(state, viewer, &request)?;
     if !request.bool("editEngine") {
-        // PHP shows the form again.
-        return Err(PageError::Fallback("posts which aren't edit form posts"));
+        // PHP shows the form again, as a get does.
+        if style != Style::Phabricator {
+            return Err(PageError::Fallback("posts which aren't edit form posts"));
+        }
+        return render(
+            state,
+            viewer,
+            &headers,
+            (&repository, &uri, &panel, page),
+            (current, None),
+        )
+        .await;
     }
-    let transactions = match page {
-        FormPage::Basics => transactions(&request, &current)?,
-        _ => page_transactions(&request, page)?,
+    let transactions = if page == FormPage::Basics {
+        transactions(&request, &current)?
+    } else {
+        let (transactions, values) = page_transactions(&request, page)?;
+        let errors = page_errors(&repository, page, &values)?;
+        if !errors.is_empty() {
+            if style != Style::Phabricator {
+                return Err(PageError::Fallback(
+                    "the validation errors of the repository form's other pages in the \
+                     modern style",
+                ));
+            }
+            // PHP's page again, with the posted values and its errors;
+            // nothing is written.
+            let response = render_page(
+                state,
+                viewer,
+                &headers,
+                (&repository, &uri, &panel, page),
+                (values, errors),
+            )
+            .await?;
+            return Ok(crate::style::unwritten(response));
+        }
+        transactions
     };
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
+    let name_missing = page == FormPage::Basics && request.str("name") == Some("");
     let mut params = Map::new();
     params.insert("objectIdentifier".to_owned(), json!(repository.id));
     params.insert("transactions".to_owned(), Value::Array(transactions));
     let context = web_edit::context(state);
     let api = web_edit::request(state, &context, viewer, params);
+    if name_missing {
+        // The editor leaves empty names to PHP: PHP's form again with its
+        // error, when it is the only one.
+        if style != Style::Phabricator {
+            return Err(PageError::Fallback("empty names on edits"));
+        }
+        let others = phab_app_diffusion::repository_edit::form_errors_without_name(&api)
+            .await
+            .map_err(project_edit::method_error)?;
+        if !others.is_empty() {
+            return Err(PageError::Fallback(
+                "empty names with other validation errors",
+            ));
+        }
+        let field = |key: &str| request.str(key).unwrap_or_default().to_owned();
+        let posted = Posted {
+            name: String::new(),
+            callsign: field("callsign"),
+            short_name: field("shortName"),
+            description: field("description"),
+            errors: vec![FieldError {
+                kind: "repo:name",
+                short: "Required",
+                message: "Repositories must have a name.".to_owned(),
+            }],
+        };
+        let response = render(
+            state,
+            viewer,
+            &headers,
+            (&repository, &uri, &panel, page),
+            (current, Some(posted)),
+        )
+        .await?;
+        return Ok(crate::style::unwritten(response));
+    }
     match phab_app_diffusion::repository_edit::apply_form(&api, WEB_SOURCE).await {
         Err(MethodError::Conduit { .. })
             if page == FormPage::Basics && style == Style::Phabricator =>
@@ -389,7 +459,13 @@ fn transactions(request: &LoginRequest, current: &[String]) -> Result<Vec<Value>
     }
     let mut transactions = Vec::new();
     for key in ["name", "callsign", "shortName", "description"] {
-        transactions.push(json!({"type": key, "value": field(key)?}));
+        // A callsign or short name missing from the post is `null`, which
+        // their transactions read as the empty string does.
+        let value = match key {
+            "callsign" | "shortName" => request.str(key).unwrap_or_default().to_owned(),
+            _ => field(key)?,
+        };
+        transactions.push(json!({"type": key, "value": value}));
     }
     let initial = request
         .array(&format!("{}.initial", TAGS.0))
@@ -406,35 +482,229 @@ fn transactions(request: &LoginRequest, current: &[String]) -> Result<Vec<Value>
     Ok(transactions)
 }
 
+/// The values posted to a page other than Basics, as its fields read
+/// them: texts, or the rules of a string list.
+#[derive(Debug, Clone)]
+enum PostedValue {
+    Text(String),
+    List(Vec<String>),
+}
+
+/// A field's name and what was posted for it.
+type PostedField = (&'static str, PostedValue);
+
 /// The editor's transactions for the posted fields of a page other than
-/// Basics, in the order of PHP's fields.
-fn page_transactions(request: &LoginRequest, page: FormPage) -> Result<Vec<Value>, PageError> {
+/// Basics, in the order of PHP's fields, and the values they read.
+fn page_transactions(
+    request: &LoginRequest,
+    page: FormPage,
+) -> Result<(Vec<Value>, Vec<PostedField>), PageError> {
     let field = |name: &str| {
         request
             .str(name)
             .map(str::to_owned)
             .ok_or(PageError::Fallback("a form without one of its fields"))
     };
-    let text = |name: &str| -> Result<Value, PageError> {
-        Ok(json!({"type": name, "value": field(name)?}))
+    let mut values = Vec::new();
+    let mut text = |name: &'static str| -> Result<(), PageError> {
+        values.push((name, PostedValue::Text(field(name)?)));
+        Ok(())
     };
-    Ok(match page {
-        FormPage::Basics => Vec::new(),
-        FormPage::Limits => vec![text("copyTimeLimit")?],
-        FormPage::Staging => vec![text("stagingAreaURI")?],
-        FormPage::Encoding => vec![text("encoding")?],
+    match page {
+        FormPage::Basics => {}
+        FormPage::Limits => text("copyTimeLimit")?,
+        FormPage::Staging => text("stagingAreaURI")?,
+        FormPage::Encoding => text("encoding")?,
         FormPage::Branches => {
-            let mut transactions = vec![text("defaultBranch")?];
+            text("defaultBranch")?;
             for (name, _) in REF_LISTS {
-                // `AphrontStringListHTTPParameterType`: `getArr()` first.
-                if !request.array(name).is_empty() {
-                    return Err(PageError::Fallback("string lists posted as arrays"));
-                }
-                transactions.push(json!({"type": name, "value": str_list(&field(name)?)?}));
+                values.push((name, PostedValue::List(posted_list(request, name)?)));
             }
-            transactions
         }
-    })
+    }
+    let transactions = values
+        .iter()
+        .map(|(name, value)| match value {
+            PostedValue::Text(text) => json!({"type": name, "value": text}),
+            PostedValue::List(rules) => json!({"type": name, "value": rules}),
+        })
+        .collect();
+    Ok((transactions, values))
+}
+
+/// `AphrontStringListHTTPParameterType`: the list posted as an array
+/// (`getArr()`, appended values only), else `getStrList()`, else the
+/// empty list when the field is missing (`getDefaultValue()`).
+fn posted_list(request: &LoginRequest, name: &str) -> Result<Vec<String>, PageError> {
+    let array = request.array(name);
+    if !array.is_empty() {
+        if array
+            .iter()
+            .any(|(key, value)| !key.is_empty() || value.is_empty() || !value.is_ascii())
+        {
+            return Err(PageError::Fallback("string lists posted as arrays"));
+        }
+        return Ok(array.into_iter().map(|(_, value)| value).collect());
+    }
+    match request.str(name) {
+        Some(text) => str_list(text),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// The encodings `mb_convert_encoding()` knows on PHP's image (names, MIME
+/// names and aliases of `mb_list_encodings()`, lowercased), which
+/// `PhabricatorRepositoryEncodingTransaction` accepts or leaves to PHP.
+const MB_ENCODINGS: &str = "7bit 8bit ansi_x3.4-1968 ansi_x3.4-1986 arabic armscii-8 armscii8 \
+    ascii base64 big-5 big-five big5 bigfive binary byte2be byte2le byte4be byte4le cn-big5 \
+    cn-gb cp-1251 cp-1254 cp-850 cp-866 cp-936 cp1251 cp1252 cp1254 cp367 cp50220 cp50220-raw \
+    cp50220raw cp50221 cp50222 cp51932 cp850 cp866 cp932 cp936 cp949 cp950 csascii cyrillic \
+    euc euc-cn euc-jp euc-jp-2004 euc-kr euc-tw euc_cn euc_jp euc_jp-2004 euc_kr euc_tw euccn \
+    eucjp eucjp-ms eucjp-open eucjp-win euckr euctw gb-18030 gb-18030-2000 gb18030 \
+    gb18030-2022 gb2312 gbk greek hebrew html html-entities hz hz-gb-2312 ibm-367 ibm-850 \
+    ibm-866 ibm367 ibm850 ibm866 iso-10646-ucs-2 iso-10646-ucs-4 iso-2022-jp iso-2022-jp-2004 \
+    iso-2022-jp-kddi iso-2022-jp-mobile#kddi iso-2022-jp-ms iso-2022-kr iso-8859-1 iso-8859-10 \
+    iso-8859-13 iso-8859-14 iso-8859-15 iso-8859-16 iso-8859-2 iso-8859-3 iso-8859-4 \
+    iso-8859-5 iso-8859-6 iso-8859-7 iso-8859-8 iso-8859-9 iso-ir-6 iso2022jpms iso646-us \
+    iso8859-1 iso8859-10 iso8859-13 iso8859-14 iso8859-15 iso8859-16 iso8859-2 iso8859-3 \
+    iso8859-4 iso8859-5 iso8859-6 iso8859-7 iso8859-8 iso8859-9 iso_646.irv:1991 jis jis-ms \
+    koi8-r koi8-u koi8r koi8u latin1 latin2 latin3 latin4 latin5 latin6 latin8 macjapanese \
+    ms932 ms_kanji mutf-7 qprint quoted-printable shift-jis shift_jis shift_jis-2004 \
+    shift_jis-imode shift_jis-kddi shift_jis-softbank sjis sjis-2004 sjis-docomo sjis-kddi \
+    sjis-mac sjis-mobile#docomo sjis-mobile#kddi sjis-mobile#softbank sjis-ms sjis-open \
+    sjis-softbank sjis-win sjis2004 ucs-2 ucs-2be ucs-2le ucs-4 ucs-4be ucs-4le ucs2 ucs4 uhc \
+    unicode us us-ascii utf-16 utf-16be utf-16le utf-32 utf-32be utf-32le utf-7 utf-8 \
+    utf-8-docomo utf-8-kddi utf-8-mobile#docomo utf-8-mobile#kddi utf-8-mobile#kddi-a \
+    utf-8-mobile#kddi-b utf-8-mobile#softbank utf-8-softbank utf16 utf32 utf7 utf7-imap utf8 \
+    utf8-docomo utf8-kddi utf8-softbank uuencode windows-1251 windows-1252 windows-1254 \
+    windows-31j x-euc-cn x-euc-jp x-euc-kr x-euc-tw x-mac-japanese x-sjis x-sjis-emoji-docomo \
+    x-sjis-emoji-kddi x-sjis-emoji-softbank x-uuencode";
+
+/// Whether `mb_convert_encoding('.', $encoding, 'UTF-8')` throws for an
+/// unknown encoding (`phutil_utf8_convert()` doesn't convert UTF-8 to
+/// itself, whatever the hyphens and case).
+fn is_unknown_encoding(encoding: &str) -> bool {
+    if encoding.is_empty() || encoding.replace('-', "").eq_ignore_ascii_case("UTF8") {
+        return false;
+    }
+    let lower = encoding.to_ascii_lowercase();
+    !MB_ENCODINGS
+        .split_ascii_whitespace()
+        .any(|known| known == lower)
+}
+
+/// The validation errors PHP's transactions raise for the values of a page
+/// other than Basics, which the Rust editor leaves to PHP, in the order of
+/// the fields: time limits which aren't digits, unknown encodings, staging
+/// URIs of other protocols, fetch rules with colons and matching
+/// functions PHP doesn't know. Regular expressions (which PHP compiles)
+/// are left to PHP.
+fn page_errors(
+    repository: &Repository,
+    page: FormPage,
+    values: &[(&'static str, PostedValue)],
+) -> Result<Vec<FieldError>, PageError> {
+    let invalid = |kind: &'static str, message: String| FieldError {
+        kind,
+        short: "Invalid",
+        message,
+    };
+    let mut errors = Vec::new();
+    for (name, value) in values {
+        match (page, *name, value) {
+            (FormPage::Limits, "copyTimeLimit", PostedValue::Text(limit)) => {
+                if !limit.is_empty() && !limit.bytes().all(|byte| byte.is_ascii_digit()) {
+                    errors.push(invalid(
+                        "limit.copy",
+                        "Unable to parse copy time limit, specify a positive number of seconds."
+                            .to_owned(),
+                    ));
+                }
+            }
+            (FormPage::Encoding, "encoding", PostedValue::Text(encoding)) => {
+                if is_unknown_encoding(encoding) {
+                    errors.push(invalid(
+                        "repo:encoding",
+                        format!(
+                            "Repository encoding \"{encoding}\" is not valid: String conversion \
+                             from encoding 'UTF-8' to encoding '{encoding}' failed: \
+                             mb_convert_encoding(): Argument #2 ($to_encoding) must be a valid \
+                             encoding, \"{encoding}\" given"
+                        ),
+                    ));
+                }
+            }
+            (FormPage::Staging, "stagingAreaURI", PostedValue::Text(uri)) => {
+                let old = repository.detail("staging-uri").and_then(Value::as_str);
+                if uri.is_empty() || old == Some(uri.as_str()) {
+                    continue;
+                }
+                // `assertValidRemoteURI()` of a plain URI whose protocol
+                // isn't one PHP accepts.
+                let protocol = uri.split_once("://").map(|(protocol, _)| protocol);
+                if uri.trim() == uri
+                    && protocol.is_some_and(|protocol| {
+                        !protocol.is_empty()
+                            && protocol.bytes().all(|byte| byte.is_ascii_lowercase())
+                            && !matches!(protocol, "ssh" | "http" | "https" | "git")
+                    })
+                {
+                    errors.push(invalid(
+                        "repo:staging-uri",
+                        "The URI protocol is unrecognized. It should begin with \"ssh://\", \
+                         \"http://\", \"https://\", \"git://\", or be in the form \
+                         \"git@domain.com:path\"."
+                            .to_owned(),
+                    ));
+                }
+            }
+            (FormPage::Branches, "fetchRefs", PostedValue::List(rules)) => {
+                for (index, rule) in rules.iter().enumerate() {
+                    if rule.contains(':') {
+                        errors.push(invalid(
+                            "fetch-refs",
+                            format!(
+                                "Fetch rule (\"{rule}\", at index \"{index}\") is invalid: fetch \
+                                 rules must not contain colons."
+                            ),
+                        ));
+                    }
+                }
+            }
+            (
+                FormPage::Branches,
+                list @ ("permanentRefs" | "trackOnly"),
+                PostedValue::List(rules),
+            ) => {
+                let kind = if list == "permanentRefs" {
+                    "repo:autoclose-only"
+                } else {
+                    "repo:track-only"
+                };
+                for rule in rules {
+                    if rule.starts_with("regexp(") {
+                        return Err(PageError::Fallback("ref rules with regular expressions"));
+                    }
+                    // `/^([^(]+)\(.*\)\z/`.
+                    let function = rule
+                        .split_once('(')
+                        .filter(|(name, rest)| !name.is_empty() && rest.ends_with(')'))
+                        .map(|(name, _)| name);
+                    if let Some(function) = function {
+                        errors.push(invalid(
+                            kind,
+                            format!(
+                                "Matching function \"{function}(...)\" is not recognized. Valid \
+                                 functions are: regexp(...)."
+                            ),
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(errors)
 }
 
 /// `getStrList()`: the text split on `[\s,]+`, without empty parts.
@@ -488,16 +758,53 @@ fn rules_text(repository: &Repository, name: &str) -> Result<String, PageError> 
     Ok(rules.join("\n"))
 }
 
-/// The controls of a page other than Basics.
-fn page_controls(repository: &Repository, page: FormPage) -> Result<Vec<Control>, PageError> {
-    let text = |label: &str, name: &str, key: &str| -> Result<Control, PageError> {
-        Ok(Control::EditText {
-            label: label.to_owned(),
-            name: name.to_owned(),
-            value: detail_text(repository, key)?,
-            required: false,
-            caption: None,
+/// The controls of a page other than Basics: the repository's values, or
+/// those posted (`values`), each field marked with the short message of
+/// its first error.
+fn page_controls(
+    repository: &Repository,
+    page: FormPage,
+    (values, errors): (Option<&[PostedField]>, &[FieldError]),
+) -> Result<Vec<Control>, PageError> {
+    let posted = |name: &str| {
+        values.and_then(|values| {
+            values
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.clone())
         })
+    };
+    let marked = |name: &str, control: Control| {
+        let kind = match name {
+            "copyTimeLimit" => "limit.copy",
+            "encoding" => "repo:encoding",
+            "stagingAreaURI" => "repo:staging-uri",
+            "fetchRefs" => "fetch-refs",
+            "permanentRefs" => "repo:autoclose-only",
+            "trackOnly" => "repo:track-only",
+            _ => "repo:default-branch",
+        };
+        match errors.iter().find(|error| error.kind == kind) {
+            Some(error) => Control::Error(Box::new(control), error.short.to_owned()),
+            None => control,
+        }
+    };
+    let text = |label: &str, name: &str, key: &str| -> Result<Control, PageError> {
+        let value = match posted(name) {
+            Some(PostedValue::Text(text)) => Some(text),
+            Some(PostedValue::List(_)) => return Err(PageError::Fallback("unusual posts")),
+            None => detail_text(repository, key)?,
+        };
+        Ok(marked(
+            name,
+            Control::EditText {
+                label: label.to_owned(),
+                name: name.to_owned(),
+                value,
+                required: false,
+                caption: None,
+            },
+        ))
     };
     let mut controls = Vec::new();
     match page {
@@ -516,14 +823,24 @@ fn page_controls(repository: &Repository, page: FormPage) -> Result<Vec<Control>
                 if name == "trackOnly" {
                     controls.push(Control::Instructions(TRACK_ONLY_WARNING.to_owned()));
                 }
-                controls.push(Control::TextArea {
-                    label: label.to_owned(),
-                    name: Some(name.to_owned()),
-                    value: rules_text(repository, name)?,
-                    height: None,
-                    read_only: false,
-                    sigil: None,
-                });
+                let value = match posted(name) {
+                    Some(PostedValue::List(rules)) => rules.join("\n"),
+                    Some(PostedValue::Text(_)) => {
+                        return Err(PageError::Fallback("unusual posts"));
+                    }
+                    None => rules_text(repository, name)?,
+                };
+                controls.push(marked(
+                    name,
+                    Control::TextArea {
+                        label: label.to_owned(),
+                        name: Some(name.to_owned()),
+                        value,
+                        height: None,
+                        read_only: false,
+                        sigil: None,
+                    },
+                ));
             }
         }
     }
@@ -548,16 +865,55 @@ async fn render<S: WebState>(
     (repository, uri, panel, page): (&Repository, &Uri, &str, FormPage),
     (current, posted): (Vec<String>, Option<Posted>),
 ) -> Result<Response, PageError> {
-    let config = state.config();
     let messages: Vec<String> = posted
         .iter()
         .flat_map(|posted| posted.errors.iter().map(|error| error.message.clone()))
         .collect();
-    let mut controls = if page == FormPage::Basics {
+    let controls = if page == FormPage::Basics {
         basics_controls(state, viewer, repository, (current, posted)).await?
     } else {
-        page_controls(repository, page)?
+        page_controls(repository, page, (None, &[]))?
     };
+    render_form(
+        state,
+        viewer,
+        headers,
+        (repository, uri, panel),
+        (controls, messages),
+    )
+    .await
+}
+
+/// A page other than Basics PHP shows again after validation errors: the
+/// posted values and the errors.
+async fn render_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (repository, uri, panel, page): (&Repository, &Uri, &str, FormPage),
+    (values, errors): (Vec<(&'static str, PostedValue)>, Vec<FieldError>),
+) -> Result<Response, PageError> {
+    let controls = page_controls(repository, page, (Some(&values), &errors))?;
+    let messages = errors.into_iter().map(|error| error.message).collect();
+    render_form(
+        state,
+        viewer,
+        headers,
+        (repository, uri, panel),
+        (controls, messages),
+    )
+    .await
+}
+
+/// The page of the form's `controls`, with the box's `messages`.
+async fn render_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (repository, uri, panel): (&Repository, &Uri, &str),
+    (mut controls, messages): (Vec<Control>, Vec<String>),
+) -> Result<Response, PageError> {
+    let config = state.config();
     controls.push(Control::SubmitCancel {
         value: "Save Changes".to_owned(),
         cancel_uri: panel.to_owned(),
@@ -703,4 +1059,35 @@ async fn basics_controls<S: WebState>(
             initial: current,
         },
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_the_encodings_mbstring_refuses() {
+        for known in [
+            "",
+            "UTF-8",
+            "utf8",
+            "Utf-8",
+            "latin1",
+            "ISO-8859-1",
+            "utf-16",
+            "8bit",
+        ] {
+            assert!(!is_unknown_encoding(known), "{known}");
+        }
+        for unknown in [
+            "nonsense",
+            "LATIN-1",
+            "iso_8859-1",
+            "pass",
+            "auto",
+            "UTF-8 ",
+        ] {
+            assert!(is_unknown_encoding(unknown), "{unknown}");
+        }
+    }
 }

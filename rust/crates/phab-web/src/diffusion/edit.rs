@@ -634,8 +634,14 @@ pub(crate) async fn edit_uri<S: WebState>(
         .ok_or(PageError::NotFoundRequiring(super::CONTEXT_RESOURCES))?;
     let view = format!("{}uri/view/{id}/", context.repository.uri());
     let request = post.request();
+    let mut shown_as_get = false;
     if request.is_post() {
         web_edit::check_form_post(state, viewer, &request)?;
+        // Without `editEngine`, PHP shows the form again, as a get does.
+        shown_as_get = !request.bool("editEngine")
+            && crate::style::Style::from_headers(&post.headers) == crate::style::Style::Phabricator;
+    }
+    if request.is_post() && !shown_as_get {
         if !request.bool("editEngine") {
             return Err(PageError::Fallback("posts which aren't edit form posts"));
         }

@@ -1155,7 +1155,11 @@ async fn dashboards_and_tabs_are_edited_from_the_web() {
     let response = post(
         &test_db,
         "/dashboard/edit/1/",
-        &form("Team", "fa-nope", "layout-mode-full"),
+        &form(
+            "Team",
+            "fa-an-icon-longer-than-its-column",
+            "layout-mode-full",
+        ),
     )
     .await;
     assert_eq!(fallback_reason(&response), "icons not in the icon set");
@@ -1421,7 +1425,7 @@ async fn dashboards_are_installed_on_menus_from_the_web() {
     let Some(test_db) = setup().await else {
         return;
     };
-    // The dialogs are PHP's.
+    // The dialogs are PHP's markup, which the modern style leaves to PHP.
     for path in [
         "/dashboard/install/1/",
         "/dashboard/install/1/home/",
@@ -1429,11 +1433,7 @@ async fn dashboards_are_installed_on_menus_from_the_web() {
     ] {
         assert_eq!(
             fallback_reason(&get(&test_db, path).await),
-            if path == "/dashboard/install/1/" {
-                "the workflow menu of installing dashboards"
-            } else {
-                "the dialogs of installing dashboards"
-            },
+            "the dialogs of installing dashboards",
             "{path}"
         );
     }
@@ -1443,23 +1443,14 @@ async fn dashboards_are_installed_on_menus_from_the_web() {
         "http://phabricator.test/home/menu/view/4/"
     );
     // Bob can't edit portal 2, nor the global home menu.
-    for (path, reason) in [
-        (
-            "/dashboard/install/1/portal/2/",
-            "objects the viewer can't edit",
-        ),
-        (
-            "/dashboard/install/1/home/global/",
-            "the dialog of viewers who can't install on global menus",
-        ),
-        (
-            "/dashboard/install/1/portal/1/",
-            "the confirmation of installing dashboards",
-        ),
+    for path in [
+        "/dashboard/install/1/portal/2/",
+        "/dashboard/install/1/home/global/",
+        "/dashboard/install/1/portal/1/",
     ] {
         assert_eq!(
             fallback_reason(&post(&test_db, path, &[]).await),
-            reason,
+            "the dialogs of installing dashboards",
             "{path}"
         );
     }
