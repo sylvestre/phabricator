@@ -28,14 +28,20 @@
 //! around its search form and its form of buttons), with the selector's
 //! behavior and the related revisions' handles; the posts are the same.
 //!
+//! Related commits (`revision.has-commit`, whose edges the Rust editor
+//! doesn't write) are Rust's only in posts which change nothing (the
+//! edge transaction without effect, which the editor drops).
+//!
 //! Left to PHP (`421`, before writing): objects other than revisions,
-//! related commits (`revision.has-commit`, which the Rust editor doesn't
-//! write), workflow (Ajax) requests but the dialog's form posts (answered
+//! other posts, dialogs and sources of related commits, workflow (Ajax) requests but the dialog's form posts (answered
 //! in JSON), Quicksand and workflow requests without Ajax, invalid CSRF
 //! tokens of other posts than Ajax ones, PHIDs which are
 //! not revisions the viewer can see (PHP's "Invalid Relationship" dialog
-//! or policy exception), the revision itself, and every edit the editor leaves to PHP, which includes dependency cycles
-//! (PHP's "Circular Dependency" dialog). The selector's results with a
+//! or policy exception), and every edit the editor leaves to PHP, which
+//! includes the dependency cycles Rust doesn't know. The revision itself
+//! (PHP's "Invalid Relationship" dialog) and the cycle of a parent which
+//! depends only on the revision (its "Circular Dependency" dialog) are
+//! drawn by Rust in the Phabricator style, but for workflow requests. The selector's results with a
 //! query, which PHP finds with the Ferret fulltext engine and by object
 //! name, are left to PHP too: without one, they are the revisions the
 //! filter selects among those with a Ferret document, newest first.
@@ -105,13 +111,28 @@ const CHILDREN: Relationship = Relationship {
     button: "Save Child Revisions",
 };
 
+/// `DifferentialRevisionHasCommitRelationship`, whose edges the Rust
+/// editor doesn't write: only its posts which change nothing, whose edge
+/// transaction has no effect whatever its type (the parents' list as it
+/// is stands for it).
+const COMMITS: Relationship = Relationship {
+    edge_type: edges::REVISION_DEPENDS_ON_REVISION,
+    list: "parents",
+    title: "Edit Related Commits",
+    header: "Current Commits",
+    button: "Save Related Commits",
+};
+
+/// Why commit relationships go to PHP.
+const COMMIT_RELATIONSHIPS: &str = "commit relationships";
+
 /// The relationship `key` of a revision (`getRelationship()`): PHP has no
 /// other one, so it answers 404.
 fn relationship(key: &str) -> Result<Relationship, PageError> {
     match key {
         "revision.has-parent" => Ok(PARENTS),
         "revision.has-child" => Ok(CHILDREN),
-        "revision.has-commit" => Err(PageError::Fallback("commit relationships")),
+        "revision.has-commit" => Ok(COMMITS),
         _ => Err(PageError::NotFound),
     }
 }
@@ -346,6 +367,9 @@ async fn transaction<S: WebState>(
         // list unchanged does.
         return Ok(Planned::Edit(list(current().await?)));
     }
+    if relationship == COMMITS {
+        return Err(PageError::Fallback(COMMIT_RELATIONSHIPS));
+    }
     if !all
         .iter()
         .all(|phid| Phid::new(phid.as_str()).phid_type() == PhidType::REVISION)
@@ -471,6 +495,10 @@ pub(crate) async fn dialog<S: WebState>(
         return Err(PageError::Fallback("a workflow request"));
     }
     let (revision, relationship) = load(state, &viewer, (&key, &phid)).await?;
+    if relationship == COMMITS && !(method == Method::POST && body_has_form(&body)) {
+        // The commits' dialog and Rust's own forms.
+        return Err(PageError::Fallback(COMMIT_RELATIONSHIPS));
+    }
     if style == Style::Phabricator && method == Method::GET {
         return dialog_phabricator(
             state,
@@ -602,6 +630,11 @@ pub(crate) async fn dialog<S: WebState>(
             page(state, &viewer, context, (&selected, &initial), shown).await
         }
     }
+}
+
+/// Whether a form body posts `__form__`.
+fn body_has_form(body: &[u8]) -> bool {
+    form_urlencoded::parse(body).any(|(key, _)| key == "__form__")
 }
 
 /// `getFilters()` of the relationship's source, and the one selected.
@@ -984,6 +1017,10 @@ pub(crate) async fn source<S: WebState>(
     let state = state.as_ref();
     let parameters: HashMap<String, String> = datasource::parameters(query.as_deref(), &body);
     match load(state, &viewer, (&key, &phid)).await {
+        // `DiffusionCommitRelationshipSource`, which finds commits.
+        Ok((_, relationship)) if relationship == COMMITS => {
+            return Err(PageError::Fallback(COMMIT_RELATIONSHIPS));
+        }
         Ok(_) => {}
         // PHP's 404 and policy pages, which Rust doesn't answer as JSON.
         Err(
@@ -1095,10 +1132,7 @@ mod tests {
     fn relationships_are_those_of_revisions() {
         assert_eq!(relationship("revision.has-parent").unwrap(), PARENTS);
         assert_eq!(relationship("revision.has-child").unwrap(), CHILDREN);
-        assert!(matches!(
-            relationship("revision.has-commit"),
-            Err(PageError::Fallback(_))
-        ));
+        assert_eq!(relationship("revision.has-commit").unwrap(), COMMITS);
         assert!(matches!(
             relationship("task.has-parent"),
             Err(PageError::NotFound)

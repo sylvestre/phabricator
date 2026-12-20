@@ -585,7 +585,30 @@ pub(crate) async fn post<S: WebState>(
     viewer
         .require_application(state, application::DIFFERENTIAL)
         .await?;
-    let form = LoginRequest::new(method, uri.clone(), headers, &body);
+    let form = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
+    if uri.path() == "/differential/query/advanced/" && !form.exists("__form__") {
+        // Not a form post: PHP saves the query the request makes, as a
+        // `GET` does, and shows its form; a fulltext query is read as the
+        // key of a saved query to load instead.
+        if form.str("query").is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("requests which aren't form posts"));
+        }
+        let parameters = parameters_from_form(state, &uri, &body).await?;
+        if state.config().is_read_only() {
+            return Err(PageError::Fallback("writes on a read-only install"));
+        }
+        // What Rust runs and shows like PHP, before saving.
+        RevisionQuery::from_parameters("", &parameters)?;
+        let key = crate::saved_query_store::save(
+            state.database(),
+            ENGINE_CLASS,
+            &parameters,
+            None,
+            state.now(),
+        )
+        .await?;
+        return crate::revision_list::render_advanced_saved(state, &viewer, &headers, &key).await;
+    }
     // `DifferentialRevisionListController`'s crumbs, the search
     // controller it delegates to raising the exception.
     crate::web_edit::check_form_post_in(state, &viewer, &form, || {

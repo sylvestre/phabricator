@@ -846,6 +846,37 @@ async fn render_advanced<S: WebState>(
     .await
 }
 
+/// `/differential/query/advanced/` posted without `__form__`: PHP builds
+/// the query from the request and saves it, as a `GET` does, then shows
+/// its form; `key` is the query Rust saved the same way.
+pub(crate) async fn render_advanced_saved<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    key: &str,
+) -> Result<Response, PageError> {
+    ENGINE.check(state, viewer, None, None).await?;
+    let saved = RevisionQuery::load(state, viewer, key).await?;
+    let controls = saved_controls(state, viewer, &saved, false).await?;
+    render_results(
+        state,
+        viewer,
+        headers,
+        (
+            "/differential/query/advanced/",
+            "advanced",
+            "Advanced Search",
+            Saved {
+                advanced: true,
+                ..Saved::default()
+            },
+        ),
+        controls,
+        Results::List(Vec::new()),
+    )
+    .await
+}
+
 /// The page of a query's results, with its form.
 async fn render_results<S: WebState>(
     state: &S,

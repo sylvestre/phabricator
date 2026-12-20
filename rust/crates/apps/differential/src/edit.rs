@@ -582,7 +582,10 @@ fn wanted(
                     wanted.empty_comment = true;
                     continue;
                 }
-                if *source == Source::EditForm && !is_new && text.is_empty() {
+                // The edit form's comment of whitespace has no effect either
+                // (`isEmptyComment()` trims it), and implies the CC as
+                // any comment transaction does.
+                if *source == Source::EditForm && !is_new && is_empty_comment(text) {
                     wanted.form_comment = true;
                     continue;
                 }
