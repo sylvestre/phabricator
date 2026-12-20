@@ -214,7 +214,7 @@ impl RevisionQuery {
         let order = text("order")?;
         if order
             .as_deref()
-            .is_some_and(|order| !ORDERS.contains(&order) && !(form && order.is_empty()))
+            .is_some_and(|order| !(ORDERS.contains(&order) || (form && order.is_empty())))
         {
             return Err(PageError::Fallback("orders Rust doesn't run"));
         }

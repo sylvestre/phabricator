@@ -78,7 +78,8 @@ const GLOBAL: [(&str, &str, &str); 4] = [
 /// The policies of an object's form.
 #[derive(Debug, Clone)]
 pub(crate) struct Policies {
-    policies: Vec<Policy>,
+    /// The policies `loadPage()` lists, sorted.
+    listed: Vec<Policy>,
     /// The posted values the object doesn't list, which `getOptions()`
     /// adds to their own control only.
     submitted: Vec<String>,
@@ -201,7 +202,7 @@ impl Policies {
         // `msort()`, stable.
         policies.sort_by_cached_key(Policy::sort_key);
         Ok(Self {
-            policies,
+            listed: policies,
             submitted: Vec::new(),
             unknown: Vec::new(),
         })
@@ -224,7 +225,7 @@ impl Policies {
         let mut wanted = stored.to_vec();
         let mut unknown = Vec::new();
         for value in posted {
-            let listed = policies.policies.iter().any(|policy| policy.phid == *value);
+            let listed = policies.listed.iter().any(|policy| policy.phid == *value);
             if listed || wanted.contains(value) || unknown.contains(&(*value).to_owned()) {
                 continue;
             }
@@ -263,7 +264,7 @@ impl Policies {
         capability: &str,
         value: &str,
     ) -> Result<Vec<(&'static str, Vec<PolicyChoice>)>, PageError> {
-        let listed = self.policies.iter().any(|policy| policy.phid == value);
+        let listed = self.listed.iter().any(|policy| policy.phid == value);
         if !listed && !self.unknown.iter().any(|unknown| unknown == value) {
             return Err(PageError::Fallback("a policy value the form doesn't list"));
         }
@@ -282,7 +283,7 @@ impl Policies {
             Kind::Project,
         ] {
             let mut choices: Vec<PolicyChoice> = self
-                .policies
+                .listed
                 .iter()
                 .filter(|policy| policy.kind == kind)
                 // Only the view capability may be public.
@@ -505,7 +506,7 @@ mod tests {
         let policies = Policies {
             submitted: Vec::new(),
             unknown: Vec::new(),
-            policies: vec![
+            listed: vec![
                 policy("public", Kind::Global, "Public (No Login Required)"),
                 policy("users", Kind::Global, "All Users"),
                 policy("PHID-PLCY-view", Kind::Custom, "Custom Policy"),

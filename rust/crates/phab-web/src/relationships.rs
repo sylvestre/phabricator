@@ -484,6 +484,7 @@ async fn refusal<S: WebState>(
     clippy::too_many_arguments,
     reason = "the extractors of the route, with the page style"
 )]
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn dialog<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,

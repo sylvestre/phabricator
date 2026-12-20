@@ -619,6 +619,7 @@ fn read_request(
 }
 
 /// The form, or its post.
+#[allow(clippy::too_many_lines)]
 async fn respond<S: WebState>(
     state: &S,
     viewer: &WebUser,

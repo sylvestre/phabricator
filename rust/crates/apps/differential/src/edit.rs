@@ -588,7 +588,7 @@ fn wanted(
                 }
                 // The edit form's comment of whitespace is saved as any
                 // comment is.
-                if is_empty_comment(text) && !(*source == Source::EditForm && !is_new) {
+                if (is_new || *source != Source::EditForm) && is_empty_comment(text) {
                     return Err(MethodError::Unsupported("empty comments"));
                 }
                 wanted.comment = Some(text.clone());

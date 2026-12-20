@@ -485,6 +485,7 @@ pub(crate) fn list_change(
 
 /// The editor's transactions for `form` on `revision`, in PHP's order, or
 /// why PHP must answer: with `update`, the diff and the comment first.
+#[allow(clippy::too_many_lines)]
 fn transactions(
     config: &Config,
     (current, form): (&Form, &Form),
@@ -789,6 +790,7 @@ async fn posted_update<S: WebState>(
 
 /// The form of `revision`, or its post; with `update`, the form which
 /// updates it with a diff.
+#[allow(clippy::too_many_lines)]
 async fn respond<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -1029,7 +1031,7 @@ pub(crate) async fn edit_form<S: WebState>(
             .await;
     }
     let request = LoginRequest::new(method, uri, headers, &body);
-    respond(state, &viewer, (revision, None), request).await
+    Box::pin(respond(state, &viewer, (revision, None), request)).await
 }
 
 /// The diff `id` of the attach route, which PHP loads for the viewer
@@ -1110,7 +1112,7 @@ pub(crate) async fn attach_form<S: WebState>(
         .await;
     }
     let request = LoginRequest::new(method, uri, headers, &body);
-    respond(state, &viewer, (revision, Some(update)), request).await
+    Box::pin(respond(state, &viewer, (revision, Some(update)), request)).await
 }
 
 /// PHP's routes of the edit form.
