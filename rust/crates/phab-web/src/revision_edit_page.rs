@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use crate::error::PageError;
 use crate::phui::Resources;
+use crate::phui::edit_page::with_error;
 use crate::phui::form::{Control, Token};
 use crate::phui::page::{self, Chrome, DIFFERENTIAL};
 use crate::phui::views::{Action, Button, Crumb, Dialog, Header, Icon, ObjectBox};
@@ -470,17 +471,52 @@ pub(crate) fn form_actions(
     ]
 }
 
+/// A post of the form PHP's editor refused (`validatePolicyTransaction()`'s
+/// errors), which PHP shows again with the posted values
+/// (`readValueFromSubmit()`), the errors above it and their short message
+/// on their fields (`setControlError()`), without the "Required" markers.
+pub(crate) struct Submitted {
+    /// The posted values.
+    pub(crate) form: Form,
+    /// The posted initial values of the author and repository tokenizers
+    /// (`getInitialValueFromSubmit()`).
+    pub(crate) initial: (Vec<String>, Vec<String>),
+    /// The transaction types of the policies PHP refused, in its order.
+    pub(crate) excluded: Vec<&'static str>,
+}
+
 /// `GET /differential/revision/edit/<id>/` in the Phabricator style, for
 /// a revision [`crate::revision_edit::editable`] accepted.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the engine's fields, in the order PHP renders them"
-)]
 pub(crate) async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
     (revision, update): (&Revision, Option<(&str, &str)>),
+) -> Result<Response, PageError> {
+    render_with(state, viewer, headers, (revision, update), None).await
+}
+
+/// The form of a post PHP refuses, in the Phabricator style.
+pub(crate) async fn render_submitted<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    revision: &Revision,
+    submitted: Submitted,
+) -> Result<Response, PageError> {
+    render_with(state, viewer, headers, (revision, None), Some(submitted)).await
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the engine's fields, in the order PHP renders them"
+)]
+async fn render_with<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (revision, update): (&Revision, Option<(&str, &str)>),
+    submitted: Option<Submitted>,
 ) -> Result<Response, PageError> {
     let config = state.config();
     let can_manage = crate::favorites::has_application_capability(
@@ -496,16 +532,42 @@ pub(crate) async fn render<S: WebState>(
         None
     };
     let stored = Stored::load(state, revision).await?;
-    let form = Form::of_revision(state, revision, &stored).await?;
+    let (form, bug_id, initial, excluded) = match submitted {
+        Some(submitted) => {
+            // `formatBugID()` of a string, even a missing one.
+            let posted = submitted.form.bug_id.as_deref().unwrap_or_default();
+            let bug_id = Some(crate::revision_edit::format_bug_id(posted));
+            (
+                submitted.form,
+                bug_id,
+                Some(submitted.initial),
+                Some(submitted.excluded),
+            )
+        }
+        None => {
+            let form = Form::of_revision(state, revision, &stored).await?;
+            (form, stored.bug_id.clone(), None, None)
+        }
+    };
+    let is_submitted = excluded.is_some();
+    let excluded = excluded.unwrap_or_default();
+    let (author_initial, repository_initial) =
+        initial.unwrap_or_else(|| (form.author.clone(), form.repository.clone()));
     let view_policy = form.view_policy.clone().unwrap_or_default();
     let edit_policy = form.edit_policy.clone().unwrap_or_default();
-    let policies = Policies::load(
-        state,
-        viewer,
-        &[view_policy.as_str(), edit_policy.as_str()],
-        &RULES,
-    )
-    .await?;
+    let policies = if is_submitted {
+        let stored = [revision.view_policy.as_str(), revision.edit_policy.as_str()];
+        let posted = [view_policy.as_str(), edit_policy.as_str()];
+        Policies::load_submitted(state, viewer, (&stored, &posted), &RULES).await?
+    } else {
+        Policies::load(
+            state,
+            viewer,
+            &[view_policy.as_str(), edit_policy.as_str()],
+            &RULES,
+        )
+        .await?
+    };
     let view_groups = policies.groups("view", &view_policy)?;
     let edit_groups = policies.groups("edit", &edit_policy)?;
     let author = tokens(state, viewer, &form.author).await?;
@@ -598,10 +660,10 @@ pub(crate) async fn render<S: WebState>(
             label: "Title".to_owned(),
             name: "title".to_owned(),
             value: form.title.clone(),
-            required: true,
+            required: !is_submitted,
             caption: None,
         },
-        tokenizer("author", "Author", author, Some(1), form.author.clone()),
+        tokenizer("author", "Author", author, Some(1), author_initial),
         Control::Remarkup {
             label: "Summary".to_owned(),
             name: "summary".to_owned(),
@@ -613,7 +675,7 @@ pub(crate) async fn render<S: WebState>(
             label: "Test Plan".to_owned(),
             name: "testPlan".to_owned(),
             value: form.test_plan.clone().unwrap_or_default(),
-            required: plan_required,
+            required: plan_required && !is_submitted,
             chunk_threshold,
         },
         reviewers,
@@ -622,30 +684,36 @@ pub(crate) async fn render<S: WebState>(
             "Repository",
             repository,
             Some(1),
-            form.repository.clone(),
+            repository_initial,
         ),
-        Control::Policy {
-            label: "Visible To".to_owned(),
-            name: "policy.view".to_owned(),
-            value: view_policy,
-            capability: "view".to_owned(),
-            groups: view_groups,
-            edit_uri: edit_uri.clone(),
-        },
-        Control::Policy {
-            label: "Editable By".to_owned(),
-            name: "policy.edit".to_owned(),
-            value: edit_policy,
-            capability: "edit".to_owned(),
-            groups: edit_groups,
-            edit_uri,
-        },
+        with_error(
+            Control::Policy {
+                label: "Visible To".to_owned(),
+                name: "policy.view".to_owned(),
+                value: view_policy,
+                capability: "view".to_owned(),
+                groups: view_groups,
+                edit_uri: edit_uri.clone(),
+            },
+            excluded.contains(&"core:view-policy").then_some("Invalid"),
+        ),
+        with_error(
+            Control::Policy {
+                label: "Editable By".to_owned(),
+                name: "policy.edit".to_owned(),
+                value: edit_policy,
+                capability: "edit".to_owned(),
+                groups: edit_groups,
+                edit_uri,
+            },
+            excluded.contains(&"core:edit-policy").then_some("Invalid"),
+        ),
         projects,
         subscribers,
         Control::EditText {
             label: "Bugzilla Bug ID".to_owned(),
             name: "differential:bugzilla-bug-id".to_owned(),
-            value: stored.bug_id.clone(),
+            value: bug_id,
             required: false,
             caption: Some("Example: <tt>2345</tt>".to_owned()),
         },
@@ -664,6 +732,17 @@ pub(crate) async fn render<S: WebState>(
         ..Header::new(heading.clone())
     });
     form_box.background = Some("phui-box-white-config".to_owned());
+    form_box.validation_errors = excluded
+        .iter()
+        .map(|kind| {
+            let capability = if *kind == "core:view-policy" {
+                "view"
+            } else {
+                "edit"
+            };
+            crate::web_edit::excluded_policy_message(capability)
+        })
+        .collect();
     let user_name = viewer.user.user_name.clone();
     let csrf = viewer.csrf_token.clone();
     let action = match update {

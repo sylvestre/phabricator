@@ -43,6 +43,7 @@ pub async fn apply(request: &ApiRequest<'_>, mute: bool) -> Result<(), MethodErr
         acting_as: None,
         commit: None,
         reports_no_effect: false,
+        reports_excluded: false,
     };
     let mut plan = super::plan_wanted(request, None, editor, (wanted, false)).await?;
     super::write(request, &mut plan).await

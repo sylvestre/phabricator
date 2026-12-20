@@ -30,7 +30,9 @@
 //!
 //! Left to PHP (`421`, before writing): objects other than revisions,
 //! related commits (`revision.has-commit`, which the Rust editor doesn't
-//! write), workflow (Ajax) requests, invalid CSRF tokens, PHIDs which are
+//! write), workflow (Ajax) requests but the dialog's form posts (answered
+//! in JSON), Quicksand and workflow requests without Ajax, invalid CSRF
+//! tokens of other posts than Ajax ones, PHIDs which are
 //! not revisions the viewer can see (PHP's "Invalid Relationship" dialog
 //! or policy exception), the revision itself, and every edit the editor leaves to PHP, which includes dependency cycles
 //! (PHP's "Circular Dependency" dialog). The selector's results with a
@@ -401,13 +403,24 @@ pub(crate) async fn dialog<S: WebState>(
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let context = (&revision, relationship, &uri);
     if request.is_post() && request.exists("__form__") {
-        web_edit::check_form_post(state, &viewer, &request)?;
+        // The dialog's form, which `JX.Workflow` posts with Ajax from
+        // PHP's pages: answered in JSON.
+        let workflow = crate::workflow::is_workflow(&request);
+        if workflow {
+            crate::workflow::check_post(state, &viewer, &request, true).await?;
+        } else {
+            web_edit::check_form_post(state, &viewer, &request)?;
+        }
         let transaction = transaction(state, &viewer, (&revision, relationship), &request).await?;
         // The controller's editor continues on no effect, as the edit
         // form's does.
         let edit = (revision.id, vec![transaction]);
         web_edit::apply(state, &viewer, edit, Source::EditForm, false).await?;
-        return Ok(request.redirect(state.config(), &format!("/D{}", revision.id)));
+        let done = format!("/D{}", revision.id);
+        if workflow {
+            return crate::workflow::redirect(state, &viewer, &request, Some(&done)).await;
+        }
+        return Ok(request.redirect(state.config(), &done));
     }
     if request.exists("__ajax__") || request.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));

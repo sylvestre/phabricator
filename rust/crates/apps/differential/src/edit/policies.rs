@@ -58,6 +58,9 @@ pub(super) struct Planned {
     pub(super) phid: String,
     pub(super) old: String,
     pub(super) new: String,
+    /// Whether the policy takes the capability away from the actor, which
+    /// PHP refuses: only planned when the editor reports it.
+    pub(super) excludes: bool,
 }
 
 /// The policy of a transaction, as PHP reads a Conduit value.
@@ -189,7 +192,7 @@ pub(super) async fn plan(
             }
         }
         .map_err(MethodError::internal)?;
-        if !keeps {
+        if !keeps && !wanted.reports_excluded {
             return Err(MethodError::Unsupported("policies which exclude the actor"));
         }
         if *kind == Kind::View && has_files_to_scramble(request, revision).await? {
@@ -202,6 +205,7 @@ pub(super) async fn plan(
             phid: super::transaction_phid(),
             old: old.clone(),
             new: new.clone(),
+            excludes: !keeps,
         });
     }
     for edit in &planned {

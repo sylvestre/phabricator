@@ -188,6 +188,21 @@ pub(crate) fn new_dialog(
 /// The object policy of projects: `PhabricatorProjectMembersPolicyRule`.
 const RULES: [(&str, &str, &str); 1] = [("project.members", "Project Members", "fa-users")];
 
+/// A post of the form PHP refused, which it shows again
+/// (`setValidationException()`).
+pub(crate) enum Refused {
+    /// A rename alone: the posted name, marked "Invalid", and the errors.
+    Name { name: String, errors: Vec<String> },
+    /// Policy changes alone, some of which exclude the viewer: the posted
+    /// view, edit and join policies, whether the view and edit ones are
+    /// refused (marked "Invalid"), and the errors.
+    Policies {
+        shown: [String; 3],
+        excluded: [bool; 2],
+        errors: Vec<String>,
+    },
+}
+
 /// `GET /project/edit/<id>/` in the Phabricator style, for a project
 /// [`crate::project_edit`] accepted.
 #[expect(
@@ -199,7 +214,7 @@ pub(crate) async fn render<S: WebState>(
     viewer: &WebUser,
     headers: &HeaderMap,
     project: &Project,
-    refused: Option<(&str, Vec<String>)>,
+    refused: Option<Refused>,
 ) -> Result<Response, PageError> {
     let config = state.config();
     let database = state.database();
@@ -235,32 +250,47 @@ pub(crate) async fn render<S: WebState>(
         .find(|icon| icon.key == project.icon)
         .map(|icon| (icon.icon, icon.label));
     let slugs = web::additional_slugs(database, project).await?;
-    let policies = Policies::load(
-        state,
-        viewer,
-        &[
-            project.view_policy.as_str(),
-            project.edit_policy.as_str(),
-            project.join_policy.as_str(),
-        ],
-        &RULES,
-    )
-    .await?;
+    let stored = [
+        project.view_policy.as_str(),
+        project.edit_policy.as_str(),
+        project.join_policy.as_str(),
+    ];
+    let (policies, shown, refused_policies) = match &refused {
+        Some(Refused::Policies {
+            shown, excluded, ..
+        }) => {
+            let posted = [shown[0].as_str(), shown[1].as_str(), shown[2].as_str()];
+            let policies =
+                Policies::load_submitted(state, viewer, (&stored, &posted), &RULES).await?;
+            (policies, posted, [excluded[0], excluded[1], false])
+        }
+        _ => (
+            Policies::load(state, viewer, &stored, &RULES).await?,
+            stored,
+            [false; 3],
+        ),
+    };
     let mut policy_controls = Vec::new();
     let edit_uri = format!("/policy/edit/object/{}/", project.phid);
-    for (label, name, capability, value) in [
-        ("Visible To", "policy.view", "view", &project.view_policy),
-        ("Editable By", "policy.edit", "edit", &project.edit_policy),
-        ("Joinable By", "policy.join", "join", &project.join_policy),
-    ] {
-        policy_controls.push(Control::Policy {
-            label: label.to_owned(),
-            name: name.to_owned(),
-            value: value.clone(),
-            capability: capability.to_owned(),
-            groups: policies.groups(capability, value)?,
-            edit_uri: edit_uri.clone(),
-        });
+    for ((label, name, capability), (value, invalid)) in [
+        ("Visible To", "policy.view", "view"),
+        ("Editable By", "policy.edit", "edit"),
+        ("Joinable By", "policy.join", "join"),
+    ]
+    .into_iter()
+    .zip(shown.into_iter().zip(refused_policies))
+    {
+        policy_controls.push(crate::phui::edit_page::with_error(
+            Control::Policy {
+                label: label.to_owned(),
+                name: name.to_owned(),
+                value: value.to_owned(),
+                capability: capability.to_owned(),
+                groups: policies.groups(capability, value)?,
+                edit_uri: edit_uri.clone(),
+            },
+            invalid.then_some("Invalid"),
+        ));
     }
     let chunk_threshold = phab_app_files::storage::Engines::from_config(config)
         .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
@@ -287,18 +317,21 @@ pub(crate) async fn render<S: WebState>(
     let name = Control::EditText {
         label: "Name".to_owned(),
         name: "name".to_owned(),
-        value: Some(
-            refused
-                .as_ref()
-                .map_or_else(|| project.name.clone(), |(name, _)| (*name).to_owned()),
-        ),
-        required: true,
+        value: Some(match &refused {
+            Some(Refused::Name { name, .. }) => name.clone(),
+            _ => project.name.clone(),
+        }),
+        // A submitted form has no "Required" markers.
+        required: refused.is_none(),
         caption: None,
     };
     // The name's errors are all `newInvalidError()`s but the missing
     // name's, which edits leave to PHP.
     let (name, errors) = match refused {
-        Some((_, errors)) => (Control::Error(Box::new(name), "Invalid".to_owned()), errors),
+        Some(Refused::Name { errors, .. }) => {
+            (Control::Error(Box::new(name), "Invalid".to_owned()), errors)
+        }
+        Some(Refused::Policies { errors, .. }) => (name, errors),
         None => (name, Vec::new()),
     };
     let mut controls = vec![

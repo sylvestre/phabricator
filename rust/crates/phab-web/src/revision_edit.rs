@@ -77,6 +77,8 @@ use crate::{actions, diff_page};
 
 /// The edit engine (`ENGINECONST`), for the submit cookie.
 const ENGINE_KEY: &str = "differential.revision";
+/// Why the editor leaves policies which exclude the actor to PHP.
+const EXCLUDED: &str = "policies which exclude the actor";
 /// The Bugzilla bug ID's field key, which is its input's name.
 const BUG_ID: &str = "differential:bugzilla-bug-id";
 /// The uplift request's field key.
@@ -414,7 +416,7 @@ fn is_empty_metadata(metadata: Option<&str>) -> bool {
 }
 
 /// `formatBugID()`: `trim(str_replace('#', '', $id))`.
-fn format_bug_id(value: &str) -> String {
+pub(crate) fn format_bug_id(value: &str) -> String {
     value
         .replace('#', "")
         .trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B'])
@@ -764,14 +766,54 @@ async fn respond<S: WebState>(
         return Ok(Page(page).into_response());
     }
     let transactions = transactions(state.config(), (&current, &form), &stored, update.as_ref())?;
-    web_edit::apply(
+    let applied = web_edit::apply(
         state,
         viewer,
-        (revision.id, transactions),
+        (revision.id, transactions.clone()),
         Source::EditForm,
         false,
     )
-    .await?;
+    .await;
+    match applied {
+        // `validatePolicyTransaction()`'s errors: PHP's form again, in
+        // the Phabricator style, nothing written.
+        Err(PageError::Fallback(EXCLUDED))
+            if update.is_none() && Style::from_headers(request.headers()) == Style::Phabricator =>
+        {
+            let excluded = web_edit::excluded_policies(
+                state,
+                viewer,
+                (revision.id, transactions),
+                Source::EditForm,
+            )
+            .await?;
+            if excluded.is_empty() {
+                return Err(PageError::Fallback(EXCLUDED));
+            }
+            let initial = |key: &str| -> Vec<String> {
+                request
+                    .array(&format!("{key}.initial"))
+                    .into_iter()
+                    .map(|(_, value)| value)
+                    .collect()
+            };
+            let submitted = crate::revision_edit_page::Submitted {
+                initial: (initial("author"), initial("repositoryPHID")),
+                form,
+                excluded,
+            };
+            let response = crate::revision_edit_page::render_submitted(
+                state,
+                viewer,
+                request.headers(),
+                &revision,
+                submitted,
+            )
+            .await?;
+            return Ok(crate::style::unwritten(response));
+        }
+        applied => applied?,
+    }
     // `newEditResponse()`.
     let mut request = request;
     request.set_submit_cookie(state.config(), ENGINE_KEY, state.now());

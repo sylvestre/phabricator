@@ -181,6 +181,37 @@ impl Policies {
         Ok(Self { policies })
     }
 
+    /// The policies of the form of a refused post: those of the object
+    /// whose stored policies are `stored`, with the `posted` values it
+    /// doesn't list, which the control adds from their handles
+    /// (`getOptions()`, after the sorted ones): custom policies and
+    /// projects, whose place doesn't depend on that order (a custom policy
+    /// is its group's only option, projects are sorted by name). Other
+    /// values go to PHP.
+    pub(crate) async fn load_submitted<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        (stored, posted): (&[&str], &[&str]),
+        rules: &[(&str, &str, &str)],
+    ) -> Result<Self, PageError> {
+        let policies = Self::load(state, viewer, stored, rules).await?;
+        let mut wanted = stored.to_vec();
+        for value in posted {
+            let listed = policies.policies.iter().any(|policy| policy.phid == *value);
+            if listed || wanted.contains(value) {
+                continue;
+            }
+            match Phid::new(*value).phid_type() {
+                PhidType::POLICY | PhidType::PROJECT => wanted.push(value),
+                _ => return Err(PageError::Fallback("a policy value the form doesn't list")),
+            }
+        }
+        if wanted.len() == stored.len() {
+            return Ok(policies);
+        }
+        Self::load(state, viewer, &wanted, rules).await
+    }
+
     /// `getOptions()` of the control of `capability` whose value is
     /// `value`: the groups, in order, with their options.
     pub(crate) fn groups(

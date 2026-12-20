@@ -49,6 +49,25 @@ const SUBSCRIPTIONS_DIALOG: crate::phui::page::Application = crate::phui::page::
     help: &[],
 };
 
+/// The dialog of `PhabricatorSubscriptionsEditController::buildErrorResponse()`:
+/// `message` (text) with a "Cancel" button to the object's URI.
+pub(crate) fn error_dialog(
+    (title, message): (&str, &'static str),
+    cancel_uri: String,
+) -> crate::phui::views::Dialog {
+    use crate::phui::views::{Dialog, LazyHtml};
+
+    Dialog {
+        title: title.to_owned(),
+        children: Some(LazyHtml(Arc::new(move |_| {
+            crate::diff_html::escape(message)
+        }))),
+        cancel_uri,
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    }
+}
+
 /// `PhabricatorSubscriptionsEditController::buildErrorResponse()`, as a
 /// page: a dialog of `message` (text) with a "Cancel" button to the
 /// object's URI.
@@ -59,17 +78,9 @@ pub(crate) async fn error_dialog_page<S: WebState>(
     (title, message): (&str, &'static str),
     cancel_uri: String,
 ) -> Result<Response, PageError> {
-    use crate::phui::views::{Crumb, Dialog, LazyHtml};
+    use crate::phui::views::Crumb;
 
-    let dialog = Dialog {
-        title: title.to_owned(),
-        children: Some(LazyHtml(Arc::new(move |_| {
-            crate::diff_html::escape(message)
-        }))),
-        cancel_uri,
-        cancel_text: "Cancel".to_owned(),
-        ..Dialog::default()
-    };
+    let dialog = error_dialog((title, message), cancel_uri);
     // The application has no URI: its crumb is a `span`.
     let crumbs = vec![Crumb {
         name: "Subscriptions".to_owned(),
