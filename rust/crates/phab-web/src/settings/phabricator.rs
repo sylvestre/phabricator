@@ -182,6 +182,10 @@ fn saved_notice(resources: &mut Resources) -> String {
 /// goes to PHP: PHP reads the pattern from the viewer's settings cache,
 /// which keeps only the values valid when it was built, so whether PHP
 /// warns depends on that cache.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the panel's form, its controls in PHP's order"
+)]
 fn edit_form(
     resources: &mut Resources,
     viewer: &WebUser,

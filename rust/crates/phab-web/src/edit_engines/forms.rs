@@ -39,7 +39,9 @@ use phab_db::editor::WEB_SOURCE;
 use serde_json::{Value, json};
 
 use super::editor::{self, Change};
-use super::{APPLICATION, ENGINES, Engine, FORM_COLUMNS, Form, fields, load_forms, load_forms_with};
+use super::{
+    APPLICATION, ENGINES, Engine, FORM_COLUMNS, Form, fields, load_forms, load_forms_with,
+};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;

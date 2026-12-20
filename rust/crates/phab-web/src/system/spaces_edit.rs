@@ -395,8 +395,7 @@ fn form_controls(
     let name = Control::EditText {
         label: "Name".to_owned(),
         name: "name".to_owned(),
-        value: (values.space.is_some() || values.refusal.is_some())
-            .then(|| values.name.to_owned()),
+        value: (values.space.is_some() || values.refusal.is_some()).then(|| values.name.to_owned()),
         // `$e_name` is null once posted, but for the name's own error.
         required: values.refusal.is_none(),
         caption: None,
@@ -542,6 +541,10 @@ async fn render_phabricator<S: WebState>(
 }
 
 /// `GET|POST /spaces/edit/<id>/`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP's controller checks and answers in this order, refusals included"
+)]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -610,11 +613,11 @@ pub(crate) async fn edit<S: WebState>(
     // `validatePolicyTransaction()` of the policies which change: the
     // viewer must keep each capability (spaces have no automatic ones);
     // those which don't change are the space's, which the viewer has.
-    let changed = [
+    let new_policies = [
         (view_policy != space.view_policy).then_some(view_policy),
         (edit_policy != space.edit_policy).then_some(edit_policy),
     ];
-    let (name_error, errors) = validation_errors(state, &viewer, name, changed).await?;
+    let (name_error, errors) = validation_errors(state, &viewer, name, new_policies).await?;
     if !errors.is_empty() {
         if Style::from_headers(request.headers()) != Style::Phabricator {
             return Err(PageError::Fallback("posts PHP refuses"));
@@ -826,6 +829,10 @@ async fn insert<S: WebState>(
 
 /// `GET|POST /spaces/create/` (and `/spaces/edit/`): creates a space, the
 /// default one when there is none yet.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP's controller checks and answers in this order, refusals included"
+)]
 pub(crate) async fn create<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,

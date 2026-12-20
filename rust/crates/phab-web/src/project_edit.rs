@@ -514,7 +514,9 @@ async fn watching_ancestor<S: WebState>(
     let parent = storage::load_by_phid(state.database(), std::slice::from_ref(parent))
         .await?
         .pop()
-        .ok_or(PageError::Fallback("subprojects of parents which don't exist"))?;
+        .ok_or(PageError::Fallback(
+            "subprojects of parents which don't exist",
+        ))?;
     let icon = web::set_icons(state.config())
         .and_then(|icons| icons.into_iter().find(|icon| icon.key == parent.icon))
         .ok_or(PageError::Fallback("unusual project icons"))?
@@ -920,6 +922,10 @@ async fn edit_form<S: WebState>(
     clippy::too_many_arguments,
     reason = "the request's parts, as axum hands them"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the edit engine's checks, in PHP's order"
+)]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -1028,9 +1034,9 @@ pub(crate) async fn edit<S: WebState>(
     let api = web_edit::request(state, &context, &viewer, Map::new());
     if let Err(error) = web::apply(&api, project.clone(), changes).await {
         return match phab_conduit::edit::validation_messages(&error) {
-            Some(_) if in_hierarchy => Err(PageError::Fallback(
-                "edit forms of subprojects and parents",
-            )),
+            Some(_) if in_hierarchy => {
+                Err(PageError::Fallback("edit forms of subprojects and parents"))
+            }
             Some(messages) if renames_only && style == Style::Phabricator => {
                 let refused = Some(project_edit_page::Refused::Name {
                     name: posted_name,

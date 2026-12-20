@@ -193,9 +193,10 @@ impl Dialog {
             && (self.errors.is_empty() && self.field.is_none()
                 || !self.errors.is_empty()
                     && self.paragraphs.is_empty()
-                    && self.field.as_ref().is_some_and(|field| {
-                        field.error.is_some() && !field.read_only
-                    }))
+                    && self
+                        .field
+                        .as_ref()
+                        .is_some_and(|field| field.error.is_some() && !field.read_only))
             && self.hisec.is_none()
             && self.after.is_empty()
             && crate::phui::page::unsupported_request(request.uri.query()).is_none();

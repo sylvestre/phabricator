@@ -12,11 +12,13 @@
   {"name": "web: make build plan 1 runnable by viewers", "path": "/harbormaster/plan/behavior/1/runnable/", "fields": {"option": "view"}},
   {"name": "web: set a behavior of build plan 1 to its option (left to PHP: no effect)", "path": "/harbormaster/plan/behavior/1/restartable/", "fields": {"option": "always"}},
   {"name": "web: set a behavior of build plan 1 to an unknown option (left to PHP)", "path": "/harbormaster/plan/behavior/1/arc-land/", "fields": {"option": "sometimes"}},
-  {"name": "web: post a behavior without an option (left to PHP)", "path": "/harbormaster/plan/behavior/1/buildable/", "fields": {}},
+  {"name": "web: post a behavior without an option (PHP saves null)", "path": "/harbormaster/plan/behavior/1/buildable/", "fields": {}},
   {"name": "web: edit an unknown behavior of build plan 1", "path": "/harbormaster/plan/behavior/1/nope/", "fields": {"option": "never"}},
   {"name": "web: run build plan 1 without a buildable (the dialog again)", "path": "/harbormaster/plan/run/1/", "fields": {"buildablePHID": ""}},
   {"name": "web: run build plan 1 on D1 (left to PHP)", "path": "/harbormaster/plan/run/1/", "fields": {"buildablePHID": "D1"}},
   {"name": "web: delete build step 2", "path": "/harbormaster/step/delete/2/", "fields": {"__dialog__": "1"}},
   {"name": "web: delete build step 2 without the dialog (left to PHP)", "path": "/harbormaster/step/delete/2/", "fields": {}},
-  {"name": "web: delete an unknown build step", "path": "/harbormaster/step/delete/99999/", "fields": {"__dialog__": "1"}}
+  {"name": "web: delete an unknown build step", "path": "/harbormaster/step/delete/99999/", "fields": {"__dialog__": "1"}},
+  {"name": "web: open the dialog running build plan 1", "path": "/harbormaster/plan/run/1/", "method": "GET", "fields": {}},
+  {"name": "web: post a behavior of build plan 1 without an option, the behavior set (left to PHP)", "path": "/harbormaster/plan/behavior/1/buildable/", "sql": ["UPDATE phabricator_harbormaster.harbormaster_buildplan SET properties = '{\"behavior.buildable\":\"never\"}' WHERE id = 1"], "fields": {}}
 ]

@@ -678,7 +678,8 @@ async fn flags_are_edited_and_removed() {
     let response = post(
         &test_db,
         "/flag/edit/PHID-USER-bob/",
-        &[("__dialog__", "1"), ("color", "red"), ("note", "")],
+        // Without a color: PHP's `getInt()` default, which Rust leaves to it.
+        &[("__dialog__", "1"), ("note", "")],
     )
     .await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
@@ -708,10 +709,9 @@ async fn flags_are_edited_and_removed() {
 
     let dialog = page(&test_db, "/flag/delete/1/", ALICE).await;
     assert!(dialog.contains("Remove Flag"), "{dialog}");
-    assert_eq!(
-        fallback(&test_db, "/flag/delete/2/", ALICE).await,
-        "flags of other users"
-    );
+    // Other users' flags: PHP's 400.
+    let response = get(&test_db, "/flag/delete/2/", ALICE).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let response = get(&test_db, "/flag/delete/99/", ALICE).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     // The curtain's workflows: the dialog, standalone, and the deletion
@@ -737,9 +737,10 @@ async fn flags_are_edited_and_removed() {
         &[("__quicksand__", "true"), workflow[0], workflow[1]],
     )
     .await;
-    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // Quicksand's dialog: PHP's Ajax answer too.
+    assert_eq!(response.status(), StatusCode::OK);
     let response = post(&test_db, "/flag/delete/2/", &workflow).await;
-    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let response = post(&test_db, "/flag/delete/1/", &workflow).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(

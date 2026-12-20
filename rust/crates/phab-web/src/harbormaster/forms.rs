@@ -1374,8 +1374,41 @@ pub(crate) async fn plan_run<S: WebState>(
         posted = form.str("buildablePHID").map(str::to_owned);
     }
     let title = "Run Build Plan Manually";
-    // The dialog PHP draws (its errors aren't shown: only the field's).
-    let mut resources = dialogs::resources(state, &viewer, &form).await?;
+    if !crate::workflow::is_workflow(&form)
+        && crate::style::Style::from_headers(form.headers()) != crate::style::Style::Phabricator
+    {
+        // Nothing is written.
+        return Ok(crate::style::unwritten(
+            Page(RunPage {
+                shell: Shell::for_user(state.config(), &viewer, title, current(&uri)),
+                id,
+                error,
+                value,
+                action: uri.path().to_owned(),
+                cancel,
+            })
+            .into_response(),
+        ));
+    }
+    let response = run_dialog(state, &viewer, &form, (id, cancel), posted).await?;
+    // Nothing is written.
+    Ok(crate::style::unwritten(response))
+}
+
+/// The dialog of `/harbormaster/plan/run/{id}/` PHP draws, a workflow
+/// answer or a page in the Phabricator style: `posted` is the post's
+/// buildable (which PHP refused), `None` for a get. Its errors aren't
+/// shown, only the field's.
+async fn run_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    form: &LoginRequest,
+    (id, cancel): (i64, String),
+    posted: Option<String>,
+) -> Result<Response, PageError> {
+    let title = "Run Build Plan Manually";
+    let is_post = form.is_post();
+    let mut resources = dialogs::resources(state, viewer, form).await?;
     let text = format!(
         "Enter the name of a commit or revision to run this plan on (for example, `rX123456` \
          or `D123`).\n\nFor more detailed output, you can also run manual builds from the \
@@ -1391,11 +1424,12 @@ pub(crate) async fn plan_run<S: WebState>(
     let field = Control::EditText {
         label: "Buildable Name".to_owned(),
         name: "buildablePHID".to_owned(),
+        // `$e_name` starts as `true`: "Required" until a post's error.
+        required: !is_post,
         value: posted,
-        required: false,
         caption: None,
     };
-    let field = if error.is_some() {
+    let field = if is_post {
         Control::Error(Box::new(field), "Required".to_owned())
     } else {
         field
@@ -1411,29 +1445,17 @@ pub(crate) async fn plan_run<S: WebState>(
             crate::phui::form::layout_view(resources, &user_name, &controls)
         }))),
         submit: Some("Run Plan Manually".to_owned()),
-        ..dialogs::new_dialog(&form, title, cancel.clone())
+        ..dialogs::new_dialog(form, title, cancel)
     };
-    let response = dialogs::answer_in(
+    dialogs::answer_in(
         state,
-        &viewer,
-        &form,
+        viewer,
+        form,
         resources,
         (dialogs::Controller::Plan, &dialog),
-        || {
-            Page(RunPage {
-                shell: Shell::for_user(state.config(), &viewer, title, current(&uri)),
-                id,
-                error,
-                value,
-                action: uri.path().to_owned(),
-                cancel,
-            })
-            .into_response()
-        },
+        || PageError::Fallback("a page without its Phabricator style").into_response(),
     )
-    .await?;
-    // Nothing is written.
-    Ok(crate::style::unwritten(response))
+    .await
 }
 
 /// `GET|POST /harbormaster/step/delete/{id}/`.

@@ -323,7 +323,7 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
         location(&post(&test_db, BOB, &format!("{BASE}/lock/1/"), &locks).await),
         view("1")
     );
-    let unusual = [("locks[0]", "locked")];
+    let unusual = [("locks[1]", "locked")];
     assert_eq!(
         fallback_reason(&post(&test_db, BOB, &format!("{BASE}/lock/1/"), &unusual).await),
         "unusual field locks"

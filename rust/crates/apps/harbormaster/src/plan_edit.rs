@@ -294,8 +294,14 @@ async fn create(request: &ApiRequest<'_>, raw: &[RawTransaction]) -> Result<Valu
         return Err(unsupported("actors who may not create plans"));
     }
     let policies = (policy(DEFAULT_VIEW), policy(DEFAULT_EDIT));
-    let (id, publication) =
-        insert_plan(request, (actor, CONDUIT_SOURCE), &name, policies, (None, &[])).await?;
+    let (id, publication) = insert_plan(
+        request,
+        (actor, CONDUIT_SOURCE),
+        &name,
+        policies,
+        (None, &[]),
+    )
+    .await?;
     Ok(publication.response(id))
 }
 
@@ -483,11 +489,17 @@ async fn insert_plan(
     // `applyExternalEffects()` of the tags: the edges, then their inverses.
     for (seq, tag) in tags.iter().enumerate() {
         let seq = i64::try_from(seq).map_err(MethodError::internal)?;
-        phab_db::editor::insert_edge(&mut *transaction, database, (&phid, TAG_EDGE.0, tag), seq, now)
-            .await?;
+        phab_db::editor::insert_edge(
+            &mut transaction,
+            database,
+            (&phid, TAG_EDGE.0, tag),
+            seq,
+            now,
+        )
+        .await?;
     }
     for tag in tags {
-        phab_db::editor::insert_edge(&mut *transaction, database, (tag, TAG_EDGE.1, &phid), 0, now)
+        phab_db::editor::insert_edge(&mut transaction, database, (tag, TAG_EDGE.1, &phid), 0, now)
             .await?;
     }
     publication
@@ -642,8 +654,11 @@ mod tests {
             json!({"behavior.hold-drafts": "never"})
         );
 
-        let (_, _, errors) =
-            plan_changes(&plan(Map::new()), vec![Change::Behavior(4, Some("x".to_owned()))]).unwrap();
+        let (_, _, errors) = plan_changes(
+            &plan(Map::new()),
+            vec![Change::Behavior(4, Some("x".to_owned()))],
+        )
+        .unwrap();
         assert_eq!(
             errors,
             [
@@ -654,8 +669,11 @@ mod tests {
         // A stored value, valid or not, may be set again.
         let mut stored = Map::new();
         stored.insert("behavior.runnable".to_owned(), json!("x"));
-        let (transactions, _, errors) =
-            plan_changes(&plan(stored), vec![Change::Behavior(4, Some("x".to_owned()))]).unwrap();
+        let (transactions, _, errors) = plan_changes(
+            &plan(stored),
+            vec![Change::Behavior(4, Some("x".to_owned()))],
+        )
+        .unwrap();
         assert_eq!(errors.len(), 0);
         assert_eq!(transactions[0].old, json!("edit"));
     }
