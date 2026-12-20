@@ -639,8 +639,7 @@ pub(crate) async fn edit_uri<S: WebState>(
         web_edit::check_form_post(state, viewer, &request)?;
         // Without `editEngine`, PHP shows the form again, as a get does.
         shown_as_get = !request.bool("editEngine")
-            && crate::style::Style::from_headers(&post.headers)
-                == crate::style::Style::Phabricator;
+            && crate::style::Style::from_headers(&post.headers) == crate::style::Style::Phabricator;
     }
     if request.is_post() && !shown_as_get {
         if !request.bool("editEngine") {

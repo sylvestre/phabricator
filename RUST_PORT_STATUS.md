@@ -6083,3 +6083,61 @@ Verification (fresh copies `fab60`–`fab64` of `/tmp/parity-dumps/cebu-20261216
 - `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -D
   warnings`, `test-nginx-routing.sh` (0 failures); tests with MySQL of `phab-web`,
   `phab-app-differential`, `phab-app-policy`: 656, 230 and 5 passed, 0 failed.
+
+## 2026-12-20: Diffusion forms and inlines, dashboard installs (branch `wip/diffusion-dash`)
+
+Web writes still left to PHP (421 + `X-Phab-Fallback`) in six corpora of the last full run
+(`diffusion-repository-form-pages` 12, `diffusion-inlines` 11, `diffusion-repository-form` 8,
+`diffusion-admin` 5, `dashboard-install` 7 + `-alice` 4, `dashboard-create` 7), now Rust's,
+byte for byte in the Phabricator style:
+
+- **Dashboard install dialogs** (`dashboards/install.rs`, every request of
+  `PhabricatorDashboardInstallController` and its workflows): the workflow menu ("Add Dashboard
+  to Menu", for no workflow or one PHP doesn't know; `/dashboard/install/<id>/` now routed to
+  the handler), the mode menus of `home` and `favorites` (global items disabled for viewers who
+  can't edit the application), their confirmations (gets), the "No Permission" dialog of the
+  global menus, the selection of a project or portal (`pick`, with PHP's errors: none picked,
+  one which doesn't exist or the viewer can't see, one they can't edit; the tokenizer with the
+  selected object's token; PHP titles the portals' selection as the projects') and its
+  confirmation (hidden `confirm` and `target`). The workflows' dialogs have no submit URI, as
+  PHP's `newDialog()`. Dashboards which don't exist get PHP's 404, those the viewer can't see
+  its policy exception. Pages in the Phabricator style, JSON to workflow requests (and the
+  install's redirect as JSON to them); the modern style and Quicksand stay PHP's.
+- **Commit inline editor** (`diffusion/inline_edit.rs`): PHP's exceptions as its Ajax errors
+  (`{"error":{"code":…,"info":…}}`, drawn by the error pages after the CSRF check): saves and
+  cancels without a content state, comments the viewer may not edit ("Inline comment … is not
+  editable.") or which don't exist ("Unable to load inline …", "Failed to load comment …"),
+  done marks the viewer may not make, `hide`/`show` with IDs
+  (`PhutilMethodNotImplementedException`), commits which don't exist ("Invalid commit PHID …!")
+  and paths which don't ("Invalid path ID!"). Replies (`replyToCommentPHID`): the comment
+  replied to is loaded first, whatever the operation (PHP's exception when it doesn't exist),
+  the reply takes its path, side and lines, keeps its PHID and is answered with the "Reply to
+  Inline Comment" editor. `refdelete`'s confirmation follows `isFormPost()` (`__hisec__`, not
+  `__via__`, which PHP ignores).
+- **Repository form** (`diffusion/repository_form.rs`): PHP's 404 for repositories which don't
+  exist; posts without `editEngine` show the form again as a get does (the URI form too,
+  `diffusion/edit.rs`); the validation errors of the Limits, Branches, Staging Area and Text
+  Encoding pages, which the web layer checks before the editor as PHP's transactions do (time
+  limits which aren't digits; unknown encodings, from the list of `mb_list_encodings()` names
+  and aliases of PHP's image, with PHP's `mb_convert_encoding()` message; staging URIs of other
+  protocols; fetch rules with colons; matching functions other than `regexp(...)`), shown with
+  the posted values (lists one rule per line), the box's errors and "Invalid" markers, nothing
+  written; string lists posted as arrays (`fetchRefs[]`) or missing (the empty list); a
+  missing callsign or short name (the empty string, as their transactions read `null`); an
+  empty name ("Repositories must have a name.", "Required") when it is the only error
+  (`repository_edit::form_errors_without_name()`, web only).
+- **Dashboards** (`dashboards/edit.rs`, `panel_type.rs`): icons outside the icon set saved as
+  PHP does (any icon the `varchar(32)` column holds; PHP's form with such an icon after a
+  validation error stays PHP's); the panel type chooser answers PHP's 404 for a context which
+  doesn't exist.
+
+Still PHP's, and why: Mercurial repositories (activation, URIs); edits which need the shared
+`diffusion.repository.edit` / `diffusion.uri.edit` editors to change (also Conduit's, out of
+this branch's scope): ref rules with regular expressions or integers, SSH staging URIs, tags,
+descriptions with mentions or files, several URI validation errors, URIs `PhutilURI` may read
+differently; dashboards and panels with tags, references or mentions, project policies which
+exclude the viewer, and the panel PHP creates before failing on a column the dashboard doesn't
+have; `refdelete`'s confirmation dialog (no `__form__`).
+
+PORT_INVENTORY: the rows of `/dashboard/install/…`, `/diffusion/edit/…`,
+`/diffusion/inline/edit/…` and `/{repo}/uri/edit/…` updated (still partial).

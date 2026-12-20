@@ -375,7 +375,9 @@ async fn respond<S: WebState>(
             .await
             .map_err(project_edit::method_error)?;
         if !others.is_empty() {
-            return Err(PageError::Fallback("empty names with other validation errors"));
+            return Err(PageError::Fallback(
+                "empty names with other validation errors",
+            ));
         }
         let field = |key: &str| request.str(key).unwrap_or_default().to_owned();
         let posted = Posted {
@@ -583,7 +585,9 @@ fn is_unknown_encoding(encoding: &str) -> bool {
         return false;
     }
     let lower = encoding.to_ascii_lowercase();
-    !MB_ENCODINGS.split_ascii_whitespace().any(|known| known == lower)
+    !MB_ENCODINGS
+        .split_ascii_whitespace()
+        .any(|known| known == lower)
 }
 
 /// The validation errors PHP's transactions raise for the values of a page
@@ -664,7 +668,11 @@ fn page_errors(
                     }
                 }
             }
-            (FormPage::Branches, list @ ("permanentRefs" | "trackOnly"), PostedValue::List(rules)) => {
+            (
+                FormPage::Branches,
+                list @ ("permanentRefs" | "trackOnly"),
+                PostedValue::List(rules),
+            ) => {
                 let kind = if list == "permanentRefs" {
                     "repo:autoclose-only"
                 } else {
@@ -1048,4 +1056,35 @@ async fn basics_controls<S: WebState>(
             initial: current,
         },
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_the_encodings_mbstring_refuses() {
+        for known in [
+            "",
+            "UTF-8",
+            "utf8",
+            "Utf-8",
+            "latin1",
+            "ISO-8859-1",
+            "utf-16",
+            "8bit",
+        ] {
+            assert!(!is_unknown_encoding(known), "{known}");
+        }
+        for unknown in [
+            "nonsense",
+            "LATIN-1",
+            "iso_8859-1",
+            "pass",
+            "auto",
+            "UTF-8 ",
+        ] {
+            assert!(is_unknown_encoding(unknown), "{unknown}");
+        }
+    }
 }

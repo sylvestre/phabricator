@@ -47,9 +47,9 @@ use crate::phui::form::{Control, Token};
 use crate::phui::views::{Attribute, Dialog, Icon, LazyHtml, ObjectItem, ObjectList};
 use crate::phui::{Attrs, phutil_tag};
 use crate::profile_menu::{Engine, MenuRef, Owner};
+use crate::project_edit;
 use crate::state::WebState;
 use crate::viewer::WebUser;
-use crate::project_edit;
 
 /// The request parts the routes read.
 type Parts = (Method, Uri, HeaderMap, Bytes);
