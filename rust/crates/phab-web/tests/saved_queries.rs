@@ -642,36 +642,50 @@ async fn primary_searches_save_queries() {
         .await,
         "http://phabricator.test/search/query/advanced/",
     );
-    for (pairs, reason) in [
-        (
-            &[
-                ("query", "u alice"),
-                ("search:primary", "true"),
-                ("search:scope", "all"),
-            ][..],
-            "searches which might be jumps",
-        ),
-        (
-            &[("query", "crash"), ("search:scope", "all")][..],
-            "searches from the search page",
-        ),
-        (
-            &[
-                ("query", "crash"),
-                ("search:primary", "true"),
-                ("search:scope", "mmmmmmmmmmmm"),
-            ][..],
-            "saved queries of another search engine",
-        ),
-        (
-            &[("query", "crash"), ("search:primary", "true")][..],
-            "searches without a scope",
-        ),
+    redirected(
+        &search(&[
+            ("query", "u alice"),
+            ("search:primary", "true"),
+            ("search:scope", "all"),
+        ])
+        .await,
+        "http://phabricator.test/p/alice/",
+    );
+    // The search page's own post saves the query with its form's fields.
+    let response = post(
+        &test_db,
+        "/search/",
+        "alice",
+        &[("query", "crash"), ("search:scope", "all")],
+    )
+    .await;
+    let location = response.headers()[header::LOCATION].to_str().unwrap();
+    let key = location
+        .strip_prefix("http://phabricator.test/search/query/")
+        .and_then(|rest| rest.strip_suffix("/#R"))
+        .unwrap_or_else(|| panic!("{location}"));
+    assert_eq!(
+        saved_queries(&test_db).await.last().unwrap(),
+        &format!(
+            "{key} PhabricatorSearchApplicationSearchEngine {{\"query\":\"crash\",\
+             \"statuses\":[],\"types\":[],\"authorPHIDs\":[],\"ownerPHIDs\":[],\
+             \"subscriberPHIDs\":[],\"projectPHIDs\":[]}} {NOW} {NOW}"
+        )
+    );
+    // A saved query of another engine as scope, an empty scope and a post
+    // without a CSRF token (PHP checks none): redirects, nothing new saved.
+    let saved = saved_queries(&test_db).await.len();
+    for pairs in [
+        &[
+            ("query", "crash"),
+            ("search:primary", "true"),
+            ("search:scope", "mmmmmmmmmmmm"),
+        ][..],
+        &[("query", "crash"), ("search:primary", "true")][..],
     ] {
         let response = post(&test_db, "/search/", "alice", pairs).await;
-        assert_eq!(fallback(&response), Some(reason), "{pairs:?}");
+        assert_eq!(response.status(), StatusCode::FOUND, "{pairs:?}");
     }
-    // Without a CSRF token, PHP saves the query.
     let request = Request::post("/search/")
         .header(header::COOKIE, "phsid=alice-token; phab_ui=rust")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
@@ -679,9 +693,11 @@ async fn primary_searches_save_queries() {
             "__form__=1&query=crash&search%3Aprimary=true&search%3Ascope=all",
         ))
         .unwrap();
-    let response = send(&test_db, request).await;
-    assert_eq!(fallback(&response), Some("invalid CSRF tokens"));
-    assert_eq!(saved_queries(&test_db).await.len(), 5);
+    redirected(
+        &send(&test_db, request).await,
+        &format!("http://phabricator.test/search/query/{all}/#R"),
+    );
+    assert_eq!(saved_queries(&test_db).await.len(), saved);
 }
 
 /// Posts a form like [`post()`], in the Phabricator style.

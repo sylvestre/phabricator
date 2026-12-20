@@ -328,15 +328,26 @@ async fn comment_edits_and_removals() {
         "a removed comment"
     );
 
-    // Left to PHP.
-    for (user, action, key, extra, reason) in [
-        (
-            "bob",
+    // Another user's comment: PHP's policy exception, nothing written.
+    for user in ["bob", "alice"] {
+        let response = post(
+            &test_db,
+            user,
             "edit",
             "carol",
-            vec![("__form__", "1"), ("text", "x")],
-            "comments of other users",
-        ),
+            &[("__form__", "1"), ("text", "x")],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{user}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("You Shall Not Pass"), "{user}: {body}");
+    }
+
+    // Left to PHP.
+    for (user, action, key, extra, reason) in [
         (
             "carol",
             "edit",
@@ -357,13 +368,6 @@ async fn comment_edits_and_removals() {
             "inl",
             vec![("__form__", "1"), ("text", "x")],
             "comments of other transactions",
-        ),
-        (
-            "alice",
-            "edit",
-            "carol",
-            vec![("__form__", "1"), ("text", "x")],
-            "comments of other users",
         ),
         (
             "carol",
