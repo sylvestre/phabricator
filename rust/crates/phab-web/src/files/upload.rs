@@ -373,6 +373,12 @@ async fn upload_phabricator<S: WebState>(
     let mut form_box = ObjectBox::new();
     form_box.header_text = Some("Upload File".to_owned());
     form_box.background = Some("phui-box-white-config".to_owned());
+    // `$e_file`: `true` before a post, the error's text after.
+    let file_error = if errors.is_empty() {
+        REQUIRED
+    } else {
+        "<span class=\"aphront-form-error\">Required</span>"
+    };
     form_box.validation_errors = errors;
     form_box.children = Box::new(move |resources: &mut Resources| {
         // `AphrontFormFileControl` with its error, which takes the first
@@ -385,8 +391,8 @@ async fn upload_phabricator<S: WebState>(
         );
         let file = format!(
             "<div class=\"aphront-form-control grouped aphront-form-file-text\">\
-             <label class=\"aphront-form-label\" for=\"{file_id}\">File{REQUIRED}</label>\
-             {REQUIRED}<div class=\"aphront-form-input\">{input}</div></div>"
+             <label class=\"aphront-form-label\" for=\"{file_id}\">File{file_error}</label>\
+             {file_error}<div class=\"aphront-form-input\">{input}</div></div>"
         );
         let controls = [
             Control::Html(file),

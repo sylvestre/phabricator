@@ -170,8 +170,15 @@ async fn check_view_policy<S: WebState>(
     }) else {
         return Ok(());
     };
+    // PHP saves "public" where the install doesn't allow it, which the
+    // policy filter then reads as "users".
+    let checked = if policy == "public" && !state.config().allow_public() {
+        "users"
+    } else {
+        policy.as_str()
+    };
     let excluded =
-        web_edit::forced_policy_excludes(state, viewer, phab_policy::Capability::VIEW, policy)
+        web_edit::forced_policy_excludes(state, viewer, phab_policy::Capability::VIEW, checked)
             .await?;
     let is_author = file.author_phid.as_ref() == Some(&viewer.user.phid);
     if excluded && !is_author {

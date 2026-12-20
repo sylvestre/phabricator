@@ -1524,8 +1524,7 @@ async fn check_view_data<S: WebState>(
         .map_err(crate::inline_edit::database_error)?;
     let mut ids = Vec::new();
     for row in &rows {
-        let id: Option<i64> = phab_db::sqlx::Row::try_get(row, "revisionID")
-            .map_err(crate::inline_edit::database_error)?;
+        let id = phab_db::rows::opt_int(row, "revisionID")?;
         ids.push(id.ok_or(PageError::Fallback("previews with unusual view data"))?);
     }
     // Both diffs exist (`DifferentialDiffQuery` finds them), and the
