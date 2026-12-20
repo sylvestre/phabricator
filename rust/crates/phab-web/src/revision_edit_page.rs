@@ -494,6 +494,10 @@ pub(crate) struct Submitted {
     pub(crate) initial: (Vec<String>, Vec<String>),
     /// The transaction types of the policies PHP refused, in its order.
     pub(crate) excluded: Vec<&'static str>,
+    /// The other validation errors, in PHP's order.
+    pub(crate) errors: Vec<crate::revision_edit::FormError>,
+    /// The update fields of the form of an update with a diff.
+    pub(crate) update: Option<crate::revision_edit::SubmittedUpdate>,
 }
 
 /// `GET /differential/revision/edit/<id>/` in the Phabricator style, for
@@ -507,15 +511,17 @@ pub(crate) async fn render<S: WebState>(
     render_with(state, viewer, headers, (revision, update), None).await
 }
 
-/// The form of a post PHP refuses, in the Phabricator style.
+/// The form of a post PHP refuses, in the Phabricator style; `path` is
+/// the form's action for an update with a diff.
 pub(crate) async fn render_submitted<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
-    revision: &Revision,
+    (revision, path): (&Revision, Option<&str>),
     submitted: Submitted,
 ) -> Result<Response, PageError> {
-    render_with(state, viewer, headers, (revision, None), Some(submitted)).await
+    let update = path.map(|path| ("", path));
+    render_with(state, viewer, headers, (revision, update), Some(submitted)).await
 }
 
 #[expect(
@@ -543,22 +549,40 @@ async fn render_with<S: WebState>(
         None
     };
     let stored = Stored::load(state, revision).await?;
-    let (form, bug_id, initial, excluded) = if let Some(submitted) = submitted {
-        // `formatBugID()` of a string, even a missing one.
-        let posted = submitted.form.bug_id.as_deref().unwrap_or_default();
-        let bug_id = Some(crate::revision_edit::format_bug_id(posted));
-        (
-            submitted.form,
-            bug_id,
-            Some(submitted.initial),
-            Some(submitted.excluded),
-        )
-    } else {
-        let form = Form::of_revision(state, revision, &stored).await?;
-        (form, stored.bug_id.clone(), None, None)
-    };
+    let (form, bug_id, initial, excluded, errors, submitted_update) =
+        if let Some(submitted) = submitted {
+            // `formatBugID()` of a string, even a missing one.
+            let posted = submitted.form.bug_id.as_deref().unwrap_or_default();
+            let bug_id = Some(crate::revision_edit::format_bug_id(posted));
+            (
+                submitted.form,
+                bug_id,
+                Some(submitted.initial),
+                Some(submitted.excluded),
+                submitted.errors,
+                submitted.update,
+            )
+        } else {
+            let form = Form::of_revision(state, revision, &stored).await?;
+            (form, stored.bug_id.clone(), None, None, Vec::new(), None)
+        };
     let is_submitted = excluded.is_some();
     let excluded = excluded.unwrap_or_default();
+    // `setControlError()`: the short text of the field's error.
+    let field_error = |field: &str| -> Option<&'static str> {
+        let policy = match field {
+            "policy.view" => Some("core:view-policy"),
+            "policy.edit" => Some("core:edit-policy"),
+            _ => None,
+        };
+        if policy.is_some_and(|kind| excluded.contains(&kind)) {
+            return Some("Invalid");
+        }
+        errors
+            .iter()
+            .find(|error| error.field == field)
+            .map(|error| error.short)
+    };
     let (author_initial, repository_initial) =
         initial.unwrap_or_else(|| (form.author.clone(), form.repository.clone()));
     let view_policy = form.view_policy.clone().unwrap_or_default();
@@ -649,19 +673,29 @@ async fn render_with<S: WebState>(
     let mut controls = Vec::new();
     if let Some((diff_phid, _)) = update {
         // The update's fields (`DifferentialRevisionUpdateTransaction`'s
-        // and the comment), then a divider before the edit fields.
+        // and the comment), then a divider before the edit fields. The
+        // handles control doesn't render without a value.
+        let (values, comment) = match &submitted_update {
+            Some(posted) => (posted.values.clone(), posted.comment.clone()),
+            None => (vec![diff_phid.to_owned()], String::new()),
+        };
+        if !values.is_empty() {
+            controls.push(with_error(
+                Control::Handles {
+                    name: "update".to_owned(),
+                    values,
+                },
+                field_error("update"),
+            ));
+        }
         controls.extend([
-            Control::Handles {
-                name: "update".to_owned(),
-                values: vec![diff_phid.to_owned()],
-            },
             Control::Instructions(
                 "<p>Describe the updates you have made to the diff.</p>".to_owned(),
             ),
             Control::Remarkup {
                 label: "Comment".to_owned(),
                 name: "update.comment".to_owned(),
-                value: String::new(),
+                value: comment,
                 required: false,
                 chunk_threshold,
             },
@@ -672,28 +706,37 @@ async fn render_with<S: WebState>(
         ]);
     }
     controls.extend([
-        Control::EditText {
-            label: "Title".to_owned(),
-            name: "title".to_owned(),
-            value: form.title.clone(),
-            required: !is_submitted,
-            caption: None,
-        },
+        with_error(
+            Control::EditText {
+                label: "Title".to_owned(),
+                name: "title".to_owned(),
+                value: form.title.clone(),
+                required: !is_submitted,
+                caption: None,
+            },
+            field_error("title"),
+        ),
         tokenizer("author", "Author", author, Some(1), author_initial),
-        Control::Remarkup {
-            label: "Summary".to_owned(),
-            name: "summary".to_owned(),
-            value: form.summary.clone().unwrap_or_default(),
-            required: false,
-            chunk_threshold,
-        },
-        Control::Remarkup {
-            label: "Test Plan".to_owned(),
-            name: "testPlan".to_owned(),
-            value: form.test_plan.clone().unwrap_or_default(),
-            required: plan_required && !is_submitted,
-            chunk_threshold,
-        },
+        with_error(
+            Control::Remarkup {
+                label: "Summary".to_owned(),
+                name: "summary".to_owned(),
+                value: form.summary.clone().unwrap_or_default(),
+                required: false,
+                chunk_threshold,
+            },
+            field_error("summary"),
+        ),
+        with_error(
+            Control::Remarkup {
+                label: "Test Plan".to_owned(),
+                name: "testPlan".to_owned(),
+                value: form.test_plan.clone().unwrap_or_default(),
+                required: plan_required && !is_submitted,
+                chunk_threshold,
+            },
+            field_error("testPlan"),
+        ),
         reviewers,
         tokenizer(
             "repositoryPHID",
@@ -711,7 +754,7 @@ async fn render_with<S: WebState>(
                 groups: view_groups,
                 edit_uri: edit_uri.clone(),
             },
-            excluded.contains(&"core:view-policy").then_some("Invalid"),
+            field_error("policy.view"),
         ),
         with_error(
             Control::Policy {
@@ -722,7 +765,7 @@ async fn render_with<S: WebState>(
                 groups: edit_groups,
                 edit_uri,
             },
-            excluded.contains(&"core:edit-policy").then_some("Invalid"),
+            field_error("policy.edit"),
         ),
         projects,
         subscribers,
@@ -758,6 +801,7 @@ async fn render_with<S: WebState>(
             };
             crate::web_edit::excluded_policy_message(capability)
         })
+        .chain(errors.iter().map(|error| error.message.clone()))
         .collect();
     let user_name = viewer.user.user_name.clone();
     let csrf = viewer.csrf_token.clone();

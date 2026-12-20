@@ -66,6 +66,9 @@ use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{datasource, revision_edit, system, transactions, web_edit};
 
+/// Why the editor leaves an edit which makes a cycle of dependencies to PHP.
+const CYCLES: &str = "dependency cycles";
+
 /// `PhabricatorSearchDocumentQuery`'s limit in the selector's source.
 const SOURCE_LIMIT: usize = 100;
 
@@ -299,13 +302,22 @@ fn new_list(current: &[String], added: &[String], removed: &[String]) -> Vec<Str
     result
 }
 
-/// The editor's transaction for PHP's form post, or why PHP must answer.
+/// What a post of the dialog's form plans.
+enum Planned {
+    /// The editor's transaction.
+    Edit(Value),
+    /// PHP's "Invalid Relationship" dialog, with its message.
+    Unrelatable(String),
+}
+
+/// The editor's transaction for PHP's form post, PHP's refusal, or why
+/// PHP must answer.
 async fn transaction<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (revision, relationship): (&Revision, Relationship),
     request: &LoginRequest,
-) -> Result<Value, PageError> {
+) -> Result<Planned, PageError> {
     let selected = posted_phids(request.str("phids").unwrap_or_default());
     let initial = revision_edit::str_list(request.str("initialPHIDs").unwrap_or_default());
     let added = minus(&selected, &initial);
@@ -332,7 +344,7 @@ async fn transaction<S: WebState>(
         // PHP loads no object, and its edge transaction has no effect: the
         // editor drops it and saves the revision all the same, as the
         // list unchanged does.
-        return Ok(list(current().await?));
+        return Ok(Planned::Edit(list(current().await?)));
     }
     if !all
         .iter()
@@ -340,9 +352,6 @@ async fn transaction<S: WebState>(
     {
         // "Invalid Relationship", or objects PHP loads with their policy.
         return Err(PageError::Fallback("relationships with other objects"));
-    }
-    if added.iter().any(|phid| phid == revision.phid.as_str()) {
-        return Err(PageError::Fallback("revisions related to themselves"));
     }
     // `setRaisePolicyExceptions(true)`: PHP explains a hidden one.
     let phids: Vec<Phid> = all.iter().map(|phid| Phid::new(phid.as_str())).collect();
@@ -364,10 +373,82 @@ async fn transaction<S: WebState>(
             "revisions the viewer can't see or which don't exist",
         ));
     }
+    // The additions are checked in order, once every object loaded:
+    // revisions the viewer sees can always be related, but not to
+    // themselves.
+    if let Some(phid) = added.iter().find(|phid| *phid == revision.phid.as_str()) {
+        return Ok(Planned::Unrelatable(format!(
+            "You can not create a relationship to object \"{phid}\" because objects can not be \
+             related to themselves."
+        )));
+    }
     // An edge the revision has already, or a removal of one it doesn't
     // have, has no effect: the editor drops it and saves the revision.
     let current = current().await?;
-    Ok(list(new_list(&current, &added, &removed)))
+    Ok(Planned::Edit(list(new_list(&current, &added, &removed))))
+}
+
+/// The cycle PHP's edge editor finds (`PhabricatorEdgeCycleException`)
+/// when the revision's parents become `parents`, if Rust knows it: its
+/// only parent depends only on it, so `detectCycles()` walks there and
+/// back from the revision, the first source of the new edges.
+async fn known_cycle<S: WebState>(
+    state: &S,
+    revision: &Revision,
+    parents: &[String],
+) -> Result<Option<Vec<Phid>>, PageError> {
+    let [parent] = parents else {
+        return Ok(None);
+    };
+    let parent = Phid::new(parent.as_str());
+    let grandparents = edges::load_destination_phids(
+        state.database(),
+        std::slice::from_ref(&parent),
+        &[edges::REVISION_DEPENDS_ON_REVISION],
+        None,
+    )
+    .await?;
+    if grandparents != [revision.phid.clone()] {
+        return Ok(None);
+    }
+    Ok(Some(vec![revision.phid.clone(), parent, revision.phid.clone()]))
+}
+
+/// PHP's dialog of a refused post (`newUnrelatableObjectResponse()`,
+/// `newGraphCycleResponse()`), as a page: its paragraphs (HTML) and the
+/// revision's URI to cancel to. Workflow requests and Rust's own pages
+/// leave it to PHP, for `reason`.
+async fn refusal<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (request, style, workflow): (&LoginRequest, Style, bool),
+    (title, paragraphs, done): (&str, Vec<String>, String),
+    reason: &'static str,
+) -> Result<Response, PageError> {
+    if workflow || style != Style::Phabricator {
+        return Err(PageError::Fallback(reason));
+    }
+    let dialog = crate::phui::views::Dialog {
+        title: title.to_owned(),
+        submit_uri: Some(request.uri.path().to_owned()),
+        paragraphs,
+        cancel_uri: done,
+        cancel_text: "Cancel".to_owned(),
+        ..crate::phui::views::Dialog::default()
+    };
+    let crumbs = vec![crate::phui::views::Crumb {
+        name: "Search".to_owned(),
+        href: Some("/search/".to_owned()),
+        icon: Some(system::search::SEARCH_DIALOG.icon.to_owned()),
+    }];
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        request.headers(),
+        &dialog,
+        (&system::search::SEARCH_DIALOG, crumbs),
+    )
+    .await
 }
 
 /// `GET|POST /search/rel/{relationshipKey}/{sourcePHID}/`.
@@ -411,12 +492,60 @@ pub(crate) async fn dialog<S: WebState>(
         } else {
             web_edit::check_form_post(state, &viewer, &request)?;
         }
-        let transaction = transaction(state, &viewer, (&revision, relationship), &request).await?;
+        let done = format!("/D{}", revision.id);
+        let planned = transaction(state, &viewer, (&revision, relationship), &request).await?;
+        let transaction = match planned {
+            Planned::Edit(transaction) => transaction,
+            Planned::Unrelatable(message) => {
+                let paragraphs = vec![crate::diff_html::escape(&message)];
+                return refusal(
+                    state,
+                    &viewer,
+                    (&request, style, workflow),
+                    ("Invalid Relationship", paragraphs, done),
+                    "revisions related to themselves",
+                )
+                .await;
+            }
+        };
+        let parents: Vec<String> = transaction["value"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
         // The controller's editor continues on no effect, as the edit
         // form's does.
         let edit = (revision.id, vec![transaction]);
-        web_edit::apply(state, &viewer, edit, Source::EditForm, false).await?;
-        let done = format!("/D{}", revision.id);
+        match web_edit::apply(state, &viewer, edit, Source::EditForm, false).await {
+            Err(PageError::Fallback(CYCLES)) if relationship == PARENTS => {
+                let Some(cycle) = known_cycle(state, &revision, &parents).await? else {
+                    return Err(PageError::Fallback(CYCLES));
+                };
+                let handles =
+                    harbormaster::load_handles(state, &Scope::new(state, &viewer), &cycle).await?;
+                let names: Vec<String> = cycle
+                    .iter()
+                    .map(|phid| harbormaster::handle(&handles, phid).full_name.clone())
+                    .collect();
+                let paragraphs = vec![
+                    "You can not create that relationship because it would create a circular \
+                     dependency:"
+                        .to_owned(),
+                    crate::diff_html::escape(&names.join(" \u{2192} ")),
+                ];
+                return refusal(
+                    state,
+                    &viewer,
+                    (&request, style, workflow),
+                    ("Circular Dependency", paragraphs, done),
+                    CYCLES,
+                )
+                .await;
+            }
+            applied => applied?,
+        }
         if workflow {
             return crate::workflow::redirect(state, &viewer, &request, Some(&done)).await;
         }

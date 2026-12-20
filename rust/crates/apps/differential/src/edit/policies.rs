@@ -10,8 +10,12 @@
 //! policy is neither public nor "All Users" (`scrambleFileSecrets()`).
 //!
 //! Ported: global policies, users, projects and custom policies
-//! (`PHID-PLCY`) which exist. Left to PHP: object policies (`obj.*`),
-//! "public" where the install doesn't allow it, policies which don't exist,
+//! (`PHID-PLCY`) which exist. Policies which grant no one the capability
+//! (users, projects or custom policies which don't exist, object policies
+//! which don't apply to revisions) are reported as excluding the actor
+//! when the editor reports those, unless the actor is the author. Left to
+//! PHP: the object policies of subscribers and reviewers, "public" where
+//! the install doesn't allow it, other policies which don't exist,
 //! changes which take the capability away (PHP's validation error), new
 //! view policies of revisions with files to scramble, and edits which also
 //! change the subscribers or reviewers (PHP checks the policy with the new
@@ -71,13 +75,28 @@ pub(super) fn parse(value: &Value) -> Result<String, MethodError> {
     }
 }
 
-/// Whether `policy` is one Rust checks as PHP does.
-async fn check_known(request: &ApiRequest<'_>, policy: &str) -> Result<(), MethodError> {
+/// Object policies whose rules apply to revisions
+/// (`canApplyToObject()`): the subscribers' and Mozilla's reviewers'.
+const OBJECT_POLICIES: [&str; 2] = ["obj.subscriptions.subscribers", "obj.differential.reviewers"];
+
+/// Whether `policy` is one Rust checks as PHP does (`Ok(true)`), or one
+/// which grants no one the capability (`Ok(false)`): a user, project or
+/// custom policy which doesn't exist, or an object policy whose rule
+/// doesn't exist or doesn't apply to revisions, which
+/// `PhabricatorPolicyFilter` rejects for everyone but those with the
+/// automatic capability.
+async fn check_known(request: &ApiRequest<'_>, policy: &str) -> Result<bool, MethodError> {
     let config = &request.context.config;
     match policy {
-        "users" | "admin" | "no-one" => return Ok(()),
-        "public" if config.allow_public() => return Ok(()),
+        "users" | "admin" | "no-one" => return Ok(true),
+        "public" if config.allow_public() => return Ok(true),
         _ => {}
+    }
+    if let Some(key) = policy.strip_prefix("obj.") {
+        if OBJECT_POLICIES.contains(&policy) || key.is_empty() {
+            return Err(MethodError::Unsupported("policies not ported"));
+        }
+        return Ok(false);
     }
     let phid = Phid::new(policy);
     let (database, table, column) = match phid.phid_type() {
@@ -95,10 +114,7 @@ async fn check_known(request: &ApiRequest<'_>, policy: &str) -> Result<(), Metho
         .bind(policy)
         .fetch_optional(database_handle.pool())
         .await?;
-    if found.is_none() {
-        return Err(MethodError::Unsupported("policies which don't exist"));
-    }
-    Ok(())
+    Ok(found.is_some())
 }
 
 /// Whether the revision has attached files whose secrets a new view policy
@@ -159,9 +175,27 @@ pub(super) async fn plan(
             }
             return Err(MethodError::Unsupported(NO_EFFECT));
         }
-        check_known(request, new).await?;
-        let mut forced = revision.clone();
         let context = request.context;
+        if !check_known(request, new).await? {
+            // Only the author keeps the capability, and PHP then saves
+            // the policy: left to PHP.
+            let actor = request.viewer.phid.as_ref();
+            if actor.is_none() || actor == revision.author_phid.as_ref() {
+                return Err(MethodError::Unsupported("policies which don't exist"));
+            }
+            if !wanted.reports_excluded {
+                return Err(MethodError::Unsupported("policies which exclude the actor"));
+            }
+            planned.push(Planned {
+                kind: *kind,
+                phid: super::transaction_phid(),
+                old: old.clone(),
+                new: new.clone(),
+                excludes: true,
+            });
+            continue;
+        }
+        let mut forced = revision.clone();
         let keeps = match kind {
             Kind::View => {
                 forced.view_policy.clone_from(new);

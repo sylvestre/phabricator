@@ -5600,6 +5600,32 @@ fn result(plan: &Plan) -> Value {
     })
 }
 
+/// PHP's error for a summary or test plan (the field labeled `name`) which
+/// reads as fields of a commit message (`validateMessageCorpus()`), even
+/// unchanged; `None` when it doesn't.
+pub fn commit_message_fields_error(
+    config: &phab_core::Config,
+    name: &str,
+    text: &str,
+) -> Result<Option<String>, MethodError> {
+    refusals::corpus_message(config, name, text)
+}
+
+/// `DifferentialRevisionUpdateTransaction::validateTransactions()` of an
+/// update of `revision` with the diff `phid` (empty when the form posted
+/// none): PHP's error, `None` when the update is valid. A diff the actor
+/// can't see and no revision has is PHP's policy exception (an error).
+pub async fn update_error(
+    request: &ApiRequest<'_>,
+    revision: &Revision,
+    phid: &str,
+) -> Result<Option<String>, MethodError> {
+    if phid.is_empty() {
+        return Ok(Some("Specified diff (\"\") does not exist.".to_owned()));
+    }
+    refusals::update_error(request, revision, phid).await
+}
+
 /// Whether `text` reads as fields of a commit message, which PHP refuses
 /// in a summary or a test plan (`validateMessageCorpus()`), even unchanged.
 pub fn names_commit_message_fields(

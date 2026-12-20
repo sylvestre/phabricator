@@ -592,6 +592,20 @@ def same_pages(answer_a, answer_b):
     return answer_a[2] == answer_b[2]
 
 
+def save_page(side, scenario, result):
+    """With `WEB_PARITY_SAVE_PAGES` set to a directory, writes each side's
+    answer there (its status and Location, then its page as compared), to
+    study the pages of the scenarios Rust leaves to PHP or draws
+    differently."""
+    directory = os.environ.get("WEB_PARITY_SAVE_PAGES")
+    if not directory or result is None:
+        return
+    os.makedirs(directory, exist_ok=True)
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", scenario["name"]).strip("-")[:100]
+    with open(os.path.join(directory, f"{slug}.{side}.html"), "w") as out:
+        out.write(f"{result[0]} {result[1]}\n{result[2]}")
+
+
 def run_side(side, scenario, phsid, token, state):
     state.begin()
     started = int(time.time())
@@ -600,6 +614,7 @@ def run_side(side, scenario, phsid, token, state):
                f"{WP.MYSQL} 2>/dev/null"], stdin=expand(statement).encode())
     result = post(side, scenario, phsid, token)
     finished = int(time.time())
+    save_page(side, scenario, result)
     found = state.finish(result is not None)
     if result is None:
         return None

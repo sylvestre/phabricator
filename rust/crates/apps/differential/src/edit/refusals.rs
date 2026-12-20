@@ -444,7 +444,7 @@ async fn reviewer_errors(
 /// `DifferentialRevisionUpdateTransaction::validateTransactions()` of the
 /// diff `phid`, whose query raises the policy exception of a diff the
 /// actor can't see.
-async fn update_error(
+pub(super) async fn update_error(
     request: &ApiRequest<'_>,
     revision: &Revision,
     phid: &str,
@@ -487,14 +487,23 @@ fn corpus_error(
     field: TextField,
     text: &str,
 ) -> Result<Option<String>, MethodError> {
-    let keys = crate::commit_message::parse::named_field_keys(&request.context.config, text)?;
-    if keys.is_empty() {
-        return Ok(None);
-    }
     let name = match field {
         TextField::Summary => "Summary",
         TextField::TestPlan => "Test Plan",
     };
+    corpus_message(&request.context.config, name, text)
+}
+
+/// [`corpus_error()`] of the field labeled `name`.
+pub(super) fn corpus_message(
+    config: &phab_core::Config,
+    name: &str,
+    text: &str,
+) -> Result<Option<String>, MethodError> {
+    let keys = crate::commit_message::parse::named_field_keys(config, text)?;
+    if keys.is_empty() {
+        return Ok(None);
+    }
     Ok(Some(format!(
         "The value you have entered in \"{name}\" can not be parsed unambiguously when rendered \
          in a commit message. Edit the message so that keywords like \"Summary:\" and \"Test \
