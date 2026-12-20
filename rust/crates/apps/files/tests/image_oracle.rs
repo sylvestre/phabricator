@@ -41,9 +41,9 @@ fn rust_measures_what_gd_measures() {
     // Every file GD decodes but those Rust leaves to PHP: PNG files with
     // broken ancillary chunks (but text chunks with CRC errors), extra
     // data, palettes out of place or too large, GIF files without colors
-    // or pixels, or with stray bytes, progressive, arithmetic, CMYK and
-    // odd JPEG files, and images too large.
-    assert_eq!(measured, 149, "files measured");
+    // or pixels, or with stray bytes, arithmetic, CMYK and odd JPEG files,
+    // and images too large.
+    assert_eq!(measured, 152, "files measured");
 }
 
 /// Whether a word is a size, like `10x7`.

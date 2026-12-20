@@ -13,8 +13,9 @@
 //! skipped), and GIF files whose blocks are well formed up to the
 //! first image, which is confined to the screen and starts with a pixel
 //! (GD's reader keeps its first image, and refuses it without a color),
-//! and baseline JPEG files whose markers libjpeg reads without an error
-//! (its warnings, about the compressed data, don't stop GD), small enough
+//! and baseline and progressive JPEG files whose markers libjpeg reads
+//! without an error, with a progression it doesn't warn about (its
+//! warnings about the compressed data don't stop GD), small enough
 //! for PHP's memory. For those, GD's image is the header's
 //! size. Anything else is `None`, and the caller leaves the upload to PHP.
 //! `tests/oracle/images.php` checks this against PHP's GD.
@@ -187,6 +188,13 @@ fn jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
                 }
                 frame = Some(parse_frame(body)?);
             }
+            0xc2 => {
+                if frame.is_some() {
+                    return None;
+                }
+                let frame = parse_frame(body)?;
+                return progressive_dimensions(&frame, rest, quantization, huffman);
+            }
             0xda => {
                 let Frame {
                     width,
@@ -338,6 +346,145 @@ fn check_scan(
     }
     let spectral = &rest[2 * components.len()..];
     (blocks <= 10 && spectral == [0, 63, 0]).then_some(())
+}
+
+/// The dimensions of a progressive JPEG file (`SOF2`) whose segments after
+/// the frame are scans, tables and application data up to `EOI`: each
+/// scan as `get_sos()` and `start_pass_phuff_decoder()` check it (its
+/// components in the frame's order, defined tables, a valid spectral
+/// selection and successive approximation), without the progression
+/// libjpeg warns about (a coefficient refined before its first scan,
+/// AC before DC), every component's DC coefficients sent; its entropy
+/// data only stuffed bytes and restart markers. libjpeg keeps every
+/// coefficient (2 bytes each) until the end, on top of GD's image.
+fn progressive_dimensions(
+    frame: &Frame,
+    mut rest: &[u8],
+    mut quantization: [bool; 4],
+    mut huffman: [[bool; 4]; 2],
+) -> Option<(u32, u32)> {
+    let pixels = u64::from(frame.width) * u64::from(frame.height);
+    let components = frame.components.len();
+    if pixels * (4 + 2 * components as u64) > MAX_DECODE_BYTES {
+        return None;
+    }
+    // The last successive approximation bit of each coefficient, or none.
+    let mut bits = vec![[-1i32; 64]; components];
+    loop {
+        let [0xff, marker, ..] = *rest else {
+            return None;
+        };
+        if marker == 0xd9 {
+            return bits
+                .iter()
+                .all(|coefficients| coefficients[0] >= 0)
+                .then_some((u32::from(frame.width), u32::from(frame.height)));
+        }
+        let [_, _, high, low, ..] = *rest else {
+            return None;
+        };
+        let length = usize::from(u16::from_be_bytes([high, low]));
+        if length < 2 || rest.len() < 2 + length {
+            return None;
+        }
+        let body = &rest[4..2 + length];
+        rest = &rest[2 + length..];
+        match marker {
+            0xe0..=0xef | 0xfe => {}
+            0xdb => check_quantization(body, &mut quantization)?,
+            0xc4 => check_huffman(body, &mut huffman)?,
+            0xdd => {
+                if body.len() != 2 {
+                    return None;
+                }
+            }
+            0xda => {
+                check_progressive_scan(body, &frame.components, (quantization, huffman), &mut bits)?;
+                rest = skip_entropy_data(rest)?;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// `get_sos()` and `start_pass_phuff_decoder()` of a progressive scan, with
+/// the progression it records in `bits` (per component of the frame).
+fn check_progressive_scan(
+    body: &[u8],
+    components: &[(u8, u8, u8)],
+    (quantization, huffman): ([bool; 4], [[bool; 4]; 2]),
+    bits: &mut [[i32; 64]],
+) -> Option<()> {
+    let (&count, rest) = body.split_first()?;
+    let count = usize::from(count);
+    if !(1..=4).contains(&count) || rest.len() != 2 * count + 3 {
+        return None;
+    }
+    let (selectors, spectral) = rest.split_at(2 * count);
+    let (start, end, high, low) = (
+        usize::from(spectral[0]),
+        usize::from(spectral[1]),
+        i32::from(spectral[2] >> 4),
+        i32::from(spectral[2] & 0x0f),
+    );
+    let dc = start == 0;
+    if (dc && end != 0) || (!dc && (start > end || end > 63 || count != 1)) {
+        return None;
+    }
+    if (high != 0 && low != high - 1) || low > 13 {
+        return None;
+    }
+    let mut previous = None;
+    let mut blocks = 0;
+    for selector in selectors.chunks(2) {
+        let index = components.iter().position(|(id, ..)| *id == selector[0])?;
+        // In the frame's order, each once.
+        if previous.is_some_and(|previous| index <= previous) {
+            return None;
+        }
+        previous = Some(index);
+        let (_, sampling, table) = components[index];
+        let (dc_table, ac_table) = (
+            usize::from(selector[1] >> 4),
+            usize::from(selector[1] & 0x0f),
+        );
+        if dc_table > 3 || ac_table > 3 || !quantization[usize::from(table)] {
+            return None;
+        }
+        // DC first scans decode with a DC table, AC scans with an AC one.
+        if (dc && high == 0 && !huffman[0][dc_table]) || (!dc && !huffman[1][ac_table]) {
+            return None;
+        }
+        blocks += u32::from(if count == 1 { 1 } else { sampling });
+        let coefficients = &mut bits[index];
+        if !dc && coefficients[0] < 0 {
+            return None;
+        }
+        for coefficient in &mut coefficients[start..=end] {
+            if high != (*coefficient).max(0) || (high == 0 && *coefficient >= 0) {
+                return None;
+            }
+            *coefficient = low;
+        }
+    }
+    (blocks <= 10).then_some(())
+}
+
+/// The data after a scan's compressed data, which may hold only stuffed
+/// bytes and restart markers: from the next other marker.
+fn skip_entropy_data(data: &[u8]) -> Option<&[u8]> {
+    let mut index = 0;
+    while index + 1 < data.len() {
+        if data[index] == 0xff {
+            match data[index + 1] {
+                0x00 | 0xd0..=0xd7 => index += 2,
+                _ => return Some(&data[index..]),
+            }
+        } else {
+            index += 1;
+        }
+    }
+    None
 }
 
 /// Whether the compressed data runs to `EOI`, with only stuffed bytes and
