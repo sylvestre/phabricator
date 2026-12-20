@@ -447,7 +447,12 @@ async fn creating_users_and_application_policies_render_in_the_phabricator_style
         &["Edit Policies: Herald", "Save Policies"],
     )
     .await;
-    let response = get(&test_db, "/applications/edit/PhabricatorNoSuchApplication/", ROOT).await;
+    let response = get(
+        &test_db,
+        "/applications/edit/PhabricatorNoSuchApplication/",
+        ROOT,
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = get(
         &test_db,

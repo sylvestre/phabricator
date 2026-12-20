@@ -306,6 +306,7 @@ fn auth_admin_routes<S: WebState>() -> Router<Arc<S>> {
 }
 
 /// The routes of these pages.
+#[expect(clippy::too_many_lines, reason = "one route per PHP route")]
 pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
     Router::new()
         .merge(token_routes())

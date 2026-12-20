@@ -91,10 +91,7 @@ async fn is_form_post<S: WebState>(
 }
 
 /// Whether the viewer has "Can Create (Standard) Users".
-async fn can_create_standard<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-) -> Result<bool, PageError> {
+async fn can_create_standard<S: WebState>(state: &S, viewer: &WebUser) -> Result<bool, PageError> {
     crate::favorites::has_application_capability(
         state,
         &viewer.user.viewer(),
@@ -249,7 +246,10 @@ pub(crate) async fn create<S: WebState>(
     ));
     let title = "Create New User";
     if style != Style::Phabricator {
-        let current = request.uri.path_and_query().map_or("/", |path| path.as_str());
+        let current = request
+            .uri
+            .path_and_query()
+            .map_or("/", |path| path.as_str());
         return Ok(crate::response::Page(ModernCreatePage {
             shell: crate::shell::Shell::for_user(state.config(), &viewer, title, current),
             types: types
@@ -379,7 +379,9 @@ impl Marker {
 /// `GET|POST /people/new/<type>/`.
 #[expect(
     clippy::too_many_lines,
-    reason = "PHP's controller in one method, whose order the checks follow"
+    clippy::too_many_arguments,
+    reason = "PHP's controller in one method, whose order the checks follow, on the request's \
+              parts as axum hands them"
 )]
 pub(crate) async fn new_user<S: WebState>(
     State(state): State<Arc<S>>,
@@ -525,7 +527,10 @@ pub(crate) async fn new_user<S: WebState>(
 
     let title = kind.title();
     if style != Style::Phabricator {
-        let current = request.uri.path_and_query().map_or("/", |path| path.as_str());
+        let current = request
+            .uri
+            .path_and_query()
+            .map_or("/", |path| path.as_str());
         return Ok(crate::response::Page(ModernNewPage {
             shell: crate::shell::Shell::for_user(state.config(), &viewer, title, current),
             title,

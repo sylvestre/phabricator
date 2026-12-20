@@ -223,7 +223,14 @@ pub async fn create_by_admin(
             .execute(&mut *connection)
             .await?;
         let names = (new_user.username.as_str(), new_user.real_name.as_str());
-        index_user(connection, database, (user.id, user.phid.as_str()), names, now).await?;
+        index_user(
+            connection,
+            database,
+            (user.id, user.phid.as_str()),
+            names,
+            now,
+        )
+        .await?;
         match role {
             Role::Bot => user.is_system_agent = true,
             Role::MailingList => user.is_mailing_list = true,

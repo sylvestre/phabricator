@@ -8,11 +8,11 @@ use crate::state::WebState;
 use crate::{
     actions, assets, changeset_view, comment_edit, dashboards, datasource, diff_create, diff_page,
     diffusion, edit_engines, feed, files, flags, harbormaster, herald, hovercard, inline_edit,
-    login, mute, notification_panel, notifications, opt_in, people, people_admin, people_lists,
-    people_create, people_logs, policy_edit, preview, profile_menu, project_edit, project_manage, project_members,
-    projects, queue, relationships, review_helper, revision, revision_edit, revision_pages,
-    saved_queries, settings, style, subscriptions, timeline_ajax, transactions, typeahead,
-    web_edit,
+    login, mute, notification_panel, notifications, opt_in, people, people_admin, people_create,
+    people_lists, people_logs, policy_edit, preview, profile_menu, project_edit, project_manage,
+    project_members, projects, queue, relationships, review_helper, revision, revision_edit,
+    revision_pages, saved_queries, settings, style, subscriptions, timeline_ajax, transactions,
+    typeahead, web_edit,
 };
 
 /// The login, registration and account linking pages (W7).

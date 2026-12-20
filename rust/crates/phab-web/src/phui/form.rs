@@ -385,9 +385,7 @@ impl Control {
             Self::Required(inner)
             | Self::Error(inner, _)
             | Self::WithId(inner, _)
-            | Self::Captioned(inner, _) => {
-                inner.custom_class()
-            }
+            | Self::Captioned(inner, _) => inner.custom_class(),
             Self::Text { .. } | Self::EditText { .. } => "aphront-form-control-text",
             Self::Tokenizer { .. } | Self::SourceTokenizer { .. } | Self::EditTokenizer { .. } => {
                 "aphront-form-control-tokenizer"
@@ -449,9 +447,7 @@ impl Control {
             Self::Required(inner)
             | Self::Error(inner, _)
             | Self::WithId(inner, _)
-            | Self::Captioned(inner, _) => {
-                inner.input(resources, id, user_name)
-            }
+            | Self::Captioned(inner, _) => inner.input(resources, id, user_name),
             Self::File { name, .. } => phutil_tag(
                 "input",
                 &Attrs::new().with("type", "file").with("name", name),

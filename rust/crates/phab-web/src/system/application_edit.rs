@@ -29,10 +29,10 @@ use super::phabricator_lists::{APPLICATION_ENGINE, APPLICATIONS, APPLICATIONS_DI
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::error_pages::Controller;
+use crate::phui::Resources;
 use crate::phui::form::{self, Control, PolicyChoice};
 use crate::phui::page::{self, Chrome};
 use crate::phui::views::{Crumb, Header, ObjectBox};
-use crate::phui::Resources;
 use crate::policy_control::Policies;
 use crate::state::WebState;
 use crate::style::Style;
@@ -300,6 +300,10 @@ fn group_name(kind: &str) -> &'static str {
 }
 
 /// `GET /applications/edit/<class>/`; posts go to PHP.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP's controller in one method: the checks, the form and both styles' pages"
+)]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
