@@ -6327,8 +6327,8 @@ manually (buildables, builds and their messages), API tokens of other users and 
 workflows, revision form defaults (every field of the engine), preambles which reference
 objects, locks keyed out of order.
 
-13 new scenarios (GET forms and dialogs, the run dialog, ancestor-watch and silence posts,
-lists of locks, a set behavior) and the renamed ones now Rust's.
+7 new scenarios (the GET of the join rejection, the space form and the run dialog, a silence
+post without `__dialog__`, two lists of locks, a set behavior) and the renamed ones now Rust's.
 
 Verification (fresh copy `fab60` of `/tmp/parity-dumps/cebu-20261216.sql`, d2f55f3a74):
 
