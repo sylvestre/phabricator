@@ -285,6 +285,8 @@ pub(crate) enum Control {
     Html(String),
     /// A control marked "Required" (`setError(true)`).
     Required(Box<Self>),
+    /// A control with a caption (`setCaption()`): HTML.
+    Captioned(Box<Self>, String),
     /// A control with an error (`setError($message)`), like the short
     /// message of a validation error (`setControlError()`): text.
     Error(Box<Self>, String),
@@ -344,7 +346,10 @@ impl CheckboxLabel {
 impl Control {
     fn label(&self) -> Option<&str> {
         match self {
-            Self::Required(inner) | Self::Error(inner, _) | Self::WithId(inner, _) => inner.label(),
+            Self::Required(inner)
+            | Self::Error(inner, _)
+            | Self::WithId(inner, _)
+            | Self::Captioned(inner, _) => inner.label(),
             Self::Text { label, .. }
             | Self::EditText { label, .. }
             | Self::EditTokenizer { label, .. }
@@ -377,7 +382,10 @@ impl Control {
 
     fn custom_class(&self) -> &'static str {
         match self {
-            Self::Required(inner) | Self::Error(inner, _) | Self::WithId(inner, _) => {
+            Self::Required(inner)
+            | Self::Error(inner, _)
+            | Self::WithId(inner, _)
+            | Self::Captioned(inner, _) => {
                 inner.custom_class()
             }
             Self::Text { .. } | Self::EditText { .. } => "aphront-form-control-text",
@@ -410,7 +418,7 @@ impl Control {
     /// Whether the control shows "Required" (`setError(true)`).
     fn required(&self) -> bool {
         match self {
-            Self::WithId(inner, _) => inner.required(),
+            Self::WithId(inner, _) | Self::Captioned(inner, _) => inner.required(),
             _ => matches!(
                 self,
                 Self::EditText { required: true, .. }
@@ -424,6 +432,7 @@ impl Control {
     fn caption(&self) -> Option<&str> {
         match self {
             Self::EditText { caption, .. } => caption.as_deref(),
+            Self::Captioned(_, caption) => Some(caption),
             Self::Required(inner) | Self::Error(inner, _) | Self::WithId(inner, _) => {
                 inner.caption()
             }
@@ -437,7 +446,10 @@ impl Control {
     )]
     fn input(&self, resources: &mut Resources, id: &str, user_name: &str) -> String {
         match self {
-            Self::Required(inner) | Self::Error(inner, _) | Self::WithId(inner, _) => {
+            Self::Required(inner)
+            | Self::Error(inner, _)
+            | Self::WithId(inner, _)
+            | Self::Captioned(inner, _) => {
                 inner.input(resources, id, user_name)
             }
             Self::File { name, .. } => phutil_tag(
@@ -1023,7 +1035,9 @@ impl Control {
     fn preset_id(&self) -> Option<&str> {
         match self {
             Self::WithId(_, id) => Some(id),
-            Self::Required(inner) | Self::Error(inner, _) => inner.preset_id(),
+            Self::Required(inner) | Self::Error(inner, _) | Self::Captioned(inner, _) => {
+                inner.preset_id()
+            }
             _ => None,
         }
     }

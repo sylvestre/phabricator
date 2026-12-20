@@ -704,6 +704,23 @@ AUTH_PAGES = [
     "/auth/message/edit/?messageKey=auth.welcome",
 ]
 
+# Routes not ported before (2026-12-20, `wip/unported-routes`): the
+# application policy forms (templates of revisions, repositories, projects,
+# files, build plans and spaces; required applications whose view policy
+# is static; Differential's custom policy) and the configuration panels,
+# which answer 404; alice gets PHP's policy exceptions.
+UNPORTED_ROUTE_PAGES = [
+    f"/applications/edit/Phabricator{name}Application/" for name in (
+        "Differential", "Diffusion", "Project", "Harbormaster", "Files", "Spaces", "Herald",
+        "People", "Auth", "Applications", "Conduit", "NoSuch")] + [
+    "/applications/panel/PhabricatorFilesApplication/storage/",
+    "/applications/panel/PhabricatorSearchApplication/search/",
+    "/applications/panel/PhabricatorSearchApplication/search/x/y/",
+    "/applications/panel/PhabricatorFilesApplication/search/",
+    "/applications/panel/PhabricatorDifferentialApplication/storage/",
+    "/applications/panel/PhabricatorNoSuchApplication/storage/",
+]
+
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
     "/differential/query/action-with-needs-changes/",
@@ -741,7 +758,8 @@ PHABRICATOR_PAGES = [
      + LATER_SURVEY_PAGES
      + HERALD_EDIT_ALICE_PAGES
      + SMALL_APP_PAGES
-     + WEBHOOK_PAGES + SPACE_EDIT_PAGES + MAIL_PAGES + AUTH_PAGES)
+     + WEBHOOK_PAGES + SPACE_EDIT_PAGES + MAIL_PAGES + AUTH_PAGES
+     + UNPORTED_ROUTE_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
