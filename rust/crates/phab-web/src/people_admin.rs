@@ -792,17 +792,20 @@ async fn rename_user<S: WebState>(
         if new == user.user_name() {
             // No effect, which passes the validation: the editor's
             // exception, which PHP doesn't handle.
-            return Err(PageError::Unhandled(Box::new(crate::error_pages::Unhandled {
-                class: "PhabricatorApplicationTransactionNoEffectException",
-                message: "Transactions have no effect:\n  - Transaction (of type \"user.rename\") \
+            return Err(PageError::Unhandled(Box::new(
+                crate::error_pages::Unhandled {
+                    class: "PhabricatorApplicationTransactionNoEffectException",
+                    message:
+                        "Transactions have no effect:\n  - Transaction (of type \"user.rename\") \
                           has no effect."
-                    .to_owned(),
-                controller: crate::error_pages::Controller::new(
-                    &crate::people_search::PEOPLE_DIALOG,
-                    "/people/",
-                ),
-                node_ids: 0,
-            })));
+                            .to_owned(),
+                    controller: crate::error_pages::Controller::new(
+                        &crate::people_search::PEOPLE_DIALOG,
+                        "/people/",
+                    ),
+                    node_ids: 0,
+                },
+            )));
         }
         match plan(state, viewer, user.clone(), Edit::Rename(new.clone())).await? {
             Ok(plan) => {
@@ -1023,7 +1026,11 @@ fn welcome_body(
 /// the recipient, without its final newlines. Messages which mention or
 /// reference objects (which depend on what the recipient may see) are
 /// left to PHP.
-fn welcome_text(config: &phab_core::Config, base_uri: &str, text: &str) -> Result<String, PageError> {
+fn welcome_text(
+    config: &phab_core::Config,
+    base_uri: &str,
+    text: &str,
+) -> Result<String, PageError> {
     let engine = phab_remarkup::phabricator::engine(phab_remarkup::Config {
         uri_base: Some(base_uri.to_owned()),
         ..phab_app_differential::markup::engine_config(config)
@@ -1458,12 +1465,14 @@ pub(crate) async fn picture<S: WebState>(
         // A file which doesn't exist: PHP calls `isTransformableImage()`
         // on the null its query gives.
         Some(phid) if !phid.is_empty() && !file_exists(state, phid).await? => {
-            return Err(PageError::Unhandled(Box::new(crate::error_pages::Unhandled {
-                class: "Error",
-                message: "Call to a member function isTransformableImage() on null".to_owned(),
-                controller: profile_controller(&user.user_name),
-                node_ids: 0,
-            })));
+            return Err(PageError::Unhandled(Box::new(
+                crate::error_pages::Unhandled {
+                    class: "Error",
+                    message: "Call to a member function isTransformableImage() on null".to_owned(),
+                    controller: profile_controller(&user.user_name),
+                    node_ids: 0,
+                },
+            )));
         }
         _ => return Err(PageError::Fallback("profile pictures (image transforms)")),
     }

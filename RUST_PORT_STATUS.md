@@ -6279,3 +6279,68 @@ Verification (fresh copy `fab61` of `/tmp/parity-dumps/cebu-20261216.sql`, a9165
   changes: the shared test MySQL crashed when the disk filled up and doesn't finish its
   recovery. Before that, `diff_create`, `relationships`, `saved_queries` and the new
   Phabricator-style test in `styles.rs` passed.
+
+## 2026-12-20: People admin, Herald webhooks and test console, search, previews and files (branch `wip/people-herald`)
+
+Writes left to PHP (421 + `X-Phab-Fallback`) in seven corpora of the last full run
+(`/tmp/parity-run-tip10`: `people-admin` 9, `previews` 9, `search-primary-alice` 8,
+`herald-webhook-forms` 8, `web-writes/files` 7, `herald-transactions` 5, `herald-webhooks` 3,
+`writes/files` 2), now mostly Rust's:
+
+- **People admin** (`people_admin.rs`, `apps/people/src/editor.rs`, `phab-auth/src/user.rs`):
+  a rename to the same name and `/people/editprofile/` posted without `user:blurb` (PHP's
+  500 pages, Phabricator style); PHP's policy exception for another user's picture and its
+  500 page for a picture file which doesn't exist; real names with letters other than ASCII
+  whose lowercase `mbstring` gives as Rust does (`is_tokenizable()`, also for `user.edit`);
+  the welcome mail with a custom or configured default message (remarkup rendered as text).
+- **Herald webhooks** (`herald/webhook_edit.rs`, `webhook_view.rs`, `apps/herald/src/webhook.rs`,
+  `apps/harbormaster/src/engine/http.rs`): the edit form's validation errors drawn as PHP's page
+  (name, status, URIs `requireValidRemoteURIForFetch()` refuses for IPv4 literals, policies
+  which exclude the actor); posts without `__form__`; creations (`herald.webhooks`, a random
+  `hmacKey`, the transactions). Test requests about a revision, with its transaction PHIDs keyed
+  by ID as PHP sends them (also for the webhook itself).
+- **Herald test console** (`herald/test_console.rs`, `phui/form.rs`): the posts which draw the
+  form again in the Phabricator style: the event form, "Required" and "Invalid", commit names
+  whose callsign has no repository; radio controls with captions.
+- **Comment edits** (`comment_edit.rs`): "You Shall Not Pass: Unknown Object (Transaction)" for
+  another user's comment.
+- **Header search** (`system/search.rs`): the jumps `u`, `p`, `u <name>` and `p <project>`;
+  commit hashes without a commit and D monograms the viewer can't see go to the fulltext search;
+  the search page's own posts, posts with an empty scope, saved queries of another engine as
+  scope, and posts without a valid CSRF token (PHP checks none, and saves the query).
+- **Comment previews** (`web_edit.rs`, `revision_view/timeline.rs`): PHP's RuntimeException
+  answer for missing or non-JSON view data (after the draft is saved), view data of another
+  revision the viewer sees, the titles and icons of resigning, commandeering, reclaiming and
+  reopening, and unknown comment action types skipped (letters and dashes which aren't a
+  revision field key).
+- **Files** (`files/edit.rs`, `files/upload.rs`, `apps/files/src/{editor,image}.rs`): view policy
+  edits ("public" saved even where the install doesn't allow it, as PHP; a policy narrower than
+  users regenerates the secret key, `scrambleFileSecrets()`; policies excluding a viewer other
+  than the author, and files with attached files to scramble, stay PHP's); the upload form
+  posted without a file (PHP's form and its error); GD measures of PNG text chunks with a bad
+  CRC, GIFs whose first image is offset or smaller than the screen, and progressive JPEGs,
+  checked against `imagecreatefromstring()` (152 of the oracle's 243 files measured by Rust).
+
+Still PHP's: accepting or rejecting by a viewer who isn't a reviewer (3 previews and 1 unknown
+action preview: a change to the Differential review editor), the commandeer preview (profile
+images PHP caches), blurbs mentioning objects (inverse edges, a revision transaction), the
+picture form posted without a choice (builtin image transforms), an administrator removing
+another user's comment (subscriber, Herald and feed effects), attaching a file through D1's
+editor, a webhook creation with errors (the creation form's error page), and a GIF without a
+global color table in `writes/files`.
+
+Verification (fresh copies `fab71` and `fab72` of `/tmp/parity-dumps/cebu-20261216.sql`, after the
+merge of `rust-port` 9681a1cbdd):
+
+- The ten corpora (the seven, their `-alice` corpora and `writes/files`): 188 / 11 / 0 web
+  writes (199 scenarios) and 38 / 1 / 0 Conduit writes (39), verdicts == scenarios. Before (the
+  same corpora in `/tmp/parity-run-tip10`): `people-admin` 32 / 9 → 39 / 2, `previews` 14 / 9 →
+  19 / 5, `search-primary-alice` 34 / 8 → 43 / 0, `herald-webhook-forms` 4 / 8 → 13 / 1,
+  `herald-transactions` 4 / 5 → 10 / 1, `herald-webhooks` 8 / 3 → 11 / 0, `web-writes/files`
+  31 / 7 → 38 / 2, `writes/files` 37 / 2 → 38 / 1; `people-admin-alice` 7 / 0 and
+  `previews-alice` 8 / 0 unchanged. Eight new scenarios; the ones now Rust's renamed.
+- page-compare `--style phabricator` on `fab71`, alice and admin: `/herald/test/`,
+  `/herald/webhook/`, `/file/upload/`, `/F5`, `/file/edit/5/`, `/search/query/all/`, a comment's
+  `/transactions/edit/`, `/people/rename/4/`, `/people/welcome/4/`, `/people/manage/4/`: all
+  `same`; `/people/editprofile/`, `/people/picture/` and `/herald/webhook/edit/` (creation) are
+  PHP's.

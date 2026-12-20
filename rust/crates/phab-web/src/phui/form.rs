@@ -487,7 +487,10 @@ impl Control {
                     );
                     let label = match caption {
                         Some(caption) => {
-                            format!("{label}{}", div("aphront-form-radio-caption", &escape(caption)))
+                            format!(
+                                "{label}{}",
+                                div("aphront-form-radio-caption", &escape(caption))
+                            )
                         }
                         None => label,
                     };

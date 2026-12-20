@@ -5027,7 +5027,10 @@ async fn the_herald_test_console_renders_in_the_phabricator_style() {
         let response = post_as_alice(&test_db, "/herald/test/", &[("object_name", name)]).await;
         assert_eq!(response.status(), StatusCode::OK, "{name}");
         let page = text(response).await;
-        assert!(page.contains("<title>\u{263f} Test Console</title>"), "{page}");
+        assert!(
+            page.contains("<title>\u{263f} Test Console</title>"),
+            "{page}"
+        );
         assert!(page.contains(error), "{name}: {page}");
         assert!(page.contains("phui-form-view"), "{page}");
     }

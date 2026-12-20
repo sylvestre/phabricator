@@ -569,7 +569,9 @@ pub(crate) async fn plan_from(
         ));
     }
     if !is_plain(&user_name) || !is_tokenizable(&real_name) {
-        return Err(unsupported("users whose names Rust doesn't tokenize as PHP"));
+        return Err(unsupported(
+            "users whose names Rust doesn't tokenize as PHP",
+        ));
     }
     let tokens = tokenize(&format!("{user_name} {real_name}"));
     let herald_header = saved_header(database, &user.phid).await?;

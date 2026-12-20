@@ -399,7 +399,12 @@ fn progressive_dimensions(
                 }
             }
             0xda => {
-                check_progressive_scan(body, &frame.components, (quantization, huffman), &mut bits)?;
+                check_progressive_scan(
+                    body,
+                    &frame.components,
+                    (quantization, huffman),
+                    &mut bits,
+                )?;
                 rest = skip_entropy_data(rest)?;
             }
             _ => return None,

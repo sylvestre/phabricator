@@ -160,13 +160,7 @@ pub(crate) async fn edit<S: WebState>(
     {
         return Err(PageError::Fallback("values with carriage returns"));
     }
-    let shown = validate(
-        state,
-        &viewer,
-        (&name, &webhook_uri, &status),
-        policies,
-    )
-    .await?;
+    let shown = validate(state, &viewer, (&name, &webhook_uri, &status), policies).await?;
     if !shown.errors.is_empty() {
         // `PhabricatorApplicationTransactionValidationException`: the form
         // again with the posted values, nothing written.
@@ -303,7 +297,9 @@ pub(crate) async fn create<S: WebState>(
         return Err(PageError::Fallback("viewers who can't create webhooks"));
     }
     if !request.bool("editEngine") || uri.query().is_some() {
-        return Err(PageError::Fallback("posts which aren't the creation form's"));
+        return Err(PageError::Fallback(
+            "posts which aren't the creation form's",
+        ));
     }
     web_edit::check_form_post(state, &viewer, &request)?;
     if state.config().is_read_only() {

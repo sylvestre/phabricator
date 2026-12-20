@@ -953,7 +953,11 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
     );
     assert_eq!(
         fallback_reason(
-            &edit(&[("status", "sometimes"), ("uri", "http://93.184.215.14/hook")]).await
+            &edit(&[
+                ("status", "sometimes"),
+                ("uri", "http://93.184.215.14/hook")
+            ])
+            .await
         ),
         "the form's errors in the modern style"
     );

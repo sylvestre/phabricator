@@ -147,7 +147,10 @@ async fn phabricator_console<S: WebState>(
                         "differential".to_owned(),
                         "Differential Revisions".to_owned(),
                         String::new(),
-                        Some("Test rules which run when a revision is created or updated.".to_owned()),
+                        Some(
+                            "Test rules which run when a revision is created or updated."
+                                .to_owned(),
+                        ),
                     )],
                 },
                 Control::Submit {

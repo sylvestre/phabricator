@@ -839,7 +839,10 @@ async fn pictures(test_db: &TestDatabase) {
     let response = post(test_db, ROOT, "/people/picture/2/", &[("phid", VOID)]).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let page = text(response).await;
-    assert!(page.contains("<h1>You Shall Not Pass: alice</h1>"), "{page}");
+    assert!(
+        page.contains("<h1>You Shall Not Pass: alice</h1>"),
+        "{page}"
+    );
     let response = post_raw(test_db, ALICE, "/people/picture/2/", &[("phid", VOID)]).await;
     assert_eq!(fallback_reason(&response), "the profile picture form");
     let response = post(test_db, ALICE, "/people/picture/2/", &[("phid", VOID)]).await;

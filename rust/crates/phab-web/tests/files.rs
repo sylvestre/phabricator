@@ -1227,7 +1227,11 @@ async fn edits(test_db: &TestDatabase) {
         let (_, old_key) = before[0].split_once('|').unwrap();
         let (new_policy, new_key) = after[0].split_once('|').unwrap();
         assert_eq!(new_policy, policy);
-        assert_eq!(new_key != old_key, scrambled, "{policy}: {before:?} {after:?}");
+        assert_eq!(
+            new_key != old_key,
+            scrambled,
+            "{policy}: {before:?} {after:?}"
+        );
         assert_eq!(new_key.len(), 20);
     }
     assert_eq!(

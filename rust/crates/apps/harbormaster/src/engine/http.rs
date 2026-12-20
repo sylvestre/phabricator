@@ -380,7 +380,9 @@ pub async fn remote_uri_error(config: &Config, uri: &str) -> Result<Option<Strin
     }
     match safe_remote_uri(config, uri).await? {
         Some(_) => Ok(None),
-        None => Err(unsupported("domains which don't resolve or are blacklisted")),
+        None => Err(unsupported(
+            "domains which don't resolve or are blacklisted",
+        )),
     }
 }
 

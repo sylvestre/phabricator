@@ -187,7 +187,9 @@ async fn check_view_policy<S: WebState>(
             .await?;
     let is_author = file.author_phid.as_ref() == Some(&viewer.user.phid);
     if excluded && !is_author {
-        return Err(PageError::Fallback("view policies which exclude the viewer"));
+        return Err(PageError::Fallback(
+            "view policies which exclude the viewer",
+        ));
     }
     if web_edit::has_files_to_scramble(state, &file.phid).await? {
         return Err(PageError::Fallback(

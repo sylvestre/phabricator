@@ -538,7 +538,10 @@ pub(crate) async fn upload<S: WebState>(
         return Err(PageError::Fallback("writes on a read-only install"));
     }
     // `getFileExists()`, and PHP's upload errors.
-    let Some(upload) = form.file("file").filter(|upload| !upload.filename.is_empty()) else {
+    let Some(upload) = form
+        .file("file")
+        .filter(|upload| !upload.filename.is_empty())
+    else {
         // The form again with its error, nothing written.
         let view_policy = form
             .str("viewPolicy")
