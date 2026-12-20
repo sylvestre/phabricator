@@ -6014,4 +6014,4 @@ Verification (fresh copies `fab60`–`fab64` of `/tmp/parity-dumps/cebu-20261216
   `same`.
 - `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -D
   warnings`, `test-nginx-routing.sh` (0 failures); tests with MySQL of `phab-web`,
-  `phab-app-differential`, `phab-app-policy`: 656 + 121 + 116 passed (unit and integration), 0 failed.
+  `phab-app-differential`, `phab-app-policy`: 656, 230 and 5 passed, 0 failed.
