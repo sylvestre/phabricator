@@ -329,6 +329,10 @@ const REQUIRED: &str = "<span class=\"aphront-form-error aphront-form-required\"
 
 /// `GET /file/upload/` in the Phabricator style: PHP's form in a box,
 /// then the global upload target, under the Files and "Upload" crumbs.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the post's checks, the form again with its error, then the upload"
+)]
 async fn upload_phabricator<S: WebState>(
     state: &S,
     viewer: &WebUser,

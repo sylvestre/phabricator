@@ -200,6 +200,10 @@ async fn check_view_policy<S: WebState>(
 }
 
 /// `GET|POST /file/edit/{id}/`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's checks, then each field's change, in PHP's order"
+)]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,

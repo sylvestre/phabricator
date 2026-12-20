@@ -266,6 +266,10 @@ const CAN_CREATE_WEBHOOKS: (&str, &str) = ("herald.webhooks", "admin");
 /// may not create webhooks (PHP's policy exception), the form (gets),
 /// its validation errors, tags, policies which exclude the viewer and
 /// workflow requests are left to PHP.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the creation's checks, validation and writes, in PHP's order"
+)]
 pub(crate) async fn create<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,

@@ -119,6 +119,10 @@ enum Shown {
 /// of event once the object is known (`loadAdapter()`), in a box under
 /// the "Test Console" header, with Herald's application menu. Query
 /// strings go to PHP.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the object and event forms, with their errors, in PHP's markup"
+)]
 async fn phabricator_console<S: WebState>(
     state: &S,
     viewer: &WebUser,
