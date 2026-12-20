@@ -639,7 +639,7 @@ async fn what_rust_does_not_write_goes_to_php() {
             && page.contains(r#""redirect":"http:\/\/phabricator.test\/D1""#),
         "{page}"
     );
-    assert!(!transactions(&test_db).await.is_empty());
+    assert_ne!(transactions(&test_db).await, Vec::<String>::new());
 }
 
 /// Posts a preview of the comment form of D1 as Bob, as the JavaScript

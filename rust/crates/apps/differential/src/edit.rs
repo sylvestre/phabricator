@@ -3886,7 +3886,10 @@ async fn plan(
     let is_new = is_creation(request)?;
     let explains = editor.source == Source::Conduit && editor.acting_as.is_none();
     let planned = match wanted(request, (is_new, editor.drafts), &editor.source) {
-        Ok(wanted) => plan_wanted(request, finder, editor, (wanted, is_new)).await,
+        Ok(mut wanted) => {
+            wanted.reports_excluded = editor.reports_excluded;
+            plan_wanted(request, finder, editor, (wanted, is_new)).await
+        }
         Err(error) => Err(error),
     };
     // `newObjectFromIdentifier()` comes before the transactions are read.
@@ -3925,7 +3928,6 @@ async fn plan_wanted(
     let (source, drafts, commit) = (editor.source, editor.drafts, editor.commit);
     let (actor, edit_policy) = actor_phid(request, editor.acting_as)?;
     wanted.continues = source.continues_on_no_effect() || editor.reports_no_effect;
-    wanted.reports_excluded = editor.reports_excluded;
     let (mut revision, mut facts, old_texts) =
         load_target(request, &mut wanted, (is_new, explains), &actor).await?;
     ai_change::check_readable(wanted.ai_change.as_ref(), is_new)?;

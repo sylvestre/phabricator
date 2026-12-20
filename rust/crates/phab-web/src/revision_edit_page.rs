@@ -532,22 +532,19 @@ async fn render_with<S: WebState>(
         None
     };
     let stored = Stored::load(state, revision).await?;
-    let (form, bug_id, initial, excluded) = match submitted {
-        Some(submitted) => {
-            // `formatBugID()` of a string, even a missing one.
-            let posted = submitted.form.bug_id.as_deref().unwrap_or_default();
-            let bug_id = Some(crate::revision_edit::format_bug_id(posted));
-            (
-                submitted.form,
-                bug_id,
-                Some(submitted.initial),
-                Some(submitted.excluded),
-            )
-        }
-        None => {
-            let form = Form::of_revision(state, revision, &stored).await?;
-            (form, stored.bug_id.clone(), None, None)
-        }
+    let (form, bug_id, initial, excluded) = if let Some(submitted) = submitted {
+        // `formatBugID()` of a string, even a missing one.
+        let posted = submitted.form.bug_id.as_deref().unwrap_or_default();
+        let bug_id = Some(crate::revision_edit::format_bug_id(posted));
+        (
+            submitted.form,
+            bug_id,
+            Some(submitted.initial),
+            Some(submitted.excluded),
+        )
+    } else {
+        let form = Form::of_revision(state, revision, &stored).await?;
+        (form, stored.bug_id.clone(), None, None)
     };
     let is_submitted = excluded.is_some();
     let excluded = excluded.unwrap_or_default();
