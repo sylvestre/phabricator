@@ -49,11 +49,34 @@ const PORTED_TYPES: &[&str] = &[
     "description",
 ];
 
+/// The edit types of `PhabricatorProjectEditEngine`, new projects or not,
+/// without project custom fields (`check_environment()`).
+const VALID_TYPES: &[&str] = &[
+    "parent",
+    "milestone",
+    "space",
+    "name",
+    "description",
+    "icon",
+    "color",
+    "slugs",
+    "members.add",
+    "members.remove",
+    "members.set",
+    "view",
+    "edit",
+    "join",
+    "subtype",
+];
+
 /// The transactions of the request, as `getConduitTransactions()` reads
-/// them once the project is loaded: every type first (unknown ones are
-/// left to PHP, whose list of valid types depends on the project), then
-/// each value in order, with the parameter types' errors.
-fn changes(raw: &[RawTransaction]) -> Result<Vec<Change>, MethodError> {
+/// them once the project is loaded: every type first (unknown ones get
+/// PHP's error when no custom field changes the list), then each value in
+/// order, with the parameter types' errors.
+fn changes(raw: &[RawTransaction], custom_fields: bool) -> Result<Vec<Change>, MethodError> {
+    if !custom_fields {
+        edit::check_types(raw, VALID_TYPES)?;
+    }
     if raw
         .iter()
         .any(|xaction| !PORTED_TYPES.contains(&xaction.kind.as_str()))
@@ -72,14 +95,8 @@ fn changes(raw: &[RawTransaction]) -> Result<Vec<Change>, MethodError> {
             "icon" => Change::Icon(edit::string(kind, value)?),
             "color" => Change::Color(edit::string(kind, value)?),
             "slugs" => Change::Slugs(strings(value)?),
-            // The custom field's `ConduitStringParameterType`, whose error
-            // the custom field edit type words otherwise.
-            "description" => Change::Description(
-                value
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| unsupported("descriptions which are not strings"))?,
-            ),
+            // The custom field's `ConduitStringParameterType`.
+            "description" => Change::Description(edit::string(kind, value)?),
             "members.add" => members(Operation::Add)?,
             "members.remove" => members(Operation::Remove)?,
             _ => members(Operation::Set)?,
@@ -263,7 +280,7 @@ impl ProjectEdit {
             editor::check_create_capability(request).await?;
             None
         };
-        let mut changes = changes(&raw)?;
+        let mut changes = changes(&raw, editor::has_custom_fields(request))?;
         resolve_usernames(request, &mut changes).await?;
         // An edit without transactions saves the project as one whose
         // transactions have no effect.

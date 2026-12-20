@@ -353,17 +353,6 @@ fn is_tracked(details: &Map<String, Value>) -> bool {
     }
 }
 
-/// Whether remarkup has no effect on the edit: no mentions, references or
-/// files.
-fn is_inert(request: &ApiRequest<'_>, text: &str) -> bool {
-    let config = phab_app_differential::markup::engine_config(&request.context.config);
-    let engine = phab_remarkup::phabricator::engine(config);
-    let prepared = engine.prepare(text.as_bytes(), phab_remarkup::Mode::Html);
-    prepared.mentioned_usernames().is_empty()
-        && prepared.object_references().is_empty()
-        && prepared.file_attach_intent_ids().is_empty()
-}
-
 /// A string or `null`.
 fn optional(value: Option<&str>) -> Value {
     value.map_or(Value::Null, |text| json!(text))
@@ -617,7 +606,7 @@ async fn plan(
                 )
             }
             Change::Description(description) => {
-                if !is_inert(request, &description) {
+                if !phab_conduit::remarkup::is_inert(&request.context.config, &description) {
                     return Err(unsupported(
                         "descriptions with mentions, references or files",
                     ));

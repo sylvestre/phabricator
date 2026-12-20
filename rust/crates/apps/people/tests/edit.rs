@@ -259,9 +259,11 @@ async fn edits_users_like_php() {
                 .to_owned()
         )
     );
-    // Left to PHP: custom fields, repeated types.
+    // Left to PHP: other custom fields, titles which are not strings,
+    // repeated types.
     for params in [
-        edit(json!(1), json!([{"type": "title", "value": "Boss"}])),
+        edit(json!(1), json!([{"type": "realName", "value": "Boss"}])),
+        edit(json!(1), json!([{"type": "title", "value": 5}])),
         edit(
             json!(1),
             json!([{"type": "disabled", "value": true}, {"type": "disabled", "value": false}]),
@@ -593,4 +595,41 @@ async fn approvals_mail_the_user() {
         ]
     );
     test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn edits_titles_like_php() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let title = |identifier: Value, value: &str| json!({"objectIdentifier": identifier, "transactions": [{"type": "title", "value": value}]});
+    // Bob's profile exists; the same title has no effect.
+    answer(&context, BOB, "user.edit", title(json!(1), "Boss")).await;
+    answer(&context, BOB, "user.edit", title(json!(1), "Boss")).await;
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', objectPHID, transactionType, oldValue, newValue, \
+               REPLACE(metadata, SUBSTRING(metadata, \
+                 LOCATE('\"core.groupID\":\"', metadata) + 16, 32), 'G'), authorPHID, \
+               contentSource) AS line \
+             FROM `{ns}_user`.user_transaction ORDER BY id",
+        )
+        .await,
+        [
+            r#"PHID-USER-bob core:customfield "Builder" "Boss" {"customfield:key":"user:title","core.groupID":"G"} PHID-USER-bob {"source":"conduit","params":[]}"#
+        ]
+    );
+    assert_eq!(
+        profiles(&test_db).await,
+        [format!("PHID-USER-bob Boss Builds - engineering 5 {NOW}")]
+    );
+    // Someone else's title needs CAN_EDIT, which only the user has, not
+    // even administrators: PHP's policy exception.
+    assert_eq!(
+        error(&context, ADMIN, "user.edit", title(json!(3), "Ops"))
+            .await
+            .0,
+        "ERR-CONDUIT-CORE"
+    );
 }

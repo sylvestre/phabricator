@@ -342,16 +342,11 @@ async fn references_commits() {
                auditStatus, auditReasons) VALUES ('PHID-USER-bob', 'PHID-CMIT-3', 'audit-required', '[]')",
         )
         .await;
-    for text in [
-        "See rVCTccccccc333.",
-        "See rVCTddddddd444.",
-        "D2 and rVCTaaaaaaa111",
-    ] {
-        assert!(
-            matches!(edit(&context, comment(text)).await, Response::Fallback(_)),
-            "{text}"
-        );
-    }
+    // A commit with audits is left to PHP.
+    assert!(matches!(
+        edit(&context, comment("See rVCTccccccc333.")).await,
+        Response::Fallback(_)
+    ));
 
     let Response::Envelope(Envelope {
         error_code: None, ..
@@ -407,6 +402,65 @@ async fn references_commits() {
         task["state"]["mailStamps"][1]["value"],
         json!("rVCTaaaaaaa111")
     );
+
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn references_revisions_and_unpublished_commits() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    // Commit 4 is on no permanent ref yet, in a Mercurial repository.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'users' \
+               WHERE id = 2; \
+             INSERT INTO `{ns}_repository`.repository (id, phid, name, callsign, \
+               versionControlSystem, details, dateCreated, dateModified, viewPolicy, editPolicy, \
+               pushPolicy) VALUES \
+             (1, 'PHID-REPO-vct', 'VCT', 'VCT', 'hg', '{\"importing\":false}', 1, 1, 'users', \
+               'admin', 'admin'); \
+             INSERT INTO `{ns}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES \
+             (4, 1, 'PHID-CMIT-4', 'ddddddd444', 1, 'none', 'S4', 11, NULL)",
+        )
+        .await;
+    let Response::Envelope(Envelope {
+        error_code: None, ..
+    }) = edit(&context, comment("rVCTddddddd444, then D2.")).await
+    else {
+        panic!("expected an answer");
+    };
+    let value = |sql: &'static str| one_value(&test_db, sql);
+    // Revisions before commits, whatever the order of the text.
+    assert_eq!(
+        value(
+            "SELECT GROUP_CONCAT(dst, ' ', seq ORDER BY seq) AS value FROM \
+             `{ns}_differential`.edge WHERE src = 'PHID-DREV-1' AND type = 52"
+        )
+        .await,
+        json!("PHID-DREV-2 0,PHID-CMIT-4 1")
+    );
+    assert_eq!(
+        value(
+            "SELECT newValue AS value FROM `{ns}_differential`.differential_transaction \
+             WHERE transactionType = 'core:edge' AND objectPHID = 'PHID-DREV-1'"
+        )
+        .await,
+        json!("[\"PHID-DREV-2\",\"PHID-CMIT-4\"]")
+    );
+    // The commit doesn't publish: no mail, no story.
+    let task = value(
+        "SELECT data AS value FROM `{ns}_worker`.worker_taskdata WHERE data LIKE \
+         '%\"objectPHID\":\"PHID-CMIT-4\"%'",
+    )
+    .await;
+    let task: Value = serde_json::from_str(task.as_str().expect("a task")).expect("JSON");
+    assert_eq!(task["state"]["mailShouldSend"], json!(false));
+    assert_eq!(task["state"]["feedShouldPublish"], json!(false));
+    assert_eq!(task["state"]["mailToPHIDs"], json!([]));
+    assert_eq!(task["state"]["mailStamps"], json!([]));
 
     test_db.drop_databases().await;
 }

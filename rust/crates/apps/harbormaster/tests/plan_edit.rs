@@ -57,10 +57,14 @@ async fn setup() -> Option<(TestDatabase, Context)> {
 }
 
 async fn call(context: &Context, params: Value) -> Response {
+    call_as(context, TOKEN, params).await
+}
+
+async fn call_as(context: &Context, token: &str, params: Value) -> Response {
     let mut registry = Registry::default();
     phab_app_harbormaster::register(&mut registry);
     let mut params = params;
-    params["__conduit__"] = json!({"token": TOKEN});
+    params["__conduit__"] = json!({"token": token});
     let body: String = form_urlencoded::Serializer::new(String::new())
         .append_pair("params", &params.to_string())
         .finish();
@@ -262,16 +266,122 @@ async fn edits_names_and_behaviors() {
     let data: Value = serde_json::from_str(&data[0]).expect("JSON");
     assert_eq!(data["xactionPHIDs"], json!([]));
 
-    // Left to PHP: plans alice can't edit, autoplans, creations, other
-    // types and empty names.
+    // Left to PHP: plans alice can't edit, autoplans, creations by alice
+    // (who may not create plans), other types.
     for params in [
         json!({"objectIdentifier": 2, "transactions": [{"type": "name", "value": "X"}]}),
         json!({"objectIdentifier": 3, "transactions": [{"type": "name", "value": "X"}]}),
         json!({"transactions": [{"type": "name", "value": "X"}]}),
         json!({"objectIdentifier": 1, "transactions": [{"type": "view", "value": "users"}]}),
-        json!({"objectIdentifier": 1, "transactions": [{"type": "name", "value": ""}]}),
     ] {
         let response = call(&context, params.clone()).await;
+        assert!(
+            matches!(response, Response::Fallback(_)),
+            "{params}: {response:?}"
+        );
+    }
+
+    test_db.drop_databases().await;
+}
+
+const ADMIN_TOKEN: &str = "api-adadadadadadadadadadadadadad";
+
+#[tokio::test]
+async fn creates_plans_and_empties_names() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user (phid, userName, realName, dateCreated, dateModified, \
+               conduitCertificate, isSystemAgent, isDisabled, isAdmin, isEmailVerified, isApproved, \
+               accountSecret, isEnrolledInMultiFactor, isMailingList) VALUES \
+             ('PHID-USER-root', 'root', 'Root', 1, 1, 'c', 0, 0, 1, 1, 1, 's', 0, 0); \
+             INSERT INTO `{{ns}}_conduit`.conduit_token \
+               (objectPHID, tokenType, token, expires, dateCreated, dateModified) VALUES \
+             ('PHID-USER-root', 'api', '{ADMIN_TOKEN}', NULL, 1, 1)"
+        ))
+        .await;
+    let transactions = "SELECT CONCAT_WS(' ', objectPHID, transactionType, oldValue, newValue, \
+          REPLACE(metadata, SUBSTRING(metadata, LOCATE('\"core.groupID\":\"', metadata) + 16, 32), \
+          'G'), authorPHID, contentSource) AS value \
+        FROM `{ns}_harbormaster`.harbormaster_buildplantransaction ORDER BY id";
+
+    // An empty name on an edit is a missing field error Conduit drops.
+    let response = call(
+        &context,
+        json!({"objectIdentifier": 1, "transactions": [{"type": "name", "value": ""}]}),
+    )
+    .await;
+    assert!(
+        matches!(
+            response,
+            Response::Envelope(Envelope {
+                error_code: None,
+                ..
+            })
+        ),
+        "{response:?}"
+    );
+    let conduit = r#"{"source":"conduit","params":[]}"#;
+    assert_eq!(
+        rows(&test_db, transactions).await,
+        [format!(
+            r#"PHID-HMCP-1 harbormaster:name "Try" "" {{"core.groupID":"G"}} PHID-USER-alice {conduit}"#
+        )]
+    );
+
+    // An administrator creates a plan with the default policies.
+    let response = call_as(
+        &context,
+        ADMIN_TOKEN,
+        json!({"transactions": [{"type": "name", "value": "Nightly"}]}),
+    )
+    .await;
+    let Response::Envelope(Envelope {
+        result,
+        error_code: None,
+        ..
+    }) = response
+    else {
+        panic!("expected an answer, got {response:?}");
+    };
+    assert_eq!(result["object"]["id"], 4);
+    let phid = result["object"]["phid"]
+        .as_str()
+        .expect("a PHID")
+        .to_owned();
+    assert_eq!(result["transactions"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CONCAT_WS(' ', id, name, planStatus, dateCreated, dateModified, \
+               IFNULL(planAutoKey, '-'), viewPolicy, editPolicy, properties) AS value \
+             FROM `{ns}_harbormaster`.harbormaster_buildplan WHERE id = 4"
+        )
+        .await,
+        [format!("4 Nightly active {NOW} {NOW} - users admin []")]
+    );
+    let created = r#"{"core.create":true,"core.groupID":"G"}"#;
+    assert_eq!(
+        rows(&test_db, transactions).await[1..],
+        [
+            format!("{phid} core:create null null {created} PHID-USER-root {conduit}"),
+            format!(r#"{phid} harbormaster:name "" "Nightly" {created} PHID-USER-root {conduit}"#),
+        ]
+    );
+
+    // Left to PHP: new plans without a name, with an empty one, or with
+    // other transactions.
+    for params in [
+        json!({"transactions": []}),
+        json!({"transactions": [{"type": "name", "value": ""}]}),
+        json!({"transactions": [
+            {"type": "name", "value": "X"},
+            {"type": "behavior.restartable", "value": "never"},
+        ]}),
+    ] {
+        let response = call_as(&context, ADMIN_TOKEN, params.clone()).await;
         assert!(
             matches!(response, Response::Fallback(_)),
             "{params}: {response:?}"

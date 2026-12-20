@@ -4,12 +4,13 @@
 //! (`UserEnableConduitAPIMethod`, `UserDisableConduitAPIMethod`), which
 //! call `user.edit` once per user. All are applied by [`crate::editor`].
 //!
-//! Ported: `disabled` and `approved` with boolean values, once each, on
+//! Ported: `disabled` and `approved` with boolean values and the `title`
+//! custom field (`PhabricatorUserTitleField`) with a string, once each, on
 //! users given by ID or PHID, and the exceptions of unknown users and of
 //! values their parameter type refuses, users named `@<username>`, and
 //! the policy exception of creating users (which no one may do through
-//! Conduit). Left to PHP: the custom field transactions (`realName`,
-//! `title`, `icon`, `blurb`), `mfa`, other monograms, and
+//! Conduit). Left to PHP: the other custom field transactions
+//! (`realName`, `icon`, `blurb`), `mfa`, other monograms, and
 //! `user.enable`/`user.disable` calls whose edits PHP would apply only in
 //! part before failing.
 
@@ -34,7 +35,7 @@ fn transactions<'a>(request: &'a ApiRequest<'_>) -> Result<Vec<(&'a str, &'a Val
         .map(
             |transaction| match (transaction.get("type"), transaction.get("value")) {
                 (Some(Value::String(kind)), Some(value))
-                    if matches!(kind.as_str(), "disabled" | "approved") =>
+                    if matches!(kind.as_str(), "disabled" | "approved" | "title") =>
                 {
                     Ok((kind.as_str(), value))
                 }
@@ -51,6 +52,14 @@ fn transactions<'a>(request: &'a ApiRequest<'_>) -> Result<Vec<(&'a str, &'a Val
 fn changes(request: &ApiRequest<'_>, raw: &[(&str, &Value)]) -> Result<Vec<Change>, MethodError> {
     raw.iter()
         .map(|(kind, value)| {
+            // The title field's `ConduitStringParameterType`, whose error
+            // the custom field edit type words otherwise.
+            if *kind == "title" {
+                let title = value
+                    .as_str()
+                    .ok_or_else(|| unsupported("titles which are not strings"))?;
+                return Ok(Change::Field("user:title", title.to_owned()));
+            }
             let value = edit::boolean(kind, value, request.strictly_typed)?;
             Ok(match *kind {
                 "disabled" => Change::Disabled(value),

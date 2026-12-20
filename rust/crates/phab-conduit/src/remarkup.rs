@@ -61,13 +61,12 @@ fn self_hosts(config: &Config) -> BTreeSet<String> {
 
 /// Whether `text` has none of the remarkup effects an editor gives a
 /// remarkup field (`expandRemarkupBlockTransactions()`): no mentioned
-/// user, no object reference or handle, no file to attach. Editors which
-/// don't port those effects write only such texts.
+/// user, no object reference, no file to attach. Editors which don't port
+/// those effects write only such texts.
 pub fn is_inert(config: &Config, text: &str) -> bool {
     let engine = phab_remarkup::phabricator::engine(engine_config(config));
     let prepared = engine.prepare(text.as_bytes(), phab_remarkup::Mode::Html);
     prepared.mentioned_usernames().is_empty()
         && prepared.object_references().is_empty()
-        && prepared.handle_phids().is_empty()
         && prepared.file_attach_intent_ids().is_empty()
 }

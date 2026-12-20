@@ -326,16 +326,21 @@ fn minus(from: &[String], other: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Whether project custom fields are configured: they change the fields,
+/// and the edit types.
+pub(crate) fn has_custom_fields(request: &ApiRequest<'_>) -> bool {
+    let config = &request.context.config;
+    config.value("projects.fields").is_some()
+        || config
+            .value("projects.custom-field-definitions")
+            .is_some_and(php::is_truthy)
+}
+
 /// Whether anything installed changes what the editor does in ways not
 /// ported: custom fields, spaces, Herald rules about projects.
 async fn check_environment(request: &ApiRequest<'_>) -> Result<(), MethodError> {
     let context = request.context;
-    let config = &context.config;
-    if config.value("projects.fields").is_some()
-        || config
-            .value("projects.custom-field-definitions")
-            .is_some_and(php::is_truthy)
-    {
+    if has_custom_fields(request) {
         return Err(unsupported("project custom fields"));
     }
     let database = &context.database;

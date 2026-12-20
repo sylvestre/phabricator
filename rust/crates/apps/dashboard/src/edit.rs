@@ -16,8 +16,9 @@
 //! matters. An edit with none left is still saved and published, but for
 //! archiving panels, whose controller doesn't continue on no effect.
 //!
-//! Ported edit types: `name`. Left to PHP: creating panels and portals,
-//! the other types (policies, projects, the fields of panel types), panels
+//! Ported edit types: `name`, and a text panel's `text` without
+//! references. Left to PHP: creating panels and portals, the other types
+//! (policies, projects, the fields of other panel types), panels
 //! and portals the viewer can't see or edit (PHP raises policy
 //! exceptions), and panels archived or activated again (PHP raises its
 //! no-effect exception).
@@ -107,6 +108,9 @@ pub enum Change {
     /// Sets the tabs of a tab panel (`tabs.tabs`), encoded as PHP encodes
     /// the array.
     PanelTabs(Value),
+    /// Sets the text of a text panel (`text.text`) through Conduit, whose
+    /// string value has no remarkup metadata.
+    PanelText(String),
 }
 
 /// The fields of a query panel's form, as PHP reads them from a post:
@@ -699,6 +703,19 @@ fn plan(
             let value = with_key(object, "panels", panels.clone())?;
             let values = (php::round_trip(&old), php::round_trip(&panels));
             let planned = Planned::new(kind.phid_type, "panels", values);
+            one(planned, kind.serialized, value)
+        }
+        Change::PanelText(text) if kind.phid_type == PANEL => {
+            if !is_plain_remarkup(&text) {
+                return Err(unsupported("texts with references"));
+            }
+            let old = raw_map(&object.serialized)?
+                .get("text")
+                .cloned()
+                .unwrap_or(Value::Null);
+            let value = with_key(object, "text", json!(text))?;
+            let values = (php::round_trip(&old), json!(text));
+            let planned = Planned::new(kind.phid_type, "text.text", values);
             one(planned, kind.serialized, value)
         }
         Change::PanelTabs(config) if kind.phid_type == PANEL => {
@@ -1341,9 +1358,37 @@ async fn rename(request: &ApiRequest<'_>, target: Target) -> Result<Value, Metho
     // `newObjectFromIdentifier()`'s exception quotes the identifier.
     let missing = || edit::missing_object(request, &identifier);
     let object = load_or(request, kind, identifier.clone(), missing).await?;
-    let name = name(&raw)?;
+    let change = match raw.as_slice() {
+        // A text panel's `text` field (`PhabricatorDashboardTextPanelType`);
+        // other panels have no such type.
+        [xaction] if xaction.kind == "text" && target == Target::Panel => {
+            if panel_type(request, object.id).await? != "text" {
+                return Err(unsupported("transactions not ported"));
+            }
+            let text = xaction
+                .value
+                .as_str()
+                .ok_or_else(|| unsupported("texts which are not strings"))?;
+            Change::PanelText(text.to_owned())
+        }
+        _ => Change::Name(name(&raw)?),
+    };
     let source = phab_db::editor::CONDUIT_SOURCE;
-    write(request, (kind, object), Change::Name(name), (actor, source)).await
+    write(request, (kind, object), change, (actor, source)).await
+}
+
+/// The type of the panel `id`.
+async fn panel_type(request: &ApiRequest<'_>, id: i64) -> Result<String, MethodError> {
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT panelType FROM {} WHERE id = ?",
+        database.table("dashboard", "dashboard_panel")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(id)
+        .fetch_one(database.pool())
+        .await?;
+    Ok(rows::text(&row, "panelType")?)
 }
 
 /// `dashboard.panel.edit`.
