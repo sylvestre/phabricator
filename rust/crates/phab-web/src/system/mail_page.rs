@@ -5,13 +5,16 @@
 //! status, the "No One" policy and "Must Encrypt", and the message,
 //! headers, delivery and metadata tabs).
 //!
+//! Mail the viewer can't see, as a page or as a cursor, gets PHP's policy
+//! exception (`Restricted MetaMTA Mail`); the pager reads previous pages
+//! (`?before=`) too.
+//!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] and the
 //! modern pages ([`super::mail`]) leave it: mail to projects or lists
-//! (whose members decide who sees it), mail the viewer can't see (PHP's
-//! policy exception), previous pages (`?before=`) and
-//! cursors the viewer can't see, attached files, Herald's routing rules,
-//! handles of objects other than users, revisions and Herald rules, and
-//! users or objects PHP marks (disabled, away, restricted).
+//! (whose members decide who sees it), attached files, Herald's routing
+//! rules, handles of objects other than users, revisions, projects,
+//! commits and Herald rules, and users or objects PHP marks (disabled,
+//! away, restricted).
 
 use std::collections::HashMap;
 
@@ -61,6 +64,27 @@ const ENGINE: Engine = Engine {
     more_navigation: &[],
 };
 
+/// Mail as the chrome of its dialogs' pages, whose titles name no
+/// application.
+const MAIL_DIALOG: Application = Application {
+    name: "",
+    glyph: "",
+    ..MAIL
+};
+
+/// The policy exception of a mail the viewer can't see: its view policy
+/// is "no one", but for its sender and recipients.
+async fn rejection<S: WebState>(state: &S) -> PageError {
+    crate::error_pages::view_rejection(
+        state,
+        "MetaMTA Mail",
+        "no-one",
+        &["The mail sender and message recipients can always see the mail."],
+        crate::error_pages::Controller::new(&MAIL_DIALOG, "/mail/"),
+    )
+    .await
+}
+
 /// The mails of a page.
 const PAGE_SIZE: usize = 100;
 
@@ -93,55 +117,97 @@ fn is_sensitive(mail: &Mail) -> bool {
         .is_none_or(phab_core::php::is_truthy)
 }
 
-/// `?after=<id>`: the next pages of the cursor pager.
-fn cursor(query: Option<&str>) -> Result<Option<i64>, PageError> {
+/// The cursor of the pager: `?after=<id>` (next pages) or `?before=<id>`
+/// (previous pages).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cursor {
+    After(i64),
+    Before(i64),
+}
+
+impl Cursor {
+    fn id(self) -> i64 {
+        match self {
+            Self::After(id) | Self::Before(id) => id,
+        }
+    }
+}
+
+/// `?after=<id>` or `?before=<id>`: the other pages of the cursor pager
+/// (`AphrontCursorPagerView::readFromRequest()` reads `after` first).
+fn cursor(query: Option<&str>) -> Result<Option<Cursor>, PageError> {
     let mut after = None;
+    let mut before = None;
     for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
-        match key.as_ref() {
-            "after" if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) => {
-                after = Some(
-                    value
-                        .parse()
-                        .map_err(|_| PageError::Fallback("an unusual cursor"))?,
-                );
+        let id = || -> Result<i64, PageError> {
+            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(PageError::Fallback("an unusual cursor"));
             }
+            value
+                .parse()
+                .map_err(|_| PageError::Fallback("an unusual cursor"))
+        };
+        match key.as_ref() {
+            "after" if after.is_none() => after = Some(id()?),
+            "before" if before.is_none() => before = Some(id()?),
             _ => return Err(PageError::Fallback("a search query")),
         }
     }
-    Ok(after)
+    Ok(match (after, before) {
+        (Some(after), None) => Some(Cursor::After(after)),
+        (None, Some(before)) => Some(Cursor::Before(before)),
+        (None, None) => None,
+        (Some(_), Some(_)) => return Err(PageError::Fallback("two cursors")),
+    })
 }
 
-/// The visible mails of the builtin query `key` before the cursor, newest
+/// The visible mails of the builtin query `key` from the cursor, newest
 /// first, a page and one more (`PhabricatorCursorPagedPolicyAwareQuery`
-/// reads pages of rows until it has them), with their dates.
+/// reads pages of rows until it has them), with their dates. Before a
+/// cursor, the query reads up from it, then reverses its results.
 async fn load_mails<S: WebState>(
     state: &S,
     viewer: &WebUser,
     key: &str,
-    after: Option<i64>,
+    cursor: Option<Cursor>,
 ) -> Result<Vec<(Mail, i64)>, PageError> {
     let database = state.database();
     let mail_table = database.table("metamta", "metamta_mail");
-    if let Some(after) = after {
+    if let Some(cursor) = cursor {
         // `newInternalCursorFromExternalCursor()` loads the cursor's mail
         // as the viewer.
-        let visible = match mail::load(database, after).await.map_err(unsupported)? {
+        let visible = match mail::load(database, cursor.id())
+            .await
+            .map_err(unsupported)?
+        {
             Some(mail) => is_visible(&mail, &viewer.user.phid)?,
-            None => false,
+            // The search controller shows the invalid cursor exception.
+            None => return Err(PageError::Fallback("a cursor which doesn't exist")),
         };
         if !visible {
-            return Err(PageError::Fallback("a cursor the viewer can't see"));
+            // `newInternalCursorFromExternalCursor()` loads it with the
+            // policy filter: PHP's policy exception.
+            return Err(rejection(state).await);
         }
     }
+    let reversed = matches!(cursor, Some(Cursor::Before(_)));
+    let (comparison, order) = if reversed {
+        (">", "ASC")
+    } else {
+        ("<", "DESC")
+    };
     let mut shown = Vec::new();
-    let mut before = after;
+    let mut from = cursor.map(Cursor::id);
     loop {
-        let condition = before.map_or(String::new(), |id| format!(" AND mail.id < {id}"));
+        let condition = from.map_or(String::new(), |id| {
+            format!(" AND mail.id {comparison} {id}")
+        });
         let sql = if key == "inbox" {
             format!(
                 "SELECT mail.id, mail.dateCreated FROM {mail_table} mail JOIN {} recipient \
                  ON mail.phid = recipient.src AND recipient.type = {} \
-                 AND recipient.dst IN (?) WHERE 1 = 1{condition} ORDER BY mail.id DESC LIMIT {}",
+                 AND recipient.dst IN (?) WHERE 1 = 1{condition} ORDER BY mail.id {order} \
+                 LIMIT {}",
                 database.table("metamta", "edge"),
                 super::mail::MAIL_HAS_RECIPIENT,
                 PAGE_SIZE + 1
@@ -149,7 +215,7 @@ async fn load_mails<S: WebState>(
         } else {
             format!(
                 "SELECT mail.id, mail.dateCreated FROM {mail_table} mail \
-                 WHERE mail.actorPHID IN (?){condition} ORDER BY mail.id DESC LIMIT {}",
+                 WHERE mail.actorPHID IN (?){condition} ORDER BY mail.id {order} LIMIT {}",
                 PAGE_SIZE + 1
             )
         };
@@ -161,7 +227,7 @@ async fn load_mails<S: WebState>(
         let exhausted = found.len() <= PAGE_SIZE;
         for row in &found {
             let id = rows::int(row, "id")?;
-            before = Some(id);
+            from = Some(id);
             let mail = mail::load(database, id)
                 .await
                 .map_err(unsupported)?
@@ -171,6 +237,10 @@ async fn load_mails<S: WebState>(
             }
         }
         if shown.len() > PAGE_SIZE || exhausted {
+            shown.truncate(PAGE_SIZE + 1);
+            if reversed {
+                shown.reverse();
+            }
             return Ok(shown);
         }
     }
@@ -220,13 +290,29 @@ pub(crate) async fn render_list<S: WebState>(
     if let Some(reason) = page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
     }
-    let after = cursor(query)?;
+    let cursor = cursor(query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
-    let mut mails = load_mails(state, viewer, key, after).await?;
-    let next = (mails.len() > PAGE_SIZE).then(|| {
-        mails.truncate(PAGE_SIZE);
-        mails.last().map_or(0, |(mail, _)| mail.id)
-    });
+    let mut mails = load_mails(state, viewer, key, cursor).await?;
+    // `executeWithCursorPager()`: `sliceResults()` keeps the page closest
+    // to the cursor, the next page starts after its last mail (always
+    // before a cursor) and the previous one before its first (after a
+    // cursor, or before one with more).
+    let more = mails.len() > PAGE_SIZE;
+    if more {
+        if matches!(cursor, Some(Cursor::Before(_))) {
+            mails.remove(0);
+        } else {
+            mails.truncate(PAGE_SIZE);
+        }
+    }
+    let before = matches!(cursor, Some(Cursor::Before(_)));
+    let after = matches!(cursor, Some(Cursor::After(_)));
+    let next = (before || more)
+        .then(|| mails.last().map(|(mail, _)| mail.id))
+        .flatten();
+    let prev = (after || (before && more))
+        .then(|| mails.first().map(|(mail, _)| mail.id))
+        .flatten();
     let frame = Frame::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
     let mut items = Vec::new();
@@ -257,11 +343,11 @@ pub(crate) async fn render_list<S: WebState>(
         }
         items.push(item);
     }
-    let pager = (after.is_some() || next.is_some()).then(|| Pager {
-        first: after.map(|_| path.to_owned()),
-        prev: after
-            .and_then(|_| mails.first())
-            .map(|(mail, _)| format!("{path}?before={}", mail.id)),
+    // `willShowPagingControls()` and `getFirstPageURI()`.
+    let first = after || (before && more);
+    let pager = (first || prev.is_some() || next.is_some()).then(|| Pager {
+        first: first.then(|| path.to_owned()),
+        prev: prev.map(|prev| format!("{path}?before={prev}")),
         next: next.map(|next| format!("{path}?after={next}")),
     });
     let page_query = search_page::Query {
@@ -326,10 +412,12 @@ async fn load_links<S: WebState>(
         .iter()
         .cloned()
         .partition(|phid| phid.phid_type() == PhidType::USER);
-    if others
-        .iter()
-        .any(|phid| !matches!(phid.as_str().get(5..9), Some("DREV" | "HRUL")))
-    {
+    if others.iter().any(|phid| {
+        !matches!(
+            phid.as_str().get(5..9),
+            Some("DREV" | "HRUL" | "PROJ" | "CMIT")
+        )
+    }) {
         return Err(PageError::Fallback(
             "a mail naming objects Rust doesn't link",
         ));
@@ -386,6 +474,9 @@ pub(super) enum Part {
     Section(&'static str, &'static str),
     /// `addTextContent()`, as HTML.
     Text(String),
+    /// `addTextContent()` of a view which renders when the list renders
+    /// it (a `PHUIRemarkupView`, whose marks number then).
+    LazyText(Box<dyn FnOnce(&mut Resources) -> String + Send>),
 }
 
 /// `PHUIPropertyListView` of `parts`, stacked when `stacked`.
@@ -436,6 +527,10 @@ pub(super) fn property_list(resources: &mut Resources, parts: Vec<Part>, stacked
                 ));
             }
             Part::Text(html) => {
+                items.push_str(&div("phui-property-list-text-content", &html));
+            }
+            Part::LazyText(render) => {
+                let html = render(resources);
                 items.push_str(&div("phui-property-list-text-content", &html));
             }
         }
@@ -767,7 +862,7 @@ pub(crate) async fn render_detail<S: WebState>(
         .ok_or(PageError::NotFound)?;
     if !is_visible(&mail, &viewer.user.phid)? {
         // PHP's policy exception ("Restricted MetaMTA Mail").
-        return Err(PageError::Fallback("a mail the viewer can't see"));
+        return Err(rejection(state).await);
     }
     let files = match mail.param("attachments") {
         None | Some(Value::Null) => false,
@@ -977,11 +1072,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_next_pages_are_read() {
+    fn cursors_are_read() {
         assert_eq!(cursor(None).unwrap(), None);
-        assert_eq!(cursor(Some("after=1229")).unwrap(), Some(1229));
-        assert!(cursor(Some("before=3")).is_err());
+        assert_eq!(
+            cursor(Some("after=1229")).unwrap(),
+            Some(Cursor::After(1229))
+        );
+        assert_eq!(cursor(Some("before=3")).unwrap(), Some(Cursor::Before(3)));
         assert!(cursor(Some("after=x")).is_err());
+        assert!(cursor(Some("after=1&before=2")).is_err());
+        assert!(cursor(Some("query=x")).is_err());
     }
 
     #[test]

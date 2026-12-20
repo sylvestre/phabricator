@@ -221,7 +221,7 @@ fn description(
 }
 
 /// A piece of a transaction's title, rendered when PHP renders it.
-pub(super) enum Piece {
+pub(crate) enum Piece {
     /// HTML.
     Html(String),
     /// A handle's hovercard link.
@@ -305,10 +305,12 @@ fn title(transaction: &Transaction, object: &Phid) -> Result<Vec<Piece>, PageErr
 }
 
 /// A transaction of the timeline with its title and icon.
-pub(super) struct Shown<'a> {
-    pub(super) transaction: &'a Transaction,
-    pub(super) icon: &'static str,
-    pub(super) pieces: Vec<Piece>,
+pub(crate) struct Shown<'a> {
+    pub(crate) transaction: &'a Transaction,
+    pub(crate) icon: &'static str,
+    /// `getColor()`, when the transaction has one.
+    pub(crate) color: Option<&'static str>,
+    pub(crate) pieces: Vec<Piece>,
 }
 
 /// `groupDisplayTransactions()` of the shown transactions: by author and
@@ -351,12 +353,27 @@ async fn load_timeline<'a, S: WebState>(
 
 /// The transactions the viewer can see, oldest first, with the titles and
 /// icons of `title`, but those `hide` hides, in display groups.
-pub(super) async fn load_titled_timeline<'a, S: WebState>(
+pub(crate) async fn load_titled_timeline<'a, S: WebState>(
     state: &S,
     scope: &Scope,
     transactions: &'a [Transaction],
     hide: fn(&Transaction) -> bool,
     title: impl Fn(&Transaction) -> Result<(&'static str, Vec<Piece>), PageError>,
+) -> Result<Vec<Vec<Shown<'a>>>, PageError> {
+    load_colored_timeline(state, scope, transactions, hide, |transaction| {
+        let (icon, pieces) = title(transaction)?;
+        Ok((icon, None, pieces))
+    })
+    .await
+}
+
+/// [`load_titled_timeline()`] whose titles have colors (`getColor()`).
+pub(crate) async fn load_colored_timeline<'a, S: WebState>(
+    state: &S,
+    scope: &Scope,
+    transactions: &'a [Transaction],
+    hide: fn(&Transaction) -> bool,
+    title: impl Fn(&Transaction) -> Result<(&'static str, Option<&'static str>, Vec<Piece>), PageError>,
 ) -> Result<Vec<Vec<Shown<'a>>>, PageError> {
     let subjects: Vec<_> = transactions.iter().map(Transaction::subject).collect();
     let visible = phab_app_differential::storage::visible_subjects(
@@ -398,10 +415,11 @@ pub(super) async fn load_titled_timeline<'a, S: WebState>(
         if hide(transaction) {
             continue;
         }
-        let (icon, pieces) = title(transaction)?;
+        let (icon, color, pieces) = title(transaction)?;
         shown.push(Shown {
             transaction,
             icon,
+            color,
             pieces,
         });
     }
@@ -429,7 +447,7 @@ fn render_title(
 }
 
 /// The profile images of the authors of `groups`, by PHID.
-pub(super) async fn author_images<S: WebState>(
+pub(crate) async fn author_images<S: WebState>(
     state: &S,
     authors: &[Phid],
 ) -> Result<HashMap<Phid, (String, String)>, PageError> {
@@ -445,7 +463,7 @@ pub(super) async fn author_images<S: WebState>(
 }
 
 /// `buildEvents()`: the titles, group by group.
-pub(super) fn build_events(
+pub(crate) fn build_events(
     resources: &mut Resources,
     handles: &PageHandles,
     groups: &[Vec<Shown<'_>>],
@@ -458,7 +476,7 @@ pub(super) fn build_events(
             titles.push(Title {
                 html: render_title(resources, handles, &item.pieces)?,
                 icon: item.icon,
-                color: None,
+                color: item.color,
             });
         }
         let first = group[0].transaction;
@@ -918,6 +936,7 @@ mod tests {
             .map(|transaction| Shown {
                 transaction,
                 icon: "fa-pencil",
+                color: None,
                 pieces: Vec::new(),
             })
             .collect();

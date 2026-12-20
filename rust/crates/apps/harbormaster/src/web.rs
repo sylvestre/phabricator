@@ -844,6 +844,9 @@ pub enum TransactionTable {
     /// `PhabricatorAuthProviderConfigTransaction`, whose rows have the same
     /// columns.
     AuthProviderConfig,
+    /// `PhabricatorAuthMessageTransaction`, whose rows have the same
+    /// columns.
+    AuthMessage,
 }
 
 impl TransactionTable {
@@ -858,6 +861,7 @@ impl TransactionTable {
             Self::File => ("file", "file_transaction"),
             Self::HeraldWebhook => ("herald", "herald_webhooktransaction"),
             Self::AuthProviderConfig => ("auth", "auth_providerconfigtransaction"),
+            Self::AuthMessage => ("auth", "auth_messagetransaction"),
         }
     }
 }
