@@ -132,7 +132,7 @@
   }
  },
  {
-  "name": "web: revision search: save a fulltext query (left to PHP)",
+  "name": "web: revision search: save a fulltext query",
   "path": "/differential/query/advanced/",
   "fields": {
    "query": "crash",
@@ -144,7 +144,7 @@
   }
  },
  {
-  "name": "web: revision search: save a username (left to PHP)",
+  "name": "web: revision search: save a username",
   "path": "/differential/query/advanced/",
   "fields": {
    "query": "",
@@ -159,7 +159,7 @@
   }
  },
  {
-  "name": "web: revision search: save an alias (left to PHP)",
+  "name": "web: revision search: save an alias",
   "path": "/differential/query/advanced/",
   "fields": {
    "query": "",
@@ -174,7 +174,7 @@
   }
  },
  {
-  "name": "web: revision search: save a members() function (left to PHP)",
+  "name": "web: revision search: save a members() function",
   "path": "/differential/query/advanced/",
   "fields": {
    "query": "",
@@ -189,7 +189,7 @@
   }
  },
  {
-  "name": "web: revision search: post without __form__ (left to PHP)",
+  "name": "web: revision search: post without __form__ (PHP saves and shows the form)",
   "path": "/differential/query/advanced/",
   "fields": {
    "query": "",
@@ -230,5 +230,87 @@
    "bucket": "",
    "__submit__": ""
   }
+ },
+ {
+  "name": "web: revision search: save a username which doesn't exist",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "",
+   "__submit__": "",
+   "authorPHIDs[]": [
+    "nobody-by-this-name"
+   ]
+  }
+ },
+ {
+  "name": "web: revision search: save subscribers by username and PHID",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "",
+   "__submit__": "",
+   "subscriberPHIDs[]": [
+    "{@alice}",
+    "bob"
+   ]
+  }
+ },
+ {
+  "name": "web: revision search: save an alias and its key (the key wins)",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "",
+   "__submit__": "",
+   "authors[]": [
+    "{@alice}"
+   ],
+   "authorPHIDs[]": [
+    "viewer()"
+   ]
+  }
+ },
+ {
+  "name": "web: revision search: save a project slug (left to PHP)",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "",
+   "__submit__": "",
+   "projectPHIDs[]": [
+    "secure-revision"
+   ]
+  }
+ },
+ {
+  "name": "web: revision search: post an author without __form__ (PHP saves and shows the form)",
+  "path": "/differential/query/advanced/",
+  "fields": {
+   "query": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "",
+   "bucket": "",
+   "__submit__": "",
+   "authorPHIDs[]": [
+    "viewer()"
+   ]
+  },
+  "omit": [
+   "__form__"
+  ]
  }
 ]

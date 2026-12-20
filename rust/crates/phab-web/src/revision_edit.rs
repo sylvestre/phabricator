@@ -117,6 +117,24 @@ pub(crate) struct Update {
     comment: String,
 }
 
+/// A validation error PHP shows on the form of a post
+/// (`PhabricatorApplicationTransactionValidationException`): its message
+/// above the form and its short text on its field.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FormError {
+    /// The rank of its transaction type in `getTransactionTypes()`, the
+    /// order PHP validates them in: the summary, the test plan, the title,
+    /// the diff.
+    order: u8,
+    /// The field's key, its control's name.
+    pub(crate) field: &'static str,
+    pub(crate) message: String,
+    /// "Required" or "Invalid".
+    pub(crate) short: &'static str,
+    /// Why the error goes to PHP where Rust doesn't draw the form.
+    reason: &'static str,
+}
+
 #[derive(Template)]
 #[template(path = "revision_edit.html")]
 pub(crate) struct EditPage {
@@ -467,11 +485,12 @@ pub(crate) fn list_change(
 
 /// The editor's transactions for `form` on `revision`, in PHP's order, or
 /// why PHP must answer: with `update`, the diff and the comment first.
+#[allow(clippy::too_many_lines)]
 fn transactions(
     config: &Config,
     (current, form): (&Form, &Form),
     stored: &Stored,
-    update: Option<&Update>,
+    (update, errors): (Option<&Update>, &mut Vec<FormError>),
 ) -> Result<Vec<Value>, PageError> {
     let fallback = PageError::Fallback;
     let (Some(title), Some(summary), Some(test_plan)) =
@@ -493,9 +512,18 @@ fn transactions(
     if stored.has_uplift() {
         return Err(fallback("revisions with an uplift request"));
     }
-    // What PHP validates even without effect.
+    // What PHP validates even without effect: its errors, whose fields
+    // the editor doesn't get.
+    let mut valid = [true; 3];
     if title.is_empty() {
-        return Err(fallback("empty titles"));
+        valid[2] = false;
+        errors.push(FormError {
+            order: 2,
+            field: "title",
+            message: "Revisions must have a title.".to_owned(),
+            short: "Required",
+            reason: "empty titles",
+        });
     }
     let required = config
         .value("differential.require-test-plan-field")
@@ -503,11 +531,24 @@ fn transactions(
     if required && test_plan.is_empty() {
         return Err(fallback("empty test plans"));
     }
-    for text in [summary, test_plan] {
-        let names = edit::names_commit_message_fields(config, text)
+    for (index, (field, name, text)) in [
+        ("summary", "Summary", summary),
+        ("testPlan", "Test Plan", test_plan),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let error = edit::commit_message_fields_error(config, name, text)
             .map_err(|_| fallback("texts with carriage returns"))?;
-        if names {
-            return Err(fallback("texts which read as commit message fields"));
+        if let Some(message) = error {
+            valid[index] = false;
+            errors.push(FormError {
+                order: u8::try_from(index).unwrap_or_default(),
+                field,
+                message,
+                short: "Invalid",
+                reason: "texts which read as commit message fields",
+            });
         }
     }
 
@@ -518,13 +559,13 @@ fn transactions(
         transactions.push(json!({"type": "update", "value": update.diff_phid}));
         transactions.push(json!({"type": "comment", "value": update.comment}));
     }
-    if Some(title) != current.title.as_ref() {
+    if valid[2] && Some(title) != current.title.as_ref() {
         transactions.push(json!({"type": "title", "value": title}));
     }
-    if Some(summary) != current.summary.as_ref() {
+    if valid[0] && Some(summary) != current.summary.as_ref() {
         transactions.push(json!({"type": "summary", "value": summary}));
     }
-    if Some(test_plan) != current.test_plan.as_ref() {
+    if valid[1] && Some(test_plan) != current.test_plan.as_ref() {
         transactions.push(json!({"type": "testPlan", "value": test_plan}));
     }
     for (index, ((_, edit_type, ..), (posted, (current_list, _)))) in LISTS
@@ -550,7 +591,10 @@ fn transactions(
     }
     let bug_id = format_bug_id(form.bug_id.as_deref().unwrap_or_default());
     // An update always has an effect.
-    if transactions.is_empty() && stored.bug_id.as_deref() == Some(bug_id.as_str()) {
+    if errors.is_empty()
+        && transactions.is_empty()
+        && stored.bug_id.as_deref() == Some(bug_id.as_str())
+    {
         // PHP still saves and publishes the revision.
         return Err(fallback("edits without effect"));
     }
@@ -691,30 +735,62 @@ async fn page<S: WebState>(
     })
 }
 
-/// The update of a post of the form with a diff: the posted `update[]`
-/// must be the diff (PHP shows the form again without it).
-fn posted_update(
-    request: &LoginRequest,
-    update: Option<&Update>,
-) -> Result<Option<Update>, PageError> {
+/// The update of a post of the form with a diff, and the posted
+/// `update[]` values: the update when they name its diff, else PHP's
+/// error (a post without `update[]`, or with a diff which doesn't exist
+/// or is attached to a revision). Another diff PHP would take is left to
+/// PHP.
+async fn posted_update<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (revision, request): (&Revision, &LoginRequest),
+    (update, errors): (Option<&Update>, &mut Vec<FormError>),
+) -> Result<(Option<Update>, Vec<String>), PageError> {
     let Some(update) = update else {
-        return Ok(None);
+        return Ok((None, Vec::new()));
     };
     let exists = request.exists("update") || !request.array("update").is_empty();
-    if !exists {
-        return Err(PageError::Fallback("updates without the diff"));
+    let values = if exists {
+        list(request, "update")
+    } else {
+        Vec::new()
+    };
+    if values == [update.diff_phid.as_str()] {
+        let update = Update {
+            comment: text(request, "update.comment").unwrap_or_default(),
+            ..update.clone()
+        };
+        return Ok((Some(update), values));
     }
-    if list(request, "update") != [update.diff_phid.as_str()] {
-        return Err(PageError::Fallback("updates with another diff"));
-    }
-    Ok(Some(Update {
-        comment: text(request, "update.comment").unwrap_or_default(),
-        ..update.clone()
-    }))
+    let posted = match values.as_slice() {
+        [] => String::new(),
+        [phid] => phid.clone(),
+        _ => return Err(PageError::Fallback("updates with several diffs")),
+    };
+    let context = web_edit::context(state);
+    let api = web_edit::request(state, &context, viewer, serde_json::Map::new());
+    let error = edit::update_error(&api, revision, &posted)
+        .await
+        .map_err(web_edit::editor_error)?;
+    let reason = if exists {
+        "updates with another diff"
+    } else {
+        "updates without the diff"
+    };
+    let message = error.ok_or(PageError::Fallback(reason))?;
+    errors.push(FormError {
+        order: 3,
+        field: "update",
+        message,
+        short: "Invalid",
+        reason,
+    });
+    Ok((None, values))
 }
 
 /// The form of `revision`, or its post; with `update`, the form which
 /// updates it with a diff.
+#[allow(clippy::too_many_lines)]
 async fn respond<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -737,10 +813,31 @@ async fn respond<S: WebState>(
     }
     web_edit::check_form_post(state, viewer, &request)?;
     if !request.bool("editEngine") {
-        // PHP shows the form again.
-        return Err(PageError::Fallback("posts which aren't edit form posts"));
+        // PHP shows the form again, with the revision's values.
+        if Style::from_headers(request.headers()) != Style::Phabricator {
+            return Err(PageError::Fallback("posts which aren't edit form posts"));
+        }
+        let path = request.uri.path().to_owned();
+        let update = update
+            .as_ref()
+            .map(|update| (update.diff_phid.as_str(), path.as_str()));
+        return crate::revision_edit_page::render(
+            state,
+            viewer,
+            request.headers(),
+            (&revision, update),
+        )
+        .await;
     }
-    let update = posted_update(&request, update.as_ref())?;
+    let mut errors = Vec::new();
+    let had_update = update.is_some();
+    let (update, update_values) = posted_update(
+        state,
+        viewer,
+        (&revision, &request),
+        (update.as_ref(), &mut errors),
+    )
+    .await?;
     let mut form = Form::from_request(&request);
     let typed = LISTS.map(|(key, ..)| {
         request
@@ -765,7 +862,29 @@ async fn respond<S: WebState>(
         .await?;
         return Ok(Page(page).into_response());
     }
-    let transactions = transactions(state.config(), (&current, &form), &stored, update.as_ref())?;
+    let transactions = transactions(
+        state.config(),
+        (&current, &form),
+        &stored,
+        (update.as_ref(), &mut errors),
+    )?;
+    if !errors.is_empty() {
+        let submitted = SubmittedErrors {
+            errors,
+            update: had_update.then(|| SubmittedUpdate {
+                values: update_values,
+                comment: text(&request, "update.comment").unwrap_or_default(),
+            }),
+        };
+        return form_errors(
+            state,
+            viewer,
+            (&revision, &current, form),
+            (&request, transactions),
+            submitted,
+        )
+        .await;
+    }
     let applied = web_edit::apply(
         state,
         viewer,
@@ -790,23 +909,19 @@ async fn respond<S: WebState>(
             if excluded.is_empty() {
                 return Err(PageError::Fallback(EXCLUDED));
             }
-            let initial = |key: &str| -> Vec<String> {
-                request
-                    .array(&format!("{key}.initial"))
-                    .into_iter()
-                    .map(|(_, value)| value)
-                    .collect()
-            };
+            let initial = |key: &str| posted_initial(&request, key);
             let submitted = crate::revision_edit_page::Submitted {
                 initial: (initial("author"), initial("repositoryPHID")),
                 form,
                 excluded,
+                errors: Vec::new(),
+                update: None,
             };
             let response = crate::revision_edit_page::render_submitted(
                 state,
                 viewer,
                 request.headers(),
-                &revision,
+                (&revision, None),
                 submitted,
             )
             .await?;
@@ -818,6 +933,79 @@ async fn respond<S: WebState>(
     let mut request = request;
     request.set_submit_cookie(state.config(), ENGINE_KEY, state.now());
     Ok(request.redirect(state.config(), &format!("/D{}", revision.id)))
+}
+
+/// The update fields of a post with errors: the posted `update[]` values
+/// and comment.
+pub(crate) struct SubmittedUpdate {
+    pub(crate) values: Vec<String>,
+    pub(crate) comment: String,
+}
+
+/// The validation errors of a post, and its update fields.
+struct SubmittedErrors {
+    errors: Vec<FormError>,
+    update: Option<SubmittedUpdate>,
+}
+
+/// The posted initial values of the tokenizer `key`
+/// (`getInitialValueFromSubmit()`).
+fn posted_initial(request: &LoginRequest, key: &str) -> Vec<String> {
+    request
+        .array(&format!("{key}.initial"))
+        .into_iter()
+        .map(|(_, value)| value)
+        .collect()
+}
+
+/// A post with validation errors PHP shows on the form, in its order, in
+/// the Phabricator style, nothing written: the rest of the edit must be
+/// one the editor accepts, without policy changes (whose errors aren't
+/// ordered with these).
+async fn form_errors<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (revision, current, form): (&Revision, &Form, Form),
+    (request, transactions): (&LoginRequest, Vec<Value>),
+    submitted: SubmittedErrors,
+) -> Result<Response, PageError> {
+    let SubmittedErrors { mut errors, update } = submitted;
+    errors.sort_by_key(|error| error.order);
+    if Style::from_headers(request.headers()) != Style::Phabricator {
+        return Err(PageError::Fallback(errors[0].reason));
+    }
+    if form.view_policy != current.view_policy || form.edit_policy != current.edit_policy {
+        return Err(PageError::Fallback("form errors with policy changes"));
+    }
+    let excluded =
+        web_edit::excluded_policies(state, viewer, (revision.id, transactions), Source::EditForm)
+            .await?;
+    if !excluded.is_empty() {
+        return Err(PageError::Fallback(EXCLUDED));
+    }
+    let path = request.uri.path().to_owned();
+    let submitted = crate::revision_edit_page::Submitted {
+        initial: (
+            posted_initial(request, "author"),
+            posted_initial(request, "repositoryPHID"),
+        ),
+        form,
+        excluded: Vec::new(),
+        errors,
+        update,
+    };
+    let response = crate::revision_edit_page::render_submitted(
+        state,
+        viewer,
+        request.headers(),
+        (
+            revision,
+            submitted.update.is_some().then_some(path.as_str()),
+        ),
+        submitted,
+    )
+    .await?;
+    Ok(crate::style::unwritten(response))
 }
 
 /// `GET|POST /differential/revision/edit/{id}/`.
@@ -843,7 +1031,7 @@ pub(crate) async fn edit_form<S: WebState>(
             .await;
     }
     let request = LoginRequest::new(method, uri, headers, &body);
-    respond(state, &viewer, (revision, None), request).await
+    Box::pin(respond(state, &viewer, (revision, None), request)).await
 }
 
 /// The diff `id` of the attach route, which PHP loads for the viewer
@@ -894,7 +1082,8 @@ pub(crate) async fn attach_form<S: WebState>(
     }
     let update = match attachable_diff(state, &viewer, &diff_id).await? {
         Ok(update) => update,
-        Err(revision_id) if style == Style::Phabricator && method == Method::GET => {
+        // PHP's dialog, whatever the method: nothing is written.
+        Err(revision_id) if style == Style::Phabricator => {
             let dialog = crate::phui::views::Dialog {
                 title: "Diff Already Attached".to_owned(),
                 submit_uri: Some(uri.path().to_owned()),
@@ -923,7 +1112,7 @@ pub(crate) async fn attach_form<S: WebState>(
         .await;
     }
     let request = LoginRequest::new(method, uri, headers, &body);
-    respond(state, &viewer, (revision, Some(update)), request).await
+    Box::pin(respond(state, &viewer, (revision, Some(update)), request)).await
 }
 
 /// PHP's routes of the edit form.

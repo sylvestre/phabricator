@@ -6224,3 +6224,58 @@ dashboard list and the install dialogs (`/dashboard/install/1/`, an unknown work
 `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -D
 warnings`, `test-nginx-routing.sh` (0 failures); tests with MySQL of `phab-web`,
 `phab-app-diffusion`, `phab-app-dashboard`: 777 passed, 0 failed.
+
+## 2026-12-20: Differential diffs, saved queries and revision forms (branch `wip/differential-tail`)
+
+Web writes still left to PHP (421 + `X-Phab-Fallback`) in six corpora of the last full run
+(`differential-diffs` 12, `differential-saved-queries-alice` 6, `revision-edit` 5,
+`revision-edit-policies` 3 + `-alice` 3, `relationships` 3), now mostly Rust's:
+
+- **Diff create form** (`diff_create.rs`, `apps/differential/src/create_raw_diff.rs`): in the
+  Phabricator style, PHP's form again with its error and the posted values (an empty diff or
+  upload, "Required" on the fields; view policies which exclude the actor, object view
+  policies included, which no diff has). PHP's unhandled exceptions (a diff which isn't one,
+  an unknown repository) and uploads which aren't UTF-8 stay PHP's.
+- **Revision forms** (`revision_edit.rs`, `revision_edit_page.rs`, `policy_control.rs`,
+  `apps/differential/src/edit.rs`, `edit/policies.rs`, `edit/refusals.rs`): PHP's validation
+  errors drawn on the form in PHP's order (`getTransactionTypes()`): summaries and test plans
+  which read as commit message fields ("Invalid"), an empty title ("Required"), and on the
+  attach form a diff which doesn't exist or is attached to another revision, and an update
+  without `update[]`. Custom policies which don't exist and unknown object policies exclude
+  the actor as `PhabricatorPolicyFilter` has it (the authors' stay PHP's); the policy control
+  shows them without a label, as PHP does. Policy changes with subscriber changes are written
+  (the new subscribers are the subscribers rule's hint, as `adjustObjectForPolicyChecks()`
+  has them) unless a reviewer changes or the edit policy is custom or an object policy. A post
+  without `editEngine` shows the form again; whitespace update comments are saved; "Diff
+  Already Attached" for any method. Nothing is written for a refused form (`Unwritten`).
+  Left to PHP: new revisions from a diff (the editor doesn't set new revisions' policies),
+  two texts changed in one edit, author changes.
+- **Relationships** (`relationships.rs`): PHP's "Invalid Relationship" dialog of a revision
+  related to itself (parent or child) and "Circular Dependency" for a parent whose only
+  parent is the revision, as pages in the Phabricator style; commit relationships posted
+  without a change are saved as PHP saves them (no transaction). Other commit changes and
+  longer cycles stay PHP's.
+- **Revision search saves** (`revision_queries.rs`, `revision_list.rs`): fulltext queries,
+  usernames (one user each, `withUsernames()`, after the PHIDs, `array_unique()`), the fields'
+  aliases (the key wins) and any datasource function token are saved as
+  `buildSavedQueryFromRequest()` saves them; the advanced search posted without `__form__`
+  saves the request's query and shows its form; the form of a saved query with an empty order
+  is drawn. Project slugs and the query editor stay PHP's.
+
+19 new scenarios in the six corpora (and the renamed ones now Rust's).
+
+Verification (fresh copy `fab61` of `/tmp/parity-dumps/cebu-20261216.sql`, a91656ab6e):
+
+- The six corpora: 58 / 32 / 0 (90 scenarios) → 100 / 9 / 0 (109 scenarios, verdicts ==
+  scenarios): differential-diffs 14 / 12 → 27 / 4, differential-saved-queries-alice 9 / 6 →
+  18 / 2, relationships 10 / 3 → 14 / 1, revision-edit 9 / 5 → 15 / 2,
+  revision-edit-policies 8 / 3 → 13 / 0, revision-edit-policies-alice 8 / 3 → 13 / 0.
+- page-compare `--style phabricator`, alice and admin: `/differential/diff/create/`, the
+  revision edit forms of D1 and D2, the parent and child relationship dialogs of D53,
+  `/differential/query/all/`, D1: all `same`.
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -D
+  warnings`, `test-nginx-routing.sh` (0 failures); unit tests of `phab-web` and
+  `phab-app-differential`: 375 and 121 passed. Their MySQL tests weren't rerun after the last
+  changes: the shared test MySQL crashed when the disk filled up and doesn't finish its
+  recovery. Before that, `diff_create`, `relationships`, `saved_queries` and the new
+  Phabricator-style test in `styles.rs` passed.

@@ -4,15 +4,19 @@
 //! its results, and the parameters of a saved query, which
 //! [`crate::revision_list`] shows.
 //!
-//! Rust reads the values of the form's tokenizers which it evaluates like
-//! PHP's datasources: users, projects and repositories by PHID,
-//! `viewer()`, the status keys, `open()` and `closed()`. Left to PHP
-//! (`421`, before anything is written): other tokens (usernames, slugs,
-//! `members()`, packages...), fulltext queries (`query`), dates, the
+//! The form's post is saved as PHP's search fields read it: the tokens of
+//! the datasource fields as posted, users' and projects' PHIDs and
+//! functions, a username in the author and subscriber fields (the user's
+//! PHID), a field's aliases when its key isn't posted, and the texts.
+//! Rust runs the saved queries whose tokens it evaluates like PHP's
+//! datasources: users, projects and repositories by PHID, `viewer()`, the
+//! status keys, `open()` and `closed()`. Left to PHP (`421`, before
+//! anything is written): project slugs, several usernames in a field, the
 //! parameters only Conduit sets (`modifiedStart`, `affectedPaths`, `ids`,
-//! `phids`...), the `relevance` order, buckets and forms PHP reads
-//! differently (aliases, repeated or array parameters, parameters in the
-//! URI, bodies which aren't UTF-8).
+//! `phids`...), and forms PHP reads differently (lists which aren't posted
+//! as `name[]`, parameters in the URI, bodies which aren't UTF-8). Saved
+//! queries with other tokens, fulltext queries, dates, the `relevance`
+//! order or buckets are PHP's to run.
 
 use std::sync::Arc;
 
@@ -20,7 +24,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::Response;
-use phab_core::{Phid, PhidType};
+use phab_core::{Phid, PhidType, php};
 use phab_policy::application;
 use serde_json::{Map, Value, json};
 
@@ -138,10 +142,28 @@ impl RevisionQuery {
     ) -> Result<Self, PageError> {
         let saved = SavedQuery::load(state, viewer, ENGINE_CLASS, key).await?;
         saved.only(&PARAMETERS)?;
-        Self::from_parameters(key, &saved.parameters)
+        Self::from_parameters(key, &saved.parameters, false)
     }
 
-    fn from_parameters(key: &str, parameters: &Map<String, Value>) -> Result<Self, PageError> {
+    /// The saved query `key` for its search form only, which shows an
+    /// empty order (the form's own value) as no order.
+    pub(crate) async fn load_for_form<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        key: &str,
+    ) -> Result<Self, PageError> {
+        let saved = SavedQuery::load(state, viewer, ENGINE_CLASS, key).await?;
+        saved.only(&PARAMETERS)?;
+        Self::from_parameters(key, &saved.parameters, true)
+    }
+
+    /// The query of `parameters`; with `form`, for its form only, an empty
+    /// order is kept.
+    fn from_parameters(
+        key: &str,
+        parameters: &Map<String, Value>,
+        form: bool,
+    ) -> Result<Self, PageError> {
         let unusual = || PageError::Fallback("unusual saved query parameters");
         let get = |name: &str| parameters.get(name).filter(|value| !value.is_null());
         let mut tokens = Vec::new();
@@ -192,7 +214,7 @@ impl RevisionQuery {
         let order = text("order")?;
         if order
             .as_deref()
-            .is_some_and(|order| !ORDERS.contains(&order))
+            .is_some_and(|order| !(ORDERS.contains(&order) || (form && order.is_empty())))
         {
             return Err(PageError::Fallback("orders Rust doesn't run"));
         }
@@ -311,15 +333,74 @@ impl RevisionQuery {
     }
 }
 
-/// `buildSavedQueryFromRequest()` of the search form's post: the
-/// parameters of the query, in PHP's order, or a fallback for forms Rust
-/// doesn't read like PHP.
-fn parameters_from_form(uri: &Uri, body: &[u8]) -> Result<Map<String, Value>, PageError> {
+/// How a tokenizer's search field reads the request
+/// (`getValueFromRequest()`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reads {
+    /// `PhabricatorSearchDatasourceField`: the list as posted.
+    List,
+    /// `PhabricatorUsersSearchField` and `PhabricatorSearchSubscribersField`
+    /// (which takes projects too): users' PHIDs and functions as posted,
+    /// then the users named (`getUsersFromRequest()`).
+    Users { projects: bool },
+    /// `PhabricatorProjectSearchField`: projects' PHIDs and functions;
+    /// slugs are left to PHP.
+    Projects,
+}
+
+/// The search fields of the tokenizers, in [`TOKENIZERS`]' order: how they
+/// read the request, and their aliases (`setAliases()`), which they read
+/// when their key isn't posted.
+const FIELDS: [(Reads, &[&str]); 7] = [
+    (
+        Reads::List,
+        &["responsiblePHID", "responsibles", "responsible"],
+    ),
+    (
+        Reads::Users { projects: false },
+        &["author", "authors", "authorPHID"],
+    ),
+    (Reads::List, &["reviewer", "reviewers", "reviewerPHID"]),
+    (
+        Reads::List,
+        &["repository", "repositories", "repositoryPHID"],
+    ),
+    (Reads::List, &["status"]),
+    (
+        Reads::Users { projects: true },
+        &["subscriber", "subscribers"],
+    ),
+    (Reads::Projects, &["project", "projects", "tag", "tags"]),
+];
+
+/// `PhabricatorTypeaheadDatasource::isFunctionToken()`.
+fn is_php_function_token(token: &str) -> bool {
+    php::is_truthy_str(token) && token.contains('(')
+}
+
+/// The form's posted lists and texts, as PHP's `$_POST` has them: the
+/// lists by name (`name[]`), the texts (`getStr()`).
+struct Posted {
+    lists: Vec<(String, Vec<String>)>,
+    texts: Vec<Option<String>>,
+}
+
+/// Reads the search form's post, or a fallback for forms Rust doesn't
+/// read like PHP.
+fn read_form(uri: &Uri, body: &[u8]) -> Result<Posted, PageError> {
     if uri.query().is_some_and(|query| !query.is_empty()) {
         return Err(PageError::Fallback("search form posts with URI parameters"));
     }
-    let mut lists: Vec<Vec<String>> = vec![Vec::new(); TOKENIZERS.len()];
-    let mut texts: Vec<Option<String>> = vec![None; TEXTS.len()];
+    let mut posted = Posted {
+        lists: Vec::new(),
+        texts: vec![None; TEXTS.len()],
+    };
+    let known = |name: &str| {
+        TOKENIZERS
+            .iter()
+            .zip(FIELDS)
+            .any(|((key, _), (_, aliases))| *key == name || aliases.contains(&name))
+    };
     for (key, value) in form_urlencoded::parse(body) {
         if key.contains('\u{fffd}') || value.contains('\u{fffd}') {
             return Err(PageError::Fallback("parameters which aren't UTF-8"));
@@ -328,27 +409,139 @@ fn parameters_from_form(uri: &Uri, body: &[u8]) -> Result<Map<String, Value>, Pa
             continue;
         }
         if let Some(name) = key.strip_suffix("[]")
-            && let Some(index) = TOKENIZERS
-                .iter()
-                .position(|(tokenizer, _)| *tokenizer == name)
+            && known(name)
         {
-            if !evaluates(TOKENIZERS[index].1, &value) {
-                return Err(PageError::Fallback("search tokens Rust doesn't evaluate"));
+            match posted.lists.iter_mut().find(|(list, _)| list == name) {
+                Some((_, values)) => values.push(value.into_owned()),
+                None => posted
+                    .lists
+                    .push((name.to_owned(), vec![value.into_owned()])),
             }
-            lists[index].push(value.into_owned());
         } else if let Some(index) = TEXTS.iter().position(|text| *text == key) {
             // `getStr()` reads the last value of a repeated parameter.
-            texts[index] = Some(value.into_owned());
+            posted.texts[index] = Some(value.into_owned());
         } else {
             return Err(PageError::Fallback(
                 "search form parameters Rust doesn't read",
             ));
         }
     }
-    let text = |name: &str| texts[TEXTS.iter().position(|text| *text == name).unwrap_or(0)].clone();
-    if text("query").is_some_and(|query| !query.is_empty()) {
-        return Err(PageError::Fallback("fulltext search queries"));
+    Ok(posted)
+}
+
+/// The PHID of the user named `name` (`PhabricatorPeopleQuery::
+/// withUsernames()`, compared as MySQL compares the column).
+async fn user_named<S: WebState>(state: &S, name: &str) -> Result<Option<String>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT phid FROM {} WHERE userName = ?",
+        database.table("user", "user")
+    );
+    let rows = phab_db::sqlx::query(&sql)
+        .bind(name)
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    match rows.as_slice() {
+        [] => Ok(None),
+        [row] => Ok(Some(phab_db::rows::text(row, "phid")?)),
+        _ => Err(PageError::Fallback("usernames of several users")),
     }
+}
+
+/// `readValueFromRequest()` of the tokenizer `index`: the list of its key,
+/// else of its first alias posted, as its field reads it.
+async fn read_list<S: WebState>(
+    state: &S,
+    posted: &Posted,
+    index: usize,
+) -> Result<Vec<String>, PageError> {
+    let (key, _) = TOKENIZERS[index];
+    let (reads, aliases) = FIELDS[index];
+    let Some(list) = [key]
+        .iter()
+        .chain(aliases)
+        .find_map(|name| posted.lists.iter().find(|(list, _)| list == name))
+        .map(|(_, values)| values.clone())
+    else {
+        return Ok(Vec::new());
+    };
+    let is_type = |item: &str, kind: PhidType| Phid::new(item).phid_type() == kind;
+    match reads {
+        Reads::List => Ok(list),
+        Reads::Projects => {
+            if list
+                .iter()
+                .all(|item| is_type(item, PhidType::PROJECT) || is_php_function_token(item))
+            {
+                Ok(list)
+            } else {
+                Err(PageError::Fallback("search tokens Rust doesn't evaluate"))
+            }
+        }
+        Reads::Users { projects } => {
+            let (mut phids, names): (Vec<String>, Vec<String>) =
+                list.into_iter().partition(|item| {
+                    is_type(item, PhidType::USER)
+                        || (projects && is_type(item, PhidType::PROJECT))
+                        || is_php_function_token(item)
+                });
+            match names.as_slice() {
+                [] => {}
+                [name] => {
+                    if let Some(phid) = user_named(state, name).await? {
+                        phids.push(phid);
+                    }
+                    // `array_unique()`, which keeps the keys: a repeated
+                    // value before the last leaves a hole.
+                    let mut seen: Vec<&String> = Vec::new();
+                    let mut holes = false;
+                    for (position, phid) in phids.iter().enumerate() {
+                        if seen.contains(&phid) {
+                            holes |= position + 1 < phids.len();
+                        } else {
+                            seen.push(phid);
+                        }
+                    }
+                    if holes {
+                        return Err(PageError::Fallback("search tokens Rust doesn't evaluate"));
+                    }
+                    let mut unique = Vec::new();
+                    for phid in phids {
+                        if !unique.contains(&phid) {
+                            unique.push(phid);
+                        }
+                    }
+                    phids = unique;
+                }
+                _ => return Err(PageError::Fallback("search tokens Rust doesn't evaluate")),
+            }
+            Ok(phids)
+        }
+    }
+}
+
+/// `buildSavedQueryFromRequest()` of the search form's post: the
+/// parameters of the query, in PHP's order, or a fallback for forms Rust
+/// doesn't read like PHP.
+async fn parameters_from_form<S: WebState>(
+    state: &S,
+    uri: &Uri,
+    body: &[u8],
+) -> Result<Map<String, Value>, PageError> {
+    let posted = read_form(uri, body)?;
+    let mut lists = Vec::new();
+    for index in 0..TOKENIZERS.len() {
+        lists.push(read_list(state, &posted, index).await?);
+    }
+    Ok(parameters(&posted, &lists))
+}
+
+/// The parameters of the query, in PHP's order, from the posted texts and
+/// the tokenizers' lists.
+fn parameters(posted: &Posted, lists: &[Vec<String>]) -> Map<String, Value> {
+    let text =
+        |name: &str| posted.texts[TEXTS.iter().position(|text| *text == name).unwrap_or(0)].clone();
     let list = |name: &str| {
         json!(
             lists[TOKENIZERS
@@ -370,14 +563,14 @@ fn parameters_from_form(uri: &Uri, body: &[u8]) -> Result<Map<String, Value>, Pa
         };
         parameters.insert(name.to_owned(), value);
     }
-    Ok(parameters)
+    parameters
 }
 
 /// Saves the empty query `/differential/query/advanced/` shows, as PHP
 /// saves it (`buildSavedQueryFromRequest()` of a request without
 /// parameters).
 pub(crate) async fn save_empty_query<S: WebState>(state: &S) -> Result<String, PageError> {
-    let parameters = parameters_from_form(&Uri::default(), b"")?;
+    let parameters = parameters_from_form(state, &Uri::default(), b"").await?;
     crate::saved_query_store::save(
         state.database(),
         ENGINE_CLASS,
@@ -409,7 +602,30 @@ pub(crate) async fn post<S: WebState>(
     viewer
         .require_application(state, application::DIFFERENTIAL)
         .await?;
-    let form = LoginRequest::new(method, uri.clone(), headers, &body);
+    let form = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
+    if uri.path() == "/differential/query/advanced/" && !form.exists("__form__") {
+        // Not a form post: PHP saves the query the request makes, as a
+        // `GET` does, and shows its form; a fulltext query is read as the
+        // key of a saved query to load instead.
+        if form.str("query").is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("requests which aren't form posts"));
+        }
+        let parameters = parameters_from_form(state, &uri, &body).await?;
+        if state.config().is_read_only() {
+            return Err(PageError::Fallback("writes on a read-only install"));
+        }
+        // What Rust runs and shows like PHP, before saving.
+        RevisionQuery::from_parameters("", &parameters, true)?;
+        let key = crate::saved_query_store::save(
+            state.database(),
+            ENGINE_CLASS,
+            &parameters,
+            None,
+            state.now(),
+        )
+        .await?;
+        return crate::revision_list::render_advanced_saved(state, &viewer, &headers, &key).await;
+    }
     // `DifferentialRevisionListController`'s crumbs, the search
     // controller it delegates to raising the exception.
     crate::web_edit::check_form_post_in(state, &viewer, &form, || {
@@ -425,7 +641,7 @@ pub(crate) async fn post<S: WebState>(
             disabled: false,
         })
     })?;
-    let parameters = parameters_from_form(&uri, &body)?;
+    let parameters = parameters_from_form(state, &uri, &body).await?;
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
@@ -454,34 +670,47 @@ mod tests {
     #[test]
     fn the_form_saves_the_parameters_php_saves() {
         let uri: Uri = "/differential/query/advanced/".parse().unwrap_or_default();
-        let body = "__csrf__=x&__form__=1&query=&responsiblePHIDs%5B%5D=viewer%28%29\
-                    &statuses%5B%5D=closed%28%29&statuses%5B%5D=accepted&createdStart=\
+        let body = "__csrf__=x&__form__=1&query=crash&responsiblePHIDs%5B%5D=viewer%28%29\
+                    &status%5B%5D=closed%28%29&status%5B%5D=accepted&createdStart=\
                     &createdEnd=&order=updated&bucket=none&__submit__=";
-        let parameters = parameters_from_form(&uri, body.as_bytes()).ok();
+        let parameters = read_form(&uri, body.as_bytes()).ok().map(|posted| {
+            // The datasource fields' lists, as posted (or under an alias).
+            let lists: Vec<Vec<String>> = TOKENIZERS
+                .iter()
+                .zip(FIELDS)
+                .map(|((key, _), (_, aliases))| {
+                    [*key]
+                        .iter()
+                        .chain(aliases)
+                        .find_map(|name| posted.lists.iter().find(|(list, _)| list == name))
+                        .map(|(_, values)| values.clone())
+                        .unwrap_or_default()
+                })
+                .collect();
+            parameters(&posted, &lists)
+        });
         assert_eq!(
             parameters.map(|parameters| phab_core::php::json_encode(&Value::Object(parameters))),
             Some(
                 "{\"responsiblePHIDs\":[\"viewer()\"],\"authorPHIDs\":[],\"reviewerPHIDs\":[],\
                  \"repositoryPHIDs\":[],\"statuses\":[\"closed()\",\"accepted\"],\
                  \"createdStart\":\"\",\"createdEnd\":\"\",\"modifiedStart\":null,\
-                 \"modifiedEnd\":null,\"affectedPaths\":[],\"query\":\"\",\"ids\":[],\
+                 \"modifiedEnd\":null,\"affectedPaths\":[],\"query\":\"crash\",\"ids\":[],\
                  \"phids\":[],\"subscriberPHIDs\":[],\"projectPHIDs\":[],\"order\":\"updated\",\
                  \"bucket\":\"none\"}"
                     .to_owned()
             )
         );
         for body in [
-            "query=crash",
-            "authorPHIDs%5B%5D=alice",
-            "status%5B%5D=accepted",
+            "statuses=accepted",
             "authorPHIDs=viewer%28%29",
             "authorPHIDs%5B0%5D=viewer%28%29",
         ] {
-            assert!(
-                parameters_from_form(&uri, body.as_bytes()).is_err(),
-                "{body}"
-            );
+            assert!(read_form(&uri, body.as_bytes()).is_err(), "{body}");
         }
+        assert!(is_php_function_token("members(x"));
+        assert!(!is_php_function_token("0"));
+        assert!(!is_php_function_token("bob"));
     }
 
     #[test]
@@ -495,6 +724,7 @@ mod tests {
                 "order": "updated",
                 "bucket": "none",
             })),
+            false,
         );
         let constraints = query
             .as_ref()
@@ -518,11 +748,12 @@ mod tests {
             json!({"createdStart": "7 days ago"}),
             json!({"query": "crash"}),
             json!({"order": "relevance"}),
+            json!({"order": ""}),
             json!({"bucket": "action"}),
             json!({"ids": [1]}),
         ] {
             assert!(
-                RevisionQuery::from_parameters("k", &map(parameters.clone())).is_err(),
+                RevisionQuery::from_parameters("k", &map(parameters.clone()), false).is_err(),
                 "{parameters}"
             );
         }
