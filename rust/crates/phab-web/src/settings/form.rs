@@ -50,6 +50,9 @@ pub(crate) struct FormView {
     pub(super) fields: Vec<FieldView>,
     /// What the External Editor panel adds around its form.
     pub(super) editor: Option<EditorView>,
+    /// The error of a post PHP refused, which the form shows again with
+    /// the posted value marked "Invalid" (the Phabricator style only).
+    pub(super) refusal: Option<String>,
 }
 
 /// `PhabricatorExternalEditorSettingsPanel`'s head and tail content.
@@ -150,6 +153,7 @@ async fn render<S: WebState>(
     panel: PanelRequest<'_, S>,
     settings: &[&'static Setting],
     (preferences, global): (&Preferences, Option<&Map<String, Value>>),
+    refusal: Option<(String, String)>,
 ) -> Result<Response, PageError> {
     // `getSubmitKey()`: the cookie `cookies::ephemeral()` clears.
     let saved = panel.request.cookie(cookies::SUBMIT_COOKIE)
@@ -170,7 +174,11 @@ async fn render<S: WebState>(
         .zip(rendered)
         .map(|(setting, instructions)| {
             let stored = preferences.get(setting.key);
-            let current = php::string_cast(stored);
+            let current = match &refusal {
+                // The form of a refused post shows the posted value.
+                Some((posted, _)) => std::borrow::Cow::Borrowed(posted.as_str()),
+                None => php::string_cast(stored),
+            };
             let default = effective_default(setting, &context, global);
             let (select, text) = match setting.control(&context, &default) {
                 Some(Control::Select(groups)) => (
@@ -223,6 +231,7 @@ async fn render<S: WebState>(
         saved,
         fields,
         editor,
+        refusal: refusal.map(|(_, message)| message),
     };
     panel
         .render(Content {
@@ -245,7 +254,7 @@ pub(super) async fn handle<S: WebState>(
         && panel.request.exists("__form__")
         && panel.request.bool("editEngine");
     if !is_save {
-        return render(panel, &settings, (&preferences, global.as_ref())).await;
+        return render(panel, &settings, (&preferences, global.as_ref()), None).await;
     }
     panel.require_csrf()?;
     panel.require_writable()?;
@@ -274,8 +283,37 @@ pub(super) async fn handle<S: WebState>(
     )
     .await?;
     if saved.is_err() {
-        // PHP shows the form with the errors.
-        return Err(PageError::Fallback("settings PHP refuses"));
+        // PHP shows the form again with the error: the editor pattern's
+        // form, of one text field (whose posted value it shows), in the
+        // Phabricator style, with the message of the pattern's exception.
+        let refused = match settings.as_slice() {
+            [setting]
+                if setting.key == setting::EDITOR
+                    && panel.style == crate::style::Style::Phabricator =>
+            {
+                match submitted(&panel, setting.key) {
+                    Value::String(posted) => {
+                        match editor_uri::validate(panel.state.config(), &posted) {
+                            Err(Some(message)) => Some((posted, message)),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let Some((posted, message)) = refused else {
+            return Err(PageError::Fallback("settings PHP refuses"));
+        };
+        let response = render(
+            panel,
+            &settings,
+            (&preferences, global.as_ref()),
+            Some((posted, message)),
+        )
+        .await?;
+        return Ok(crate::style::unwritten(response));
     }
     let (config, now) = (panel.state.config(), panel.state.now());
     let uri = panel.uri();

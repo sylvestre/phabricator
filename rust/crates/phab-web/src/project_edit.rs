@@ -37,7 +37,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Router, routing};
 use phab_app_project::web::{self, Change, Choices, Operation};
 use phab_app_project::{Project, policy, storage};
-use phab_conduit::MethodError;
+use phab_conduit::{MethodError, remarkup};
 use phab_core::Phid;
 use phab_policy::{Capability, application};
 use serde_json::Map;
@@ -323,12 +323,24 @@ async fn update_project<S: WebState>(
     let workflow = crate::workflow::is_workflow(request);
     let project = load(state, viewer, id).await?;
     if is_join && !can_join(state, viewer, &project).await? {
-        // The query requires `CAN_JOIN`.
-        return Err(if request.is_post() {
-            PageError::Fallback("joins the viewer may not make")
-        } else {
-            PageError::NotFound
-        });
+        // The query requires `CAN_JOIN`: its policy exception, titled
+        // after the handle's object name (the hashtag, or the name).
+        if project.is_milestone() {
+            return Err(PageError::Fallback("joins the viewer may not make"));
+        }
+        let object_name = match &project.primary_slug {
+            Some(slug) => format!("#{slug}"),
+            None => project.name.clone(),
+        };
+        return Err(crate::error_pages::capability_rejection(
+            state,
+            viewer,
+            (&object_name, &project.join_policy),
+            ("join", "Can Join"),
+            &["Users who can edit a project can always join it."],
+            crate::error_pages::Controller::new(&project_edit_page::PROJECTS_DIALOG, "/project/"),
+        )
+        .await);
     }
     let (locked, has_subprojects) = web::membership_flags(state.database(), &project).await?;
     let done = format!("/project/members/{id}/");
@@ -429,9 +441,7 @@ async fn watch_project_as<S: WebState>(
                 .map(|watchers| watchers.contains(&viewer.user.phid))
         };
         if !watches(project.phid.clone()).await? && watches(parent.clone()).await? {
-            return Err(PageError::Fallback(
-                "watching a subproject whose parent the viewer watches",
-            ));
+            return watching_ancestor(state, viewer, request, (id, parent)).await;
         }
     }
     let via = request.str("via").unwrap_or_default().to_owned();
@@ -440,11 +450,10 @@ async fn watch_project_as<S: WebState>(
     } else {
         format!("/project/members/{id}/")
     };
-    if project_edit_page::is_form_post(state, viewer, request).await? {
-        // `isDialogFormPost()`: other posts show the dialog again.
-        if matches!(request.str("__dialog__"), None | Some("" | "0")) {
-            return Err(PageError::Fallback("posts which aren't dialog posts"));
-        }
+    // `isDialogFormPost()`: other posts show the dialog again.
+    if project_edit_page::is_form_post(state, viewer, request).await?
+        && !matches!(request.str("__dialog__"), None | Some("" | "0"))
+    {
         let operation = if is_watch {
             Operation::Add
         } else {
@@ -485,6 +494,58 @@ async fn watch_project_as<S: WebState>(
     }
     let hidden = vec![("__dialog__", "1".to_owned()), ("via", via)];
     Ok(dialog(state, viewer, uri, content, hidden, done))
+}
+
+/// The "Watching Ancestor" dialog of a subproject whose parent the viewer
+/// watches (`isUserAncestorWatcher()`), to workflow requests: the parent's
+/// tag (`renderTag()` of its handle, rendered before the dialog) and a
+/// cancel button. As a page it stays PHP's.
+async fn watching_ancestor<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    (id, parent): (i64, &Phid),
+) -> Result<Response, PageError> {
+    if !crate::workflow::is_workflow(request) {
+        return Err(PageError::Fallback(
+            "watching a subproject whose parent the viewer watches",
+        ));
+    }
+    let parent = storage::load_by_phid(state.database(), std::slice::from_ref(parent))
+        .await?
+        .pop()
+        .ok_or(PageError::Fallback(
+            "subprojects of parents which don't exist",
+        ))?;
+    let icon = web::set_icons(state.config())
+        .and_then(|icons| icons.into_iter().find(|icon| icon.key == parent.icon))
+        .ok_or(PageError::Fallback("unusual project icons"))?
+        .icon;
+    let mut resources = crate::workflow::resources(state, viewer, request).await?;
+    let tag = crate::phui::views::Tag {
+        name: parent.name.clone(),
+        icon: Some(icon),
+        color: Some(parent.color.clone()),
+        href: Some(parent.uri()),
+        ..crate::phui::views::Tag::default()
+    }
+    .render(&mut resources);
+    let dialog = crate::phui::views::Dialog {
+        title: "Watching Ancestor".to_owned(),
+        submit_uri: Some(request.uri.path().to_owned()),
+        paragraphs: vec![format!(
+            "You are already watching {tag}, an ancestor of this project, and are thus \
+             watching all of its subprojects."
+        )],
+        cancel_uri: if request.str("via") == Some("profile") {
+            format!("/project/profile/{id}/")
+        } else {
+            format!("/project/members/{id}/")
+        },
+        cancel_text: "Cancel".to_owned(),
+        ..crate::phui::views::Dialog::default()
+    };
+    crate::workflow::dialog_in(state, viewer, request, resources, &dialog)
 }
 
 /// `/project/watch/{id}/`.
@@ -719,21 +780,24 @@ async fn changes<S: WebState>(
     if submitted.name != project.name {
         changes.push(Change::Name(submitted.name));
     }
+    // The description is a custom field (`PhabricatorCustomFieldEditEngineExtension`,
+    // whose fields come after the policies'): its transaction is the last.
     let stored = storage::load_stored_description(database, &project.phid).await?;
-    if submitted.description != stored {
-        return Err(PageError::Fallback("description changes"));
-    }
-    let choices = Choices::load(state.config());
-    if submitted.icon != project.icon {
-        if !choices.has_icon(&submitted.icon) {
-            return Err(PageError::Fallback("icons the form doesn't offer"));
+    let description = match submitted.description {
+        same if same == stored => None,
+        // Remarkup with mentions, references or files has effects the
+        // editor doesn't port, and an emptied description is null.
+        Some(text) if !text.contains('\r') && remarkup::is_inert(state.config(), &text) => {
+            Some(Change::Description(text))
         }
+        _ => return Err(PageError::Fallback("description changes")),
+    };
+    // PHP doesn't validate icons and colors: any value the column holds
+    // is saved (the editor leaves longer ones to PHP).
+    if submitted.icon != project.icon {
         changes.push(Change::Icon(submitted.icon));
     }
     if submitted.color != project.color {
-        if !choices.has_color(&submitted.color) {
-            return Err(PageError::Fallback("colors the form doesn't offer"));
-        }
         changes.push(Change::Color(submitted.color));
     }
     let slugs = web::additional_slugs(database, project).await?;
@@ -762,9 +826,13 @@ async fn changes<S: WebState>(
         changes.push(Change::EditPolicy(edit));
     }
     if join != project.join_policy {
-        web_edit::check_known_policy(state, &join).await?;
+        // Projects' object policy, which the form offers.
+        if join != "obj.project.members" {
+            web_edit::check_known_policy(state, &join).await?;
+        }
         changes.push(Change::JoinPolicy(join));
     }
+    changes.extend(description);
     Ok((changes, excluded))
 }
 
@@ -854,6 +922,10 @@ async fn edit_form<S: WebState>(
     clippy::too_many_arguments,
     reason = "the request's parts, as axum hands them"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the edit engine's checks, in PHP's order"
+)]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -878,11 +950,10 @@ pub(crate) async fn edit<S: WebState>(
         return Ok(Page(edit_form(state, &viewer, &project, &uri).await?).into_response());
     }
     web_edit::check_form_post(state, &viewer, &request)?;
+    // The form of subprojects and parents has other crumbs and hints:
+    // when PHP shows it again, it stays PHP's.
     let (_, has_subprojects) = web::membership_flags(state.database(), &project).await?;
-    if project.parent_phid.is_some() || has_subprojects {
-        // The form of subprojects and parents has other crumbs and hints.
-        return Err(PageError::Fallback("edit forms of subprojects and parents"));
-    }
+    let in_hierarchy = project.parent_phid.is_some() || has_subprojects;
     if project.is_archived() {
         // The form's color is "disabled" (`getColor()`), which its select
         // doesn't offer: whatever it posts is a color transaction.
@@ -894,15 +965,33 @@ pub(crate) async fn edit<S: WebState>(
     let (changes, excluded) = changes(state, &viewer, &project, submitted).await?;
     if excluded.iter().any(|excludes| *excludes) {
         // `validatePolicyTransaction()`'s errors: the form again, in the
-        // Phabricator style, when only policies change (the other fields
-        // show the project's values).
+        // Phabricator style, when only policies and the name change (the
+        // other fields show the project's values).
         let policies_only = changes.iter().all(|change| {
             matches!(
                 change,
-                Change::ViewPolicy(_) | Change::EditPolicy(_) | Change::JoinPolicy(_)
+                Change::Name(_)
+                    | Change::ViewPolicy(_)
+                    | Change::EditPolicy(_)
+                    | Change::JoinPolicy(_)
             )
         });
         if style != Style::Phabricator || !policies_only {
+            return Err(PageError::Fallback("policies which exclude the viewer"));
+        }
+        if in_hierarchy {
+            return Err(PageError::Fallback("edit forms of subprojects and parents"));
+        }
+        let name = changes.iter().find_map(|change| match change {
+            Change::Name(name) => Some(name.clone()),
+            _ => None,
+        });
+        // A name PHP refuses too adds its errors: left to PHP.
+        if let Some(name) = &name
+            && !web::is_valid_rename(state.database(), &project, name)
+                .await
+                .map_err(method_error)?
+        {
             return Err(PageError::Fallback("policies which exclude the viewer"));
         }
         let mut shown = [
@@ -925,6 +1014,7 @@ pub(crate) async fn edit<S: WebState>(
             .map(|(capability, _)| web_edit::excluded_policy_message(capability))
             .collect();
         let refused = project_edit_page::Refused::Policies {
+            name,
             shown,
             excluded,
             errors,
@@ -944,6 +1034,9 @@ pub(crate) async fn edit<S: WebState>(
     let api = web_edit::request(state, &context, &viewer, Map::new());
     if let Err(error) = web::apply(&api, project.clone(), changes).await {
         return match phab_conduit::edit::validation_messages(&error) {
+            Some(_) if in_hierarchy => {
+                Err(PageError::Fallback("edit forms of subprojects and parents"))
+            }
             Some(messages) if renames_only && style == Style::Phabricator => {
                 let refused = Some(project_edit_page::Refused::Name {
                     name: posted_name,

@@ -412,7 +412,15 @@ pub(crate) async fn user_settings<S: WebState>(
 ) -> Result<Response, PageError> {
     let style = Style::from_headers(&headers);
     let request = LoginRequest::new(method, uri, headers, &body);
-    show(state.as_ref(), &viewer, style, &username, None, request).await
+    Box::pin(show(
+        state.as_ref(),
+        &viewer,
+        style,
+        &username,
+        None,
+        request,
+    ))
+    .await
 }
 
 /// `/settings/user/{username}/page/{key}/`.
@@ -427,14 +435,14 @@ pub(crate) async fn user_panel<S: WebState>(
 ) -> Result<Response, PageError> {
     let style = Style::from_headers(&headers);
     let request = LoginRequest::new(method, uri, headers, &body);
-    show(
+    Box::pin(show(
         state.as_ref(),
         &viewer,
         style,
         &username,
         Some(&key),
         request,
-    )
+    ))
     .await
 }
 

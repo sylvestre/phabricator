@@ -432,20 +432,24 @@ async fn silence_as<S: WebState>(
     let uri = &request.uri;
     let workflow = workflow::is_workflow(request);
     let project = load(state, viewer, id).await?;
-    if !supports_edit_members(state, &project).await? {
-        // Their members are their parent's or their subprojects'
-        // (`isUserMember()` reads the materialized members).
-        return Err(PageError::Fallback("silencing milestones and parents"));
-    }
     let done = format!("/project/members/{id}/");
     let database = state.database();
-    let members = storage::load_edge_destinations(
-        database,
-        &project.phid,
-        phab_db::edges::PROJECT_HAS_MEMBER,
-    )
-    .await?;
-    if !members.contains(&viewer.user.phid) {
+    let supported = supports_edit_members(state, &project).await?;
+    // `isUserMember()` reads the materialized members: a milestone's are
+    // its parent's, a parent's those of its subprojects.
+    let (source, edge_type) = match (&project.parent_phid, supported) {
+        (_, true) => (&project.phid, phab_db::edges::PROJECT_HAS_MEMBER),
+        (Some(parent), false) if project.is_milestone() => {
+            (parent, phab_db::edges::PROJECT_MATERIALIZED_MEMBER)
+        }
+        _ => (&project.phid, phab_db::edges::PROJECT_MATERIALIZED_MEMBER),
+    };
+    let members = storage::load_edge_destinations(database, source, edge_type).await?;
+    let is_member = members.contains(&viewer.user.phid);
+    if is_member && !supported {
+        return Err(PageError::Fallback("silencing milestones and parents"));
+    }
+    if !is_member {
         let content = (
             "Not a Member",
             vec![
@@ -465,11 +469,10 @@ async fn silence_as<S: WebState>(
     let is_silenced = storage::load_edge_destinations(database, &project.phid, SILENCED)
         .await?
         .contains(&viewer.user.phid);
-    if project_edit_page::is_form_post(state, viewer, request).await? {
-        // `isDialogFormPost()`: other posts show the dialog again.
-        if matches!(request.str("__dialog__"), None | Some("" | "0")) {
-            return Err(PageError::Fallback("posts which aren't dialog posts"));
-        }
+    // `isDialogFormPost()`: other posts show the dialog again.
+    if project_edit_page::is_form_post(state, viewer, request).await?
+        && !matches!(request.str("__dialog__"), None | Some("" | "0"))
+    {
         let operation = if is_silenced {
             Operation::Remove
         } else {

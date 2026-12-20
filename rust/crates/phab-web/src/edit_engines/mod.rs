@@ -375,6 +375,17 @@ pub(crate) async fn load_forms<S: WebState>(
     engine: &Engine,
     can_edit: bool,
 ) -> Result<Vec<Form>, PageError> {
+    load_forms_with(state, viewer, engine, (can_edit, false)).await
+}
+
+/// [`load_forms()`], which also loads forms with a subtype when
+/// `with_subtypes` (the subtype dialog's post, which repairs them).
+pub(crate) async fn load_forms_with<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    engine: &Engine,
+    (can_edit, with_subtypes): (bool, bool),
+) -> Result<Vec<Form>, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT {FORM_COLUMNS} FROM {} WHERE engineKey = ? ORDER BY id DESC",
@@ -389,7 +400,7 @@ pub(crate) async fn load_forms<S: WebState>(
     let mut forms = Vec::new();
     for row in &found {
         let form = Form::from_row(row)?;
-        if form.subtype != "default" {
+        if form.subtype != "default" && !with_subtypes {
             return Err(PageError::Fallback("a form with a subtype"));
         }
         subjects.push(

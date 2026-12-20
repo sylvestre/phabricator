@@ -75,6 +75,14 @@ const GLOBAL: [(&str, &str, &str); 4] = [
     ("no-one", "No One", "fa-ban"),
 ];
 
+/// Whether the object of a form may be in a space, whose policy controls
+/// then have a space menu when spaces exist (left to PHP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Spaced {
+    Yes,
+    No,
+}
+
 /// The policies of an object's form.
 #[derive(Debug, Clone)]
 pub(crate) struct Policies {
@@ -90,7 +98,10 @@ pub(crate) struct Policies {
 }
 
 /// Whether the custom policy `phid` exists.
-async fn custom_policy_exists<S: WebState>(state: &S, phid: &str) -> Result<bool, PageError> {
+pub(crate) async fn custom_policy_exists<S: WebState>(
+    state: &S,
+    phid: &str,
+) -> Result<bool, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT 1 FROM {} WHERE phid = ?",
@@ -125,9 +136,30 @@ impl Policies {
         values: &[&str],
         rules: &[(&str, &str, &str)],
     ) -> Result<Self, PageError> {
+        Self::load_in(state, viewer, values, rules, Spaced::Yes).await
+    }
+
+    /// [`Self::load()`] for an object which isn't in a space (spaces
+    /// themselves): its controls have no space menu
+    /// (`buildSpacesControl()`), whether spaces exist or not.
+    pub(crate) async fn load_unspaced<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        values: &[&str],
+    ) -> Result<Self, PageError> {
+        Self::load_in(state, viewer, values, &[], Spaced::No).await
+    }
+
+    async fn load_in<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        values: &[&str],
+        rules: &[(&str, &str, &str)],
+        spaced: Spaced,
+    ) -> Result<Self, PageError> {
         let database = state.database();
         let config = state.config();
-        if crate::hovercard::spaces_exist(state).await? {
+        if spaced == Spaced::Yes && crate::hovercard::spaces_exist(state).await? {
             return Err(PageError::Fallback("policy controls with spaces"));
         }
         let preferences = phab_app_settings::preferences::load(database, &viewer.user.phid)
@@ -221,7 +253,27 @@ impl Policies {
         (stored, posted): (&[&str], &[&str]),
         rules: &[(&str, &str, &str)],
     ) -> Result<Self, PageError> {
-        let mut policies = Self::load(state, viewer, stored, rules).await?;
+        Self::load_submitted_in(state, viewer, (stored, posted), rules, Spaced::Yes).await
+    }
+
+    /// [`Self::load_submitted()`] for an object which isn't in a space
+    /// ([`Self::load_unspaced()`]).
+    pub(crate) async fn load_submitted_unspaced<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        (stored, posted): (&[&str], &[&str]),
+    ) -> Result<Self, PageError> {
+        Self::load_submitted_in(state, viewer, (stored, posted), &[], Spaced::No).await
+    }
+
+    async fn load_submitted_in<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        (stored, posted): (&[&str], &[&str]),
+        rules: &[(&str, &str, &str)],
+        spaced: Spaced,
+    ) -> Result<Self, PageError> {
+        let mut policies = Self::load_in(state, viewer, stored, rules, spaced).await?;
         let mut wanted = stored.to_vec();
         let mut unknown = Vec::new();
         for value in posted {
@@ -247,7 +299,7 @@ impl Policies {
             }
         }
         if wanted.len() != stored.len() {
-            policies = Self::load(state, viewer, &wanted, rules).await?;
+            policies = Self::load_in(state, viewer, &wanted, rules, spaced).await?;
             policies.submitted = wanted[stored.len()..]
                 .iter()
                 .map(|value| (*value).to_owned())

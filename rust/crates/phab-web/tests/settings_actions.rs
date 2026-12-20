@@ -606,15 +606,12 @@ async fn addresses_are_added_with_a_verification_mail() {
         "http://phabricator.test/settings/user/alice/page/email/"
     );
 
-    // Addresses PHP refuses or another account has are PHP's.
+    // Addresses PHP refuses or another account has: PHP's dialog again
+    // with its error, nothing written.
     for address in ["bob@example.com", "not an address", ""] {
         let pairs = [("new", "true"), ("email", address)];
         let response = post(&test_db, path, ALICE, &pairs).await;
-        assert_eq!(
-            response.status(),
-            StatusCode::MISDIRECTED_REQUEST,
-            "{address}"
-        );
+        assert_eq!(response.status(), StatusCode::OK, "{address}");
     }
     assert_eq!(emails(&test_db).await.len(), 5);
     test_db.drop_databases().await;

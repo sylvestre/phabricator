@@ -39,7 +39,9 @@ use phab_db::editor::WEB_SOURCE;
 use serde_json::{Value, json};
 
 use super::editor::{self, Change};
-use super::{APPLICATION, ENGINES, Engine, FORM_COLUMNS, Form, fields, load_forms};
+use super::{
+    APPLICATION, ENGINES, Engine, FORM_COLUMNS, Form, fields, load_forms, load_forms_with,
+};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
@@ -100,17 +102,28 @@ async fn load_form<S: WebState>(
     (engine, key): (&Engine, &str),
     need_edit: bool,
 ) -> Result<Form, PageError> {
+    load_form_with(state, viewer, (engine, key), (need_edit, false)).await
+}
+
+/// [`load_form()`], which also loads forms with a subtype when
+/// `with_subtypes`.
+async fn load_form_with<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (engine, key): (&Engine, &str),
+    (need_edit, with_subtypes): (bool, bool),
+) -> Result<Form, PageError> {
     let can_edit = can_edit(state, viewer, engine).await?;
     let matches = |form: &Form| {
         form.builtin_key.as_deref() == Some(key) || form.id.is_some_and(|id| id.to_string() == key)
     };
-    let all = load_forms(state, viewer, engine, true).await?;
+    let all = load_forms_with(state, viewer, engine, (true, with_subtypes)).await?;
     let mut found: Vec<Form> = all.into_iter().filter(matches).collect();
     if found.len() > 1 {
         return Err(PageError::Fallback("several forms of one key"));
     }
     let form = found.pop().ok_or(PageError::NotFound)?;
-    let visible = load_forms(state, viewer, engine, can_edit)
+    let visible = load_forms_with(state, viewer, engine, (can_edit, with_subtypes))
         .await?
         .iter()
         .any(|visible| visible.identifier() == form.identifier());
@@ -1109,19 +1122,25 @@ pub(crate) async fn lock<S: WebState>(
 }
 
 /// `getArr('locks')`, when PHP would read the same: no numeric keys
-/// (PHP's arrays make integers of them), no nested brackets, no repeated
-/// key.
+/// (PHP's arrays make integers of them) unless they are all `0`, `1`, ...
+/// in order (a list), no nested brackets, no repeated key.
 fn posted_locks(request: &LoginRequest) -> Result<Vec<(String, String)>, PageError> {
     let locks = request.array("locks");
+    let is_list = !locks.is_empty()
+        && locks
+            .iter()
+            .enumerate()
+            .all(|(index, (key, _))| *key == index.to_string());
     let nested = request
         .passthrough_parameters()
         .iter()
         .filter(|(name, _)| name.starts_with("locks["))
         .count();
     if nested != locks.len()
-        || locks
-            .iter()
-            .any(|(field, _)| field.is_empty() || field.bytes().all(|byte| byte.is_ascii_digit()))
+        || (!is_list
+            && locks.iter().any(|(field, _)| {
+                field.is_empty() || field.bytes().all(|byte| byte.is_ascii_digit())
+            }))
         || locks
             .iter()
             .enumerate()
@@ -1175,9 +1194,10 @@ pub(crate) async fn subtype<S: WebState>(
     let state = state.as_ref();
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let engine = in_workflow(&request, engine(state, &viewer, &engine_key).await)?;
+    // A post may repair a form whose subtype isn't the builtin one.
     let form = in_workflow(
         &request,
-        load_form(state, &viewer, (engine, &key), true).await,
+        load_form_with(state, &viewer, (engine, &key), (true, request.is_post())).await,
     )?;
     if engine.key != "projects.project" {
         return in_workflow(&request, Err(PageError::NotFound));
@@ -1204,6 +1224,9 @@ pub(crate) async fn subtype<S: WebState>(
         )
         .await?;
         return redirect(state, &viewer, request, &cancel).await;
+    }
+    if form.subtype != DEFAULT_SUBTYPE.0 {
+        return Err(PageError::Fallback("a form with a subtype"));
     }
     let Some(mut resources) = dialog_resources(state, &viewer, (&request, &uri), style).await?
     else {

@@ -39,6 +39,7 @@ use super::{BuildState, Command, Scope, dialogs, method_error};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::phui::form::Control;
 use crate::phui::layout::Table;
 use crate::phui::views::{Dialog, Icon, LazyHtml};
 use crate::phui::{Resources, div};
@@ -613,12 +614,17 @@ pub(crate) async fn plan_edit<S: WebState>(
     }
     let phabricator =
         crate::style::Style::from_headers(form.headers()) == crate::style::Style::Phabricator;
-    if !form.is_post() && phabricator {
+    // A post without `editEngine` shows the form as a get does
+    // (`isFormPost()` checked its token first).
+    if (!form.is_post() || !form.bool("editEngine")) && phabricator {
         if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
             return Err(PageError::Fallback(reason));
         }
         if uri.query().is_some_and(|query| !query.is_empty()) {
             return Err(PageError::Fallback("edit forms with parameters"));
+        }
+        if form.is_post() {
+            web_edit::check_form_post(state, &viewer, &form)?;
         }
         let strings = |phids: &[Phid]| -> Vec<String> {
             phids.iter().map(|phid| phid.as_str().to_owned()).collect()
@@ -680,8 +686,15 @@ pub(crate) async fn plan_edit<S: WebState>(
     .enumerate()
     {
         if let web_edit::PostedPolicy::Changed(policy) = posted {
-            excluded[index] =
-                web_edit::forced_global_policy_excludes(state, &viewer, capability, policy).await?;
+            // A custom policy which doesn't exist excludes everyone.
+            excluded[index] = if phab_core::Phid::new(policy).phid_type()
+                == phab_core::PhidType::POLICY
+                && !crate::policy_control::custom_policy_exists(state, policy).await?
+            {
+                true
+            } else {
+                web_edit::forced_global_policy_excludes(state, &viewer, capability, policy).await?
+            };
             changed[index] = Some(policy.to_owned());
         }
     }
@@ -895,18 +908,26 @@ async fn create_plan_post<S: WebState>(
     }
     web_edit::check_form_post(state, viewer, &form)?;
     let user = viewer.user.viewer();
-    for key in ["projectPHIDs", "subscriberPHIDs"] {
-        if !crate::revision_edit::list(&form, key).is_empty() {
-            return Err(PageError::Fallback("tags or subscribers of new plans"));
-        }
+    if !crate::revision_edit::list(&form, "subscriberPHIDs").is_empty() {
+        return Err(PageError::Fallback("tags or subscribers of new plans"));
+    }
+    let tags = crate::revision_edit::list(&form, "projectPHIDs");
+    if !tags.is_empty() && !is_plain_tag(state, &tags).await? {
+        return Err(PageError::Fallback("tags or subscribers of new plans"));
     }
     let field = |key: &str| {
         form.str(key)
             .map(str::to_owned)
             .ok_or(PageError::Fallback("a form post without one of its fields"))
     };
-    let (name, view_policy, edit_policy) =
-        (field("name")?, field("policy.view")?, field("policy.edit")?);
+    // A post without either policy (`readValueFromSubmit()`'s null) has no
+    // policy transaction: the plan keeps the defaults.
+    let posted_policies = form.exists("policy.view") || form.exists("policy.edit");
+    let (name, view_policy, edit_policy) = if posted_policies {
+        (field("name")?, field("policy.view")?, field("policy.edit")?)
+    } else {
+        (field("name")?, default_view.clone(), default_edit.clone())
+    };
     if [&name, &view_policy, &edit_policy]
         .iter()
         .any(|value| value.contains('\r'))
@@ -919,6 +940,12 @@ async fn create_plan_post<S: WebState>(
         }
     }
     if name.is_empty() {
+        if !posted_policies {
+            return Err(PageError::Fallback("a form post without one of its fields"));
+        }
+        if !tags.is_empty() {
+            return Err(PageError::Fallback("tags or subscribers of new plans"));
+        }
         // `HarbormasterBuildPlanNameTransaction`'s error: the form again,
         // with the posted policies.
         if crate::style::Style::from_headers(form.headers()) != crate::style::Style::Phabricator {
@@ -955,6 +982,8 @@ async fn create_plan_post<S: WebState>(
             edit_policy,
             default_view_policy: default_view,
             default_edit_policy: default_edit,
+            posted_policies,
+            tags,
         },
     )
     .await
@@ -962,6 +991,27 @@ async fn create_plan_post<S: WebState>(
     let mut form = form;
     form.set_submit_cookie(state.config(), PLAN_ENGINE, state.now());
     Ok(form.redirect(state.config(), &format!("/harbormaster/plan/{id}/")))
+}
+
+/// Whether `tags` is one project which the editor tags as it is: a root
+/// project (no ancestor or milestone for `applyProjectConflictRules()`)
+/// everyone may see.
+async fn is_plain_tag<S: WebState>(state: &S, tags: &[String]) -> Result<bool, PageError> {
+    let [tag] = tags else {
+        return Ok(false);
+    };
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE phid = ? AND parentProjectPHID IS NULL \
+         AND milestoneNumber IS NULL AND viewPolicy = 'users'",
+        database.table("project", "project")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(tag)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some())
 }
 
 /// The plan of the form: an existing one, or a new one with the policies
@@ -1216,11 +1266,8 @@ pub(crate) async fn plan_behavior<S: WebState>(
     if form.is_post() {
         web_edit::check_form_post(state, &viewer, &form)?;
         // `getStr('option')`: a missing option is null, which PHP's
-        // validation refuses.
-        let option = form
-            .str("option")
-            .ok_or(PageError::Fallback("behavior posts without an option"))?
-            .to_owned();
+        // validation accepts while the behavior's property is unset.
+        let option = form.str("option").map(str::to_owned);
         edit_plan(
             state,
             &viewer,
@@ -1314,6 +1361,7 @@ pub(crate) async fn plan_run<S: WebState>(
     let form = LoginRequest::new(method, uri.clone(), headers, &body);
     let mut error = None;
     let mut value = String::new();
+    let mut posted = None;
     if form.is_post() {
         web_edit::check_form_post(state, &viewer, &form)?;
         form.str("buildablePHID")
@@ -1323,20 +1371,91 @@ pub(crate) async fn plan_run<S: WebState>(
             return Err(PageError::Fallback("running plans manually"));
         }
         error = Some("You must choose a revision or commit to build.");
+        posted = form.str("buildablePHID").map(str::to_owned);
     }
     let title = "Run Build Plan Manually";
-    // Nothing is written: viewers in the Phabricator style get PHP's.
-    Ok(crate::style::unwritten(
-        Page(RunPage {
-            shell: Shell::for_user(state.config(), &viewer, title, current(&uri)),
-            id,
-            error,
-            value,
-            action: uri.path().to_owned(),
-            cancel,
-        })
-        .into_response(),
-    ))
+    if !crate::workflow::is_workflow(&form)
+        && crate::style::Style::from_headers(form.headers()) != crate::style::Style::Phabricator
+    {
+        // Nothing is written.
+        return Ok(crate::style::unwritten(
+            Page(RunPage {
+                shell: Shell::for_user(state.config(), &viewer, title, current(&uri)),
+                id,
+                error,
+                value,
+                action: uri.path().to_owned(),
+                cancel,
+            })
+            .into_response(),
+        ));
+    }
+    let response = run_dialog(state, &viewer, &form, (id, cancel), posted).await?;
+    // Nothing is written.
+    Ok(crate::style::unwritten(response))
+}
+
+/// The dialog of `/harbormaster/plan/run/{id}/` PHP draws, a workflow
+/// answer or a page in the Phabricator style: `posted` is the post's
+/// buildable (which PHP refused), `None` for a get. Its errors aren't
+/// shown, only the field's.
+async fn run_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    form: &LoginRequest,
+    (id, cancel): (i64, String),
+    posted: Option<String>,
+) -> Result<Response, PageError> {
+    let title = "Run Build Plan Manually";
+    let is_post = form.is_post();
+    let mut resources = dialogs::resources(state, viewer, form).await?;
+    let text = format!(
+        "Enter the name of a commit or revision to run this plan on (for example, `rX123456` \
+         or `D123`).\n\nFor more detailed output, you can also run manual builds from the \
+         command line:\n\n  $ ./bin/harbormaster build <object> --plan {id}"
+    );
+    let instructions = crate::remarkup::render_phui_instructions(
+        state,
+        &viewer.user.viewer(),
+        &mut resources,
+        &text,
+    )
+    .await?;
+    let field = Control::EditText {
+        label: "Buildable Name".to_owned(),
+        name: "buildablePHID".to_owned(),
+        // `$e_name` starts as `true`: "Required" until a post's error.
+        required: !is_post,
+        value: posted,
+        caption: None,
+    };
+    let field = if is_post {
+        Control::Error(Box::new(field), "Required".to_owned())
+    } else {
+        field
+    };
+    let controls = vec![
+        Control::Html(div("aphront-form-instructions", &instructions)),
+        field,
+    ];
+    let user_name = viewer.user.user_name.clone();
+    let dialog = Dialog {
+        width_full: true,
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            crate::phui::form::layout_view(resources, &user_name, &controls)
+        }))),
+        submit: Some("Run Plan Manually".to_owned()),
+        ..dialogs::new_dialog(form, title, cancel)
+    };
+    dialogs::answer_in(
+        state,
+        viewer,
+        form,
+        resources,
+        (dialogs::Controller::Plan, &dialog),
+        || PageError::Fallback("a page without its Phabricator style").into_response(),
+    )
+    .await
 }
 
 /// `GET|POST /harbormaster/step/delete/{id}/`.

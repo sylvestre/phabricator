@@ -66,6 +66,26 @@ fn set_property(form: &mut Form, key: &str, value: Value) {
     form.properties = Value::Object(map);
 }
 
+/// The posted locks as PHP's array: keys `0`, `1`, ... in order make a
+/// list.
+fn locks_value(locks: &[(String, String)]) -> Value {
+    if !locks.is_empty()
+        && locks
+            .iter()
+            .enumerate()
+            .all(|(index, (key, _))| *key == index.to_string())
+    {
+        Value::Array(locks.iter().map(|(_, value)| json!(value)).collect())
+    } else {
+        Value::Object(
+            locks
+                .iter()
+                .map(|(key, value)| (key.clone(), json!(value)))
+                .collect(),
+        )
+    }
+}
+
 /// The old and new values of `change` on `form`, and the transaction
 /// type; applies it to `form` when it has an effect
 /// (`applyInternalEffects()`).
@@ -108,12 +128,7 @@ fn plan(form: &mut Form, change: &Change, is_new: bool) -> Option<Planned> {
         Change::Locks(locks) => (
             "editengine.config.locks",
             form.property("locks").cloned().unwrap_or(json!([])),
-            Value::Object(
-                locks
-                    .iter()
-                    .map(|(key, value)| (key.clone(), json!(value)))
-                    .collect(),
-            ),
+            locks_value(locks),
         ),
         // A new form has no name yet; builtin ones have theirs.
         Change::Name(name) => (

@@ -432,10 +432,7 @@ async fn watching_is_written_from_the_web() {
 
     // Without `__dialog__`, PHP shows the dialog again.
     let response = post(&test_db, "/project/watch/1/", &[]).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "posts which aren't dialog posts"
-    );
+    assert_eq!(response.status(), StatusCode::OK);
     let response = post(
         &test_db,
         "/project/watch/1/",
@@ -508,10 +505,7 @@ async fn watching_is_written_from_the_web() {
     let response = post(&test_db, "/project/unwatch/3/", &[("__dialog__", "1")]).await;
     assert_eq!(response.status(), StatusCode::FOUND);
     let response = post(&test_db, "/project/watch/3/", &[("__dialog__", "1")]).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "watching a subproject whose parent the viewer watches"
-    );
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
 }
 
 #[tokio::test]
@@ -535,18 +529,13 @@ async fn the_edit_form_writes_what_changed() {
 
     for (changes, reason) in [
         (
-            vec![("std:project:internal:description", "Builds.")],
+            vec![("std:project:internal:description", "Builds D1.")],
             "description changes",
         ),
         (
             vec![("policy.edit", "admin")],
             "policies which exclude the viewer",
         ),
-        (
-            vec![("policy.join", "obj.project.members")],
-            "policies not ported",
-        ),
-        (vec![("icon", "nope")], "icons the form doesn't offer"),
     ] {
         let response = post(&test_db, "/project/edit/1/", &edit_form(&changes)).await;
         assert_eq!(fallback_reason(&response), reason, "{changes:?}");
@@ -868,11 +857,9 @@ async fn members_silence_project_mail() {
     let (status, body) = get(&test_db, "/project/silence/2/").await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Disable Project Mail"), "{body}");
+    // Without `__dialog__`, PHP shows the dialog again.
     let response = post(&test_db, "/project/silence/2/", &[]).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "posts which aren't dialog posts"
-    );
+    assert_eq!(response.status(), StatusCode::OK);
     // Silencing needs no capability: Bob can't edit the locked project.
     let response = post(&test_db, "/project/silence/2/", &[("__dialog__", "1")]).await;
     assert_eq!(
@@ -894,8 +881,9 @@ async fn members_silence_project_mail() {
     let response = post(&test_db, "/project/silence/2/", &[("__dialog__", "1")]).await;
     assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(edges(&test_db, "project", 61).await, Vec::<String>::new());
+    // A milestone: its members are its parent's.
     let (status, _) = get(&test_db, "/project/silence/3/").await;
-    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -1039,7 +1027,8 @@ async fn project_dialogs_answer_workflow_requests() {
         None,
     )
     .await;
-    assert_eq!(reason.as_deref(), Some("Quicksand requests"));
+    // Quicksand's dialog: PHP's Ajax answer too.
+    assert_eq!(reason.as_deref(), None);
     let (_, reason, _) = workflow(&test_db, "/project/update/99/join/", &[], None).await;
     assert_eq!(
         reason.as_deref(),
@@ -1238,10 +1227,7 @@ async fn subprojects_take_member_edits_with_their_ancestors() {
         &edit_form(&[("name", "Infra")]),
     )
     .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "edit forms of subprojects and parents"
-    );
+    assert_eq!(fallback_reason(&response), "subprojects and milestones");
 }
 
 #[tokio::test]

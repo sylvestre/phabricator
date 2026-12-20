@@ -445,7 +445,7 @@ pub(super) fn query_value(
 /// leading whitespace, a sign and digits; what would be read as a float
 /// (a decimal point or an exponent after the digits) or overflow is left
 /// to PHP.
-pub(super) fn php_int(text: &str) -> Result<i64, PageError> {
+pub(crate) fn php_int(text: &str) -> Result<i64, PageError> {
     let rest = text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
     let (negative, rest) = match rest.as_bytes().first() {
         Some(b'-') => (true, &rest[1..]),

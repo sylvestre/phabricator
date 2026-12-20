@@ -1064,7 +1064,7 @@ async fn space_forms(test_db: &TestDatabase) {
         "/spaces/edit/2/",
         &[
             ("name", "Team"),
-            ("description", "Theirs."),
+            ("description", "Theirs, see D1."),
             ("viewPolicy", "users"),
             ("editPolicy", "users"),
         ],
@@ -1075,7 +1075,7 @@ async fn space_forms(test_db: &TestDatabase) {
     let mut fields = vec![("name", "")];
     fields.extend(unchanged);
     let response = post_as_alice(test_db, "/spaces/edit/2/", &fields, None).await;
-    assert_eq!(fallback_reason(&response), "names PHP refuses");
+    assert_eq!(fallback_reason(&response), "posts PHP refuses");
 
     let mut fields = vec![("name", "Crew")];
     fields.extend(unchanged);
@@ -1153,16 +1153,16 @@ async fn spaces_are_created(test_db: &TestDatabase) {
                 ("viewPolicy", "no-one"),
                 ("editPolicy", "admin"),
             ],
-            "policies which exclude the viewer",
+            "posts PHP refuses",
         ),
         (
             &[
                 ("name", "No"),
-                ("description", "Text."),
+                ("description", "Text, see D1."),
                 ("viewPolicy", "users"),
                 ("editPolicy", "admin"),
             ],
-            "descriptions",
+            "description changes",
         ),
         (
             &[
@@ -1171,7 +1171,7 @@ async fn spaces_are_created(test_db: &TestDatabase) {
                 ("viewPolicy", "users"),
                 ("editPolicy", "admin"),
             ],
-            "names PHP refuses",
+            "posts PHP refuses",
         ),
         (
             &[

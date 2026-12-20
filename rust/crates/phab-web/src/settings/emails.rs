@@ -143,12 +143,29 @@ async fn new_address<S: WebState>(
         if email::is_add_rate_limited(state.database(), &viewer.user.phid, now).await? {
             return Err(PageError::Fallback("adding addresses too quickly"));
         }
-        if address.is_empty() || !phab_auth::register::is_valid_address(&address) {
-            // PHP counts the attempt and shows the error on the form.
-            return Err(PageError::Fallback("an address PHP refuses"));
-        }
-        if email::address_exists(state.database(), &address).await? {
-            return Err(PageError::Fallback("an address another account has"));
+        // PHP shows the form again with its error, nothing written.
+        let refusal = if address.is_empty() {
+            Some(("Required", "Email is required."))
+        } else if !phab_auth::register::is_valid_address(&address) {
+            Some(("Invalid", phab_auth::register::VALID_ADDRESSES))
+        } else if email::address_exists(state.database(), &address).await? {
+            // `AphrontDuplicateKeyQueryException` of the editor.
+            Some(("Duplicate", "Another user already has this email."))
+        } else {
+            None
+        };
+        if let Some((short, message)) = refusal {
+            let mut dialog = new_address_dialog(action, address, Some(short));
+            dialog.errors = vec![message.to_owned()];
+            let response = dialog
+                .render_in(state, viewer, request, || {
+                    crate::error_pages::Controller::new(
+                        &super::phabricator::SETTINGS_DIALOG,
+                        "/settings/",
+                    )
+                })
+                .await?;
+            return Ok(crate::style::unwritten(response));
         }
         if email::verification_link(state.config(), "code").is_none() {
             return Err(PageError::Fallback("a verification link PHP makes"));
@@ -190,7 +207,18 @@ async fn new_address<S: WebState>(
         return Ok(dialog.render(state, viewer, request));
     }
     // The field is empty: what a dialog post sends is either saved or
-    // refused by PHP.
+    // refused.
+    Ok(new_address_dialog(action, String::new(), None).render(state, viewer, request))
+}
+
+/// The "New Address" dialog with `address` in its field, and the field's
+/// short error (`describeAllowedAddresses()`, its caption, is null without
+/// `auth.email-domains`).
+fn new_address_dialog<S>(
+    action: &Action<'_, S>,
+    address: String,
+    error: Option<&'static str>,
+) -> Dialog {
     let mut dialog = Dialog::new("New Address")
         .hidden("new", "true")
         .submit("Save")
@@ -198,11 +226,11 @@ async fn new_address<S: WebState>(
     dialog.field = Some(TextField {
         label: "Email",
         name: "email",
-        value: String::new(),
-        error: None,
+        value: address,
+        error,
         read_only: false,
     });
-    Ok(dialog.render(state, viewer, request))
+    dialog
 }
 
 /// `returnDeleteAddressResponse()`.
