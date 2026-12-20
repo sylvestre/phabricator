@@ -309,13 +309,15 @@ pub(crate) async fn edit<S: WebState>(
     Path(class): Path<String>,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    let state = state.as_ref();
     if method != Method::GET {
+        // The application loads first: its 404 and policy exceptions.
+        load(state, &viewer, &class).await?;
         return Err(PageError::Fallback("saving application policies"));
     }
     if let Some(reason) = page::unsupported_request(uri.query()) {
         return Err(PageError::Fallback(reason));
     }
-    let state = state.as_ref();
     let application = load(state, &viewer, &class).await?;
     let fields = fields(state, &viewer, application).await?;
     let view_uri = format!("/applications/view/{}/", application.class);

@@ -719,6 +719,9 @@ UNPORTED_ROUTE_PAGES = [
     "/applications/panel/PhabricatorFilesApplication/search/",
     "/applications/panel/PhabricatorDifferentialApplication/storage/",
     "/applications/panel/PhabricatorNoSuchApplication/storage/",
+    # Creating users: the type choice and the three forms (403 for alice).
+    "/people/create/", "/people/new/standard/", "/people/new/bot/", "/people/new/list/",
+    "/people/new/bogus/",
 ]
 
 PHABRICATOR_PAGES = [

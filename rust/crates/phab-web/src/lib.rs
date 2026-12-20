@@ -53,6 +53,7 @@ pub mod opt_in;
 mod page_handles;
 mod people;
 mod people_admin;
+mod people_create;
 mod people_lists;
 mod people_logs;
 mod people_profile;

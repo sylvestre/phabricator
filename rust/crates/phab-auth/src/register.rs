@@ -163,7 +163,6 @@ pub async fn email_exists(database: &Database, address: &str) -> Result<bool, Au
 /// Writes the account, its address and the link to `account`, then the
 /// approval mail if one is due. Returns the new user.
 // The writes in PHP's order, in one transaction.
-#[allow(clippy::too_many_lines)]
 pub async fn create(
     database: &Database,
     new_user: &NewUser,
@@ -171,10 +170,78 @@ pub async fn create(
     approval_mail: Option<&ApprovalMail>,
     now: i64,
 ) -> Result<User, AuthError> {
-    let user_phid = Phid::generate(PhidType::USER, None);
     let mut transaction = database.pool().begin().await?;
     let connection = &mut *transaction;
+    let user = insert_user(connection, database, new_user, now).await?;
 
+    account.user_phid = Some(user.phid.clone());
+    external_account::save_on(connection, database, account, now).await?;
+
+    if let Some(mail) = approval_mail.filter(|mail| !mail.admins.is_empty()) {
+        write_approval_mail(connection, database, &new_user.username, mail, now).await?;
+    }
+    transaction.commit().await?;
+    Ok(user)
+}
+
+/// The role an administrator gives the account they create
+/// (`PhabricatorPeopleNewController`): a bot (`makeSystemAgentUser()`) or
+/// a mailing list (`makeMailingListUser()`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// A bot (`isSystemAgent`).
+    Bot,
+    /// A mailing list (`isMailingList`).
+    MailingList,
+}
+
+/// `createNewUser()` of an administrator's new account, then the role's
+/// save (`makeSystemAgentUser()` or `makeMailingListUser()`): the row
+/// updated again, its name tokens and another `PhabricatorSearchWorker`
+/// task (`PhabricatorUser::save()`). Returns the new user.
+pub async fn create_by_admin(
+    database: &Database,
+    new_user: &NewUser,
+    role: Option<Role>,
+    now: i64,
+) -> Result<User, AuthError> {
+    let mut transaction = database.pool().begin().await?;
+    let connection = &mut *transaction;
+    let mut user = insert_user(connection, database, new_user, now).await?;
+    if let Some(role) = role {
+        let column = match role {
+            Role::Bot => "isSystemAgent",
+            Role::MailingList => "isMailingList",
+        };
+        let sql = format!(
+            "UPDATE {} SET {column} = 1, dateModified = ? WHERE id = ?",
+            database.table("user", "user"),
+        );
+        phab_db::sqlx::query(&sql)
+            .bind(now)
+            .bind(user.id)
+            .execute(&mut *connection)
+            .await?;
+        let names = (new_user.username.as_str(), new_user.real_name.as_str());
+        index_user(connection, database, (user.id, user.phid.as_str()), names, now).await?;
+        match role {
+            Role::Bot => user.is_system_agent = true,
+            Role::MailingList => user.is_mailing_list = true,
+        }
+    }
+    transaction.commit().await?;
+    Ok(user)
+}
+
+/// `createNewUser()`'s writes: the user (`PhabricatorUser::save()`), its
+/// primary address and the identity task.
+async fn insert_user(
+    connection: &mut phab_db::sqlx::MySqlConnection,
+    database: &Database,
+    new_user: &NewUser,
+    now: i64,
+) -> Result<User, AuthError> {
+    let user_phid = Phid::generate(PhidType::USER, None);
     // `PhabricatorUser::save()`.
     let sql = format!(
         "INSERT INTO {} (phid, userName, realName, profileImagePHID, conduitCertificate, \
@@ -229,14 +296,6 @@ pub async fn create(
         now,
     )
     .await?;
-
-    account.user_phid = Some(user_phid.clone());
-    external_account::save_on(connection, database, account, now).await?;
-
-    if let Some(mail) = approval_mail.filter(|mail| !mail.admins.is_empty()) {
-        write_approval_mail(connection, database, &new_user.username, mail, now).await?;
-    }
-    transaction.commit().await?;
 
     Ok(User {
         id: i64::try_from(user_id).unwrap_or(i64::MAX),

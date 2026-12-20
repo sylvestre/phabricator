@@ -1,0 +1,20 @@
+{% extends "layout.html" %}
+{% block content %}
+<header class="settings-header">
+  <h1>Create New User</h1>
+</header>
+<form class="settings-form" method="post" action="/people/create/">
+  {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+  <input type="hidden" name="__form__" value="1">
+  <p class="muted">Choose the type of user account to create. For a detailed explanation of user account types, see <a href="https://secure.phabricator.com/diviner/find/?name=User%20Guide%3A%20Account%20Roles&amp;type=article&amp;jump=1" target="_blank">User Guide: Account Roles</a>.</p>
+  <fieldset class="settings-field">
+    <legend>Account Type</legend>
+    {%- for kind in types %}
+    <label><input type="radio" name="type" value="{{ kind.value }}"{% if kind.checked %} checked{% endif %}> {{ kind.name }}</label>
+    <p class="muted">{{ kind.help }}</p>
+    {%- endfor %}
+  </fieldset>
+  <button type="submit">Continue</button>
+  <a href="/people/">Cancel</a>
+</form>
+{% endblock %}
