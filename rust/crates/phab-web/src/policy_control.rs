@@ -82,6 +82,25 @@ pub(crate) struct Policies {
     /// The posted values the object doesn't list, which `getOptions()`
     /// adds to their own control only.
     submitted: Vec<String>,
+    /// The posted values no handle describes (custom policies which don't
+    /// exist, object policies whose rule doesn't exist or doesn't apply),
+    /// which their control shows without a label and doesn't list.
+    unknown: Vec<String>,
+}
+
+/// Whether the custom policy `phid` exists.
+async fn custom_policy_exists<S: WebState>(state: &S, phid: &str) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE phid = ?",
+        database.table("policy", "policy")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .is_some())
 }
 
 /// `getDefaultLimit()` of the projects the viewer is a member of.
@@ -184,6 +203,7 @@ impl Policies {
         Ok(Self {
             policies,
             submitted: Vec::new(),
+            unknown: Vec::new(),
         })
     }
 
@@ -200,26 +220,39 @@ impl Policies {
         (stored, posted): (&[&str], &[&str]),
         rules: &[(&str, &str, &str)],
     ) -> Result<Self, PageError> {
-        let policies = Self::load(state, viewer, stored, rules).await?;
+        let mut policies = Self::load(state, viewer, stored, rules).await?;
         let mut wanted = stored.to_vec();
+        let mut unknown = Vec::new();
         for value in posted {
             let listed = policies.policies.iter().any(|policy| policy.phid == *value);
-            if listed || wanted.contains(value) {
+            if listed || wanted.contains(value) || unknown.contains(&(*value).to_owned()) {
                 continue;
             }
+            if value.starts_with("obj.") {
+                // The object policies the object has are listed; those
+                // whose rule doesn't exist have no handle.
+                if phab_app_differential::edit::is_unknown_object_policy(value) {
+                    unknown.push((*value).to_owned());
+                    continue;
+                }
+                return Err(PageError::Fallback("a policy value the form doesn't list"));
+            }
             match Phid::new(*value).phid_type() {
+                PhidType::POLICY if !custom_policy_exists(state, value).await? => {
+                    unknown.push((*value).to_owned());
+                }
                 PhidType::POLICY | PhidType::PROJECT => wanted.push(value),
                 _ => return Err(PageError::Fallback("a policy value the form doesn't list")),
             }
         }
-        if wanted.len() == stored.len() {
-            return Ok(policies);
+        if wanted.len() != stored.len() {
+            policies = Self::load(state, viewer, &wanted, rules).await?;
+            policies.submitted = wanted[stored.len()..]
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect();
         }
-        let mut policies = Self::load(state, viewer, &wanted, rules).await?;
-        policies.submitted = wanted[stored.len()..]
-            .iter()
-            .map(|value| (*value).to_owned())
-            .collect();
+        policies.unknown = unknown;
         Ok(policies)
     }
 
@@ -230,7 +263,8 @@ impl Policies {
         capability: &str,
         value: &str,
     ) -> Result<Vec<(&'static str, Vec<PolicyChoice>)>, PageError> {
-        if !self.policies.iter().any(|policy| policy.phid == value) {
+        let listed = self.policies.iter().any(|policy| policy.phid == value);
+        if !listed && !self.unknown.iter().any(|unknown| unknown == value) {
             return Err(PageError::Fallback("a policy value the form doesn't list"));
         }
         let choice = |policy: &Policy| PolicyChoice {
@@ -470,6 +504,7 @@ mod tests {
     fn controls_list_their_custom_policy_or_a_placeholder() {
         let policies = Policies {
             submitted: Vec::new(),
+            unknown: Vec::new(),
             policies: vec![
                 policy("public", Kind::Global, "Public (No Login Required)"),
                 policy("users", Kind::Global, "All Users"),

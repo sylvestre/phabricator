@@ -78,6 +78,7 @@ mod merge_checks;
 mod monograms;
 pub mod mute;
 mod policies;
+pub use policies::is_unknown_object_policy;
 mod refusals;
 mod reverts;
 mod reviewers;

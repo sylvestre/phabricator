@@ -12,14 +12,15 @@
 //! Ported: global policies, users, projects and custom policies
 //! (`PHID-PLCY`) which exist. Policies which grant no one the capability
 //! (users, projects or custom policies which don't exist, object policies
-//! which don't apply to revisions) are reported as excluding the actor
+//! whose rule doesn't exist) are reported as excluding the actor
 //! when the editor reports those, unless the actor is the author. Left to
-//! PHP: the object policies of subscribers and reviewers, "public" where
+//! PHP: the object policies whose rule exists, "public" where
 //! the install doesn't allow it, other policies which don't exist,
 //! changes which take the capability away (PHP's validation error), new
-//! view policies of revisions with files to scramble, and edits which also
-//! change the subscribers or reviewers (PHP checks the policy with the new
-//! lists as hints to the rules).
+//! view policies of revisions with files to scramble, edits which also
+//! change the reviewers (PHP checks the policy with the old ones), and
+//! edit policies which may read the subscribers in edits which change
+//! them (PHP checks them with the new ones as hints to the rules).
 
 use phab_conduit::{ApiRequest, MethodError};
 use phab_core::{Phid, PhidType, php};
@@ -75,14 +76,26 @@ pub(super) fn parse(value: &Value) -> Result<String, MethodError> {
     }
 }
 
-/// Object policies whose rules apply to revisions
-/// (`canApplyToObject()`): the subscribers' and Mozilla's reviewers'.
-const OBJECT_POLICIES: [&str; 2] = ["obj.subscriptions.subscribers", "obj.differential.reviewers"];
+/// The object policies whose rules exist (`getObjectPolicyKey()`), of
+/// Phabricator's applications and Mozilla's extensions.
+const OBJECT_POLICIES: [&str; 5] = [
+    "obj.calendar.event.host",
+    "obj.calendar.event.invitees",
+    "obj.differential.reviewers",
+    "obj.project.members",
+    "obj.subscriptions.subscribers",
+];
+
+/// Whether `policy` is an object policy whose rule doesn't exist, which
+/// `checkObjectPolicy()` rejects and no handle describes.
+pub fn is_unknown_object_policy(policy: &str) -> bool {
+    policy.starts_with("obj.") && !OBJECT_POLICIES.contains(&policy)
+}
 
 /// Whether `policy` is one Rust checks as PHP does (`Ok(true)`), or one
 /// which grants no one the capability (`Ok(false)`): a user, project or
 /// custom policy which doesn't exist, or an object policy whose rule
-/// doesn't exist or doesn't apply to revisions, which
+/// doesn't exist, which
 /// `PhabricatorPolicyFilter` rejects for everyone but those with the
 /// automatic capability.
 async fn check_known(request: &ApiRequest<'_>, policy: &str) -> Result<bool, MethodError> {
@@ -92,11 +105,11 @@ async fn check_known(request: &ApiRequest<'_>, policy: &str) -> Result<bool, Met
         "public" if config.allow_public() => return Ok(true),
         _ => {}
     }
-    if let Some(key) = policy.strip_prefix("obj.") {
-        if OBJECT_POLICIES.contains(&policy) || key.is_empty() {
-            return Err(MethodError::Unsupported("policies not ported"));
+    if policy.starts_with("obj.") {
+        if is_unknown_object_policy(policy) {
+            return Ok(false);
         }
-        return Ok(false);
+        return Err(MethodError::Unsupported("policies not ported"));
     }
     let phid = Phid::new(policy);
     let (database, table, column) = match phid.phid_type() {
@@ -154,7 +167,19 @@ pub(super) async fn plan(
     if wanted.policies.is_empty() {
         return Ok(Vec::new());
     }
-    if wanted.reviewers.is_some() || wanted.subscribers.is_some() {
+    // PHP checks the new policies with the new subscribers as the
+    // subscribers rule's hint (`adjustObjectForPolicyChecks()`), which
+    // `facts` has once the lists are planned, but with the reviewers the
+    // revision had. The edit capability is checked against the stored
+    // subscribers, so the policies which may read them are left to PHP.
+    let reads_subscribers = |policy: &str| policy.starts_with("PHID-PLCY-") || policy.starts_with("obj.");
+    if wanted.reviewers.is_some()
+        || (wanted.subscribers.is_some()
+            && wanted
+                .policies
+                .iter()
+                .any(|(kind, new)| *kind == Kind::Edit && reads_subscribers(new)))
+    {
         return Err(MethodError::Unsupported(
             "policy changes with subscriber or reviewer changes",
         ));
