@@ -152,7 +152,7 @@ pub(crate) struct EditPage {
 
 /// The repository `id`, which the viewer must see and edit
 /// (`newObjectQuery()` with `CAN_VIEW` and `CAN_EDIT`).
-async fn editable<S: WebState>(
+pub(super) async fn editable<S: WebState>(
     state: &S,
     viewer: &WebUser,
     id: &str,

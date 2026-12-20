@@ -294,6 +294,8 @@ check "leaving high security goes to Rust" "rust" -X POST -d '__form__=1' -b "$o
 check "temporary token revocations go to Rust" "rust /auth/token/revoke/all/" -b "$optin" "$site/auth/token/revoke/all/"
 check "the application list goes to Rust" "rust /applications/" -b "$optin" "$site/applications/"
 check "application pages go to Rust" "rust /applications/view/PhabricatorDifferentialApplication/" -b "$optin" "$site/applications/view/PhabricatorDifferentialApplication/"
+check "repository pictures go to Rust" "rust" -X POST -d 'phid=PHID-VOID-00000000000000000000' -b "$optin" "$site/diffusion/picture/2/"
+check "repository picture uploads are replayed with their body" "php /diffusion/picture/2/ phid=fallback" -X POST -d 'phid=fallback' -b "$optin" "$site/diffusion/picture/2/"
 check "the application policy form goes to Rust" "rust /applications/edit/PhabricatorDifferentialApplication/" -b "$optin" "$site/applications/edit/PhabricatorDifferentialApplication/"
 check "application policy saves are replayed with their body" "php /applications/edit/PhabricatorDifferentialApplication/ policy:view=fallback" -X POST -d 'policy:view=fallback' -b "$optin" "$site/applications/edit/PhabricatorDifferentialApplication/"
 check "application panels go to Rust" "rust /applications/panel/PhabricatorFilesApplication/storage/" -b "$optin" "$site/applications/panel/PhabricatorFilesApplication/storage/"

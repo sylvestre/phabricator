@@ -40,6 +40,7 @@ mod inline_edit;
 pub(crate) mod list;
 pub(crate) mod manage;
 mod phabricator;
+mod picture;
 mod ref_table;
 mod refs;
 mod refs_page;
@@ -1065,6 +1066,10 @@ pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
         .route(
             "/diffusion/inline/edit/{phid}/",
             routing::any(inline_edit::edit::<S>),
+        )
+        .route(
+            "/diffusion/picture/{id}/",
+            routing::get(picture::picture::<S>).post(picture::picture::<S>),
         )
 }
 
