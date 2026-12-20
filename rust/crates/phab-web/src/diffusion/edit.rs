@@ -595,8 +595,8 @@ pub(crate) async fn edit_uri<S: WebState>(
                 return Err(PageError::Fallback("edits PHP refuses"));
             }
             let form = UriForm {
-                id,
-                uri,
+                id: Some(id),
+                uri: Some(uri),
                 io,
                 display,
                 errors,
@@ -617,8 +617,8 @@ pub(crate) async fn edit_uri<S: WebState>(
             return Err(PageError::Fallback("edit forms with parameters"));
         }
         let form = UriForm {
-            id,
-            uri,
+            id: Some(id),
+            uri: Some(uri),
             io,
             display,
             errors: Vec::new(),
@@ -639,11 +639,96 @@ pub(crate) async fn edit_uri<S: WebState>(
     .into_response())
 }
 
+/// `GET|POST <repository>/uri/edit/`: the creation form of
+/// `DiffusionURIEditEngine` in the Phabricator style, and its post, which
+/// the Rust editor writes ([`phab_app_diffusion::uri_edit::create_from_web()`]);
+/// PHP's validation error shows the form again. The modern style,
+/// workflow requests, query strings, posts which aren't the edit form's
+/// or lack one of its fields, and what the editor leaves to PHP go to
+/// PHP.
+pub(crate) async fn create_uri<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    context: Context,
+    post: Post,
+) -> Result<Response, PageError> {
+    require_edit(state, viewer, &context).await?;
+    if crate::style::Style::from_headers(&post.headers) != crate::style::Style::Phabricator {
+        return Err(PageError::Fallback("new URIs"));
+    }
+    let request = post.request();
+    if request.exists("__ajax__") || request.exists("__wflow__") {
+        return Err(PageError::Fallback("a workflow request"));
+    }
+    // `getObjectCreateCancelURI()`: the application's.
+    let cancel = "/diffusion/".to_owned();
+    if !request.is_post() {
+        if let Some(reason) = crate::phui::page::unsupported_request(post.uri.query()) {
+            return Err(PageError::Fallback(reason));
+        }
+        if post.uri.query().is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("edit forms with parameters"));
+        }
+        let form = UriForm {
+            id: None,
+            uri: None,
+            io: "default".to_owned(),
+            display: "default".to_owned(),
+            errors: Vec::new(),
+        };
+        return render_uri_form(state, viewer, (&context, &post), cancel, form).await;
+    }
+    web_edit::check_form_post(state, viewer, &request)?;
+    if !request.bool("editEngine") {
+        return Err(PageError::Fallback("posts which aren't edit form posts"));
+    }
+    let field = |name: &str| {
+        request
+            .str(name)
+            .map(str::to_owned)
+            .ok_or(PageError::Fallback("a form without one of its fields"))
+    };
+    let (uri, io, display) = (field("uri")?, field("io")?, field("display")?);
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let api_context = web_edit::context(state);
+    let api = web_edit::request(state, &api_context, viewer, Map::new());
+    let created = phab_app_diffusion::uri_edit::create_from_web(
+        &api,
+        context.repository.phid.as_str(),
+        (uri.clone(), io.clone(), display.clone()),
+    )
+    .await
+    .map_err(project_edit::method_error)?;
+    match created {
+        Ok(id) => {
+            let mut request = request;
+            request.set_submit_cookie(state.config(), "diffusion.uri", state.now());
+            let view = format!("{}uri/view/{id}/", context.repository.uri());
+            Ok(request.redirect(state.config(), &view))
+        }
+        Err(errors) => {
+            let form = UriForm {
+                id: None,
+                uri: Some(uri),
+                io,
+                display,
+                errors,
+            };
+            let response = render_uri_form(state, viewer, (&context, &post), cancel, form).await?;
+            Ok(crate::style::unwritten(response))
+        }
+    }
+}
+
 /// What the URI form shows in the Phabricator style: the URI's values,
 /// or those posted with PHP's validation errors.
 struct UriForm {
-    id: i64,
-    uri: String,
+    /// The URI's ID, `None` for a new one.
+    id: Option<i64>,
+    /// The URI, `None` for a new URI's form (`initializeNewURI()`).
+    uri: Option<String>,
     io: String,
     display: String,
     errors: Vec<String>,
@@ -710,10 +795,14 @@ async fn render_uri_form<S: WebState>(
     } = form;
     let submitted = !errors.is_empty();
     let short = |field: &str| {
-        errors
-            .iter()
-            .any(|error| error_field(error) == field)
-            .then_some("Invalid")
+        let mut found = errors.iter().filter(|error| error_field(error) == field);
+        found.next().map(|error| {
+            if error == "A repository URI must have a nonempty URI." {
+                "Required"
+            } else {
+                "Invalid"
+            }
+        })
     };
     let mut controls = Vec::new();
     if let Some(text) = uri_instructions(&context.repository.vcs) {
@@ -738,7 +827,7 @@ async fn render_uri_form<S: WebState>(
         Control::EditText {
             label: "URI".to_owned(),
             name: "uri".to_owned(),
-            value: Some(uri),
+            value: uri,
             required: !submitted,
             caption: None,
         },
@@ -752,32 +841,37 @@ async fn render_uri_form<S: WebState>(
         select("Display Type", "display", display, &DISPLAY_OPTIONS),
         short("display"),
     ));
-    controls.push(Control::SubmitCancel {
-        value: "Save Changes".to_owned(),
-        cancel_uri: view.clone(),
-    });
     let diffusion = &super::search::DIFFUSION;
+    let mut crumbs = vec![Crumb {
+        name: diffusion.name.to_owned(),
+        href: Some("/diffusion/".to_owned()),
+        icon: Some(diffusion.icon.to_owned()),
+    }];
+    let crumb = |name: String, href: Option<String>| Crumb {
+        name,
+        href,
+        icon: None,
+    };
+    let (title, submit) = match id {
+        Some(id) => {
+            crumbs.push(crumb(format!("URI {id}"), Some(view.clone())));
+            crumbs.push(crumb("Edit".to_owned(), None));
+            (format!("Edit Repository URI {id}"), "Save Changes")
+        }
+        None => {
+            crumbs.push(crumb("Create Repository URI".to_owned(), None));
+            ("Create Repository URI".to_owned(), "Create Repository URI")
+        }
+    };
+    controls.push(Control::SubmitCancel {
+        value: submit.to_owned(),
+        cancel_uri: view,
+    });
     let edit = EditPage {
-        title: format!("Edit Repository URI {id}"),
+        title,
         application: diffusion,
         required: &["diffusion-repository-css"],
-        crumbs: vec![
-            Crumb {
-                name: diffusion.name.to_owned(),
-                href: Some("/diffusion/".to_owned()),
-                icon: Some(diffusion.icon.to_owned()),
-            },
-            Crumb {
-                name: format!("URI {id}"),
-                href: Some(view),
-                icon: None,
-            },
-            Crumb {
-                name: "Edit".to_owned(),
-                href: None,
-                icon: None,
-            },
-        ],
+        crumbs,
         application_menu: Vec::new(),
         configure: None,
         action: post.uri.path().to_owned(),

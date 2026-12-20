@@ -11,7 +11,8 @@
 //! unknown URIs, as for PHP.
 //!
 //! Ported edit types: `uri`, `io`, `display` and `disable`, once each, on
-//! URIs of Git repositories. Left to PHP: creating URIs, the `repository`
+//! URIs of Git repositories (the web form creates URIs too:
+//! [`create_from_web()`]). Left to PHP: creating URIs from Conduit, the `repository`
 //! type, URIs `PhutilURI` may read differently (see
 //! [`crate::remote_uri`]), repositories served by a cluster, empty URIs,
 //! URIs and repositories the viewer can't see or edit, and several
@@ -155,7 +156,18 @@ async fn load(
         .ok_or_else(missing)?;
     let uri = UriRow::from_row(&row)?;
     let repository_phid = rows::text(&row, "repositoryPHID")?;
+    let repository = load_repository(request, repository_phid).await?;
+    Ok((uri, repository))
+}
 
+/// The repository of a URI, which the viewer must see and edit: a Git
+/// repository not served by a cluster.
+async fn load_repository(
+    request: &ApiRequest<'_>,
+    repository_phid: String,
+) -> Result<RepositoryRow, MethodError> {
+    let context = request.context;
+    let database = &context.database;
     let found = repository::load(database, &[Phid::new(repository_phid)]).await?;
     let visible = repository::visible(
         database,
@@ -201,12 +213,11 @@ async fn load(
         Value::Array(list) if list.is_empty() => Map::new(),
         _ => return Err(unsupported("repository details which are not a dictionary")),
     };
-    let repository = RepositoryRow {
+    Ok(RepositoryRow {
         id: rows::int(&row, "id")?,
         phid: rows::text(&row, "phid")?,
         details,
-    };
-    Ok((uri, repository))
+    })
 }
 
 /// `PhabricatorRepositoryURIQuery::withRepositories()`: the URIs of the
@@ -345,28 +356,51 @@ fn final_effects(
     Ok(FinalEffects { details, index })
 }
 
-/// Writes the edit: the URI and its transactions, then the final effects.
+/// Writes the edit: the URI (inserted when its ID is 0) and its
+/// transactions, then the final effects. Returns the URI's ID.
 async fn write(
     database: &Database,
     (publication, edited): (&Publication, &UriRow),
     (repository, effects): (&RepositoryRow, &FinalEffects),
     now: i64,
-) -> Result<(), MethodError> {
+) -> Result<i64, MethodError> {
     let mut transaction = database.pool().begin().await?;
-    // Lisk saves every column; only these change.
-    phab_db::sqlx::query(&format!(
-        "UPDATE {} SET uri = ?, ioType = ?, displayType = ?, isDisabled = ?, \
-         dateModified = ? WHERE id = ?",
-        database.table("repository", "repository_uri")
-    ))
-    .bind(&edited.uri)
-    .bind(&edited.io)
-    .bind(&edited.display)
-    .bind(i64::from(edited.disabled))
-    .bind(now)
-    .bind(edited.id)
-    .execute(&mut *transaction)
-    .await?;
+    let mut id = edited.id;
+    if id == 0 {
+        // A new URI (`initializeNewURI()` and the transactions' values).
+        let inserted = phab_db::sqlx::query(&format!(
+            "INSERT INTO {} (phid, repositoryPHID, uri, builtinProtocol, builtinIdentifier, \
+             ioType, displayType, isDisabled, dateCreated, dateModified, credentialPHID) \
+             VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, NULL)",
+            database.table("repository", "repository_uri")
+        ))
+        .bind(&edited.phid)
+        .bind(&repository.phid)
+        .bind(&edited.uri)
+        .bind(&edited.io)
+        .bind(&edited.display)
+        .bind(i64::from(edited.disabled))
+        .bind(now)
+        .bind(now)
+        .execute(&mut *transaction)
+        .await?;
+        id = i64::try_from(inserted.last_insert_id()).map_err(MethodError::internal)?;
+    } else {
+        // Lisk saves every column; only these change.
+        phab_db::sqlx::query(&format!(
+            "UPDATE {} SET uri = ?, ioType = ?, displayType = ?, isDisabled = ?, \
+             dateModified = ? WHERE id = ?",
+            database.table("repository", "repository_uri")
+        ))
+        .bind(&edited.uri)
+        .bind(&edited.io)
+        .bind(&edited.display)
+        .bind(i64::from(edited.disabled))
+        .bind(now)
+        .bind(edited.id)
+        .execute(&mut *transaction)
+        .await?;
+    }
     let table = database.table("repository", "repository_uritransaction");
     publication
         .write_transactions(&mut transaction, &table, now)
@@ -413,7 +447,7 @@ async fn write(
     .await?;
     let mut connection = database.pool().acquire().await?;
     publication.schedule(&mut connection, database, now).await?;
-    Ok(())
+    Ok(id)
 }
 
 /// A URI of a repository as `PhabricatorRepository::getURIs()` attaches
@@ -499,6 +533,105 @@ pub async fn attached_uris(
         })
         .collect())
 }
+
+/// The post of the creation form of a URI of the repository
+/// `repository_phid` (`DiffusionURIEditEngine` with a web content
+/// source): its URI, I/O and display types, on a URI
+/// `initializeNewURI()` makes (default I/O and display types, enabled).
+/// The transactions are `core:create` and those with an effect, each
+/// marked `core.create`; then the final effects and the publish task, as
+/// for edits. Returns the new URI's ID, or PHP's validation errors
+/// (nothing is written).
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`], before anything is written, for what is
+/// left to PHP as on edits (repositories the viewer can't see or edit,
+/// other than Git or served by a cluster, URIs `PhutilURI` may read
+/// differently or longer than their column) and several validation
+/// errors.
+pub async fn create_from_web(
+    request: &ApiRequest<'_>,
+    repository_phid: &str,
+    (uri, io, display): (String, String, String),
+) -> Result<Result<i64, Vec<String>>, MethodError> {
+    edit::require_writes(request)?;
+    let actor = edit::actor(request)?;
+    let repository = load_repository(request, repository_phid.to_owned()).await?;
+    let config = &request.context.config;
+    let base = config
+        .base_uri()
+        .ok()
+        .and_then(RemoteUri::parse)
+        .ok_or(unsupported("base URIs PhutilURI may read differently"))?;
+    let uris = repository_uris(&request.context.database, &repository.phid).await?;
+    let new = UriRow {
+        id: 0,
+        phid: Phid::generate(URI_PHID_TYPE, None).into_string(),
+        uri: String::new(),
+        io: "default".to_owned(),
+        display: "default".to_owned(),
+        disabled: false,
+    };
+    let mut errors = Vec::new();
+    if uri.is_empty() {
+        errors.push("A repository URI must have a nonempty URI.".to_owned());
+    } else if uri.chars().count() > 255 {
+        return Err(unsupported("URIs longer than their column"));
+    } else {
+        let error = remote_uri::validation_error(&uri)
+            .ok_or(unsupported("URIs PhutilURI may read differently"))?;
+        errors.extend(error);
+    }
+    let (mut transactions, mut edited, more) = plan(
+        &new,
+        &uris,
+        vec![Change::Io(io), Change::Display(display)],
+    )?;
+    errors.extend(more);
+    match errors.as_slice() {
+        [] => {}
+        [_] => return Ok(Err(errors)),
+        _ => return Err(unsupported("several validation errors")),
+    }
+    edited.uri.clone_from(&uri);
+    // A new object's URI is null before its transaction.
+    transactions.insert(
+        0,
+        Planned::new(URI_PHID_TYPE, "diffusion.uri.uri", (Value::Null, json!(uri))),
+    );
+    transactions.insert(
+        0,
+        Planned::new(URI_PHID_TYPE, "core:create", (Value::Null, Value::Null)),
+    );
+    let transactions: Vec<Planned> = transactions
+        .into_iter()
+        .filter(|planned| planned.kind == "core:create" || planned.has_effect())
+        .map(|mut planned| {
+            planned
+                .metadata
+                .insert("core.create".to_owned(), json!(true));
+            planned
+        })
+        .collect();
+    let mut saved = vec![edited.clone()];
+    saved.extend(uris);
+    let effects = final_effects(&repository, &saved, &base)?;
+    let database = &request.context.database;
+    let mut publication =
+        Publication::new(database, actor, edited.phid.clone(), transactions).await?;
+    publication.content_source = phab_db::editor::WEB_SOURCE;
+    publication.is_new_object = true;
+    let id = write(
+        database,
+        (&publication, &edited),
+        (&repository, &effects),
+        request.now,
+    )
+    .await?;
+    Ok(Ok(id))
+}
+
 
 /// Applies the transactions of `request` (its `objectIdentifier` and
 /// `transactions`, as `diffusion.uri.edit` reads them) on an existing
