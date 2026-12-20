@@ -448,14 +448,16 @@ async fn what_rust_does_not_write_goes_to_php() {
             &[("policy.edit", "admin")],
             "policies which exclude the actor",
         ),
+        // No one may see the revision with a policy which doesn't exist,
+        // but its author.
         (
             &[("policy.view", "PHID-PLCY-nope")],
-            "policies which don't exist",
+            "policies which exclude the actor",
         ),
         (
             &[
                 ("policy.view", "PHID-PLCY-bob"),
-                ("subscriberPHIDs[0]", "PHID-USER-dave"),
+                ("reviewers[1]", "PHID-USER-dave"),
             ],
             "policy changes with subscriber or reviewer changes",
         ),

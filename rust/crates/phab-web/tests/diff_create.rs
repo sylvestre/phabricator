@@ -476,15 +476,17 @@ async fn what_the_diff_forms_do_not_write_goes_to_php() {
         return;
     };
     let cases: &[Case] = &[
+        // The policy excludes Bob (no object policy applies to diffs): PHP
+        // shows the form with its error, which Rust draws in the
+        // Phabricator style only.
         (
             CREATE,
             &[
                 ("diff", RAW_DIFF),
                 ("viewPolicy", "obj.differential.author"),
             ],
-            "object view policies",
+            "diffs PHP refuses",
         ),
-        // The policy excludes Bob: PHP shows the form with its error.
         (
             CREATE,
             &[("diff", RAW_DIFF), ("viewPolicy", "no-one")],
@@ -697,7 +699,6 @@ async fn what_the_attach_form_does_not_write_goes_to_php() {
             &[("update[]", "<none>")],
             "updates without the diff",
         ),
-        (ATTACH, &[("update.comment", "  \n")], "empty comments"),
         (
             ATTACH,
             &[("author[0]", "PHID-USER-alice")],
@@ -708,6 +709,7 @@ async fn what_the_attach_form_does_not_write_goes_to_php() {
             &[],
             "diffs already attached",
         ),
+        (ATTACH, &[("title", "")], "empty titles"),
         (
             "/differential/revision/attach/101/to/2/",
             &[],

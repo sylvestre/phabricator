@@ -35,7 +35,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Router, routing};
-use phab_app_differential::create_raw_diff::CreateRawDiff;
+use phab_app_differential::create_raw_diff::{self, CreateRawDiff};
 use phab_app_differential::repository;
 use phab_app_differential::storage::{self, Revision};
 use phab_conduit::{Method as _, MethodError};
@@ -308,11 +308,25 @@ async fn page<S: WebState>(
     })
 }
 
+/// A post PHP shows the form again for: the posted diff and repository,
+/// and the error (`setFormErrors()` of an empty diff, which marks the
+/// diff and its file "Required", or the validation exception of a view
+/// policy which excludes the viewer).
+struct Submitted {
+    diff: String,
+    repository_phid: Option<String>,
+    error: String,
+    required: bool,
+}
+
 /// The form in the Phabricator style (`DifferentialDiffCreateController`
 /// on a `GET`): the Lando warning, the object box of the form (the
 /// revision's handle for an update, the raw diff, its file, the
 /// repository tokenizer, the view policy control) and Arcanist's notice,
-/// in a two column view's footer.
+/// in a two column view's footer. After a post PHP refuses, the form
+/// with the posted diff and repository and the error, without the
+/// warning and the notice; the policy control keeps the new diff's
+/// policy, as it doesn't read the request.
 #[expect(
     clippy::too_many_lines,
     reason = "the controller's form and views, in the order PHP renders them"
@@ -321,9 +335,10 @@ async fn phabricator_page<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
-    revision: Option<&Revision>,
+    (revision, submitted): (Option<&Revision>, Option<Submitted>),
 ) -> Result<Response, PageError> {
     use crate::phui::Resources;
+    use crate::phui::edit_page::with_error;
     use crate::phui::form::Control;
     use crate::phui::page::{self, Chrome, DIFFERENTIAL};
     use crate::phui::views::{Crumb, ObjectBox};
@@ -333,10 +348,15 @@ async fn phabricator_page<S: WebState>(
     let policies =
         crate::policy_control::Policies::load(state, viewer, &[view_policy.as_str()], &[]).await?;
     let groups = policies.groups("view", &view_policy)?;
-    let repository: Vec<String> = revision
-        .and_then(|revision| revision.repository_phid.as_ref())
-        .map(|phid| vec![phid.as_str().to_owned()])
-        .unwrap_or_default();
+    let repository: Vec<String> = match &submitted {
+        Some(submitted) => submitted.repository_phid.clone(),
+        None => revision
+            .and_then(|revision| revision.repository_phid.as_ref())
+            .map(|phid| phid.as_str().to_owned()),
+    }
+    .filter(|phid| !phid.is_empty())
+    .into_iter()
+    .collect();
     let tokens = crate::revision_edit_page::tokens(state, viewer, &repository).await?;
     let handles = match revision {
         Some(revision) => Some(
@@ -368,19 +388,32 @@ async fn phabricator_page<S: WebState>(
             html: handles.plain(&mut resources, &revision.phid)?,
         });
     }
+    let required = submitted
+        .as_ref()
+        .is_some_and(|submitted| submitted.required)
+        .then_some("Required");
     controls.extend([
-        Control::TextArea {
-            label: "Raw Diff".to_owned(),
-            name: Some("diff".to_owned()),
-            value: String::new(),
-            height: Some("very-tall"),
-            read_only: false,
-            sigil: None,
-        },
-        Control::File {
-            label: "Raw Diff From File".to_owned(),
-            name: "diff-file".to_owned(),
-        },
+        with_error(
+            Control::TextArea {
+                label: "Raw Diff".to_owned(),
+                name: Some("diff".to_owned()),
+                value: submitted
+                    .as_ref()
+                    .map(|submitted| submitted.diff.clone())
+                    .unwrap_or_default(),
+                height: Some("very-tall"),
+                read_only: false,
+                sigil: None,
+            },
+            required,
+        ),
+        with_error(
+            Control::File {
+                label: "Raw Diff From File".to_owned(),
+                name: "diff-file".to_owned(),
+            },
+            required,
+        ),
         Control::EditTokenizer {
             label: "Repository".to_owned(),
             name: REPOSITORY_KEY.to_owned(),
@@ -403,26 +436,35 @@ async fn phabricator_page<S: WebState>(
             cancel_uri: "/differential/".to_owned(),
         },
     ]);
-    // The Lando warning renders first, then the box, then the notice.
-    let lando = crate::phui::layout::info_view_icon(
-        &mut resources,
-        "warning",
-        None,
-        Some(&format!(
-            "Please use moz-phab, arc, or another Phabricator client to submit patches if you \
-             want them to be landable using {}.",
-            crate::phui::phutil_tag(
-                "a",
-                &crate::phui::Attrs::new()
-                    .with("href", lando_url)
-                    .with("target", "_blank"),
-                Some("Lando"),
-            )
-        )),
-    );
+    // The Lando warning renders first, then the box, then the notice;
+    // neither after a post.
+    let is_post = submitted.is_some();
+    let lando = if is_post {
+        String::new()
+    } else {
+        crate::phui::layout::info_view_icon(
+            &mut resources,
+            "warning",
+            None,
+            Some(&format!(
+                "Please use moz-phab, arc, or another Phabricator client to submit patches if \
+                 you want them to be landable using {}.",
+                crate::phui::phutil_tag(
+                    "a",
+                    &crate::phui::Attrs::new()
+                        .with("href", lando_url)
+                        .with("target", "_blank"),
+                    Some("Lando"),
+                )
+            )),
+        )
+    };
     let mut form_box = ObjectBox::new();
     form_box.header_text = Some(title.to_owned());
     form_box.background = Some("phui-box-white-config".to_owned());
+    if let Some(submitted) = &submitted {
+        form_box.validation_errors = vec![submitted.error.clone()];
+    }
     let user_name = viewer.user.user_name.clone();
     let csrf = viewer.csrf_token.clone();
     form_box.children = Box::new(move |resources: &mut Resources| {
@@ -442,8 +484,11 @@ async fn phabricator_page<S: WebState>(
                     target=\"_blank\">Learn More</a></li><li>You can also paste a diff above, \
                     or upload a file containing a diff (for example, from <tt>svn diff</tt>, \
                     <tt>git diff</tt> or <tt>hg diff --git</tt>).</li></ul>";
-    let notice =
-        crate::phui::layout::info_view_icon(&mut resources, "notice", None, Some(arcanist));
+    let notice = if is_post {
+        String::new()
+    } else {
+        crate::phui::layout::info_view_icon(&mut resources, "notice", None, Some(arcanist))
+    };
     let body = crate::phui::views::two_column_without_header(
         &mut resources,
         &format!("{lando}{form_box}{notice}"),
@@ -480,12 +525,13 @@ async fn phabricator_page<S: WebState>(
 }
 
 /// Creates the diff as `differential.createrawdiff` does for the viewer,
-/// and returns its ID.
+/// and returns its ID, or the error of a view policy which excludes the
+/// viewer, which PHP shows on the form.
 async fn create_diff<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (diff, form): (&str, &Form),
-) -> Result<i64, PageError> {
+) -> Result<Result<i64, String>, PageError> {
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
@@ -498,6 +544,9 @@ async fn create_diff<S: WebState>(
     let result = match CreateRawDiff.execute(&request).await {
         Ok(result) => result,
         Err(MethodError::Unsupported(reason)) => return Err(PageError::Fallback(reason)),
+        Err(error) if create_raw_diff::is_excluded_policy(&error) => {
+            return Ok(Err(crate::web_edit::excluded_policy_message("view")));
+        }
         // PHP shows its exception, or the form with its validation errors.
         Err(MethodError::Conduit { .. }) => return Err(PageError::Fallback("diffs PHP refuses")),
         Err(MethodError::Internal(error)) => {
@@ -506,6 +555,7 @@ async fn create_diff<S: WebState>(
     };
     result["id"]
         .as_i64()
+        .map(Ok)
         .ok_or_else(|| internal(std::io::Error::other("a diff without an ID")))
 }
 
@@ -569,6 +619,7 @@ fn read_request(
 }
 
 /// The form, or its post.
+#[allow(clippy::too_many_lines)]
 async fn respond<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -584,7 +635,7 @@ async fn respond<S: WebState>(
         if uri.query().is_some_and(|query| !query.is_empty()) {
             return Err(PageError::Fallback("query parameters"));
         }
-        return phabricator_page(state, viewer, headers, revision).await;
+        return phabricator_page(state, viewer, headers, (revision, None)).await;
     }
     let mut form = Form {
         repository_phid: revision
@@ -620,11 +671,23 @@ async fn respond<S: WebState>(
         .unwrap_or_default()
         .trim()
         .to_owned();
-    if phabricator && (!typed.is_empty() || form.diff.as_deref().unwrap_or_default().is_empty()) {
-        // PHP's form with its errors, before anything is written.
+    if phabricator && !typed.is_empty() {
+        // The Rust form's own field.
         return Err(PageError::Fallback(
             "the form's errors in the Phabricator style",
         ));
+    }
+    let submitted = |error: &str, required: bool| Submitted {
+        diff: form.diff.clone().unwrap_or_default(),
+        repository_phid: form.repository_phid.clone(),
+        error: error.to_owned(),
+        required,
+    };
+    if phabricator && form.diff.as_deref().unwrap_or_default().is_empty() {
+        // PHP's form with its error, before anything is written.
+        let submitted = submitted(EMPTY_DIFF, true);
+        let page = phabricator_page(state, viewer, headers, (revision, Some(submitted))).await?;
+        return Ok(crate::style::unwritten(page));
     }
     if !typed.is_empty() {
         // The Rust form's repository: shown, not written.
@@ -660,7 +723,17 @@ async fn respond<S: WebState>(
         .await?;
         return Ok(Page(page).into_response());
     }
-    let id = create_diff(state, viewer, (&diff, &form)).await?;
+    let id = match create_diff(state, viewer, (&diff, &form)).await? {
+        Ok(id) => id,
+        // The validation error of the view policy: PHP's form again.
+        Err(error) if phabricator => {
+            let submitted = submitted(&error, false);
+            let page =
+                phabricator_page(state, viewer, headers, (revision, Some(submitted))).await?;
+            return Ok(crate::style::unwritten(page));
+        }
+        Err(_) => return Err(PageError::Fallback("diffs PHP refuses")),
+    };
     let path = match revision {
         Some(revision) => format!("/differential/diff/{id}/?revisionID={}", revision.id),
         None => format!("/differential/diff/{id}/"),

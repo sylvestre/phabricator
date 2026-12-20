@@ -3,9 +3,10 @@
 //!
 //! Ported: Git diffs ([`phab_diff::arcanist::parse_diff`]),
 //! `repositoryPHID` and the global, user and custom (`PHID-PLCY`)
-//! `viewPolicy` values, which must let the actor view the diff. Left to
-//! PHP: other diff formats and the diffs arcanist's parser rejects, object
-//! and project view policies, custom policies which don't exist, and what
+//! `viewPolicy` values, which must let the actor view the diff, and
+//! object policies, none of which applies to diffs (PHP's error). Left to
+//! PHP: other diff formats and the diffs arcanist's parser rejects,
+//! project view policies, custom policies which don't exist, and what
 //! [`crate::diff_editor`] leaves to PHP.
 
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
@@ -156,6 +157,12 @@ async fn custom_view_policy(
     Ok(policy.clone())
 }
 
+/// Whether `error` is PHP's validation error of a view policy which
+/// excludes the actor, which PHP's web form shows on the form.
+pub fn is_excluded_policy(error: &MethodError) -> bool {
+    matches!(error, MethodError::Conduit { info: Some(info), .. } if info == EXCLUDED)
+}
+
 /// PHP's error when the view policy excludes the actor.
 const EXCLUDED: &str = "Validation errors:\n  - You can not select this view policy, because you \
                         would no longer be able to view the object.";
@@ -177,8 +184,10 @@ fn view_policy(value: Option<&Value>, viewer: &Viewer) -> Result<Option<String>,
             ));
         }
     };
+    // No object policy's rule applies to diffs (`canApplyToObject()`), so
+    // `checkObjectPolicy()` rejects them all.
     if policy.starts_with("obj.") {
-        return Err(MethodError::Unsupported("object view policies"));
+        return Err(exception(EXCLUDED.to_owned()));
     }
     let phid_type = Phid::new(policy.as_str()).phid_type();
     if phid_type == PhidType::PROJECT {
@@ -251,7 +260,14 @@ mod tests {
             assert_eq!(read(json!(policy), &bob).ok(), set(policy));
         }
         assert_eq!(read(json!("admin"), &admin).ok(), set("admin"));
-        for policy in ["admin", "no-one", "PHID-USER-someoneelse000000", "nonsense"] {
+        for policy in [
+            "admin",
+            "no-one",
+            "PHID-USER-someoneelse000000",
+            "nonsense",
+            "obj.differential.author",
+            "obj.subscriptions.subscribers",
+        ] {
             assert!(
                 matches!(
                     read(json!(policy), &bob),
@@ -261,7 +277,6 @@ mod tests {
             );
         }
         for policy in [
-            json!("obj.differential.author"),
             json!("PHID-PLCY-abcdefghijklmnopqrst"),
             json!("PHID-PROJ-abcdefghijklmnopqrst"),
             json!(["users"]),
