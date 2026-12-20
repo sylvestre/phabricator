@@ -996,7 +996,10 @@ async fn form_errors<S: WebState>(
         state,
         viewer,
         request.headers(),
-        (revision, submitted.update.is_some().then_some(path.as_str())),
+        (
+            revision,
+            submitted.update.is_some().then_some(path.as_str()),
+        ),
         submitted,
     )
     .await?;

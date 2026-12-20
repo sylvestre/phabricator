@@ -806,12 +806,18 @@ async fn revision_form_errors_render_in_the_phabricator_style() {
     assert_eq!(fallback_reason(&response), "policies which don't exist");
     // A post without `editEngine` shows the form as it is.
     let form = revision_form(&token, &[("title", "Changed")]);
-    let form: Vec<_> = form.into_iter().filter(|(key, _)| *key != "editEngine").collect();
+    let form: Vec<_> = form
+        .into_iter()
+        .filter(|(key, _)| *key != "editEngine")
+        .collect();
     let response = post(&test_db, path, &form, None).await;
     assert_eq!(response.status(), StatusCode::OK, "{response:?}");
     let page = text(response).await;
     assert!(!page.contains(">Invalid<"), "{page}");
-    assert!(page.contains(r#"name="title" value="One &lt;b&gt;""#), "{page}");
+    assert!(
+        page.contains(r#"name="title" value="One &lt;b&gt;""#),
+        "{page}"
+    );
     test_db.drop_databases().await;
 }
 

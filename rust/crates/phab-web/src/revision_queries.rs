@@ -540,9 +540,8 @@ async fn parameters_from_form<S: WebState>(
 /// The parameters of the query, in PHP's order, from the posted texts and
 /// the tokenizers' lists.
 fn parameters(posted: &Posted, lists: &[Vec<String>]) -> Map<String, Value> {
-    let text = |name: &str| {
-        posted.texts[TEXTS.iter().position(|text| *text == name).unwrap_or(0)].clone()
-    };
+    let text =
+        |name: &str| posted.texts[TEXTS.iter().position(|text| *text == name).unwrap_or(0)].clone();
     let list = |name: &str| {
         json!(
             lists[TOKENIZERS

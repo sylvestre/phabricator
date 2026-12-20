@@ -435,7 +435,11 @@ async fn known_cycle<S: WebState>(
     if grandparents != [revision.phid.clone()] {
         return Ok(None);
     }
-    Ok(Some(vec![revision.phid.clone(), parent, revision.phid.clone()]))
+    Ok(Some(vec![
+        revision.phid.clone(),
+        parent,
+        revision.phid.clone(),
+    ]))
 }
 
 /// PHP's dialog of a refused post (`newUnrelatableObjectResponse()`,

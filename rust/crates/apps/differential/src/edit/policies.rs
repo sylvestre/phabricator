@@ -172,7 +172,8 @@ pub(super) async fn plan(
     // `facts` has once the lists are planned, but with the reviewers the
     // revision had. The edit capability is checked against the stored
     // subscribers, so the policies which may read them are left to PHP.
-    let reads_subscribers = |policy: &str| policy.starts_with("PHID-PLCY-") || policy.starts_with("obj.");
+    let reads_subscribers =
+        |policy: &str| policy.starts_with("PHID-PLCY-") || policy.starts_with("obj.");
     if wanted.reviewers.is_some()
         || (wanted.subscribers.is_some()
             && wanted
