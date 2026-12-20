@@ -464,7 +464,10 @@ impl Named for storage::Portal {
 
 /// The policy exception of the object of `rows` the viewer can't see, or
 /// PHP's 404 when there is none.
-async fn view_rejection<S: WebState, T: Policied + Named>(state: &S, rows: &[T]) -> PageError {
+pub(super) async fn view_rejection<S: WebState, T: Policied + Named>(
+    state: &S,
+    rows: &[T],
+) -> PageError {
     let Some(row) = rows.first() else {
         return PageError::NotFound;
     };
@@ -1788,9 +1791,7 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         // Installing adds profile menu items; the dialogs are PHP's.
         .route(
             "/dashboard/install/{id}/",
-            routing::any(|| async {
-                crate::fallback_response("the workflow menu of installing dashboards")
-            }),
+            routing::get(super::install::menu::<S>).post(super::install::menu::<S>),
         )
         .route(
             "/dashboard/install/{id}/{workflow}/",

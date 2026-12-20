@@ -181,26 +181,67 @@ impl AuditInline {
     }
 }
 
+/// PHP's unhandled exception `message` (class `Exception`) in this
+/// controller: the Ajax error of the editor's requests.
+fn exception(message: String) -> PageError {
+    exception_of("Exception", message)
+}
+
+/// PHP's unhandled exception of `class` with `message`.
+fn exception_of(class: &'static str, message: String) -> PageError {
+    PageError::Unhandled(Box::new(crate::error_pages::Unhandled {
+        class,
+        message,
+        controller: crate::error_pages::Controller::new(
+            &super::dialogs::DIFFUSION_DIALOG,
+            "/diffusion/",
+        ),
+        node_ids: 0,
+    }))
+}
+
 /// The comment with this ID, if the viewer can see it (`loadCommentByID()`);
-/// PHP fails on the others.
+/// `None` when there is no such comment (PHP's exceptions), PHP's policy
+/// exceptions left to PHP.
 async fn load_inline<S: WebState>(
     state: &S,
     viewer: &WebUser,
     id: i64,
-) -> Result<AuditInline, PageError> {
+) -> Result<Option<AuditInline>, PageError> {
+    load_inline_where(state, viewer, "id", id.to_string()).await
+}
+
+/// The comment with this PHID (`loadCommentByPHID()`), as [`load_inline`].
+async fn load_inline_by_phid<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+) -> Result<Option<AuditInline>, PageError> {
+    load_inline_where(state, viewer, "phid", phid.to_owned()).await
+}
+
+/// The comment whose `column` is `value`.
+async fn load_inline_where<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    column: &'static str,
+    value: String,
+) -> Result<Option<AuditInline>, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT id, phid, authorPHID, viewPolicy, editPolicy, transactionPHID, commitPHID, \
            pathID, isNewFile, lineNumber, lineLength, fixedState, replyToCommentPHID, content, \
-           isDeleted, attributes FROM {} WHERE id = ? AND pathID IS NOT NULL",
+           isDeleted, attributes FROM {} WHERE {column} = ? AND pathID IS NOT NULL",
         database.table("audit", "audit_transaction_comment")
     );
-    let row = phab_db::sqlx::query(&sql)
-        .bind(id)
+    let Some(row) = phab_db::sqlx::query(&sql)
+        .bind(value)
         .fetch_optional(database.pool())
         .await
         .map_err(database_error)?
-        .ok_or(PageError::Fallback("inline comments which don't load"))?;
+    else {
+        return Ok(None);
+    };
     let attributes = decode_attributes(&rows::text(&row, "attributes")?)
         .ok_or(PageError::Fallback("unusual inline comment attributes"))?;
     let inline = AuditInline {
@@ -231,9 +272,10 @@ async fn load_inline<S: WebState>(
     .await
     .map_err(internal)?;
     if visible.first() != Some(&true) {
+        // `executeOne()`'s policy exception.
         return Err(PageError::Fallback("inline comments which don't load"));
     }
-    Ok(inline)
+    Ok(Some(inline))
 }
 
 /// `loadCommit()`: the commit with this PHID if the viewer sees it, with
@@ -244,7 +286,7 @@ async fn load_commit<S: WebState>(
     phid: &Phid,
 ) -> Result<Option<Phid>, PageError> {
     let database = state.database();
-    differential_commit::load_visible_by_phids(
+    let visible = differential_commit::load_visible_by_phids(
         database,
         state.config(),
         &viewer.user.viewer(),
@@ -253,17 +295,23 @@ async fn load_commit<S: WebState>(
     )
     .await
     .map_err(internal)?
-    .remove(phid)
-    .ok_or(PageError::Fallback("commits which don't load"))?;
+    .remove(phid);
     let sql = format!(
         "SELECT authorPHID FROM {} WHERE phid = ?",
         database.table("repository", "repository_commit")
     );
     let row = phab_db::sqlx::query(&sql)
         .bind(phid.as_str())
-        .fetch_one(database.pool())
+        .fetch_optional(database.pool())
         .await
         .map_err(database_error)?;
+    let Some(row) = row else {
+        return Err(exception(format!("Invalid commit PHID \"{phid}\"!")));
+    };
+    if visible.is_none() {
+        // `executeOne()`'s policy exception.
+        return Err(PageError::Fallback("commits which don't load"));
+    }
     Ok(rows::opt_phid(&row, "authorPHID")?.filter(|author| !author.as_str().is_empty()))
 }
 
@@ -277,14 +325,16 @@ async fn load_for_edit<S: WebState>(
     id: i64,
     commit_phid: &Phid,
 ) -> Result<AuditInline, PageError> {
-    let inline = load_inline(state, viewer, id).await?;
+    let inline = load_inline(state, viewer, id)
+        .await?
+        .ok_or_else(|| exception(format!("Unable to load inline \"{id}\".")))?;
     if inline.author_phid != viewer.user.phid
         || !inline.is_draft()
         || inline.commit_phid.as_ref() != Some(commit_phid)
     {
-        return Err(PageError::Fallback(
-            "inline comments the viewer may not edit",
-        ));
+        return Err(exception(format!(
+            "Inline comment \"{id}\" is not editable."
+        )));
     }
     if !inline.has_document_engine() {
         check_context_cache(state, viewer, &inline.phid).await?;
@@ -821,9 +871,16 @@ pub(crate) async fn edit<S: WebState>(
     // `validateCSRF()`, which throws before its 404: the Ajax error of
     // the editor's requests (other requests are PHP's).
     crate::workflow::validate_csrf(state, &viewer, &request)?;
-    if request.nonempty_str("replyToCommentPHID").is_some() {
-        return Err(PageError::Fallback("replies to inline comments"));
-    }
+    // readRequestParameters(): the comment replied to, whatever the
+    // operation.
+    let reply_to = match request.nonempty_str("replyToCommentPHID") {
+        Some(reply_phid) => Some(
+            load_inline_by_phid(state, &viewer, reply_phid)
+                .await?
+                .ok_or_else(|| exception(format!("Failed to load comment \"{reply_phid}\".")))?,
+        ),
+        None => None,
+    };
     let commit_phid = Phid::new(&phid);
     let op = request.str("op").unwrap_or_default();
     match op {
@@ -834,7 +891,18 @@ pub(crate) async fn edit<S: WebState>(
             });
             if has_ids {
                 // Diffusion doesn't implement hideComments(): PHP fails.
-                return Err(PageError::Fallback("hiding commit inline comments"));
+                let method = if op == "hide" {
+                    "hideComments"
+                } else {
+                    "showComments"
+                };
+                return Err(exception_of(
+                    "PhutilMethodNotImplementedException",
+                    format!(
+                        "Method {method} in class DiffusionInlineCommentController is not \
+                         implemented!"
+                    ),
+                ));
             }
             answer(state, &headers, &Resources::new(0), json!([]))
         }
@@ -844,7 +912,17 @@ pub(crate) async fn edit<S: WebState>(
         }
         "edit" => open_editor(state, &headers, &viewer, &request, &commit_phid).await,
         "save" => save(state, &headers, &viewer, &request, &commit_phid).await,
-        _ => create(state, &headers, &viewer, &request, op, &commit_phid).await,
+        _ => {
+            create(
+                state,
+                &headers,
+                &viewer,
+                &request,
+                (op, reply_to.as_ref()),
+                &commit_phid,
+            )
+            .await
+        }
     }
 }
 
@@ -858,18 +936,27 @@ async fn done<S: WebState>(
 ) -> Result<Response, PageError> {
     let comment_id =
         int_param(request, "id")?.ok_or(PageError::Fallback("inline comments which don't load"))?;
-    let mut inline = load_inline(state, viewer, comment_id).await?;
+    let mut inline = load_inline(state, viewer, comment_id)
+        .await?
+        .ok_or_else(|| exception(format!("Failed to load comment \"{comment_id}\".")))?;
     let commit_phid = inline
         .commit_phid
         .clone()
         .ok_or(PageError::Fallback("commits which don't load"))?;
-    let owner = load_commit(state, viewer, &commit_phid).await?;
+    let owner = load_commit(state, viewer, &commit_phid)
+        .await
+        .map_err(|error| match error {
+            PageError::Unhandled(_) => exception("Failed to load commit.".to_owned()),
+            other => other,
+        })?;
     let viewer_phid = &viewer.user.phid;
     let is_owner = owner.as_ref() == Some(viewer_phid);
     let is_author = &inline.author_phid == viewer_phid;
     if !(is_owner || (is_author && inline.is_draft())) {
-        return Err(PageError::Fallback(
-            "inline comments the viewer may not mark done",
+        return Err(exception(
+            "You can not mark this comment as complete: you did not author the commit and the \
+             comment is not a draft you wrote."
+                .to_owned(),
         ));
     }
     let (next, is_checked, draft_state) = next_done_state(inline.fixed_state.as_deref());
@@ -893,19 +980,19 @@ async fn edit_draft<S: WebState>(
     op: &str,
     commit_phid: &Phid,
 ) -> Result<Response, PageError> {
-    // isFormPost(): otherwise the dialog asks first.
-    let confirmed = request.exists("__form__") && !request.exists("__via__");
+    // isFormPost() (the token was checked): otherwise the dialog asks
+    // first.
+    let confirmed = request.exists("__form__") && !request.exists("__hisec__");
     if op == "refdelete" && !confirmed {
         return Err(PageError::Fallback("the confirmation of a deletion"));
-    }
-    if op == "cancel" && !request.bool("hasContentState") {
-        // updateCommentContentState() throws.
-        return Err(PageError::Fallback("cancels without a content state"));
     }
     let comment_id =
         int_param(request, "id")?.ok_or(PageError::Fallback("inline comments which don't load"))?;
     let actor = viewer.user.phid.clone();
     let mut inline = load_for_edit(state, viewer, comment_id, commit_phid).await?;
+    if op == "cancel" && !request.bool("hasContentState") {
+        return Err(no_content_state());
+    }
     // The draft engine's object (getContainerObject()), and what it reads.
     load_commit(state, viewer, commit_phid).await?;
     has_draft_content(state, commit_phid, &actor).await?;
@@ -1034,10 +1121,6 @@ async fn save<S: WebState>(
     request: &LoginRequest,
     commit_phid: &Phid,
 ) -> Result<Response, PageError> {
-    if !request.bool("hasContentState") {
-        // updateCommentContentState() throws.
-        return Err(PageError::Fallback("saves without a content state"));
-    }
     let comment_id =
         int_param(request, "id")?.ok_or(PageError::Fallback("inline comments which don't load"))?;
     let on_right = request.bool("on_right");
@@ -1045,6 +1128,9 @@ async fn save<S: WebState>(
     let setup = answer_setup(state, viewer, request).await?;
     let actor = viewer.user.phid.clone();
     let mut inline = load_for_edit(state, viewer, comment_id, commit_phid).await?;
+    if !request.bool("hasContentState") {
+        return Err(no_content_state());
+    }
     let posted = ContentState::from_request(request);
     inline.set_content_state(&posted);
     inline.attributes.insert("editing".to_owned(), json!(false));
@@ -1108,27 +1194,37 @@ async fn create<S: WebState>(
     headers: &HeaderMap,
     viewer: &WebUser,
     request: &LoginRequest,
-    op: &str,
+    (op, reply_to): (&str, Option<&AuditInline>),
     commit_phid: &Phid,
 ) -> Result<Response, PageError> {
-    if request.str("replyToCommentPHID").is_some() {
+    if reply_to.is_none() && request.str("replyToCommentPHID").is_some() {
         // An empty one is saved as such.
         return Err(PageError::Fallback("replies to inline comments"));
     }
     let on_right = on_right(request)?;
     let renderer = Renderer::of(request.str("renderer"));
-    let path_id =
-        php_int(request, "changesetID")?.ok_or(PageError::Fallback("paths which don't load"))?;
-    let number =
-        php_int(request, "number")?.ok_or(PageError::Fallback("comments without a line"))?;
-    let length =
-        php_int(request, "length")?.ok_or(PageError::Fallback("comments without a line"))?;
+    // A reply takes the location of the comment it replies to.
+    let (path_id, is_new, number, length) = if let Some(parent) = reply_to {
+        (
+            parent.path_id,
+            parent.is_new_file,
+            parent.line_number,
+            parent.line_length,
+        )
+    } else {
+        let path_id = php_int(request, "changesetID")?
+            .ok_or(PageError::Fallback("paths which don't load"))?;
+        let number =
+            php_int(request, "number")?.ok_or(PageError::Fallback("comments without a line"))?;
+        let length =
+            php_int(request, "length")?.ok_or(PageError::Fallback("comments without a line"))?;
+        (path_id, request.bool("is_new"), number, length)
+    };
     if number < 0 || length < 0 {
         return Err(PageError::Fallback("comments on negative lines"));
     }
     let start_offset = php_int(request, "startOffset")?;
     let end_offset = php_int(request, "endOffset")?;
-    let is_new = request.bool("is_new");
     let document_engine_key = request.str("documentEngineKey").map(str::to_owned);
     let setup = answer_setup(state, viewer, request).await?;
     let actor = viewer.user.phid.clone();
@@ -1144,7 +1240,7 @@ async fn create<S: WebState>(
         .fetch_optional(database.pool())
         .await
         .map_err(database_error)?
-        .ok_or(PageError::Fallback("paths which don't load"))?;
+        .ok_or_else(|| exception("Invalid path ID!".to_owned()))?;
     has_draft_content(state, commit_phid, &actor).await?;
 
     let mut attributes = Map::new();
@@ -1168,7 +1264,7 @@ async fn create<S: WebState>(
         line_length: length,
         // Your own inlines on your own commits are "Done" by default.
         fixed_state: (owner.as_ref() == Some(&actor)).then(|| "draft".to_owned()),
-        reply_to: None,
+        reply_to: reply_to.map(|parent| parent.phid.as_str().to_owned()),
         content: String::new(),
         is_deleted: true,
         attributes,
@@ -1204,6 +1300,14 @@ async fn create<S: WebState>(
     )
 }
 
+/// `updateCommentContentState()`'s exception, for a post without a
+/// content state.
+fn no_content_state() -> PageError {
+    exception(
+        "Attempting to update comment content state, but request has no content state.".to_owned(),
+    )
+}
+
 /// The `INSERT` of a new comment (`LiskDAO::insert()`), its ID.
 async fn insert_row<S: WebState>(state: &S, inline: &AuditInline) -> Result<i64, PageError> {
     let database = state.database();
@@ -1212,7 +1316,7 @@ async fn insert_row<S: WebState>(state: &S, inline: &AuditInline) -> Result<i64,
          commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, \
          commitPHID, pathID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, \
          replyToCommentPHID, legacyCommentID, attributes) \
-         VALUES (?, NULL, ?, 'public', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?)",
+         VALUES (?, NULL, ?, 'public', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?)",
         database.table("audit", "audit_transaction_comment")
     );
     let inserted = phab_db::sqlx::query(&sql)
@@ -1230,6 +1334,7 @@ async fn insert_row<S: WebState>(state: &S, inline: &AuditInline) -> Result<i64,
         .bind(inline.line_number)
         .bind(inline.line_length)
         .bind(inline.fixed_state.as_deref())
+        .bind(inline.reply_to.as_deref())
         .bind(encode_attributes(inline.attributes.clone()))
         .execute(database.pool())
         .await
