@@ -5853,3 +5853,21 @@ style, byte for byte:
 
 Not done: build plan policy writes and dashboard query panel forms (out of time).
 
+Verification (fresh copies `fab60`, `fab61` of `/tmp/parity-dumps/cebu-20261216.sql`, built from
+this branch):
+
+- `parity-all.sh` on `web-writes/{harbormaster-edit-forms,harbormaster-forms,identity-edit,diffusion-admin}`:
+  62 / 16 / 0 (78 scenarios, on `rust-port` 62c62797bc) → 91 / 14 / 0 (105 scenarios, 27 new:
+  the GET forms, plan creations, step dependencies and edits without effect, identity and URI
+  creations), verdicts == scenarios. harbormaster-edit-forms 21 / 6 → 38 / 3, identity-edit
+  7 / 1 → 12 / 1, diffusion-admin 18 / 5 → 25 / 6 (the new Mercurial URI creation is PHP's),
+  harbormaster-forms 16 / 4 unchanged. Left to PHP in these corpora: workflow requests, invalid
+  CSRF tokens, Mercurial repositories, posts without `editEngine` or a field, several validation
+  errors, URIs `PhutilURI` may read differently, tags of new plans, assignees named by username,
+  running plans manually and behavior posts PHP refuses.
+- page-compare `--style phabricator` (fresh `fab61`), admin and alice: the plan, step, identity
+  and URI forms (edit and create), the step list, plan 1 and step 1: all `same` (alice, who may
+  not create plans, gets PHP's `/harbormaster/plan/edit/`).
+- Tests with MySQL: `phab-web`, `phab-app-harbormaster`, `phab-app-diffusion`: 797 passed, 0
+  failed; `cargo clippy --workspace --all-targets --all-features -D warnings`, `cargo +nightly
+  fmt --check`, `test-nginx-routing.sh` (0 failures).
