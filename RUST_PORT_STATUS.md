@@ -6344,3 +6344,11 @@ merge of `rust-port` 9681a1cbdd):
   `/transactions/edit/`, `/people/rename/4/`, `/people/welcome/4/`, `/people/manage/4/`: all
   `same`; `/people/editprofile/`, `/people/picture/` and `/herald/webhook/edit/` (creation) are
   PHP's.
+- Tests (MySQL on a private tmpfs instance, `PHAB_TEST_REQUIRE_MYSQL=1`): `phab-web` 662 passed,
+  `phab-app-files` 23, `phab-app-people` 19, `phab-auth` 113, `phab-app-herald` 12,
+  `phab-app-harbormaster` 41, none failed. The tests which expected the old fallbacks now check
+  Rust's answers (another user's comment and picture refused, file view policies and their new
+  secret key, webhook creations, the console's form posts in `styles.rs`, the search posts, the
+  custom welcome message, preview view data). `cargo +nightly fmt --check`, `cargo clippy
+  --workspace --all-targets --all-features -- -D warnings` and `test-nginx-routing.sh` (441 ok,
+  0 failures) pass.
