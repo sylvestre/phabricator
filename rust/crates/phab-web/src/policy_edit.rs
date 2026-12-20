@@ -288,35 +288,9 @@ async fn error_dialog<S: WebState>(
     );
     let root = format!("<div id=\"{}\">{form}</div>", escape(&root_id));
     resources.require("policy-edit-css");
-    let mut classes: Vec<(&str, &str, &str)> = shown.rules.to_vec();
-    classes.push(LUNAR);
-    let mut descriptions = Map::new();
-    let mut types = Map::new();
-    let mut templates = Map::new();
-    for (class, description, kind) in &classes {
-        descriptions.insert((*class).to_owned(), json!(description));
-        types.insert((*class).to_owned(), json!(kind));
-        templates.insert((*class).to_owned(), template(&mut resources, class, kind));
-    }
-    // `getValueForDisplay()` of the empty values.
-    let data: Vec<Value> = shown
-        .given
-        .iter()
-        .map(|rule| json!({"action": rule["action"], "rule": rule["rule"], "value": []}))
-        .collect();
-    let first = classes.first().map(|(class, ..)| *class);
-    resources.init_behavior_with(
-        "policy-rule-editor",
-        json!({
-            "rootID": root_id,
-            "actions": {"allow": "Allow", "deny": "Deny"},
-            "rules": descriptions,
-            "types": types,
-            "templates": templates,
-            "data": data,
-            "defaultRule": {"action": "allow", "rule": first, "value": null},
-        }),
-    );
+    // Initialized here; its configuration (the templates' views) is
+    // rendered when PHP encodes it, after the dialog.
+    resources.init_behavior("policy-rule-editor");
     let dialog = Dialog {
         title: shown.title,
         children: Some(LazyHtml(Arc::new(move |_| root.clone()))),
@@ -326,7 +300,39 @@ async fn error_dialog<S: WebState>(
         cancel_text: "Cancel".to_owned(),
         ..Dialog::default()
     };
-    crate::workflow::dialog_in(state, viewer, request, resources, &dialog)
+    let classes: Vec<(&str, &str, &str)> = shown.rules.to_vec();
+    let given = shown.given;
+    let after = move |resources: &mut crate::phui::Resources| {
+        let mut classes = classes;
+        classes.push(LUNAR);
+        let mut descriptions = Map::new();
+        let mut types = Map::new();
+        let mut templates = Map::new();
+        for (class, description, kind) in &classes {
+            descriptions.insert((*class).to_owned(), json!(description));
+            types.insert((*class).to_owned(), json!(kind));
+            templates.insert((*class).to_owned(), template(resources, class, kind));
+        }
+        // `getValueForDisplay()` of the empty values.
+        let data: Vec<Value> = given
+            .iter()
+            .map(|rule| json!({"action": rule["action"], "rule": rule["rule"], "value": []}))
+            .collect();
+        let first = classes.first().map(|(class, ..)| *class);
+        resources.init_behavior_with(
+            "policy-rule-editor",
+            json!({
+                    "rootID": root_id,
+                    "actions": {"allow": "Allow", "deny": "Deny"},
+                    "rules": descriptions,
+                    "types": types,
+                    "templates": templates,
+                    "data": data,
+                    "defaultRule": {"action": "allow", "rule": first, "value": null},
+            }),
+        );
+    };
+    crate::workflow::dialog_then(state, viewer, request, resources, (&dialog, after))
 }
 
 /// `GET|POST /policy/edit/<kind>/<target>/[<phid>/]`.
