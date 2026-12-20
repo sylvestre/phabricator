@@ -6029,3 +6029,40 @@ Verification (fresh `fab70` of `/tmp/parity-dumps/cebu-20261216.sql`, built from
   `refused_revision_forms_render_dialogs_in_the_modern_style`. `cargo +nightly fmt --check`,
   `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and
   `test-nginx-routing.sh` (0 failures) all pass.
+
+## 2026-12-20: Conduit writes with mentions and custom fields (branch `wip/conduit-features`)
+
+Conduit writes that Rust left to PHP (`MethodError::Unsupported`), now written by Rust with the
+rows PHP writes:
+
+- Comments with mentions or commit references. Revision comments that mention commits of
+  Mercurial repositories, commits that don't publish yet (the commit's inverse edge, with a
+  publish task that sends no mail and publishes no story, like `shouldPublishRepositoryActivity()`),
+  and revisions and commits together (revisions first in the `core:edge` value, as the remarkup
+  engine collects them). Commit comments (`diffusion.commit.edit`, Git and Mercurial) that mention
+  users: mentioned users who can see the commit are subscribed before the actor
+  (`buildSubscribeTransaction()`, then `applyImplicitCC()`), and the `mention` mail stamp is
+  set. `phab_conduit::remarkup` (new) holds the engine configuration and `is_inert()`, shared by
+  differential, diffusion and project.
+- Custom fields. Project descriptions (`project.edit`, `description`: a `core:customfield`
+  transaction, `project_customfieldstorage`), user titles (`user.edit`, `title`), text panel
+  texts (`dashboard.panel.edit`, `text`). Unknown project transaction types answer PHP's error.
+- Others. Project members by username (case-insensitive) and unknown user PHIDs through Conduit
+  (PHP's edge editor doesn't check them), build plan creation (`harbormaster.buildplan.edit`
+  with only a name, after "Can Create Plans") and empty plan names, empty titles of existing
+  revisions, revision edits and `differential.createcomment` without transactions (saved after
+  `CAN_EDIT`), and a title set to its current value, which leaves the user profile alone.
+
+Still with PHP, and why:
+
+- Subversion commits, and Mercurial/Subversion diffs and coverage (out of scope).
+- Remarkup that mentions objects or attaches files in descriptions, panel texts and repository
+  descriptions (the inverse edges of other applications), mentions together with an explicit
+  subscriber edit on commits, mentions of inactive users, commits with audits referenced from
+  revisions.
+- Unknown usernames as members, titles that aren't strings, new build plans without a name or
+  with other transactions, query panel texts.
+- Errors Rust doesn't reproduce: failing Git commands, `looksoon` of a string, raw diff errors,
+  partial `user.disable`, mozphab floats and files.
+
+Verification: PLACEHOLDER
