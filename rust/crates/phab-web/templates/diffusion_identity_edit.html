@@ -18,7 +18,7 @@
     <label>Another user <input type="text" name="rust.add.manuallySetUserPHID" value="{{ adding }}" placeholder="alice" autocomplete="off" data-typeahead></label>
   </fieldset>
   <p class="muted">A user typed in "Another user" is chosen in the form first; save again to write it.</p>
-  <button type="submit">Save Changes</button>
+  <button type="submit">{{ submit }}</button>
   <a href="{{ cancel }}">Cancel</a>
 </form>
 {% endblock %}

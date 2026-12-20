@@ -1,0 +1,44 @@
+{% extends "layout.html" %}
+{% block content %}
+<section class="dialog" aria-labelledby="dialog-title">
+  <h1 id="dialog-title">{{ title }}</h1>
+  {%- for paragraph in paragraphs %}
+  <p>{{ paragraph }}</p>
+  {%- endfor %}
+  {%- if !items.is_empty() %}
+  <ul>
+    {%- for item in items %}
+    <li>{{ item }}</li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- for paragraph in tail %}
+  <p>{{ paragraph }}</p>
+  {%- endfor %}
+  <form class="settings-form" method="post" action="{{ action }}">
+    {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
+    <input type="hidden" name="__form__" value="1">
+    {%- for (name, value) in hidden %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {%- endfor %}
+    {%- for field in fields %}
+    <div class="settings-field">
+      <label for="dialog-field-{{ loop.index }}">{{ field.label }}</label>
+      {%- if field.options.is_empty() %}
+      <input type="text" id="dialog-field-{{ loop.index }}" name="{{ field.name }}" value="{{ field.value }}">
+      {%- else %}
+      <select id="dialog-field-{{ loop.index }}" name="{{ field.name }}">
+        {%- for (value, label) in field.options %}
+        <option value="{{ value }}"{% if *value == field.value %} selected{% endif %}>{{ label }}</option>
+        {%- endfor %}
+      </select>
+      {%- endif %}
+    </div>
+    {%- endfor %}
+    {%- if let Some(submit) = submit %}
+    <button type="submit">{{ submit }}</button>
+    {%- endif %}
+    <a href="{{ cancel }}">{{ cancel_text }}</a>
+  </form>
+</section>
+{% endblock %}

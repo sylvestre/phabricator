@@ -1,9 +1,10 @@
 {% extends "layout.html" %}
 {% block content %}
 <header class="settings-header">
-  <h1>Edit Step: {{ implementation }}</h1>
+  <h1>{{ title }}</h1>
 </header>
-<form class="settings-form" method="post" action="/harbormaster/step/edit/{{ id }}/">
+{% include "form_errors.html" %}
+<form class="settings-form" method="post" action="{{ action }}">
   {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
   <input type="hidden" name="__form__" value="1">
   <div class="settings-field">
@@ -12,7 +13,7 @@
   </div>
   {%- for field in fields %}
   <div class="settings-field">
-    <label for="step-{{ field.key }}">{{ field.label }}</label>
+    <label for="step-{{ field.key }}">{{ field.label }}{% if let Some(error) = field.error %} <span class="error">{{ error }}</span>{% endif %}</label>
     {%- if field.options.is_empty() %}
     <input type="text" id="step-{{ field.key }}" name="std:harbormaster:core:{{ field.key }}" value="{{ field.value }}">
     {%- else %}
@@ -34,7 +35,7 @@
   {%- if let Some(uri) = shell.old_ui_uri %}
   <p class="muted">Dependencies are edited in the <a href="{{ uri }}">old interface</a>.</p>
   {%- endif %}
-  <button type="submit">Save Build Step</button>
-  <a href="/harbormaster/step/view/{{ id }}/">Cancel</a>
+  <button type="submit">{{ submit }}</button>
+  <a href="{{ cancel }}">Cancel</a>
 </form>
 {% endblock %}

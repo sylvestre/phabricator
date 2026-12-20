@@ -43,6 +43,7 @@ mod inline_edit;
 mod jupyter;
 mod local_commits;
 pub mod login;
+mod modern_dialog;
 mod mute;
 mod notification_panel;
 mod notification_search;

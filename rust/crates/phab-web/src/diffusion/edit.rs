@@ -497,6 +497,49 @@ pub(crate) struct UriEditPage {
     io: Vec<(&'static str, String, bool)>,
     display: Vec<(&'static str, String, bool)>,
     cancel: String,
+    submit: &'static str,
+    /// PHP's validation errors of a refused post, and the short message
+    /// of each field they are about (URI, I/O, display).
+    errors: Vec<String>,
+    field_errors: [Option<&'static str>; 3],
+}
+
+/// The URI form in the modern style, with `form`'s values and errors.
+fn modern_uri_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    post: &Post,
+    form: UriForm,
+    cancel: String,
+) -> Response {
+    let (title, submit) = match form.id {
+        Some(id) => (format!("Edit Repository URI {id}"), "Save Changes"),
+        None => ("Create Repository URI".to_owned(), "Create Repository URI"),
+    };
+    let mut field_errors = [None; 3];
+    for error in &form.errors {
+        let (index, short) = match error_field(error) {
+            "io" => (1, "Invalid"),
+            "display" => (2, "Invalid"),
+            _ if form.uri.as_deref().is_none_or(str::is_empty) => (0, "Required"),
+            _ => (0, "Invalid"),
+        };
+        field_errors[index] = Some(short);
+    }
+    let current = post.uri.path_and_query().map_or("/", |path| path.as_str());
+    crate::response::Page(UriEditPage {
+        shell: crate::shell::Shell::for_user(state.config(), viewer, &title, current),
+        title,
+        action: post.uri.path().to_owned(),
+        uri: form.uri.unwrap_or_default(),
+        io: options(&IO_OPTIONS, &form.io),
+        display: options(&DISPLAY_OPTIONS, &form.display),
+        cancel,
+        submit,
+        errors: form.errors,
+        field_errors,
+    })
+    .into_response()
 }
 
 /// The URI columns the form edits: `uri`, `ioType` and `displayType`
@@ -590,10 +633,6 @@ pub(crate) async fn edit_uri<S: WebState>(
             ],
         });
         if let Err(errors) = run_editor_or_refuse(state, viewer, params, Editor::Uri).await? {
-            if crate::style::Style::from_headers(&post.headers) != crate::style::Style::Phabricator
-            {
-                return Err(PageError::Fallback("edits PHP refuses"));
-            }
             let form = UriForm {
                 id: Some(id),
                 uri: Some(uri),
@@ -601,6 +640,11 @@ pub(crate) async fn edit_uri<S: WebState>(
                 display,
                 errors,
             };
+            if crate::style::Style::from_headers(&post.headers) != crate::style::Style::Phabricator
+            {
+                let response = modern_uri_form(state, viewer, &post, form, view);
+                return Ok(crate::style::unwritten(response));
+            }
             let response = render_uri_form(state, viewer, (&context, &post), view, form).await?;
             return Ok(crate::style::unwritten(response));
         }
@@ -625,27 +669,23 @@ pub(crate) async fn edit_uri<S: WebState>(
         };
         return render_uri_form(state, viewer, (&context, &post), view, form).await;
     }
-    let title = format!("Edit Repository URI {id}");
-    let current = post.uri.path_and_query().map_or("/", |path| path.as_str());
-    Ok(crate::response::Page(UriEditPage {
-        shell: crate::shell::Shell::for_user(state.config(), viewer, &title, current),
-        title,
-        action: post.uri.path().to_owned(),
-        uri,
-        io: options(&IO_OPTIONS, &io),
-        display: options(&DISPLAY_OPTIONS, &display),
-        cancel: view,
-    })
-    .into_response())
+    let form = UriForm {
+        id: Some(id),
+        uri: Some(uri),
+        io,
+        display,
+        errors: Vec::new(),
+    };
+    Ok(modern_uri_form(state, viewer, &post, form, view))
 }
 
 /// `GET|POST <repository>/uri/edit/`: the creation form of
 /// `DiffusionURIEditEngine` in the Phabricator style, and its post, which
 /// the Rust editor writes ([`phab_app_diffusion::uri_edit::create_from_web()`]);
-/// PHP's validation error shows the form again. The modern style,
-/// workflow requests, query strings, posts which aren't the edit form's
-/// or lack one of its fields, and what the editor leaves to PHP go to
-/// PHP.
+/// PHP's validation error shows the form again, in either style.
+/// Workflow requests, query strings (in the Phabricator style), posts
+/// which aren't the edit form's or lack one of its fields, and what the
+/// editor leaves to PHP go to PHP.
 pub(crate) async fn create_uri<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -653,9 +693,8 @@ pub(crate) async fn create_uri<S: WebState>(
     post: Post,
 ) -> Result<Response, PageError> {
     require_edit(state, viewer, &context).await?;
-    if crate::style::Style::from_headers(&post.headers) != crate::style::Style::Phabricator {
-        return Err(PageError::Fallback("new URIs"));
-    }
+    let phabricator =
+        crate::style::Style::from_headers(&post.headers) == crate::style::Style::Phabricator;
     let request = post.request();
     if request.exists("__ajax__") || request.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));
@@ -676,6 +715,9 @@ pub(crate) async fn create_uri<S: WebState>(
             display: "default".to_owned(),
             errors: Vec::new(),
         };
+        if !phabricator {
+            return Ok(modern_uri_form(state, viewer, &post, form, cancel));
+        }
         return render_uri_form(state, viewer, (&context, &post), cancel, form).await;
     }
     web_edit::check_form_post(state, viewer, &request)?;
@@ -716,6 +758,10 @@ pub(crate) async fn create_uri<S: WebState>(
                 display,
                 errors,
             };
+            if !phabricator {
+                let response = modern_uri_form(state, viewer, &post, form, cancel);
+                return Ok(crate::style::unwritten(response));
+            }
             let response = render_uri_form(state, viewer, (&context, &post), cancel, form).await?;
             Ok(crate::style::unwritten(response))
         }

@@ -42,6 +42,7 @@ use super::editor::{self, Change};
 use super::{APPLICATION, ENGINES, Engine, FORM_COLUMNS, Form, fields, load_forms};
 use crate::diff_html::escape;
 use crate::error::PageError;
+use crate::modern_dialog::{DialogField, ModernDialog};
 use crate::login::request::LoginRequest;
 use crate::phui::form::Control;
 use crate::phui::views::{self, Crumb, LazyHtml};
@@ -966,7 +967,23 @@ pub(crate) async fn reorder<S: WebState>(
     let fields = fields::for_form(state.config(), &form)?;
     let Some(mut resources) = dialog_resources(state, &viewer, (&request, &uri), style).await?
     else {
-        return Err(PageError::Fallback("the field dialogs in the modern style"));
+        // The modern style has no dragging: the keys, in order.
+        let keys: Vec<&str> = fields
+            .iter()
+            .filter(|field| field.form && field.reorderable)
+            .map(|field| field.key.as_str())
+            .collect();
+        let dialog = ModernDialog::new(state, &viewer, &uri, "Reorder Fields".to_owned(), cancel)
+            .action(uri.path())
+            .paragraph("List the keys of the fields in the order the form shows them.")
+            .field(DialogField {
+                label: "Field Order".to_owned(),
+                name: "keyOrder".to_owned(),
+                value: keys.join(", "),
+                options: Vec::new(),
+            })
+            .submit("Save Changes");
+        return Ok(dialog.response());
     };
     let dialog = ReorderDialog {
         title: "Reorder Fields",
@@ -1024,17 +1041,6 @@ pub(crate) async fn lock<S: WebState>(
         return redirect(state, &viewer, request, &cancel).await;
     }
     let fields = fields::for_form(state.config(), &form)?;
-    let Some(mut resources) = dialog_resources(state, &viewer, (&request, &uri), style).await?
-    else {
-        return Err(PageError::Fallback("the field dialogs in the modern style"));
-    };
-    let instructions = crate::remarkup::render_phui_instructions(
-        state,
-        &viewer.user.viewer(),
-        &mut resources,
-        LOCK_HELP,
-    )
-    .await?;
     let options: Vec<(String, String)> = [
         ("visible", "Visible"),
         ("locked", "\u{1f512} Locked"),
@@ -1043,6 +1049,34 @@ pub(crate) async fn lock<S: WebState>(
     .iter()
     .map(|(value, text)| ((*value).to_owned(), (*text).to_owned()))
     .collect();
+    let Some(mut resources) = dialog_resources(state, &viewer, (&request, &uri), style).await?
+    else {
+        let title = "Lock / Hide Fields".to_owned();
+        let mut dialog = ModernDialog::new(state, &viewer, &uri, title, cancel)
+            .action(uri.path())
+            .paragraph(
+                "Locked fields are visible in the form, but their values can not be changed by \
+                 the user. Hidden fields are not visible in the form. Any assigned default \
+                 values are still respected, even if the field is locked or hidden.",
+            )
+            .submit("Save Changes");
+        for field in fields.iter().filter(|field| field.form && field.lockable) {
+            dialog = dialog.field(DialogField {
+                label: field.lock_label().to_owned(),
+                name: format!("locks[{}]", field.key),
+                value: field.lock().to_owned(),
+                options: options.clone(),
+            });
+        }
+        return Ok(dialog.response());
+    };
+    let instructions = crate::remarkup::render_phui_instructions(
+        state,
+        &viewer.user.viewer(),
+        &mut resources,
+        LOCK_HELP,
+    )
+    .await?;
     let mut controls = vec![Control::Html(crate::phui::div(
         "aphront-form-instructions",
         &instructions,
@@ -1123,7 +1157,8 @@ pub(crate) async fn defaults<S: WebState>(
 ///
 /// Left to PHP (`421`, before writing): configured subtypes, subtypes
 /// which aren't valid (PHP's validation exception, which the controller
-/// doesn't catch), invalid CSRF tokens and the dialog in the modern style.
+/// doesn't catch) and invalid CSRF tokens. The modern style draws the
+/// dialog with its templates.
 #[expect(
     clippy::too_many_arguments,
     reason = "the request's parts, as axum hands them"
@@ -1173,9 +1208,18 @@ pub(crate) async fn subtype<S: WebState>(
     }
     let Some(mut resources) = dialog_resources(state, &viewer, (&request, &uri), style).await?
     else {
-        return Err(PageError::Fallback(
-            "the subtype dialog in the modern style",
-        ));
+        let title = "Change Form Subtype".to_owned();
+        let dialog = ModernDialog::new(state, &viewer, &uri, title, cancel)
+            .action(uri.path())
+            .paragraph("Choose the object subtype that this form should create and edit.")
+            .field(DialogField {
+                label: "Subtype".to_owned(),
+                name: "subtype".to_owned(),
+                value: form.subtype.clone(),
+                options: vec![(DEFAULT_SUBTYPE.0.to_owned(), DEFAULT_SUBTYPE.1.to_owned())],
+            })
+            .submit("Save Changes");
+        return Ok(dialog.response());
     };
     let dialog = subtype_dialog(state, &viewer, &mut resources, (&uri, &form, cancel)).await?;
     send_dialog(state, &viewer, &request, (engine, resources), &dialog).await
