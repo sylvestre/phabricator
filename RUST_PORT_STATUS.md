@@ -6093,8 +6093,8 @@ byte for byte in the Phabricator style:
 
 - **Dashboard install dialogs** (`dashboards/install.rs`, every request of
   `PhabricatorDashboardInstallController` and its workflows): the workflow menu ("Add Dashboard
-  to Menu", for no workflow or one PHP doesn't know; `/dashboard/install/<id>/` now routed to
-  the handler), the mode menus of `home` and `favorites` (global items disabled for viewers who
+  to Menu", for no workflow or one PHP doesn't know; nginx now sends `/dashboard/install/<id>/`
+  and every `/dashboard/install/<id>/<workflow>/[<mode>/]` to Rust), the mode menus of `home` and `favorites` (global items disabled for viewers who
   can't edit the application), their confirmations (gets), the "No Permission" dialog of the
   global menus, the selection of a project or portal (`pick`, with PHP's errors: none picked,
   one which doesn't exist or the viewer can't see, one they can't edit; the tokenizer with the
@@ -6141,3 +6141,28 @@ have; `refdelete`'s confirmation dialog (no `__form__`).
 
 PORT_INVENTORY: the rows of `/dashboard/install/…`, `/diffusion/edit/…`,
 `/diffusion/inline/edit/…` and `/{repo}/uri/edit/…` updated (still partial).
+
+Parity (fresh copy `fab62`, `parity-all.sh --only` on the touched corpora and their neighbours;
+same / left to PHP / DIFFERENT, before from the last full run):
+
+| corpus | before | after |
+|---|---|---|
+| `diffusion-repository-form-pages` | 25 / 12 / 0 | 38 / 3 / 0 (+4 scenarios) |
+| `diffusion-repository-form` | 14 / 8 / 0 | 21 / 3 / 0 (+2) |
+| `diffusion-inlines` | 28 / 11 / 0 | 45 / 0 / 0 (+6) |
+| `diffusion-admin` | 28 / 5 / 0 | 29 / 4 / 0 |
+| `dashboard-install` | 11 / 7 / 0 | 26 / 0 / 0 (+8) |
+| `dashboard-install-alice` | 4 / 4 / 0 | 10 / 0 / 0 (+2) |
+| `dashboard-create` | 20 / 7 / 0 | 22 / 5 / 0 |
+
+The `-alice` corpora of the repository form and inlines, `dashboard-edits`,
+`dashboard-panel-install(-alice)`, `dashboard-query-panels(-alice)` and `dashboard-workflows`
+unchanged (all same but the cases they already left to PHP). In all: 307 / 25 / 0 over 332
+scenarios, verdicts == scenarios. `page-compare.py --style phabricator`: the repository edit
+form and its pages, a repository which doesn't exist, the URI form, the manage page, the
+dashboard list and the install dialogs (`/dashboard/install/1/`, an unknown workflow, `home`,
+`project`, `favorites/personal`): all `same`.
+
+`cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -D
+warnings`, `test-nginx-routing.sh` (0 failures); tests with MySQL of `phab-web`,
+`phab-app-diffusion`, `phab-app-dashboard`: 777 passed, 0 failed.
