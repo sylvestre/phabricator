@@ -125,6 +125,13 @@ pub enum Change {
     /// picture (`PhabricatorProjectEditPictureController`); only the
     /// default picture is ported.
     Image(Option<String>),
+    /// `core:view-policy`, which the caller validated
+    /// (`validatePolicyTransaction()`).
+    ViewPolicy(String),
+    /// `core:edit-policy`, which the caller validated.
+    EditPolicy(String),
+    /// `core:join-policy`, which PHP doesn't validate.
+    JoinPolicy(String),
 }
 
 impl Change {
@@ -648,6 +655,24 @@ fn plan_transaction(
             json!(image),
             None,
         ),
+        Change::ViewPolicy(policy) => (
+            "core:view-policy",
+            json!(state.view_policy),
+            json!(policy),
+            None,
+        ),
+        Change::EditPolicy(policy) => (
+            "core:edit-policy",
+            json!(state.edit_policy),
+            json!(policy),
+            None,
+        ),
+        Change::JoinPolicy(policy) => (
+            "core:join-policy",
+            json!(state.join_policy),
+            json!(policy),
+            None,
+        ),
         // `getColor()`: archived projects are "disabled".
         Change::Color(color) => {
             let old = if state.status == crate::storage::STATUS_ARCHIVED {
@@ -1042,6 +1067,9 @@ async fn plan(
             Change::Status(status) => state.status = status.to_string(),
             Change::Locked(locked) => state.is_membership_locked = *locked != 0,
             Change::Image(image) => state.profile_image.clone_from(image),
+            Change::ViewPolicy(policy) => state.view_policy.clone_from(policy),
+            Change::EditPolicy(policy) => state.edit_policy.clone_from(policy),
+            Change::JoinPolicy(policy) => state.join_policy.clone_from(policy),
             _ => {}
         }
     }
@@ -1378,13 +1406,17 @@ async fn write_project(
     if let Some(id) = state.id {
         phab_db::sqlx::query(&format!(
             "UPDATE {table} SET name = ?, primarySlug = ?, icon = ?, color = ?, status = ?, \
-             isMembershipLocked = ?, profileImagePHID = ?, dateModified = ? WHERE id = ?"
+             viewPolicy = ?, editPolicy = ?, joinPolicy = ?, isMembershipLocked = ?, \
+             profileImagePHID = ?, dateModified = ? WHERE id = ?"
         ))
         .bind(&state.name)
         .bind(state.primary_slug.as_deref())
         .bind(&state.icon)
         .bind(&state.color)
         .bind(&state.status)
+        .bind(&state.view_policy)
+        .bind(&state.edit_policy)
+        .bind(&state.join_policy)
         .bind(state.is_membership_locked)
         .bind(state.profile_image.as_deref())
         .bind(now)

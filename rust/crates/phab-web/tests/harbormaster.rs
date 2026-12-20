@@ -1356,11 +1356,11 @@ async fn forms(test_db: &TestDatabase) {
             &[
                 ("editEngine", "true"),
                 ("name", "x"),
-                ("policy.view", "admin"),
+                ("policy.view", "no-one"),
                 ("policy.edit", "admin"),
                 ("projectPHIDs", "PHID-PROJ-ci,PHID-PROJ-hush"),
             ][..],
-            "policy changes",
+            "policies which exclude the viewer",
         ),
         // A tag less, or none: PHP removes them.
         (
@@ -1419,6 +1419,44 @@ async fn forms(test_db: &TestDatabase) {
         )
         .await,
         ["harbormaster:name \"Try\" \"Try builds\" {\"source\":\"web\",\"params\":[]}"]
+    );
+    // A policy the viewer keeps is written, then set back.
+    for edit_policy in ["PHID-USER-root", "admin"] {
+        let response = post_as_root(
+            test_db,
+            "/harbormaster/plan/edit/1/",
+            &[
+                ("editEngine", "true"),
+                ("name", "Try builds"),
+                ("policy.view", "users"),
+                ("policy.edit", edit_policy),
+                ("projectPHIDs", "PHID-PROJ-ci,PHID-PROJ-hush"),
+            ],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FOUND);
+    }
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue) AS line \
+             FROM `{ns}_harbormaster`.harbormaster_buildplantransaction \
+             WHERE transactionType = 'core:edit-policy' ORDER BY id"
+        )
+        .await,
+        [
+            "core:edit-policy \"admin\" \"PHID-USER-root\"",
+            "core:edit-policy \"PHID-USER-root\" \"admin\""
+        ]
+    );
+    assert_eq!(
+        lines(
+            test_db,
+            "SELECT editPolicy AS line FROM `{ns}_harbormaster`.harbormaster_buildplan \
+             WHERE id = 1"
+        )
+        .await,
+        ["admin"]
     );
 
     // Adding a step: the implementations by group.

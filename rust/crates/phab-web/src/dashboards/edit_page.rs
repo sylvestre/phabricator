@@ -122,8 +122,45 @@ pub(super) enum Fields {
     },
     /// A panel's text: a text panel's remarkup, nothing for tab panels.
     Panel { text: Option<String> },
+    /// A query panel's search engine, query and limit (`None` before one
+    /// is set), and which of them PHP's errors mark "Invalid" (the name
+    /// too, as other forms mark it for any error).
+    Query {
+        class: String,
+        key: String,
+        limit: Option<i64>,
+        invalid: QueryInvalid,
+    },
     /// A portal's tags.
     Portal { tags: Vec<String> },
+}
+
+/// The fields of a query panel's form PHP's errors mark "Invalid".
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct QueryInvalid {
+    pub(super) name: bool,
+    pub(super) class: bool,
+    pub(super) limit: bool,
+}
+
+impl QueryInvalid {
+    /// The fields the messages of PHP's validation errors are about.
+    pub(super) fn from_errors(errors: &[String]) -> Self {
+        let about = |prefix: &str| errors.iter().any(|error| error.starts_with(prefix));
+        Self {
+            name: about("Panels must have a title.") || about("Panel names must not"),
+            class: about(phab_app_dashboard::edit::UNKNOWN_ENGINE_ERROR),
+            limit: about(phab_app_dashboard::edit::LIMIT_ERROR),
+        }
+    }
+}
+
+/// The IDs PHP makes before a query panel's form renders, and the label
+/// of the query control's only option.
+struct QueryIds {
+    application: String,
+    query: String,
+    query_name: String,
 }
 
 /// What the form shows: the object's values, or those posted with PHP's
@@ -148,6 +185,7 @@ async fn controls<S: WebState>(
     viewer: &WebUser,
     form: &Form,
     values: Values,
+    resources: &mut Resources,
 ) -> Result<(Vec<Control>, Vec<String>), PageError> {
     let Values {
         name,
@@ -169,7 +207,32 @@ async fn controls<S: WebState>(
         Fields::Dashboard { tags, .. } | Fields::Portal { tags } => {
             Some(crate::revision_edit_page::tokens(state, viewer, tags).await?)
         }
-        Fields::Panel { .. } => None,
+        Fields::Panel { .. } | Fields::Query { .. } => None,
+    };
+    // `newEditEngineFields()` makes the engine control's ID, then
+    // `newControl()` the query control's and initializes its behavior,
+    // before anything renders.
+    let query_ids = match &fields {
+        Fields::Query { key, .. } => {
+            let application = resources.unique_id();
+            let queries = super::query_panel::named_queries(state, viewer).await?;
+            let (query_name, config) = super::query_panel::query_value(&queries, key)?;
+            let query = resources.unique_id();
+            let mut behavior = serde_json::Map::new();
+            behavior.insert("applicationID".to_owned(), application.clone().into());
+            behavior.insert("queryID".to_owned(), query.clone().into());
+            behavior.extend(config);
+            resources.init_behavior_with(
+                "dashboard-query-panel-select",
+                serde_json::Value::Object(behavior),
+            );
+            Some(QueryIds {
+                application,
+                query,
+                query_name,
+            })
+        }
+        _ => None,
     };
     let chunk_threshold = match &fields {
         Fields::Panel { text: Some(_) } => {
@@ -183,14 +246,23 @@ async fn controls<S: WebState>(
         label: "Name".to_owned(),
         name: "name".to_owned(),
         value: Some(name),
-        required: true,
+        // `setControlError()` of a validation error replaces "Required",
+        // also on the fields without an error.
+        required: errors.is_empty(),
         caption: None,
     };
-    let mut controls = vec![if errors.is_empty() {
-        name
-    } else {
-        Control::Error(Box::new(name), "Invalid".to_owned())
-    }];
+    let name_invalid = match &fields {
+        Fields::Query { invalid, .. } => invalid.name,
+        _ => !errors.is_empty(),
+    };
+    let invalid = |control: Control, is_invalid: bool| {
+        if is_invalid {
+            Control::Error(Box::new(control), "Invalid".to_owned())
+        } else {
+            control
+        }
+    };
+    let mut controls = vec![invalid(name, name_invalid)];
     let mut tag_values = Vec::new();
     match fields {
         Fields::Dashboard {
@@ -227,6 +299,46 @@ async fn controls<S: WebState>(
             chunk_threshold,
         }),
         Fields::Panel { text: None } => {}
+        Fields::Query {
+            class,
+            key,
+            limit,
+            invalid: marks,
+        } => {
+            let ids = query_ids.ok_or(PageError::Fallback("query panels"))?;
+            let options = super::query_panel::engine_options(state, viewer, &class).await?;
+            controls.push(invalid(
+                Control::WithId(
+                    Box::new(Control::Select {
+                        label: "Search For".to_owned(),
+                        name: "class".to_owned(),
+                        value: Some(class),
+                        options,
+                    }),
+                    ids.application,
+                ),
+                marks.class,
+            ));
+            controls.push(Control::WithId(
+                Box::new(Control::Select {
+                    label: "Query".to_owned(),
+                    name: "key".to_owned(),
+                    value: Some(key.clone()),
+                    options: vec![(key, ids.query_name)],
+                }),
+                ids.query,
+            ));
+            controls.push(invalid(
+                Control::EditText {
+                    label: "Limit".to_owned(),
+                    name: "limit".to_owned(),
+                    value: limit.map(|limit| limit.to_string()),
+                    required: false,
+                    caption: None,
+                },
+                marks.limit,
+            ));
+        }
         Fields::Portal { tags } => tag_values = tags,
     }
     for (label, name, capability, value, groups) in [
@@ -280,9 +392,9 @@ pub(super) async fn render<S: WebState>(
     form: Form,
     values: Values,
 ) -> Result<Response, PageError> {
-    let (controls, errors) = controls(state, viewer, &form, values).await?;
-    let chrome = Chrome::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
+    let (controls, errors) = controls(state, viewer, &form, values, &mut resources).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
     let mut form_box = ObjectBox::new();
     form_box.header = Some(Header::new(form.title.clone()));
     form_box.background = Some("phui-box-white-config".to_owned());

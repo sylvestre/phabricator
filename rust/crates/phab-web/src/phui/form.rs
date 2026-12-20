@@ -287,6 +287,9 @@ pub(crate) enum Control {
     /// A control with an error (`setError($message)`), like the short
     /// message of a validation error (`setControlError()`): text.
     Error(Box<Self>, String),
+    /// A control whose ID was set before it rendered (`setID()`), with
+    /// a `celerity_generate_unique_node_id()` made earlier.
+    WithId(Box<Self>, String),
 }
 
 /// The label of a checkbox, which renders with its row.
@@ -340,7 +343,7 @@ impl CheckboxLabel {
 impl Control {
     fn label(&self) -> Option<&str> {
         match self {
-            Self::Required(inner) | Self::Error(inner, _) => inner.label(),
+            Self::Required(inner) | Self::Error(inner, _) | Self::WithId(inner, _) => inner.label(),
             Self::Text { label, .. }
             | Self::EditText { label, .. }
             | Self::EditTokenizer { label, .. }
@@ -373,7 +376,9 @@ impl Control {
 
     fn custom_class(&self) -> &'static str {
         match self {
-            Self::Required(inner) | Self::Error(inner, _) => inner.custom_class(),
+            Self::Required(inner) | Self::Error(inner, _) | Self::WithId(inner, _) => {
+                inner.custom_class()
+            }
             Self::Text { .. } | Self::EditText { .. } => "aphront-form-control-text",
             Self::Tokenizer { .. } | Self::SourceTokenizer { .. } | Self::EditTokenizer { .. } => {
                 "aphront-form-control-tokenizer"
@@ -403,19 +408,24 @@ impl Control {
 
     /// Whether the control shows "Required" (`setError(true)`).
     fn required(&self) -> bool {
-        matches!(
-            self,
-            Self::EditText { required: true, .. }
-                | Self::Remarkup { required: true, .. }
-                | Self::Required(_)
-        )
+        match self {
+            Self::WithId(inner, _) => inner.required(),
+            _ => matches!(
+                self,
+                Self::EditText { required: true, .. }
+                    | Self::Remarkup { required: true, .. }
+                    | Self::Required(_)
+            ),
+        }
     }
 
     /// The caption, as HTML.
     fn caption(&self) -> Option<&str> {
         match self {
             Self::EditText { caption, .. } => caption.as_deref(),
-            Self::Required(inner) | Self::Error(inner, _) => inner.caption(),
+            Self::Required(inner) | Self::Error(inner, _) | Self::WithId(inner, _) => {
+                inner.caption()
+            }
             _ => None,
         }
     }
@@ -426,7 +436,9 @@ impl Control {
     )]
     fn input(&self, resources: &mut Resources, id: &str, user_name: &str) -> String {
         match self {
-            Self::Required(inner) | Self::Error(inner, _) => inner.input(resources, id, user_name),
+            Self::Required(inner) | Self::Error(inner, _) | Self::WithId(inner, _) => {
+                inner.input(resources, id, user_name)
+            }
             Self::File { name, .. } => phutil_tag(
                 "input",
                 &Attrs::new().with("type", "file").with("name", name),
@@ -995,6 +1007,15 @@ impl Control {
         }
     }
 
+    /// The ID set before rendering ([`Self::WithId`]).
+    fn preset_id(&self) -> Option<&str> {
+        match self {
+            Self::WithId(_, id) => Some(id),
+            Self::Required(inner) | Self::Error(inner, _) => inner.preset_id(),
+            _ => None,
+        }
+    }
+
     /// `AphrontFormControl::render()`.
     fn render(&self, resources: &mut Resources, user_name: &str) -> String {
         if let Self::Html(html) = self {
@@ -1007,7 +1028,10 @@ impl Control {
                 &div("phabricator-remarkup", html),
             );
         }
-        let id = resources.unique_id();
+        let id = match self.preset_id() {
+            Some(id) => id.to_owned(),
+            None => resources.unique_id(),
+        };
         let input = div("aphront-form-input", &self.input(resources, &id, user_name));
         let mut custom_class = self.custom_class().to_owned();
         let error = if let Self::Error(_, message) = self {

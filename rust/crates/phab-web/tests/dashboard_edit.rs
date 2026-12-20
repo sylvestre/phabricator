@@ -274,7 +274,7 @@ async fn panels_and_portals_are_edited_from_the_web() {
     assert!(body.contains(">Hello</textarea>"), "{body}");
     assert_eq!(
         fallback_reason(&get(&test_db, "/dashboard/panel/edit/2/").await),
-        "the form of query panels"
+        "the form of query panels in the modern style"
     );
     assert_eq!(
         get(&test_db, "/dashboard/panel/edit/3/").await.status(),
@@ -1552,7 +1552,7 @@ async fn dashboards_and_panels_are_created_from_the_web() {
     );
     assert_eq!(
         fallback_reason(&get(&test_db, "/dashboard/panel/edit/?panelType=query").await),
-        "the form of query panels"
+        "the form of query panels in the modern style"
     );
     assert_eq!(
         fallback_reason(
@@ -1715,4 +1715,68 @@ async fn dashboards_and_panels_are_created_from_the_web() {
             .contains("\"columnKey\":\"main\"")
     );
     test_db.drop_databases().await;
+}
+
+/// Query panels: created with their engine, query and limit, edited, and
+/// PHP's errors (left to PHP in the modern style).
+#[tokio::test]
+async fn query_panels_are_created_and_edited_from_the_web() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let fields = |name: &'static str, class: &'static str, limit: &'static str| {
+        vec![
+            ("editEngine", "true"),
+            ("name", name),
+            ("class", class),
+            ("key", "all"),
+            ("limit", limit),
+            ("policy.view", "users"),
+            ("policy.edit", "users"),
+        ]
+    };
+    let mut create = fields("Rules", "HeraldRuleSearchEngine", "10");
+    create.push(("panelType", "query"));
+    let response = post(&test_db, "/dashboard/panel/edit/", &create).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', name, panelType, properties) AS line \
+             FROM `{ns}_dashboard`.dashboard_panel WHERE id = 5",
+        )
+        .await,
+        [r#"Rules query {"class":"HeraldRuleSearchEngine","key":"all","limit":10}"#]
+    );
+    let response = post(
+        &test_db,
+        "/dashboard/panel/edit/2/",
+        &fields("Queries", "PhabricatorProjectSearchEngine", "0"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue) AS line \
+             FROM `{ns}_dashboard`.dashboard_paneltransaction \
+             WHERE objectPHID = 'PHID-DSHP-2' ORDER BY id",
+        )
+        .await,
+        [r#"query.application "x" "PhabricatorProjectSearchEngine""#]
+    );
+    for (pairs, reason) in [
+        (fields("Queries", "NoSuchEngine", ""), "edits PHP refuses"),
+        (
+            fields("Queries", "HeraldRuleSearchEngine", "-1"),
+            "edits PHP refuses",
+        ),
+        (
+            fields("Queries", "HeraldRuleSearchEngine", "1e3"),
+            "limits PHP may read as floats",
+        ),
+    ] {
+        let response = post(&test_db, "/dashboard/panel/edit/2/", &pairs).await;
+        assert_eq!(fallback_reason(&response), reason, "{pairs:?}");
+    }
 }

@@ -538,7 +538,14 @@ async fn the_edit_form_writes_what_changed() {
             vec![("std:project:internal:description", "Builds.")],
             "description changes",
         ),
-        (vec![("policy.edit", "admin")], "policy changes"),
+        (
+            vec![("policy.edit", "admin")],
+            "policies which exclude the viewer",
+        ),
+        (
+            vec![("policy.join", "obj.project.members")],
+            "policies not ported",
+        ),
         (vec![("icon", "nope")], "icons the form doesn't offer"),
     ] {
         let response = post(&test_db, "/project/edit/1/", &edit_form(&changes)).await;
@@ -606,6 +613,46 @@ async fn the_edit_form_writes_what_changed() {
         ["Build Team build_team red"]
     );
     assert_eq!(via_stamp(&test_db).await, json!("web"));
+
+    // Policies Bob keeps, and a join policy, which PHP doesn't check.
+    let response = post(
+        &test_db,
+        "/project/edit/1/",
+        &edit_form(&[
+            ("name", "Build Team"),
+            ("color", "red"),
+            // The old primary hashtag stays as an additional one.
+            ("slugs", "build_reviewers, builders, build"),
+            ("policy.edit", "PHID-USER-bob"),
+            ("policy.join", "no-one"),
+        ]),
+    )
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/project/manage/1/"
+    );
+    let written = transactions(&test_db, "PHID-PROJ-build").await;
+    assert_eq!(
+        written[3..],
+        [
+            format!(
+                r#"core:edit-policy "users" "PHID-USER-bob" {{"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#
+            ),
+            format!(
+                r#"core:join-policy "users" "no-one" {{"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#
+            ),
+        ]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', viewPolicy, editPolicy, joinPolicy) AS line \
+             FROM `{ns}_project`.project WHERE id = 1"
+        )
+        .await,
+        ["users PHID-USER-bob no-one"]
+    );
 }
 
 #[tokio::test]

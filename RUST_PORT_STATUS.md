@@ -5911,3 +5911,53 @@ Verification (fresh `fab70` of `/tmp/parity-dumps/cebu-20261216.sql`):
 - `phab-web` and `phab-app-harbormaster` tests with MySQL: 691 passed, 0 failed (new
   `tests/admin_pages.rs::auth_administration_renders_in_the_phabricator_style`); clippy
   `--all-features -D warnings`, fmt, `test-nginx-routing.sh` all ok.
+
+## 2026-12-20: query panels and policy writes (branch `wip/panel-policy`)
+
+Web writes still left to PHP (421 + `X-Phab-Fallback`), now Rust's, byte for byte in the
+Phabricator style:
+
+- **Dashboard query panel forms** (`/dashboard/panel/edit/?panelType=query`,
+  `/dashboard/panel/edit/<id>/` of query panels; `dashboards/query_panel.rs`, `edit.rs`,
+  `edit_page.rs`, `apps/dashboard/src/edit.rs`): "Search For" lists the panel search engines of
+  the applications the viewer can see, by description; "Query" is filled by the
+  `dashboard-query-panel-select` behavior with each engine's named queries: the builtin ones
+  (with the administrators' extra ones) and those of `search_namedquery` of the viewer and
+  `scope.global`, disabled builtins left out, by name as `asort` orders them. Celerity IDs follow
+  PHP's (the engine and query controls get theirs before the behavior, the others at rendering:
+  `phui::form::Control::WithId`). Posts write `query.application`, `search.query` (with
+  `core.default` when empty) and `search.limit` (0 is null) on creation, the changed ones on
+  edits; PHP's errors (no name, unknown engine, negative limit) show the form again with PHP's
+  markers. Left to PHP: the modern style's form, limits PHP may read as floats (`1e2`), named
+  queries saved twice or numeric, posts without every field, policies Rust doesn't set, panels
+  with unusual properties. Fixed on the way: the `utf8mb4_bin` columns of `search_namedquery`
+  are decoded as bytes (they made the query panel install dialog fall back too).
+- **Build plan policy changes** (`/harbormaster/plan/edit/<id>/`; `harbormaster/forms.rs`,
+  `apps/harbormaster/src/plan_edit.rs` `PlanChange::Form`): `core:view-policy` and
+  `core:edit-policy`, after the name, for global, user and project policies the viewer keeps.
+- **Project policy changes** (`/project/edit/<id>/`; `project_edit.rs`,
+  `apps/project/src/editor.rs`): view, edit and join policies, in PHP's order; view and edit
+  validated as `validatePolicyTransaction()` does (the viewer must keep the capability), the
+  join policy, which PHP doesn't validate, when Rust knows it.
+- Still PHP's: policies which exclude the viewer (PHP's validation error, not drawn by Rust),
+  custom policies of these subscribable objects, object policies; and the revision form's
+  "policies which exclude the actor" errors (not done: out of time).
+
+Verification (fresh copies `fab60`, `fab61` of `/tmp/parity-dumps/cebu-20261216.sql`, built from
+this branch):
+
+- `parity-all.sh` on `web-writes/(dashboard|harbormaster|project|policy|revision-edit)*`
+  (24 corpora before, 26 after): 334 / 74 / 0 (408 scenarios, on `rust-port` ac9fc0d5f1) →
+  367 / 81 / 0 (448 scenarios, 40 new), verdicts == scenarios. New corpora
+  `dashboard-query-panels` 22 / 3 and `dashboard-query-panels-alice` 4 / 0 (the GET forms, with
+  named queries, creates, edits and errors); dashboard-create 19 / 8 → 20 / 7 (its query panel
+  creation), harbormaster-edit-forms 38 / 3 → 41 / 6 (6 new plan policy scenarios, 3 left to
+  PHP: policies excluding the viewer, a custom policy), projects-alice 14 / 5 →
+  17 / 7 (5 new project policy scenarios, 2 left to PHP: a policy excluding alice, an object
+  policy). The other touched corpora unchanged.
+- page-compare `--style phabricator` (fresh `fab61`), admin and alice: the query and text panel
+  create forms, the edit form and page of plan 1, the edit forms of projects 6 and 8 and the
+  manage page of project 6: all `same`.
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -D
+  warnings`, `test-nginx-routing.sh` (0 failures); tests with MySQL of `phab-web`,
+  `phab-app-dashboard`, `phab-app-harbormaster`, `phab-app-project`: 724 passed, 0 failed.

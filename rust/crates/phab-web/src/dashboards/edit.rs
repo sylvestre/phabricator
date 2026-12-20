@@ -392,17 +392,93 @@ fn done<S: WebState>(state: &S, mut request: LoginRequest, engine: &str, uri: &s
     request.redirect(state.config(), uri)
 }
 
-/// The text of a text panel the form edits: panels without one get a
-/// text transaction from PHP's form (`null` to `""`).
-fn panel_text(panel: &Panel) -> Result<Option<String>, PageError> {
+/// The fields of a panel the form edits after its name, by type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PanelFields {
+    /// A text panel's text.
+    Text(String),
+    Tabs,
+    /// A query panel's search engine and query (`""` when unset) and its
+    /// limit.
+    Query {
+        class: String,
+        key: String,
+        limit: Option<i64>,
+    },
+}
+
+impl PanelFields {
+    fn text(&self) -> Option<String> {
+        match self {
+            Self::Text(text) => Some(text.clone()),
+            _ => None,
+        }
+    }
+
+    /// The form's fields, `invalid` those PHP's errors mark.
+    fn form_fields(self, invalid: edit_page::QueryInvalid) -> edit_page::Fields {
+        match self {
+            Self::Text(text) => edit_page::Fields::Panel { text: Some(text) },
+            Self::Tabs => edit_page::Fields::Panel { text: None },
+            Self::Query { class, key, limit } => edit_page::Fields::Query {
+                class,
+                key,
+                limit,
+                invalid,
+            },
+        }
+    }
+}
+
+/// The fields of the panel the form edits: panels without a text get a
+/// text transaction from PHP's form (`null` to `""`), left to PHP, as are
+/// query panels whose properties aren't the strings and integer PHP's
+/// controls show.
+fn panel_fields(panel: &Panel) -> Result<PanelFields, PageError> {
+    let string = |key: &str| match panel.property(key) {
+        None | Some(serde_json::Value::Null) => Ok(String::new()),
+        Some(serde_json::Value::String(text)) => Ok(text.clone()),
+        Some(_) => Err(PageError::Fallback("query panels with unusual properties")),
+    };
     match panel.panel_type.as_str() {
         "text" => match panel.property("text") {
-            Some(serde_json::Value::String(text)) => Ok(Some(text.clone())),
+            Some(serde_json::Value::String(text)) => Ok(PanelFields::Text(text.clone())),
             _ => Err(PageError::Fallback("text panels without text")),
         },
-        "tabs" => Ok(None),
-        "query" => Err(PageError::Fallback("the form of query panels")),
+        "tabs" => Ok(PanelFields::Tabs),
+        "query" => Ok(PanelFields::Query {
+            class: string("class")?,
+            key: string("key")?,
+            limit: match panel.property("limit") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(serde_json::Value::Number(number)) => Some(
+                    number
+                        .as_i64()
+                        .ok_or(PageError::Fallback("query panels with unusual properties"))?,
+                ),
+                Some(_) => return Err(PageError::Fallback("query panels with unusual properties")),
+            },
+        }),
         _ => Err(PageError::Fallback("panel types not ported")),
+    }
+}
+
+/// The query fields of a post (`class`, `key`, `limit` read with
+/// `getInt()`).
+fn posted_query(request: &LoginRequest) -> Result<edit::QueryFields, PageError> {
+    Ok(edit::QueryFields {
+        class: field(request, "class")?,
+        key: field(request, "key")?,
+        limit: super::query_panel::php_int(&field(request, "limit")?)?,
+    })
+}
+
+/// The fields a refused post shows again.
+fn shown_query(query: &edit::QueryFields) -> PanelFields {
+    PanelFields::Query {
+        class: query.class.clone(),
+        key: query.key.clone(),
+        limit: Some(query.limit),
     }
 }
 
@@ -442,18 +518,25 @@ pub(crate) async fn panel_edit<S: WebState>(
     let id = parse_id(&id)?;
     let panels = storage::load_panels_by_ids(state.database(), &[id]).await?;
     let panel = editable(state, &viewer, panels, &uri).await?;
-    let text = panel_text(&panel)?;
+    let fields = panel_fields(&panel)?;
+    let text = fields.text();
+    let is_query = matches!(fields, PanelFields::Query { .. });
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if !request.is_post() && is_phabricator(&request) {
         let values = edit_page::Values {
             name: panel.name.clone(),
             view_policy: panel.view_policy.clone(),
             edit_policy: panel.edit_policy.clone(),
-            fields: edit_page::Fields::Panel { text },
+            fields: fields.form_fields(edit_page::QueryInvalid::default()),
             errors: Vec::new(),
         };
         let headers = request.headers();
         return edit_page::render(state, &viewer, headers, panel_form(&panel), values).await;
+    }
+    if !request.is_post() && is_query {
+        return Err(PageError::Fallback(
+            "the form of query panels in the modern style",
+        ));
     }
     if !request.is_post() {
         let title = format!("Edit Panel: {}", panel.name);
@@ -480,18 +563,29 @@ pub(crate) async fn panel_edit<S: WebState>(
         Some(_) => Some(field(&request, "text")?),
         None => None,
     };
+    let query = if is_query {
+        Some(posted_query(&request)?)
+    } else {
+        None
+    };
     let change = Change::Panel {
         name: name.clone(),
         text: text.clone(),
+        query: query.clone(),
         policies: policies.clone(),
     };
     if let Err(errors) = apply_or_refuse(state, &viewer, (Target::Panel, id), change).await? {
         check_metadata(&request, text.as_ref())?;
+        let shown = match (&query, text) {
+            (Some(query), _) => shown_query(query),
+            (None, Some(text)) => PanelFields::Text(text),
+            (None, None) => PanelFields::Tabs,
+        };
         let values = edit_page::Values {
             name,
             view_policy: policies.view,
             edit_policy: policies.edit,
-            fields: edit_page::Fields::Panel { text },
+            fields: shown.form_fields(edit_page::QueryInvalid::from_errors(&errors)),
             errors,
         };
         return refused(state, &viewer, &request, panel_form(&panel), values).await;
@@ -992,12 +1086,18 @@ pub(crate) async fn panel_create<S: WebState>(
     viewer.require_application(state, APPLICATION).await?;
     check_query(&uri, &["panelType", "contextPHID", "columnKey"])?;
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    let is_text = match request.str("panelType") {
-        Some("text") => true,
-        Some("tabs") => false,
-        Some("query") => return Err(PageError::Fallback("the form of query panels")),
+    let start = match request.str("panelType") {
+        Some("text") => PanelFields::Text(String::new()),
+        Some("tabs") => PanelFields::Tabs,
+        Some("query") => PanelFields::Query {
+            class: String::new(),
+            key: String::new(),
+            limit: None,
+        },
         _ => return super::panel_type::respond(state, &viewer, &request).await,
     };
+    let is_text = matches!(start, PanelFields::Text(_));
+    let is_query = matches!(start, PanelFields::Query { .. });
     let context = panel_context(state, &viewer, &request).await?;
     let done_uri = context.as_ref().map(|(dashboard, _)| dashboard.uri());
     // The engine's context parameters, in the order PHP adds them.
@@ -1029,12 +1129,15 @@ pub(crate) async fn panel_create<S: WebState>(
             name: String::new(),
             view_policy: defaults.view,
             edit_policy: defaults.edit,
-            fields: edit_page::Fields::Panel {
-                text: is_text.then(String::new),
-            },
+            fields: start.form_fields(edit_page::QueryInvalid::default()),
             errors: Vec::new(),
         };
         return edit_page::render(state, &viewer, request.headers(), form(), values).await;
+    }
+    if !request.is_post() && is_query {
+        return Err(PageError::Fallback(
+            "the form of query panels in the modern style",
+        ));
     }
     if !request.is_post() {
         let defaults = default_policies(state, &viewer);
@@ -1063,9 +1166,15 @@ pub(crate) async fn panel_create<S: WebState>(
     } else {
         None
     };
-    let panel_type = match &text {
-        Some(text) => NewPanelType::Text(text.clone()),
-        None => NewPanelType::Tabs,
+    let query = if is_query {
+        Some(posted_query(&request)?)
+    } else {
+        None
+    };
+    let panel_type = match (&query, &text) {
+        (Some(query), _) => NewPanelType::Query(query.clone()),
+        (None, Some(text)) => NewPanelType::Text(text.clone()),
+        (None, None) => NewPanelType::Tabs,
     };
     // The dashboard's new panel list, checked before the panel is
     // created: nothing may be left to PHP once it is.
@@ -1101,11 +1210,16 @@ pub(crate) async fn panel_create<S: WebState>(
             if has_configured_forms(state, "dashboard.panel").await? {
                 return Err(PageError::Fallback("configured panel forms"));
             }
+            let shown = match (&query, text) {
+                (Some(query), _) => shown_query(query),
+                (None, Some(text)) => PanelFields::Text(text),
+                (None, None) => PanelFields::Tabs,
+            };
             let values = edit_page::Values {
                 name,
                 view_policy: policies.view,
                 edit_policy: policies.edit,
-                fields: edit_page::Fields::Panel { text },
+                fields: shown.form_fields(edit_page::QueryInvalid::from_errors(&errors)),
                 errors,
             };
             return refused(state, &viewer, &request, form(), values).await;
@@ -1487,14 +1601,28 @@ mod tests {
             is_archived: false,
             properties: Map::new(),
         };
-        assert!(panel_text(&panel).is_err());
+        assert!(panel_fields(&panel).is_err());
         panel
             .properties
             .insert("text".to_owned(), serde_json::json!("Hi"));
-        assert_eq!(panel_text(&panel).unwrap().as_deref(), Some("Hi"));
+        assert_eq!(
+            panel_fields(&panel).unwrap(),
+            PanelFields::Text("Hi".to_owned())
+        );
         panel.panel_type = "tabs".to_owned();
-        assert_eq!(panel_text(&panel).unwrap(), None);
+        assert_eq!(panel_fields(&panel).unwrap(), PanelFields::Tabs);
         panel.panel_type = "query".to_owned();
-        assert!(panel_text(&panel).is_err());
+        assert_eq!(
+            panel_fields(&panel).unwrap(),
+            PanelFields::Query {
+                class: String::new(),
+                key: String::new(),
+                limit: None
+            }
+        );
+        panel
+            .properties
+            .insert("limit".to_owned(), serde_json::json!("5"));
+        assert!(panel_fields(&panel).is_err());
     }
 }

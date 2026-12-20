@@ -10,10 +10,13 @@
 //! `std:project:internal:description`, `icon`, `color`, `slugs`,
 //! `policy.view`, `policy.edit`, `policy.join`), so the replay of a post
 //! Rust leaves to PHP is PHP's own form post. Rust writes the name, icon,
-//! color and hashtags; PHP's other transactions have no effect when their
-//! values didn't change, and are dropped as `setContinueOnNoEffect()`
-//! does. Left to PHP (`421`, before writing): changes to the description
-//! or the policies, values the form doesn't offer, invalid CSRF tokens,
+//! color, hashtags and policies (known policies the viewer keeps, as
+//! `validatePolicyTransaction()` checks them; the join policy unchecked,
+//! as PHP); PHP's other transactions have no effect when their values
+//! didn't change, and are dropped as `setContinueOnNoEffect()` does. Left
+//! to PHP (`421`, before writing): changes to the description, policies
+//! which would exclude the viewer, object and custom policies but for the
+//! join policy, values the form doesn't offer, invalid CSRF tokens,
 //! the form of milestones, subprojects, parents and archived projects,
 //! projects the viewer can't edit, installs with custom fields, subtypes,
 //! spaces or configured project forms, a subproject whose parent the
@@ -702,6 +705,7 @@ impl Submitted {
 /// doesn't write are left to PHP.
 async fn changes<S: WebState>(
     state: &S,
+    viewer: &WebUser,
     project: &Project,
     submitted: Submitted,
 ) -> Result<Vec<Change>, PageError> {
@@ -735,18 +739,22 @@ async fn changes<S: WebState>(
         // which hashtags still in an old form give an effect.
         return Err(PageError::Fallback("hashtags which aren't normalized"));
     }
-    let current = [
-        &project.view_policy,
-        &project.edit_policy,
-        &project.join_policy,
-    ];
-    if submitted
-        .policies
-        .iter()
-        .zip(current)
-        .any(|(submitted, current)| submitted != current)
-    {
-        return Err(PageError::Fallback("policy changes"));
+    // `validatePolicyTransaction()` of the view and edit policies: known
+    // policies the viewer keeps without the project's automatic
+    // capabilities (its members see it), which PHP would grant too. PHP
+    // doesn't validate the join policy; Rust writes those it knows.
+    let [view, edit, join] = submitted.policies;
+    if view != project.view_policy {
+        web_edit::check_forced_global_policy(state, viewer, Capability::VIEW, &view).await?;
+        changes.push(Change::ViewPolicy(view));
+    }
+    if edit != project.edit_policy {
+        web_edit::check_forced_global_policy(state, viewer, Capability::EDIT, &edit).await?;
+        changes.push(Change::EditPolicy(edit));
+    }
+    if join != project.join_policy {
+        web_edit::check_known_policy(state, &join).await?;
+        changes.push(Change::JoinPolicy(join));
     }
     Ok(changes)
 }
@@ -857,7 +865,7 @@ pub(crate) async fn edit<S: WebState>(
     let submitted = Submitted::from_request(&request).map_err(PageError::Fallback)?;
     let posted_name = submitted.name.clone();
     // A post without a change saves the project all the same.
-    let changes = changes(state, &project, submitted).await?;
+    let changes = changes(state, &viewer, &project, submitted).await?;
     // A rename alone PHP refuses shows the form again, the other fields
     // as the project has them (`changes()` found them unchanged).
     let renames_only = matches!(changes.as_slice(), [Change::Name(_)]);
