@@ -308,11 +308,13 @@ async fn error_dialog<S: WebState>(
         let mut descriptions = Map::new();
         let mut types = Map::new();
         let mut templates = Map::new();
-        for (class, description, kind) in &classes {
-            descriptions.insert((*class).to_owned(), json!(description));
-            types.insert((*class).to_owned(), json!(kind));
-            templates.insert((*class).to_owned(), template(resources, class, kind));
-        }
+        resources.with_lost_metadata(|resources| {
+            for (class, description, kind) in &classes {
+                descriptions.insert((*class).to_owned(), json!(description));
+                types.insert((*class).to_owned(), json!(kind));
+                templates.insert((*class).to_owned(), template(resources, class, kind));
+            }
+        });
         // `getValueForDisplay()` of the empty values.
         let data: Vec<Value> = given
             .iter()
