@@ -1233,8 +1233,13 @@ struct Subscription {
 
 /// `extractPHIDsFromMentions()` of a comment: the mentioned users, as the
 /// people query returns them (newest first), with whether each is a bot,
-/// an administrator, and an active account.
-async fn mentioned_users(
+/// an administrator, and an active account. Other editors' mentions use it
+/// too (commit comments).
+///
+/// # Errors
+///
+/// Database errors.
+pub async fn mentioned_users(
     request: &ApiRequest<'_>,
     text: &str,
 ) -> Result<Vec<(String, bool, bool, bool)>, MethodError> {
@@ -1535,9 +1540,8 @@ async fn plan_target(
 }
 
 /// The revisions `texts` reference, as `D123` or by URI, but the
-/// `unmentionable` ones (dependencies and reverts), or the commits they
-/// reference.
-/// References to both are left to PHP, whose object query orders them.
+/// `unmentionable` ones (dependencies and reverts), and the commits they
+/// reference, revisions first.
 async fn plan_object_mention(
     request: &ApiRequest<'_>,
     revision: &Revision,
@@ -1581,12 +1585,19 @@ async fn plan_object_mention(
     if commits.is_empty() {
         return plan_link(request, revision, edges::OBJECT_MENTIONS_OBJECT, found).await;
     }
-    if !found.is_empty() {
-        return Err(MethodError::Unsupported(
-            "references to revisions and commits",
-        ));
+    if found.is_empty() {
+        return commit_link(request, revision, edges::OBJECT_MENTIONS_OBJECT, commits).await;
     }
-    commit_link(request, revision, edges::OBJECT_MENTIONS_OBJECT, commits).await
+    // Both: the remarkup rules report their objects in the engine's order,
+    // Differential's revisions before Diffusion's commits.
+    let revisions = plan_link(request, revision, edges::OBJECT_MENTIONS_OBJECT, found).await?;
+    let commits = commit_link(request, revision, edges::OBJECT_MENTIONS_OBJECT, commits).await?;
+    let targets = revisions
+        .into_iter()
+        .chain(commits)
+        .flat_map(|link| link.targets)
+        .collect();
+    Ok(new_link(edges::OBJECT_MENTIONS_OBJECT, targets))
 }
 
 /// The edges of `edge_type` from `revision` to `commits`, but those which
@@ -2791,13 +2802,16 @@ const TITLE_LENGTH: usize = 255;
 /// publishes the revision; that is left to it, as are the empty and
 /// overlong titles PHP refuses. They are refused first: PHP validates a
 /// transaction whether it has an effect or not, so a new revision's empty
-/// title, the same as its empty initial one, is refused too.
+/// title, the same as its empty initial one, is refused too. An existing
+/// revision's empty title is a missing field error, which Conduit's
+/// editor drops (`setContinueOnMissingFields()`): the title is written.
 async fn plan_title(
     request: &ApiRequest<'_>,
-    revision: &mut Revision,
+    (revision, from_web): (&mut Revision, bool),
     title: String,
 ) -> Result<String, MethodError> {
-    if title.is_empty() || title.len() > TITLE_LENGTH {
+    let dropped_error = title.is_empty() && revision.id != 0 && !from_web;
+    if (title.is_empty() && !dropped_error) || title.len() > TITLE_LENGTH {
         return Err(MethodError::Unsupported("titles PHP refuses"));
     }
     if title == revision.title {
@@ -3164,7 +3178,7 @@ async fn plan_fields(
         .collect();
     let title = match wanted.title.clone() {
         Some(title) => {
-            let planned = plan_title(request, revision, title).await;
+            let planned = plan_title(request, (revision, wanted.from_web), title).await;
             drop_no_effect((request, wanted.continues), revision, planned)
                 .await?
                 .map(|old| (transaction_phid(), old))

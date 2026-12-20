@@ -16,6 +16,7 @@ pub mod json;
 mod method;
 pub mod order;
 pub mod pager;
+pub mod remarkup;
 pub mod request;
 pub mod search;
 
