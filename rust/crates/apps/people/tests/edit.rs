@@ -199,7 +199,7 @@ async fn setup() -> Option<(TestDatabase, Context)> {
              (3, 'PHID-USER-alice', 'alice', 'Alice (Ops)', 1, 1, 'c', 0, 0, 0, 1, 0, 's', 0, \
                0), \
              (4, 'PHID-USER-carol', 'carol', 'Carol', 1, 1, 'c', 0, 1, 0, 1, 1, 's', 0, 0), \
-             (5, 'PHID-USER-zoe', 'zoe', 'Zoé', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0); \
+             (5, 'PHID-USER-zoe', 'zoe', 'Zoé Σ', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0); \
              INSERT INTO `{{ns}}_user`.user_profile (userPHID, title, blurb, profileImagePHID, \
                icon, dateCreated, dateModified) VALUES \
              ('PHID-USER-bob', 'Builder', 'Builds', NULL, 'engineering', 5, 6); \
@@ -317,7 +317,8 @@ async fn edits_users_like_php() {
     ] {
         assert_eq!(error(&context, ADMIN, "user.edit", params).await, expected);
     }
-    // Names PHP lowercases with mbstring.
+    // Names PHP's mbstring may lowercase otherwise than Rust (a capital
+    // sigma lowercases by context).
     fallback(&context, ADMIN, "user.edit", edit(json!(5), disable(true))).await;
     assert_eq!(tasks(&test_db).await, Vec::new());
 
