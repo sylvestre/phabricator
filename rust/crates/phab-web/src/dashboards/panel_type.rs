@@ -86,9 +86,13 @@ async fn cancel_uri<S: WebState>(
         return Err(PageError::Fallback("contexts which aren't dashboards"));
     }
     let found = storage::load_dashboards(state.database(), std::slice::from_ref(&phid)).await?;
+    if found.is_empty() {
+        // PHP's 404.
+        return Err(PageError::NotFound);
+    }
     match super::edit::visible(state, viewer, found).await? {
         Some((dashboard, true)) => Ok(dashboard.uri()),
-        // PHP's 404.
+        // The object query's policy exception.
         _ => Err(PageError::Fallback("contexts the viewer can't edit")),
     }
 }

@@ -1050,8 +1050,10 @@ pub(crate) async fn dashboard_edit<S: WebState>(
         return Err(PageError::Fallback("tag changes"));
     }
     let icon = field(&request, "icon")?;
-    // PHP takes any icon its column holds.
-    if !ICONS.iter().any(|(known, _)| *known == icon) {
+    // PHP takes any icon its column holds (`varchar(32)`); its form shows
+    // only those of the icon set again.
+    let known_icon = ICONS.iter().any(|(known, _)| *known == icon);
+    if !known_icon && (icon.chars().count() > 32 || icon.is_empty()) {
         return Err(PageError::Fallback("icons not in the icon set"));
     }
     let layout = field(&request, "layout")?;
@@ -1063,6 +1065,9 @@ pub(crate) async fn dashboard_edit<S: WebState>(
     };
     if let Err(errors) = apply_or_refuse(state, &viewer, (Target::Dashboard, id), change).await? {
         known_layout(&layout)?;
+        if !known_icon {
+            return Err(PageError::Fallback("icons not in the icon set"));
+        }
         let values = edit_page::Values {
             name,
             view_policy: policies.view,
@@ -1208,7 +1213,10 @@ pub(crate) async fn dashboard_create<S: WebState>(
         return Err(PageError::Fallback("tag changes"));
     }
     let icon = field(&request, "icon")?;
-    if !ICONS.iter().any(|(known, _)| *known == icon) {
+    // PHP takes any icon its column holds (`varchar(32)`); its form shows
+    // only those of the icon set again.
+    let known_icon = ICONS.iter().any(|(known, _)| *known == icon);
+    if !known_icon && (icon.chars().count() > 32 || icon.is_empty()) {
         return Err(PageError::Fallback("icons not in the icon set"));
     }
     let layout = field(&request, "layout")?;
@@ -1222,6 +1230,9 @@ pub(crate) async fn dashboard_create<S: WebState>(
         Ok((id, _)) => id,
         Err(errors) => {
             known_layout(&layout)?;
+            if !known_icon {
+                return Err(PageError::Fallback("icons not in the icon set"));
+            }
             check_create_policies(&viewer, &policies)?;
             let values = edit_page::Values {
                 name,

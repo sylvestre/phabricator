@@ -718,6 +718,29 @@ pub async fn form_errors(request: &ApiRequest<'_>) -> Result<Vec<FieldError>, Me
     Ok(errors)
 }
 
+/// [`form_errors()`] without the request's `name` transaction: the edit
+/// form's other validation errors when its name is empty (which the
+/// editor leaves to PHP, and the form explains). Nothing is written.
+///
+/// # Errors
+///
+/// As [`apply`].
+pub async fn form_errors_without_name(
+    request: &ApiRequest<'_>,
+) -> Result<Vec<FieldError>, MethodError> {
+    let raw: Vec<RawTransaction> = edit::raw_transactions(request)?
+        .into_iter()
+        .filter(|xaction| xaction.kind != "name")
+        .collect();
+    let Some(identifier) = edit::identifier(request)? else {
+        return Err(unsupported("creating repositories"));
+    };
+    let row = load(request, identifier).await?;
+    let changes = changes(request, &raw)?;
+    let (_, _, errors) = plan(request, &row, changes).await?;
+    Ok(errors)
+}
+
 /// `diffusion.repository.edit`.
 pub struct RepositoryEdit;
 
