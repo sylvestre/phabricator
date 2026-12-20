@@ -1799,7 +1799,7 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             "/dashboard/panel/render/{id}/",
             routing::get(super::render_route::<S>).post(super::render_route::<S>),
         )
-        // Installing adds profile menu items; the dialogs are PHP's.
+        // Installing adds profile menu items, after PHP's dialogs.
         .route(
             "/dashboard/install/{id}/",
             routing::get(super::install::menu::<S>).post(super::install::menu::<S>),
