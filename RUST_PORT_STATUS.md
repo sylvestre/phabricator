@@ -5812,3 +5812,43 @@ Verification (fresh copies of `/tmp/parity-dumps/cebu-20261216.sql`):
 - page-compare in the Phabricator style (fresh `fab81`): alice 801 / 12 / 4 (799 / 14 / 4
   before), admin 849 / 32 / 4 (D9115's 4, as before).
 - Workspace tests with MySQL: 2094 passed, 0 failed; clippy `--all-features -D warnings`, fmt.
+
+## 2026-12-20: auth admin and mail (branch `wip/auth-admin-mail`)
+
+Auth's administration pages, read only, in both styles (`rust/crates/phab-web/src/system/auth_admin.rs`;
+nginx routes `/auth/`, `/auth/config/view/<id>/`, `/auth/message/[<id|key>/]`, `/auth/message/edit/[<id>/]`):
+
+- `/auth/`: the providers (newest first, enabled or not, their domains), the guidance of
+  `auth.lock-config` and registration; "Add Provider" disabled for viewers without "Can Manage
+  Auth Providers" (any user sees the list, as in PHP).
+- `/auth/config/view/<id>/`: type and flags, the curtain (its edit/enable/disable actions stay
+  PHP's) and the timeline (enable/disable and the flags' transactions; others, which may hold
+  secrets, go to PHP; provider properties are never read).
+- `/auth/message/` (the seven types and their stored messages), `/auth/message/<id>/` (type,
+  default text, remarkup preview, timeline), `/auth/message/<key>/` (redirect to the stored
+  message, or the placeholder page), and the message form (`GET`; the save posts 421 and nginx
+  replays them to PHP; the modern style's form stays PHP's).
+- PHP's refusal ("You do not have permission to manage authentication providers.") on the
+  provider, message and form pages, before the 404 as `requireApplicationCapability()` does.
+- `herald::rule_page`'s titled timeline gained an icon color (`load_colored_timeline()`).
+
+Mail (`system/mail_page.rs`): PHP's policy exception ("Restricted MetaMTA Mail") for a mail or a
+cursor the viewer can't see, previous pages (`?before=`, `sliceResults()` and the pager's links
+as PHP's), handles of projects and commits. Still PHP: mail to projects or lists, mail sent by
+an application (`PHID-APPS-…`, 2 of the dump's 1810), attachments, routing rules, saved queries,
+cursors which don't exist.
+
+Stays PHP by rule: MFA, passwords, OAuth, tokens, provider config new/edit/enable/disable (they
+hold secrets), SSH keys, invites, `/config/`.
+
+PORT_INVENTORY web routes: 70 Rust / 242 partial / 4 / 56 not ported → 70 / 247 / 4 / 51 (372).
+
+Verification (fresh `fab70` of `/tmp/parity-dumps/cebu-20261216.sql`):
+
+- page-compare in the Phabricator style, with 11 new auth pages and 4 new mail pages: alice
+  818 / 10 / 4 (801 / 12 / 4 before: the two mails PHP served are Rust's), admin 872 / 24 / 4
+  (849 / 32 / 4: eight mail pages, the policy exceptions, are Rust's); the 4 DIFFERENT are D9115's,
+  as before.
+- `phab-web` and `phab-app-harbormaster` tests with MySQL: 691 passed, 0 failed (new
+  `tests/admin_pages.rs::auth_administration_renders_in_the_phabricator_style`); clippy
+  `--all-features -D warnings`, fmt, `test-nginx-routing.sh` all ok.
