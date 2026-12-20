@@ -861,8 +861,7 @@ async fn dispatch<S: WebState>(
             _ => None,
         };
         let known = match (action, segments.as_slice(), id) {
-            ("uri", ["view" | "disable" | "edit", _], Some(_)) => true,
-            ("uri", ["edit"], None) => true,
+            ("uri", ["view" | "disable" | "edit", _], Some(_)) | ("uri", ["edit"], None) => true,
             ("edit", [page], None) => matches!(*page, "activate" | "update" | "publish" | "delete"),
             _ => false,
         };

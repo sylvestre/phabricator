@@ -9385,10 +9385,17 @@ async fn identity_commit_and_plan_forms_render_in_the_phabricator_style() {
         ["Try <b>"]
     );
 
+    creation_forms(&test_db).await;
+    test_db.drop_databases().await;
+}
+
+/// The creation forms of identities and build plans in the Phabricator
+/// style.
+async fn creation_forms(test_db: &TestDatabase) {
     // New identities: the form, then PHP's exception (an identity needs a
     // name), nothing written.
     assert_page_contains(
-        &test_db,
+        test_db,
         "/diffusion/identity/edit/",
         &[
             "Create Identity</title>",
@@ -9401,7 +9408,7 @@ async fn identity_commit_and_plan_forms_render_in_the_phabricator_style() {
         ("editEngine", "true"),
         ("manuallySetUserPHID[]", ALICE_PHID),
     ];
-    let response = post_as_alice(&test_db, "/diffusion/identity/edit/", &fields).await;
+    let response = post_as_alice(test_db, "/diffusion/identity/edit/", &fields).await;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     let page = text(response).await;
     assert!(
@@ -9410,7 +9417,7 @@ async fn identity_commit_and_plan_forms_render_in_the_phabricator_style() {
     );
     assert_eq!(
         rows(
-            &test_db,
+            test_db,
             "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_repository`.repository_identity"
         )
         .await,
@@ -9419,7 +9426,7 @@ async fn identity_commit_and_plan_forms_render_in_the_phabricator_style() {
 
     // New build plans, which administrators create.
     let response = post_as_alice(
-        &test_db,
+        test_db,
         "/harbormaster/plan/edit/",
         &[
             ("editEngine", "true"),
@@ -9433,12 +9440,12 @@ async fn identity_commit_and_plan_forms_render_in_the_phabricator_style() {
         fallback_reason(&response),
         "viewers who can't create build plans"
     );
-    record_setup_issues(&test_db, "[]", NOW - 10).await;
+    record_setup_issues(test_db, "[]", NOW - 10).await;
     test_db
         .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
         .await;
     assert_page_contains(
-        &test_db,
+        test_db,
         "/harbormaster/plan/edit/",
         &[
             "Create Build Plan</title>",
@@ -9448,7 +9455,7 @@ async fn identity_commit_and_plan_forms_render_in_the_phabricator_style() {
     )
     .await;
     let response = post_as_alice(
-        &test_db,
+        test_db,
         "/harbormaster/plan/edit/",
         &[
             ("editEngine", "true"),
@@ -9461,7 +9468,7 @@ async fn identity_commit_and_plan_forms_render_in_the_phabricator_style() {
     assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(
         rows(
-            &test_db,
+            test_db,
             "SELECT CONCAT_WS(' ', t.transactionType, t.newValue, t.metadata LIKE '%core.default%') \
                AS line \
              FROM `{ns}_harbormaster`.harbormaster_buildplantransaction t \
@@ -9476,5 +9483,4 @@ async fn identity_commit_and_plan_forms_render_in_the_phabricator_style() {
             "core:edit-policy \"admin\" 1",
         ]
     );
-    test_db.drop_databases().await;
 }

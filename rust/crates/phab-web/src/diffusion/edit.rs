@@ -852,16 +852,13 @@ async fn render_uri_form<S: WebState>(
         href,
         icon: None,
     };
-    let (title, submit) = match id {
-        Some(id) => {
-            crumbs.push(crumb(format!("URI {id}"), Some(view.clone())));
-            crumbs.push(crumb("Edit".to_owned(), None));
-            (format!("Edit Repository URI {id}"), "Save Changes")
-        }
-        None => {
-            crumbs.push(crumb("Create Repository URI".to_owned(), None));
-            ("Create Repository URI".to_owned(), "Create Repository URI")
-        }
+    let (title, submit) = if let Some(id) = id {
+        crumbs.push(crumb(format!("URI {id}"), Some(view.clone())));
+        crumbs.push(crumb("Edit".to_owned(), None));
+        (format!("Edit Repository URI {id}"), "Save Changes")
+    } else {
+        crumbs.push(crumb("Create Repository URI".to_owned(), None));
+        ("Create Repository URI".to_owned(), "Create Repository URI")
     };
     controls.push(Control::SubmitCancel {
         value: submit.to_owned(),

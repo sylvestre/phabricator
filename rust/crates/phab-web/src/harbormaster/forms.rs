@@ -732,10 +732,28 @@ pub(crate) async fn plan_create<S: WebState>(
         let target = PlanTarget::New(&default_view, &default_edit);
         return render_plan_form(state, &viewer, (&form, uri.path()), target, shown).await;
     }
+    create_plan_post(
+        state,
+        &viewer,
+        (form, uri.path()),
+        (default_view, default_edit),
+    )
+    .await
+}
+
+/// The post of the creation form of build plans: the plan, or the form
+/// again with PHP's error for an empty name.
+async fn create_plan_post<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (form, path): (LoginRequest, &str),
+    (default_view, default_edit): (String, String),
+) -> Result<Response, PageError> {
     if !form.bool("editEngine") {
         return Err(PageError::Fallback("posts which aren't the edit form's"));
     }
-    web_edit::check_form_post(state, &viewer, &form)?;
+    web_edit::check_form_post(state, viewer, &form)?;
+    let user = viewer.user.viewer();
     for key in ["projectPHIDs", "subscriberPHIDs"] {
         if !crate::revision_edit::list(&form, key).is_empty() {
             return Err(PageError::Fallback("tags or subscribers of new plans"));
@@ -769,12 +787,12 @@ pub(crate) async fn plan_create<S: WebState>(
             errors: vec!["You must choose a name for your build plan.".to_owned()],
         };
         let target = PlanTarget::New(&view_policy, &edit_policy);
-        let response = render_plan_form(state, &viewer, (&form, uri.path()), target, shown).await?;
+        let response = render_plan_form(state, viewer, (&form, path), target, shown).await?;
         return Ok(crate::style::unwritten(response));
     }
     check_writes(state)?;
     let context = web_edit::context(state);
-    let request = web_edit::request(state, &context, &viewer, serde_json::Map::new());
+    let request = web_edit::request(state, &context, viewer, serde_json::Map::new());
     let id = harbormaster::create_plan_from_web(
         &request,
         harbormaster::NewPlan {
@@ -810,6 +828,41 @@ struct PlanForm {
     errors: Vec<String>,
 }
 
+/// The title and the crumbs of the plan form: Harbormaster, "Build
+/// Plans", then "Edit Build Plan" (linking to the plan, `plan_uri`) and
+/// "Edit", or "Create Build Plan".
+fn plan_form_crumbs(
+    target: PlanTarget<'_>,
+    plan_uri: String,
+) -> (String, Vec<crate::phui::views::Crumb>) {
+    let harbormaster = &super::phabricator::HARBORMASTER;
+    let crumb = |name: &str, href: Option<String>, icon: Option<&str>| crate::phui::views::Crumb {
+        name: name.to_owned(),
+        href,
+        icon: icon.map(str::to_owned),
+    };
+    let mut crumbs = vec![
+        crumb(
+            harbormaster.name,
+            Some("/harbormaster/".to_owned()),
+            Some(harbormaster.icon),
+        ),
+        crumb("Build Plans", Some("/harbormaster/plan/".to_owned()), None),
+    ];
+    let title = match target {
+        PlanTarget::Existing(plan) => {
+            crumbs.push(crumb("Edit Build Plan", Some(plan_uri), None));
+            crumbs.push(crumb("Edit", None, None));
+            format!("Edit Build Plan: {}", plan.name)
+        }
+        PlanTarget::New(..) => {
+            crumbs.push(crumb("Create Build Plan", None, None));
+            "Create Build Plan".to_owned()
+        }
+    };
+    (title, crumbs)
+}
+
 /// The form of `HarbormasterBuildPlanEditEngine` in the Phabricator style
 /// (`buildEditResponse()`, an engine which isn't configurable): the name,
 /// the policies, the tags and the subscribers (the behaviors aren't form
@@ -825,7 +878,6 @@ async fn render_plan_form<S: WebState>(
 ) -> Result<Response, PageError> {
     use crate::phui::edit_page::{self, EditPage, with_error};
     use crate::phui::form::Control;
-    use crate::phui::views::Crumb;
     use crate::policy_control::Policies;
 
     /// The object policy of subscribable objects.
@@ -906,30 +958,7 @@ async fn render_plan_form<S: WebState>(
         cancel_uri: cancel_uri.clone(),
     });
     let harbormaster = &super::phabricator::HARBORMASTER;
-    let crumb = |name: &str, href: Option<String>, icon: Option<&str>| Crumb {
-        name: name.to_owned(),
-        href,
-        icon: icon.map(str::to_owned),
-    };
-    let mut crumbs = vec![
-        crumb(
-            harbormaster.name,
-            Some("/harbormaster/".to_owned()),
-            Some(harbormaster.icon),
-        ),
-        crumb("Build Plans", Some("/harbormaster/plan/".to_owned()), None),
-    ];
-    let title = match target {
-        PlanTarget::Existing(plan) => {
-            crumbs.push(crumb("Edit Build Plan", Some(cancel_uri), None));
-            crumbs.push(crumb("Edit", None, None));
-            format!("Edit Build Plan: {}", plan.name)
-        }
-        PlanTarget::New(..) => {
-            crumbs.push(crumb("Create Build Plan", None, None));
-            "Create Build Plan".to_owned()
-        }
-    };
+    let (title, crumbs) = plan_form_crumbs(target, cancel_uri);
     let edit = EditPage {
         title,
         application: harbormaster,

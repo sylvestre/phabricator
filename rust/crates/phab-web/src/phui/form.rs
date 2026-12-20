@@ -616,7 +616,7 @@ impl Control {
                     &format!("/typeahead/class/{datasource}/"),
                     placeholder,
                 ),
-                Some(format!("/typeahead/browse/{datasource}/")),
+                Some(&format!("/typeahead/browse/{datasource}/")),
                 tokens,
             ),
             Self::SourceTokenizer {
@@ -1063,7 +1063,7 @@ fn basic_tokenizer(
     resources: &mut Resources,
     (id, user_name): (&str, &str),
     (name, src, placeholder): (&str, &str, &str),
-    browse: Option<String>,
+    browse: Option<&str>,
     tokens: &[Token],
 ) -> String {
     let map = |field: &dyn Fn(&Token) -> Value| -> Value {
