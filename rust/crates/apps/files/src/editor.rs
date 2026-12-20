@@ -379,12 +379,28 @@ pub async fn write(database: &Database, plan: &Plan, now: i64) -> Result<(), Edi
     if plan.deleted {
         sql.push_str(", isDeleted = 1");
     }
+    // `scrambleFileSecrets()` after a view policy change: a file whose
+    // new policy is narrower than users gets a new secret key, which
+    // invalidates its URIs (`shouldScramblePolicy()`).
+    let scrambles = plan
+        .transactions
+        .iter()
+        .any(|planned| planned.kind == "core:view-policy")
+        && !matches!(file.view_policy.as_str(), "public" | "users");
+    let secret_key = scrambles.then(|| random::random_characters(20));
+    if secret_key.is_some() {
+        sql.push_str(", secretKey = ?");
+    }
     sql.push_str(" WHERE id = ?");
-    phab_db::sqlx::query(&sql)
+    let mut query = phab_db::sqlx::query(&sql)
         .bind(file.name.as_deref())
         .bind(&metadata)
         .bind(&file.view_policy)
-        .bind(now)
+        .bind(now);
+    if let Some(secret_key) = &secret_key {
+        query = query.bind(secret_key);
+    }
+    query
         .bind(file.id)
         .execute(&mut *connection)
         .await
