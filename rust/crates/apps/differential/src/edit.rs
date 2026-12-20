@@ -496,9 +496,9 @@ struct Wanted {
     mute: Option<bool>,
     /// The new view and edit policies.
     policies: Vec<(policies::Kind, String)>,
-    /// Whether the call has no transaction: an editor which saves without
-    /// effect saves the revision all the same, once the actor passes
-    /// `CAN_EDIT` (`applyCapabilityChecks()`).
+    /// Whether the Conduit call has no transaction: the editor, which
+    /// continues on no effect, saves the revision all the same, once the
+    /// actor passes `CAN_EDIT` (`applyCapabilityChecks()`).
     nothing: bool,
 }
 
@@ -619,7 +619,7 @@ fn wanted(
         }
     }
     if wanted == Wanted::default() {
-        if is_new || drafts || !source.saves_without_effect() {
+        if is_new || drafts || *source != Source::Conduit {
             return Err(MethodError::Unsupported("empty transaction lists"));
         }
         wanted.nothing = true;
