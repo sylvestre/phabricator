@@ -1,5 +1,6 @@
 //! `PhabricatorFileEditor`: what the Files web forms write (deleting a
-//! file, renaming it, its alternate text), with a web content source.
+//! file, renaming it, its alternate text, its view policy), with a web
+//! content source.
 //!
 //! An edit is planned first: the file as the editor reloads it, and the
 //! old and new values of its transactions. Then one MySQL transaction
@@ -58,6 +59,8 @@ pub enum Change {
     Name(String),
     /// `file:alt`: the custom alternate text, `None` to remove it.
     AltText(Option<String>),
+    /// `core:view-policy`: the new view policy, which the caller checked.
+    ViewPolicy(String),
 }
 
 impl Change {
@@ -66,6 +69,7 @@ impl Change {
             Self::Delete => "file:delete",
             Self::Name(_) => "file:name",
             Self::AltText(_) => "file:alt",
+            Self::ViewPolicy(_) => "core:view-policy",
         }
     }
 }
@@ -78,12 +82,13 @@ struct Row {
     /// `NULL` stays `NULL` unless renamed.
     name: Option<String>,
     author: Option<String>,
+    view_policy: String,
     metadata: serde_json::Map<String, Value>,
 }
 
 async fn load_row(database: &Database, phid: &Phid) -> Result<Option<Row>, EditError> {
     let sql = format!(
-        "SELECT id, phid, name, authorPHID, metadata FROM {} WHERE phid = ?",
+        "SELECT id, phid, name, authorPHID, viewPolicy, metadata FROM {} WHERE phid = ?",
         database.table("file", "file"),
     );
     let Some(row) = phab_db::sqlx::query(&sql)
@@ -107,6 +112,7 @@ async fn load_row(database: &Database, phid: &Phid) -> Result<Option<Row>, EditE
         phid: rows::text(&row, "phid")?,
         name: rows::opt_text(&row, "name")?,
         author: rows::opt_text(&row, "authorPHID")?,
+        view_policy: rows::text(&row, "viewPolicy")?,
         metadata,
     }))
 }
@@ -215,6 +221,7 @@ pub async fn plan(
     let mut name = file.name.clone();
     let mut alt = file.metadata.get("alt").cloned().unwrap_or(Value::Null);
     let mut metadata = file.metadata.clone();
+    let mut view_policy = file.view_policy.clone();
     for change in changes {
         let (old, new) = match change {
             Change::Delete => {
@@ -240,6 +247,10 @@ pub async fn plan(
                 let new = new.map_or(Value::Null, Value::String);
                 (std::mem::replace(&mut alt, new.clone()), new)
             }
+            Change::ViewPolicy(new) => {
+                let old = std::mem::replace(&mut view_policy, new.clone());
+                (json!(old), json!(new))
+            }
         };
         transactions.push(Planned {
             phid: Phid::generate(PhidType::TRANSACTION, Some(PhidType::FILE)).into_string(),
@@ -251,6 +262,7 @@ pub async fn plan(
     let mut planned = file.clone();
     planned.name = name;
     planned.metadata = metadata;
+    planned.view_policy = view_policy;
 
     let file_phid = [Phid::new(file.phid.as_str())];
     let destinations = |edge_type| {
@@ -361,17 +373,34 @@ pub async fn write(database: &Database, plan: &Plan, now: i64) -> Result<(), Edi
 
     let metadata = php::json_encode(&php::round_trip(&Value::Object(file.metadata.clone())));
     let mut sql = format!(
-        "UPDATE {} SET name = ?, metadata = ?, dateModified = ?",
+        "UPDATE {} SET name = ?, metadata = ?, viewPolicy = ?, dateModified = ?",
         database.table("file", "file")
     );
     if plan.deleted {
         sql.push_str(", isDeleted = 1");
     }
+    // `scrambleFileSecrets()` after a view policy change: a file whose
+    // new policy is narrower than users gets a new secret key, which
+    // invalidates its URIs (`shouldScramblePolicy()`).
+    let scrambles = plan
+        .transactions
+        .iter()
+        .any(|planned| planned.kind == "core:view-policy")
+        && !matches!(file.view_policy.as_str(), "public" | "users");
+    let secret_key = scrambles.then(|| random::random_characters(20));
+    if secret_key.is_some() {
+        sql.push_str(", secretKey = ?");
+    }
     sql.push_str(" WHERE id = ?");
-    phab_db::sqlx::query(&sql)
+    let mut query = phab_db::sqlx::query(&sql)
         .bind(file.name.as_deref())
         .bind(&metadata)
-        .bind(now)
+        .bind(&file.view_policy)
+        .bind(now);
+    if let Some(secret_key) = &secret_key {
+        query = query.bind(secret_key);
+    }
+    query
         .bind(file.id)
         .execute(&mut *connection)
         .await

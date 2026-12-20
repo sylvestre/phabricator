@@ -1151,11 +1151,6 @@ async fn edits(test_db: &TestDatabase) {
         .await,
         ["1"]
     );
-    let response = post(fields("renamed.txt", "", "public")).await;
-    assert_eq!(
-        header_value(&response, FALLBACK_HEADER),
-        Some("view policy changes")
-    );
     let mut with_subscriber = fields("renamed.txt", "", "users");
     with_subscriber.push(("subscriberPHIDs[]", "PHID-USER-root".to_owned()));
     let response = post(with_subscriber).await;
@@ -1213,6 +1208,44 @@ async fn edits(test_db: &TestDatabase) {
         )
         .await,
         ["renamed.txt|[]"]
+    );
+
+    // View policies: "public" keeps the secret key, a policy narrower
+    // than users makes a new one (`scrambleFileSecrets()`).
+    let policy_row = || {
+        rows_of(
+            test_db,
+            "SELECT CONCAT_WS('|', viewPolicy, secretKey) FROM `{ns}_file`.file WHERE id = 1",
+        )
+    };
+    for (policy, scrambled) in [("public", false), ("no-one", true), ("users", false)] {
+        let before = policy_row().await;
+        let response = post(fields("renamed.txt", "", policy)).await;
+        let reason = header_value(&response, FALLBACK_HEADER).map(str::to_owned);
+        assert_eq!(response.status(), StatusCode::FOUND, "{policy}: {reason:?}");
+        let after = policy_row().await;
+        let (_, old_key) = before[0].split_once('|').unwrap();
+        let (new_policy, new_key) = after[0].split_once('|').unwrap();
+        assert_eq!(new_policy, policy);
+        assert_eq!(
+            new_key != old_key,
+            scrambled,
+            "{policy}: {before:?} {after:?}"
+        );
+        assert_eq!(new_key.len(), 20);
+    }
+    assert_eq!(
+        rows_of(
+            test_db,
+            "SELECT CONCAT_WS('|', oldValue, newValue) FROM `{ns}_file`.file_transaction \
+             WHERE objectPHID = 'PHID-FILE-1' AND transactionType = 'core:view-policy' ORDER BY id"
+        )
+        .await,
+        [
+            "\"users\"|\"public\"",
+            "\"public\"|\"no-one\"",
+            "\"no-one\"|\"users\""
+        ]
     );
 }
 

@@ -805,17 +805,24 @@ async fn previews_save_the_draft_and_draw_the_transactions() {
         vec!["PHID-USER-alice"]
     );
 
+    // View data which isn't JSON: PHP's exception, as an Ajax error.
+    let response = preview(&test_db, accept, &[("viewData", "")]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        text(response).await,
+        r#"for (;;);{"error":{"code":"RuntimeException","info":"Undefined array key \"\""},"payload":null}"#
+    );
     // Previews Rust doesn't draw go to PHP, before anything is written.
-    for (extra, reason) in [
-        (vec![("viewData", "")], "previews with unusual view data"),
-        (
-            vec![("viewData", r#"{"left":"7","right":"7"}"#)],
-            "previews with unusual view data",
-        ),
-    ] {
-        let response = preview(&test_db, accept, &extra).await;
-        assert_eq!(fallback_reason(&response), reason, "{extra:?}");
-    }
+    let response = preview(
+        &test_db,
+        accept,
+        &[("viewData", r#"{"left":"7","right":"7"}"#)],
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "previews with unusual view data"
+    );
 }
 
 /// An unpublished inline comment of Bob's on D1, with `attributes`.

@@ -45,7 +45,7 @@ pub(crate) use rule_page::{
 };
 pub(crate) use test_console::test_console;
 pub(crate) use transcript::{show as transcript, show_view as transcript_view};
-pub(crate) use webhook_edit::edit as webhook_edit;
+pub(crate) use webhook_edit::{create as webhook_create, edit as webhook_edit};
 pub(crate) use webhook_view::{
     key as webhook_key, test as webhook_test, view as webhook_view, view_request as webhook_request,
 };

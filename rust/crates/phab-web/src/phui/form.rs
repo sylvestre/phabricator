@@ -247,13 +247,14 @@ pub(crate) enum Control {
         name: String,
         colors: Vec<(String, String)>,
     },
-    /// `AphrontFormRadioButtonControl`: each button's value, label (text)
-    /// and class, the one of `value` checked.
+    /// `AphrontFormRadioButtonControl`: each button's value, label (text),
+    /// class (none when empty) and caption (text), the one of `value`
+    /// checked.
     Radio {
         label: String,
         name: String,
         value: String,
-        buttons: Vec<(String, String, String)>,
+        buttons: Vec<(String, String, String, Option<String>)>,
     },
     /// `AphrontFormTextAreaControl`, with its name (none for a text only
     /// shown), height (`very-short`...), whether it is read only and its
@@ -465,7 +466,7 @@ impl Control {
                 ..
             } => {
                 let mut rows = String::new();
-                for (button, label, class) in buttons {
+                for (button, label, class, caption) in buttons {
                     let button_id = resources.unique_id();
                     let radio = phutil_tag(
                         "input",
@@ -479,9 +480,20 @@ impl Control {
                     );
                     let label = phutil_tag(
                         "label",
-                        &Attrs::new().with("for", &button_id).with("class", class),
+                        &Attrs::new()
+                            .with("for", &button_id)
+                            .with("class", (!class.is_empty()).then_some(class.as_str())),
                         Some(&escape(label)),
                     );
+                    let label = match caption {
+                        Some(caption) => {
+                            format!(
+                                "{label}{}",
+                                div("aphront-form-radio-caption", &escape(caption))
+                            )
+                        }
+                        None => label,
+                    };
                     let _ = write!(rows, "<tr><td>{radio}</td><th>{label}</th></tr>");
                 }
                 phutil_tag(

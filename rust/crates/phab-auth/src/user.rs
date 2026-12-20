@@ -103,10 +103,27 @@ pub fn is_plain(text: &str) -> bool {
     text.bytes().all(|byte| (b' '..=b'~').contains(&byte))
 }
 
-/// `PhabricatorTypeaheadDatasource::tokenizeString()` of plain text (see
-/// [`is_plain()`]): the `user_nametoken` rows of a user.
+/// Text PHP and Rust lowercase and split alike, beyond ASCII: printable
+/// characters whose lowercase (`mb_convert_case()`, `to_lowercase()`) is
+/// one character, without the Greek capital sigma (whose lowercase
+/// depends on its place in the word and on PHP's version).
+pub fn is_tokenizable(text: &str) -> bool {
+    text.chars().all(|character| {
+        if character.is_ascii() {
+            return (' '..='~').contains(&character);
+        }
+        !character.is_control()
+            && !character.is_whitespace()
+            && character != '\u{3a3}'
+            && character.to_lowercase().count() == 1
+    })
+}
+
+/// `PhabricatorTypeaheadDatasource::tokenizeString()` of text PHP and
+/// Rust lowercase alike (see [`is_tokenizable()`]): the `user_nametoken`
+/// rows of a user.
 pub fn name_tokens(text: &str) -> Vec<String> {
-    let lowered = text.to_ascii_lowercase();
+    let lowered = text.to_lowercase();
     let mut tokens: Vec<String> = Vec::new();
     for token in lowered
         .trim_matches([' ', '\t', '\n', '\r', '\0', '\x0b'])

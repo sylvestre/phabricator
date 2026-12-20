@@ -485,8 +485,10 @@ async fn renaming(test_db: &TestDatabase) {
     );
     let response = post(test_db, ROOT, "/people/rename/3/", &[]).await;
     assert!(text(response).await.contains("New username is required."));
+    // The same name: PHP's unhandled exception, which only the
+    // Phabricator style draws (`tests/styles.rs`).
     let response = post(test_db, ROOT, "/people/rename/3/", &[("username", "carol")]).await;
-    assert_eq!(fallback_reason(&response), "edits without effect");
+    assert_eq!(fallback_reason(&response), "PHP's unhandled exceptions");
     // Renames try MFA: Root's factor (from `empowering()`) is a prompt.
     let response = post(
         test_db,
@@ -537,8 +539,6 @@ async fn welcoming(test_db: &TestDatabase) {
     assert!(page.contains("Not an Administrator"), "{page}");
     let (status, _) = get(test_db, ROOT, "/people/welcome/99/").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let response = post(test_db, ROOT, "/people/welcome/3/", &[("message", "Hi")]).await;
-    assert_eq!(fallback_reason(&response), "custom welcome messages");
     test_db
         .execute(
             "INSERT INTO `{ns}_user`.user_email (userPHID, address, isVerified, isPrimary, \
@@ -587,6 +587,22 @@ async fn welcoming(test_db: &TestDatabase) {
          \"force\":true}} queued PHID-USER-carol"
     );
     assert_eq!(mail, expected);
+    // A custom message, its remarkup rendered as text, before the link.
+    let response = post(
+        test_db,
+        ROOT,
+        "/people/welcome/3/",
+        &[("message", "Hi **there**, see [[ /x | the docs ]].")],
+    )
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/people/manage/3/"
+    );
+    let mail = mails(test_db).await.pop().unwrap();
+    assert_ne!(mail, expected);
+    assert!(mail.contains("Hi **there**, see the docs"), "{mail}");
+    assert!(!mail.contains("[["), "{mail}");
 }
 
 /// Posts as `JX.Workflow` does, as `who`: `pairs` with the workflow's
@@ -817,14 +833,15 @@ async fn pictures(test_db: &TestDatabase) {
         &[("phid", "PHID-FILE-x")],
     )
     .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "profile pictures (image transforms)"
-    );
+    // A file which doesn't exist: PHP's unhandled exception.
+    assert_eq!(fallback_reason(&response), "PHP's unhandled exceptions");
+    // Another user's picture: PHP's policy exception.
     let response = post(test_db, ROOT, "/people/picture/2/", &[("phid", VOID)]).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "pictures of users the viewer may not edit"
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let page = text(response).await;
+    assert!(
+        page.contains("<h1>You Shall Not Pass: alice</h1>"),
+        "{page}"
     );
     let response = post_raw(test_db, ALICE, "/people/picture/2/", &[("phid", VOID)]).await;
     assert_eq!(fallback_reason(&response), "the profile picture form");

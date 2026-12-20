@@ -329,13 +329,27 @@ const REQUIRED: &str = "<span class=\"aphront-form-error aphront-form-required\"
 
 /// `GET /file/upload/` in the Phabricator style: PHP's form in a box,
 /// then the global upload target, under the Files and "Upload" crumbs.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the post's checks, the form again with its error, then the upload"
+)]
 async fn upload_phabricator<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
+    posted: Option<(Option<String>, String)>,
 ) -> Result<Response, PageError> {
     let config = state.config();
-    let view_policy = storage::default_view_policy(config);
+    // After a post without a file: the posted name and view policy, and
+    // the error (`setFormErrors()`).
+    let (name, view_policy, errors) = match posted {
+        Some((name, view_policy)) => (
+            name,
+            view_policy,
+            vec!["You must select a file to upload.".to_owned()],
+        ),
+        None => (None, storage::default_view_policy(config), Vec::new()),
+    };
     // A new file's object policies: the subscribers rule.
     let policies = Policies::load(
         state,
@@ -363,6 +377,13 @@ async fn upload_phabricator<S: WebState>(
     let mut form_box = ObjectBox::new();
     form_box.header_text = Some("Upload File".to_owned());
     form_box.background = Some("phui-box-white-config".to_owned());
+    // `$e_file`: `true` before a post, the error's text after.
+    let file_error = if errors.is_empty() {
+        REQUIRED
+    } else {
+        "<span class=\"aphront-form-error\">Required</span>"
+    };
+    form_box.validation_errors = errors;
     form_box.children = Box::new(move |resources: &mut Resources| {
         // `AphrontFormFileControl` with its error, which takes the first
         // ID of the form.
@@ -374,15 +395,15 @@ async fn upload_phabricator<S: WebState>(
         );
         let file = format!(
             "<div class=\"aphront-form-control grouped aphront-form-file-text\">\
-             <label class=\"aphront-form-label\" for=\"{file_id}\">File{REQUIRED}</label>\
-             {REQUIRED}<div class=\"aphront-form-input\">{input}</div></div>"
+             <label class=\"aphront-form-label\" for=\"{file_id}\">File{file_error}</label>\
+             {file_error}<div class=\"aphront-form-input\">{input}</div></div>"
         );
         let controls = [
             Control::Html(file),
             Control::EditText {
                 label: "Name".to_owned(),
                 name: "name".to_owned(),
-                value: None,
+                value: name.clone(),
                 required: false,
                 caption: None,
             },
@@ -483,7 +504,7 @@ pub(crate) async fn upload<S: WebState>(
         if uri.query().is_some() {
             return Err(PageError::Fallback("query parameters"));
         }
-        return upload_phabricator(state, &viewer, &headers).await;
+        return upload_phabricator(state, &viewer, &headers, None).await;
     }
     if method != Method::POST {
         let values = vec![(
@@ -521,10 +542,21 @@ pub(crate) async fn upload<S: WebState>(
         return Err(PageError::Fallback("writes on a read-only install"));
     }
     // `getFileExists()`, and PHP's upload errors.
-    let upload = form
+    let Some(upload) = form
         .file("file")
         .filter(|upload| !upload.filename.is_empty())
-        .ok_or(PageError::Fallback("an upload without a file"))?;
+    else {
+        // The form again with its error, nothing written.
+        let view_policy = form
+            .str("viewPolicy")
+            .ok_or(PageError::Fallback("an upload without a file"))?;
+        if Style::from_headers(&headers) != Style::Phabricator || uri.query().is_some() {
+            return Err(PageError::Fallback("an upload without a file"));
+        }
+        let posted = (form.str("name").map(str::to_owned), view_policy.to_owned());
+        let response = upload_phabricator(state, &viewer, &headers, Some(posted)).await?;
+        return Ok(crate::style::unwritten(response));
+    };
     if upload.data.is_empty() || upload.data.len() > UPLOAD_LIMIT {
         return Err(PageError::Fallback("empty or large uploads"));
     }

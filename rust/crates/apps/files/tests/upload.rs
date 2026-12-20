@@ -667,7 +667,7 @@ async fn measures_images_as_gd() {
         return;
     };
     // A 1x1 GIF, then the same with a screen of 2x2, whose first image
-    // doesn't cover it: GD measures that one too, but Rust leaves it to PHP.
+    // doesn't cover it: GD measures the image, not the screen.
     let gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\
                 \x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
     let phid = answer(
@@ -691,16 +691,18 @@ async fn measures_images_as_gd() {
     let mut partial = gif.to_vec();
     partial[6] = 2;
     partial[8] = 2;
-    let response = call(
+    let phid = answer(
         &context,
-        true,
         "file.upload",
-        json!({"data_base64": base64(&partial)}),
+        json!({"data_base64": base64(&partial), "name": "partial.gif"}),
     )
     .await;
+    let phid = phid.as_str().expect("a PHID").to_owned();
     assert!(
-        matches!(response, Response::Fallback(reason) if reason.contains("GD")),
-        "{response:?}"
+        file_row(&test_db, &phid)
+            .await
+            .contains("\"width\":1,\"height\":1}"),
+        "{phid}"
     );
     test_db.drop_databases().await;
 }

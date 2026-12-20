@@ -460,7 +460,7 @@ async fn answer_test<S: WebState>(
     // `isFormPost()`: other posts show the dialog.
     let is_form_post = if workflow {
         crate::project_edit_page::is_form_post(state, viewer, request).await?
-    } else if request.is_post() {
+    } else if request.is_post() && request.exists("__form__") {
         web_edit::check_form_post(state, viewer, request)?;
         true
     } else {
@@ -471,15 +471,17 @@ async fn answer_test<S: WebState>(
             return Err(PageError::Fallback("writes on a read-only install"));
         }
         let name = request.str("object").unwrap_or_default();
-        if !name.is_empty() {
-            return Err(PageError::Fallback("test requests about other objects"));
-        }
         let database = state.database();
-        let transactions = webhook::transaction_phids(database, &hook.phid, 10).await?;
+        let (object, transactions) = if name.is_empty() {
+            let transactions = webhook::transaction_phids(database, &hook.phid, 10).await?;
+            (hook.phid.to_string(), transactions)
+        } else {
+            test_revision(state, viewer, name).await?
+        };
         let request_id = webhook::queue_test_request(
             database,
             &hook.phid,
-            (hook.phid.as_str(), viewer.user.phid.as_str(), &transactions),
+            (object.as_str(), viewer.user.phid.as_str(), &transactions),
             state.now(),
         )
         .await?;
@@ -526,6 +528,59 @@ async fn answer_test<S: WebState>(
         view,
     )
     .into_response())
+}
+
+/// The object of a test request named `name` (`PhabricatorObjectQuery`'s
+/// `withNames()`) and its 10 most recent transactions the viewer may see:
+/// revisions (`D123`) the viewer sees, whose recent transactions are
+/// visible to every user. Other names, and revisions PHP doesn't load
+/// (its form's error), are left to PHP.
+async fn test_revision<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    name: &str,
+) -> Result<(String, Vec<(i64, String)>), PageError> {
+    let other = PageError::Fallback("test requests about other objects");
+    let id = crate::system::search::revision_id(name).ok_or(other)?;
+    let database = state.database();
+    let revisions = phab_app_differential::storage::load_revisions_by_id(database, &[id]).await?;
+    let visible = phab_app_differential::storage::visible_revisions(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        revisions,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let revision = visible.into_iter().next().ok_or(PageError::Fallback(
+        "test requests about objects PHP doesn't load",
+    ))?;
+    // `PhabricatorApplicationTransactionQuery`, newest first, each
+    // transaction filtered by its own view policy.
+    let sql = format!(
+        "SELECT id, phid, viewPolicy FROM {} WHERE objectPHID = ? ORDER BY id DESC LIMIT 10",
+        database.table("differential", "differential_transaction"),
+    );
+    let rows = phab_db::sqlx::query(&sql)
+        .bind(revision.phid.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let mut transactions = Vec::new();
+    for row in &rows {
+        let policy = phab_db::rows::text(row, "viewPolicy")?;
+        if policy != phab_policy::POLICY_PUBLIC && policy != phab_policy::POLICY_USER {
+            return Err(PageError::Fallback(
+                "test requests about objects with transactions of other policies",
+            ));
+        }
+        transactions.push((
+            phab_db::rows::int(row, "id")?,
+            phab_db::rows::text(row, "phid")?,
+        ));
+    }
+    Ok((revision.phid.to_string(), transactions))
 }
 
 #[derive(Template)]

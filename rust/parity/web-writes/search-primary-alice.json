@@ -106,7 +106,7 @@
   }
  },
  {
-  "name": "web: alice searches with a saved query of another engine as scope (left to PHP)",
+  "name": "web: alice searches with a saved query of another engine as scope",
   "path": "/search/",
   "fields": {
    "search:primary": "true",
@@ -209,7 +209,7 @@
   }
  },
  {
-  "name": "web: alice searches D9125, which she can't see (a fulltext search: left to PHP)",
+  "name": "web: alice searches D9125, which she can't see (a fulltext search)",
   "path": "/search/",
   "fields": {
    "search:primary": "true",
@@ -346,7 +346,7 @@
   "fields": {}
  },
  {
-  "name": "web: alice jumps to a profile (left to PHP)",
+  "name": "web: alice jumps to a profile",
   "path": "/search/",
   "fields": {
    "search:primary": "true",
@@ -356,7 +356,7 @@
   }
  },
  {
-  "name": "web: alice searches projects (left to PHP)",
+  "name": "web: alice searches projects",
   "path": "/search/",
   "fields": {
    "search:primary": "true",
@@ -366,7 +366,7 @@
   }
  },
  {
-  "name": "web: alice searches a commit hash (left to PHP)",
+  "name": "web: alice searches a commit hash",
   "path": "/search/",
   "fields": {
    "search:primary": "true",
@@ -387,7 +387,7 @@
   }
  },
  {
-  "name": "web: alice searches from the search page (left to PHP)",
+  "name": "web: alice searches from the search page",
   "path": "/search/",
   "fields": {
    "search:primary": "false",
@@ -397,7 +397,7 @@
   }
  },
  {
-  "name": "web: alice searches without a scope (left to PHP)",
+  "name": "web: alice searches without a scope",
   "path": "/search/",
   "fields": {
    "search:primary": "true",
@@ -407,7 +407,7 @@
   }
  },
  {
-  "name": "web: alice searches with an invalid CSRF token (left to PHP, which saves it anyway)",
+  "name": "web: alice searches with an invalid CSRF token (saved anyway)",
   "path": "/search/",
   "fields": {
    "search:primary": "true",
@@ -416,5 +416,6 @@
    "query": "parity csrf",
    "__csrf__": "B@invalid"
   }
- }
+ },
+  {"name": "web: alice jumps to the people directory", "path": "/search/", "fields": {"search:primary": "true", "search:scope": "all", "search:application": "", "query": "u"}}
 ]

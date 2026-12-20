@@ -790,8 +790,22 @@ async fn rename_user<S: WebState>(
     if is_form_post(state, viewer, &request).await? {
         let new = request.str("username").unwrap_or_default().to_owned();
         if new == user.user_name() {
-            // No effect: PHP explains it in its own dialog.
-            return Err(PageError::Fallback("edits without effect"));
+            // No effect, which passes the validation: the editor's
+            // exception, which PHP doesn't handle.
+            return Err(PageError::Unhandled(Box::new(
+                crate::error_pages::Unhandled {
+                    class: "PhabricatorApplicationTransactionNoEffectException",
+                    message:
+                        "Transactions have no effect:\n  - Transaction (of type \"user.rename\") \
+                          has no effect."
+                            .to_owned(),
+                    controller: crate::error_pages::Controller::new(
+                        &crate::people_search::PEOPLE_DIALOG,
+                        "/people/",
+                    ),
+                    node_ids: 0,
+                },
+            )));
         }
         match plan(state, viewer, user.clone(), Edit::Rename(new.clone())).await? {
             Ok(plan) => {
@@ -977,9 +991,8 @@ fn welcome_body(
     viewer: &WebUser,
     user_name: &str,
     use_passwords: bool,
-    login_uri: &str,
-    base_uri: &str,
-    serious_business: bool,
+    (login_uri, base_uri): (&str, &str),
+    ending: Option<String>,
 ) -> String {
     let mut message = vec![
         format!("Welcome to {SERVER_NAME}!"),
@@ -1005,10 +1018,39 @@ fn welcome_body(
         );
     }
     message.push(format!("  {base_uri}"));
-    if !serious_business {
-        message.push(format!("Love,\n{SERVER_NAME}"));
-    }
+    message.extend(ending);
     message.join("\n\n")
+}
+
+/// `newRemarkupText()`: a welcome message rendered as text for mail, for
+/// the recipient, without its final newlines. Messages which mention or
+/// reference objects (which depend on what the recipient may see) are
+/// left to PHP.
+fn welcome_text(
+    config: &phab_core::Config,
+    base_uri: &str,
+    text: &str,
+) -> Result<String, PageError> {
+    let engine = phab_remarkup::phabricator::engine(phab_remarkup::Config {
+        uri_base: Some(base_uri.to_owned()),
+        ..phab_app_differential::markup::engine_config(config)
+    });
+    let prepared = engine.prepare(text.as_bytes(), phab_remarkup::Mode::Text);
+    if !prepared.object_references().is_empty()
+        || !prepared.mentioned_usernames().is_empty()
+        || !prepared.handle_phids().is_empty()
+        || !prepared.repository_identifiers().is_empty()
+    {
+        return Err(PageError::Fallback(
+            "welcome messages which mention or reference objects",
+        ));
+    }
+    let output = engine
+        .finish(prepared, phab_remarkup::Resolved::default())
+        .output;
+    let rendered = String::from_utf8(output.into_bytes())
+        .map_err(|_| PageError::Fallback("welcome messages rendering to invalid UTF-8"))?;
+    Ok(rendered.trim_end_matches('\n').to_owned())
 }
 
 /// `getOneTimeLoginURI()` for a welcome: a fresh key's hash, the token's
@@ -1151,18 +1193,14 @@ async fn welcome_user<S: WebState>(
     if !is_form_post(state, viewer, &request).await? {
         return welcome_form(state, viewer, &request, &recipient, profile_uri).await;
     }
-    if request
-        .str("message")
-        .is_some_and(|message| !message.is_empty())
-    {
-        return Err(PageError::Fallback("custom welcome messages"));
-    }
     let database = state.database();
-    let default_message =
-        phab_auth::user::load_message_text(database, WELCOME_MAIL_MESSAGE).await?;
-    if default_message.is_some_and(|text| !text.is_empty()) {
-        return Err(PageError::Fallback("a default welcome message"));
-    }
+    // `newBody()`: the custom message, else the default one.
+    let message = match request.str("message").filter(|message| !message.is_empty()) {
+        Some(message) => Some(message.to_owned()),
+        None => phab_auth::user::load_message_text(database, WELCOME_MAIL_MESSAGE)
+            .await?
+            .filter(|text| !text.is_empty()),
+    };
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
@@ -1170,6 +1208,9 @@ async fn welcome_user<S: WebState>(
     let base_uri = phab_auth::register::production_uri(config, "/").ok_or(PageError::Fallback(
         "mail with a phabricator.production-uri",
     ))?;
+    let message = message
+        .map(|text| welcome_text(config, &base_uri, &text))
+        .transpose()?;
     let use_passwords = match phab_auth::provider::load_providers(database).await? {
         phab_auth::Outcome::Done(providers) => providers.iter().any(|provider| {
             provider.is_enabled && provider.kind == phab_auth::provider::ProviderKind::Password
@@ -1194,9 +1235,11 @@ async fn welcome_user<S: WebState>(
         viewer,
         &recipient.user_name,
         use_passwords,
-        &login_uri,
-        &base_uri,
-        config.truthy("phabricator.serious-business"),
+        (&login_uri, &base_uri),
+        message.or_else(|| {
+            (!config.truthy("phabricator.serious-business"))
+                .then(|| format!("Love,\n{SERVER_NAME}"))
+        }),
     );
 
     let now = state.now();
@@ -1320,10 +1363,18 @@ pub(crate) async fn edit_profile<S: WebState>(
             }
             let mut fields = Vec::new();
             for key in keys {
-                // A missing field is a null value, which PHP fails to save.
-                let value = request
-                    .str(key)
-                    .ok_or(PageError::Fallback("profile posts without every field"))?;
+                // A missing field is a null value, which PHP fails to save:
+                // the blurb, the last column the profile saves, is the
+                // only one whose failure Rust draws.
+                let Some(value) = request.str(key) else {
+                    if key == "user:blurb" {
+                        return Err(crate::error_pages::Unhandled::null_column(
+                            "blurb",
+                            profile_controller(&user.user_name),
+                        ));
+                    }
+                    return Err(PageError::Fallback("profile posts without every field"));
+                };
                 fields.push((key, value.to_owned()));
             }
             let edited = load_user(state, id).await?;
@@ -1393,13 +1444,37 @@ pub(crate) async fn picture<S: WebState>(
     let can_edit = viewer.user.phid == user.phid
         || (viewer.user.is_admin && (user.is_system_agent || user.is_mailing_list));
     if !can_edit {
-        return Err(PageError::Fallback(
-            "pictures of users the viewer may not edit",
-        ));
+        // `PhabricatorUser::getPolicy()`, as the profile form's.
+        let policy = if user.is_system_agent || user.is_mailing_list {
+            phab_policy::POLICY_ADMIN
+        } else {
+            phab_policy::POLICY_NOONE
+        };
+        return Err(crate::error_pages::edit_rejection(
+            state,
+            &viewer,
+            (&user.user_name, policy),
+            &["Only you can edit your information."],
+            crate::error_pages::Controller::new(&crate::people_search::PEOPLE_DIALOG, "/people/"),
+        )
+        .await);
     }
     web_edit::check_form_post(state, &viewer, &request)?;
-    if request.str("phid") != Some(PHID_VOID) {
-        return Err(PageError::Fallback("profile pictures (image transforms)"));
+    match request.str("phid") {
+        Some(PHID_VOID) => {}
+        // A file which doesn't exist: PHP calls `isTransformableImage()`
+        // on the null its query gives.
+        Some(phid) if !phid.is_empty() && !file_exists(state, phid).await? => {
+            return Err(PageError::Unhandled(Box::new(
+                crate::error_pages::Unhandled {
+                    class: "Error",
+                    message: "Call to a member function isTransformableImage() on null".to_owned(),
+                    controller: profile_controller(&user.user_name),
+                    node_ids: 0,
+                },
+            )));
+        }
+        _ => return Err(PageError::Fallback("profile pictures (image transforms)")),
     }
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
@@ -1422,9 +1497,11 @@ pub(crate) async fn picture<S: WebState>(
             "users without a conduit certificate or account secret",
         ));
     }
-    if !phab_auth::user::is_plain(&user.user_name) || !phab_auth::user::is_plain(&user.real_name) {
+    if !phab_auth::user::is_plain(&user.user_name)
+        || !phab_auth::user::is_tokenizable(&user.real_name)
+    {
         return Err(PageError::Fallback(
-            "users whose names aren't printable ASCII",
+            "users whose names Rust doesn't tokenize as PHP",
         ));
     }
     let now = state.now();
@@ -1454,6 +1531,28 @@ pub(crate) async fn picture<S: WebState>(
     .await?;
     transaction.commit().await.map_err(phab_db::DbError::from)?;
     Ok(request.redirect(state.config(), &format!("/p/{}/", user.user_name)))
+}
+
+/// The controller of the profile pages once `setUser()` gave it the user:
+/// the People crumb, then the user's.
+fn profile_controller(user_name: &str) -> crate::error_pages::Controller {
+    crate::error_pages::Controller::new(&crate::people_search::PEOPLE_DIALOG, "/people/")
+        .with_crumb(user_name, Some(&format!("/p/{user_name}/")))
+}
+
+/// Whether a file row has this PHID, whoever may see it.
+async fn file_exists<S: WebState>(state: &S, phid: &str) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE phid = ?",
+        database.table("file", "file")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some())
 }
 
 /// PHP's routes of the dialogs.

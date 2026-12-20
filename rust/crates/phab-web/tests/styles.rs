@@ -5018,6 +5018,22 @@ async fn the_herald_test_console_renders_in_the_phabricator_style() {
     .await;
     let response = get(&test_db, "/herald/test/?object_name=D1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "posts and query parameters");
+    // Posts which draw the form again: the name's errors.
+    for (name, error) in [
+        (" ", "An object name is required."),
+        ("D99", "No object exists with that name."),
+        ("rNOPE1", "No object exists with that name."),
+    ] {
+        let response = post_as_alice(&test_db, "/herald/test/", &[("object_name", name)]).await;
+        assert_eq!(response.status(), StatusCode::OK, "{name}");
+        let page = text(response).await;
+        assert!(
+            page.contains("<title>\u{263f} Test Console</title>"),
+            "{page}"
+        );
+        assert!(page.contains(error), "{name}: {page}");
+        assert!(page.contains("phui-form-view"), "{page}");
+    }
     test_db.drop_databases().await;
 }
 

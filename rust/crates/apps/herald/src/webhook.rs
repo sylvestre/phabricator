@@ -172,8 +172,10 @@ pub async fn calling_rules(
 }
 
 /// Queues a test request (`HeraldWebhookTestController`): the request
-/// about `object`, triggered by `actor`, listing `transactions`, and the
-/// `HeraldWebhookWorker` task which sends it. Returns the request ID.
+/// about `object`, triggered by `actor`, listing `transactions` (their
+/// IDs and PHIDs, newest first: `mpull()` keeps the query's keys, the
+/// IDs), and the `HeraldWebhookWorker` task which sends it. Returns the
+/// request ID.
 ///
 /// # Errors
 ///
@@ -181,7 +183,7 @@ pub async fn calling_rules(
 pub async fn queue_test_request(
     database: &Database,
     webhook: &Phid,
-    (object, actor, transactions): (&str, &str, &[String]),
+    (object, actor, transactions): (&str, &str, &[(i64, String)]),
     now: i64,
 ) -> Result<i64, DbError> {
     let phid = Phid::generate(REQUEST_PHID_TYPE, None).into_string();
@@ -189,7 +191,18 @@ pub async fn queue_test_request(
     properties.insert("retry".to_owned(), json!("never"));
     properties.insert("triggerPHIDs".to_owned(), json!([actor]));
     properties.insert("test".to_owned(), json!(true));
-    properties.insert("transactionPHIDs".to_owned(), json!(transactions));
+    // An empty list encodes as `[]`, the others as objects.
+    let listed = if transactions.is_empty() {
+        json!([])
+    } else {
+        Value::Object(
+            transactions
+                .iter()
+                .map(|(id, phid)| (id.to_string(), json!(phid)))
+                .collect(),
+        )
+    };
+    properties.insert("transactionPHIDs".to_owned(), listed);
     let mut transaction = database.pool().begin().await?;
     let id = phab_db::sqlx::query(&format!(
         "INSERT INTO {} (phid, webhookPHID, objectPHID, status, properties, lastRequestResult, \
@@ -238,7 +251,7 @@ pub async fn regenerate_key(database: &Database, id: i64, now: i64) -> Result<St
     Ok(key)
 }
 
-/// The newest `limit` transaction PHIDs of a webhook
+/// The newest `limit` transaction IDs and PHIDs of a webhook
 /// (`HeraldWebhookTransactionQuery`), for its own test requests.
 ///
 /// # Errors
@@ -248,9 +261,9 @@ pub async fn transaction_phids(
     database: &Database,
     webhook: &Phid,
     limit: usize,
-) -> Result<Vec<String>, DbError> {
+) -> Result<Vec<(i64, String)>, DbError> {
     let sql = format!(
-        "SELECT phid FROM {} WHERE objectPHID = ? ORDER BY id DESC LIMIT {limit}",
+        "SELECT id, phid FROM {} WHERE objectPHID = ? ORDER BY id DESC LIMIT {limit}",
         database.table("herald", "herald_webhooktransaction"),
     );
     phab_db::sqlx::query(&sql)
@@ -258,6 +271,6 @@ pub async fn transaction_phids(
         .fetch_all(database.pool())
         .await?
         .iter()
-        .map(|row| rows::text(row, "phid"))
+        .map(|row| Ok((rows::int(row, "id")?, rows::text(row, "phid")?)))
         .collect()
 }
