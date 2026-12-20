@@ -269,6 +269,7 @@ pub(crate) async fn edit_page<S: WebState>(
 }
 
 /// The form, or its post.
+#[allow(clippy::too_many_lines)]
 async fn respond<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -329,32 +330,31 @@ async fn respond<S: WebState>(
         )
         .await;
     }
-    let transactions = match page {
-        FormPage::Basics => transactions(&request, &current)?,
-        _ => {
-            let (transactions, values) = page_transactions(&request, page)?;
-            let errors = page_errors(&repository, page, &values)?;
-            if !errors.is_empty() {
-                if style != Style::Phabricator {
-                    return Err(PageError::Fallback(
-                        "the validation errors of the repository form's other pages in the \
-                         modern style",
-                    ));
-                }
-                // PHP's page again, with the posted values and its errors;
-                // nothing is written.
-                let response = render_page(
-                    state,
-                    viewer,
-                    &headers,
-                    (&repository, &uri, &panel, page),
-                    (values, errors),
-                )
-                .await?;
-                return Ok(crate::style::unwritten(response));
+    let transactions = if page == FormPage::Basics {
+        transactions(&request, &current)?
+    } else {
+        let (transactions, values) = page_transactions(&request, page)?;
+        let errors = page_errors(&repository, page, &values)?;
+        if !errors.is_empty() {
+            if style != Style::Phabricator {
+                return Err(PageError::Fallback(
+                    "the validation errors of the repository form's other pages in the \
+                     modern style",
+                ));
             }
-            transactions
+            // PHP's page again, with the posted values and its errors;
+            // nothing is written.
+            let response = render_page(
+                state,
+                viewer,
+                &headers,
+                (&repository, &uri, &panel, page),
+                (values, errors),
+            )
+            .await?;
+            return Ok(crate::style::unwritten(response));
         }
+        transactions
     };
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
@@ -490,12 +490,15 @@ enum PostedValue {
     List(Vec<String>),
 }
 
+/// A field's name and what was posted for it.
+type PostedField = (&'static str, PostedValue);
+
 /// The editor's transactions for the posted fields of a page other than
 /// Basics, in the order of PHP's fields, and the values they read.
 fn page_transactions(
     request: &LoginRequest,
     page: FormPage,
-) -> Result<(Vec<Value>, Vec<(&'static str, PostedValue)>), PageError> {
+) -> Result<(Vec<Value>, Vec<PostedField>), PageError> {
     let field = |name: &str| {
         request
             .str(name)
@@ -761,7 +764,7 @@ fn rules_text(repository: &Repository, name: &str) -> Result<String, PageError> 
 fn page_controls(
     repository: &Repository,
     page: FormPage,
-    (values, errors): (Option<&[(&'static str, PostedValue)]>, &[FieldError]),
+    (values, errors): (Option<&[PostedField]>, &[FieldError]),
 ) -> Result<Vec<Control>, PageError> {
     let posted = |name: &str| {
         values.and_then(|values| {

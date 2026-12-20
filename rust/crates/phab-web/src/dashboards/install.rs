@@ -391,6 +391,7 @@ async fn target_tokens<S: WebState>(
 }
 
 /// `PhabricatorDashboardObjectInstallWorkflow::handleRequest()`.
+#[allow(clippy::too_many_lines)]
 async fn object_workflow<S: WebState>(
     state: &S,
     viewer: &WebUser,
