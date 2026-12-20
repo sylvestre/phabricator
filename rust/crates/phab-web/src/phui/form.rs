@@ -1017,7 +1017,7 @@ impl Control {
     }
 
     /// `AphrontFormControl::render()`.
-    fn render(&self, resources: &mut Resources, user_name: &str) -> String {
+    pub(crate) fn render(&self, resources: &mut Resources, user_name: &str) -> String {
         if let Self::Html(html) = self {
             return html.clone();
         }
