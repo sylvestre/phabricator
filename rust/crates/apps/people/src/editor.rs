@@ -541,6 +541,15 @@ pub(crate) async fn plan_from(
         real_name,
         profile,
     } = apply_changes(&user, changes, profile)?;
+    // Through Conduit, PHP saves the profile only for a field transaction
+    // with an effect, as the parity corpus shows: a title set to what it
+    // is leaves the row alone.
+    let profile = profile.filter(|_| {
+        source != Source::Conduit
+            || transactions
+                .iter()
+                .any(|planned| planned.kind == "core:customfield")
+    });
     let sends_mail = transactions
         .iter()
         .any(|planned| matches!(planned.kind, "user.approve" | "user.rename"));

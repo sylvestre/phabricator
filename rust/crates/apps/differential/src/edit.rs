@@ -496,6 +496,10 @@ struct Wanted {
     mute: Option<bool>,
     /// The new view and edit policies.
     policies: Vec<(policies::Kind, String)>,
+    /// Whether the call has no transaction: an editor which saves without
+    /// effect saves the revision all the same, once the actor passes
+    /// `CAN_EDIT` (`applyCapabilityChecks()`).
+    nothing: bool,
 }
 
 /// A value of the `transactions` parameter which PHP reads or refuses in
@@ -615,7 +619,10 @@ fn wanted(
         }
     }
     if wanted == Wanted::default() {
-        return Err(MethodError::Unsupported("empty transaction lists"));
+        if is_new || drafts || !source.saves_without_effect() {
+            return Err(MethodError::Unsupported("empty transaction lists"));
+        }
+        wanted.nothing = true;
     }
     wanted.from_web = matches!(source, Source::Web { .. } | Source::EditForm);
     // The comment form's inline state follows its actions.
@@ -3933,6 +3940,9 @@ async fn plan_wanted(
     wanted.continues = source.continues_on_no_effect() || editor.reports_no_effect;
     let (mut revision, mut facts, old_texts) =
         load_target(request, &mut wanted, (is_new, explains), &actor).await?;
+    if wanted.nothing && !can_edit(request, &revision).await? {
+        return Err(MethodError::Unsupported("edits the actor may not make"));
+    }
     ai_change::check_readable(wanted.ai_change.as_ref(), is_new)?;
     let by = (drafts, source.saves_without_effect(), actor.as_str());
     let inlines = plan_inlines(request, &mut wanted, (&revision, &facts), by).await?;
