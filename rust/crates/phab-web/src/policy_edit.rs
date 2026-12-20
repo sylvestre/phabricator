@@ -154,6 +154,189 @@ fn posted_rules(text: &str) -> Result<Vec<Value>, PageError> {
     }
 }
 
+/// The dialog's title, for the `capability` parameter.
+fn dialog_title(capability: Option<&str>) -> Result<String, PageError> {
+    Ok(match capability.filter(|key| !key.is_empty()) {
+        None => "Custom Policy".to_owned(),
+        Some(key) => {
+            let name =
+                capability_name(key).ok_or(PageError::Fallback("capabilities not ported"))?;
+            format!("Custom \"{name}\" Policy")
+        }
+    })
+}
+
+/// Whether PHP finds that none of the posted rules has an effect
+/// (`ruleHasEffect()`, which only the tokenizer rules' empty values
+/// lack), once it read them all: every rule is a tokenizer rule of the
+/// object type whose value is an empty list, and its action is valid.
+/// Rules PHP would throw on are left to the other checks.
+fn has_no_effect(given: &[Value], rules: &[(&'static str, &'static str, &'static str)]) -> bool {
+    given.iter().all(|rule| {
+        let action = rule.get("action").and_then(Value::as_str);
+        let class = rule.get("rule").and_then(Value::as_str).unwrap_or_default();
+        let is_tokenizer = rules
+            .iter()
+            .any(|(known, _, kind)| *known == class && *kind == "tokenizer");
+        matches!(action, Some("allow" | "deny"))
+            && is_tokenizer
+            && rule
+                .get("value")
+                .is_some_and(|value| value.as_array().is_some_and(Vec::is_empty))
+    })
+}
+
+/// What the dialog of a refused post shows.
+struct Shown<'a> {
+    title: String,
+    /// The object type's rules, in `getRuleOrder()`.
+    rules: &'a [(&'static str, &'static str, &'static str)],
+    /// The posted rules, none of which has an effect.
+    given: &'a [Value],
+    /// The default action of the policy the dialog started from (PHP keeps
+    /// it: the posted one is only saved).
+    default: &'a str,
+}
+
+/// `PhabricatorLunarPhasePolicyRule`, which applies to every object and
+/// comes last (`getRuleOrder()` 1000): Rust saves none.
+const LUNAR: (&str, &str, &str) = ("PhabricatorLunarPhasePolicyRule", "when the moon", "select");
+
+/// `getValueControlTemplate()` of a rule class.
+fn template(resources: &mut crate::phui::Resources, class: &str, kind: &str) -> Value {
+    let mut datasource = |class: &str, placeholder: &str, query: &str| {
+        json!({
+            "markup": crate::herald::rule_form::tokenizer_template(resources),
+            "uri": format!("/typeahead/class/{class}/{query}"),
+            "placeholder": placeholder,
+            "browseURI": format!("/typeahead/browse/{class}/{query}"),
+        })
+    };
+    match (class, kind) {
+        ("PhabricatorUsersPolicyRule", _) => {
+            datasource("PhabricatorPeopleDatasource", "Type a username...", "")
+        }
+        (_, "tokenizer") => datasource(
+            "PhabricatorProjectDatasource",
+            "Type a project name...",
+            "?parameters=%7B%22policy%22%3A1%7D",
+        ),
+        (_, "select") => json!({"options": {
+            "full": "is full",
+            "new": "is new",
+            "waxing": "is waxing",
+            "waning": "is waning",
+        }}),
+        _ => Value::Null,
+    }
+}
+
+/// `PhabricatorPolicyEditController`'s dialog with "None of these policy
+/// rules have any effect.", to a workflow request (PHP's JSON): the rule
+/// editor's root (its ID made first) around the error, the rules' table and the default action, and
+/// the `policy-rule-editor` behavior with the posted rules (their values
+/// for display: none).
+async fn error_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    shown: Shown<'_>,
+) -> Result<Response, PageError> {
+    use crate::diff_html::escape;
+    use crate::phui::form::Control;
+    use crate::phui::views::{Dialog, LazyHtml};
+    use crate::phui::{Attrs, div, javelin_tag};
+
+    let mut resources = crate::workflow::resources(state, viewer, request).await?;
+    let root_id = resources.unique_id();
+    let errors = crate::phui::layout::info_errors(
+        &mut resources,
+        &["None of these policy rules have any effect.".to_owned()],
+    );
+    let hidden = javelin_tag(
+        &mut resources,
+        "input",
+        Attrs::new()
+            .with("type", "hidden")
+            .with("name", "rules")
+            .with("sigil", "rules"),
+        None,
+    );
+    let inset = crate::herald::rule_form::inset(
+        &mut resources,
+        "Rules",
+        ("create-rule", "New Rule"),
+        "These rules are processed in order.",
+        ("rules", "policy-rules-table"),
+    );
+    let select = crate::herald::rule_form::select_tag(
+        "default",
+        shown.default,
+        &[
+            ("allow".to_owned(), "Allow".to_owned()),
+            ("deny".to_owned(), "Deny".to_owned()),
+        ],
+    );
+    let control = Control::Markup {
+        label: "If No Rules Match".to_owned(),
+        html: format!("{select} all other users."),
+    }
+    .render(&mut resources, &viewer.user.user_name);
+    let form = div(
+        "phui-form-view",
+        &format!("{errors}{hidden}{inset}{control}"),
+    );
+    let root = format!("<div id=\"{}\">{form}</div>", escape(&root_id));
+    resources.require("policy-edit-css");
+    // Initialized here; its configuration (the templates' views) is
+    // rendered when PHP encodes it, after the dialog.
+    resources.init_behavior("policy-rule-editor");
+    let dialog = Dialog {
+        title: shown.title,
+        children: Some(LazyHtml(Arc::new(move |_| root.clone()))),
+        submit: Some("Save Policy".to_owned()),
+        width_full: true,
+        cancel_uri: "#".to_owned(),
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
+    let classes: Vec<(&str, &str, &str)> = shown.rules.to_vec();
+    let given = shown.given;
+    let after = move |resources: &mut crate::phui::Resources| {
+        let mut classes = classes;
+        classes.push(LUNAR);
+        let mut descriptions = Map::new();
+        let mut types = Map::new();
+        let mut templates = Map::new();
+        resources.with_lost_metadata(|resources| {
+            for (class, description, kind) in &classes {
+                descriptions.insert((*class).to_owned(), json!(description));
+                types.insert((*class).to_owned(), json!(kind));
+                templates.insert((*class).to_owned(), template(resources, class, kind));
+            }
+        });
+        // `getValueForDisplay()` of the empty values.
+        let data: Vec<Value> = given
+            .iter()
+            .map(|rule| json!({"action": rule["action"], "rule": rule["rule"], "value": []}))
+            .collect();
+        let first = classes.first().map(|(class, ..)| *class);
+        resources.init_behavior_with(
+            "policy-rule-editor",
+            json!({
+                    "rootID": root_id,
+                    "actions": {"allow": "Allow", "deny": "Deny"},
+                    "rules": descriptions,
+                    "types": types,
+                    "templates": templates,
+                    "data": data,
+                    "defaultRule": {"action": "allow", "rule": first, "value": null},
+            }),
+        );
+    };
+    crate::workflow::dialog_then(state, viewer, request, resources, (&dialog, after))
+}
+
 /// `GET|POST /policy/edit/<kind>/<target>/[<phid>/]`.
 async fn edit<S: WebState>(
     state: &S,
@@ -178,14 +361,7 @@ async fn edit<S: WebState>(
         if is_workflow {
             return Err(PageError::Fallback("the dialog of a workflow request"));
         }
-        let title = match request.str("capability").filter(|key| !key.is_empty()) {
-            None => "Custom Policy".to_owned(),
-            Some(key) => {
-                let name =
-                    capability_name(key).ok_or(PageError::Fallback("capabilities not ported"))?;
-                format!("Custom \"{name}\" Policy")
-            }
-        };
+        let title = dialog_title(request.str("capability"))?;
         let current = uri.path_and_query().map_or("/", |path| path.as_str());
         return Ok(Page(PolicyEditPage {
             shell: Shell::for_user(state.config(), viewer, &title, current),
@@ -206,6 +382,23 @@ async fn edit<S: WebState>(
         return Err(PageError::Fallback("writes on a read-only install"));
     }
     let given = posted_rules(request.str("rules").unwrap_or_default())?;
+    if has_no_effect(&given, &rules) {
+        // "None of these policy rules have any effect.": PHP's dialog
+        // again, nothing written.
+        if !is_workflow {
+            // As a page, PHP's dialog fails ("Attempting to add more
+            // metadata after metadata has been locked").
+            return Err(PageError::Fallback("edits PHP refuses"));
+        }
+        let title = dialog_title(request.str("capability"))?;
+        let shown = Shown {
+            title,
+            rules: &rules,
+            given: &given,
+            default: &default,
+        };
+        return error_dialog(state, viewer, &request, shown).await;
+    }
     // PHP walks the rules in order, and throws on the first invalid
     // action (an exception it doesn't handle), then on an unknown class.
     for rule in &given {

@@ -6029,3 +6029,57 @@ Verification (fresh `fab70` of `/tmp/parity-dumps/cebu-20261216.sql`, built from
   `refused_revision_forms_render_dialogs_in_the_modern_style`. `cargo +nightly fmt --check`,
   `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and
   `test-nginx-routing.sh` (0 failures) all pass.
+
+## 2026-12-20: policy errors and workflow requests (branch `wip/policy-tail`)
+
+Web writes still left to PHP for three reasons ("policies which exclude the actor/viewer",
+"edits PHP refuses" of the policy dialog, "a workflow request"), counted on a fresh copy of
+`rust-port` f7952163de: 9 workflow requests, 2 workflow requests without Ajax, 4 edits PHP
+refuses, 4 policies which exclude the actor, 7 policies which exclude the viewer.
+
+- **Policies which exclude the actor** (`revision_edit.rs`, `revision_edit_page.rs`,
+  `apps/differential/src/edit.rs` `excluded_policies()`): the revision form posted with view or
+  edit policies the editor would lose gets PHP's form again, byte for byte in the Phabricator
+  style: the posted values, no "Required" markers, "Invalid" on the refused policy controls,
+  the box's errors ("You can not select this view policy, because you would no longer be able
+  to view the object."), the posted policy listed in its own control only (`getOptions()`), and
+  the CSS `rejectObject()` requires when it explains a custom edit policy. The editor runs in a
+  "report" mode which plans everything without writing; any other refusal still goes to PHP.
+  Nothing is written.
+- **Policies which exclude the viewer**, build plans (`harbormaster/forms.rs`) and projects
+  (`project_edit.rs`, `project_edit_page.rs`, policy changes alone; members keep the view
+  capability as `hasAutomaticCapability()` gives it): PHP's form again with its errors. Renames
+  with such a policy, webhooks and spaces stay PHP's.
+- **The policy dialog's error** (`policy_edit.rs`, "None of these policy rules have any
+  effect."): to workflow requests, PHP's JSON dialog (the rule editor's root, the hidden
+  `rules` input, the rules' inset, the default action, the `policy-rule-editor` behavior whose
+  templates are rendered after the dialog, their metadata lost as `renderAjaxResponse()` loses
+  them). As a page PHP fails ("metadata has been locked"): left to PHP. The rule classes now
+  list Mozilla's reviewers rule after Phabricator's rules of the same order, as PHP's class
+  map does.
+- **Workflow requests** (`workflow.rs` `check_post()`, CSRF checked before writing):
+  subscribe/unsubscribe (with the "Automatically Subscribed" dialog), mute (the dialog and the
+  post), the comment form's post, revision relationships, and the activate, publish and update
+  dialogs of repositories (with the repository CSS `loadDiffusionContextForEdit()` requires).
+  Quicksand, workflow requests without Ajax, the comment form's no-effect dialogs of workflow
+  requests, API token termination (high security) and the project join dialog without Ajax
+  stay PHP's.
+
+Verification (fresh copies `fab60`–`fab64` of `/tmp/parity-dumps/cebu-20261216.sql`):
+
+- `parity-all.sh --only '^web-writes/'`: 1402 / 286 / 5 (1693 verdicts for 1715 scenarios: the
+  22 new scenarios weren't in that build's run) on `rust-port` → 1435 / 275 / 5 (1715
+  scenarios, verdicts == scenarios; the 4 policy dialog scenarios rerun on a fresh copy after
+  their fix: policy-edit 10 / 5 / 0, policy-edit-alice 11 / 5 / 0). The 5 DIFFERENT are
+  `changeset-view-state-alice`'s, already DIFFERENT on `rust-port` and untouched here. Touched
+  corpora: diffusion-admin 25 / 6 → 28 / 5, fallbacks 5 / 9 → 6 / 9, harbormaster-edit-forms
+  41 / 6 → 46 / 4, mute-alice 7 / 3 → 10 / 2, policy-edit 8 / 5 → 10 / 5, policy-edit-alice
+  9 / 5 → 11 / 5, projects-alice 17 / 7 → 21 / 6, relationships 8 / 4 → 10 / 3,
+  revision-edit-policies 5 / 4 → 8 / 3, revision-edit-policies-alice 3 / 6 → 8 / 3,
+  subscriptions 8 / 2 → 11 / 1 (22 new scenarios). The five reasons: 26 → 14 left to PHP.
+- page-compare `--style phabricator`, alice and admin: the revision edit forms of D1 and D2,
+  the plan edit form, the project edit forms of 6 and 8, D1, the repository manage page: all
+  `same`.
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -D
+  warnings`, `test-nginx-routing.sh` (0 failures); tests with MySQL of `phab-web`,
+  `phab-app-differential`, `phab-app-policy`: 656, 230 and 5 passed, 0 failed.

@@ -168,7 +168,8 @@ fn text_field<'a>(rule: &'a Value, key: &str) -> Result<&'a str, MethodError> {
 }
 
 /// The rule classes which can apply to objects of `object_type`, by
-/// `getRuleOrder()` then name, with their `getRuleDescription()` and
+/// `getRuleOrder()`, then library (Phabricator's, then Mozilla's), then
+/// name, with their `getRuleDescription()` and
 /// their value control (`getValueControlType()`). The lunar phase rule,
 /// which Mozilla doesn't use, is left out: policies with it go to PHP.
 #[must_use]
@@ -220,7 +221,12 @@ pub fn rule_classes(object_type: &str) -> Vec<(&'static str, &'static str, &'sta
             })
         })
         .collect();
-    classes.sort_by_key(|(class, _, _, order)| (*order, *class));
+    // `msort()` is stable over the class map, which lists Phabricator's
+    // library before Mozilla's extensions, each by name.
+    classes.sort_by_key(|(class, _, _, order)| {
+        let is_extension = *class == "PhabricatorDifferentialReviewersPolicyRule";
+        (*order, is_extension, *class)
+    });
     classes
         .into_iter()
         .map(|(class, description, control, _)| (*class, *description, *control))
@@ -439,8 +445,9 @@ mod tests {
                 "PhabricatorProjectsPolicyRule",
                 "PhabricatorProjectsAllPolicyRule",
                 "PhabricatorAdministratorsPolicyRule",
-                "PhabricatorDifferentialReviewersPolicyRule",
                 "PhabricatorSubscriptionsSubscribersPolicyRule",
+                // Mozilla's extension, after Phabricator's library.
+                "PhabricatorDifferentialReviewersPolicyRule",
             ]
         );
         assert_eq!(

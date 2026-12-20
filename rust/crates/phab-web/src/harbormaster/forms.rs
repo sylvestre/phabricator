@@ -631,6 +631,8 @@ pub(crate) async fn plan_edit<S: WebState>(
             tags: (tag_values.clone(), tag_values),
             subscribers: (strings(&subscribers), strings(&subscribers)),
             errors: Vec::new(),
+            name_error: None,
+            policies: None,
         };
         return render_plan_form(
             state,
@@ -669,6 +671,7 @@ pub(crate) async fn plan_edit<S: WebState>(
     // `validatePolicyTransaction()` of the new policies (a missing one is
     // the plan's own for it).
     let mut changed = [None, None];
+    let mut excluded = [false, false];
     for (index, (posted, capability)) in [
         (policies.0, phab_policy::Capability::VIEW),
         (policies.1, phab_policy::Capability::EDIT),
@@ -677,7 +680,8 @@ pub(crate) async fn plan_edit<S: WebState>(
     .enumerate()
     {
         if let web_edit::PostedPolicy::Changed(policy) = posted {
-            web_edit::check_forced_global_policy(state, &viewer, capability, policy).await?;
+            excluded[index] =
+                web_edit::forced_global_policy_excludes(state, &viewer, capability, policy).await?;
             changed[index] = Some(policy.to_owned());
         }
     }
@@ -717,8 +721,55 @@ pub(crate) async fn plan_edit<S: WebState>(
             tags: posted("projectPHIDs"),
             subscribers: posted("subscriberPHIDs"),
             errors: vec![PLAN_NAME_REQUIRED.to_owned()],
+            name_error: Some("Required"),
+            policies: None,
         };
         // A missing policy shows as the plan's.
+        let response = render_plan_form(
+            state,
+            &viewer,
+            (&form, uri.path()),
+            PlanTarget::Existing(&plan),
+            shown,
+        )
+        .await?;
+        return Ok(crate::style::unwritten(response));
+    }
+    if excluded.iter().any(|excludes| *excludes) {
+        // `validatePolicyTransaction()`'s errors, the only ones: the form
+        // again with the posted values in the Phabricator style.
+        if !phabricator {
+            return Err(PageError::Fallback("policies which exclude the viewer"));
+        }
+        let posted = |key: &str| {
+            (
+                crate::revision_edit::list(&form, key),
+                crate::revision_edit::list(&form, &format!("{key}.initial")),
+            )
+        };
+        let shown_policy = |index: usize, stored: &str| {
+            changed[index].clone().unwrap_or_else(|| stored.to_owned())
+        };
+        let errors = ["view", "edit"]
+            .into_iter()
+            .zip(excluded)
+            .filter(|(_, excludes)| *excludes)
+            .map(|(capability, _)| web_edit::excluded_policy_message(capability))
+            .collect();
+        let shown = PlanForm {
+            name,
+            tags: posted("projectPHIDs"),
+            subscribers: posted("subscriberPHIDs"),
+            errors,
+            name_error: None,
+            policies: Some((
+                [
+                    shown_policy(0, &plan.view_policy),
+                    shown_policy(1, &plan.edit_policy),
+                ],
+                excluded,
+            )),
+        };
         let response = render_plan_form(
             state,
             &viewer,
@@ -816,6 +867,8 @@ pub(crate) async fn plan_create<S: WebState>(
             tags: (Vec::new(), Vec::new()),
             subscribers: (Vec::new(), Vec::new()),
             errors: Vec::new(),
+            name_error: None,
+            policies: None,
         };
         let target = PlanTarget::New(&default_view, &default_edit);
         return render_plan_form(state, &viewer, (&form, uri.path()), target, shown).await;
@@ -884,6 +937,8 @@ async fn create_plan_post<S: WebState>(
             tags: (Vec::new(), Vec::new()),
             subscribers: (Vec::new(), Vec::new()),
             errors: vec![PLAN_NAME_REQUIRED.to_owned()],
+            name_error: Some("Required"),
+            policies: None,
         };
         let target = PlanTarget::New(&view_policy, &edit_policy);
         let response = render_plan_form(state, viewer, (&form, path), target, shown).await?;
@@ -917,6 +972,10 @@ enum PlanTarget<'a> {
     New(&'a str, &'a str),
 }
 
+/// The posted view and edit policies of a refused post, and whether each
+/// is refused.
+type PostedPolicies = ([String; 2], [bool; 2]);
+
 /// What the plan form shows in the Phabricator style: the plan's values,
 /// or those posted with PHP's validation error.
 struct PlanForm {
@@ -924,7 +983,13 @@ struct PlanForm {
     /// The values and initial values of the tokenizers.
     tags: (Vec<String>, Vec<String>),
     subscribers: (Vec<String>, Vec<String>),
+    /// The messages of the validation exception: the form was submitted.
     errors: Vec<String>,
+    /// The short message of the name's error.
+    name_error: Option<&'static str>,
+    /// The posted view and edit policies of a submitted form, and whether
+    /// each is refused; the plan's (or the defaults) otherwise.
+    policies: Option<PostedPolicies>,
 }
 
 /// The title and the crumbs of the plan form: Harbormaster, "Build
@@ -962,6 +1027,58 @@ fn plan_form_crumbs(
     (title, crumbs)
 }
 
+/// The policy controls of the plan form: the plan's policies (`stored`,
+/// or the defaults), or the posted ones of a refused post with their
+/// "Invalid" markers.
+async fn plan_policy_controls<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (stored, posted): ([&str; 2], Option<&PostedPolicies>),
+    edit_uri: &str,
+) -> Result<Vec<crate::phui::form::Control>, PageError> {
+    use crate::phui::edit_page::with_error;
+    use crate::phui::form::Control;
+    use crate::policy_control::Policies;
+
+    /// The object policy of subscribable objects.
+    const RULES: [(&str, &str, &str); 1] =
+        [("subscriptions.subscribers", "Subscribers", "fa-cube")];
+    let (policies, shown, refused) = match posted {
+        Some(([view, edit], refused)) => {
+            let posted = [view.as_str(), edit.as_str()];
+            let policies =
+                Policies::load_submitted(state, viewer, (&stored, &posted), &RULES).await?;
+            (policies, posted, *refused)
+        }
+        None => (
+            Policies::load(state, viewer, &stored, &RULES).await?,
+            stored,
+            [false, false],
+        ),
+    };
+    let mut controls = Vec::new();
+    for ((label, key, capability), (value, refused)) in [
+        ("Visible To", "policy.view", "view"),
+        ("Editable By", "policy.edit", "edit"),
+    ]
+    .into_iter()
+    .zip(shown.into_iter().zip(refused))
+    {
+        controls.push(with_error(
+            Control::Policy {
+                label: label.to_owned(),
+                name: key.to_owned(),
+                value: value.to_owned(),
+                capability: capability.to_owned(),
+                groups: policies.groups(capability, value)?,
+                edit_uri: edit_uri.to_owned(),
+            },
+            refused.then_some("Invalid"),
+        ));
+    }
+    Ok(controls)
+}
+
 /// The form of `HarbormasterBuildPlanEditEngine` in the Phabricator style
 /// (`buildEditResponse()`, an engine which isn't configurable): the name,
 /// the policies, the tags and the subscribers (the behaviors aren't form
@@ -977,16 +1094,14 @@ async fn render_plan_form<S: WebState>(
 ) -> Result<Response, PageError> {
     use crate::phui::edit_page::{self, EditPage, with_error};
     use crate::phui::form::Control;
-    use crate::policy_control::Policies;
 
-    /// The object policy of subscribable objects.
-    const RULES: [(&str, &str, &str); 1] =
-        [("subscriptions.subscribers", "Subscribers", "fa-cube")];
     let PlanForm {
         name,
         tags: (tags, tags_initial),
         subscribers: (subscribers, subscribers_initial),
         errors,
+        name_error,
+        policies: posted_policies,
     } = shown;
     let submitted = !errors.is_empty();
     let (view_policy, edit_policy, edit_uri) = match target {
@@ -997,7 +1112,6 @@ async fn render_plan_form<S: WebState>(
         ),
         PlanTarget::New(view, edit) => (view, edit, "/policy/edit/type/HMCP/".to_owned()),
     };
-    let policies = Policies::load(state, viewer, &[view_policy, edit_policy], &RULES).await?;
     let mut controls = vec![with_error(
         Control::EditText {
             label: "Name".to_owned(),
@@ -1006,21 +1120,17 @@ async fn render_plan_form<S: WebState>(
             required: !submitted,
             caption: None,
         },
-        submitted.then_some("Required"),
+        name_error,
     )];
-    for (label, key, capability, value) in [
-        ("Visible To", "policy.view", "view", view_policy),
-        ("Editable By", "policy.edit", "edit", edit_policy),
-    ] {
-        controls.push(Control::Policy {
-            label: label.to_owned(),
-            name: key.to_owned(),
-            value: value.to_owned(),
-            capability: capability.to_owned(),
-            groups: policies.groups(capability, value)?,
-            edit_uri: edit_uri.clone(),
-        });
-    }
+    controls.extend(
+        plan_policy_controls(
+            state,
+            viewer,
+            ([view_policy, edit_policy], posted_policies.as_ref()),
+            &edit_uri,
+        )
+        .await?,
+    );
     for (label, key, datasource, placeholder, (values, initial)) in [
         (
             "Tags",

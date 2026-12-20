@@ -402,8 +402,12 @@ async fn posts_rust_does_not_write_go_to_php() {
         // D2 depends on D1 already.
         (vec![("phids", "PHID-DREV-2")], "dependency cycles"),
         (
-            vec![("phids", "PHID-DREV-3"), ("__ajax__", "true")],
-            "a workflow request",
+            vec![
+                ("phids", "PHID-DREV-3"),
+                ("__wflow__", "true"),
+                ("__quicksand__", "true"),
+            ],
+            "workflow requests without Ajax",
         ),
     ] {
         let response = save(&test_db, PATH, &fields).await;
@@ -421,6 +425,27 @@ async fn posts_rust_does_not_write_go_to_php() {
     .await;
     assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
     assert_eq!(edge_transactions(&test_db).await, Vec::<String>::new());
+    // The dialog's form, which `JX.Workflow` posts from PHP's pages: the
+    // edge written, and PHP's JSON redirect to the revision.
+    let response = save(
+        &test_db,
+        PATH,
+        &[
+            ("phids", "PHID-DREV-3"),
+            ("__ajax__", "true"),
+            ("__wflow__", "true"),
+            ("__metablock__", "1"),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = body(response).await;
+    assert!(
+        page.starts_with("for (;;);")
+            && page.contains(r#""redirect":"http:\/\/phabricator.test\/D1""#),
+        "{page}"
+    );
+    assert_eq!(edge_transactions(&test_db).await.len(), 2);
 }
 
 #[tokio::test]

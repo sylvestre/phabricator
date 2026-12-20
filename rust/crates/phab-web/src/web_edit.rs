@@ -393,6 +393,27 @@ pub(crate) async fn apply<S: WebState>(
     applied.map(|_| ()).map_err(editor_error)
 }
 
+/// The policies of the revision edit `transactions` which take their
+/// capability away from the viewer, when they are why [`apply()`] leaves
+/// it to PHP (PHP's validation errors): their transaction types, in PHP's
+/// order. Nothing is written; an empty list when none does.
+pub(crate) async fn excluded_policies<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (id, transactions): (i64, Vec<Value>),
+    source: Source,
+) -> Result<Vec<&'static str>, PageError> {
+    let context = context(state);
+    let mut params = Map::new();
+    params.insert("objectIdentifier".to_owned(), json!(id));
+    params.insert("transactions".to_owned(), Value::Array(transactions));
+    let request = request(state, &context, viewer, params);
+    let files: edit::FileFinder = phab_app_files::search::embedded_files;
+    edit::excluded_policies(&request, Some(files), source)
+        .await
+        .map_err(editor_error)
+}
+
 /// What an editor's error means for a web form: what it leaves to PHP (and
 /// what PHP refuses, which it explains in a dialog) is a fallback.
 pub(crate) fn editor_error(error: MethodError) -> PageError {
@@ -1032,6 +1053,21 @@ pub(crate) async fn check_forced_policy<S: WebState>(
     capability: phab_policy::Capability,
     policy: &str,
 ) -> Result<(), PageError> {
+    if forced_policy_excludes(state, viewer, capability, policy).await? {
+        return Err(PageError::Fallback("policies which exclude the viewer"));
+    }
+    Ok(())
+}
+
+/// Whether the new `capability` policy `policy` takes the capability away
+/// from the viewer ([`check_forced_policy()`]'s check, PHP's validation
+/// error): policies Rust doesn't check go to PHP.
+pub(crate) async fn forced_policy_excludes<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    capability: phab_policy::Capability,
+    policy: &str,
+) -> Result<bool, PageError> {
     check_known_policy(state, policy).await?;
     let config = state.config();
     let subject = phab_policy::PolicySubject::new(None, phab_policy::ObjectKind::Other)
@@ -1049,10 +1085,7 @@ pub(crate) async fn check_forced_policy<S: WebState>(
     .map_err(|error| PageError::Internal(Box::new(error)))?;
     let keeps = phab_policy::has_capability(&viewer, &subject, capability, &facts)
         .map_err(|error| PageError::Internal(Box::new(error)))?;
-    if !keeps {
-        return Err(PageError::Fallback("policies which exclude the viewer"));
-    }
-    Ok(())
+    Ok(!keeps)
 }
 
 /// Whether `policy` is one Rust checks as PHP does: a global policy
@@ -1092,21 +1125,32 @@ pub(crate) async fn check_known_policy<S: WebState>(
     }
 }
 
-/// [`check_forced_policy()`] for a subscribable object, whose custom
-/// policies may hold object rules (its subscribers) Rust doesn't check
-/// here: those go to PHP.
-pub(crate) async fn check_forced_global_policy<S: WebState>(
+/// Whether the new `capability` policy `policy` of a subscribable object
+/// takes the capability away from the viewer ([`forced_policy_excludes()`]):
+/// its custom policies may hold object rules (its subscribers) Rust doesn't
+/// check here, so those go to PHP.
+pub(crate) async fn forced_global_policy_excludes<S: WebState>(
     state: &S,
     viewer: &WebUser,
     capability: phab_policy::Capability,
     policy: &str,
-) -> Result<(), PageError> {
+) -> Result<bool, PageError> {
     if Phid::new(policy).phid_type() == PhidType::POLICY {
         return Err(PageError::Fallback(
             "custom policies of subscribable objects",
         ));
     }
-    check_forced_policy(state, viewer, capability, policy).await
+    forced_policy_excludes(state, viewer, capability, policy).await
+}
+
+/// `validatePolicyTransaction()`'s message (`pht('Invalid')` its short
+/// one) for a `capability` (`view`, `edit`) policy which excludes the
+/// actor.
+pub(crate) fn excluded_policy_message(capability: &str) -> String {
+    format!(
+        "You can not select this {capability} policy, because you would no longer be able to \
+         {capability} the object."
+    )
 }
 
 /// Whether `object` has attached files whose secrets a new view policy
@@ -1227,16 +1271,31 @@ pub(crate) async fn comment_form<S: WebState>(
         ))
         .await;
     }
-    let checked = check_form_post_in(state.as_ref(), &viewer, &request, || {
-        crate::error_pages::Controller::new(
-            &crate::phui::page::DIFFERENTIAL_DIALOG,
-            "/differential/",
-        )
-    });
+    // A workflow post (`JX.Workflow` submitting the form) is answered in
+    // JSON: the redirect once saved.
+    let workflow = crate::workflow::is_workflow(&request);
+    let checked = if workflow {
+        crate::workflow::check_post(state.as_ref(), &viewer, &request, true).await
+    } else {
+        check_form_post_in(state.as_ref(), &viewer, &request, || {
+            crate::error_pages::Controller::new(
+                &crate::phui::page::DIFFERENTIAL_DIALOG,
+                "/differential/",
+            )
+        })
+    };
     csrf_after_revision(state.as_ref(), &viewer, id, checked).await?;
     let form = CommentForm::from_request(&request).map_err(PageError::Fallback)?;
     match comment(state.as_ref(), &viewer, id, form).await? {
+        Posted::Saved if workflow => {
+            let path = format!("/D{id}");
+            crate::workflow::redirect(state.as_ref(), &viewer, &request, Some(&path)).await
+        }
         Posted::Saved => Ok(back(state.as_ref(), request, id)),
+        // PHP's dialogs, as JSON: nothing is written yet.
+        Posted::EmptyComment | Posted::NoEffect(_) if workflow => Err(PageError::Fallback(
+            "the no-effect dialogs of workflow requests",
+        )),
         Posted::EmptyComment => {
             let page = (&page_headers, &request.uri);
             empty_comment_dialog(state.as_ref(), &viewer, page, id).await
@@ -1533,7 +1592,14 @@ pub(crate) async fn subscription<S: WebState>(
     viewer.require_application(&*state, SUBSCRIPTIONS).await?;
     let page_headers = headers.clone();
     let request = LoginRequest::new(method, uri, headers, &body);
-    check_form_post(state.as_ref(), &viewer, &request)?;
+    // The links of PHP's pages are workflow links: their posts are Ajax
+    // form posts, answered in JSON.
+    let workflow = crate::workflow::is_workflow(&request);
+    if workflow {
+        crate::workflow::check_post(state.as_ref(), &viewer, &request, true).await?;
+    } else {
+        check_form_post(state.as_ref(), &viewer, &request)?;
+    }
     let phid = Phid::new(phid.as_str());
     if phid.phid_type() != PhidType::REVISION {
         return Err(PageError::Fallback("subscriptions to other objects"));
@@ -1556,6 +1622,14 @@ pub(crate) async fn subscription<S: WebState>(
             .iter()
             .any(|reviewer| reviewer.phid.as_str() == actor && reviewer.status != "resigned");
     if is_automatic {
+        let message = (
+            "Automatically Subscribed",
+            "You are automatically subscribed to this object.",
+        );
+        if workflow {
+            let dialog = crate::subscriptions::error_dialog(message, format!("/D{}", revision.id));
+            return crate::workflow::dialog(state.as_ref(), &viewer, &request, &dialog).await;
+        }
         // `buildErrorResponse()`'s dialog; the modern style has no such
         // page.
         if crate::style::Style::from_headers(&page_headers) != crate::style::Style::Phabricator {
@@ -1565,10 +1639,7 @@ pub(crate) async fn subscription<S: WebState>(
             state.as_ref(),
             &viewer,
             &page_headers,
-            (
-                "Automatically Subscribed",
-                "You are automatically subscribed to this object.",
-            ),
+            message,
             format!("/D{}", revision.id),
         )
         .await;
@@ -1584,7 +1655,10 @@ pub(crate) async fn subscription<S: WebState>(
     // same.
     let edit = (revision.id, transactions);
     apply(state.as_ref(), &viewer, edit, Source::EditForm, false).await?;
-    // AphrontReloadResponse, to the handle's URI.
+    // AphrontReloadResponse, to the handle's URI (none in Ajax).
+    if workflow {
+        return crate::workflow::redirect(state.as_ref(), &viewer, &request, None).await;
+    }
     Ok(back(state.as_ref(), request, revision.id))
 }
 

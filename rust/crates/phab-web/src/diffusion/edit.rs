@@ -16,9 +16,10 @@
 //! (nothing but the CSRF token), so the replay of a post Rust leaves to
 //! PHP is PHP's own.
 //!
-//! Repositories the viewer can't edit get PHP's policy exception. Left to
-//! PHP (`421`, before writing): workflow (Ajax) requests, invalid
-//! CSRF tokens, read-only installs, and every edit the editors leave to
+//! Repositories the viewer can't edit get PHP's policy exception. The
+//! dialogs' posts as workflow (Ajax) requests are answered in JSON. Left to
+//! PHP (`421`, before writing): other workflow requests, invalid CSRF
+//! tokens (but Ajax ones), read-only installs, and every edit the editors leave to
 //! PHP (cluster repositories, URIs `PhutilURI` may read differently,
 //! several validation errors...).
 //!
@@ -304,7 +305,16 @@ pub(crate) async fn repository<S: WebState>(
     // The delete dialog only explains, and its post shows it again.
     let explaining = explaining_dialog(repository, action);
     if request.is_post() && explaining.is_none() {
-        web_edit::check_form_post_in(state, viewer, &request, || manage_controller(repository))?;
+        // The dialogs' forms, which `JX.Workflow` posts with Ajax from
+        // PHP's pages: answered in JSON.
+        let workflow = crate::workflow::is_workflow(&request);
+        if workflow {
+            crate::workflow::check_post(state, viewer, &request, true).await?;
+        } else {
+            web_edit::check_form_post_in(state, viewer, &request, || {
+                manage_controller(repository)
+            })?;
+        }
         let (params, editor) = match action {
             "activate" => {
                 let status = if repository.is_tracked() {
@@ -330,6 +340,18 @@ pub(crate) async fn repository<S: WebState>(
             ),
         };
         run_editor(state, viewer, params, editor).await?;
+        if workflow {
+            // `AphrontReloadResponse` (no URI in Ajax) but for updates,
+            // which redirect.
+            let path = (action == "update").then_some(panel.as_str());
+            // `loadDiffusionContextForEdit()` required the repository's
+            // CSS first.
+            let mut resources = crate::workflow::resources(state, viewer, &request).await?;
+            for name in super::CONTEXT_RESOURCES {
+                resources.require(name);
+            }
+            return crate::workflow::redirect_in(state, &request, &resources, path);
+        }
         return Ok(request.redirect(state.config(), &panel));
     }
     if action == "delete"

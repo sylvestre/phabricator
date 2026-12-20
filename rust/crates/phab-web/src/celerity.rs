@@ -371,6 +371,16 @@ impl Resources {
         id
     }
 
+    /// `f` with the metadata set aside: `renderAjaxResponse()` takes the
+    /// metadata before it encodes the behaviors, so views rendered in
+    /// their configurations number theirs from 0 again, and those are lost.
+    pub(crate) fn with_lost_metadata<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let kept = std::mem::take(&mut self.metadata);
+        let result = f(self);
+        self.metadata = kept;
+        result
+    }
+
     /// `Javelin::initBehavior()` with a configuration, which runs once
     /// per configuration.
     pub(crate) fn init_behavior_with(&mut self, behavior: &str, config: Value) {

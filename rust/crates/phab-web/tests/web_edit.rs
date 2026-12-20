@@ -236,6 +236,14 @@ async fn assert_modern_dialog(response: Response) {
     assert!(body.contains(r#"<a href="/D1">Cancel</a>"#), "{body}");
 }
 
+/// The body of `response`.
+async fn text(response: Response) -> String {
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8(body.to_vec()).unwrap()
+}
+
 fn fallback_reason(response: &Response) -> &str {
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     response.headers()[FALLBACK_HEADER].to_str().unwrap()
@@ -597,7 +605,10 @@ async fn what_rust_does_not_write_goes_to_php() {
     };
     let accept = r#"[{"type":"accept","value":true,"initialValue":null}]"#;
     for (extra, reason) in [
-        (vec![("__ajax__", "true")], "a workflow request"),
+        (
+            vec![("__ajax__", "true"), ("__quicksand__", "true")],
+            "workflow requests without Ajax",
+        ),
         (vec![("__preview__", "1")], "previews without Ajax"),
         (vec![("__csrf__", "B@nope")], "invalid CSRF tokens"),
         (
@@ -621,6 +632,26 @@ async fn what_rust_does_not_write_goes_to_php() {
     let response = comment(&test_db, accept, &[]).await;
     assert_eq!(fallback_reason(&response), "inline comments being edited");
     assert_eq!(transactions(&test_db).await, Vec::<String>::new());
+
+    // A workflow post of the form (`JX.Workflow`) is saved, and answered
+    // with PHP's JSON redirect to the revision.
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_transaction_comment")
+        .await;
+    let workflow = [
+        ("__ajax__", "true"),
+        ("__wflow__", "true"),
+        ("__metablock__", "1"),
+    ];
+    let response = comment(&test_db, "[]", &workflow).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.starts_with("for (;;);")
+            && page.contains(r#""redirect":"http:\/\/phabricator.test\/D1""#),
+        "{page}"
+    );
+    assert_ne!(transactions(&test_db).await, Vec::<String>::new());
 }
 
 /// Posts a preview of the comment form of D1 as Bob, as the JavaScript
@@ -970,7 +1001,20 @@ async fn muting_writes_the_muted_by_edge() {
         &workflow,
     )
     .await;
-    assert_eq!(fallback_reason(&response), "a workflow request");
+    assert_eq!(fallback_reason(&response), "workflow requests without Ajax");
+    // The dialog's post from PHP's page, with Ajax: unmuted, and PHP's
+    // reload (a null URI).
+    let ajax = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+    ];
+    let response = post(&test_db, "/subscriptions/mute/PHID-DREV-1/", DAVE, &ajax).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(page.contains(r#""redirect":null"#), "{page}");
     let invalid = [("__form__", "1"), ("__csrf__", "B@nope")];
     let response = post(&test_db, "/subscriptions/mute/PHID-DREV-1/", DAVE, &invalid).await;
     assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
@@ -1073,6 +1117,26 @@ async fn custom_policies_php_refuses_go_to_php() {
     assert_eq!(
         fallback_reason(&post(&test_db, path, DAVE, &empty).await),
         "edits PHP refuses"
+    );
+    // From a workflow: PHP's dialog again with its error, as JSON;
+    // nothing written.
+    let mut workflow = empty.to_vec();
+    workflow.extend([("__ajax__", "true"), ("__wflow__", "true")]);
+    let response = post(&test_db, path, DAVE, &workflow).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = text(response).await;
+    let answer: serde_json::Value =
+        serde_json::from_str(body.strip_prefix("for (;;);").unwrap()).unwrap();
+    let dialog = answer["payload"]["dialog"].as_str().unwrap();
+    assert!(
+        dialog.contains("None of these policy rules have any effect."),
+        "{dialog}"
+    );
+    assert!(dialog.contains(">Save Policy</button>"), "{dialog}");
+    assert!(body.contains("policy-rule-editor"), "{body}");
+    assert_eq!(
+        lines(&test_db, "SELECT phid AS line FROM `{ns}_policy`.policy").await,
+        Vec::<String>::new()
     );
     // An invalid action: PHP's exception, which the Phabricator style
     // draws; nothing written.

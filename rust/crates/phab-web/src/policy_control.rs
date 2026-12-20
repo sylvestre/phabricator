@@ -79,6 +79,9 @@ const GLOBAL: [(&str, &str, &str); 4] = [
 #[derive(Debug, Clone)]
 pub(crate) struct Policies {
     policies: Vec<Policy>,
+    /// The posted values the object doesn't list, which `getOptions()`
+    /// adds to their own control only.
+    submitted: Vec<String>,
 }
 
 /// `getDefaultLimit()` of the projects the viewer is a member of.
@@ -178,7 +181,46 @@ impl Policies {
         policies.extend(handle_policies(state, viewer, &rest, &projects).await?);
         // `msort()`, stable.
         policies.sort_by_cached_key(Policy::sort_key);
-        Ok(Self { policies })
+        Ok(Self {
+            policies,
+            submitted: Vec::new(),
+        })
+    }
+
+    /// The policies of the form of a refused post: those of the object
+    /// whose stored policies are `stored`, with the `posted` values it
+    /// doesn't list, which the control adds from their handles
+    /// (`getOptions()`, after the sorted ones): custom policies and
+    /// projects, whose place doesn't depend on that order (a custom policy
+    /// is its group's only option, projects are sorted by name). Other
+    /// values go to PHP.
+    pub(crate) async fn load_submitted<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        (stored, posted): (&[&str], &[&str]),
+        rules: &[(&str, &str, &str)],
+    ) -> Result<Self, PageError> {
+        let policies = Self::load(state, viewer, stored, rules).await?;
+        let mut wanted = stored.to_vec();
+        for value in posted {
+            let listed = policies.policies.iter().any(|policy| policy.phid == *value);
+            if listed || wanted.contains(value) {
+                continue;
+            }
+            match Phid::new(*value).phid_type() {
+                PhidType::POLICY | PhidType::PROJECT => wanted.push(value),
+                _ => return Err(PageError::Fallback("a policy value the form doesn't list")),
+            }
+        }
+        if wanted.len() == stored.len() {
+            return Ok(policies);
+        }
+        let mut policies = Self::load(state, viewer, &wanted, rules).await?;
+        policies.submitted = wanted[stored.len()..]
+            .iter()
+            .map(|value| (*value).to_owned())
+            .collect();
+        Ok(policies)
     }
 
     /// `getOptions()` of the control of `capability` whose value is
@@ -212,6 +254,7 @@ impl Policies {
                 // Only the view capability may be public.
                 .filter(|policy| policy.phid != "public" || capability == "view")
                 .filter(|policy| kind != Kind::Custom || policy.phid == value)
+                .filter(|policy| !self.submitted.contains(&policy.phid) || policy.phid == value)
                 .map(choice)
                 .collect();
             match kind {
@@ -426,6 +469,7 @@ mod tests {
     #[test]
     fn controls_list_their_custom_policy_or_a_placeholder() {
         let policies = Policies {
+            submitted: Vec::new(),
             policies: vec![
                 policy("public", Kind::Global, "Public (No Login Required)"),
                 policy("users", Kind::Global, "All Users"),

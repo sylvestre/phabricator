@@ -265,7 +265,7 @@ async fn dependable_rules<S: WebState>(
 }
 
 /// `AphrontTokenizerTemplateView::render()` without a name, ID or value.
-fn tokenizer_template(resources: &mut Resources) -> String {
+pub(crate) fn tokenizer_template(resources: &mut Resources) -> String {
     resources.require("aphront-tokenizer-control-css");
     let input = javelin_tag(
         resources,
@@ -314,7 +314,7 @@ fn tokenizer_template(resources: &mut Resources) -> String {
 
 /// `AphrontFormSelectControl::renderSelectTag()` of a map: the first
 /// option equal to `selected` is selected.
-fn select_tag(name: &str, selected: &str, options: &[(String, String)]) -> String {
+pub(crate) fn select_tag(name: &str, selected: &str, options: &[(String, String)]) -> String {
     let mut done = false;
     let options: String = options
         .iter()
@@ -335,7 +335,7 @@ fn select_tag(name: &str, selected: &str, options: &[(String, String)]) -> Strin
 
 /// `PHUIFormInsetView` with a title, a right button and a description,
 /// over an empty table the script fills.
-fn inset(
+pub(crate) fn inset(
     resources: &mut Resources,
     title: &str,
     (sigil, text): (&str, &str),

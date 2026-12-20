@@ -257,6 +257,7 @@ async fn plan(
             changesets,
         }),
         reports_no_effect: false,
+        reports_excluded: false,
     };
     let plan = super::plan_wanted(&request, None, editor, (wanted, false)).await?;
     let stored_id = match close.diff {

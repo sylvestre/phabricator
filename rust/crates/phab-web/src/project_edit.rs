@@ -703,12 +703,17 @@ impl Submitted {
 /// The editor's changes for the fields which differ from the project's
 /// values, in the form's order; the others have no effect. Changes Rust
 /// doesn't write are left to PHP.
+///
+/// With the changes, which of the view and edit policies take their
+/// capability away from the viewer (`validatePolicyTransaction()`'s
+/// errors): the view policy keeps it for the project's members
+/// (`hasAutomaticCapability()`).
 async fn changes<S: WebState>(
     state: &S,
     viewer: &WebUser,
     project: &Project,
     submitted: Submitted,
-) -> Result<Vec<Change>, PageError> {
+) -> Result<(Vec<Change>, [bool; 2]), PageError> {
     let database = state.database();
     let mut changes = Vec::new();
     if submitted.name != project.name {
@@ -744,19 +749,40 @@ async fn changes<S: WebState>(
     // capabilities (its members see it), which PHP would grant too. PHP
     // doesn't validate the join policy; Rust writes those it knows.
     let [view, edit, join] = submitted.policies;
+    let mut excluded = [false, false];
     if view != project.view_policy {
-        web_edit::check_forced_global_policy(state, viewer, Capability::VIEW, &view).await?;
+        excluded[0] =
+            web_edit::forced_global_policy_excludes(state, viewer, Capability::VIEW, &view).await?
+                && !is_member(state, viewer, project).await?;
         changes.push(Change::ViewPolicy(view));
     }
     if edit != project.edit_policy {
-        web_edit::check_forced_global_policy(state, viewer, Capability::EDIT, &edit).await?;
+        excluded[1] =
+            web_edit::forced_global_policy_excludes(state, viewer, Capability::EDIT, &edit).await?;
         changes.push(Change::EditPolicy(edit));
     }
     if join != project.join_policy {
         web_edit::check_known_policy(state, &join).await?;
         changes.push(Change::JoinPolicy(join));
     }
-    Ok(changes)
+    Ok((changes, excluded))
+}
+
+/// Whether the viewer is a member of `project` (`isUserMember()`, a
+/// project without subprojects: its own members).
+async fn is_member<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    project: &Project,
+) -> Result<bool, PageError> {
+    let members = phab_db::edges::load_destination_phids(
+        state.database(),
+        std::slice::from_ref(&project.phid),
+        &[phab_db::edges::PROJECT_HAS_MEMBER],
+        None,
+    )
+    .await?;
+    Ok(members.contains(&viewer.user.phid))
 }
 
 async fn edit_form<S: WebState>(
@@ -865,7 +891,49 @@ pub(crate) async fn edit<S: WebState>(
     let submitted = Submitted::from_request(&request).map_err(PageError::Fallback)?;
     let posted_name = submitted.name.clone();
     // A post without a change saves the project all the same.
-    let changes = changes(state, &viewer, &project, submitted).await?;
+    let (changes, excluded) = changes(state, &viewer, &project, submitted).await?;
+    if excluded.iter().any(|excludes| *excludes) {
+        // `validatePolicyTransaction()`'s errors: the form again, in the
+        // Phabricator style, when only policies change (the other fields
+        // show the project's values).
+        let policies_only = changes.iter().all(|change| {
+            matches!(
+                change,
+                Change::ViewPolicy(_) | Change::EditPolicy(_) | Change::JoinPolicy(_)
+            )
+        });
+        if style != Style::Phabricator || !policies_only {
+            return Err(PageError::Fallback("policies which exclude the viewer"));
+        }
+        let mut shown = [
+            project.view_policy.clone(),
+            project.edit_policy.clone(),
+            project.join_policy.clone(),
+        ];
+        for change in &changes {
+            match change {
+                Change::ViewPolicy(policy) => shown[0].clone_from(policy),
+                Change::EditPolicy(policy) => shown[1].clone_from(policy),
+                Change::JoinPolicy(policy) => shown[2].clone_from(policy),
+                _ => {}
+            }
+        }
+        let errors = ["view", "edit"]
+            .into_iter()
+            .zip(excluded)
+            .filter(|(_, excludes)| *excludes)
+            .map(|(capability, _)| web_edit::excluded_policy_message(capability))
+            .collect();
+        let refused = project_edit_page::Refused::Policies {
+            shown,
+            excluded,
+            errors,
+        };
+        let response =
+            project_edit_page::render(state, &viewer, request.headers(), &project, Some(refused))
+                .await?;
+        return Ok(crate::style::unwritten(response));
+    }
     // A rename alone PHP refuses shows the form again, the other fields
     // as the project has them (`changes()` found them unchanged).
     let renames_only = matches!(changes.as_slice(), [Change::Name(_)]);
@@ -877,7 +945,10 @@ pub(crate) async fn edit<S: WebState>(
     if let Err(error) = web::apply(&api, project.clone(), changes).await {
         return match phab_conduit::edit::validation_messages(&error) {
             Some(messages) if renames_only && style == Style::Phabricator => {
-                let refused = Some((posted_name.as_str(), messages));
+                let refused = Some(project_edit_page::Refused::Name {
+                    name: posted_name,
+                    errors: messages,
+                });
                 crate::project_edit_page::render(
                     state,
                     &viewer,

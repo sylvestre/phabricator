@@ -212,6 +212,25 @@ pub(crate) fn dialog_in<S: WebState>(
     answer(state, request, &resources, json!({ "dialog": html }))
 }
 
+/// [`dialog_in()`], then `after` on the resources before the answer is
+/// made: what PHP renders only when it encodes the behaviors (views in
+/// their configurations), after the dialog.
+pub(crate) fn dialog_then<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    mut resources: Resources,
+    (dialog, after): (&Dialog, impl FnOnce(&mut Resources)),
+) -> Result<Response, PageError> {
+    let dialog = Dialog {
+        standalone: true,
+        ..dialog.clone()
+    };
+    let html = dialog.render(&mut resources, &viewer.csrf_token);
+    after(&mut resources);
+    answer(state, request, &resources, json!({ "dialog": html }))
+}
+
 /// `AphrontRedirectResponse` to `path` (or `AphrontReloadResponse`, whose
 /// URI is null in Ajax) to a workflow request, without
 /// `setCloseDialogBeforeRedirect()`: the URI `getURIForRedirect()` makes.

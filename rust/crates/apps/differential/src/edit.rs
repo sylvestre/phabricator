@@ -496,6 +496,10 @@ struct Wanted {
     mute: Option<bool>,
     /// The new view and edit policies.
     policies: Vec<(policies::Kind, String)>,
+    /// Whether policies which take the capability away from the actor are
+    /// planned all the same and marked, to say what PHP's validation error
+    /// lists, without writing.
+    reports_excluded: bool,
 }
 
 /// A value of the `transactions` parameter which PHP reads or refuses in
@@ -3855,6 +3859,9 @@ struct Editor {
     /// no-effect dialog lists, without writing; the web forms' editor
     /// otherwise raises an error for what has no effect.
     reports_no_effect: bool,
+    /// Whether policies which exclude the actor are planned and marked
+    /// ([`excluded_policies()`]) rather than left to PHP.
+    reports_excluded: bool,
 }
 
 impl Editor {
@@ -3866,6 +3873,7 @@ impl Editor {
             acting_as: None,
             commit: None,
             reports_no_effect: false,
+            reports_excluded: false,
         }
     }
 }
@@ -3878,7 +3886,10 @@ async fn plan(
     let is_new = is_creation(request)?;
     let explains = editor.source == Source::Conduit && editor.acting_as.is_none();
     let planned = match wanted(request, (is_new, editor.drafts), &editor.source) {
-        Ok(wanted) => plan_wanted(request, finder, editor, (wanted, is_new)).await,
+        Ok(mut wanted) => {
+            wanted.reports_excluded = editor.reports_excluded;
+            plan_wanted(request, finder, editor, (wanted, is_new)).await
+        }
         Err(error) => Err(error),
     };
     // `newObjectFromIdentifier()` comes before the transactions are read.
@@ -5349,6 +5360,7 @@ async fn daemon_edit(
         acting_as: Some(acting_as.to_owned()),
         commit: None,
         reports_no_effect: false,
+        reports_excluded: false,
     };
     let mut plan = plan_wanted(&request, None, editor, (wanted, false)).await?;
     if write_it {
@@ -5521,6 +5533,34 @@ pub async fn comment_no_effect(
         any_effect,
         has_comment: comment.is_some(),
     }))
+}
+
+/// The policies of a web form's edit which would take their capability
+/// away from the actor (`validatePolicyTransaction()`'s errors), as
+/// transaction types in the editor's order (the view policy's first), when
+/// they are the only reason [`apply()`] leaves the edit to PHP: every other
+/// check of the edit passes. Nothing is written. An empty list when no
+/// policy excludes the actor.
+pub async fn excluded_policies(
+    request: &ApiRequest<'_>,
+    files: Option<FileFinder>,
+    source: Source,
+) -> Result<Vec<&'static str>, MethodError> {
+    let mut editor = Editor::of_request(source, false);
+    editor.reports_excluded = true;
+    let plan = plan(request, files, editor).await?;
+    let mut excluded: Vec<policies::Kind> = plan
+        .actions
+        .policies
+        .iter()
+        .filter(|edit| edit.excludes)
+        .map(|edit| edit.kind)
+        .collect();
+    excluded.sort_by_key(|kind| *kind != policies::Kind::View);
+    Ok(excluded
+        .into_iter()
+        .map(policies::Kind::transaction_type)
+        .collect())
 }
 
 /// The method's result: the revision and every transaction.

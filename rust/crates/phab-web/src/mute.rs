@@ -6,9 +6,11 @@
 //!
 //! Left to PHP (`421`, before writing): other objects (PHP answers 400 for
 //! those which can't be subscribed to), revisions the viewer can't see,
-//! workflow requests (PHP's pages open the dialog with one), posts which
-//! aren't form posts or whose CSRF token is invalid, read-only installs and
-//! what the editor leaves to PHP.
+//! Quicksand requests and workflow requests without Ajax, posts which
+//! aren't form posts or whose CSRF token is invalid (but Ajax ones: PHP's
+//! exception), read-only installs and what the editor leaves to PHP. The
+//! workflow requests of PHP's pages (the dialog, its post) are answered
+//! as PHP does, in JSON.
 
 use std::sync::Arc;
 
@@ -63,8 +65,10 @@ pub(crate) async fn mute<S: WebState>(
         return Err(PageError::Fallback("muting other objects"));
     }
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.exists("__ajax__") || request.exists("__wflow__") {
-        return Err(PageError::Fallback("a workflow request"));
+    let workflow = crate::workflow::is_workflow(&request);
+    if workflow {
+        // The checks of the answer, before anything is written.
+        crate::workflow::resources(state, &viewer, &request).await?;
     }
     let found = storage::load_revisions(state.database(), std::slice::from_ref(&phid))
         .await?
@@ -73,8 +77,21 @@ pub(crate) async fn mute<S: WebState>(
     let object_uri = format!("/D{}", revision.id);
     // `$is_mute`: the viewer hasn't muted it yet.
     let is_mute = !is_muted(state, &revision.phid, &viewer.user.phid).await?;
-    if request.is_post() {
-        web_edit::check_form_post(state, &viewer, &request)?;
+    let is_form_post = if workflow {
+        // `isFormPost()`: the dialog's form posts `__form__`, the link
+        // which opens it doesn't.
+        let posted = crate::workflow::is_form_post(&request);
+        if posted {
+            crate::workflow::check_post(state, &viewer, &request, true).await?;
+        }
+        posted
+    } else {
+        request.is_post()
+    };
+    if is_form_post {
+        if !workflow {
+            web_edit::check_form_post(state, &viewer, &request)?;
+        }
         if state.config().is_read_only() {
             return Err(PageError::Fallback("writes on a read-only install"));
         }
@@ -85,7 +102,10 @@ pub(crate) async fn mute<S: WebState>(
         edit::mute::apply(&edit_request, is_mute)
             .await
             .map_err(web_edit::editor_error)?;
-        // AphrontReloadResponse, to the handle's URI.
+        // AphrontReloadResponse, to the handle's URI (none in Ajax).
+        if workflow {
+            return crate::workflow::redirect(state, &viewer, &request, None).await;
+        }
         return Ok(request.redirect(state.config(), &object_uri));
     }
     let dialog = if is_mute {
@@ -102,6 +122,18 @@ pub(crate) async fn mute<S: WebState>(
         )
     };
     let (title, paragraph, submit) = dialog;
+    if workflow {
+        let dialog = crate::phui::views::Dialog {
+            title: title.to_owned(),
+            submit_uri: Some(uri.path().to_owned()),
+            paragraphs: vec![paragraph.to_owned()],
+            submit: Some(submit.to_owned()),
+            cancel_uri: object_uri,
+            cancel_text: "Cancel".to_owned(),
+            ..crate::phui::views::Dialog::default()
+        };
+        return crate::workflow::dialog(state, &viewer, &request, &dialog).await;
+    }
     Ok(project_edit::dialog_page(
         state,
         &viewer,

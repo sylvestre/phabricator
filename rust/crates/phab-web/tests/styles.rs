@@ -5952,6 +5952,29 @@ async fn project_edit_forms_render_in_the_phabricator_style() {
     )
     .await;
     assert_eq!(names, ["Alpha <i>"]);
+    // An edit policy which excludes Alice (`validatePolicyTransaction()`):
+    // the form again with the posted policies, the error and the field's
+    // short message; nothing written.
+    let mut fields = fields.to_vec();
+    fields.retain(|(key, _)| !["name", "policy.edit"].contains(key));
+    fields.extend([("name", "Alpha <i>"), ("policy.edit", "admin")]);
+    let response = post(&test_db, "/project/edit/1/", &fields, None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for expected in [
+        r#"<div class="phui-info-view-body">You can not select this edit policy, because you would no longer be able to edit the object.</div>"#,
+        r#">Editable By<span class="aphront-form-error">Invalid</span></label>"#,
+        r#"name="policy.edit" value="admin""#,
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    let policies = rows(
+        &test_db,
+        "SELECT editPolicy AS line FROM `{ns}_project`.project WHERE id = 1",
+    )
+    .await;
+    assert_ne!(policies, ["admin"]);
     test_db.drop_databases().await;
 }
 
