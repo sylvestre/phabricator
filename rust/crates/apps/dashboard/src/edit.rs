@@ -1366,16 +1366,15 @@ pub async fn install_query_panel(
 ) -> Result<i64, MethodError> {
     edit::require_writes(request)?;
     let actor = edit::actor(request)?;
-    // `validateTransactions()`, by transaction type: the engine, then the
-    // name; then `filterTransactions()`, which refuses an empty query.
-    let mut errors = Vec::new();
+    // `validateTransactions()`: the name's errors come before the
+    // engine's; then `filterTransactions()`, which refuses an empty query.
+    let mut errors = name_errors(&PANELS, name);
     if !SEARCH_ENGINES.contains(&engine) {
         errors.push(format!(
             "Application search engine class \"{engine}\" is unknown. Query panels must use \
              a known search engine class."
         ));
     }
-    errors.extend(name_errors(&PANELS, name));
     if !errors.is_empty() {
         return Err(edit::validation_error(&errors));
     }
