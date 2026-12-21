@@ -1236,12 +1236,16 @@ fn language_from_filename(filename: &str) -> Option<String> {
     clippy::too_many_lines,
     reason = "the list and each changeset, in the order PHP renders them"
 )]
+/// `logged_out`: the viewer is a logged-out visitor, who gets no inline
+/// comment endpoint (`setInlineCommentControllerURI()` is skipped) and no
+/// editor settings link (`getEditorConfigureURI()`).
 pub(crate) fn changeset_list(
     resources: &mut Resources,
     source: &ListSource<'_>,
     repository: Option<&RepositoryView<'_>>,
     changesets: &[Changeset],
     formation_id: &mut Option<String>,
+    logged_out: bool,
 ) -> String {
     resources.require("differential-changeset-view-css");
     let mut output = String::new();
@@ -1420,7 +1424,7 @@ pub(crate) fn changeset_list(
                         "pathIconColor": color,
                         "isLowImportance": is_low_importance(changeset),
                         "editorURITemplate": null,
-                        "editorConfigureURI": "/settings/panel/editor/",
+                        "editorConfigureURI": (!logged_out).then_some("/settings/panel/editor/"),
                         "loaded": loaded,
                         "changesetState": state,
                         "showPathURI": show_path,
@@ -1448,7 +1452,10 @@ pub(crate) fn changeset_list(
         .iter()
         .map(|text| ((*text).to_owned(), Value::from(*text)))
         .collect();
-    let (inline_uri, inline_list_uri) = source.inline_uris();
+    let (mut inline_uri, inline_list_uri) = source.inline_uris();
+    if logged_out && matches!(source, ListSource::Revision { .. }) {
+        inline_uri = None;
+    }
     resources.init_behavior_with(
         "differential-populate",
         json!({

@@ -1134,7 +1134,8 @@ fn basic_tokenizer(
             "colors": map(&|token| json!(token.color)),
             "availabilityColors": map(&|_| Value::Null),
             "limit": null,
-            "username": user_name,
+            // A logged-out visitor has no username: `null`.
+            "username": (!user_name.is_empty()).then_some(user_name),
             "placeholder": placeholder,
             "browseURI": browse,
             "disabled": null,
@@ -1233,7 +1234,8 @@ fn edit_tokenizer(
             "colors": map(&|token| json!(token.color)),
             "availabilityColors": map(&|_| Value::Null),
             "limit": limit,
-            "username": user_name,
+            // A logged-out visitor has no username: `null`.
+            "username": (!user_name.is_empty()).then_some(user_name),
             "placeholder": placeholder,
             "browseURI": browse,
             "disabled": null,

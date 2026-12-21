@@ -68,7 +68,7 @@ pub(crate) async fn application_menu<S: WebState>(
     viewer: &WebUser,
 ) -> Result<Vec<ListItem>, PageError> {
     let named = search_page::load_named_queries(state, viewer).await?;
-    Ok(ENGINE.named_navigation(&named, None))
+    Ok(ENGINE.viewer_navigation(&named, None, viewer.is_anonymous()))
 }
 
 /// The bucket of a builtin query.

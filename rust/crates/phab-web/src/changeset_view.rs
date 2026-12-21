@@ -337,6 +337,7 @@ async fn phabricator_page<S: WebState>(
         None,
         std::slice::from_ref(&changeset),
         &mut None,
+        false,
     );
     let header = Header {
         icon: Some("fa-gear".to_owned()),

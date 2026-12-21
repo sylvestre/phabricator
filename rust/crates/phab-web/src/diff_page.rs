@@ -530,6 +530,7 @@ async fn phabricator_page<S: WebState>(
         None,
         &changesets,
         &mut None,
+        false,
     ));
     let title = format!("Diff {}", diff.id);
     let header = Header::new(title.clone()).render(&mut resources);
