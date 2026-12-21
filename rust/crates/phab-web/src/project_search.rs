@@ -201,10 +201,6 @@ fn controls(
 
 /// `/project/` (`key` is `None`) or `/project/query/<key>/` in the
 /// Phabricator style.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the query, then `PhabricatorProjectListView`, in PHP's order"
-)]
 pub(crate) async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,

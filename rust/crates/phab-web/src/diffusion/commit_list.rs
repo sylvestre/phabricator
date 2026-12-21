@@ -1193,10 +1193,6 @@ pub(crate) async fn phabricator<S: WebState>(
 /// groups of the required action bucket when `bucketed`), paged from
 /// `cursor` (`base` is the URI the pager's links alter), with the form's
 /// `controls`; `saved` says what differs on a saved query's page.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the query, then `renderResultList()`, in PHP's order"
-)]
 async fn render_commits<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -1337,6 +1333,10 @@ const REQUEST_LISTS: &[&str] = &[
 /// fulltext queries, IDs, PHIDs, subscribers, tags, buckets, tokens other
 /// than PHIDs and `viewer()` and the relevance order are PHP's, before
 /// anything is written.
+#[expect(
+    clippy::too_many_lines,
+    reason = "every field of `buildSavedQueryFromRequest()`, in order"
+)]
 async fn save_from_get<S: WebState>(
     state: &S,
     viewer: &WebUser,

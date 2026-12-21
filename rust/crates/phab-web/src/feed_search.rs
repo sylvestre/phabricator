@@ -149,6 +149,10 @@ type SavedForm = (
 /// there are none), paged from `cursor` (`base` is the URI the pager's
 /// links alter); `form` fills a saved query's form, and `saved` says what
 /// differs on its page.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the query, then `renderResultList()`, in PHP's order"
+)]
 async fn render_feed<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -169,9 +173,9 @@ async fn render_feed<S: WebState>(
             for control in &mut controls {
                 match control {
                     Control::Tokenizer { name, tokens, .. } if name == "userPHIDs" => {
-                        *tokens = users.clone();
+                        tokens.clone_from(&users);
                     }
-                    Control::Tokenizer { tokens, .. } => *tokens = projects.clone(),
+                    Control::Tokenizer { tokens, .. } => tokens.clone_from(&projects),
                     Control::Checkboxes { boxes, .. } => {
                         for (_, _, on) in boxes.iter_mut() {
                             *on = viewer_projects;
