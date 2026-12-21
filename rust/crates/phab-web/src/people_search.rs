@@ -329,7 +329,7 @@ pub(crate) async fn items<S: WebState>(
         let user = users
             .get(phid)
             .ok_or(PageError::Fallback("a user Rust can't load"))?;
-        let image = phab_app_people::profile_image::cached_uri(database, state.config(), user)
+        let image = crate::profile_images::uri(database, state.config(), user)
             .await?
             .ok_or(PageError::Fallback("profile images PHP must cache"))?;
         let name = if user.real_name.is_empty() {

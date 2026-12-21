@@ -507,6 +507,52 @@ pub async fn copy_of_hash(
     Ok(Some(Prepared::new(row, None)))
 }
 
+/// What `newFromFileData()` writes before `readPropertiesFromParameters()`
+/// refuses its parameters: nothing for a copy of a file with the same
+/// content, the data in the MySQL engine otherwise (the engine wrote it
+/// before the file's properties are checked).
+///
+/// # Errors
+///
+/// As [`from_data()`], and database errors.
+pub async fn write_refused_data(request: &ApiRequest<'_>, data: &[u8]) -> Result<(), MethodError> {
+    let hash = content_hash(data);
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE contentHash = ? LIMIT 1",
+        database.table("file", "file")
+    );
+    if phab_db::sqlx::query(&sql)
+        .bind(&hash)
+        .fetch_optional(database.pool())
+        .await?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let config = &request.context.config;
+    let length = i64::try_from(data.len()).map_err(MethodError::internal)?;
+    match Engines::from_config(config)?.for_length(length).first() {
+        Some(Engine::MySql) => {}
+        None => return Err(MethodError::Unsupported("files no engine can store")),
+        Some(_) => return Err(MethodError::Unsupported("storage engines other than MySQL")),
+    }
+    if has_default_key(config) {
+        return Err(MethodError::Unsupported("encrypted file storage"));
+    }
+    named_key(database, INTEGRITY_KEY).await?;
+    phab_db::sqlx::query(&format!(
+        "INSERT INTO {} (data, dateCreated, dateModified) VALUES (?, ?, ?)",
+        database.table("file", "file_storageblob")
+    ))
+    .bind(data)
+    .bind(request.now)
+    .bind(request.now)
+    .execute(database.pool())
+    .await?;
+    Ok(())
+}
+
 /// `newFromFileData()`: a copy of a file with the same content, or the
 /// data stored in the MySQL engine. `mime` detects the type when the
 /// properties don't give one.

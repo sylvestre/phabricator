@@ -234,7 +234,7 @@ impl ProfileFrame {
         if has_menu_items(state, &user.phid).await? {
             return Err(PageError::Fallback("a profile menu with custom items"));
         }
-        let picture = phab_app_people::profile_image::cached_uri(database, state.config(), &user)
+        let picture = crate::profile_images::uri(database, state.config(), &user)
             .await?
             .ok_or(PageError::Fallback("profile images PHP must cache"))?;
         let has_revisions =

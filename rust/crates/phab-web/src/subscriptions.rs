@@ -140,7 +140,7 @@ async fn phabricator_list<S: WebState>(
         if user.is_mailing_list || !user.is_approved || !user.is_email_verified {
             return Err(PageError::Fallback("subscribers Rust can't describe"));
         }
-        let image = phab_app_people::profile_image::cached_uri(database, state.config(), user)
+        let image = crate::profile_images::uri(database, state.config(), user)
             .await?
             .ok_or(PageError::Fallback("profile images PHP must cache"))?;
         items.push(ObjectItem {

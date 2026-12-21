@@ -520,7 +520,7 @@ impl<S: WebState> Run<'_, S> {
                 .icon_class()
         };
         item.icon = icon.map(|icon| json!(icon));
-        let image = phab_app_people::profile_image::cached_uri(database, self.state.config(), user)
+        let image = crate::profile_images::uri(database, self.state.config(), user)
             .await?
             .ok_or(PageError::Fallback("profile images PHP must cache"))?;
         item.image_uri = Some(image);

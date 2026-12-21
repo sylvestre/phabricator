@@ -548,7 +548,7 @@ async fn visible_items<S: WebState>(
         .cloned()
         .collect();
     for user in phab_auth::user::load_users_by_phid(database, &users).await? {
-        let image = phab_app_people::profile_image::cached_uri(database, state.config(), &user)
+        let image = crate::profile_images::uri(database, state.config(), &user)
             .await?
             .ok_or(PageError::Fallback("profile images PHP must cache"))?;
         images.insert(user.phid.clone(), image);

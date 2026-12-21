@@ -371,7 +371,7 @@ pub(crate) async fn manage<S: WebState>(
             .into_iter()
             .next()
             .ok_or(PageError::Fallback("authors who don't exist"))?;
-    let author_image = phab_app_people::profile_image::cached_uri(database, config, &author)
+    let author_image = crate::profile_images::uri(database, config, &author)
         .await?
         .ok_or(PageError::Fallback("profile images PHP must cache"))?;
     let chrome = Chrome::load(state, viewer, headers).await?;

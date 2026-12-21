@@ -325,7 +325,34 @@ async fn refuses_uploads_like_php() {
             json!({"data_base64": "eA==", "name": 5})
         )
         .await,
-        Response::Fallback("file names which are not strings")
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "Parameter 'name' has invalid type. Expected type 'optional string', got type \
+             'int'."
+        ))
+    );
+    // PHP's engine stored the data before the name's type was checked.
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT COUNT(*) AS value FROM `{ns}_file`.file_storageblob WHERE data = 'x'"
+        )
+        .await,
+        ["1"]
+    );
+    assert_eq!(
+        call(
+            &context,
+            true,
+            "file.upload",
+            json!({"data_base64": "eA==", "name": true})
+        )
+        .await,
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "Parameter 'name' has invalid type. Expected type 'optional string', got type \
+             'bool'."
+        ))
     );
     assert_eq!(
         answer(

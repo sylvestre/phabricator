@@ -232,7 +232,7 @@ async fn user_rows<S: WebState>(
         let user = users
             .get(phid)
             .ok_or(PageError::Fallback("handles Rust can't render"))?;
-        let image = phab_app_people::profile_image::cached_uri(database, state.config(), user)
+        let image = crate::profile_images::uri(database, state.config(), user)
             .await?
             .ok_or(PageError::Fallback("profile images PHP must cache"))?;
         let (icon, subtitle) = if user.is_mailing_list {
